@@ -7,6 +7,40 @@ The agent loop runs on the host, outside the member's computer, so an agent keep
 Dezk Community Edition is the open edition of Dezk, under the Apache License 2.0.
 A commercial edition adds plugins for compliance, scale and integration with company systems on the same core.
 
+## How a turn runs
+
+```mermaid
+flowchart TB
+    accTitle: The Dezk agent loop and member computers
+    accDescr: The host calls the model and uses the computer of the member who requested the turn when a tool needs it.
+
+    Room["Dezk room"]
+    Model["Model endpoint"]
+
+    subgraph Host["Dezk host · Linux and KVM"]
+        Loop["Agent loop<br/>Call the model, run tools, send the answer"]
+        VMA["Member A · Firecracker microVM<br/>Hermes tools, desktop, browser"]
+        VMB["Member B · Firecracker microVM<br/>Hermes tools, desktop, browser"]
+
+        Loop <-->|Member A tool call and result| VMA
+        Loop <-->|Member B tool call and result| VMB
+    end
+
+    Room <-->|Request and answer| Loop
+    Model <-->|Model call and response| Loop
+
+    classDef loop fill:#DDEAFF,stroke:#315B91,color:#132B4B,stroke-width:2px
+    classDef vm fill:#DCF2EC,stroke:#327464,color:#133F36
+    classDef external fill:#F0F2F5,stroke:#687486,color:#243247
+    class Loop loop
+    class VMA,VMB vm
+    class Room,Model external
+    style Host fill:none,stroke:#687486,stroke-width:1px
+```
+
+The loop calls the model with each tool result until it has an answer.
+The host starts a stopped microVM from its disk when a tool needs that member’s computer.
+
 ## What it has
 
 - An agent loop on the host, with model calls outside the member's computer.
