@@ -4,7 +4,7 @@ Only initial key provisioning uses fixed fixture authority.
 All content reads and unwraps use published login or dispatch authority.
 """
 from copy import deepcopy
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import json
 import multiprocessing
 import os
@@ -1117,8 +1117,9 @@ class LiveModelFixture:
         answer = self.run_bot(binding)
         return answer is not None and answer[2]
 
-    def model(self, channel, run, browser=None):
+    def model(self, channel, run, browser=None, *, launch_lock=None):
         from workspaces.chat_phase_timing import PhaseTimeline
+        from workspaces.denials import DiagnosticDenied
         launch = PhaseTimeline()
         launch.mark('model_launch_started')
         args = self.experiment.args
@@ -1387,16 +1388,16 @@ class LiveModelFixture:
                 config['runner_context'] = True
             if parallel_turns_image(self.serving_images.get(channel)):
                 config['parallel_turns_image'] = True
-            inherited=(channel.fileno(),)
+            profile_fds = ()
             ledger_launcher=getattr(self,'model_ledger_launcher',None)
             if ledger_launcher is not None:
                 config['model_ledger']=services.enter_context(ledger_launcher.turn(root=root,binding=binding))
-                inherited+=(config['model_ledger']['profile_fd'],)
+                profile_fds += (config['model_ledger']['profile_fd'],)
             launch.mark('ledger_ready')
             gate_launcher=getattr(self,'host_gate_launcher',None)
             if gate_launcher is not None:
                 config['host_gate']=services.enter_context(gate_launcher.turn())
-                inherited+=(config['host_gate']['profile_fd'],)
+                profile_fds += (config['host_gate']['profile_fd'],)
             launch.mark('gate_ready')
             # ADR 0300 decision 4: each turn's worker has its own configuration and lease, so turns of
             # different agents of one member can run at once. The root keeps a copy of the latest
@@ -1406,17 +1407,27 @@ class LiveModelFixture:
             config['lease'] = str(turns / f'{binding["run"]}.lock')
             private_file(path, json.dumps(config).encode())
             private_file(root / 'model-worker.json', json.dumps(config).encode())
-            if remote:
-                self.remote_workers[(root, binding['run'])] = False
+            # ChatHost closes this channel under the same lock. Keep the descriptor open until the
+            # child inherits it, and use that one descriptor in both places.
+            launch_guard = nullcontext() if launch_lock is None else launch_lock
             try:
-                child = subprocess.Popen([self.python, 'scripts/published_model_worker.py', '--config', str(path),
-                    '--guest-fd', str(channel.fileno())],
-                    pass_fds=inherited, cwd=self.runtime,
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            except OSError:
+                with launch_guard:
+                    guest_fd = channel.fileno()
+                    if guest_fd == -1 or run.retired is True:
+                        raise DiagnosticDenied('worker-unavailable')
+                    if remote:
+                        self.remote_workers[(root, binding['run'])] = False
+                    child = subprocess.Popen([self.python, 'scripts/published_model_worker.py', '--config', str(path),
+                        '--guest-fd', str(guest_fd)],
+                        pass_fds=(guest_fd, *profile_fds), cwd=self.runtime,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            except (OSError, ValueError, ProviderDenied) as exc:
                 # No worker started, so no remote request needs settlement.
                 self.remote_workers.pop((root, binding['run']), None)
-                raise
+                path.unlink(missing_ok=True)
+                if isinstance(exc, ProviderDenied):
+                    raise
+                raise DiagnosticDenied('worker-unavailable') from exc
             launch.mark('worker_spawned')
             worker_name = ('model-worker' if root == self.root else f'model-worker-{binding["owner"]["subject"][:8]}') + (
                 '' if not self.running_workers(root, besides=binding['run']) else f'-{binding["run"][:8]}')
@@ -1431,7 +1442,6 @@ class LiveModelFixture:
                 stdout, stderr = child.communicate(timeout=MAX_RUN_SECONDS + 30)
             except (OSError, TimeoutError, ProviderDenied, subprocess.TimeoutExpired):
                 self.experiment.stop(worker_name)
-                from workspaces.denials import DiagnosticDenied
                 raise DiagnosticDenied('outcome-unconfirmed' if policy_ready
                                        else 'worker-unavailable') from None
             finally:
