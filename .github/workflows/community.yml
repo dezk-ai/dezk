@@ -1,0 +1,156 @@
+name: Community CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: community-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEZK_EDITION: open
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+  PR_BASE: ${{ github.event.pull_request.base.sha }}
+  PR_HEAD: ${{ github.event.pull_request.head.sha }}
+
+jobs:
+  source:
+    name: Source checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Check sign-off and test growth
+        if: github.event_name == 'pull_request'
+        run: |
+          scripts/github_check_range.sh >> "$GITHUB_ENV"
+      - name: Check contributor commits
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 scripts/check_sign_off.py
+          python3 scripts/check_test_budget.py --growth
+      - name: Check open source and guest image pins
+        run: |
+          python3 scripts/check_open_imports.py
+          python3 scripts/check_open_content.py
+          python3 scripts/check_open_vocabulary.py
+          python3 scripts/check_guest_image_pins.py
+      - name: Scan the source and its history
+        run: |
+          scanner=ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          args=(--rm --network none --volume "$PWD:/repo:ro" --env GIT_CONFIG_COUNT=1
+            --env GIT_CONFIG_KEY_0=safe.directory --env GIT_CONFIG_VALUE_0=/repo)
+          for mode in dir git; do
+            docker run "${args[@]}" "$scanner" "$mode" /repo --config /repo/.gitleaks.toml --redact --no-banner
+          done
+
+  application:
+    name: Application, licences and test duration
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    container: python:3.14-bookworm@sha256:fbaf91204f2758a70a7f7d6cf3c2871851227152a54e6a7b5b59941c4566b6b5
+    services:
+      postgres:
+        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_DB: dezk_ci
+          POSTGRES_USER: dezk_ci
+          POSTGRES_PASSWORD: dezk-ci-only
+        options: >-
+          --health-cmd "pg_isready -U dezk_ci -d dezk_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      CI_JOB_ID: ${{ github.run_id }}
+      DEZK_DB_ENGINE: postgresql
+      DEZK_DB_NAME: dezk_ci
+      DEZK_DB_USER: dezk_ci
+      DEZK_DB_PASSWORD: dezk-ci-only
+      DEZK_DB_HOST: postgres
+      DEZK_DB_PORT: '5432'
+      DEZK_TEST_POSTGRESQL_BIN: /usr/lib/postgresql/18/bin
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Record pull request range
+        if: github.event_name == 'pull_request'
+        run: |
+          git -c safe.directory="$PWD" diff --quiet
+          git config --global --add safe.directory "$PWD"
+          scripts/github_check_range.sh >> "$GITHUB_ENV"
+      - name: Prepare frontend and verify licences
+        run: |
+          npm --prefix frontend ci --no-audit --no-fund
+          npm --prefix frontend run build
+          python3 scripts/licence_check.py --npm frontend
+          python3 -m pip wheel --quiet --wheel-dir wheels '.[web-server]'
+          python3 scripts/licence_check.py --wheels wheels
+          for record in guest/hermes/runtime-*/licenses.json; do
+            python3 scripts/licence_check.py --hermes "$record"
+          done
+          python3 scripts/check_open_strings.py
+      - name: Prepare PostgreSQL and run the suite
+        run: |
+          export DEZK_TEST_POSTGRESQL_CA="$PWD/.ci-postgresql/ca.crt"
+          apt-get update --quiet=2
+          apt-get install --quiet=2 --yes --no-install-recommends socat postgresql-common
+          /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          apt-get install --quiet=2 --yes --no-install-recommends postgresql-client-18
+          useradd --create-home --shell /bin/bash ci
+          chown -R ci:ci "$PWD"
+          runuser -u ci -- python3 -m venv .venv
+          runuser -u ci -- .venv/bin/pip install --quiet -e '.[document-test,web-server]'
+          runuser -u ci -- .venv/bin/python scripts/ci_postgresql_tls.py
+          socat TCP4-LISTEN:5432,bind=127.0.0.1,reuseaddr,fork,nodelay TCP4:postgres:5432,nodelay &
+          bridge=$!
+          trap 'kill "$bridge" 2>/dev/null || true' EXIT
+          timeout 10 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/5432) 2>/dev/null; do sleep 0.1; done'
+          runuser -u ci -- .venv/bin/python manage.py makemigrations --check --dry-run
+          runuser -u ci -- mkdir -p test-logs
+          set -o pipefail
+          runuser -u ci -- .venv/bin/python manage.py test --noinput --parallel 4 --durations 0 2>&1 | tee test-logs/open-tests.log
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            runuser -u ci -- .venv/bin/python scripts/check_test_budget.py test-logs
+          fi
+
+  browser:
+    name: Browser tests
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    container: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:47b510dd9230bf0b9bfc9b20102241e577ea7a99334ab4c3ca19f19770e9b8ea
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare frontend and run browser tests
+        run: |
+          curl -fsSL -o /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/0.13.6/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo 'f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645  /tmp/uv.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+          uv venv --python 3.14 .venv
+          uv pip install --python .venv/bin/python -e '.[document-test,web-server]'
+          .venv/bin/python scripts/install_desktop_client.py
+          npm --prefix frontend ci --no-audit --no-fund
+          npm --prefix frontend run build
+          cd frontend
+          npx playwright test --workers=4

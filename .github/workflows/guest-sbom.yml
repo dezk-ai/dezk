@@ -1,0 +1,29 @@
+name: Guest image SBOM
+
+on:
+  pull_request:
+    paths:
+      - guest/image-sbom/**
+      - .github/workflows/guest-sbom.yml
+  push:
+    tags: ['v*']
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Scan the guest package inventory
+        run: |
+          docker run --rm --volume "$PWD:/repo:ro" \
+            aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c \
+            sbom --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile /repo/guest/image-sbom/trivyignore.yaml /repo/guest/image-sbom/desktop.cdx.json

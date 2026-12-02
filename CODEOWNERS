@@ -1,26 +1,28 @@
-/CODEOWNERS @@owner @@maintainer
-/.gitlab-ci.yml @@owner @@maintainer
-/.gitleaks.toml @@owner @@maintainer
-/pyproject.toml @@owner @@maintainer
-/frontend/package*.json @@owner @@maintainer
-/scripts/check_*.py @@owner @@maintainer
-/scripts/ci_*.py @@owner @@maintainer
-/scripts/licence_check.py @@owner @@maintainer
-/scripts/licence_approved.json @@owner @@maintainer
-/scripts/open_content.json @@owner @@maintainer
-/scripts/open_content/ @@owner @@maintainer
-/scripts/*_requirements.txt @@owner @@maintainer
-/scripts/dezk_community_install.sh @@owner @@maintainer
-/scripts/dezk_community_bundle.py @@owner @@maintainer
-/scripts/dezk_open*.py @@owner @@maintainer
-/scripts/dezk-manage @@owner @@maintainer
-/scripts/chat_demo.py @@owner @@maintainer
-/scripts/demo_root_operator.py @@owner @@maintainer
-/scripts/demo_root_service_schemas.py @@owner @@maintainer
-/scripts/install_desktop_client.py @@owner @@maintainer
-/scripts/install_firecracker.sh @@owner @@maintainer
-/scripts/run_firecracker_smoke.sh @@owner @@maintainer
-/scripts/seed_scan.py @@owner @@maintainer
-/scripts/upgrade_steps.py @@owner @@maintainer
-/scripts/release_bundle.py @@owner @@maintainer
-/guest/ @@owner @@maintainer
+# The maintainers team must be visible and have write access to this repository.
+/CODEOWNERS @dezk-ai/maintainers
+/.github/ @dezk-ai/maintainers
+/scripts/github_check_range.sh @dezk-ai/maintainers
+/.gitleaks.toml @dezk-ai/maintainers
+/pyproject.toml @dezk-ai/maintainers
+/frontend/package*.json @dezk-ai/maintainers
+/scripts/check_*.py @dezk-ai/maintainers
+/scripts/ci_*.py @dezk-ai/maintainers
+/scripts/licence_check.py @dezk-ai/maintainers
+/scripts/licence_approved.json @dezk-ai/maintainers
+/scripts/open_content.json @dezk-ai/maintainers
+/scripts/open_content/ @dezk-ai/maintainers
+/scripts/*_requirements.txt @dezk-ai/maintainers
+/scripts/dezk_community_install.sh @dezk-ai/maintainers
+/scripts/dezk_community_bundle.py @dezk-ai/maintainers
+/scripts/dezk_open*.py @dezk-ai/maintainers
+/scripts/dezk-manage @dezk-ai/maintainers
+/scripts/chat_demo.py @dezk-ai/maintainers
+/scripts/demo_root_operator.py @dezk-ai/maintainers
+/scripts/demo_root_service_schemas.py @dezk-ai/maintainers
+/scripts/install_desktop_client.py @dezk-ai/maintainers
+/scripts/install_firecracker.sh @dezk-ai/maintainers
+/scripts/run_firecracker_smoke.sh @dezk-ai/maintainers
+/scripts/seed_scan.py @dezk-ai/maintainers
+/scripts/upgrade_steps.py @dezk-ai/maintainers
+/scripts/release_bundle.py @dezk-ai/maintainers
+/guest/ @dezk-ai/maintainers

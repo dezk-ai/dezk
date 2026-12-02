@@ -82,7 +82,8 @@ It says what each control is, and what the edition does not protect.
 
 ## Contribute
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Each commit needs a Developer Certificate of Origin sign-off.
+Open pull requests in the [Dezk repository on GitHub](https://github.com/dezk-ai/dezk/pulls).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the sign-off and review rules.
 
 ## Licence
 

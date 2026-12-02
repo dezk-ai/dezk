@@ -37,8 +37,8 @@ The bundle holds these items:
 
 ## Get a bundle
 
-Each dezk release publishes these downloads on the Releases page of the public dezk project on GitLab.com, in the package registry of that project, each with its SHA-256 digest.
-The downloads need no GitLab.com account:
+Each Dezk release publishes these downloads on [GitHub Releases](https://github.com/dezk-ai/dezk/releases) with their SHA-256 digests.
+You can download them without a GitHub account:
 
 - The Community bundle archive `dezk-community-<version>.tar.gz`, without the two images below and without `community/smoke/`.
 - The desktop guest image `desktop.squashfs` that the release pins. It carries Chromium and does not carry Chrome.
