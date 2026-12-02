@@ -137,20 +137,25 @@ jobs:
     defaults:
       run:
         shell: bash
-    container: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:47b510dd9230bf0b9bfc9b20102241e577ea7a99334ab4c3ca19f19770e9b8ea
+    container:
+      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:47b510dd9230bf0b9bfc9b20102241e577ea7a99334ab4c3ca19f19770e9b8ea
+      # Firefox requires the process user to own the home directory that GitHub mounts.
+      options: --user 1001
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - name: Prepare frontend and run browser tests
         run: |
-          curl -fsSL -o /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/0.13.6/uv-x86_64-unknown-linux-gnu.tar.gz"
-          echo 'f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645  /tmp/uv.tar.gz' | sha256sum -c -
-          tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
-          uv venv --python 3.14 .venv
-          uv pip install --python .venv/bin/python -e '.[document-test,web-server]'
+          uv_dir=$(mktemp -d)
+          trap 'rm -rf "$uv_dir"' EXIT
+          curl -fsSL -o "$uv_dir/uv.tar.gz" "https://github.com/astral-sh/uv/releases/download/0.13.6/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645  $uv_dir/uv.tar.gz" | sha256sum -c -
+          tar -xzf "$uv_dir/uv.tar.gz" -C "$uv_dir" --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+          "$uv_dir/uv" venv --python 3.14 .venv
+          "$uv_dir/uv" pip install --python .venv/bin/python -e '.[document-test,web-server]'
           .venv/bin/python scripts/install_desktop_client.py
           npm --prefix frontend ci --no-audit --no-fund
           npm --prefix frontend run build
           cd frontend
-          npx playwright test --workers=4
+          npx playwright test --workers=2
