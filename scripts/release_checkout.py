@@ -7,7 +7,7 @@ A model's words are not evidence that a tool ran.
 
   python scripts/release_checkout.py --access ACCESS.json [--bot ID --second-bot ID] \\
       [--only CHECK,...] [--skills NAMES|all]
-      [--report REPORT.json]
+      [--report REPORT.json] [--public-skills-check]
 
 It runs on an install of either edition with the same open checks; ACCESS.json
 names the origin. Without --bot and --second-bot it uses the agents named Checkout one and Checkout two, and it
@@ -28,6 +28,9 @@ The mcp check approves one call of the test connector's tool, and the admin chec
 decide both. The checks add the test connector when the member is an admin. For a plain member, an admin adds it
 for everyone first. In the open edition the two checks call a third-party server, so they run only with
 `--public-mcp-check`; without it they are skipped, and a skipped check does not fail the run.
+
+With `--public-skills-check`, the skills check also searches the public skill hub for `google`.
+An unavailable hub or a search with no named results fails the check. The checkout installs no skill.
 
 ACCESS.json holds `origin`, `username`, `password` and `totp_secret` of a test member on the
 password and authenticator app policy (ADR 0245, ADR 0094 amendment of 2026-11-07). The script
@@ -303,10 +306,11 @@ def summary(results):
 
 
 class Checkout:
-    def __init__(self, driver, *, bot, second_bot, timeout, public_mcp=False):
+    def __init__(self, driver, *, bot, second_bot, timeout, public_mcp=False, public_skills=False):
         self.driver, self.page = driver, driver.page
         self.bot, self.second_bot, self.timeout = bot, second_bot, timeout
         self.skills = list(CATALOG_SKILLS)
+        self.public_skills = public_skills
         self.connector = test_connector(sys.modules[__name__], public_mcp)
 
     # --- the product's own calls ------------------------------------------
@@ -954,7 +958,19 @@ class Checkout:
         return 'the computer read the attached file and returned the computed file' + unverified(turn)
 
     def skills_check(self):
-        """A published platform skill loads, and the answer uses it (ADR 0247; `dezk-help` is a release skill)."""
+        """Read a platform skill and, with consent, search the public hub (ADR 0247, ADR 0269)."""
+        public_detail = ''
+        if self.public_skills:
+            found = self.read('/skills/public.json?q=google')
+            if not isinstance(found, dict) or 'error' not in found or not isinstance(found.get('skills'), list):
+                raise CheckFailed('public skill search returned an invalid result')
+            if found['error'] is not None:
+                raise CheckFailed(f"public skill search failed: {found['error']}")
+            names = [row['name'] for row in found['skills']
+                     if isinstance(row, dict) and isinstance(row.get('name'), str) and row['name'].strip()]
+            if not names:
+                raise CheckFailed('public skill search for google returned no named results')
+            public_detail = f'; public skill search found {len(names)} result(s)'
         conversation = self.conversation(self.bot)
         turn = self.turn(conversation, 'Use your dezk-help skill: which slash commands start a new conversation '
                                        'with the same agent in Dezk? List each command.')
@@ -968,7 +984,7 @@ class Checkout:
         missing = [command for command in ('/new', '/reset', '/clear') if command not in text]
         if missing:
             raise CheckFailed(f'the answer did not use the skill: it lacks {missing}')
-        return 'the agent read dezk-help and answered from it' + unverified(turn)
+        return 'the agent read dezk-help and answered from it' + unverified(turn) + public_detail
 
     def catalog_check(self):
         """Each listed platform skill reaches the agent by name on this release (owner, 2026-11-08).
@@ -1169,10 +1185,15 @@ def main(argv=None):
                         help='Open edition: run the mcp and admin checks. They add a temporary company connector, call '
                              f'the third-party server {OpenConnector.origin}{OpenConnector.path} with a fixed public '
                              'query, and remove the connector. Without it, the two checks are skipped.')
+    parser.add_argument('--public-skills-check', action='store_true',
+                        help='Search the public skill hub for google as part of the skills check. '
+                             'This sends one public query and installs nothing.')
     args = parser.parse_args(argv)
     names = [name.strip() for name in args.only.split(',') if name.strip()]
     if set(names) - set(CHECKS):
         parser.error('Choose from ' + ', '.join(CHECKS))
+    if args.public_skills_check and 'skills' not in names:
+        parser.error('--public-skills-check requires the skills check')
     from qualify_crash_matrix import Driver
     access = json.loads(args.access.read_text())
     # A password member signs in fresh, with a code when it has an authenticator (ADR 0245).
@@ -1185,7 +1206,7 @@ def main(argv=None):
             bot, second_bot = bot or found[0], second_bot or found[1]
         release = running_release(driver.page)
         checkout = Checkout(driver, bot=bot, second_bot=second_bot, timeout=args.timeout,
-                            public_mcp=args.public_mcp_check)
+                            public_mcp=args.public_mcp_check, public_skills=args.public_skills_check)
         # Assistant-only skills (ADR 0241) never reach a member's agent, so `all` leaves them out.
         sys.path.insert(0, str(SEEDS.parents[1]))
         from workspaces.skill_catalog_contract import ASSISTANT_ONLY_SKILLS

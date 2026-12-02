@@ -89,6 +89,32 @@ class ReleaseCheckoutTests(TestCase):
         self.assertEqual([(item['check'], item['passed']) for item in results],
                          [('chat', False), ('mcp', False), ('rooms', True)])
         self.assertEqual(results[0]['detail'], 'no answer')
+        # A release checkout searches as a member only after the operator opts in.
+        platform_skill = {'outcome': 'completed', 'chunks': ['/new /reset /clear'], 'actions': [
+            {'type': 'tool_call', 'call_id': 's', 'name': 'catalog_skills.view', 'origin': 'host-observed'},
+            {'type': 'tool_result', 'call_id': 's', 'text': 'Dezk member help', 'origin': 'host-observed'}]}
+        member = checkout.Checkout(type('Driver', (), {'page': None})(), bot='bot-1', second_bot='bot-2', timeout=180)
+        member.conversation = lambda bot: 'conversation-1'
+        member.turn = lambda conversation, text: platform_skill
+        with patch.object(member, 'read') as read:
+            self.assertTrue(checkout.run(member, ['skills'])[0]['passed'])
+            read.assert_not_called()
+            member.public_skills = True
+            for error in ('The public skill hub is unavailable. Try again later.',
+                          'The public skill hub could not answer. Try again later.',
+                          'Public skills are off for this company.'):
+                read.return_value = {'error': error, 'skills': []}
+                result = checkout.run(member, ['skills'])[0]
+                self.assertFalse(result['passed'])
+                self.assertNotIn('skipped', result)
+                self.assertIn(error, result['detail'])
+            read.assert_called_with('/skills/public.json?q=google')
+            read.return_value = {'error': None, 'skills': []}
+            self.assertIn('no named results', checkout.run(member, ['skills'])[0]['detail'])
+            read.return_value = {'error': None, 'skills': [{'name': 'google-workspace', 'installable': False}]}
+            result = checkout.run(member, ['skills'])[0]
+            self.assertTrue(result['passed'])
+            self.assertIn('public skill search found 1 result', result['detail'])
         # The open test connector needs no credential and runs only with the operator's --public-mcp-check.
         # Without it, the mcp and admin checks are skipped and the run passes; nothing is added or called.
         rows, posts = [], []
