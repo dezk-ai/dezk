@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "schema_authority/export.py": "developer command: python -m schema_authority.export --service NAME [--check] writes or checks the generated schema SQL files under workspaces/sql"
+ }
+}

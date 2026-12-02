@@ -1,0 +1,14 @@
+[Unit]
+Description=Packaged browser relay awaiting exclusive automated activation
+# A host-controlled bootstrap must first stop interactive Chrome and prove
+# exclusive profile ownership under the current automated access window.
+# Packaging alone must not make the inherited headless browser runnable.
+RefuseManualStart=yes
+
+[Service]
+Type=simple
+User=1000
+Group=1000
+ExecStart=/usr/bin/python3 /opt/browser-relay.py
+StandardOutput=journal+console
+StandardError=journal+console

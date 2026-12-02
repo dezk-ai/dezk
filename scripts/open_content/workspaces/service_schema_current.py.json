@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/service_schema_current.py", "count": 2, "reason": "#1412 R24 and R25 Q51, two tree seams (#1502): former_backend refuses a profile of an earlier schema version in an open tree (open_tree()), and former_profile_policies gives an open tree no earlier profile policy, so it reads only version 2 profiles; a tree with extensions takes the store class and its profile policy from the named part with DEZK_EDITION=commercial, whatever the environment says; former_backend refuses when the part or the version is missing, and former_profile_policies then gives none, so the readers refuse the earlier profile (owner decision Q51)."}
+ ]
+}

@@ -1,0 +1,5 @@
+{% extends 'tenancy/base.html' %}
+{% load static %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'tenancy/announcement-management.css' %}">{% endblock %}
+{% block title %}Announcements{% endblock %}
+{% block body %}<main class="product-updates"><a href="{{ home_url }}">← Back to your workspace</a><h1>Announcements</h1>{% include 'tenancy/announcement_management.html' %}</main>{% endblock %}

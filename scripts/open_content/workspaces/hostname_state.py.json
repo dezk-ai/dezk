@@ -1,0 +1,6 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/hostname_state.py", "count": 1, "reason": "#1412 R18 GT2a and #1502: the hostname groups of the tree's edition (selected_hostname_groups reads own_edition()). The open groups are the state group only, a subset of the commercial groups; a commercial tree keeps each group of its extension also when DEZK_EDITION=open is set by hand. The other groups are in the extension's part."},
+  {"check": "environment_lookups", "file": "workspaces/hostname_state.py", "count": 1, "reason": "#1502: groups_extension(edition) reads the part of an edition that its caller names as a value (hostname_groups of a profile or a baseline edition); the selection of this process (selected_hostname_groups) and each call without an edition take the tree's edition."}
+ ]
+}

@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "scripts/chat_runtime.py", "count": 5, "reason": "#1412 WRONG REASON 8 of the tenth audit, the edition of the launch (args.edition, which demo_runtime sets from selected_edition at the parse; args with no edition take the tree's own edition, workspaces.edition.launch_edition_of): a Community Edition start is an install, so it never serves Django debug pages, it serves the public pages only when DEZK_PUBLIC_PAGES=1, and it runs until it is stopped with no fixture deadline (#1495); only the open edition ends a public app link, so only it serves the app expiry socket (decision 2f, #1536). The other arm is the fixture launcher of the dev world. The edition reads of the launch (launch_edition_of) count at each call too, also where the read only passes the edition on (app_expiry_socket)."}
+ ]
+}

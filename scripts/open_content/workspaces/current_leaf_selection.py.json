@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/current_leaf_selection.py", "count": 2, "reason": "#1412 R24 M3 Q43, a tree seam (#1502): an open tree (open_tree()) sends the outcome fields of a fresh leaf selection to its NullPublication, which records nothing; a commercial tree composes the operator record with the record part that the preparation resolved, and refuses (ProviderDenied) a missing or malformed composer before any other check, so it never sends the bare open fields (the !7293 review pattern). The record composition is in the part (owner decision Q43)."}
+ ]
+}

@@ -1,0 +1,46 @@
+{% extends 'tenancy/base.html' %}
+{% block title %}Third-party notices{% endblock %}
+{% block body %}
+<main class="product-updates about-notices">
+  <header class="product-updates-head">
+    <a href="{% url 'home' %}{% if request.GET.client == 'standalone' %}?client=standalone{% endif %}">← Back to your workspace</a>
+  </header>
+  <p class="eyebrow">ABOUT DEZK</p>
+  <h1>Third-party notices</h1>
+  <p class="muted">Dezk uses these open-source parts. Each part keeps its own licence.</p>
+  {% for group, items in notices %}
+  <section class="product-update" aria-labelledby="notices-{{ forloop.counter }}">
+    <h2 id="notices-{{ forloop.counter }}">{{ group }}</h2>
+    <table class="about-notices-table">
+      <thead><tr><th scope="col">Part</th><th scope="col">Used for</th><th scope="col">Licence</th></tr></thead>
+      <tbody>{% for name, version, use, copyright, licence, link in items %}
+        <tr><th scope="row">{{ name }}{% if version %} <span class="num muted">{{ version }}</span>{% endif %}<small class="muted">{{ copyright }}</small></th>
+          <td>{{ use }}</td>
+          <td>{% if link %}<a href="{{ link }}" rel="noopener noreferrer">{{ licence }}</a>{% else %}<a href="#mit-licence">{{ licence }}</a>{% endif %}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+  </section>
+  {% endfor %}
+  <section class="product-update" aria-labelledby="mit-licence">
+    <h2 id="mit-licence">MIT License</h2>
+    <p class="muted small">This text applies to each part above that names the MIT License, with the copyright line shown for that part.</p>
+    <pre class="about-licence">Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+  </section>
+</main>
+{% endblock %}

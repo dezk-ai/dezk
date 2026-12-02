@@ -1,0 +1,147 @@
+"""Closed schedule record operations for the current content schema."""
+from enum import Enum, unique
+from .firecracker import ProviderDenied
+
+
+class ScheduleConflict(ProviderDenied):
+    """A schedule record conflicts with a current unique or parent record."""
+
+
+@unique
+class ScheduleOperation(Enum):
+    PENDING_ONE = "SELECT * FROM schedules WHERE id=%s AND state='pending' AND paused_at IS NULL"
+    PROPOSE_INSERT = (
+        'INSERT INTO schedules (id, tenant, subject, workspace, conversation, session_digest,\n              '
+        '  permission_revision, proposer_run, prompt, due, every, until, state, created, bot, timezone, '
+        'calendar, preload_tools,\n                name)\n                VALUES '
+        "(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,%s,%s,%s,%s)")
+    PROPOSE_SELECT = (
+        'SELECT\n                SUM(CASE WHEN conversation=%s THEN 1 ELSE 0 END), COUNT(*) FROM schedules\n '
+        "               WHERE tenant=%s AND subject=%s AND state='pending' ")
+    PROPOSE_SELECT_2 = 'SELECT * FROM schedules WHERE id=%s'
+    LIST_SELECT = (
+        'SELECT * FROM schedules WHERE tenant=%s AND subject=%s AND conversation=%s\n            AND '
+        "state='pending' ORDER BY due")
+    RECALL_SELECT = (
+        'SELECT * FROM schedules WHERE tenant=%s AND subject=%s AND conversation=%s\n            AND '
+        "state!='pending' AND ended_at>%s ORDER BY ended_at DESC")
+    PENDING_SELECT = "SELECT * FROM schedules WHERE state='pending'"
+    REPAIR_SELECT = (
+        "SELECT * FROM schedules s WHERE s.state='pending' AND NOT EXISTS (SELECT 1 FROM "
+        'active_conversations a WHERE a.tenant=s.tenant AND a.subject=s.subject AND '
+        'a.conversation=s.conversation AND (s.bot IS NULL OR a.bot=s.bot))')
+    NEXT_DUE_SELECT = (
+        'SELECT subject, bot, MIN(due) AS due FROM schedules\n            WHERE tenant=%s AND '
+        "state='pending' AND paused_at IS NULL AND due BETWEEN %s AND %s\n            GROUP BY subject, bot")
+    REBIND_UPDATE = (
+        'UPDATE schedules SET conversation=%s, authority_digest=NULL\n                WHERE id=%s AND '
+        "tenant=%s AND subject=%s AND workspace=%s AND conversation=%s AND state='pending' ")
+    CANCEL_UPDATE = (
+        "UPDATE schedules SET state='canceled', reason=%s, ended_at=%s WHERE id=%s AND tenant=%s\n           "
+        "     AND subject=%s AND conversation=%s AND state='pending' ")
+    CANCEL_SELECT = (
+        'SELECT fired_message FROM schedules WHERE id=%s AND tenant=%s AND subject=%s\n                    '
+        "AND conversation=%s AND state='pending' ")
+    STANDING_SELECT = (
+        "SELECT * FROM schedules WHERE session_digest<>'' AND\n            (state='pending' OR "
+        "(state='fired' AND fired_at > %s)) ORDER BY created")
+    AGENT_MESSAGE_STANDING_SELECT = (
+        "SELECT * FROM agent_messages WHERE state IN ('pending','running','answered','replying')")
+    AGENT_MESSAGE_ROW_SELECT = 'SELECT * FROM agent_messages WHERE id=%s'
+    AGENT_MESSAGE_TURN_SELECT = 'SELECT * FROM agent_messages WHERE target_turn=%s OR reply_turn=%s'
+    AGENT_MESSAGE_BIND_UPDATE = (
+        'UPDATE agent_messages SET authority_digest=%s WHERE id=%s AND state IN '
+        "('pending','running','answered','replying')")
+    AGENT_MESSAGE_CANCEL_UPDATE = (
+        "UPDATE agent_messages SET state='canceled' WHERE message=%s AND state='pending'")
+    AGENT_MESSAGE_STATE_UPDATE = 'UPDATE agent_messages SET state=%s WHERE id=%s AND state=%s'
+    AGENT_MESSAGE_WOKEN_UPDATE = (
+        "UPDATE agent_messages SET state='running',target_conversation=%s,target_turn=%s WHERE id=%s AND "
+        "state='pending'")
+    AGENT_MESSAGE_REPLY_WOKEN_UPDATE = (
+        "UPDATE agent_messages SET state='replying',reply_turn=%s WHERE id=%s AND state='answered'")
+    BIND_UPDATE = (
+        'UPDATE schedules SET authority_digest=%s WHERE id=%s AND conversation=%s\n                AND state '
+        "IN ('pending', 'fired')")
+    DUE_UPDATE = (
+        "UPDATE schedules SET state='expired', reason='ended-while-paused', ended_at=%s,\n                "
+        "paused_at=NULL WHERE state='pending' AND paused_at IS NOT NULL AND until IS NOT NULL AND until<%s")
+    DUE_SELECT = (
+        "SELECT * FROM schedules WHERE state='pending' AND paused_at IS NULL AND due<=%s ORDER BY due")
+    FIRED_UPDATE = (
+        "UPDATE schedules SET state='fired', fired_at=%s, fired_message=%s,\n                "
+        'fired_count=fired_count+1, ended_at=%s WHERE id=%s')
+    FIRED_INSERT = (
+        'INSERT INTO schedule_turns (message, schedule, origin, sequence, started) VALUES (%s,%s,%s,0,%s) ON '
+        'CONFLICT(message) DO NOTHING')
+    FIRED_SELECT = "SELECT * FROM schedules WHERE id=%s AND state='pending'"
+    FIRED_UPDATE_2 = (
+        'UPDATE schedules SET due=%s, fired_at=%s, fired_message=%s,\n                        '
+        'fired_count=fired_count+1 WHERE id=%s')
+    PAUSE_UPDATE = 'UPDATE schedules SET paused_at=%s WHERE id=%s'
+    PAUSE_SELECT = (
+        'SELECT * FROM schedules WHERE id=%s AND tenant=%s AND subject=%s AND conversation=%s\n              '
+        "  AND state='pending' ")
+    PAUSE_UPDATE_2 = (
+        "UPDATE schedules SET state='expired', reason='ended-while-paused', ended_at=%s,\n                   "
+        '     paused_at=NULL WHERE id=%s')
+    PAUSE_UPDATE_3 = 'UPDATE schedules SET due=%s, paused_at=NULL WHERE id=%s'
+    OWNED_SELECT = (
+        'SELECT * FROM schedules WHERE id=%s AND tenant=%s AND subject=%s AND conversation=%s AND '
+        "state='pending'")
+    EDIT_UPDATE = (
+        'UPDATE schedules SET prompt=%s, name=%s, due=%s, every=%s, until=%s, calendar=%s, timezone=%s, '
+        'revision=revision+1 WHERE id=%s')
+    SKIP_UPDATE = "UPDATE schedules SET state='expired', reason='room-not-approved', ended_at=%s WHERE id=%s"
+    SKIP_UPDATE_2 = 'UPDATE schedules SET due=%s WHERE id=%s'
+    PROPOSED_BY_SELECT = (
+        'SELECT id FROM schedules WHERE tenant=%s AND subject=%s AND conversation=%s AND proposer_run=%s')
+    CHAIN_SELECT = 'SELECT * FROM schedule_turns WHERE message=%s'
+    BACK_OFF_UPDATE = (
+        "UPDATE schedules SET due=%s, stopped_reason=%s, stopped_at=%s WHERE id=%s AND state='pending'")
+    STOPPED_UPDATE = (
+        'UPDATE schedules SET stopped_reason=%s, stopped_at=%s WHERE id=(\n                SELECT schedule '
+        'FROM schedule_turns WHERE message=%s)')
+    EXPIRE_BOT_UPDATE = (
+        "UPDATE schedules SET state='expired', reason=%s, ended_at=%s WHERE tenant=%s AND subject=%s\n       "
+        "         AND bot=%s AND state='pending' ")
+    FINISHED_SELECT = 'SELECT state, reason, fired_at FROM schedules WHERE id=%s'
+    EXPIRE_UPDATE = (
+        "UPDATE schedules SET state='expired', reason=%s, ended_at=%s WHERE id=%s AND state='pending'")
+    EXPIRED_SCHEDULES_PAGE_SELECT = (
+        'SELECT subject, conversation, id, coalesce(ended_at, fired_at, created) FROM schedules WHERE '
+        "tenant=%s AND state!='pending'\n            AND coalesce(ended_at, fired_at, created)<%s AND "
+        '(coalesce(ended_at, fired_at, created)>%s OR (coalesce(ended_at, fired_at, created)=%s AND id>%s)) '
+        'ORDER BY coalesce(ended_at, fired_at, created), id LIMIT %s')
+    EXPIRE_SCHEDULE_DELETE = 'DELETE FROM schedule_turns WHERE schedule=%s'
+    EXPIRE_SCHEDULE_DELETE_2 = 'DELETE FROM schedules WHERE id=%s'
+    EXPIRE_SCHEDULE_SELECT = (
+        'SELECT state, coalesce(ended_at, fired_at, created) AS ended FROM schedules WHERE id=%s AND '
+        'tenant=%s')
+    ERASE_MEMBER_TURNS_DELETE = (
+        'DELETE FROM schedule_turns WHERE schedule IN (SELECT id FROM schedules WHERE tenant=%s AND '
+        'subject=%s)')
+    ERASE_MEMBER_DELETE = 'DELETE FROM schedules WHERE tenant=%s AND subject=%s'
+    LINK_ROWS_SELECT = (
+        'SELECT s.id, t.started, s.state FROM schedule_turns t JOIN schedules s ON s.id=t.schedule WHERE '
+        's.tenant=%s AND s.subject=%s AND s.conversation=%s AND t.message=%s LIMIT 2')
+    LINK_ROWS_SELECT_2 = (
+        'SELECT id, fired_at, state FROM schedules WHERE tenant=%s AND subject=%s AND conversation=%s AND '
+        'fired_message=%s LIMIT 2')
+    FORGET_SCHEDULE_LINK_UPDATE = 'UPDATE schedules SET fired_message=NULL WHERE id=%s'
+    FORGET_SCHEDULE_LINK_DELETE = 'DELETE FROM schedule_turns WHERE message=%s AND schedule=%s'
+    EXPIRED_LINKS_CHAIN_FIRST = (
+        'SELECT s.subject,s.conversation,t.message,t.started FROM schedule_turns t JOIN schedules s ON '
+        's.id=t.schedule WHERE s.tenant=%s AND t.message IS NOT NULL AND t.started<%s ORDER BY '
+        't.started,t.message LIMIT %s')
+    EXPIRED_LINKS_CHAIN_AFTER = (
+        'SELECT s.subject,s.conversation,t.message,t.started FROM schedule_turns t JOIN schedules s ON '
+        's.id=t.schedule WHERE s.tenant=%s AND t.message IS NOT NULL AND t.started<%s AND (t.started>%s OR '
+        '(t.started=%s AND t.message>%s)) ORDER BY t.started,t.message LIMIT %s')
+    EXPIRED_LINKS_FIRED_FIRST = (
+        'SELECT s.subject,s.conversation,s.fired_message,s.fired_at FROM schedules s WHERE s.tenant=%s AND '
+        's.fired_message IS NOT NULL AND s.fired_at<%s ORDER BY s.fired_at,s.fired_message LIMIT %s')
+    EXPIRED_LINKS_FIRED_AFTER = (
+        'SELECT s.subject,s.conversation,s.fired_message,s.fired_at FROM schedules s WHERE s.tenant=%s AND '
+        's.fired_message IS NOT NULL AND s.fired_at<%s AND (s.fired_at>%s OR (s.fired_at=%s AND '
+        's.fired_message>%s)) ORDER BY s.fired_at,s.fired_message LIMIT %s')

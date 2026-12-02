@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "scripts/prepare_guest_io.py": "operator command: host setup for guest I/O accounting"
+ }
+}

@@ -1,0 +1,33 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.uv-tools/
+.demo-venvs/
+build/
+.pytest_cache/
+db.sqlite3
+.env
+.artifacts/
+test-shard-*.log
+frontend/node_modules/
+frontend/test-results/
+frontend/playwright-report/
+# The built frontend (2026-10-11): npm --prefix frontend run build writes it;
+# CI, the test runner, and each deploy build it from the commit.
+tenancy/static/tenancy/chat-assets/
+tenancy/templates/tenancy/chat_assets.html
+tenancy/templates/tenancy/security_assets.html
+# ADR 0224: the page runtime includes, written by the same build.
+tenancy/templates/tenancy/page_runtime.html
+tenancy/templates/tenancy/page_frame_assets.html
+# The build facts of the About box; each deploy writes its own.
+control_plane/build-info.json
+control_plane/release-info.json
+
+# Synthetic TLS material for the disposable CI PostgreSQL service.
+.ci-postgresql/
+
+# The release build's scan of the platform skill seeds.
+/seed-scan.json
+/skill-scanner/

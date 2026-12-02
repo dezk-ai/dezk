@@ -1,0 +1,8 @@
+{
+  "EncryptedClientHelloEnabled": false,
+  "SearchContentSharingSettings": 1,
+  "DownloadDirectory": "/run/workspace/home/Downloads",
+  "PromptForDownloadLocation": false,
+  "PrintingEnabled": true,
+  "CommandLineFlagSecurityWarningsEnabled": false
+}

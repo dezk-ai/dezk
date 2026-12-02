@@ -1,0 +1,1219 @@
+{
+  "packages": [
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "annotated_doc-0.0.5.dist-info/licenses/LICENSE"
+      ],
+      "name": "annotated-doc",
+      "version": "0.0.5",
+      "wheel": "annotated_doc-0.0.5-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": "MIT",
+      "license_files": [
+        "annotated_types-0.8.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "annotated-types",
+      "version": "0.8.0",
+      "wheel": "annotated_types-0.8.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "anyio-4.14.2.dist-info/licenses/LICENSE"
+      ],
+      "name": "anyio",
+      "version": "4.14.2",
+      "wheel": "anyio-4.14.2-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "attrs-26.1.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "attrs",
+      "version": "26.1.0",
+      "wheel": "attrs-26.1.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "browser_harness-0.1.13.dist-info/licenses/LICENSE"
+      ],
+      "name": "browser-harness",
+      "version": "0.1.13",
+      "wheel": "browser_harness-0.1.13-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": "MIT",
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "cdp_use-1.4.5.dist-info/licenses/LICENSE"
+      ],
+      "name": "cdp-use",
+      "version": "1.4.5",
+      "wheel": "cdp_use-1.4.5-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MPL-2.0",
+      "legacy_license": "MPL-2.0",
+      "license_classifiers": [
+        "OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "certifi-2026.10.19.dist-info/licenses/LICENSE"
+      ],
+      "name": "certifi",
+      "version": "2026.10.19",
+      "wheel": "certifi-2026.10.19-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT-0",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT-0",
+      "license_files": [
+        "cffi-2.1.1.dist-info/licenses/",
+        "cffi-2.1.1.dist-info/licenses/LICENSE"
+      ],
+      "name": "cffi",
+      "version": "2.1.1",
+      "wheel": "cffi-2.1.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": "MIT",
+      "license_classifiers": [],
+      "license_expression": null,
+      "license_files": [
+        "charset_normalizer-3.5.1.dist-info/licenses/",
+        "charset_normalizer-3.5.1.dist-info/licenses/LICENSE"
+      ],
+      "name": "charset-normalizer",
+      "version": "3.5.1",
+      "wheel": "charset_normalizer-3.5.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "BSD-3-Clause",
+      "license_files": [
+        "click-8.4.2.dist-info/licenses/LICENSE.txt"
+      ],
+      "name": "click",
+      "version": "8.4.2",
+      "wheel": "click-8.4.2-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT License",
+      "legacy_license": "MIT License",
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "croniter-6.0.0.dist-info/LICENSE"
+      ],
+      "name": "croniter",
+      "version": "6.0.0",
+      "wheel": "croniter-6.0.0-py2.py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache-2.0 OR BSD-3-Clause",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "Apache-2.0 OR BSD-3-Clause",
+      "license_files": [
+        "cryptography-50.0.1.dist-info/licenses/",
+        "cryptography-50.0.1.dist-info/licenses/LICENSE",
+        "cryptography-50.0.1.dist-info/licenses/LICENSE.APACHE",
+        "cryptography-50.0.1.dist-info/licenses/LICENSE.BSD"
+      ],
+      "name": "cryptography",
+      "version": "50.0.1",
+      "wheel": "cryptography-50.0.1-cp311-abi3-manylinux_2_34_x86_64.whl"
+    },
+    {
+      "declared_license": "Apache License, Version 2.0",
+      "legacy_license": "Apache License, Version 2.0",
+      "license_classifiers": [
+        "OSI Approved :: Apache Software License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "distro-1.9.0.dist-info/LICENSE"
+      ],
+      "name": "distro",
+      "version": "1.9.0",
+      "wheel": "distro-1.9.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "fastapi-0.133.1.dist-info/licenses/LICENSE"
+      ],
+      "name": "fastapi",
+      "version": "0.133.1",
+      "wheel": "fastapi-0.133.1-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": "MIT",
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [],
+      "name": "fetch-use",
+      "version": "0.4.0",
+      "wheel": "fetch_use-0.4.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache-2.0",
+      "legacy_license": "Apache-2.0",
+      "license_classifiers": [],
+      "license_expression": null,
+      "license_files": [
+        "fire-0.7.1.dist-info/licenses/LICENSE"
+      ],
+      "name": "fire",
+      "version": "0.7.1",
+      "wheel": "fire-0.7.1-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [],
+      "name": "firecrawl-anydoc",
+      "version": "0.2.4",
+      "wheel": "firecrawl_anydoc-0.2.4-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "declared_license": "Apache 2.0",
+      "legacy_license": "Apache 2.0",
+      "license_classifiers": [
+        "OSI Approved :: Apache Software License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "google_api_core-2.34.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "google-api-core",
+      "version": "2.34.0",
+      "wheel": "google_api_core-2.34.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache 2.0",
+      "legacy_license": "Apache 2.0",
+      "license_classifiers": [
+        "OSI Approved :: Apache Software License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "google_api_python_client-2.194.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "google-api-python-client",
+      "version": "2.194.0",
+      "wheel": "google_api_python_client-2.194.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache 2.0",
+      "legacy_license": "Apache 2.0",
+      "license_classifiers": [
+        "OSI Approved :: Apache Software License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "google_auth-2.55.1.dist-info/licenses/LICENSE"
+      ],
+      "name": "google-auth",
+      "version": "2.55.1",
+      "wheel": "google_auth-2.55.1-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache 2.0",
+      "legacy_license": "Apache 2.0",
+      "license_classifiers": [
+        "OSI Approved :: Apache Software License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "google_auth_httplib2-0.3.1.dist-info/licenses/LICENSE"
+      ],
+      "name": "google-auth-httplib2",
+      "version": "0.3.1",
+      "wheel": "google_auth_httplib2-0.3.1-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache 2.0",
+      "legacy_license": "Apache 2.0",
+      "license_classifiers": [
+        "OSI Approved :: Apache Software License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "google_auth_oauthlib-1.3.1.dist-info/licenses/LICENSE"
+      ],
+      "name": "google-auth-oauthlib",
+      "version": "1.3.1",
+      "wheel": "google_auth_oauthlib-1.3.1-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache 2.0",
+      "legacy_license": "Apache 2.0",
+      "license_classifiers": [
+        "OSI Approved :: Apache Software License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "googleapis_common_protos-1.75.1.dist-info/licenses/LICENSE"
+      ],
+      "name": "googleapis-common-protos",
+      "version": "1.75.1",
+      "wheel": "googleapis_common_protos-1.75.1-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": "MIT",
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "h11-0.16.0.dist-info/licenses/LICENSE.txt"
+      ],
+      "name": "h11",
+      "version": "0.16.0",
+      "wheel": "h11-0.16.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": null,
+      "license_classifiers": [
+        "OSI Approved :: BSD License"
+      ],
+      "license_expression": "BSD-3-Clause",
+      "license_files": [
+        "httpcore-1.0.9.dist-info/licenses/LICENSE.md"
+      ],
+      "name": "httpcore",
+      "version": "1.0.9",
+      "wheel": "httpcore-1.0.9-py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": null,
+      "license_classifiers": [
+        "OSI Approved :: BSD License"
+      ],
+      "license_expression": "BSD-3-Clause",
+      "license_files": [
+        "httpcore2-2.12.0.dist-info/licenses/LICENSE.md"
+      ],
+      "name": "httpcore2",
+      "version": "2.12.0",
+      "wheel": "httpcore2-2.12.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": "MIT",
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "httplib2-0.32.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "httplib2",
+      "version": "0.32.0",
+      "wheel": "httplib2-0.32.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "httptools-0.8.0.dist-info/licenses/",
+        "httptools-0.8.0.dist-info/licenses/LICENSE",
+        "httptools-0.8.0.dist-info/licenses/vendor/",
+        "httptools-0.8.0.dist-info/licenses/vendor/http-parser/",
+        "httptools-0.8.0.dist-info/licenses/vendor/http-parser/LICENSE-MIT",
+        "httptools-0.8.0.dist-info/licenses/vendor/llhttp/",
+        "httptools-0.8.0.dist-info/licenses/vendor/llhttp/LICENSE"
+      ],
+      "name": "httptools",
+      "version": "0.8.0",
+      "wheel": "httptools-0.8.0-cp314-cp314-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": "BSD-3-Clause",
+      "license_classifiers": [
+        "OSI Approved :: BSD License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "httpx-0.28.1.dist-info/licenses/LICENSE.md"
+      ],
+      "name": "httpx",
+      "version": "0.28.1",
+      "wheel": "httpx-0.28.1-py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": null,
+      "license_classifiers": [
+        "OSI Approved :: BSD License"
+      ],
+      "license_expression": "BSD-3-Clause",
+      "license_files": [
+        "httpx2-2.12.0.dist-info/licenses/LICENSE.md"
+      ],
+      "name": "httpx2",
+      "version": "2.12.0",
+      "wheel": "httpx2-2.12.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "BSD-3-Clause",
+      "license_files": [
+        "idna-3.19.dist-info/licenses/LICENSE.md"
+      ],
+      "name": "idna",
+      "version": "3.19",
+      "wheel": "idna-3.19-py3-none-any.whl"
+    },
+    {
+      "declared_license": "OSI Approved :: BSD License",
+      "legacy_license": null,
+      "license_classifiers": [
+        "OSI Approved :: BSD License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "jinja2-3.1.6.dist-info/licenses/LICENSE.txt"
+      ],
+      "name": "Jinja2",
+      "version": "3.1.6",
+      "wheel": "jinja2-3.1.6-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "jiter-0.16.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "jiter",
+      "version": "0.16.0",
+      "wheel": "jiter-0.16.0-cp314-cp314-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "jsonschema-4.26.0.dist-info/licenses/COPYING"
+      ],
+      "name": "jsonschema",
+      "version": "4.26.0",
+      "wheel": "jsonschema-4.26.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "jsonschema_specifications-2025.9.1.dist-info/licenses/COPYING"
+      ],
+      "name": "jsonschema-specifications",
+      "version": "2025.9.1",
+      "wheel": "jsonschema_specifications-2025.9.1-py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "BSD-3-Clause",
+      "license_files": [
+        "markdown-3.10.2.dist-info/licenses/LICENSE.md"
+      ],
+      "name": "Markdown",
+      "version": "3.10.2",
+      "wheel": "markdown-3.10.2-py3-none-any.whl"
+    },
+    {
+      "declared_license": "OSI Approved :: MIT License",
+      "legacy_license": null,
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "markdown_it_py-4.2.0.dist-info/licenses/LICENSE",
+        "markdown_it_py-4.2.0.dist-info/licenses/LICENSE.markdown-it"
+      ],
+      "name": "markdown-it-py",
+      "version": "4.2.0",
+      "wheel": "markdown_it_py-4.2.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "BSD-3-Clause",
+      "license_files": [
+        "markupsafe-3.0.3.dist-info/licenses/",
+        "markupsafe-3.0.3.dist-info/licenses/LICENSE.txt"
+      ],
+      "name": "MarkupSafe",
+      "version": "3.0.3",
+      "wheel": "markupsafe-3.0.3-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": "MIT",
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "mcp-2.3.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "mcp",
+      "version": "2.3.0",
+      "wheel": "mcp-2.3.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": "MIT",
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "mcp_types-2.3.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "mcp-types",
+      "version": "2.3.0",
+      "wheel": "mcp_types-2.3.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "OSI Approved :: MIT License",
+      "legacy_license": null,
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "mdurl-0.1.2.dist-info/LICENSE"
+      ],
+      "name": "mdurl",
+      "version": "0.1.2",
+      "wheel": "mdurl-0.1.2-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache-2.0",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "Apache-2.0",
+      "license_files": [
+        "nemo_relay-0.10.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "nemo-relay",
+      "version": "0.10.0",
+      "wheel": "nemo_relay-0.10.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": "BSD-3-Clause",
+      "license_classifiers": [],
+      "license_expression": null,
+      "license_files": [
+        "oauthlib-4.0.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "oauthlib",
+      "version": "4.0.0",
+      "wheel": "oauthlib-4.0.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache-2.0",
+      "legacy_license": "Apache-2.0",
+      "license_classifiers": [
+        "OSI Approved :: Apache Software License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "openai-2.24.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "openai",
+      "version": "2.24.0",
+      "wheel": "openai-2.24.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache-2.0",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "Apache-2.0",
+      "license_files": [
+        "opentelemetry_api-1.45.1.dist-info/licenses/LICENSE"
+      ],
+      "name": "opentelemetry-api",
+      "version": "1.45.1",
+      "wheel": "opentelemetry_api-1.45.1-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache-2.0 OR BSD-2-Clause",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "Apache-2.0 OR BSD-2-Clause",
+      "license_files": [
+        "packaging-26.0.dist-info/licenses/LICENSE",
+        "packaging-26.0.dist-info/licenses/LICENSE.APACHE",
+        "packaging-26.0.dist-info/licenses/LICENSE.BSD"
+      ],
+      "name": "packaging",
+      "version": "26.0",
+      "wheel": "packaging-26.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
+      "legacy_license": null,
+      "license_classifiers": [
+        "OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "pathspec-1.1.1.dist-info/licenses/LICENSE"
+      ],
+      "name": "pathspec",
+      "version": "1.1.1",
+      "wheel": "pathspec-1.1.1-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT-CMU",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT-CMU",
+      "license_files": [
+        "pillow-13.0.0.dist-info/licenses/",
+        "pillow-13.0.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "pillow",
+      "version": "13.0.0",
+      "wheel": "pillow-13.0.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+    },
+    {
+      "declared_license": "OSI Approved :: BSD License",
+      "legacy_license": null,
+      "license_classifiers": [
+        "OSI Approved :: BSD License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "prompt_toolkit-3.0.52.dist-info/licenses/AUTHORS.rst",
+        "prompt_toolkit-3.0.52.dist-info/licenses/LICENSE"
+      ],
+      "name": "prompt_toolkit",
+      "version": "3.0.52",
+      "wheel": "prompt_toolkit-3.0.52-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache 2.0",
+      "legacy_license": "Apache 2.0",
+      "license_classifiers": [
+        "OSI Approved :: Apache Software License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "proto_plus-1.28.3.dist-info/licenses/LICENSE"
+      ],
+      "name": "proto-plus",
+      "version": "1.28.3",
+      "wheel": "proto_plus-1.28.3-py3-none-any.whl"
+    },
+    {
+      "declared_license": "3-Clause BSD License",
+      "legacy_license": "3-Clause BSD License",
+      "license_classifiers": [],
+      "license_expression": null,
+      "license_files": [
+        "protobuf-6.33.6.dist-info/LICENSE"
+      ],
+      "name": "protobuf",
+      "version": "6.33.6",
+      "wheel": "protobuf-6.33.6-cp39-abi3-manylinux2014_x86_64.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": "BSD-3-Clause",
+      "license_classifiers": [],
+      "license_expression": null,
+      "license_files": [
+        "psutil-7.2.2.dist-info/LICENSE"
+      ],
+      "name": "psutil",
+      "version": "7.2.2",
+      "wheel": "psutil-7.2.2-cp36-abi3-manylinux2010_x86_64.manylinux_2_12_x86_64.manylinux_2_28_x86_64.whl"
+    },
+    {
+      "declared_license": "OSI Approved :: ISC License (ISCL)",
+      "legacy_license": null,
+      "license_classifiers": [
+        "OSI Approved :: ISC License (ISCL)"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "ptyprocess-0.7.0.dist-info/LICENSE"
+      ],
+      "name": "ptyprocess",
+      "version": "0.7.0",
+      "wheel": "ptyprocess-0.7.0-py2.py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD-2-Clause",
+      "legacy_license": "BSD-2-Clause",
+      "license_classifiers": [],
+      "license_expression": null,
+      "license_files": [
+        "pyasn1-0.6.4.dist-info/licenses/LICENSE.rst"
+      ],
+      "name": "pyasn1",
+      "version": "0.6.4",
+      "wheel": "pyasn1-0.6.4-py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD",
+      "legacy_license": "BSD",
+      "license_classifiers": [
+        "OSI Approved :: BSD License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "pyasn1_modules-0.4.2.dist-info/licenses/LICENSE.txt"
+      ],
+      "name": "pyasn1_modules",
+      "version": "0.4.2",
+      "wheel": "pyasn1_modules-0.4.2-py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "BSD-3-Clause",
+      "license_files": [
+        "pycparser-3.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "pycparser",
+      "version": "3.0",
+      "wheel": "pycparser-3.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "pydantic-2.13.4.dist-info/licenses/LICENSE"
+      ],
+      "name": "pydantic",
+      "version": "2.13.4",
+      "wheel": "pydantic-2.13.4-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "pydantic_core-2.46.4.dist-info/licenses/LICENSE"
+      ],
+      "name": "pydantic_core",
+      "version": "2.46.4",
+      "wheel": "pydantic_core-2.46.4-cp314-cp314-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "declared_license": "BSD-2-Clause",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "BSD-2-Clause",
+      "license_files": [
+        "pygments-2.21.0.dist-info/licenses/AUTHORS",
+        "pygments-2.21.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "Pygments",
+      "version": "2.21.0",
+      "wheel": "pygments-2.21.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "pyjwt-2.15.1.dist-info/licenses/AUTHORS.rst",
+        "pyjwt-2.15.1.dist-info/licenses/LICENSE"
+      ],
+      "name": "PyJWT",
+      "version": "2.15.1",
+      "wheel": "pyjwt-2.15.1-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "pyparsing-3.3.2.dist-info/licenses/LICENSE"
+      ],
+      "name": "pyparsing",
+      "version": "3.3.2",
+      "wheel": "pyparsing-3.3.2-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Dual License",
+      "legacy_license": "Dual License",
+      "license_classifiers": [
+        "OSI Approved :: BSD License",
+        "OSI Approved :: Apache Software License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "python_dateutil-2.9.0.post0.dist-info/LICENSE"
+      ],
+      "name": "python-dateutil",
+      "version": "2.9.0.post0",
+      "wheel": "python_dateutil-2.9.0.post0-py2.py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": "BSD-3-Clause",
+      "license_classifiers": [],
+      "license_expression": null,
+      "license_files": [
+        "python_dotenv-1.2.2.dist-info/licenses/LICENSE"
+      ],
+      "name": "python-dotenv",
+      "version": "1.2.2",
+      "wheel": "python_dotenv-1.2.2-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache-2.0",
+      "legacy_license": null,
+      "license_classifiers": [
+        "OSI Approved :: Apache Software License"
+      ],
+      "license_expression": "Apache-2.0",
+      "license_files": [
+        "python_multipart-0.0.32.dist-info/licenses/LICENSE.txt"
+      ],
+      "name": "python-multipart",
+      "version": "0.0.32",
+      "wheel": "python_multipart-0.0.32-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": "MIT",
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "pytz-2026.3.post1.dist-info/LICENSE.txt"
+      ],
+      "name": "pytz",
+      "version": "2026.3.post1",
+      "wheel": "pytz-2026.3.post1-py2.py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "referencing-0.37.0.dist-info/licenses/COPYING"
+      ],
+      "name": "referencing",
+      "version": "0.37.0",
+      "wheel": "referencing-0.37.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache-2.0",
+      "legacy_license": "Apache-2.0",
+      "license_classifiers": [
+        "OSI Approved :: Apache Software License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "requests-2.33.0.dist-info/licenses/LICENSE",
+        "requests-2.33.0.dist-info/licenses/NOTICE"
+      ],
+      "name": "requests",
+      "version": "2.33.0",
+      "wheel": "requests-2.33.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "ISC",
+      "legacy_license": "ISC",
+      "license_classifiers": [
+        "OSI Approved :: BSD License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "requests_oauthlib-2.0.0.dist-info/LICENSE"
+      ],
+      "name": "requests-oauthlib",
+      "version": "2.0.0",
+      "wheel": "requests_oauthlib-2.0.0-py2.py3-none-any.whl"
+    },
+    {
+      "declared_license": "UNKNOWN",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": null,
+      "license_files": [
+        "resvg_py-0.4.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "resvg_py",
+      "version": "0.4.0",
+      "wheel": "resvg_py-0.4.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": "MIT",
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "rich-14.3.3.dist-info/licenses/LICENSE"
+      ],
+      "name": "rich",
+      "version": "14.3.3",
+      "wheel": "rich-14.3.3-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "rpds_py-2026.6.3.dist-info/licenses/LICENSE"
+      ],
+      "name": "rpds-py",
+      "version": "2026.6.3",
+      "wheel": "rpds_py-2026.6.3-cp314-cp314-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "declared_license": "MIT license",
+      "legacy_license": null,
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": "MIT license",
+      "license_files": [
+        "ruamel.yaml-0.18.16.dist-info/licenses/LICENSE"
+      ],
+      "name": "ruamel.yaml",
+      "version": "0.18.16",
+      "wheel": "ruamel.yaml-0.18.16-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": "MIT",
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "ruamel_yaml_clib-0.2.15.dist-info/licenses/",
+        "ruamel_yaml_clib-0.2.15.dist-info/licenses/LICENSE"
+      ],
+      "name": "ruamel.yaml.clib",
+      "version": "0.2.15",
+      "wheel": "ruamel_yaml_clib-0.2.15-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": "MIT",
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "six-1.17.0.dist-info/LICENSE"
+      ],
+      "name": "six",
+      "version": "1.17.0",
+      "wheel": "six-1.17.0-py2.py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT OR Apache-2.0",
+      "legacy_license": "MIT OR Apache-2.0",
+      "license_classifiers": [
+        "OSI Approved :: MIT License",
+        "OSI Approved :: Apache Software License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "sniffio-1.3.1.dist-info/LICENSE",
+        "sniffio-1.3.1.dist-info/LICENSE.APACHE2",
+        "sniffio-1.3.1.dist-info/LICENSE.MIT"
+      ],
+      "name": "sniffio",
+      "version": "1.3.1",
+      "wheel": "sniffio-1.3.1-py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": "BSD-3-Clause",
+      "license_classifiers": [],
+      "license_expression": null,
+      "license_files": [
+        "snowballstemmer-3.1.1.dist-info/licenses/COPYING"
+      ],
+      "name": "snowballstemmer",
+      "version": "3.1.1",
+      "wheel": "snowballstemmer-3.1.1-py3-none-any.whl"
+    },
+    {
+      "declared_license": "OSI Approved :: MIT License",
+      "legacy_license": null,
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "socksio-1.0.0.dist-info/LICENSE"
+      ],
+      "name": "socksio",
+      "version": "1.0.0",
+      "wheel": "socksio-1.0.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "BSD-3-Clause",
+      "license_files": [
+        "sse_starlette-3.4.8.dist-info/licenses/AUTHORS",
+        "sse_starlette-3.4.8.dist-info/licenses/LICENSE"
+      ],
+      "name": "sse-starlette",
+      "version": "3.4.8",
+      "wheel": "sse_starlette-3.4.8-py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "BSD-3-Clause",
+      "license_files": [
+        "starlette-1.3.1.dist-info/licenses/LICENSE.md"
+      ],
+      "name": "starlette",
+      "version": "1.3.1",
+      "wheel": "starlette-1.3.1-py3-none-any.whl"
+    },
+    {
+      "declared_license": "Apache 2.0",
+      "legacy_license": "Apache 2.0",
+      "license_classifiers": [
+        "OSI Approved :: Apache Software License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "tenacity-9.1.4.dist-info/licenses/LICENSE"
+      ],
+      "name": "tenacity",
+      "version": "9.1.4",
+      "wheel": "tenacity-9.1.4-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "termcolor-3.3.0.dist-info/licenses/COPYING.txt"
+      ],
+      "name": "termcolor",
+      "version": "3.3.0",
+      "wheel": "termcolor-3.3.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "OSI Approved :: MIT License",
+      "legacy_license": null,
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "tomli_w-1.2.0.dist-info/LICENSE"
+      ],
+      "name": "tomli_w",
+      "version": "1.2.0",
+      "wheel": "tomli_w-1.2.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MPL-2.0 AND MIT",
+      "legacy_license": "MPL-2.0 AND MIT",
+      "license_classifiers": [],
+      "license_expression": null,
+      "license_files": [
+        "tqdm-4.70.0.dist-info/licenses/LICENCE"
+      ],
+      "name": "tqdm",
+      "version": "4.70.0",
+      "wheel": "tqdm-4.70.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "truststore-0.10.4.dist-info/licenses/LICENSE"
+      ],
+      "name": "truststore",
+      "version": "0.10.4",
+      "wheel": "truststore-0.10.4-py3-none-any.whl"
+    },
+    {
+      "declared_license": "PSF-2.0",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "PSF-2.0",
+      "license_files": [
+        "typing_extensions-4.16.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "typing_extensions",
+      "version": "4.16.0",
+      "wheel": "typing_extensions-4.16.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "typing_inspection-0.4.4.dist-info/licenses/LICENSE"
+      ],
+      "name": "typing-inspection",
+      "version": "0.4.4",
+      "wheel": "typing_inspection-0.4.4-py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD 3-Clause OR Apache-2.0",
+      "legacy_license": "BSD 3-Clause OR Apache-2.0",
+      "license_classifiers": [],
+      "license_expression": null,
+      "license_files": [
+        "uritemplate-4.2.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "uritemplate",
+      "version": "4.2.0",
+      "wheel": "uritemplate-4.2.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "urllib3-2.8.0.dist-info/licenses/LICENSE.txt"
+      ],
+      "name": "urllib3",
+      "version": "2.8.0",
+      "wheel": "urllib3-2.8.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "BSD-3-Clause",
+      "license_files": [
+        "uvicorn-0.41.0.dist-info/licenses/LICENSE.md"
+      ],
+      "name": "uvicorn",
+      "version": "0.41.0",
+      "wheel": "uvicorn-0.41.0-py3-none-any.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": "MIT",
+      "license_classifiers": [
+        "OSI Approved :: MIT License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "watchfiles-1.2.0.dist-info/licenses/LICENSE"
+      ],
+      "name": "watchfiles",
+      "version": "1.2.0",
+      "wheel": "watchfiles-1.2.0-cp314-cp314-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "declared_license": "MIT",
+      "legacy_license": null,
+      "license_classifiers": [],
+      "license_expression": "MIT",
+      "license_files": [
+        "wcwidth-0.8.2.dist-info/licenses/LICENSE"
+      ],
+      "name": "wcwidth",
+      "version": "0.8.2",
+      "wheel": "wcwidth-0.8.2-py3-none-any.whl"
+    },
+    {
+      "declared_license": "BSD-3-Clause",
+      "legacy_license": "BSD-3-Clause",
+      "license_classifiers": [
+        "OSI Approved :: BSD License"
+      ],
+      "license_expression": null,
+      "license_files": [
+        "websockets-15.0.1.dist-info/LICENSE"
+      ],
+      "name": "websockets",
+      "version": "15.0.1",
+      "wheel": "websockets-15.0.1-py3-none-any.whl"
+    }
+  ],
+  "schema": 1
+}

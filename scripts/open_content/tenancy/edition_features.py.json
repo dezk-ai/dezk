@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "tenancy/edition_features.py", "count": 2, "reason": "#1412 TN1 and GT4, tree seams (#1502) as in tenancy/capabilities.py: offers_role takes no extension role in an open tree (open_tree()), and registry reads the edition registry of the tree's own edition; a tree with extensions reads its role grant part and its feature groups with DEZK_EDITION=commercial, whatever the environment says, and refuses (EditionRefused) when the part is missing. A hand-set DEZK_EDITION=open changes neither: settings.FEATURES holds the groups of the tree's own edition (own_edition, #1412 R20 ED2), and an open tree offers none. The commercial roles and groups are in the extension."}
+ ]
+}

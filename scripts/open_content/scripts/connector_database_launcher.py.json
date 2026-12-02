@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "scripts/connector_database_launcher.py", "count": 1, "reason": "#1412 WRONG REASON 8 of the tenth audit, a tree seam (#1502): an open tree (open_tree()) takes the open answer; a tree with extensions reads its named part (delivery_providers) with DEZK_EDITION=commercial, whatever the environment says. Without the part it delivers only the open connector services, so the lookup only narrows. The commercial code is in the part."}
+ ]
+}

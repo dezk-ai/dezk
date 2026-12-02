@@ -1,0 +1,14 @@
+/* ADR 0178 console type: the OFL font files, shared with every tenant page. */
+@font-face{font-family:"Console Plex";src:url('./operator-fonts/plex-sans-condensed-400.ttf') format('truetype');font-weight:400;font-display:swap}
+@font-face{font-family:"Console Plex";src:url('./operator-fonts/plex-sans-condensed-500.ttf') format('truetype');font-weight:500 700;font-display:swap}
+@font-face{font-family:"Console Mono";src:url('./operator-fonts/jetbrains-mono-400.ttf') format('truetype');font-weight:400;font-display:swap}
+@font-face{font-family:"Console Mono";src:url('./operator-fonts/jetbrains-mono-500.ttf') format('truetype');font-weight:500 700;font-display:swap}
+/* The shared product mark follows the page's foreground in every theme. */
+.dezk-mark{display:inline-block;flex:none;width:24px;height:24px;background:currentColor;mask:url('./dezk-mark.svg') center/contain no-repeat;-webkit-mask:url('./dezk-mark.svg') center/contain no-repeat;vertical-align:middle}
+.dezk-brand{display:inline-flex;align-items:center;gap:10px;color:var(--text,#e8e8ec);font-family:"Console Plex","Arial Narrow",ui-sans-serif,system-ui,sans-serif;font-size:20px;font-weight:600;line-height:1.2;letter-spacing:0;white-space:nowrap;text-decoration:none}
+.brand.dezk-brand{padding-left:0}
+.login-card .brand.dezk-brand{display:flex;font-size:20px;color:var(--text)}
+.rail-top .brand.dezk-mark{width:24px;height:24px;padding-left:0;color:var(--text)}
+.skill-hub-brand.dezk-brand{color:var(--hub-ink);font-size:20px;font-weight:700}
+.skill-hub-brand.dezk-brand span{color:inherit;font-size:inherit}
+.public-links{margin:0 auto 32px;text-align:center;font-size:12px;color:var(--muted)}.public-links a{color:var(--muted);text-decoration:underline}

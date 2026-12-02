@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/workspace_files.py", "count": 1, "reason": "#1412 R21 Q43, a tree seam (#1502): an open tree (open_tree()) sends the outcome fields of a workspace file effect to its NullAudit, which records nothing; a tree with extensions takes its named part with DEZK_EDITION=commercial, whatever the environment says, and refuses (EditionRefused) when it is missing. The record composition is in the part (owner decision Q43)."}
+ ]
+}

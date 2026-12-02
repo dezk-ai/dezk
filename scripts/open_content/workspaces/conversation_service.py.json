@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/conversation_service.py", "count": 1, "reason": "#1412 R18-L3 RT1, a tree seam (#1502): an open tree (open_tree()) takes the open answer, which has no further part: its content service refuses every further publisher request, serves no further consumer role and reads its keys in process (#1412 R21 WR2); a tree with extensions takes its named part with DEZK_EDITION=commercial, whatever the environment says, and refuses (EditionRefused) when it is missing. The commercial code is in the part."}
+ ]
+}

@@ -1,0 +1,4 @@
+{% extends 'tenancy/base.html' %}{% load static %}{% block body %}
+<form id="csrf-source" hidden>{% csrf_token %}</form>
+<div id="app-root" data-bootstrap="{% url 'api-bootstrap' %}" data-login-url="{% url 'login' %}"><p class="muted" role="status">Loading your workspace…</p></div>
+{% include 'tenancy/chat_assets.html' %}<script src="{% static 'tenancy/app.js' %}" defer></script>{% endblock %}

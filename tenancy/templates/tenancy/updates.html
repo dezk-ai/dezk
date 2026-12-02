@@ -1,0 +1,38 @@
+{% extends 'tenancy/base.html' %}
+{% block title %}What's new{% endblock %}
+{% block body %}
+<main class="product-updates">
+  <header class="product-updates-head">
+    <a href="{% url 'home' %}{% if request.GET.client == 'standalone' %}?client=standalone{% endif %}">← Back to your workspace</a>
+    <span>{{ selected.organization.name }}</span>
+  </header>
+  <p class="eyebrow">PRODUCT UPDATES</p>
+  <h1>What's new</h1>
+  <p class="muted">Changes since the previous release. Some changes need a setting from your administrator.</p>
+  <article class="product-update" aria-labelledby="latest-update">
+    <div class="product-update-heading"><h2 id="latest-update">Latest update</h2></div>
+    <section aria-labelledby="updates-rooms"><h3 id="updates-rooms">Rooms</h3>
+      <ul>
+        <li><strong>Work together:</strong> Create or join a company room, add colleagues, set room instructions, and invite another member's agent with its owner's consent.</li>
+        <li><strong>Ask an agent:</strong> Choose an agent in the composer to ask it. A plain post that ends in a question mark tells you no agent will answer it, and the room remembers your last choice in this browser.</li>
+        <li><strong>Review before posting:</strong> An answer that read the agent owner's connected data waits for the owner's review before the room sees it.</li>
+        <li><strong>Manage people and rooms:</strong> A room's creator can remove a person, and the creator or last member can delete the room. Leaving, removing and deleting each ask first.</li>
+        <li><strong>Routines that post to a room:</strong> A routine pauses when the room's members change and alerts its owner, who approves it again to resume. Deleting a room ends its routines.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="updates-bots"><h3 id="updates-bots">Agents and models</h3>
+      <ul>
+        <li><strong>A model per agent:</strong> When your groups allow more than one model, pick each agent's model from the model pill or in Edit agent.</li>
+        <li><strong>Clearer cancels and routines:</strong> Cancelling your own turn says so, a routine reads as the time it runs, and the agent no longer acts later on a request you cancelled.</li>
+        <li><strong>Confirmations:</strong> Starting a new conversation and suspending a member each ask before acting.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="updates-workspace"><h3 id="updates-workspace">Workspace</h3>
+      <ul>
+        <li><strong>Faster page loads:</strong> The chat page avoids repeated policy work and loads the larger Network and Connectors administration panels when you open them.</li>
+        <li><strong>Release notes in Account:</strong> Both web interfaces now keep this page one click from your account menu.</li>
+      </ul>
+    </section>
+  </article>
+</main>
+{% endblock %}

@@ -1,0 +1,32 @@
+# gitleaks configuration for the published repository.
+# It keeps the default rules and allows only the exact values below.
+# Each value was reviewed on 2026-11-23 and is not a secret.
+# Add a value here only after a review; never allow a whole file.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Reviewed test values and public sample values"
+regexes = [
+  # RFC 6455 section 1.3 sample WebSocket key.
+  '''^dGhlIHNhbXBsZSBub25jZQ==$''',
+  # RFC 8291 section 5 sample Web Push authentication secret.
+  '''^BTBZMqHH6r4Tts7J_aSIgg$''',
+  # Test fixtures: fake keys that the tests check are refused or redacted.
+  '''^BSA-test-key-0123456789$''',
+  '''^BSA-secret-key-123$''',
+  '''^sk-abcdefghijklmnop1234$''',
+]
+
+[[allowlists]]
+description = "Model identifier in the settings fixture"
+condition = "AND"
+paths = ['''(?:^|/)publication/test_node_model_settings\.py$''']
+regexes = ['''^claude-haiku-4-5-20251001$''']
+
+[[allowlists]]
+description = "Canonical hostname in the DNS fixture"
+condition = "AND"
+paths = ['''(?:^|/)workspaces/test_hostname_public_dns\.py$''']
+regexes = ['''^e3794\.dsca\.akamaiedge\.net$''']

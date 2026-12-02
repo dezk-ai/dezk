@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "unreferenced_symbols", "file": "guest/workspace_files.py", "count": 1, "symbols": ["SKILL_SIZE_SECONDS"], "reason": "#1412 R20: guest image content. SKILL_SIZE_SECONDS has no caller (dead, not commercial). A change to this file changes the guest image, so it leaves with the next guest image change of this file, not with a gate change."}
+ ]
+}

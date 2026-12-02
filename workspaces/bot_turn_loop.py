@@ -1,0 +1,244 @@
+"""The agentic loop of a host-driven turn (ADR 0243 section 1).
+
+The loop builds each ``model.respond`` request that a guest would send, and calls
+``ModelBroker.respond_v2`` through ``respond``. The broker does not know which side
+built the request, so authority, review, the audit sink request, ledger and budget stay in one place.
+The loop chooses only what runs next.
+
+These are application guards. The broker boundary is the host model gateway, and the
+operating-system boundary is the per-user microVM.
+"""
+import json
+import sys
+import time
+from uuid import uuid5
+
+from guest.hermes.bridge import REQUEST_NAMESPACE
+from guest.hermes.catalog import BRIDGE_BY_NAME
+from guest.hermes.protocol import (
+    DELEGATE_BLOCKED_TOOLS, DELEGATE_TASK, MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, build_delegate_frame,
+    delegated_tasks,
+)
+from workspaces.firecracker import ProviderDenied
+from workspaces.model_protocol import MAX_RECORD_BYTES
+
+
+NOTE_TOOLS = ('memory', 'workspace_notes')
+CONTEXT_TOOLS = ('project_context', 'skills_list', 'skill_view')
+# ADR 0243: the plan of a turn lives on the host, so a plan needs no computer.
+HOST_STATE_TOOLS = ('todo_list',)
+
+
+def recorded(content, name):
+    """A result that a round can carry. The guest may return up to 256 KiB and a host web read has no
+    bound of its own, but a segment record holds at most MAX_RECORD_BYTES, and a larger one ended the turn
+    (stock quotes in a live run, 2026-11-12). The model reads the first part and a note that tells it to ask for less."""
+    if not isinstance(content, str):
+        return content
+    encoded = content.encode('utf-8')
+    if len(encoded) <= MAX_RECORD_BYTES:
+        return content
+    note = (f'\n[cut: the {name} result was {len(encoded) // 1024} KiB and a result holds at most '
+            f'{MAX_RECORD_BYTES // 1024} KiB. Ask for less, for example write the output to a file and read '
+            'one part of it.]')
+    return encoded[:MAX_RECORD_BYTES - len(note.encode('utf-8'))].decode('utf-8', 'ignore') + note
+
+
+def local_call(call):
+    """The inner call of a tool_call wrapper that names a tool the computer runs itself, or None.
+
+    The computer's tool runner sends every bridge call back to the host, which has no entry for a local
+    tool and refused it ("tool-not-admitted"). The computer runs the inner call; its result keeps the
+    wrapper's id and name, as the broker records a local tool reached through tool_call."""
+    from workspaces.model_broker import DEFERRED_LOCAL_GUEST_TOOLS
+    arguments = call.get('arguments')
+    if call['name'] != 'tool_call' or not isinstance(arguments, dict):
+        return None
+    # The declared shape holds one call in "calls"; the broker also takes that call alone.
+    calls = arguments.get('calls', [arguments])
+    if type(calls) is not list or len(calls) != 1 or not isinstance(calls[0], dict):
+        return None
+    inner = calls[0]
+    if inner.get('name') not in DEFERRED_LOCAL_GUEST_TOOLS or not isinstance(inner.get('arguments', {}), dict):
+        return None
+    return {'id': call['id'], 'name': inner['name'], 'arguments': inner.get('arguments', {})}
+
+
+def round_request_id(cache_label, round_number):
+    """The same identifier as the guest's, so that a turn keeps its ledger keys on either path."""
+    return str(uuid5(REQUEST_NAMESPACE, f'{cache_label}\0{round_number}'))
+
+
+class TurnLoop:
+    """Run one turn from its first round to a final outcome.
+
+    ``respond(request, deliver)`` runs one broker round and returns its terminal event.
+    ``run_guest_tool(call, round)`` returns the guest's result content.
+    ``run_host_tool(call, request)`` runs one host tool, whose result the host records.
+    """
+
+    def __init__(self, turn, tools, *, round_limit, respond, run_guest_tool, run_host_tool, respond_child=None,
+                 run_child_host_tool=None, run_note_tool=None, run_todo_tool=None, host_called=None,
+                 run_context_tool=None, correction_limit=None, final_continuation=None):
+        self.turn, self.tools = turn, tools
+        self.round_limit = round_limit  # The broker's bound limit; the turn event names none.
+        self.respond, self.run_guest_tool, self.run_host_tool = respond, run_guest_tool, run_host_tool
+        self.respond_child, self.run_child_host_tool = respond_child, run_child_host_tool
+        self.run_note_tool = run_note_tool
+        self.run_todo_tool = run_todo_tool
+        self.run_context_tool = run_context_tool
+        self.host_called = host_called or (lambda _name: False)  # ADR 0263: the host runs this tool itself.
+        # The broker's bound limit; the guest's turn event names at most two.
+        self.correction_limit = turn.get('correction_limit', 1) if correction_limit is None else correction_limit
+        self.corrections = 0
+        self.progress_since_correction = False
+        # ``final_continuation(round)`` says whether the broker's ledger made ``round`` the turn's one
+        # correction-limit final answer round. That continuation is not a correction: it is taken once, past
+        # the correction limit, and it ends the turn in a round with no tools. A final round whose reply was only
+        # a tool call written as text is run once more, so the ledger allows at most two.
+        self.final_continuation = final_continuation
+        self.final_taken = 0
+        self.round = 1
+        self.seen_calls = set()
+
+    def request(self, segment, tools=None):
+        return {'operation': 'model.respond', 'schema': 2,
+                'request': round_request_id(self.turn['cache_label'], self.round), 'round': self.round,
+                'segment': segment, 'tools': list(self.tools if tools is None else tools),
+                'argument_bytes': MAX_ARGUMENT_BYTES, 'answer_bytes': MAX_ANSWER_BYTES}
+
+    def child_tools(self):
+        """A delegated child's table: the turn's, without the tools that a child never has."""
+        return [item for item in self.tools if item['function']['name'] not in DELEGATE_BLOCKED_TOOLS]
+
+    async def guest_or_note(self, call, **options):
+        """ADR 0243 section 5: with the notes on the host, a note call needs no computer."""
+        if self.run_note_tool is not None and call['name'] in NOTE_TOOLS:
+            return await self.run_note_tool(call)
+        if self.run_todo_tool is not None and call['name'] in HOST_STATE_TOOLS:
+            return self.run_todo_tool(call)
+        if self.run_context_tool is not None and call['name'] in CONTEXT_TOOLS:
+            content = await self.run_context_tool(call)
+            if content is not None:
+                return content
+        return await self.run_guest_tool(call, self.round, **options)
+
+    async def run_task(self, call, index):
+        """ADR 0243 section 7: one delegated task, on the turn's one round sequence.
+        The result entry has the fields of Hermes's own ``delegate_task``."""
+        started, api_calls, segment = time.monotonic(), 0, []
+        entry = {'task_index': index, 'status': 'failed', 'summary': None}
+        while True:
+            # The parent needs the last round, so a child stops before it.
+            if self.round + 1 >= self.round_limit:
+                entry['error'] = 'No round remains for this delegated task.'
+                break
+            self.round += 1
+            request = self.request(segment, self.child_tools())
+            outcome, calls, host_results, text = await self.respond_child(
+                build_delegate_frame(call['id'], index, request))
+            api_calls += 1
+            if outcome == 'denied':
+                entry['error'] = 'The platform refused this delegated task.'
+                break
+            if outcome != 'tool_results_required':
+                entry.update(status='completed' if outcome == 'completed' else 'failed', summary=text,
+                             exit_reason=outcome)
+                # One closed operator line; it carries no task or provider text.
+                print(f'delegation-ended: round={self.round} task={index} outcome={outcome} '
+                      f'text_bytes={len(text.encode())}', file=sys.stderr, flush=True)
+                break
+            segment = []
+            for child_call in calls:
+                if child_call['id'] in host_results:
+                    continue
+                inner = local_call(child_call)
+                if inner is not None:
+                    content = await self.guest_or_note(inner, task_id=f'child-{index}', delegation=(call['id'], index))
+                    segment.append({'role': 'tool', 'tool_call_id': child_call['id'], 'name': child_call['name'],
+                                    'content': recorded(content, child_call['name'])})
+                    continue
+                if child_call['name'] in BRIDGE_BY_NAME or self.host_called(child_call['name']):
+                    await self.run_child_host_tool(call['id'], index, child_call, request)
+                    continue
+                # The child's own broker serves the reads of its code cells (live run, 2026-11-20: they reached the
+                # parent's and ended the turn with "no active execute_code parent").
+                content = await self.guest_or_note(child_call, task_id=f'child-{index}', delegation=(call['id'], index))
+                segment.append({'role': 'tool', 'tool_call_id': child_call['id'], 'name': child_call['name'],
+                                'content': recorded(content, child_call['name'])})
+        return {**entry, 'api_calls': api_calls, 'duration_seconds': round(time.monotonic() - started, 2)}
+
+    async def run_delegation(self, call):
+        """One after the other: the runner runs one call at a time."""
+        started, tasks = time.monotonic(), delegated_tasks(call['arguments'])
+        if tasks is None:
+            return json.dumps({'error': 'Invalid delegate_task arguments.'})
+        results = [await self.run_task(call, index) for index in range(len(tasks))]
+        return json.dumps({'results': results, 'total_duration_seconds': round(time.monotonic() - started, 2)},
+                          ensure_ascii=False)
+
+    async def one_round(self, request):
+        calls, host_results = [], set()
+
+        async def deliver(event):
+            if event['type'] == 'tool_call':
+                if event['call']['id'] in self.seen_calls:
+                    raise ProviderDenied('The model reused a completed tool call ID.')
+                calls.append(event['call'])
+            elif event['type'] == 'tool_result':
+                host_results.add(event['result']['tool_call_id'])
+
+        terminal = await self.respond(request, deliver)
+        return terminal['outcome'], calls, host_results
+
+    def corrected(self, calls):
+        """ADR 0068: one corrective continuation, or two with a tool round between them."""
+        if (calls or self.round >= self.round_limit or self.corrections >= self.correction_limit
+                or (self.corrections and not self.progress_since_correction)):
+            raise ProviderDenied('Invalid corrective continuation.')
+        self.corrections += 1
+        self.progress_since_correction = False
+
+    async def run(self):
+        segment = []
+        while True:
+            request = self.request(segment)
+            outcome, calls, host_results = await self.one_round(request)
+            if outcome == 'continuation_required':
+                if (self.final_taken < 2 and not calls and self.final_continuation is not None
+                        and self.round < self.round_limit and self.final_continuation(self.round + 1)):
+                    self.final_taken += 1
+                else:
+                    self.corrected(calls)
+                segment = []
+                self.round += 1
+                continue
+            if calls:
+                self.progress_since_correction = True
+            if outcome != 'tool_results_required':
+                return outcome
+            self.seen_calls.update(call['id'] for call in calls)
+            segment = []
+            # One call at a time, in the model's order, as the guest does today.
+            for call in calls:
+                if call['id'] in host_results:
+                    continue
+                inner = local_call(call)
+                if inner is not None:
+                    content = await self.guest_or_note(inner)
+                    segment.append({'role': 'tool', 'tool_call_id': call['id'], 'name': call['name'],
+                                    'content': recorded(content, call['name'])})
+                    continue
+                if call['name'] in BRIDGE_BY_NAME or self.host_called(call['name']):
+                    await self.run_host_tool(call, request)
+                    continue
+                if call['name'] == DELEGATE_TASK:
+                    # The children take rounds, so the parent's next round comes after them.
+                    content = await self.run_delegation(call)
+                    segment.append({'role': 'tool', 'tool_call_id': call['id'], 'name': call['name'],
+                                'content': recorded(content, call['name'])})
+                    continue
+                content = await self.guest_or_note(call)
+                segment.append({'role': 'tool', 'tool_call_id': call['id'], 'name': call['name'],
+                                'content': recorded(content, call['name'])})
+            self.round += 1

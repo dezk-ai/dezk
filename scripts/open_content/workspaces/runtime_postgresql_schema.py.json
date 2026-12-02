@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/runtime_postgresql_schema.py", "count": 1, "reason": "#1412 owner decisions Q58 and Q59, a tree seam (#1502): runtime_rights reads the tree once. An open tree (open_tree()) reads no part and gives the runtime rights of the generated contract alone; a tree with extensions takes its named part of added runtime rights with DEZK_EDITION=commercial, whatever the environment says, and refuses (EditionRefused) when it is missing, None or malformed, so no grant step, preparation or runtime catalog check runs with the contract's rights alone. The added rights are data in the commercial package."}
+ ]
+}

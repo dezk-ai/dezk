@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "scripts/current_database_baseline.py", "count": 1, "reason": "#1412 WRONG REASON 8 of the tenth audit, the edition of the launch (args.edition, which demo_runtime sets from selected_edition at the parse; args with no edition take the tree's own edition, workspaces.edition.launch_edition_of): an open-edition launch has only the open members, also where a launch service gives its own table (a launch part); the commercial table is in the part (decisions 1, 4 and 4a)."}
+ ]
+}

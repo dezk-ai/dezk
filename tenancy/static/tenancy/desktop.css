@@ -1,0 +1,3 @@
+html,body,#screen{width:100%;height:100%;margin:0;overflow:hidden;background:#172420}canvas{outline:none}
+
+#screen{position:relative}#screen[data-watching] canvas{cursor:none!important}.watch-cursor{position:absolute;pointer-events:none;z-index:1}.watch-cursor[hidden]{display:none}

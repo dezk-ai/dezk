@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/security_record_sink.py", "count": 2, "reason": "#1412 a tree seam (#1502, #1503): the AuditSink of the tree. An open tree (open_tree()) uses NullAudit, which keeps no record and makes no audit claim, and lets an UNRECORDED answer continue (accepted); a tree with extensions uses its audit service (AuditSinkClient.sink) and refuses an unrecorded answer, so it fails closed. Both branches select by the tree, never the environment."}
+ ]
+}

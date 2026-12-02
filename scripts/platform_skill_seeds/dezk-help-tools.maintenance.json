@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "skill": "dezk-help-tools",
+  "bundle": "scripts/platform_skill_seeds/dezk-help-tools/SKILL.md",
+  "owners": [
+    "Product maintainers",
+    "Skill maintainers"
+  ],
+  "qualification_limit": "Source seed only. Publication requires scanning and qualification of the exact digest. Workflow checks verify application behavior, not model compliance, publication, or an operating-system boundary.",
+  "sections": [
+    {
+      "heading": "What an agent can use",
+      "sources": [
+        "frontend/src/turn.tsx",
+        "frontend/src/bot-presets.ts",
+        "frontend/src/bots.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "no answer carries a no-tools label, with or without steps"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "bot settings opens the right edit pane and its confirmation fits a narrow webview"
+        },
+        {
+          "path": "tenancy/test_connector_grants.py",
+          "name": "test_an_mcp_grant_is_retired_in_custody_without_a_provider_service"
+        }
+      ]
+    },
+    {
+      "heading": "What runs and what asks",
+      "sources": [
+        "frontend/src/approvals.tsx",
+        "frontend/src/turn.tsx",
+        "frontend/src/company-controls.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "an MCP tool write shows its connector, tool and exact arguments and sends only the decision"
+        },
+        {
+          "path": "frontend/tests/security.spec.ts",
+          "name": "a profile with approval-only writes can be left without an unsaved-change warning"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "the standalone shell renders the page from the bootstrap and opens the saved conversation"
+        }
+      ]
+    },
+    {
+      "heading": "Approve or deny a change",
+      "sources": [
+        "frontend/src/approvals.tsx",
+        "frontend/src/app.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "an MCP tool write shows its connector, tool and exact arguments and sends only the decision"
+        },
+        {
+          "path": "tenancy/test_connector_grants.py",
+          "name": "test_an_mcp_grant_is_retired_in_custody_without_a_provider_service"
+        }
+      ]
+    },
+    {
+      "heading": "Connect accounts and tool servers",
+      "sources": [
+        "frontend/src/connections.tsx",
+        "frontend/src/connector-row.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "Connections show tools and isolate refreshes"
+        },
+        {
+          "path": "tenancy/test_connector_grants.py",
+          "name": "test_an_mcp_grant_is_retired_in_custody_without_a_provider_service"
+        }
+      ]
+    },
+    {
+      "heading": "See what an agent did",
+      "sources": [
+        "frontend/src/turn.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "no answer carries a no-tools label, with or without steps"
+        }
+      ]
+    }
+  ]
+}

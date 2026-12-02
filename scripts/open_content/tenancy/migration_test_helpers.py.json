@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "tenancy/migration_test_helpers.py": "test support: the migration graph and database helpers that the open squash test (control_plane/test_compatible_squash.py) imports"
+ }
+}

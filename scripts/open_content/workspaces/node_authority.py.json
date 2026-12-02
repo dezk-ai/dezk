@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/node_authority.py", "count": 2, "reason": "#1412 WRONG REASON 8 of the tenth audit and audit 17 MV16-6 (_subject_fields), tree seams (#1502): an open tree (open_tree()) takes the open answer; a tree with extensions takes its named part with DEZK_EDITION=commercial, whatever the environment says, and refuses (EditionRefused) when it is missing. The commercial code is in the part."}
+ ]
+}

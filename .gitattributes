@@ -1,0 +1,6 @@
+# The whitespace checks retain the repository defaults, except for these files.
+# Upstream patch files carry blank diff context lines, which end in a space by format and can end the file.
+guest/hermes/runtime*/*.patch whitespace=-blank-at-eol,-blank-at-eof
+# The open edition marker that the export writes (workspaces.edition.OPEN_MARKER): the edition decision compares its
+# exact bytes, so a checkout keeps its line end on every platform.
+workspaces/open_edition.json -text

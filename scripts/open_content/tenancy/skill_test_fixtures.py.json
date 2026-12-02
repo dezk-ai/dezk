@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "tenancy/skill_test_fixtures.py": "test support: the skill catalog fixture of the open tenancy and publication tests (tenancy/test_roles.py, publication/test_skill_catalog.py and others); commercial tests share it. Open test code of both editions"
+ }
+}

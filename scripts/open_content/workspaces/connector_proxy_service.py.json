@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "stand_ins", "file": "workspaces/connector_proxy_service.py", "count": 1, "reason": "#1412 R18-L6c (gate GT3): _no_upstream is the provider upstream reader of the MCP proxy of each worker. An MCP route reaches its server through the MCP routes (connector_proxy_mcp), so a provider upstream refuses. It is a refusal, not a stand-in."}
+ ]
+}

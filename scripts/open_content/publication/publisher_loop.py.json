@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "unreferenced_symbols", "file": "publication/publisher_loop.py", "count": 1, "reason": "the driver class: the typing Protocol of the ADR 0162 host driver seam that the publisher loop drives; drivers match it by shape, so only the open loop test names it (publication/test_publisher_loop.py, mock spec). It is open code of both editions, not a commercial feature", "symbols": ["PublisherDriver"]}
+ ]
+}

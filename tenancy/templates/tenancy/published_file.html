@@ -1,0 +1,10 @@
+{% load static %}<!doctype html><html lang="en" data-theme="daylight"><head><meta charset="utf-8"><link rel="icon" type="image/svg+xml" href="{% static 'tenancy/favicon.svg' %}"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>{{ title }}</title><link rel="stylesheet" href="{% static 'tenancy/home.css' %}"><link rel="stylesheet" href="{% static 'tenancy/appearance.css' %}"><link rel="stylesheet" href="{% static 'tenancy/published-page.css' %}"></head>
+<body><main><h1>{{ title }}</h1>{% include 'tenancy/published_updated.html' %}
+{# The browser's print dialog also offers Save as PDF. #}<button type="button" id="published-print" class="published-print">Print or save as PDF</button>
+{# The preview can say to download the file, so the page always links to it. #}<a id="published-download" class="published-print" href="{{ file.url }}" download>Download the file</a>
+<div id="published-file"><p class="note" role="status">Opening the file…</p></div>
+<p class="note">{% if follows %}A shared file. It shows the newest version that its owner shared.{% else %}A shared copy of a file. It does not change when the original changes.{% endif %}
+{% if runs %}A page with scripts runs with no network access, but it can still send its data to another address.{% else %}Nothing in it runs.{% endif %}</p></main>
+{% include 'tenancy/published_badge.html' %}
+{{ file|json_script:"published-file-data" }}
+{% include 'tenancy/chat_assets.html' %}<script src="{% static 'tenancy/published-file.js' %}" defer></script></body></html>

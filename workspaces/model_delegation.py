@@ -1,0 +1,301 @@
+"""ADR 0230: the host side of Hermes's delegate_task inside one turn.
+
+A delegated child's round arrives as a ``model.delegate`` frame between rounds of its
+parent turn. The broker admits it only for an outstanding ``delegate_task`` call that it
+observed, and serves it with a child broker over the turn's own authority, profile, key,
+ledger and audit. The child's transcript stays in this process, under a child message
+derived from the turn's message; it never enters the conversation transcript, the
+parent's provider input or the member's answer.
+
+Slice 9b: on an image with ``hermes-delegation-host-tools-v1`` a child also gets the turn's
+host tools except ``CHILD_BLOCKED_HOST_TOOLS`` and any ``child_blocked`` tools declared by registered tool kinds.
+The child's own broker reviews, records and answers each call in the child's transcript; the
+executors run under the turn's grant.
+
+The admission checks here are application guards in the trusted model broker. Each
+child model call stays inside the model broker boundary of a parent round.
+"""
+
+from copy import deepcopy
+import hashlib
+import sys
+from uuid import UUID, uuid5
+
+from guest.hermes.protocol import (DELEGATE_BLOCKED_TOOLS, DELEGATE_TASK, MAX_DELEGATED_TASKS, child_host_tool,
+                                   delegated_tasks)
+
+from .conversations import ConversationStore
+from .firecracker import ProviderDenied
+from .model_protocol import (MIN_ROUND_LIMIT, build_terminal_event, validate_delegate_request,
+                             validate_delegate_tool_request)
+
+PARENT = 'parent'
+CHILD_REFUSED_TOOLS = DELEGATE_BLOCKED_TOOLS
+DELEGATED_TASK_GUIDANCE = (
+    '\n\nDelegated task: you are a subagent of the main agent of this turn. The user message is '
+    'the one task the main agent gave you. You see no conversation history, and you cannot ask '
+    'the user a question. Work only on this task, with the tools you have. When you finish, answer '
+    'with a short summary of what you did and found, with the exact paths, identifiers and results '
+    'the main agent needs. Your answer goes to the main agent, not to the user.')
+# Per-broker lists of run-report details; a child starts its own.
+_REPORT_LISTS = ('tool_routing_reasons', 'argument_refusals', 'follow_through_corrections', 'ending_checks',
+                 'provider_retries', 'round_timings', 'reply_observations')
+
+
+def child_message(message, call_id, task):
+    """The ledger key of one child: derived from the turn's message, the call and the task."""
+    return str(uuid5(UUID(message), f'delegate\0{call_id}\0{task}'))
+
+
+def task_text(task):
+    """The child's only user message: the goal, and the context the parent's call gave."""
+    if task.get('context'):
+        return f"{task['goal']}\n\nContext from the main agent:\n{task['context']}"
+    return task['goal']
+
+
+def turn_other_messages(broker, grant):
+    """ADR 0230: the ledger keys of the turn's other sequences: its parent's
+    message and each admitted child's key, without this broker's own. A per-turn bound that
+    the ledger keeps per sequence, the browser call limit, counts all of them."""
+    child = broker.delegated_child
+    parent = grant['message'] if child is None else child['parent_message']
+    keys = [parent] + [child_message(parent, *key) for key, state in sorted(broker._delegations.items())
+                       if state.get('broker') is not None]
+    return tuple(key for key in keys if key != grant['message'])
+
+
+def extension_blocked_tools():
+    """Return host tool names that registered tool kinds exclude from delegated children (``child_blocked``).
+
+    Raises ``EditionRefused`` if a registered ``child_blocked`` value is not a tuple or frozenset of non-empty
+    strings."""
+    from .edition import EditionRefused
+    from .extensions import registry
+    blocked = set()
+    for kind in registry('tools').entries():
+        value = kind.get('child_blocked', ())
+        if type(value) not in (tuple, frozenset) or any(type(name) is not str or not name for name in value):
+            raise EditionRefused('A tool kind gives an invalid child_blocked value.')
+        blocked.update(value)
+    return frozenset(blocked)
+
+
+def child_host_tools(parent):
+    """The host tools a child gets: the parent's current table without the blocked tools
+    and the assistant's answered tools, or None."""
+    from .model_broker import ANSWERED
+    blocked = extension_blocked_tools()
+    table = {name: entry for name, entry in (parent.host_tools or {}).items()
+             if child_host_tool(name) and name not in blocked and entry['execution'] != ANSWERED}
+    return table or None
+
+
+class _ObservationGate:
+    """The parent's observation gap check for a child's host tool; a child round reports no
+    observation rounds of its own."""
+
+    def __init__(self, observations):
+        self.require = observations.require
+
+
+
+def claim_round(sequence, lane, round_number):
+    """Claim one round number of the turn for a sequence; a number has one owner."""
+    owner = sequence.get(round_number)
+    if owner is not None and owner != lane:
+        raise ProviderDenied('Model round sequence conflicts.')
+    sequence[round_number] = lane
+
+
+def round_gap(sequence, lane, round_number):
+    """``(skipped_rounds, first_round)`` for the ledger: the numbers since this sequence's
+    previous round, each of which another sequence of the turn holds."""
+    own = [number for number, owner in sequence.items() if owner == lane and number < round_number]
+    if not own:
+        return 0, (1 if lane == PARENT else round_number)
+    gap = range(max(own) + 1, round_number)
+    if any(sequence.get(number) in (None, lane) for number in gap):
+        raise ProviderDenied('Model round sequence conflicts.')
+    first = 1 if lane == PARENT else min(own)
+    return len(gap), first
+
+
+class _ChildTranscript:
+    """The host-held transcript of one child, with the content service's receipts."""
+
+    def __init__(self):
+        self.records = []
+
+    def append(self, grant, round_number, sequence, origin, record):
+        wrapper = ConversationStore.agent_record(round_number, origin, record)
+        if sequence != len(self.records):
+            raise ProviderDenied('Delegated transcript sequence conflicts.')
+        self.records.append(wrapper)
+        return {'schema': 1, 'message': grant['message'], 'generation': grant['generation'],
+                'round': round_number, 'sequence': sequence, 'transcript_end': sequence + 1,
+                'origin': origin, 'record_digest': hashlib.sha256(
+                    ConversationStore.agent_record_bytes(wrapper)).hexdigest()}
+
+
+def _child_broker(parent, channel, grant, key, task, base):
+    """A broker for one child that shares the parent's collaborators and authority."""
+    from .model_broker import ModelBroker
+    child = ModelBroker.__new__(ModelBroker)
+    child.__dict__.update(parent.__dict__)
+    for name in _REPORT_LISTS:
+        setattr(child, name, [])
+    # A child counts its own corrections.
+    child.follow_through_count, child.follow_through_kinds, child.correction_limit_reached = 0, set(), None
+    child.correction_limit_final_round = None
+    child.hidden_context, child._ending_open = {}, {}
+    transcript = _ChildTranscript()
+    message = child_message(grant['message'], *key)
+
+    def authorize(_channel):
+        return {**parent.check(channel), 'message': message}
+
+    def context(_grant):
+        value = {
+            'prefix': {'instructions': base['prefix']['instructions'] + DELEGATED_TASK_GUIDANCE,
+                       'messages': [{'role': 'user', 'content': task_text(task)}]},
+            'records': deepcopy(transcript.records), 'base_cursor': base['base_cursor'],
+        }
+        for name in ('host_clock', 'sovereignty', 'bot', 'skill_index'):
+            if name in base:
+                value[name] = deepcopy(base[name])
+        return value
+
+    child.authorize, child.agent_context, child.agent_append = authorize, context, transcript.append
+    # The parent's round read reads the parent's turn; a child reads its own host-held transcript
+    # at each round, and keeps none of the parent's values for its rounds.
+    child.agent_round, child._turn_base, child._turn_records = None, None, None
+    child.append = lambda *_args, **_kwargs: None
+    # A child's answer stays in its transcript. The parent's one-effect answer write
+    # goes to the conversation, and the content service refuses a child's message there.
+    child.agent_answer = None
+    child.finish_content = lambda *_args, **_kwargs: None
+    child.agent_review = lambda _grant, raw: parent.agent_review(parent.check(channel), raw)
+    # The node model policy admits the turn's own message (model_node_policy FIELDS); a child
+    # round is admitted under that turn, so the parent's adapter sees the parent's grant.
+    if callable(parent.policy_adapter):
+        child.policy_adapter = lambda _grant, metadata: parent.policy_adapter(parent.check(channel), metadata)
+    child.record_alignment = None
+    child.timing = child.attachment_images = None
+    child.compaction = False  # ADR 0290: a delegated child never compacts.
+    child.context_preload, child.assistant, child._catalog = False, None, None
+    child._initial_grant = child._initial_context = child._compacted = None
+    child._turn_images = None
+    child.round_limit = parent.round_limit - 1
+    # A child records no round timings, so its rounds never took the time pacing, and children that
+    # kept calling tools ran the turn out of time before the parent could answer (an install, 2026-11-21).
+    # A child round projects from the parent's recorded rounds, and it is final one round earlier than the
+    # parent's would be, so the parent keeps a round to answer.
+    child.pacing_timings = lambda _grant: parent.ledger.round_timings(parent.check(channel))
+    child.pacing_reserve_rounds = 1
+    child.delegated_child = {'lane': key, 'transcript': transcript, 'parent_message': grant['message']}
+    # Slice 9b: the host tools of the turn without the blocked ones, on an image that has them,
+    # through the child's own catalog; a delegation turn always has the host catalog.
+    catalog = getattr(parent, '_catalog', None)
+    child.host_tools = child_host_tools(parent) if catalog is not None else None
+    # With no host tool a child may use, the catalog still holds the turn's proxy MCP
+    # tools, which a large server offers only through tool_search.
+    if (child.host_tools is None and catalog is not None
+            and getattr(parent, 'native_mcp_tools', None)):
+        child.host_tools = {}
+    child._host_tools_all = child._proxy_view = None
+    child._proxy_families = ()
+    child.observations = (None if child.host_tools is None or parent.observations is None
+                          else _ObservationGate(parent.observations))
+    # The executors and the content service admit the turn's message, as the policy adapter does.
+    child._effect_grant = lambda _grant: parent.check(channel)
+    if child.host_tools is not None:
+        from .model_broker import _bot_tools
+        from .tool_catalog import CatalogView
+        bot_tools = _bot_tools(child._bot_record(base))
+        # ADR 0263: a host-run MCP tool is in both tables. `_proxy_mcp_catalog` adds it once, and the
+        # second copy failed the catalog as a duplicate, which ended the turn (live run, 2026-11-06).
+        definitions = [item for item in child.guest_called_tools(bot_tools)
+                       if item['function']['name'] not in child.native_mcp_tools]
+        child._catalog = CatalogView(
+            parent._catalog_owner, definitions + child._proxy_mcp_catalog(bot_tools, definitions),
+            skill_hints=parent._proxy_skill_hints(base))
+        child._catalog_task, child._catalog_hints, child._catalog_hint_issues = task_text(task), [], 0
+    return child
+
+
+def _refused(round_number, reason):
+    """One closed operator line for a refused child round; it carries no task or provider text."""
+    print(f'delegation-refused: round={round_number} reason={reason}', file=sys.stderr, flush=True)
+
+
+async def respond_delegated(broker, channel, frame, *, deliver=None):
+    """Serve one child round of the turn, or refuse it with a ``denied`` terminal event.
+
+    A refusal ends that child only; Hermes reports it to the parent as the task's error.
+    A frame outside the turn's round sequence breaks the protocol and ends the turn.
+    """
+    validate_delegate_request(frame)
+    inner, key = frame['respond'], (frame['call_id'], frame['task'])
+    round_number = inner['round']
+    if not broker.delegation or broker.delegated_child is not None:
+        raise ProviderDenied('Delegation is not available in this turn.')
+    sequence = broker._round_sequence
+    if round_number != max(sequence, default=0) + 1:
+        raise ProviderDenied('Model round sequence conflicts.')
+    claim_round(sequence, key, round_number)
+    denied = build_terminal_event(inner['request'], round_number, 'denied')
+    state = broker._delegations.get(key)
+    if state is not None and state.get('refused'):
+        _refused(round_number, 'child-refused-before')
+        return denied
+    grant = broker.check(channel)
+    # The parent's turn context, with the round read after the turn's first read.
+    base = broker._turn_context(grant)
+    call = next((item for item in broker._outstanding(base['records']) if item['id'] == key[0]), None)
+    tasks = delegated_tasks(call['arguments']) if call is not None and call['name'] == DELEGATE_TASK else None
+    names = {item.get('function', {}).get('name') for item in inner.get('tools', []) if isinstance(item, dict)}
+    reason = ('no-outstanding-call' if call is None else 'not-delegate-task' if tasks is None
+              else 'task-out-of-range' if key[1] >= len(tasks) or len(tasks) > MAX_DELEGATED_TASKS
+              else 'round-limit' if round_number >= broker.round_limit or broker.round_limit - 1 < MIN_ROUND_LIMIT
+              else 'blocked-tool' if names & CHILD_REFUSED_TOOLS else None)
+    if reason is not None:
+        broker._delegations[key] = {'refused': True}
+        _refused(round_number, reason)
+        return denied
+    if state is None:
+        state = broker._delegations[key] = {
+            'broker': _child_broker(broker, channel, grant, key, tasks[key[1]], base), 'refused': False}
+    try:
+        return await state['broker'].respond_v2(channel, inner, deliver=deliver)
+    except ProviderDenied as exc:
+        state['refused'] = True
+        # The broker's own refusal messages are fixed platform text, never provider or task text.
+        cause = exc.__cause__
+        detail = '' if cause is None else f" cause={type(cause).__name__}" + (
+            f":{cause.args[0]}" if isinstance(cause, KeyError) and cause.args else '')
+        _refused(round_number, 'child-round: ' + str(exc)[:160] + detail
+                 + f" diagnostic={getattr(exc, 'diagnostic', None)}")
+        return denied
+
+
+def delegated_tool_broker(broker, channel, frame):
+    """ADR 0230: the child broker that serves one ``tool.delegate`` frame.
+
+    The frame must name an admitted child with host tools that the host has not refused, its
+    ``delegate_task`` call must still be outstanding in the parent's transcript, and its inner
+    ``tool.call`` must name that child's latest round. Any other frame breaks the protocol."""
+    validate_delegate_tool_request(frame)
+    key, inner = (frame['call_id'], frame['task']), frame['call']
+    state = broker._delegations.get(key)
+    if (not broker.delegation or broker.delegated_child is not None
+            or state is None or state.get('refused') or state.get('broker') is None
+            or state['broker'].host_tools is None):
+        raise ProviderDenied('Delegated tool call is not available.')
+    own = [number for number, owner in broker._round_sequence.items() if owner == key]
+    if not own or inner['round'] != max(own):
+        raise ProviderDenied('Delegated tool call conflicts with its round.')
+    records = broker._turn_context(broker.check(channel))['records']
+    if not any(call['id'] == key[0] and call['name'] == DELEGATE_TASK for call in broker._outstanding(records)):
+        raise ProviderDenied('Delegated tool call has no outstanding delegate_task call.')
+    return state['broker']

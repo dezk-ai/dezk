@@ -1,0 +1,213 @@
+"""ADR 0098 sign-in hardening through the supported web interfaces.
+
+docs/editions.md: the federated-only and operator factor reset cases are in test_sso.py of the extension package,
+on this module's test case.
+"""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+from unittest import skipUnless
+from unittest.mock import patch
+
+from django.conf import settings
+from django.test import RequestFactory, TestCase, override_settings
+from django.urls import reverse
+
+from testing.edition_test_support import open_edition
+from workspaces.extensions import NOT_OFFERED
+from .models import (DesktopSignInCode, Membership, Organization, SignInFailure, User)
+from .sign_in import (AUTH_AT, AUTH_SEEN, USERNAME_FAILURES,
+                      client_address, session_is_current, username_digest)
+
+PASSWORD = 'correct horse battery staple'
+
+
+class SignInTestCase(TestCase):
+    def setUp(self):
+        self.open = Organization.objects.create(name='Open', slug='open')
+        self.federated = Organization.objects.create(
+            name='Federated', slug='federated', sign_in_policy=Organization.SignInPolicy.FEDERATED_ONLY)
+
+    def member(self, username, *organizations, role=Membership.Role.MEMBER):
+        user = User.objects.create_user(username=username, password=PASSWORD)
+        for organization in organizations:
+            Membership.objects.create(organization=organization, user=user, role=role)
+        return user
+
+    def sign_in(self, username):
+        response = self.client.post(reverse('login'), {'username': username, 'password': PASSWORD})
+        return response
+
+    def age(self, *, signed_in=0, seen=0):
+        session = self.client.session
+        session[AUTH_AT] -= signed_in
+        session[AUTH_SEEN] -= seen
+        session.save()
+
+
+class SessionLimitTests(SignInTestCase):
+    def setUp(self):
+        super().setUp()
+        self.member('worker', self.open)
+        self.sign_in('worker')
+
+    def signed_in(self):
+        return '_auth_user_id' in self.client.session
+
+
+    def test_company_session_limits_and_an_old_sign_in_saves_company_settings(self):
+        from urllib.parse import parse_qs, urlsplit
+        # A session takes its company's limits, the platform defaults when the company
+        # chose none; a saved change rewrites live sessions; an ended session says why.
+        import json
+        from .session_limits import AUTH_LIMITS
+        worker = Membership.objects.get(user__username='worker')
+        self.sign_in('worker')
+        self.assertEqual(self.client.get(reverse('session-limits')).json()['idle_limit'], 8 * 3600)
+        self.assertEqual(self.client.session[AUTH_LIMITS], [str(worker.pk), 8 * 3600, 7 * 86400])
+        self.assertEqual(self.client.get(reverse('session-limits-api')).status_code, 404)
+        admin = self.member('sessions-admin', self.open, role=Membership.Role.SECURITY_ADMIN)
+        browser = self.client_class()
+        browser.post(reverse('login'), {'username': 'sessions-admin', 'password': PASSWORD})
+        api = reverse('session-limits-api')
+        snapshot = browser.get(api).json()
+        # 2026-11-22: the owner added a 48-hour inactivity choice under a 48-hour ceiling.
+        self.assertEqual((snapshot['revision'], snapshot['idle_choices'][-1]), (None, 48 * 3600))
+        # ADR 0098 amendment, 2026-10-30: a live session signed in hours ago still saves company settings.
+        session = browser.session
+        session[AUTH_AT] -= 5 * 3600
+        session.save()
+        for idle, absolute, status in ((999, 43200, 409), (86400, 43200, 409), (1800, 43200, 200)):
+            with self.captureOnCommitCallbacks(execute=True):
+                answer = browser.post(api, json.dumps({'idle_seconds': idle, 'absolute_seconds': absolute,
+                                                       'expected_revision': None}), content_type='application/json')
+            self.assertEqual(answer.status_code, status, (idle, absolute))
+        self.assertEqual((answer.json()['revision'], answer.json()['idle_seconds']), (1, 1800))
+        session = self.client.session
+        self.assertEqual(session[AUTH_LIMITS], [str(worker.pk), 1800, 43200])
+        self.assertAlmostEqual(session.get_expiry_date().timestamp(), session[AUTH_AT] + 43200, delta=2)
+        self.age(seen=1801)
+        ended = self.client.get(reverse('session-limits'))
+        self.assertEqual((ended.status_code, ended.json()['reason']), (401, 'idle'))
+        self.assertFalse(self.signed_in())
+        self.sign_in('worker')
+        self.client.get(reverse('session-limits'))
+        self.age(signed_in=43201)
+        ended = self.client.get(reverse('home'))
+        self.assertEqual(parse_qs(urlsplit(ended['Location']).query)['reason'], ['maximum'])
+        self.assertContains(self.client.get(ended['Location']), 'maximum length')
+        del admin
+
+    def test_a_wrong_password_or_another_user_never_refreshes_the_session(self):
+        self.member('other', self.open)
+        self.age(signed_in=5 * 3600)
+        stale, key = self.client.session[AUTH_AT], self.client.session.session_key
+        self.client.post(reverse('login'), {'username': 'worker', 'password': 'wrong-password-1'})
+        self.assertEqual((self.client.session[AUTH_AT], self.client.session.session_key), (stale, key))
+        self.sign_in('other')
+        self.assertNotEqual(self.client.session.session_key, key)
+        self.assertEqual(self.client.session['_auth_user_id'], str(User.objects.get(username='other').pk))
+
+
+class ThrottleTests(SignInTestCase):
+    def test_limits_count_usernames_and_the_edge_client_address(self):
+        self.member('worker', self.open)
+        for _ in range(USERNAME_FAILURES):
+            self.client.post(reverse('login'), {'username': 'attacker-target', 'password': 'wrong'})
+        self.assertEqual(self.sign_in('worker').status_code, 302)
+        self.client.logout()
+        # The edge address counts only from a loopback peer in the trusted edge mode.
+        cases = ((False, '127.0.0.1', '198.51.100.7', ''),
+                 (True, '127.0.0.1', '198.51.100.7', '198.51.100.7'),
+                 (True, '::1', '2001:db8:0:0::7', '2001:db8::7'),
+                 (True, '127.0.0.1', '::ffff:198.51.100.9', '198.51.100.9'),
+                 (True, '198.51.100.8', '198.51.100.7', '198.51.100.8'),
+                 (True, '127.0.0.1', '', ''),
+                 (True, '127.0.0.1', 'not-an-address', ''),
+                 (True, '127.0.0.1', '198.51.100.1, 198.51.100.2', ''),
+                 (True, '127.0.0.1', '127.0.0.2', ''),
+                 (True, '127.0.0.1', '2001:db8::' + '1' * 40, ''))
+        for trusted, peer, forwarded, expected in cases:
+            with self.subTest(trusted=trusted, peer=peer, forwarded=forwarded), \
+                    override_settings(PASSWORD_RECOVERY_TRUSTED_EDGE=trusted):
+                request = RequestFactory().post('/accounts/login/', REMOTE_ADDR=peer,
+                                                HTTP_X_AGENT_PLATFORM_CLIENT_ADDRESS=forwarded)
+                self.assertEqual(client_address(request), expected)
+        with override_settings(PASSWORD_RECOVERY_TRUSTED_EDGE=True), patch('tenancy.sign_in.ADDRESS_FAILURES', 3):
+            def attempt(username, address, password='wrong'):
+                return self.client.post(reverse('login'), {'username': username, 'password': password},
+                                        REMOTE_ADDR='127.0.0.1', HTTP_X_AGENT_PLATFORM_CLIENT_ADDRESS=address)
+            for index in range(5):
+                attempt(f'rotated-{index}', '198.51.100.30')
+            # Every refused attempt is recorded, so it keeps counting toward the limits (owner, 2026-11-02).
+            self.assertEqual(SignInFailure.objects.filter(address='198.51.100.30').count(), 5)
+            self.assertEqual(attempt('worker', '198.51.100.30', PASSWORD).status_code, 200)
+            self.assertEqual(attempt('worker', '198.51.100.31', PASSWORD).status_code, 302)
+
+
+class SecretKeyTests(TestCase):
+    def serve(self, key, probe='', **given):
+        environment = {k: v for k, v in os.environ.items() if k != 'DJANGO_SECRET_KEY'}
+        environment.update({'DEZK_SERVING': '1', 'DJANGO_SETTINGS_MODULE': 'control_plane.settings',
+                            'DEZK_DISPOSABLE_DATABASE': '1', **given})
+        if key is not None:
+            environment['DJANGO_SECRET_KEY'] = key
+        return subprocess.run([sys.executable, '-c', 'import django; django.setup()' + probe], env=environment,
+                              cwd=Path(settings.BASE_DIR), capture_output=True, text=True, timeout=60)
+
+    def test_serving_refuses_missing_prototype_and_short_keys(self):
+        for key in (None, 'x' * 49):  # None: the settings default, prototype-only-secret-key
+            result = self.serve(key)
+            self.assertNotEqual(result.returncode, 0, key)
+            self.assertIn('DJANGO_SECRET_KEY', result.stderr)
+        # R3-SEC: the open edition offers no sign-up, so a request for sign-up in its environment leaves
+        # each active administrator on a second factor. This test runner pins the setting on for every test.
+        # A tree with extensions decides its own sign-up.
+        from workspaces.edition import open_tree
+        if open_tree():
+            served = self.serve('k' * 50, '; from django.conf import settings as s; print(s.ADMIN_PASSWORD_SIGN_IN)',
+                                DEZK_SELF_SERVICE_SIGNUP='1')
+            self.assertEqual((served.returncode, served.stdout.strip()), (0, 'False'), served.stderr[-2000:])
+
+
+@skipUnless(open_edition(), 'the suite of an extension runs these tests with its own refusal')
+class SignInPolicyCommandTests(TestCase):
+    # The open edition does not offer provider-only sign-in, so the command does not accept the policy and the
+    # operator action refuses it. An extension's suite gives the refusals of its own edition.
+    FEDERATED_REFUSAL = 'invalid choice'
+    ACTION_REFUSAL = NOT_OFFERED
+
+    def test_operator_change_is_recorded_with_reason(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+        from .models import SignInPolicyChange
+        organization = Organization.objects.create(name='Harbor', slug='harbor', sign_in_policy='password_totp')
+        member = User.objects.create_user(username='member', password='a long enough company password')
+        Membership.objects.create(organization=organization, user=member)
+        User.objects.create_user(username='operator', is_staff=True)
+        with self.assertRaises(CommandError):
+            call_command('set_sign_in_policy', 'harbor', 'password_allowed', operator='nobody', reason='why')
+        # The command refuses provider-only sign-in here, and no password ends, so the company is never
+        # locked out.
+        refused = 'federated_only'
+        with self.assertRaisesMessage(CommandError, self.FEDERATED_REFUSAL):
+            call_command('set_sign_in_policy', 'harbor', refused, operator='operator',
+                         reason='provider live', stdout=StringIO())
+        from .operator_actions import ConsoleDenied, set_sign_in_policy
+        with self.assertRaisesMessage(ConsoleDenied, self.ACTION_REFUSAL):
+            set_sign_in_policy(organization=organization, policy=refused, operator='operator', reason='provider live')
+        organization.refresh_from_db()
+        member.refresh_from_db()
+        self.assertEqual(organization.sign_in_policy, 'password_totp')
+        self.assertTrue(member.has_usable_password())
+        self.assertFalse(SignInPolicyChange.objects.exists())
+        call_command('set_sign_in_policy', 'harbor', 'password_allowed', operator='operator',
+                     reason='provider live', stdout=StringIO())
+        organization.refresh_from_db()
+        self.assertEqual(organization.sign_in_policy, Organization.SignInPolicy.PASSWORD_ALLOWED)
+        change = SignInPolicyChange.objects.get()
+        self.assertEqual((change.operator, change.previous, change.current, change.reason),
+                         ('operator', 'password_totp', 'password_allowed', 'provider live'))

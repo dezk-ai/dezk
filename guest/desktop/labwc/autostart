@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+wlr-randr --output HEADLESS-1 --custom-mode 1024x768 > /run/user/1000/wlr-randr.log 2>&1
+exec /opt/desktop/session.sh

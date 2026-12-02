@@ -1,0 +1,55 @@
+/* A room folder file in a pane beside the room, so a long file such as a customer index
+ * has the pane's width and height, not the room panel's. The pane reads the file through the
+ * room file edge (ADR 0145 as amended by ADR 0178), which answers a file outside the reader's
+ * rooms as not found; a pane spec grants nothing. It follows the folder: when the room's live
+ * thread reports a newer copy of the file, the pane shows that copy. */
+import {useEffect, useState} from 'react';
+import {clientVersion} from './client';
+import {FileCard, read, type Reader} from './file-preview';
+
+export type FolderFileView = {name: string; type: string; size: number; updated: number};
+
+/** One room folder file as opaque bytes and the host's type, for the same typed, sandboxed preview as a chat file. */
+export const roomReader = (token: string): Reader => async values => {
+  const response = await fetch('/chat/files', {method: 'POST', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': token, 'X-Client-Version': clientVersion},
+    body: JSON.stringify(values)});
+  if (!response.ok) throw new Error(response.status === 404 ? 'This file is no longer in the room.' : 'The file could not be loaded.');
+  return {data: await response.arrayBuffer(), type: response.headers.get('X-File-Type') || 'application/octet-stream',
+          name: decodeURIComponent(response.headers.get('X-File-Name') || 'file')};
+};
+
+const FOLDER_EVENT = 'platform:room-folder';
+const known = new Map<string, FolderFileView[]>();
+
+/** The room view reports each live folder listing, so an open pane follows the file. */
+export function reportRoomFolder(room: string, files: FolderFileView[]) {
+  known.set(room, files);
+  window.dispatchEvent(new CustomEvent(FOLDER_EVENT, {detail: {room}}));
+}
+
+/** The pane reads through the chat controller's reader, which holds the chat token (a 403 otherwise). */
+export function RoomFilePane({room, name}: {room: string; name: string}) {
+  const [file, setFile] = useState<FolderFileView | null | undefined>(() => known.get(room)?.find(item => item.name === name));
+  useEffect(() => {
+    const follow = (event: Event) => {
+      if ((event as CustomEvent).detail?.room !== room) return;
+      setFile(known.get(room)?.find(item => item.name === name) ?? null);
+    };
+    window.addEventListener(FOLDER_EVENT, follow);
+    return () => window.removeEventListener(FOLDER_EVENT, follow);
+  }, [room, name]);
+  useEffect(() => {
+    // A pane restored from the address before the room loads learns the type and size from the file itself.
+    if (file !== undefined) return;
+    let live = true;
+    read({room, name}).then(value => live && setFile({name, type: value.type, size: value.blob.size, updated: 0}),
+      () => live && setFile(null));
+    return () => { live = false; };
+  }, [room, name, file]);
+  if (file === undefined) return <div className="pane-body"><p className="muted" role="status">Loading {name}…</p></div>;
+  if (file === null) return <div className="pane-body"><p className="muted" role="status">{name} is no longer in the room folder.</p></div>;
+  return <div className="pane-body room-file-pane">
+    <FileCard key={`${file.updated}:${file.size}`} source={{room, name}} name={name} type={file.type} size={file.size} autoOpen bare/>
+  </div>;
+}

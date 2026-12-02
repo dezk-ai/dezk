@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "scripts/check_chat_scenarios.py": "developer live check of a running install"
+ }
+}

@@ -1,0 +1,6 @@
+{% extends 'tenancy/public/base.html' %}{% load extensions %}{% block title %}Privacy policy{% endblock %}{% block body %}{% if 'public.privacy'|has_extension_blocks %}{% extension_blocks 'public.privacy' %}{% else %}{# docs/editions.md: an extension may give the text of this page; the open text follows. #}
+<h1>Privacy policy</h1>
+<p>The organization that operates this Dezk install sets its privacy policy.
+This page does not state that policy.
+Ask the operator of this install how it collects, uses, keeps and shares personal information.</p>
+{% endif %}{% endblock %}

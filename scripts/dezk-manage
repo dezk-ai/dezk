@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Run one management command of a Dezk Community Edition install (#1517).
+#
+#   sudo dezk-manage COMMAND [ARGUMENTS ...]
+#
+# dezk_community_install.sh installs this file as /usr/local/sbin/dezk-manage at each install and upgrade.
+# It reads /etc/dezk/community.env, runs manage.py of the release that the file names, with the open edition
+# and the control-plane database profile of the world's state root, and gives it the arguments unchanged.
+# It refuses a host that has no Community Edition install.
+# This is an operator convenience on the host. The host root account is the operating-system control.
+set -euo pipefail
+
+CONFIG=/etc/dezk/community.env
+
+fail() { echo "dezk-manage: $*" >&2; exit 1; }
+
+[ "$(id -u)" = 0 ] || fail 'Run as root: sudo dezk-manage COMMAND ARGUMENTS.'
+[ $# -gt 0 ] || { echo 'Usage: sudo dezk-manage COMMAND [ARGUMENTS ...]' >&2; exit 2; }
+# Only dezk_community_install.sh writes this file.
+[ -s "$CONFIG" ] || fail "No Community Edition install on this host: $CONFIG does not exist."
+DEZK_RELEASE='' DEZK_OPTIONS=''
+# shellcheck source=/dev/null
+. "$CONFIG"
+[ -n "$DEZK_RELEASE" ] && [ -x "$DEZK_RELEASE/.venv/bin/python" ] && [ -f "$DEZK_RELEASE/manage.py" ] \
+  || fail "$CONFIG names no staged release."
+# The installer gives the state root as one word of DEZK_OPTIONS (world_options in dezk_community_install.sh).
+read -r -a options <<< "$DEZK_OPTIONS"
+state=''
+for index in "${!options[@]}"; do
+  if [ "${options[$index]}" = --state-root ]; then
+    [ -z "$state" ] || fail "$CONFIG names more than one --state-root."
+    state=${options[$((index + 1))]:-}
+  fi
+done
+[ -n "$state" ] || fail "$CONFIG names no --state-root."
+profile=$state/profiles/control-plane.json
+[ -s "$profile" ] || fail "The state root $state has no control-plane profile; the Community Edition install is not complete."
+cd "$DEZK_RELEASE"
+# -I would drop the release folder from sys.path; -E -s keep the environment and user site out.
+# Pass both names so an older release can read the settings after a rollback.
+exec env DEZK_EDITION=open DEZK_DB_CLIENT=operator DEZK_DB_PROFILE="$profile" \
+  AGENT_PLATFORM_DB_CLIENT=operator AGENT_PLATFORM_DB_PROFILE="$profile" \
+  "$DEZK_RELEASE/.venv/bin/python" -B -E -s manage.py "$@"

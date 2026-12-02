@@ -1,0 +1,34 @@
+[Unit]
+Description=Owner cloud-computer file service
+After=desktop.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+UMask=0077
+# ADR 0202: the Hermes home is made as the Hermes start does, in the root-owned
+# workspace root. The personal skills folder is made as uid 1000, never as root,
+# so a link that a bot puts in the Hermes home gives no root write.
+# A failure leaves only the skills operations unavailable.
+# The notes folder of the workspace_notes tool is made the same way.
+ExecStartPre=-+/usr/bin/install -d -m 0700 -o 1000 -g 1000 /run/workspace/hermes
+ExecStartPre=-+/usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups /usr/bin/mkdir -p -m 0700 /run/workspace/hermes/skills
+ExecStartPre=-+/usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups /usr/bin/mkdir -p -m 0700 /run/workspace/hermes/memories
+ExecStart=/usr/bin/python3 /opt/agent-platform/guest/workspace_files.py --root /run/workspace/home --skills-root /run/workspace/hermes/skills --notes-root /run/workspace/hermes/memories
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+PrivateTmp=yes
+ReadWritePaths=/run/workspace/home -/run/workspace/hermes/skills -/run/workspace/hermes/memories
+# The local socket for the slides of a deck that the agent shows.
+RuntimeDirectory=workspace-files
+RuntimeDirectoryMode=0700
+RestrictAddressFamilies=AF_VSOCK AF_UNIX
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target

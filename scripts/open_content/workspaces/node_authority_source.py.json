@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/node_authority_source.py", "count": 2, "reason": "#1412 R24 Q43, a tree seam (#1502), two reads of the tree: an open tree (open_tree()) resolves no composer and sends the outcome fields of a node authority candidate's creation (publisher uid, node, company, epoch, revision, document digest) to its NullAudit, which records nothing; a tree with extensions takes its named part with DEZK_EDITION=commercial, whatever the environment says, and refuses (EditionRefused) when it is missing or has no callable launch_record, so the publisher does not start; it never sends the bare fields. The record composition is in the part (owner decisions Q12a, Q43)."}
+ ]
+}

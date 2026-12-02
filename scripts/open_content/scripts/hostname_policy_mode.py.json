@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "scripts/hostname_policy_mode.py": "operator command: save a hostname policy mode while the install is stopped"
+ }
+}

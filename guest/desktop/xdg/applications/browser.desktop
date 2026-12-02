@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Browser
+Exec=/opt/desktop/launch-or-focus.sh browser
+Icon=web-browser
+Terminal=false
+Categories=Network;

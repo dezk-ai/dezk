@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "scripts/current_database_preparation.py", "count": 3, "reason": "#1412 WRONG REASON 8 of the tenth audit, a tree seam (#1502): an open tree (open_tree()) takes the open answer; a tree with extensions reads its named part (budget_parents) with DEZK_EDITION=commercial, whatever the environment says. Without the part it allows only the first budget parent, so the lookup only narrows. The commercial code is in the part. #1412 WRONG REASON 8 of the tenth audit, the tree's edition (own_edition, #1502; audit 14 SH-N3): an open tree's preparation selects the open layout, whose hostname component has only the state group (#1488). Audit 14 SH-N3: the hostname groups of a preparation follow the tree's edition (own_edition), as the topology selector does; each read counts."}
+ ]
+}

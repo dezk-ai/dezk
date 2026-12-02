@@ -1,0 +1,35 @@
+{
+  "comment": [
+    "ADR 0303 goal (#1412): the neutral structure rules of scripts/check_open_content.py. The export ships this file, and dezk CI runs the check on the dezk tree (#1485).",
+    "The commercial families, keep_open and the family baseline do not ship: they are in the families file of the commercial package (registry plan S4.8). This file may hold only the neutral keys comment, entry_points, composition, lookup_modules, structure, allow and strict (S-f).",
+    "entry_points lists reviewed shipped Python modules that no shipped module names but that run another way: a command that an operator, a developer, CI or a guest image runs, a framework stub, or a test double. Each other shipped non-test module that no shipped module names fails the unreferenced module check (#1412). An entry that names no such module fails too, so the list shrinks when its module gains a reference or leaves the export.",
+    "Registry plan S0.4 (section 4B): structure is the ratchet baseline {check: {path: count}} of the structural checks extension_imports, plugin_lookups, edition_branches, group_branches (a call of enabled('<group>') of tenancy.edition_features, #1412), stand_ins, url_names, unreferenced_symbols, environment_editions (a part lookup or audit sink whose edition is not the tree's own, #1502), environment_lookups (a part lookup of workspaces.extensions that passes an environment, a variable or a choice of another edition, #1502) and role_literals (a kept placeholder role name, such as 'custody', in a module-level closed role set whose name ends in ROLES; owner decision Q49). edition_branches counts each call of open_tree(), own_edition(), selected_edition() or launch_edition_of() and each line of a shipped shell script that tests an edition (#1412 GT2). A count may not grow, and the total of a check may not grow against the base commit; --update-baseline lowers the entries. composition names the modules that may compare editions; lookup_modules names the modules that may call the plugin lookups.",
+    "allow: reviewed entries {check, file, count, reason} of the structural checks; file is a glob. An entry takes findings first and needs exactly its count: more or fewer findings fail (registry plan S4.8). An entry, and an entry_points entry, without a reason fails (#1412 GT3).",
+    "strict: true removes the structure baseline. Each structural finding then fails, and the structure entry must be empty or absent (registry plan S4.8). It is a review aid, not a security boundary.",
+    "#1412: the entries of entry_points, structure and allow are in the folder scripts/open_content/, one file for each source path or glob (the path with .json, and each glob character and colon as %XX), so that two changes conflict only when they change the entries of the same source. This file keeps each of these keys with an empty value."
+  ],
+  "entry_points": {},
+  "composition": [
+    "workspaces/edition.py",
+    "workspaces/extensions.py",
+    "workspaces/plugins.py"
+  ],
+  "lookup_modules": [
+    "workspaces/extensions.py",
+    "workspaces/plugins.py"
+  ],
+  "structure": {
+    "extension_imports": {},
+    "plugin_lookups": {},
+    "edition_branches": {},
+    "stand_ins": {},
+    "url_names": {},
+    "unreferenced_symbols": {},
+    "group_branches": {},
+    "environment_editions": {},
+    "environment_lookups": {},
+    "role_literals": {}
+  },
+  "allow": [],
+  "strict": true
+}

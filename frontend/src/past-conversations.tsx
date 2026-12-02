@@ -1,0 +1,64 @@
+/* Owner, 2026-11-03: an agent's earlier conversations, which New chat replaced, and Reopen.
+ * The agent's ⋯ menu opens this list; the chat controller registers the two chat edge calls. */
+import {useEffect, useRef, useState} from 'react';
+
+export type PastConversation = {conversation: string; title: string; renamed: boolean; turns: number; updated: number | null};
+type PastPage = {conversations: PastConversation[]; next_before: number | null};
+let lister: ((bot: string, before: number | null) => Promise<PastPage>) | null = null;
+let reopener: ((bot: string, conversation: string) => Promise<void>) | null = null;
+export function setPastLister(next: typeof lister) { lister = next; }
+export function setReopener(next: typeof reopener) { reopener = next; }
+export const PAST_EVENT = 'platform:past-conversations';
+
+const when = (seconds: number | null) => seconds ? new Date(seconds * 1000).toLocaleString(undefined,
+  {dateStyle: 'medium', timeStyle: 'short'}) : '';
+
+export function PastConversations() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [agent, setAgent] = useState<{bot: string; name: string} | null>(null);
+  const [items, setItems] = useState<PastConversation[]>([]);
+  const [next, setNext] = useState<number | null>(null);
+  const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const [busy, setBusy] = useState('');
+  async function load(bot: string, before: number | null) {
+    if (!lister) return;
+    setState('loading');
+    try {
+      const page = await lister(bot, before);
+      setItems(old => before === null ? page.conversations : [...old, ...page.conversations]);
+      setNext(page.next_before); setState('idle');
+    } catch { setState('failed'); }
+  }
+  useEffect(() => {
+    const show = (event: Event) => {
+      const detail = (event as CustomEvent<{bot: string; name: string}>).detail;
+      setAgent(detail); setItems([]); setNext(null); setBusy('');
+      if (!dialog.current?.open) dialog.current?.showModal();
+      void load(detail.bot, null);
+    };
+    window.addEventListener(PAST_EVENT, show);
+    return () => window.removeEventListener(PAST_EVENT, show);
+  }, []);
+  async function reopen(item: PastConversation) {
+    if (!agent || !reopener) return;
+    setBusy(item.conversation);
+    try { await reopener(agent.bot, item.conversation); dialog.current?.close(); }
+    catch { setState('failed'); setBusy(''); }
+  }
+  return <dialog ref={dialog} id="past-conversations" className="past-conversations" aria-labelledby="past-conversations-title">
+    <h2 id="past-conversations-title">Past conversations{agent ? ` with ${agent.name}` : ''}</h2>
+    <p className="muted small">New chat keeps your earlier conversations. Reopen one to continue it; the current one moves here.</p>
+    {items.length > 0 && <ul className="past-conversations-list">{items.map(item => <li key={item.conversation}>
+      <span className="past-conversation-text"><strong>{item.title || 'Untitled conversation'}</strong>
+        <span className="muted small num">{[when(item.updated), `${item.turns} ${item.turns === 1 ? 'message' : 'messages'}`].filter(Boolean).join(' · ')}</span></span>
+      <button type="button" className="secondary" disabled={!!busy} onClick={() => void reopen(item)}>{busy === item.conversation ? 'Reopening…' : 'Reopen'}</button>
+    </li>)}</ul>}
+    {state === 'loading' && <p className="muted" role="status">Loading…</p>}
+    {state === 'idle' && !items.length && <p className="muted" role="status">No past conversations with this agent yet.</p>}
+    {state === 'failed' && <p className="error" role="alert">Your past conversations could not be loaded. Try again.</p>}
+    <div className="past-conversations-actions">
+      {next !== null && state !== 'loading' && agent && <button type="button" className="secondary" onClick={() => void load(agent.bot, next)}>Show older</button>}
+      <button type="button" className="secondary" onClick={() => dialog.current?.close()}>Close</button>
+    </div>
+  </dialog>;
+}

@@ -1,0 +1,96 @@
+{% extends 'tenancy/base.html' %}{% load static extensions %}
+{% block title %}Manage skills{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="{% static 'tenancy/skill-hub.css' %}">{% if read_only_states %}{% extension_blocks 'skill_hub.read_only' part='head' %}{% endif %}
+<div class="skill-hub-page">
+  <header class="skill-hub-topbar">
+    <a class="skill-hub-brand dezk-brand" href="{% url 'home' %}">{% include "tenancy/brand.html" %}</a>
+    <nav aria-label="Page navigation"><a href="{% url 'home' %}">Agents</a><span aria-current="page">Skills</span></nav>
+    <span class="skill-hub-tenant">{{ selected.organization.name }}</span>
+  </header>
+  <main>
+    <section class="skill-hub-hero">
+      <p class="skill-hub-eyebrow">DEZK</p>
+      <h1>Manage skills</h1>
+      <p class="skill-hub-intro">Review and publish skills for this company. A member turns a skill on in an agent's Skills list.</p>
+      <div class="skill-hub-stats" aria-label="Catalog counts">
+        <div><strong>{{ platform_count }}</strong><span>PLATFORM</span></div>
+        <div><strong>{{ company_count }}</strong><span>COMPANY</span></div>
+      </div>
+    </section>
+    <section class="skill-hub-catalog" aria-label="Browse skills">
+      <form class="skill-hub-search" method="get">
+        <input type="hidden" name="scope" value="{{ scope }}">
+        <input type="hidden" name="manage" value="{{ manage|yesno:'1,0' }}">
+        <label for="skill-hub-query" class="visually-hidden">Search skills</label>
+        <span aria-hidden="true">⌕</span>
+        <input id="skill-hub-query" type="search" name="q" maxlength="100" value="{{ query }}" placeholder="Search skills">
+        <button type="submit">Search</button>
+      </form>
+      <nav class="skill-hub-scopes" aria-label="Skill sources">
+        <a href="?scope=platform&amp;q={{ query|urlencode }}"{% if scope == 'platform' %} aria-current="page"{% endif %}>Platform <span>{{ platform_count }}</span></a>
+        <a href="?scope=company&amp;q={{ query|urlencode }}&amp;manage={{ manage|yesno:'1,0' }}"{% if scope == 'company' %} aria-current="page"{% endif %}>Company <span>{{ company_count }}</span></a>
+      </nav>
+      <div class="skill-hub-section-head">
+        <div><p class="skill-hub-eyebrow">{{ scope|upper }}</p><h2>{% if scope == 'platform' %}Platform skills{% else %}Your company skills{% endif %}</h2></div>
+        <span>{% if page %}{{ page.paginator.count }}{% else %}{{ rows|length }}{% endif %} results</span>
+      </div>
+      {% if scope == 'company' %}<p class="skill-hub-note">Only published and verified company skills can be selected for an agent.</p>{% endif %}
+      <p class="skill-hub-note skill-hub-manage-link">{% if manage %}<a href="?scope=company">Browse as a member</a>{% else %}<a href="?scope=company&amp;manage=1">Manage the company catalog →</a>{% endif %}</p>
+      {% if manage and scope == 'company' %}<details class="skill-hub-detail"><summary>Author a company skill</summary>
+        <p>Stage a candidate for scanning and review. It will not reach an agent until verified, published, and selected.</p>
+        <form method="post" class="skill-hub-manage-form" enctype="multipart/form-data">{% csrf_token %}<input type="hidden" name="action" value="author">
+          <label>Name <input name="name" required maxlength="64" pattern="[a-z0-9][a-z0-9_.-]*"></label>
+          <label>Description <input name="description" maxlength="1024" placeholder="Leave empty to use the SKILL.md description"></label>
+          <label>SKILL.md text <textarea name="skill_md" required rows="12"></textarea></label>
+          <fieldset class="skill-hub-files"><legend>Supporting files (optional)</legend>
+            <p class="skill-hub-note">Scripts, data and references the skill uses. Every file is scanned, verified and versioned with SKILL.md; an agent reads them with the skill. Text only, up to 64 KiB each and 256 KiB in all.</p>
+            {% for row in file_rows %}<div class="skill-hub-file-row"><label>Path <input name="file_path" maxlength="200" placeholder="finance/generate_report.py"></label>
+            <label>Content <textarea name="file_text" rows="4"></textarea></label></div>{% endfor %}
+            <label>Or upload files <input type="file" name="file_upload" multiple></label>
+            <label>Folder for uploaded files <input name="file_folder" maxlength="120" placeholder="finance"></label>
+          </fieldset>
+          <label>Tools to preload <input name="preload_tools" maxlength="1200" placeholder="{% if 'skill_hub.preload_example'|has_extension_blocks %}{% extension_blocks 'skill_hub.preload_example' %}{% else %}browser.read{% endif %}"></label>
+          <p class="skill-hub-note">Up to 16 exact tool names an agent running this skill should have ready at the start of a turn. A hint for presentation only; it grants no tool.</p>
+          <label>Audience <select name="audience"><option value="everyone">Everyone in this company</option><option value="teams">Selected teams below</option></select></label>
+          {% if teams %}<label>Eligible teams <select name="teams" multiple size="6">{% for team in teams %}<option value="{{ team.pk }}">{{ team.name }}</option>{% endfor %}</select></label>{% endif %}
+          <label>Reason <input name="reason" required maxlength="500"></label><button type="submit">Stage candidate</button>
+        </form>
+      </details>{% endif %}
+      {% if error %}<p role="status" class="skill-hub-note">{{ error }}</p>{% endif %}
+      {% if notice %}<p role="status" class="skill-hub-note">{{ notice }}</p>{% endif %}
+      {% if detail %}
+      <section class="skill-hub-detail" aria-label="Selected skill details">
+        <div class="skill-hub-detail-head"><div><p class="skill-hub-eyebrow">{{ scope|upper }} · DETAILS</p><h2>{{ detail.name }}</h2></div><a href="?scope={{ scope }}&amp;q={{ query|urlencode }}&amp;manage={{ manage|yesno:'1,0' }}" aria-label="Close skill details">×</a></div>
+        <p>{{ detail.description }}</p>
+        <dl><dt>Exact identifier</dt><dd><code>{{ detail.identifier }}</code></dd><dt>Revision</dt><dd class="skill-hub-detail-revision">{{ detail.revision }}</dd><dt>SHA-256</dt><dd><code>{{ detail.digest }}</code></dd><dt>Scan</dt><dd>{{ detail.scan_verdict }}</dd></dl>
+        {% if detail.state in read_only_states %}{% extension_blocks 'skill_hub.read_only' part='note' %}{% endif %}
+        {% if scope == 'platform' %}<h3>Verification evidence</h3><ul>{% for evidence in detail.verification %}<li><strong>{{ evidence.profile }}</strong> · {{ evidence.scenario }} · report <code>{{ evidence.report_sha256 }}</code><p>Guest image {{ evidence.guest_image }} · tool contract {{ evidence.tool_contract }} · network {{ evidence.network }}.</p><p>Executables: {{ evidence.required_executables|join:', '|default:'none' }}. Packages: {{ evidence.required_packages|join:', '|default:'none' }}. Permissions: {{ evidence.permissions|join:', '|default:'none' }}. Tested models: {{ evidence.model_families|join:', '|default:'not recorded' }}.</p><p>Limitations: {{ evidence.limitations }}</p></li>{% endfor %}</ul>
+        {% elif detail_curated %}<h3>Tenant verification evidence</h3><ul>{% for evidence in detail.verification %}<li><strong>{{ evidence.profile }}</strong> · {{ evidence.scenario }} · report <code>{{ evidence.report_sha256 }}</code><p>Guest image {{ evidence.guest_image }} · tool contract {{ evidence.tool_contract }} · network {{ evidence.network }} · limitations {{ evidence.limitations }}</p></li>{% endfor %}</ul>
+        {% endif %}
+        {% if detail.state == 'published' and not detail.verification %}<p class="muted">Not tested. An administrator published this skill without a recorded test.</p>{% endif %}
+        <h3>Skill files</h3>{% for path, content in detail_files %}<details><summary>{{ path }}</summary><pre>{{ content }}</pre></details>{% endfor %}
+        {% if manage and detail_curated %}<h3>Review history</h3><ul>{% for action in detail.actions.all %}<li>{{ action.action }} by {{ action.actor.user.get_username }} · {{ action.reason }} · {{ action.created_at }}</li>{% endfor %}</ul>{% endif %}
+        {% if scope == 'platform' and detail.state == 'published' %}<form method="post" class="skill-hub-manage-form">{% csrf_token %}<input type="hidden" name="action" value="stage"><input type="hidden" name="source_scope" value="platform"><input type="hidden" name="skill" value="{{ detail.pk }}"><label>Audience <select name="audience"><option value="everyone">Everyone in this company</option><option value="teams">Selected teams below</option></select></label>{% if teams %}<label>Eligible teams <select name="teams" multiple size="6">{% for team in teams %}<option value="{{ team.pk }}">{{ team.name }}</option>{% endfor %}</select></label>{% endif %}<label>Reason <input name="reason" required maxlength="500"></label><button type="submit">Stage in company catalog</button></form>{% endif %}
+        {% if manage and detail_curated and detail.state == 'candidate' or manage and detail_curated and detail.state == 'verified' %}<form method="post" class="skill-hub-manage-form">{% csrf_token %}<input type="hidden" name="action" value="verify"><input type="hidden" name="skill" value="{{ detail.pk }}"><h3>Record a passed synthetic test</h3><label>Runtime profile <input name="profile" required maxlength="100"></label><label>Test report SHA-256 <input name="report_sha256" required maxlength="64"></label><label>Scenario <input name="scenario" required maxlength="200"></label><label>Guest image revision <input name="guest_image" required maxlength="128"></label><label>Tool contract revision <input name="tool_contract" required maxlength="128"></label><label>Required executables, comma separated <input name="required_executables" maxlength="1000"></label><label>Required packages, comma separated <input name="required_packages" maxlength="1000"></label><label>Network assumptions <input name="network" required maxlength="128" placeholder="none"></label><label>{% if 'skill_hub.permissions_label'|has_extension_blocks %}{% extension_blocks 'skill_hub.permissions_label' %}{% else %}Connector permissions{% endif %}, comma separated <input name="permissions" maxlength="1000"></label><label>Tested exact models, comma separated; empty for any model <input name="model_families" maxlength="1000" placeholder="claude-sonnet-5"></label><label>Known limitations <input name="limitations" required maxlength="128" placeholder="none observed"></label><label>Reason <input name="reason" required maxlength="500"></label><button type="submit">Record verification</button></form>{% endif %}
+        {% if manage and detail_curated and detail.scan_verdict == 'safe' and detail.state == 'candidate' or manage and detail_curated and detail.state == 'verified' %}<form method="post" class="skill-hub-manage-form">{% csrf_token %}<input type="hidden" name="action" value="publish"><input type="hidden" name="skill" value="{{ detail.pk }}"><label>Reason <input name="reason" required maxlength="500"></label><button type="submit">Publish revision</button></form>{% endif %}
+        {% if manage and detail_curated and detail.state == 'published' %}<form method="post" class="skill-hub-manage-form">{% csrf_token %}<input type="hidden" name="action" value="retire"><input type="hidden" name="skill" value="{{ detail.pk }}"><label>Reason <input name="reason" required maxlength="500"></label><button type="submit">Retire revision</button></form>{% endif %}
+      </section>
+      {% endif %}
+      <ul class="skill-hub-grid">
+        {% for row in rows %}
+        <li class="skill-hub-card skill-hub-card-{{ scope }}">
+          <div class="skill-hub-card-top"><span class="skill-hub-icon" aria-hidden="true">✦</span>{% if scope == 'platform' and row.state in read_only_states %}{% extension_blocks 'skill_hub.read_only' part='badge' %}{% else %}<span class="skill-hub-badge skill-hub-badge-{% if scope == 'platform' or row.state == 'published' %}verified{% else %}review{% endif %}">{% if scope == 'platform' or row.state == 'published' %}✓ Verified{% else %}{{ row.get_state_display }}{% endif %}</span>{% endif %}</div>
+          <h3>{{ row.name }}</h3><p>{{ row.description }}</p>
+          <div class="skill-hub-tags"><span class="skill-hub-tag-version" title="Revision {{ row.revision }}, SHA-256 {{ row.digest|slice:':12' }}">Version {{ row.revision }}</span><span class="skill-hub-tag-source">{{ scope|capfirst }}</span>{% if scope == 'company' %}<span>{{ row.get_state_display }}</span>{% endif %}<span>{% if scope == 'platform' %}{{ row.verification|length }} profile{{ row.verification|length|pluralize }}{% else %}{{ row.scan_verdict|default:row.trust_level }}{% endif %}</span></div>
+          <a class="skill-hub-card-action" href="?scope={{ scope }}&amp;q={{ query|urlencode }}&amp;manage={{ manage|yesno:'1,0' }}&amp;skill={{ row.pk }}">View skill details</a>
+        </li>
+        {% empty %}<li class="skill-hub-empty">No matching skills. Try a different search.</li>{% endfor %}
+      </ul>
+      {% if not manage %}<p class="skill-hub-note"><a href="?scope={{ scope }}&amp;q={{ query|urlencode }}{% if not show_all %}&amp;revisions=all{% endif %}">{% if show_all %}Show only the latest revisions{% else %}Show all revisions{% endif %}</a></p>{% endif %}
+      {% if page and page.paginator.num_pages > 1 %}<nav class="skill-hub-pages" aria-label="Result pages">{% if page.has_previous %}<a href="?scope={{ scope }}&amp;q={{ query|urlencode }}&amp;manage={{ manage|yesno:'1,0' }}{% if show_all and not manage %}&amp;revisions=all{% endif %}&amp;page={{ page.previous_page_number }}">Previous</a>{% endif %}<span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a href="?scope={{ scope }}&amp;q={{ query|urlencode }}&amp;manage={{ manage|yesno:'1,0' }}{% if show_all and not manage %}&amp;revisions=all{% endif %}&amp;page={{ page.next_page_number }}">Next</a>{% endif %}</nav>{% endif %}
+    </section>
+  </main>
+  <footer class="skill-hub-footer">Skill text is untrusted content. A skill never grants a tool or permission.</footer>
+</div>
+{% endblock %}

@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "unreferenced_symbols", "file": "workspaces/benchmark_host_loop.py", "count": 1, "reason": "#1412 R18 GT3: The benchmark class is a benchmark test case that a developer runs with manage.py test workspaces.benchmark_host_loop (#844, the module text); the test runner finds it by name, so no module names it.", "symbols": ["HostLoopBenchmark"]}
+ ]
+}

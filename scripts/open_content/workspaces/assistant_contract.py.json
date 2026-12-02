@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "unreferenced_symbols", "file": "workspaces/assistant_contract.py", "count": 2, "symbols": ["OutstandingCalls", "CallAnswerer"], "reason": "#1412 R20: the Protocols of the two sides of the assistant call seam (AGENTS.md seam rule). Each side builds against them; the contract fakes that implement them are in the open test workspaces/test_assistant_contract.py (formerly in this module, #1412 R18 GT3)."}
+ ]
+}

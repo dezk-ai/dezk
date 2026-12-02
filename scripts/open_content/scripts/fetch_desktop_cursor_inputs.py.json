@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "scripts/fetch_desktop_cursor_inputs.py": "developer command: desktop image inputs"
+ }
+}

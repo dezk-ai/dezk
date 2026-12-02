@@ -1,0 +1,6 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/bot_dispatch.py", "count": 2, "reason": "#1412 R24 Q43, a tree seam (#1502): reservation_records gives an open tree (open_tree()) no composer, and reservation passes an open tree's outcome fields to NullAudit, which records nothing; a tree with extensions takes its named part with DEZK_EDITION=commercial, whatever the environment says, and refuses (EditionRefused) when the part is missing or has no callable launch_record, when the dispatcher or the maintenance service is built and before any effect; reservation refuses a missing composer in a commercial tree, so it never reads as the open tree. The record composition is in the part (owner decision Q43)."},
+  {"check": "role_literals", "file": "workspaces/bot_dispatch.py", "count": 1, "reason": "#1412 owner decision Q49: 'custody' is the kept wire and stored name of the model-key consumer that each dispatch grant binds (grant_checked and ModelSession require the closed ROLES set), and the open start runs it; Q49 keeps the name."}
+ ]
+}

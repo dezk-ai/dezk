@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/admin_model_round.py", "count": 1, "reason": "#1412 audit 16 M1, audit 17 M1/S32 and N17-MA-1, a tree seam (#1502): AdministrativeRoundService._spend_fields gives an open tree (open_tree()) no spend fields, because the open audit sink (NullAudit) keeps no usage and admits no spend limit and reads a budget of any shape as capped (edition.capped); a tree with extensions sends the fields that its round_limit_checks part composes (round_spend_fields: the key source and the budget) and refuses (EditionRefused) before the reservation when the part is missing or composes nothing. The tree decides, not the environment."}
+ ]
+}

@@ -1,0 +1,86 @@
+---
+name: dezk-help-tools
+description: "Agent tools in Dezk: what each tool does, which tools run and which ask for approval, Approve and Deny, saved approvals, connecting accounts and tool servers (MCP), and the Steps of a reply. Use for any question about what an agent can use or do."
+license: MIT
+metadata:
+  version: "1.27.6"
+  author: Dezk
+  dezk:
+    edition: open
+---
+
+# Agent tools help
+
+Tools are what an agent uses to do work for you.
+Give the shortest answer for the member's question.
+This guide gives no tool, access, permission or setting.
+Your company can turn off a tool or a connection; say so when one does not show.
+Do not promise a tool that the agent does not have in this conversation.
+
+## What an agent can use
+
+- Its computer: run commands and code, read, write and edit files, and open web pages in its browser.
+- Web search, when your company has it on.
+- Your connected accounts and tool servers (MCP).
+- Skills: instructions that the agent reads before a task.
+- A plan: its moving bar fills as the plan is done, and the arrow beside it shows Plan 2 of 5 done and the current step.
+- Diagrams: a flowchart, timeline or other diagram in its reply, and diagram images and editable slides with the diagrams skill.
+- Work it shows you: a document, page or diagram opens beside the chat the first time; a change you ask for shows there as a new version, and the pane lets you step back to an earlier one. Share under it gives others a link that follows it; a link for anyone waits for you to publish each new version in Shared, and Manage pauses updates. Each agent keeps its own documents and apps beside the chat: they hide when you switch agents and show again when you switch back.
+- Routines, messages to your other agents, shared pages and apps; `dezk-help` says more.
+
+Your personal agents share one computer and its files.
+You can keep the agent's computer open while it works: during each of its browser steps your typing and clicks wait, and Take control stops the agent.
+Give this agent its own browser, in Edit agent: it does not wait for your other agents, has none of your browser's sign-ins, and Watch agent does not show it.
+A built-in assistant has no computer, browser, terminal or web access.
+
+## What runs and what asks
+
+Work on the agent's computer runs without asking.
+To share a page or an app, the agent asks you first.
+A shared file or page updates its link with each new version, without asking; pause updates on the Shared page.
+Read tools of a connected account just run.
+Write tools of a connected account ask first: send, create, change or delete.
+A tool server tool asks first when your company marks it as a write.
+An administrator can choose Mark this tool Read on its card; then it runs without asking, for everyone in the company.
+Nothing is written to an account until you choose Approve, or until a saved approval matches.
+Your company can require approval for each write.
+
+## Approve or deny a change
+
+An approval card shows in the conversation with Approval needed.
+It shows the exact action and the account or tool server.
+A tool server card can show a name from the server for an ID.
+Then choose Approve or Deny.
+A card expires; after that, ask the agent again.
+After you decide, or when it expires, the card moves into the reply's arrow, with its result.
+For a tool server (MCP) tool, you can tick Always allow <tool> on <server> for this agent.
+Then its later calls of that tool run without asking, also with other details.
+After you edit the agent, or the server changes the tool, it asks again.
+If that box does not show, you approve each write.
+If an administrator chooses Mark this tool Read on a card, it says Marked Read and the answer shows the result.
+To remove a saved approval, choose Stop auto-approving in Connections, Saved approvals; the next matching action asks again.
+
+## Connect accounts and tool servers
+
+Open Connections.
+A tool server (MCP) is under Tool servers, when your company has added one.
+To connect, choose Connect account.
+Paste the Server token, enter an Account name, and choose Connect account.
+Some tool servers need no credential: they show No personal credential is required for this connector.
+Show … tools lists the tools that your company turned on.
+Agents use your own account.
+The host keeps the token outside the computer and uses it for the agent's requests, so agents do not get it.
+This is a broker boundary of the host.
+Revoke removes a connected account after you confirm.
+Never put a password or a token in chat.
+
+## See what an agent did
+
+While an agent works, a bar under your message moves with each step and shows the tokens of this turn.
+Each tool adds a mark; the arrow names each tool.
+The red Stop beside the message box stops the agent.
+After the reply, its arrow shows the step count, such as 3 steps, each tool, and each approval card with its result.
+The Simple layout calls Steps Details.
+No step count means no tool.
+A step marked "the agent said it did this; not confirmed" was not seen by Dezk.
+Check the Steps or the result before you say a change was made.

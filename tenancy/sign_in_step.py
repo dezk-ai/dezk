@@ -1,0 +1,140 @@
+"""ADR 0245: the code step of a password sign-in, and enrollment at first sign-in.
+
+A password session reaches only what a password alone reaches. This page upgrades it to
+`password_totp` after an authenticator code or a recovery code. These are application guards.
+"""
+import base64
+from io import BytesIO
+
+from django.contrib.auth import login
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
+from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
+
+from workspaces.sign_in_seed_contract import CODE_DIGITS
+
+from . import sign_in_factor as factor
+from .models import CohortInvitation
+from .password_identity import factor_memberships, factor_required
+from .audit_sink import AuditUnavailable
+from .session_limits import AUTH_LIMITS
+from .sign_in import address_throttled, client_address, method_of, record_failure, set_method, username_throttled
+
+METHOD = 'password_totp'
+
+
+@sensitive_variables('uri', 'buffer')
+def _qr(uri):
+    import qrcode
+    from qrcode.image.svg import SvgPathImage
+    buffer = BytesIO()
+    qrcode.make(uri, image_factory=SvgPathImage, box_size=8, border=2).save(buffer)
+    return 'data:image/svg+xml;base64,' + base64.b64encode(buffer.getvalue()).decode('ascii')
+
+
+def _setup(request, *, error=''):
+    member = factor_memberships(request.user).select_related('user').order_by('created_at', 'pk').first()
+    uri = factor.begin(member)
+    key = uri.split('secret=', 1)[1].split('&', 1)[0]
+    return _page(request, 'enroll', error=error, qr=_qr(uri), setup_key=key)
+
+
+def _page(request, mode, status=200, **context):
+    response = render(request, 'tenancy/second_factor.html', {'mode': mode, **context}, status=status)
+    # same-origin: with no-referrer a browser sends Origin: null, and the CSRF check refuses the form.
+    response['Referrer-Policy'] = 'same-origin'
+    return response
+
+
+def _finish(request):
+    from .activity import record_login
+    # An extension may end a membership's setup at its first code (the named part ``security_page``).
+    from .security_setup import security_part
+    page = security_part()
+    if page is not None:
+        page.finish_setup(request.user)
+    # A new session key: the upgraded session is not the one that a stolen password opened.
+    request.session.cycle_key()
+    # The password-only session reached no company, so its limits name none. The next
+    # request binds them to the company, which also lets a reset find this session.
+    request.session.pop(AUTH_LIMITS, None)
+    set_method(request, METHOD)
+    record_login(request, 'login.started', METHOD)
+
+
+def _refused(request):
+    record_failure(request.user.get_username(), client_address(request), METHOD)
+
+
+@never_cache
+@login_required
+@sensitive_post_parameters('code')
+def second_factor(request):
+    user = request.user
+    if method_of(request) != 'password' or not factor_required(user):
+        return redirect('home')
+    address = client_address(request)
+    if address_throttled(address) or username_throttled(user.get_username()):
+        return _page(request, 'limited', status=429)
+    code = request.POST.get('code', '').strip()
+    try:
+        if factor.active(user) is not None:
+            if request.method != 'POST':
+                return _page(request, 'code')
+            accepted = (factor.verify(user, code) if len(code) == CODE_DIGITS and code.isdigit()
+                        else factor.use_recovery_code(user, code))
+            if accepted:
+                _finish(request)
+                return redirect('home')
+            _refused(request)
+            return _page(request, 'code', error='That code was not accepted.')
+        if request.method != 'POST':
+            return _setup(request)
+        codes = factor.confirm(user, code)
+        if codes is None:
+            _refused(request)
+            # The app keeps the first seed, so the member tries again without a second scan.
+            return _page(request, 'retry', error='That code was not accepted.')
+        _finish(request)
+        return _page(request, 'recovery', codes=codes)
+    except (factor.FactorUnavailable, AuditUnavailable):
+        return _page(request, 'unavailable', status=503)
+
+
+@never_cache
+@sensitive_post_parameters('password', 'confirm')
+def password_invitation(request):
+    """ADR 0245: an invited member of a company on the authenticator policy sets a password."""
+    from .enrollment import EnrollmentDenied, accept_password_invitation, invitation_digest
+    secret = request.POST.get('invitation') or request.GET.get('invitation', '')
+    error = ''
+    if request.method != 'POST':
+        try:
+            invitation_digest(secret)  # A used, expired or unknown link shows no password form.
+        except EnrollmentDenied:
+            return render(request, 'tenancy/enrollment_denied.html', {
+                'auth_snapshot': {'mode': 'invitation-unavailable', 'loginUrl': reverse('login')}}, status=403)
+    if request.method == 'POST':
+        password = request.POST.get('password', '')
+        if password != request.POST.get('confirm', ''):
+            error = 'The passwords do not match.'
+        else:
+            try:
+                enrollment = accept_password_invitation(secret, password)
+            except ValidationError as exc:
+                error = ' '.join(exc.messages)
+            except (EnrollmentDenied, CohortInvitation.DoesNotExist):
+                return render(request, 'tenancy/enrollment_denied.html', {
+                    'auth_snapshot': {'mode': 'invitation-unavailable', 'loginUrl': reverse('login')}}, status=403)
+            else:
+                login(request, enrollment.user, backend='django.contrib.auth.backends.ModelBackend')
+                set_method(request, 'password')
+                return redirect('second-factor')
+    # same-origin: the form posts here, and the secret never leaves the origin.
+    response = render(request, 'tenancy/password_invitation.html', {'invitation': secret, 'error': error},
+                      status=400 if error else 200)
+    response['Referrer-Policy'] = 'same-origin'
+    return response

@@ -1,0 +1,46 @@
+{% extends 'tenancy/base.html' %}{% load static %}{% block title %}{{ title }}{% endblock %}{% block body %}
+<div class="login-shell"><main class="login-card auth-card proposal-page">
+<div class="brand dezk-brand">{% include "tenancy/brand.html" %}</div><p class="eyebrow">ASSISTANT PROPOSAL</p>
+<h1>{{ title }}{% if target %}: {{ target }}{% endif %}</h1>
+{% if message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
+{% if rows %}<div class="proposal-changes">
+{% for row in rows %}<section class="proposal-change" aria-labelledby="proposal-setting-{{ forloop.counter }}">
+<h2 id="proposal-setting-{{ forloop.counter }}">{{ row.label }}</h2>
+<div class="proposal-values{% if show_before %} has-before{% endif %}">
+{% if show_before %}<div class="proposal-value-before"><h3>Now</h3>
+{% if row.before_tools %}<ul class="proposal-tools">{% for tool in row.before_tools %}<li><code>{{ tool.name }}</code> <span>{{ tool.effect }}</span></li>{% endfor %}</ul>
+{% else %}<p>{{ row.before|default:'—' }}</p>{% endif %}</div>{% endif %}
+<div class="proposal-value-after"><h3>{% if show_before %}After{% else %}Value{% endif %}</h3>
+{% if row.after_tools %}<ul class="proposal-tools">{% for tool in row.after_tools %}<li><code>{{ tool.name }}</code> <span>{{ tool.effect }}</span></li>{% endfor %}</ul>
+{% else %}<p>{{ row.after|default:'—' }}</p>{% endif %}</div>
+</div></section>{% endfor %}
+</div>{% endif %}
+{% if notice %}<section class="proposal-notice" aria-label="Announcement preview"><h2>Preview · Company announcement</h2>
+<p class="proposal-notice-title"><strong>{{ notice.title }}</strong></p>
+<p class="muted small">Issuer: {{ notice.issuer }} · {{ notice.importance }} · Audience: {{ notice.audience }}</p>
+<p class="proposal-notice-message">{{ notice.message }}</p></section>{% endif %}
+{% if reason %}<p class="muted">Reason: {{ reason }}</p>{% endif %}
+{% if delta %}<p class="muted">Change to who can reach what: {{ delta }}</p>{% endif %}
+{% if warning %}<p class="error" role="note"><strong>Check carefully:</strong> {{ warning }}</p>{% endif %}
+{% if consequence %}<p class="muted small">{{ consequence }}</p>{% endif %}
+{% if outside %}<p class="proposal-outside muted small" role="note">Prepared after reading content that others wrote: {{ outside|join:', ' }}.</p>{% endif %}
+{% if state == 'pending' %}
+<form method="post">{% csrf_token %}{% if typed_phrase %}
+<p class="error" role="note" id="typed-confirmation-warning"><strong>Check carefully:</strong> {{ typed_warning }}</p>
+<label for="typed-confirmation">Type <strong class="proposal-typed-phrase">{{ typed_phrase }}</strong> to confirm</label>
+<input id="typed-confirmation" name="typed_confirmation" type="text" required autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" aria-describedby="typed-confirmation-warning">
+{% endif %}<button type="submit">Confirm this change</button></form>
+<p class="muted small">This proposal expires at {{ expires_at }}.</p>
+{% elif state == 'applied' %}
+<p class="proposal-done" role="status"><strong>{{ done }}</strong>{% if saved %} {{ saved }}{% endif %}</p>
+{% if emailed %}<p class="muted">Emailed invitations to {{ emailed|join:', ' }}.</p>{% endif %}
+{% if links %}<p class="muted small">These invitations were not emailed, so send each person their private link. Copy it now; it is shown only once.</p>
+{% for link in links %}<p class="small proposal-link-email">{{ link.email }}</p>
+<div class="key-copy-row"><code id="invitation-{{ forloop.counter }}">{{ link.url }}</code><button type="button" class="small-button" data-copy="invitation-{{ forloop.counter }}">Copy link</button></div>{% endfor %}
+{% elif invited and not emailed %}<p class="muted">Invitations created for {{ invited|join:', ' }}.</p>{% endif %}
+{% elif state == 'expired' or state == 'refused' %}
+<p class="muted">{% if uncertain %}The outcome is not confirmed. Check the current status before trying again.{% else %}Nothing was changed. Ask the assistant to prepare it again.{% endif %}</p>
+{% endif %}
+<p><a href="{% url 'home' %}">Return to your workspace</a></p>
+</main></div>
+{% if links %}<script src="{% static 'tenancy/copy-text.js' %}" defer></script>{% endif %}{% endblock %}

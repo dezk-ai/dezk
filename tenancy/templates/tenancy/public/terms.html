@@ -1,0 +1,6 @@
+{% extends 'tenancy/public/base.html' %}{% load extensions %}{% block title %}Terms of service{% endblock %}{% block body %}{% if 'public.terms'|has_extension_blocks %}{% extension_blocks 'public.terms' %}{% else %}{# docs/editions.md: an extension may give the text of this page; the open text follows. #}
+<h1>Terms of service</h1>
+<p>The organization that operates this Dezk install sets its terms of service.
+This page does not state those terms.
+Ask the operator of this install for its terms of service.</p>
+{% endif %}{% endblock %}

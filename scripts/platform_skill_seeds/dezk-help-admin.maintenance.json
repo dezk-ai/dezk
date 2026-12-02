@@ -1,0 +1,199 @@
+{
+  "schema": 1,
+  "skill": "dezk-help-admin",
+  "bundle": "scripts/platform_skill_seeds/dezk-help-admin/SKILL.md",
+  "owners": [
+    "Product maintainers",
+    "Skill maintainers"
+  ],
+  "qualification_limit": "Workflow checks verify application behavior. They do not prove that a model follows the guide or qualify an operating-system boundary.",
+  "sections": [
+    {
+      "heading": "Choose an agent model",
+      "sources": [
+        "frontend/src/model-pill.tsx",
+        "frontend/src/composer-line.tsx",
+        "frontend/src/models.tsx",
+        "frontend/src/chat-commands.ts",
+        "tenancy/group_model_policy.py",
+        "tenancy/model_selection.py"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "each bot has its own model, picked from the model pill and back to the default"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a bot's Edit bot settings pick its model"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "the model pill is hidden without a choice"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a refused pick says why and keeps the current model"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "the model picker, Edit bot and the composer line name each model"
+        }
+      ]
+    },
+    {
+      "heading": "Change computer memory or processors",
+      "sources": [
+        "frontend/src/company.tsx",
+        "tenancy/computer_sizes.py",
+        "tenancy/capabilities.py",
+        "tenancy/capability_contract.py",
+        "workspaces/desktop_provider.py",
+        "tenancy/bootstrap_view.py",
+        "tenancy/vm_recovery.py",
+        "frontend/src/bots.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "Company computer sizes: every member sees theirs, and an administrator sets any member and the default"
+        },
+        {
+          "path": "tenancy/test_computer_sizes.py",
+          "name": "test_on_the_current_role_model_the_company_administrator_sizes_and_the_security_administrator_cannot"
+        },
+        {
+          "path": "tenancy/test_vm_recovery.py",
+          "name": "test_exact_member_owner_reaches_host_without_client_identity"
+        },
+        {
+          "path": "workspaces/test_desktop_resource_profile.py",
+          "name": "test_a_size_change_rebinds_the_label_at_the_next_cold_boot"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "the size chooser shows each size without a price and what a change does"
+        }
+      ]
+    },
+    {
+      "heading": "Register and test company models",
+      "sources": [
+        "frontend/src/model-setup.tsx",
+        "frontend/src/models.tsx",
+        "tenancy/model_endpoints.py",
+        "tenancy/model_provider_keys.py",
+        "workspaces/model_endpoint.py",
+        "tenancy/model_endpoint_prompt.py",
+        "workspaces/model_selection_registry.py",
+        "workspaces/admin_model_round.py"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "Models Manage edits a registered model as a prefilled replacement revision"
+        },
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "Models use one picker and post only the chosen model fields with CSRF"
+        },
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "Models token limits are visible and prevent an oversized response before submission"
+        },
+        {
+          "path": "tenancy/test_model_endpoints.py",
+          "name": "test_an_anthropic_endpoint_from_the_page_uses_the_registered_key_and_its_test_verifies_the_model"
+        },
+        {
+          "path": "tenancy/test_named_model_keys.py",
+          "name": "test_a_working_key_replaces_the_previous_version"
+        }
+      ]
+    },
+    {
+      "heading": "Use the Admin assistant",
+      "sources": [
+        "tenancy/admin_assistant.py",
+        "tenancy/admin_command_service.py",
+        "tenancy/capabilities.py"
+      ],
+      "scenarios": [
+        {
+          "path": "tenancy/test_admin_assistant.py",
+          "name": "test_a_proposal_is_listed_with_its_review_link_and_changes_nothing"
+        },
+        {
+          "path": "tenancy/test_admin_assistant_access.py",
+          "name": "test_a_missing_capability_names_its_plain_label"
+        },
+        {
+          "path": "tenancy/test_admin_assistant_access.py",
+          "name": "test_a_full_capability_owner_continues"
+        }
+      ]
+    },
+    {
+      "heading": "Use and keep skills",
+      "sources": [
+        "frontend/src/chat-commands.ts",
+        "frontend/src/personal-skills.tsx",
+        "tenancy/skill_hub_views.py",
+        "tenancy/assistant_skills.py",
+        "workspaces/attached_skill_tools.py",
+        "workspaces/skill_catalog_snapshot.py",
+        "publication/skill_catalog.py"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "ADR 0202: /learn asks the bot for a draft and the command list offers it"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "ADR 0202: the draft card shows the full text and only Save writes the skill"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "ADR 0269: the one list shows a selected personal skill without the computer and removes only the selection"
+        },
+        {
+          "path": "workspaces/test_bot_effects.py",
+          "name": "test_pinned_catalog_skill_is_served_only_while_the_local_publication_allows_it"
+        }
+      ]
+    },
+    {
+      "heading": "Set up connections and networks",
+      "sources": [
+        "frontend/src/connections.tsx",
+        "frontend/src/network.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a reconnect alert names its connection and opens Connections"
+        }
+      ]
+    },
+    {
+      "heading": "Handle an unavailable result",
+      "sources": [
+        "frontend/src/service-health.ts",
+        "frontend/src/turn.tsx",
+        "tenancy/admin_assistant.py",
+        "workspaces/model_endpoint.py"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "a model service error offers Retry and one Details with its support code"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a refused pick says why and keeps the current model"
+        }
+      ]
+    }
+  ]
+}

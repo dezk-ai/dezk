@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "scripts/diag_reopen_after_restart.py": "developer diagnostic of a restarted world (ADR 0211)"
+ }
+}

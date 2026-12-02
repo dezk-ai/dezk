@@ -1,0 +1,6 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "publication/node_authority.py", "count": 1, "reason": "#1412 WRONG REASON 8 of the tenth audit, a tree seam (#1502): an open tree (open_tree()) takes the open answer; a tree with extensions takes its named part with DEZK_EDITION=commercial, whatever the environment says, and refuses (EditionRefused) when it is missing. The commercial code is in the part."},
+  {"check": "stand_ins", "file": "publication/node_authority.py", "count": 1, "reason": "unreachable, inside renew_node_authority: the audit callback that a renewal passes to publish_node_authority. A renewal writes the stored document again and is never audited, so the callback refuses (ProviderDenied) if it is ever called. It is a fail-closed guard of both editions, not an edition stand-in"}
+ ]
+}

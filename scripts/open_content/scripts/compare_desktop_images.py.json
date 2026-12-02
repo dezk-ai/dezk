@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "scripts/compare_desktop_images.py": "developer command: desktop image comparison"
+ }
+}

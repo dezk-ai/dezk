@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "tenancy/views.py", "count": 1, "reason": "#1412 ND-TB-1 (owner, 2026-12-01), a tree seam (#1502, the !7293 rule): _models_page_notices gives an open tree (open_tree()) no Admin > Models notices; a tree with extensions takes the named providers part and refuses (EditionRefused) when it is missing, None-valued or malformed. The commercial notices are in the part."}
+ ]
+}

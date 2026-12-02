@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "group_branches", "file": "tenancy/company_controls.py", "count": 1, "reason": "sharing_offered reads enabled('sharing_controls') of the open FeatureSet contract (ADR 0303 decision 2f, #1479). Without the group, public links stay allowed and a public app visit never wakes a computer (OPEN_SHARING), and a write of those controls refuses. The open code holds no control of the group"}
+ ]
+}

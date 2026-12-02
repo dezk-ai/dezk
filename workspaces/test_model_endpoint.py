@@ -1,0 +1,711 @@
+"""ADR 0076: a registered model endpoint's closed shape, the worker built from it, and the Test probe."""
+import base64
+import json
+import socket
+import threading
+import time
+from copy import deepcopy
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest import IsolatedAsyncioTestCase, TestCase
+from unittest import mock
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+from .anthropic_model import AnthropicTransport
+from .denials import DiagnosticDenied, from_exception
+from .firecracker import ProviderDenied
+from .local_model import VERSION, OllamaDecoder, OllamaTransport
+from .model_broker import ModelNotAttempted
+from .model_endpoint import (OUTCOMES, EndpointInvalid, clamp_effort, endpoint_checked, normalized_base_url, probe,
+                             probe_target_checked, result_checked)
+from .model_endpoint_transport import (EndpointAnthropicProfileV2, EndpointLlamaProfileV2, EndpointOllamaProfileV2,
+                                       EndpointOllamaTransport, NoGate, select_endpoint_transport)
+from .model_selection_registry import ModelSelectionRegistry, launch_model, resolve_turn_model
+from .remote_llama import RemoteLlamaTransport
+from .worker_assembly import select_profile, select_transport, worker_mode
+
+DIGEST = 'c' * 64
+KEY = {'handle': str(uuid4()), 'provider_workspace': 'ws', 'key_id': 'k1', 'key_version': 2}
+
+
+def endpoint(**changes):
+    return {'revision': 3, 'label': 'lab', 'kind': 'ollama', 'base_url': 'https://ollama.example.test:11434',
+            'model': 'gemma4:26b-a4b-it-mtp-q4_K_M', 'context_tokens': 65536, 'max_output_tokens': 1024,
+            'digest': DIGEST, 'key': None, **changes}
+
+
+LLAMA = endpoint(kind='llama-server', base_url='https://llm.example.test', model='/models/q.gguf',
+                 context_tokens=131072, max_output_tokens=4096, digest=None)
+ANTHROPIC = endpoint(kind='anthropic', base_url='https://api.anthropic.com', model='claude-sonnet-5',
+                     context_tokens=200000, max_output_tokens=4096, digest=None, key=KEY)
+CONTEXT = {'instructions': 'brief', 'messages': [{'role': 'user', 'content': 'hello'}], 'tools': []}
+
+
+class EndpointShapeTests(TestCase):
+    def test_the_base_url_is_https_or_http_for_a_private_host_with_no_path(self):
+        for value, expected in (('https://models.example.test:8443/', 'https://models.example.test:8443'),
+                                ('HTTPS://Models.Example.test', 'https://models.example.test'),
+                                ('http://127.0.0.1:11434', 'http://127.0.0.1:11434'),
+                                ('http://10.2.3.4:11434', 'http://10.2.3.4:11434'),
+                                ('http://172.16.0.9', 'http://172.16.0.9'),
+                                ('http://localhost:11434', 'http://localhost:11434'),
+                                ('https://[2001:db8::1]:8443', 'https://[2001:db8::1]:8443')):
+            with self.subTest(value=value):
+                self.assertEqual(normalized_base_url(value), expected)
+        for bad in ('http://models.example.test', 'http://8.8.8.8', 'https://models.example.test/v1',
+                    'https://u:p@models.example.test', 'https://models.example.test?x', 'ftp://x', '', None,
+                    'https://', 'https://exa mple.test', 'x' * 254):
+            with self.subTest(bad=bad), self.assertRaises(EndpointInvalid):
+                normalized_base_url(bad)
+
+    def test_path_variants_never_match_a_wider_path(self):
+        """ADR 0120 test 20: an Anthropic model id is one `/v1/models/` segment,
+        so a separator, dot segment or encoding is refused; a dot segment is
+        refused for every kind, while dots and slashes inside names stay."""
+        from .model_endpoint import normalized_model
+        for probe in ("..", ".", "../messages", "models%2F..", "%2e%2e", "%2E%2E", "a//b", "a/./b", "a%00", "a\\b", "x/y"):
+            with self.subTest(probe=probe), self.assertRaises(EndpointInvalid):
+                normalized_model("anthropic", probe)
+        for kind, probe in (("ollama", ".."), ("llama-server", "/models/../x.gguf"), ("openai", "./x"), ("ollama", ".")):
+            with self.subTest(kind=kind, probe=probe), self.assertRaises(EndpointInvalid):
+                normalized_model(kind, probe)
+        self.assertEqual(normalized_model("anthropic", "claude-sonnet-5"), "claude-sonnet-5")
+        self.assertEqual(normalized_model("anthropic", "Claude-Sonnet-5"), "Claude-Sonnet-5")
+        self.assertEqual(normalized_model("ollama", "qwen3.8:27b-mtp-q4_K_M"), "qwen3.8:27b-mtp-q4_K_M")
+        self.assertEqual(normalized_model("llama-server", "/models/qwen.gguf"), "/models/qwen.gguf")
+        self.assertEqual(normalized_model("openai", "org/model-1.5"), "org/model-1.5")
+
+    def test_the_registry_answer_endpoint_is_closed(self):
+        self.assertEqual(endpoint_checked(endpoint()), endpoint())
+        self.assertEqual(endpoint_checked(LLAMA), LLAMA)
+        self.assertEqual(endpoint_checked(ANTHROPIC), ANTHROPIC)
+        # An Anthropic answer may carry the tested thinking capability; no other kind may.
+        self.assertEqual(endpoint_checked({**ANTHROPIC, 'thinking': 'required'})['thinking'], 'required')
+        # An administrator's effort is a ladder level, for an Anthropic or OpenAI endpoint only.
+        self.assertEqual(endpoint_checked({**ANTHROPIC, 'effort': 'xhigh'})['effort'], 'xhigh')
+        # ADR 0289: an Anthropic model's prompt caching is present only as True.
+        self.assertIs(endpoint_checked({**ANTHROPIC, 'prompt_cache': True})['prompt_cache'], True)
+        # ADR 0289: a Behaves like choice for a name the family table does not list.
+        self.assertEqual(endpoint_checked({**ANTHROPIC, 'model': 'claude-fable-5-1', 'family': 'claude-haiku-5'})['family'],
+                         'claude-haiku-5')
+        self.assertIs(endpoint_checked({**LLAMA, 'images': True})['images'], True)  # ADR 0289: image input
+        self.assertIs(endpoint_checked({**ANTHROPIC, 'strict_tools': False})['strict_tools'], False)
+        self.assertEqual(endpoint_checked({**LLAMA, 'skill_list': 'matches'})['skill_list'], 'matches')
+        self.assertEqual(endpoint_checked({**LLAMA, 'compact_at': 75})['compact_at'], 75)  # ADR 0290
+        self.assertIs(endpoint_checked({**LLAMA, 'cache_warmup': True})['cache_warmup'], True)  # ADR 0289 §8
+        self.assertIs(endpoint_checked({**ANTHROPIC, 'check_ending': True})['check_ending'], True)  # An internal issue
+        self.assertEqual(endpoint_checked({**LLAMA, 'correction_limit': 3})['correction_limit'], 3)  # An internal issue
+        # ADR 0289: the administrator's round limit and run time reach the profile's presentation and version.
+        from .model_endpoint_transport import select_endpoint_profile
+        limited = select_endpoint_profile({**ANTHROPIC, 'rounds': 40, 'run_seconds': 600})
+        plain = select_endpoint_profile(LLAMA)
+        neutral = select_endpoint_profile({**LLAMA, 'rounds': 12})
+        self.assertEqual([(p.presentation.round_limit, p.presentation.run_limit, p.version.split('+', 1)[-1] if '+r' in p.version else '')
+                          for p in (limited, plain, neutral)],
+                         [(40, 600, limited.version.split('+', 1)[-1]), (8, 300, ''), (12, 300, 'rounds-12')])
+        self.assertTrue(limited.version.endswith('+rounds-40+time-600'))
+        # ADR 0289: a self-hosted model's sampling replaces the family's on the wire, and the version records it.
+        sampled = select_endpoint_profile({**LLAMA, 'sampling': {'top_k': 40, 'temperature': 0.6}})
+        payload, _, _ = sampled.request({'instructions': 'Host.', 'tools': [], 'messages': [{'role': 'user', 'content': 'Hi'}]})
+        self.assertEqual(({key: payload[key] for key in ('temperature', 'top_k')}, '+sampling-' in sampled.version),
+                         ({'temperature': 0.6, 'top_k': 40}, True))
+        # Pinned Hermes's clamp: as it is, else the nearest weaker level, else the weakest.
+        self.assertEqual([clamp_effort(level, ('low', 'high')) for level in ('high', 'xhigh', 'medium', 'none')],
+                         ['high', 'high', 'low', 'low'])
+        self.assertIsNone(clamp_effort('high', ()))
+        for bad in ({**ANTHROPIC, 'thinking': 'maybe'}, {**endpoint(), 'thinking': 'optional'},
+                    {**ANTHROPIC, 'effort': 'ultra'}, {**endpoint(), 'effort': 'low'}, endpoint(revision=0),
+                    {**ANTHROPIC, 'prompt_cache': False}, {**endpoint(), 'prompt_cache': True},
+                    {**ANTHROPIC, 'model': 'claude-haiku-5-5', 'family': 'claude-thinking'},
+                    {**ANTHROPIC, 'model': 'claude-fable-5-1', 'family': 'qwen-flash'}, {**endpoint(), 'family': 'qwen-flash'},
+                    {**ANTHROPIC, 'images': True}, {**LLAMA, 'images': False}, {**endpoint(), 'images': True},
+                    {**ANTHROPIC, 'rounds': 1}, {**ANTHROPIC, 'rounds': 101}, {**ANTHROPIC, 'run_seconds': 299},
+                    {**ANTHROPIC, 'run_seconds': 901}, {**ANTHROPIC, 'rounds': '40'}, {**endpoint(), 'rounds': 40},
+                    {**LLAMA, 'sampling': {}}, {**LLAMA, 'sampling': {'temperature': 2.5}}, {**LLAMA, 'sampling': {'seed': 1}},
+                    {**LLAMA, 'sampling': {'temperature': 1}}, {**ANTHROPIC, 'sampling': {'temperature': 0.5}},
+                    {**ANTHROPIC, 'strict_tools': True}, {**LLAMA, 'strict_tools': 'off'}, {**LLAMA, 'skill_list': 'described'}, {**LLAMA, 'compact_at': 0}, {**LLAMA, 'compact_at': '75'},
+                    {**ANTHROPIC, 'cache_warmup': True}, {**LLAMA, 'cache_warmup': False}, {**LLAMA, 'check_ending': False},
+                    {**LLAMA, 'correction_limit': 0}, {**LLAMA, 'correction_limit': 100}, {**LLAMA, 'correction_limit': '3'},
+                    endpoint(kind='openai'), endpoint(base_url='https://x/v1'),
+                    endpoint(base_url='https://ollama.example.test:11434/'), endpoint(model=''),
+                    endpoint(context_tokens=4095), endpoint(context_tokens='65536'), endpoint(max_output_tokens=32769),
+                    endpoint(context_tokens=4096, max_output_tokens=4096), endpoint(digest=None), endpoint(digest='abc'),
+                    endpoint(key=KEY), {**LLAMA, 'digest': DIGEST}, {**ANTHROPIC, 'key': None},
+                    {**ANTHROPIC, 'key': {**KEY, 'key_version': 0}}, {**ANTHROPIC, 'key': {**KEY, 'extra': 1}},
+                    {k: v for k, v in endpoint().items() if k != 'label'}, {**endpoint(), 'extra': 1}, 'nope', None):
+            with self.subTest(bad=bad), self.assertRaises(ProviderDenied):
+                endpoint_checked(bad)
+
+    def test_probe_targets_and_results_are_closed(self):
+        target = {'kind': 'ollama', 'base_url': 'https://x.example.test', 'model': 'm', 'digest': None, 'build': None}
+        self.assertEqual(probe_target_checked(target), target)
+        # An Anthropic target may carry the key reference the registry resolves; no other kind may.
+        keyed = {**target, 'kind': 'anthropic', 'model': 'claude-sonnet-5', 'key': KEY}
+        self.assertEqual(probe_target_checked(keyed), keyed)
+        self.assertEqual(probe_target_checked({**keyed, 'key': None}), {k: v for k, v in keyed.items() if k != 'key'})
+        for bad in ({**target, 'kind': 'x'}, {**target, 'digest': ''}, {**target, 'build': 5}, {**target, 'extra': 1}, 'x',
+                    {**target, 'key': KEY}, {**keyed, 'key': {**KEY, 'handle': 'h'}}, {**keyed, 'key': {**KEY, 'key_version': 0}},
+                    {**keyed, 'key': {**KEY, 'secret': 'x'}}):
+            with self.subTest(bad=bad), self.assertRaises(ProviderDenied):
+                probe_target_checked(bad)
+        result = {'outcome': 'reachable', 'server_version': 'v' * 100, 'model_digest': DIGEST, 'model_path': ''}
+        self.assertEqual(result_checked(result)['server_version'], 'v' * 64)
+        pending = {**result, 'outcome': 'key-refused', 'credential_unavailable': True}
+        self.assertIs(result_checked(pending)['credential_unavailable'], True)
+        for bad in ({**result, 'credential_unavailable': True}, {**pending, 'credential_unavailable': 1},
+                    {**pending, 'credential_unavailable': False}):
+            with self.assertRaises(ProviderDenied):
+                result_checked(bad)
+        for bad in ({**result, 'outcome': 'ok'}, {**result, 'server_version': 1}, {**result, 'extra': 1}, None):
+            with self.subTest(bad=bad), self.assertRaises(ProviderDenied):
+                result_checked(bad)
+        self.assertEqual(OUTCOMES, ('reachable', 'unreachable', 'tls-refused', 'model-missing', 'digest-changed',
+                                    'version-mismatch', 'key-refused', 'unsupported'))
+
+
+class EndpointWorkerTests(TestCase):
+    """The worker builds its profile and transport from the turn's endpoint; the profile version names it."""
+
+    def mode(self, value):
+        return worker_mode({'model_protocol_version': 2, 'model_transport': 'endpoint', 'model_endpoint': value})
+
+
+    def test_each_kind_selects_its_profile_and_transport_with_the_registered_bounds(self):
+        gate = NoGate()
+        ollama = select_profile(self.mode(endpoint()))
+        self.assertIsInstance(ollama, EndpointOllamaProfileV2)
+        self.assertEqual((ollama.model, ollama.version, ollama.context_tokens, ollama.max_output_tokens),
+                         ('gemma4:26b-a4b-it-mtp-q4_K_M', 'endpoint-r3-ollama-v2-tools', 65536, 1024))
+        transport = select_transport(self.mode(endpoint()), ollama, gate=gate)
+        self.assertIsInstance(transport, EndpointOllamaTransport)
+        self.assertEqual((transport.base_url, transport.model, transport.context_length), ('https://ollama.example.test:11434', ollama.model, 65536))
+        self.assertIsInstance(transport.gate, NoGate)  # another host: no host gate
+        loopback = endpoint(base_url='http://127.0.0.1:11434')
+        self.assertIs(select_transport(self.mode(loopback), select_profile(self.mode(loopback)), gate=gate).gate, gate)
+        with self.assertRaises(ProviderDenied):
+            select_transport(self.mode(loopback), select_profile(self.mode(loopback)), gate=None)
+        # A Models prompt test reaches these kinds; the administrative assistant never does.
+        from .admin_model_round import model_for
+        remote = {'transport': 'endpoint', 'endpoint': endpoint(), 'revision': 3, 'local_model': None}
+        with self.assertRaises(ProviderDenied):
+            model_for(remote)
+        profile, transport, provider = model_for(remote, prompt_test=True)
+        self.assertEqual((type(transport.gate), provider), (NoGate, None))
+        context = {'instructions': 'Test.', 'messages': [{'role': 'user', 'content': 'Hello.'}], 'tools': []}
+        self.assertLessEqual(profile.request(context)[1], profile.context_tokens)
+        with self.assertRaises(ProviderDenied):
+            model_for({**remote, 'endpoint': loopback}, prompt_test=True)
+        # The payload the profile builds carries the registered bounds, and the transport accepts only it.
+        payload, bound, total = ollama.request({**CONTEXT, 'tools': []})
+        self.assertEqual((payload['model'], payload['options']), (ollama.model, {'num_ctx': 65536, 'num_predict': 1024}))
+        transport._validate(payload)
+        for bad in ({**payload, 'model': 'qwen3.8:27b-mtp-q4_K_M'}, {**payload, 'options': {'num_ctx': 73728, 'num_predict': 1024}}):
+            with self.subTest(bad=list(bad)), self.assertRaises(ProviderDenied):
+                transport._validate(bad)
+        small = endpoint(context_tokens=4096, max_output_tokens=2048)
+        with self.assertRaises(ProviderDenied):  # the input reservation follows the registered context
+            select_profile(self.mode(small)).request({**CONTEXT, 'messages': [{'role': 'user', 'content': 'x' * 3000}]})
+        llama = select_profile(self.mode(LLAMA))
+        self.assertIsInstance(llama, EndpointLlamaProfileV2)
+        self.assertEqual((llama.model, llama.version, llama.context_tokens, llama.max_output_tokens),
+                         ('/models/q.gguf', 'endpoint-r3-llama-server-v3', 131072, 4096))
+        remote = select_transport(self.mode(LLAMA), llama, gate=gate)
+        self.assertIsInstance(remote, RemoteLlamaTransport)
+        self.assertEqual((remote.config['base_url'], remote.config['model_path'], remote.config['build'], remote.config['api_key'],
+                          remote.config['context_tokens']), ('https://llm.example.test', '/models/q.gguf', None, '', 131072))
+        self.assertEqual(remote._headers(), {'Accept': 'text/event-stream'})  # no key leaves for an unkeyed endpoint
+        self.assertEqual(llama.request({**CONTEXT, 'tools': []})[0]['model'], '/models/q.gguf')
+        anthropic = select_profile(self.mode(ANTHROPIC))
+        self.assertIsInstance(anthropic, EndpointAnthropicProfileV2)
+        self.assertEqual((anthropic.model, anthropic.version, anthropic.max_output_tokens),
+                         ('claude-sonnet-5', anthropic.presentation.versioned('endpoint-r3-anthropic-v1'), 4096))
+        direct = select_transport(self.mode(ANTHROPIC), anthropic, gate=gate)
+        self.assertIsInstance(direct, AnthropicTransport)
+        self.assertEqual(direct.endpoint, 'https://api.anthropic.com/v1/messages')
+        self.assertEqual(anthropic.request(CONTEXT)[0]['model'], 'claude-sonnet-5')
+        # A profile for another endpoint or kind is refused by the transport selection.
+        with self.assertRaises(ProviderDenied):
+            select_endpoint_transport(endpoint(), llama, gate=gate, sock_read_timeout=30)
+        with self.assertRaises(ProviderDenied):
+            select_endpoint_transport(LLAMA, ollama, gate=gate, sock_read_timeout=30)
+        with self.assertRaises(ProviderDenied):
+            EndpointOllamaProfileV2(LLAMA)
+
+    def test_the_turn_resolves_an_endpoint_selection_and_denies_an_unservable_one(self):
+        launch = launch_model(key_store=False)
+        selection = {'tenant': 't', 'revision': 4, 'transport': 'endpoint', 'local_model': None, 'endpoint': endpoint()}
+        turn = resolve_turn_model(launch, selection)
+        self.assertEqual((turn['transport'], turn['source'], turn['revision'], turn['endpoint']), ('endpoint', 'selected', 4, endpoint()))
+        self.assertEqual(resolve_turn_model(launch, {**selection, 'endpoint': LLAMA})['endpoint'], LLAMA)
+        with self.assertRaises(DiagnosticDenied) as caught:
+            resolve_turn_model(launch, {**selection, 'endpoint': ANTHROPIC})
+        self.assertEqual(from_exception(caught.exception)['code'], 'model-unavailable')
+        self.assertIn('Admin, Models', str(caught.exception))
+        served = launch_model(key_store=True)
+        self.assertEqual(resolve_turn_model(served, {**selection, 'endpoint': ANTHROPIC})['endpoint'], ANTHROPIC)
+
+class EndpointTransportTests(IsolatedAsyncioTestCase):
+    async def test_the_ollama_preflight_checks_a_minimum_version_and_the_recorded_digest_only(self):
+        transport = EndpointOllamaTransport(endpoint())
+        valid = [{'version': VERSION}, {'models': [{'name': endpoint()['model'], 'digest': DIGEST}]}]
+        transport.metadata = AsyncMock(side_effect=deepcopy(valid))
+        await transport.preflight(None)
+        self.assertEqual([call.args[1] for call in transport.metadata.call_args_list], ['/api/version', '/api/tags'])
+        # A newer Ollama passes; the exact pin was the launcher's own model's (ADR 0022).
+        transport.metadata = AsyncMock(side_effect=[{'version': '0.34.0'}, valid[1]])
+        await transport.preflight(None)
+        for index, replacement in ((0, {'version': 'different'}), (0, {'version': '0.32.12'}), (1, {'models': []}),
+                                   (1, {'models': [{'name': endpoint()['model'], 'digest': 'd' * 64}]}),
+                                   (1, {'models': [{'name': 'other', 'digest': DIGEST}]})):
+            responses = deepcopy(valid)
+            responses[index] = replacement
+            transport.metadata = AsyncMock(side_effect=responses)
+            with self.subTest(index=index), self.assertRaises(ProviderDenied):
+                await transport.preflight(None)
+        # A failed preflight ends the turn before any request: ModelNotAttempted, which the
+        # worker reports as the fixed model-unavailable diagnostic.
+        payload, _, _ = EndpointOllamaProfileV2(endpoint()).request({**CONTEXT, 'tools': []})
+        with self.assertRaises(ModelNotAttempted):
+            await anext(EndpointOllamaTransport(endpoint(base_url='http://127.0.0.1:9'), gate=NoGate()).events(payload, None))
+        # The decoder accepts the registered model name; ADR 0200 removed the pins.
+        self.assertEqual(OllamaDecoder('some:model').model, 'some:model')
+        self.assertEqual(EndpointOllamaTransport(endpoint()).base_url, endpoint()['base_url'])
+        self.assertFalse(hasattr(OllamaTransport, 'base_url'))
+
+    async def test_the_llama_preflight_checks_the_model_path_without_a_pinned_build(self):
+        from .model_endpoint_transport import llama_transport
+        transport = llama_transport(LLAMA, EndpointLlamaProfileV2(LLAMA))
+        props = {'build_info': 'whatever', 'model_path': '/models/q.gguf', 'default_generation_settings': {'n_ctx': 8192}}
+        models = {'data': [{'id': '/models/q.gguf'}]}
+        transport.metadata = AsyncMock(side_effect=[props, models])
+        await transport.preflight(None)
+        transport.metadata = AsyncMock(side_effect=[{**props, 'model_path': '/other.gguf'}, models])
+        with self.assertRaises(ProviderDenied):
+            await transport.preflight(None)
+        # A server started with --alias lists only the alias.
+        aliased = llama_transport({**LLAMA, 'model': 'q-alias'}, EndpointLlamaProfileV2({**LLAMA, 'model': 'q-alias'}))
+        aliased.metadata = AsyncMock(side_effect=[{**props, 'model_alias': 'q-alias'}, {'data': [{'id': 'q-alias'}]}])
+        await aliased.preflight(None)
+        for bad in ([{**props, 'model_alias': 'other'}, {'data': [{'id': 'q-alias'}]}],
+                    [{**props, 'model_alias': 'q-alias'}, {'data': [{'id': 'q-alias'}, {'id': 'x'}]}],
+                    [['not', 'props'], {'data': [{'id': 'q-alias'}]}],
+                    [{**props, 'model_alias': 'q-alias'}, ['q-alias']],
+                    [{'model_alias': 'q-alias'}, {'data': [{'id': 'q-alias'}]}]):
+            aliased.metadata = AsyncMock(side_effect=bad)
+            with self.assertRaises(ProviderDenied):
+                await aliased.preflight(None)
+
+
+class Handler(BaseHTTPRequestHandler):
+    routes = {}
+    seen = []
+    keys = []  # the x-api-key header of every request, None when absent
+    posts = []  # (path, x-api-key, JSON body) of every POST
+    stream = b''
+
+    def do_POST(self):
+        """A fake Anthropic Messages endpoint: one fixed SSE body for a POST."""
+        length = int(self.headers.get('Content-Length', '0'))
+        Handler.posts.append((self.path, self.headers.get('x-api-key'), json.loads(self.rfile.read(length))))
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.send_header('Content-Length', str(len(Handler.stream)))
+        self.end_headers()
+        self.wfile.write(Handler.stream)
+
+    def do_GET(self):
+        Handler.seen.append((self.path, self.headers.get('Authorization')))
+        Handler.keys.append(self.headers.get('x-api-key'))
+        status, body = self.routes.get(self.path, (404, {}))
+        if status == 'redirect':
+            self.send_response(302)
+            self.send_header('Location', 'http://127.0.0.1:9/elsewhere')
+            self.end_headers()
+            return
+        if status == 'hang':
+            time.sleep(30)
+            return
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+class ProbeTests(TestCase):
+    """The Test button's probe: fixed outcomes, no prompt, bounded time."""
+
+    def setUp(self):
+        Handler.routes, Handler.seen, Handler.keys, Handler.posts = {}, [], [], []
+        self.server = HTTPServer(('127.0.0.1', 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.server.shutdown)
+        self.base = f'http://127.0.0.1:{self.server.server_port}'
+
+    def target(self, kind='ollama', model='gemma4:26b-a4b-it-mtp-q4_K_M', digest=None, build=None):
+        return {'kind': kind, 'base_url': self.base, 'model': model, 'digest': digest, 'build': build}
+
+    def test_ollama_outcomes(self):
+        Handler.routes = {'/api/version': (200, {'version': VERSION}),
+                          '/api/tags': (200, {'models': [{'name': 'gemma4:26b-a4b-it-mtp-q4_K_M', 'digest': DIGEST}]})}
+        self.assertEqual(probe(self.target()), {'outcome': 'reachable', 'server_version': VERSION, 'model_digest': DIGEST, 'model_path': ''})
+        self.assertEqual(probe(self.target(digest=DIGEST))['outcome'], 'reachable')
+        self.assertEqual(probe(self.target(digest='e' * 64)), {'outcome': 'digest-changed', 'server_version': VERSION, 'model_digest': DIGEST, 'model_path': ''})
+        self.assertEqual(probe(self.target(model='other'))['outcome'], 'model-missing')
+        self.assertEqual([path for path, _ in Handler.seen], ['/api/version', '/api/tags'] * 4)
+        # A newer Ollama is reachable; one older than the qualified version is not.
+        Handler.routes['/api/version'] = (200, {'version': '0.33.1'})
+        self.assertEqual(probe(self.target()), {'outcome': 'reachable', 'server_version': '0.33.1', 'model_digest': DIGEST, 'model_path': ''})
+        Handler.routes['/api/version'] = (200, {'version': '0.1.0'})
+        self.assertEqual(probe(self.target()), {'outcome': 'version-mismatch', 'server_version': '0.1.0', 'model_digest': '', 'model_path': ''})
+        Handler.routes['/api/version'] = (200, {'version': 'x' * 200, 'note': 'ignored'})
+        self.assertEqual(probe(self.target())['server_version'], 'x' * 64)
+        Handler.routes['/api/version'] = (500, {'error': 'boom'})
+        self.assertEqual(probe(self.target()), {'outcome': 'unreachable', 'server_version': '', 'model_digest': '', 'model_path': ''})
+        Handler.routes['/api/version'] = ('redirect', None)
+        self.assertEqual(probe(self.target())['outcome'], 'unreachable')  # never followed
+        self.assertNotIn('/elsewhere', [path for path, _ in Handler.seen])
+        self.assertTrue(all(auth is None for _, auth in Handler.seen))  # no key ever leaves
+
+    def test_llama_server_and_anthropic_outcomes(self):
+        Handler.routes = {'/props': (200, {'build_info': 'b10798', 'model_path': '/models/q.gguf', 'model_alias': 'q'}),
+                          '/v1/models': (200, {'data': [{'id': '/models/q.gguf'}]})}
+        self.assertEqual(probe(self.target('llama-server', '/models/q.gguf')),
+                         {'outcome': 'reachable', 'server_version': 'b10798', 'model_digest': '', 'model_path': '/models/q.gguf'})
+        # An endpoint may name the --alias, which the server then lists alone.
+        self.assertEqual(probe(self.target('llama-server', 'q'))['outcome'], 'model-missing')
+        Handler.routes['/v1/models'] = (200, {'data': [{'id': 'q'}]})
+        self.assertEqual(probe(self.target('llama-server', 'q')),
+                         {'outcome': 'reachable', 'server_version': 'b10798', 'model_digest': '', 'model_path': '/models/q.gguf'})
+        self.assertEqual(probe(self.target('llama-server', 'q', build='b10798'))['outcome'], 'model-missing')
+        self.assertEqual(probe(self.target('llama-server', 'other'))['outcome'], 'model-missing')
+        Handler.routes['/v1/models'] = (500, {})
+        self.assertEqual(probe(self.target('llama-server', 'q'))['outcome'], 'unreachable')
+        Handler.routes['/v1/models'] = (200, [{'id': 'q'}])
+        self.assertEqual(probe(self.target('llama-server', 'q'))['outcome'], 'unreachable')
+        Handler.routes['/v1/models'] = (200, {'data': [{'id': '/models/q.gguf'}]})
+        self.assertEqual(probe(self.target('llama-server', '/models/q.gguf', build='b10798'))['outcome'], 'reachable')
+        self.assertEqual(probe(self.target('llama-server', '/models/q.gguf', build='b1'))['outcome'], 'version-mismatch')
+        self.assertEqual(probe(self.target('llama-server', '/models/x.gguf')), {'outcome': 'model-missing', 'server_version': 'b10798', 'model_digest': '', 'model_path': '/models/q.gguf'})
+        Handler.routes['/props'] = (401, {})
+        self.assertEqual(probe(self.target('llama-server', '/models/q.gguf'))['outcome'], 'unsupported')
+        Handler.routes = {'/v1/models': (401, {'type': 'error'})}
+        self.assertEqual(probe(self.target('anthropic', 'claude-sonnet-5')), {'outcome': 'reachable', 'server_version': '', 'model_digest': '', 'model_path': ''})
+        Handler.routes = {'/v1/models': (200, {'data': []})}
+        self.assertEqual(probe(self.target('anthropic', 'claude-sonnet-5'))['outcome'], 'reachable')
+        Handler.routes = {}
+        self.assertEqual(probe(self.target('anthropic', 'claude-sonnet-5'))['outcome'], 'unreachable')
+        self.assertEqual(probe(self.target('llama-server', '/models/q.gguf'))['outcome'], 'unreachable')
+        self.assertTrue(all(key is None for key in Handler.keys))  # a keyless probe sends no key
+
+    def test_an_anthropic_endpoint_with_its_key_verifies_the_model_id(self):
+        """ADR 0076: with the registered key the probe retrieves the named model
+        (no prompt, no tokens); the key is a request header and nothing else."""
+        secret = 'sk-ant-probe-secret'
+        target = {**self.target('anthropic', 'claude-sonnet-5'), 'key': KEY}
+        Handler.routes = {'/v1/models/claude-sonnet-5': (200, {'id': 'claude-sonnet-5', 'type': 'model', 'display_name': 'Claude'})}
+        result = probe(target, credential=secret)
+        self.assertEqual(result, {'outcome': 'reachable', 'server_version': '', 'model_digest': '', 'model_path': ''})
+        self.assertEqual(Handler.seen[-1][0], '/v1/models/claude-sonnet-5')
+        self.assertEqual(Handler.keys, [secret])
+        # The provider's capabilities say whether the model refuses thinking
+        # disabled, and which effort levels it accepts.
+        for supported, thinking in ((False, 'required'), (True, 'optional')):
+            Handler.routes = {'/v1/models/claude-sonnet-5': (200, {'id': 'claude-sonnet-5', 'capabilities': {
+                'thinking': {'types': {'disabled': {'supported': supported}}},
+                'effort': {'supported': True, 'low': {'supported': True}, 'medium': {'supported': False},
+                           'max': {'supported': True}, 'ultra': {'supported': True}}}})}
+            result = probe(target, credential=secret)
+            self.assertEqual((result['thinking'], result['efforts']), (thinking, 'low,max'))
+            self.assertEqual(result_checked(result), result)
+        with self.assertRaises(ProviderDenied):
+            result_checked({**result, 'efforts': 'max,low'})
+        Handler.routes = {'/v1/models/claude-sonnet-5': (404, {'type': 'error', 'error': {'type': 'not_found_error'}})}
+        self.assertEqual(probe(target, credential=secret)['outcome'], 'model-missing')
+        Handler.routes = {'/v1/models/claude-sonnet-5': (200, {'id': 'claude-sonnet-4-5'})}
+        self.assertEqual(probe(target, credential=secret)['outcome'], 'model-missing')
+        for status in (401, 403):
+            Handler.routes = {'/v1/models/claude-sonnet-5': (status, {'type': 'error', 'error': {'type': 'authentication_error'}})}
+            self.assertEqual(probe(target, credential=secret)['outcome'], 'key-refused')
+        Handler.routes = {'/v1/models/claude-sonnet-5': (500, {'type': 'error'})}
+        self.assertEqual(probe(target, credential=secret)['outcome'], 'unreachable')
+        # The model id is one path segment; a name with a slash or a dot segment
+        # is refused before any request (ADR 0120 test 20), so nothing leaves
+        # the models route.
+        Handler.routes = {'/v1/models/../messages': (200, {'id': '../messages'})}
+        with self.assertRaises(ProviderDenied):
+            probe({**target, 'model': '../messages'}, credential=secret)
+        self.assertTrue(all(path.startswith('/v1/models/') for path, _ in Handler.seen))
+        # Nothing of the key is in any result; only the models route ever saw it.
+        self.assertNotIn(secret, json.dumps([probe(target, credential=secret)]))
+        self.assertTrue(all(key == secret for key in Handler.keys))
+        # A credential for a kind without a key, or a malformed one, is refused before any request.
+        requests = len(Handler.seen)
+        for bad_target, credential in ((self.target(), secret), (target, ''), (target, 'sk ant'), (target, 'x' * 5000), (target, 7)):
+            with self.subTest(credential=credential), self.assertRaises(ProviderDenied):
+                probe(bad_target, credential=credential)
+        self.assertEqual(len(Handler.seen), requests)
+
+    def test_an_unreachable_or_silent_endpoint_ends_within_the_bounded_timeout(self):
+        started = time.monotonic()
+        self.assertEqual(probe({'kind': 'ollama', 'base_url': 'http://127.0.0.1:9', 'model': 'm', 'digest': None, 'build': None},
+                               timeout=2)['outcome'], 'unreachable')
+        self.assertLess(time.monotonic() - started, 2)
+        # A socket that accepts and never answers: the deadline ends the probe.
+        silent = socket.socket()
+        silent.bind(('127.0.0.1', 0))
+        silent.listen(1)
+        self.addCleanup(silent.close)
+        started = time.monotonic()
+        result = probe({'kind': 'llama-server', 'base_url': f'http://127.0.0.1:{silent.getsockname()[1]}', 'model': '/m',
+                        'digest': None, 'build': None}, timeout=1)
+        self.assertEqual(result['outcome'], 'unreachable')
+        self.assertLess(time.monotonic() - started, 3)
+        # A TLS endpoint that is a plain server: the handshake fails as tls-refused, not as server text.
+        result = probe({'kind': 'ollama', 'base_url': f'https://127.0.0.1:{self.server.server_port}', 'model': 'm',
+                        'digest': None, 'build': None}, timeout=2)
+        self.assertIn(result['outcome'], ('tls-refused', 'unreachable'))
+        with self.assertRaises(ProviderDenied):
+            probe(self.target(), timeout=0)
+
+
+class FakeModelKeyCustody:
+    """The model-provider key store of a web world, in process: the open secret
+    store (docs/editions.md decision 4a) and the key authority (registry mode, no frozen
+    key) over a private directory, holding one key registered from the page. The
+    control plane's identity (`REGISTRAR`) registers, retires and tests; the model
+    account (`MODEL`) resolves for an admitted round. Never a real key."""
+    MODEL, REGISTRAR, CUSTODY = 100, 510001, 101
+
+    def __init__(self, tenant, key, secret, grant=None):
+        import tempfile
+        from .model_provider_key_runtime import ModelProviderKeyAuthority
+        from .secret_store import OpenSecretRecords, OpenSecretStore
+        self.tenant, self.key, self.requests = tenant, key, []
+        self.binding = {'class': 'model-provider-key', 'owner': {'tenant': tenant}, 'provider': 'anthropic',
+                        'provider_workspace': key['provider_workspace'], 'key_id': key['key_id'],
+                        'key_version': key['key_version']}
+        self.current = {'handle': key['handle'], 'binding': self.binding}
+        self.grant = grant
+        self.authority = ModelProviderKeyAuthority(lambda run: self.grant, allowed_uid=self.CUSTODY,
+                                                   registry=lambda tenant: self.current, tenant=tenant)
+        self.directory = tempfile.TemporaryDirectory()
+        self.custody = OpenSecretStore(OpenSecretRecords(self.directory.name, 'model-provider-key'),
+                                       lambda request: self.authority.handle(request, self.CUSTODY),
+                                       resolver_uid=self.MODEL, registrar_uid=self.REGISTRAR)
+        self.custody.handle({'action': 'create', 'handle': key['handle'], 'binding': self.binding,
+                             'secret': base64.b64encode(secret.encode()).decode()}, self.REGISTRAR)
+
+    def resolve(self, request):
+        """What the registry process sends over the custody socket."""
+        self.requests.append(deepcopy(request))
+        return self.custody.handle(request, self.REGISTRAR)
+
+    def rpc(self, socket_path, request, *, expected_uid=None, **_):
+        """The worker's `rpc` to the custody socket, as the model account."""
+        self.requests.append(deepcopy(request))
+        return self.custody.handle(request, self.MODEL)
+
+    def retire(self):
+        self.custody.handle({'action': 'retire', 'handle': self.key['handle'], 'binding': self.binding}, self.REGISTRAR)
+        self.current = None
+
+    def close(self):
+        self.custody.close()
+        self.directory.cleanup()
+
+
+class RegistryTestActionTests(TestCase):
+    """The registry's `test` action: the control plane's own uid and a registered target (ADR 0200: no pins)."""
+
+    def setUp(self):
+        self.tenant = str(uuid4())
+        self.probed = []
+
+        def fake_probe(target):
+            self.probed.append(target)
+            return {'outcome': 'reachable', 'server_version': VERSION, 'model_digest': DIGEST, 'model_path': ''}
+        self.core = ModelSelectionRegistry(lambda tenant, subject: None, allowed_uid=0, tester_uid=1001, probe=fake_probe)
+
+    def test_the_tester_runs_the_probe_against_a_registered_target_and_nothing_else(self):
+        target = {'kind': 'ollama', 'base_url': 'https://ollama.example.test:11434', 'model': 'm', 'digest': None, 'build': None}
+        result = self.core.handle({'action': 'test', 'tenant': self.tenant, 'endpoint': target}, 1001)
+        self.assertEqual(result['outcome'], 'reachable')
+        self.assertEqual(self.probed, [target])
+        pin = 'local:gemma4:26b-a4b-it-mtp-q4_K_M'
+        for bad, uid in (({'action': 'test', 'tenant': self.tenant, 'endpoint': target}, 0),
+                         ({'action': 'test', 'tenant': self.tenant, 'endpoint': target}, 1002),
+                         ({'action': 'test', 'tenant': self.tenant, 'pin': 'anthropic-direct'}, 1001),
+                         ({'action': 'test', 'tenant': self.tenant, 'pin': pin}, 1001),
+                         ({'action': 'test', 'tenant': self.tenant, 'pin': pin, 'endpoint': target}, 1001),
+                         ({'action': 'test', 'tenant': 'x', 'endpoint': target}, 1001),
+                         ({'action': 'test', 'tenant': self.tenant, 'endpoint': {**target, 'kind': 'x'}}, 1001),
+                         ({'action': 'test', 'tenant': self.tenant}, 1001),
+                         ({'action': 'current', 'tenant': self.tenant}, 1001)):
+            with self.subTest(bad=bad, uid=uid), self.assertRaises(ProviderDenied):
+                self.core.handle(bad, uid)
+        self.assertEqual(len(self.probed), 1)
+        # The launcher's own identity still answers `current`; a registry without a tester refuses every test.
+        subject = str(uuid4())
+        self.assertIsNone(self.core.handle({'action': 'current', 'tenant': self.tenant, 'subject': subject}, 0))
+        with self.assertRaises(ProviderDenied):
+            ModelSelectionRegistry(lambda tenant, subject: None, allowed_uid=0).handle(
+                {'action': 'test', 'tenant': self.tenant, 'endpoint': target}, 0)
+        # A probe answer outside the fixed outcomes never leaves the registry.
+        bad_core = ModelSelectionRegistry(lambda tenant, subject: None, allowed_uid=0, tester_uid=1001,
+                                          probe=lambda target: {'outcome': 'weird', 'server_version': 'x', 'model_digest': '', 'model_path': ''})
+        with self.assertRaises(ProviderDenied):
+            bad_core.handle({'action': 'test', 'tenant': self.tenant, 'endpoint': target}, 1001)
+
+    def test_a_keyed_anthropic_test_resolves_the_key_inside_the_registry_and_never_returns_it(self):
+        """ADR 0076: the registry resolves the endpoint's key reference through
+        custody (as the registrar identity, reason `model.test`), probes with
+        it, and answers a fixed outcome; without custody the test is unsupported."""
+        from .model_selection_registry import resolved_credential
+        target = {'kind': 'anthropic', 'base_url': 'https://api.anthropic.com', 'model': 'claude-sonnet-5',
+                  'digest': None, 'build': None, 'key': KEY}
+        probed = []
+
+        def keyed_probe(target, *, credential=None):
+            probed.append((target, credential))
+            return {'outcome': 'reachable', 'server_version': '', 'model_digest': '', 'model_path': ''}
+        custody = FakeModelKeyCustody(self.tenant, KEY, 'sk-ant-registered')
+        core = ModelSelectionRegistry(lambda tenant, subject: None, allowed_uid=0, tester_uid=1001, probe=keyed_probe,
+                                      credential=lambda tenant, key: resolved_credential(custody.resolve, tenant, key))
+        result = core.handle({'action': 'test', 'tenant': self.tenant, 'endpoint': target}, 1001)
+        self.assertEqual(result['outcome'], 'reachable')
+        self.assertEqual(probed[-1][1], 'sk-ant-registered')
+        self.assertEqual(probed[-1][0]['key'], KEY)
+        self.assertNotIn('sk-ant-registered', json.dumps(result))
+        self.assertEqual(custody.requests[-1], {'action': 'resolve', 'handle': KEY['handle'], 'reason': 'model.test',
+                                                'binding': {'class': 'model-provider-key', 'owner': {'tenant': self.tenant},
+                                                            'provider': 'anthropic', 'provider_workspace': 'ws',
+                                                            'key_id': 'k1', 'key_version': 2}})
+        # A key custody no longer resolves (retired, or not the tenant's current one) is `key-refused`, with no probe.
+        custody.retire()
+        refused = core.handle({'action': 'test', 'tenant': self.tenant, 'endpoint': target}, 1001)
+        self.assertEqual(refused['outcome'], 'key-refused')
+        self.assertIs(refused['credential_unavailable'], True)
+        self.assertEqual(len(probed), 1)
+        # A registry without custody cannot test a keyed endpoint; the outcome says so.
+        bare = ModelSelectionRegistry(lambda tenant, subject: None, allowed_uid=0, tester_uid=1001, probe=keyed_probe)
+        self.assertEqual(bare.handle({'action': 'test', 'tenant': self.tenant, 'endpoint': target}, 1001)['outcome'], 'unsupported')
+        self.assertEqual(len(probed), 1)
+        # A custody answer that is not a key is a denial, not a probe with garbage.
+        with self.assertRaises(ProviderDenied):
+            resolved_credential(lambda request: 'not base64!', self.tenant, KEY)
+        with self.assertRaises(ProviderDenied):
+            resolved_credential(lambda request: '', self.tenant, KEY)
+        with self.assertRaises(ProviderDenied):
+            ModelSelectionRegistry(lambda tenant, subject: None, allowed_uid=0, credential='nope')
+
+
+class EndpointCredentialPathTests(TestCase):
+    """ADR 0076 end to end: a key registered from the page, referenced by an
+    Anthropic endpoint registered from the page, reaches the worker as a custody
+    handle, is resolved by the model account for an admitted round, and goes to
+    the registered origin as a request header and nowhere else."""
+
+    def setUp(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+        Handler.routes, Handler.seen, Handler.keys, Handler.posts = {}, [], [], []
+        self.server = HTTPServer(('127.0.0.1', 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.server.shutdown)
+        self.tenant, self.run = str(uuid4()), str(uuid4())
+        self.grant = {'run': self.run, 'generation': 3, 'sequence': 1,
+                      'owner': {'tenant': self.tenant, 'subject': str(uuid4()), 'workspace': str(uuid4())}}
+        self.custody = FakeModelKeyCustody(self.tenant, KEY, 'sk-ant-endpoint-secret', grant=self.grant)
+        self.addCleanup(self.custody.close)
+        origin = f'http://127.0.0.1:{self.server.server_port}'
+        # An Anthropic endpoint names only the Anthropic origin; this fake stands in for it.
+        with self.assertRaises(ProviderDenied):
+            endpoint_checked(endpoint(kind='anthropic', base_url=origin, model='claude-sonnet-5', context_tokens=200000,
+                                      max_output_tokens=4096, digest=None, key=KEY))
+        anthropic_origin = mock.patch('workspaces.model_endpoint.ANTHROPIC_API_BASE', origin)
+        anthropic_origin.start()
+        self.addCleanup(anthropic_origin.stop)
+        self.endpoint = endpoint(kind='anthropic', base_url=origin,
+                                 model='claude-sonnet-5', context_tokens=200000, max_output_tokens=4096, digest=None, key=KEY)
+
+    def test_the_fixture_binds_the_endpoints_key_and_the_worker_resolves_and_sends_it(self):
+        from published_bot_model_fixture import anthropic_credential
+        from .anthropic_model import AnthropicCredentialResolver
+        from .test_anthropic_model import frame, stream
+        from .worker_assembly import configured_model_credential
+        turn = resolve_turn_model(launch_model(key_store=True),
+                                  {'tenant': self.tenant, 'revision': 2, 'transport': 'endpoint', 'local_model': None,
+                                   'endpoint': self.endpoint})
+        # The fixture's credential for this turn: the endpoint's key reference as a custody handle, no secret.
+        credential = anthropic_credential(turn, '/run/model-provider-custody/custody.sock', 101)
+        self.assertEqual(credential, {'socket': '/run/model-provider-custody/custody.sock', 'uid': 101,
+                                      'api_key_handle': 'custody://' + KEY['handle'], 'provider_workspace': 'ws',
+                                      'key_id': 'k1', 'key_version': 2})
+        self.assertNotIn('registry', credential)  # exactly the endpoint's key, not whatever is current
+        # A keyless endpoint sends no key; without custody running a keyed turn cannot bind one.
+        keyless = {**turn, 'endpoint': LLAMA}
+        self.assertIsNone(anthropic_credential(keyless, None, 101))
+        with self.assertRaises(ProviderDenied):
+            anthropic_credential(turn, None, 101)
+        # The worker builds its resolver from that configuration alone and resolves through custody as the model account.
+        config = {'model_protocol_version': 2, 'model_transport': 'endpoint', 'model_endpoint': self.endpoint,
+                  'binding': {'owner': {'tenant': self.tenant}}, 'anthropic_credential': credential}
+        mode = worker_mode(config)
+        self.assertTrue(mode.needs_credential())
+        resolver = configured_model_credential(config, mode, resolve=self.custody.rpc)
+        self.assertIsInstance(resolver, AnthropicCredentialResolver)
+        resolved = resolver(self.grant, {'request': str(uuid4()), 'round': 1})
+        self.assertEqual(resolved, {'api_key': 'sk-ant-endpoint-secret', 'provider_workspace': 'ws', 'key_id': 'k1', 'key_version': 2})
+        self.assertEqual((self.custody.requests[-1]['reason'], self.custody.requests[-1]['dispatch'],
+                          self.custody.requests[-1]['handle']), ('model.respond', self.run, KEY['handle']))
+        # The transport for the registered endpoint posts to that origin only, key in the header, nothing in the body.
+        Handler.stream = stream(frame('content_block_start', index=0, content_block={'type': 'text', 'text': ''}),
+                                frame('content_block_delta', index=0, delta={'type': 'text_delta', 'text': 'ok'}),
+                                frame('content_block_stop', index=0))
+        profile = select_profile(mode)
+        transport = select_transport(mode, profile, gate=NoGate(), sock_read_timeout=5)
+        self.assertEqual(transport.endpoint, f'http://127.0.0.1:{self.server.server_port}/v1/messages')
+        payload, _, _ = profile.request(CONTEXT)
+
+        async def turn_events():
+            events = [event async for event in transport.events(payload, resolved)]
+            self.assertTrue(await transport.settle(timeout=5))
+            return events
+        import asyncio
+        events = asyncio.run(turn_events())
+        self.assertEqual([event['type'] for event in events], ['response.output_text.delta', 'response.completed'])
+        self.assertEqual(len(Handler.posts), 1)
+        path, key, body = Handler.posts[0]
+        self.assertEqual((path, key, body['model'], body['max_tokens']), ('/v1/messages', 'sk-ant-endpoint-secret', 'claude-sonnet-5', 4096))
+        self.assertNotIn('sk-ant-endpoint-secret', json.dumps(body))
+        self.assertNotIn('sk-ant-endpoint-secret', json.dumps(events))
+        # A retired key (the page disabled it) ends the next resolve; nothing is sent. A turn
+        # resolves again when its held key passes HOLD_SECONDS, so a running turn stops within that time.
+        self.custody.retire()
+        resolver.clock = lambda: time.monotonic() + resolver.HOLD_SECONDS
+        with self.assertRaises(ProviderDenied):
+            resolver(self.grant, {'request': str(uuid4()), 'round': 2})
+        self.assertEqual(len(Handler.posts), 1)
+
+    def test_the_transport_takes_https_anywhere_and_http_on_the_loopback_only(self):
+        for good in ('https://api.anthropic.com/v1/messages', 'http://127.0.0.1:8080/v1/messages', 'http://localhost/v1/messages',
+                     'http://[::1]:9/v1/messages'):
+            with self.subTest(good=good):
+                self.assertEqual(AnthropicTransport(endpoint=good).endpoint, good)
+        for bad in ('http://10.0.0.7/v1/messages', 'http://api.anthropic.com/v1/messages', 'https://api.anthropic.com/v1/other',
+                    'https://user:pw@api.anthropic.com/v1/messages', 'https://api.anthropic.com/v1/messages?x=1', 'ftp://127.0.0.1/v1/messages', 7):
+            with self.subTest(bad=bad), self.assertRaises(ProviderDenied):
+                AnthropicTransport(endpoint=bad)
+        # A registered endpoint on a private (non-loopback) plain-http address is refused by the transport, not only the page.
+        with self.assertRaises(ProviderDenied):
+            select_endpoint_transport(endpoint(kind='anthropic', base_url='http://10.0.0.7', model='claude-sonnet-5', digest=None, key=KEY),
+                                      EndpointAnthropicProfileV2(endpoint(kind='anthropic', base_url='http://10.0.0.7', model='claude-sonnet-5', digest=None, key=KEY)),
+                                      gate=NoGate(), sock_read_timeout=5)

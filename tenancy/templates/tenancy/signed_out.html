@@ -1,0 +1,2 @@
+{% extends 'tenancy/base.html' %}{% block title %}Signed out{% endblock %}{% block body %}<div id="auth-shell-view"><main class="login-card"><div class="brand dezk-brand">{% include "tenancy/brand.html" %}</div><p class="eyebrow">YOUR WORKSPACE</p><h1>You are signed out.</h1><p>Your desktop may stay open for a few more minutes, then closes on its own.</p><a href="{% url 'login' %}">Return to sign in →</a></main></div>
+{{ auth_snapshot|json_script:"auth-shell-data" }}{% include 'tenancy/auth_assets.html' %}{% endblock %}

@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "scripts/check_demo_reliability.py": "developer check of the running demo"
+ }
+}

@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "scripts/write_build_info.py": "deploy step: writes the build facts that the About box shows"
+ }
+}

@@ -1,0 +1,450 @@
+"""Tenant-bound conversation records under the content service authority."""
+from django.db import models
+from django.db.models import Q
+from schema_authority.constraints import CompositeForeignKey
+
+
+class ConversationNamespace(models.Model):
+    tenant = models.TextField(primary_key=True)
+    runtime_privileges = frozenset(('SELECT', 'INSERT'))
+    runtime_updates = frozenset(())
+
+    class Meta:
+        db_table = 'conversation_namespaces'
+
+
+class ConversationRecord(models.Model):
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    id = models.BigAutoField(primary_key=True)
+    conversation = models.TextField()
+    subject = models.TextField()
+    message = models.TextField()
+    kind = models.TextField()
+    sequence = models.BigIntegerField()
+    nonce = models.BinaryField()
+    ciphertext = models.BinaryField()
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(())
+
+    class Meta:
+        db_table = 'content'
+        indexes = [
+            models.Index(fields=['tenant', 'subject', 'conversation', 'id'], name='content_record_owner'),
+            models.Index(fields=['tenant', 'id'], name='content_record_user_stamp', condition=Q(kind='user')),
+            models.Index(fields=['tenant', 'conversation', 'subject', 'message'], name='content_record_user_message', condition=Q(kind='user')),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=['tenant', 'conversation', 'message', 'kind', 'sequence'], name='content_record_position'),
+        ]
+
+
+class ConversationRequest(models.Model):
+    pk = models.CompositePrimaryKey('tenant', 'subject', 'request')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    subject = models.TextField()
+    request = models.TextField()
+    conversation = models.TextField()
+    message = models.TextField()
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(())
+
+    class Meta:
+        db_table = 'requests'
+        indexes = [
+            models.Index(fields=['tenant', 'subject', 'conversation', 'message'], name='content_request_turn'),
+        ]
+
+
+class ConversationActivity(models.Model):
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    id = models.BigAutoField(primary_key=True)
+    recorded_at = models.FloatField()
+    subject = models.TextField()
+    operation = models.TextField()
+    outcome = models.TextField()
+    conversation = models.TextField()
+    message = models.TextField(null=True)
+    target = models.TextField(null=True)
+    alert_text = models.TextField(null=True)
+    alert_markdown = models.TextField(null=True)
+    alert_severity = models.TextField(null=True)
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(('alert_text', 'alert_markdown', 'alert_severity'))
+
+    class Meta:
+        db_table = 'tenant_activity'
+        indexes = [
+            models.Index(fields=['tenant', 'message', 'operation'], name='content_activity_message'),
+            models.Index(fields=['tenant', 'subject', 'conversation', 'recorded_at'], name='content_activity_conversation'),
+            models.Index(fields=['tenant', 'operation', 'recorded_at'], name='content_activity_retention'),
+            models.Index(fields=['tenant', 'recorded_at'], name='content_activity_alert_expiry', condition=Q(alert_text__isnull=False)),
+        ]
+
+
+class ConversationActivityAck(models.Model):
+    pk = models.CompositePrimaryKey('tenant', 'subject', 'bot', 'failed_at')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    subject = models.TextField()
+    bot = models.TextField()
+    failed_at = models.FloatField()
+    acknowledged_at = models.FloatField()
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(())
+
+    class Meta:
+        db_table = 'activity_ack'
+
+
+class ConversationBot(models.Model):
+    pk = models.CompositePrimaryKey('tenant', 'conversation')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    conversation = models.TextField()
+    subject = models.TextField()
+    bot = models.TextField()
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(())
+
+    class Meta:
+        db_table = 'conversation_bots'
+        indexes = [
+            models.Index(fields=['tenant', 'bot', 'subject', 'conversation'], name='content_conversation_bot'),
+        ]
+
+
+class ActiveConversation(models.Model):
+    pk = models.CompositePrimaryKey('tenant', 'subject', 'bot')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    subject = models.TextField()
+    bot = models.TextField()
+    conversation = models.TextField()
+    created_id = models.BigIntegerField()
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(('conversation', 'created_id'))
+
+    class Meta:
+        db_table = 'active_conversations'
+
+
+class PackedConversationTurn(models.Model):
+    """ADR 0229 amendment of 2026-11-03: the encrypted pieces of one finished turn in one
+    frame, moved without a key. Each piece keeps its nonce, ciphertext and associated data."""
+    pk = models.CompositePrimaryKey('tenant', 'conversation', 'subject', 'message')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    conversation = models.TextField()
+    subject = models.TextField()
+    message = models.TextField()
+    finished_at = models.FloatField()
+    activity = models.BigIntegerField()
+    packed_at = models.FloatField()
+    pieces = models.IntegerField()
+    # JSON rows [id, kind, sequence, nonce hex, offset, length]: the plain fields that
+    # content rows already show, so SQL reads a packed turn's shape without its frame.
+    directory = models.TextField()
+    # The ciphertexts in row order, stored external and uncompressed for range reads.
+    frame = models.BinaryField()
+    # Set when the former content rows of this turn leave, 24 hours after the pack.
+    rows_removed_at = models.FloatField(null=True)
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(('rows_removed_at',))
+
+    class Meta:
+        db_table = 'packed_turns'
+        indexes = [
+            models.Index(fields=['tenant', 'finished_at', 'activity'], name='content_packed_turn_order'),
+            models.Index(fields=['tenant', 'packed_at'], name='content_packed_turn_rows',
+                         condition=Q(rows_removed_at__isnull=True)),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=Q(pieces__gte=1), name='content_packed_turn_pieces'),
+        ]
+
+
+class ConversationTurn(models.Model):
+    pk = models.CompositePrimaryKey('tenant', 'conversation', 'subject', 'message')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    conversation = models.TextField()
+    subject = models.TextField()
+    message = models.TextField()
+    cursor = models.BigIntegerField()
+    position = models.BigIntegerField()
+    expired_at = models.FloatField(null=True)
+    runtime_privileges = frozenset(('SELECT', 'INSERT'))
+    runtime_updates = frozenset(('expired_at',))
+
+    class Meta:
+        db_table = 'conversation_turns'
+        indexes = [
+            models.Index(fields=['tenant', 'subject', 'conversation', 'cursor'], name='content_live_turn_cursor', condition=Q(expired_at__isnull=True)),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=['tenant', 'conversation', 'subject', 'cursor'], name='content_turn_cursor'),
+            models.UniqueConstraint(fields=['tenant', 'position'], name='content_turn_position'),
+            models.CheckConstraint(condition=Q(cursor__gte=1), name='content_turn_positive_cursor'),
+            models.CheckConstraint(condition=Q(position__gte=1), name='content_turn_positive_position'),
+        ]
+
+
+class ConversationCursor(models.Model):
+    pk = models.CompositePrimaryKey('tenant', 'conversation', 'subject')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    conversation = models.TextField()
+    subject = models.TextField()
+    last_cursor = models.BigIntegerField()
+    runtime_privileges = frozenset(('SELECT', 'INSERT'))
+    runtime_updates = frozenset(('last_cursor',))
+
+    class Meta:
+        db_table = 'conversation_cursors'
+        constraints = [
+            models.CheckConstraint(condition=Q(last_cursor__gte=1), name='content_cursor_positive_floor'),
+        ]
+
+
+class ConversationAttachmentMessage(models.Model):
+    pk = models.CompositePrimaryKey('tenant', 'attachment', 'message')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    attachment = models.TextField()
+    subject = models.TextField()
+    conversation = models.TextField()
+    message = models.TextField()
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(())
+
+    class Meta:
+        db_table = 'attachment_messages'
+        indexes = [
+            models.Index(fields=['tenant', 'subject', 'conversation', 'message'], name='content_attachment_turn'),
+        ]
+
+
+class ConversationAttachmentKey(models.Model):
+    pk = models.CompositePrimaryKey('tenant', 'attachment')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    attachment = models.TextField()
+    subject = models.TextField()
+    size = models.BigIntegerField()
+    sha256 = models.TextField()
+    nonce = models.BinaryField()
+    wrapped = models.BinaryField()
+    created = models.FloatField()
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(())
+
+    class Meta:
+        db_table = 'attachment_keys'
+        indexes = [
+            models.Index(fields=['tenant', 'subject'], name='content_attachment_owner'),
+        ]
+
+
+class ConversationExpiredAttachment(models.Model):
+    pk = models.CompositePrimaryKey('tenant', 'attachment')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    attachment = models.TextField()
+    subject = models.TextField()
+    conversation = models.TextField()
+    message = models.TextField()
+    expired_at = models.FloatField()
+    runtime_privileges = frozenset(('SELECT', 'INSERT'))
+    runtime_updates = frozenset(())
+
+    class Meta:
+        db_table = 'expired_attachments'
+
+
+class ConversationRemovedAttachment(models.Model):
+    pk = models.CompositePrimaryKey('tenant', 'attachment')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    attachment = models.TextField()
+    removed_at = models.FloatField()
+    runtime_privileges = frozenset(('SELECT', 'INSERT'))
+    runtime_updates = frozenset(())
+
+    class Meta:
+        db_table = 'expired_attachment_files_removed'
+
+
+class ConversationFeedback(models.Model):
+    pk = models.CompositePrimaryKey('tenant', 'conversation', 'subject', 'message')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    conversation = models.TextField()
+    subject = models.TextField()
+    message = models.TextField()
+    rating = models.TextField()
+    updated_at = models.FloatField()
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(('rating', 'updated_at'))
+
+    class Meta:
+        db_table = 'answer_feedback'
+        constraints = [
+            models.CheckConstraint(condition=Q(rating__in=('useful', 'incorrect', 'missing-source')), name='content_feedback_rating'),
+            models.CheckConstraint(condition=Q(updated_at__gte=0), name='content_feedback_time'),
+        ]
+
+
+class ConversationTurnUsage(models.Model):
+    """docs/editions.md decision 2g: the tokens of one model call of a turn, for the line under its answer.
+
+    Only the open edition writes it. An extension that keeps usage in its own record leaves this table
+    empty. A row holds metadata only: no prompt, no reply and no key. It leaves with its turn."""
+    pk = models.CompositePrimaryKey('tenant', 'event')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    event = models.TextField()
+    subject = models.TextField()
+    conversation = models.TextField()
+    message = models.TextField()
+    run = models.TextField()
+    model = models.TextField()
+    recorded_at = models.FloatField()
+    input_tokens = models.BigIntegerField()
+    output_tokens = models.BigIntegerField()
+    cache_read_tokens = models.BigIntegerField(null=True)
+    cache_write_tokens = models.BigIntegerField(null=True)
+    cost_micro_usd = models.BigIntegerField(null=True)
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(())
+
+    class Meta:
+        db_table = 'turn_usage'
+        indexes = [
+            models.Index(fields=['tenant', 'subject', 'run'], name='content_turn_usage_run'),
+            models.Index(fields=['tenant', 'subject', 'conversation', 'message'], name='content_turn_usage_turn'),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=Q(input_tokens__gte=0, output_tokens__gte=0), name='content_turn_usage_tokens'),
+            models.CheckConstraint(condition=Q(cache_read_tokens__isnull=True, cache_write_tokens__isnull=True)
+                                   | Q(cache_read_tokens__gte=0, cache_write_tokens__gte=0), name='content_turn_usage_cache'),
+            models.CheckConstraint(condition=Q(cost_micro_usd__gte=0), name='content_turn_usage_cost'),
+        ]
+
+
+class ConversationPerformanceCurrent(models.Model):
+    pk = models.CompositePrimaryKey('tenant', 'subject', 'message')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    subject = models.TextField()
+    message = models.TextField()
+    conversation = models.TextField()
+    workspace = models.TextField()
+    started_at = models.FloatField()
+    revision = models.BigIntegerField()
+    outcome = models.TextField()
+    # docs/editions.md: the core records no turn performance, so its runtime role has no right on this
+    # table or the outbox below (content_service migration 0032); an extension adds them
+    # (workspaces.runtime_postgresql_schema.runtime_rights). The tables stay shared schema until an internal issue.
+    runtime_privileges = frozenset()
+    runtime_updates = frozenset()
+
+    class Meta:
+        db_table = 'turn_performance_current'
+        indexes = [
+            models.Index(fields=['tenant', 'started_at'], name='content_turn_outcome_expiry'),
+        ]
+
+
+class ConversationPerformanceOutbox(models.Model):
+    pk = models.CompositePrimaryKey('tenant', 'subject', 'message', 'revision')
+    tenant = models.ForeignKey(ConversationNamespace, on_delete=models.DO_NOTHING, db_column='tenant', db_index=False)
+    subject = models.TextField()
+    message = models.TextField()
+    revision = models.BigIntegerField()
+    started_at = models.FloatField()
+    observation = models.TextField()
+    runtime_privileges = frozenset()
+    runtime_updates = frozenset()
+
+    class Meta:
+        db_table = 'turn_performance_outbox'
+        indexes = [
+            models.Index(fields=['tenant', 'started_at'], name='content_turn_pending_expiry'),
+        ]
+
+
+class WorkspaceNote(models.Model):
+    """ADR 0243 section 5: one note of a member's workspace, encrypted under the member's key.
+    ``bot`` is empty for the shared note and the profile."""
+    pk = models.CompositePrimaryKey('tenant', 'subject', 'scope', 'bot')
+    tenant = models.TextField()
+    subject = models.TextField()
+    scope = models.TextField()
+    bot = models.TextField()
+    nonce = models.BinaryField()
+    ciphertext = models.BinaryField()
+    updated = models.FloatField()
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(('nonce', 'ciphertext', 'updated'))
+
+    class Meta:
+        db_table = 'workspace_notes'
+        constraints = [
+            models.CheckConstraint(condition=models.Q(scope='bot', bot__gt='')
+                                   | models.Q(scope__in=('shared', 'profile'), bot=''),
+                                   name='workspace_note_closed_scope'),
+            CompositeForeignKey(fields=('tenant',), to='content_service.ConversationNamespace',
+                                to_fields=('tenant',), name='workspace_note_namespace'),
+        ]
+
+
+class WorkspaceNoteImport(models.Model):
+    """ADR 0243 section 5: this member's notes came from their computer, once."""
+    pk = models.CompositePrimaryKey('tenant', 'subject')
+    tenant = models.TextField()
+    subject = models.TextField()
+    imported = models.FloatField()
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(())
+
+    class Meta:
+        db_table = 'workspace_note_imports'
+        constraints = [CompositeForeignKey(fields=('tenant',), to='content_service.ConversationNamespace',
+                                           to_fields=('tenant',), name='workspace_note_import_namespace')]
+
+
+class AgentMessage(models.Model):
+    """ADR 0260: one message from an agent to a different agent of the same member, encrypted
+    under the member's key. The owner reads the text in the two conversations, not here."""
+    pk = models.CompositePrimaryKey('tenant', 'id')
+    tenant = models.TextField()
+    id = models.TextField()
+    subject = models.TextField()
+    sender_bot = models.TextField()
+    sender_version = models.TextField()
+    target_bot = models.TextField()
+    conversation = models.TextField()
+    message = models.TextField()
+    state = models.TextField()
+    created = models.FloatField()
+    nonce = models.BinaryField()
+    ciphertext = models.BinaryField()
+    workspace = models.TextField(db_default='')
+    run = models.TextField(db_default='')
+    session_digest = models.TextField(db_default='')
+    permission_revision = models.BigIntegerField(db_default=0)
+    sender_name = models.TextField(db_default='')
+    target_name = models.TextField(db_default='')
+    authority_digest = models.TextField(null=True)
+    target_conversation = models.TextField(null=True)
+    target_turn = models.TextField(null=True)
+    reply_turn = models.TextField(null=True)
+    reply_nonce = models.BinaryField(null=True)
+    reply_ciphertext = models.BinaryField(null=True)
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(('state', 'authority_digest', 'target_conversation', 'target_turn', 'reply_turn',
+                                 'reply_nonce', 'reply_ciphertext'))
+
+    class Meta:
+        db_table = 'agent_messages'
+        indexes = [
+            models.Index(fields=['tenant', 'subject', 'created'], name='agent_message_member_day'),
+            models.Index(fields=['tenant', 'message'], name='agent_message_turn'),
+            models.Index(fields=['state'], name='agent_message_state'),
+            models.Index(fields=['target_turn'], name='agent_message_target_turn'),
+            models.Index(fields=['reply_turn'], name='agent_message_reply_turn'),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(state__in=(
+                'pending', 'running', 'answered', 'replying', 'done', 'failed', 'expired', 'canceled')),
+                name='agent_message_closed_states'),
+            CompositeForeignKey(fields=('tenant',), to='content_service.ConversationNamespace',
+                                to_fields=('tenant',), name='agent_message_namespace'),
+        ]

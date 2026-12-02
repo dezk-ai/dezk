@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "unreferenced_symbols", "file": "scripts/platform_skill_seeds/project-plan/plan.py", "count": 1, "symbols": ["ID"], "reason": "#1412 R20: platform skill seed content. ID has no caller (dead, not commercial). A change to a seed file makes a new project-plan skill revision that an operator qualifies and publishes, so it leaves with the next content change of this seed, not with a gate change."}
+ ]
+}

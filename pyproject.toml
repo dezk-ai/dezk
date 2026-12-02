@@ -1,0 +1,47 @@
+[project]
+name = "dezk"
+version = "0.1.0"
+description = "Dezk runs AI agents for a team."
+license = "Apache-2.0"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+  "Django==5.2.17",
+  "psycopg[binary]==3.3.8",
+  "cryptography==50.0.2",
+  "aiohttp==3.14.5",
+  "qrcode==8.2",
+  # The service web server (ADR 0181 amendment); scripts/private_web_server.py pins the same version.
+  "gunicorn==26.2.0",
+  # SKILL.md frontmatter; the guest runtime pins the same version.
+  "PyYAML==6.0.3",
+  # The guest's skill front matter reader (guest/hermes/skills.py); Hermes 0.22.5 ships
+  # ruamel.yaml, not PyYAML, so the host tests use the guest's version.
+  "ruamel.yaml==0.18.16",
+]
+
+[project.scripts]
+# The named runtime entry point (ADR 0211), with the name of the open project.
+dezk-runtime = "agent_platform_runtime:main"
+# The former name, kept as an alias: an operator's notes and an installed release's environment may name it.
+agent-platform-runtime = "agent_platform_runtime:main"
+
+[project.optional-dependencies]
+web-server = ["gunicorn==26.2.0"]
+desktop-test = ["playwright==1.62.0"]
+# The create-and-deliver-documents skill helper; CI installs it so its tests run.
+document-test = ["openpyxl==3.1.5", "pypdf==6.21.4", "python-docx==1.2.0", "python-pptx==1.0.2", "reportlab==5.0.1"]
+# ADR 0214: the nightly test impact map records per-module coverage.
+test-impact = ["coverage==7.17.0"]
+
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["agent_platform_runtime"]
+
+[tool.setuptools.packages.find]
+include = ["control_plane*", "tenancy*", "workspaces*", "publication*", "schema_authority*"]
+
+[tool.setuptools.package-data]
+# The data files of the workspaces folders go into the wheel. The export keeps the items of the folders that it ships.

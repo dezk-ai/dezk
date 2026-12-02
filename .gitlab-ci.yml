@@ -1,0 +1,198 @@
+# Public Dezk CI uses images pinned by digest.
+# A pipeline for a merge request from a fork runs only when a maintainer starts it in this project.
+# Project and instance settings enforce this rule.
+# A maintainer reviews the exact commit before it merges.
+stages: [check, build, test]
+
+# One pipeline for each merge request: a push to a branch with a merge request starts only the merge request
+# pipeline. A pipeline also runs on main, on a tag, on a schedule (the nightly image scan) and from the web page.
+# A push to a branch without a merge request starts no pipeline.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+default:
+  image: python:3.14-bookworm@sha256:fbaf91204f2758a70a7f7d6cf3c2871851227152a54e6a7b5b59941c4566b6b5
+  interruptible: true
+
+variables:
+  # The open edition: no commercial plugin, no commercial feature group.
+  DEZK_EDITION: open
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  # The open-content ratchet and the test budget compare the change with its base commit, so each job has the history.
+  GIT_DEPTH: "0"
+
+# Each commit of a merge request carries a Developer Certificate of Origin sign-off (decision 2a).
+sign-off:
+  stage: check
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - python3 scripts/check_sign_off.py
+
+# The open tree never imports the commercial package.
+open-imports:
+  stage: check
+  script:
+    - python3 scripts/check_open_imports.py
+
+# docs/editions.md: the structural checks of the registries read the neutral rules of
+# scripts/open_content.json, with one file for each source in scripts/open_content/: no new extension alias
+# import, plugin lookup, edition branch, stand-in, unknown URL name or unreferenced symbol, and no commercial list in
+# the shipped check data (S-f). This tree has no families file and no vocabulary data, so the
+# family check and the vocabulary check say that they are skipped; the private repository runs them on each export.
+# The guest package record must match the Community root and kernel pins.
+open-content:
+  stage: check
+  script:
+    - python3 scripts/check_open_content.py
+    - python3 scripts/check_open_vocabulary.py
+    - python3 scripts/check_guest_image_pins.py
+
+# ADR 0217: a change adds no tests net of the tests that it removes, and at most one test module.
+# The open-tests job also checks the time of the new tests (ADR 0214).
+# The ci::test-budget label accepts an exception only with an approval of a user that the CI/CD variable
+# TEST_BUDGET_APPROVERS names (user names, with commas between them). The owner sets that variable in the project
+# settings; this file does not set it. Without it, no exception passes.
+test-budget:
+  stage: check
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - python3 scripts/check_test_budget.py --growth
+
+# Committed secrets: gitleaks reads the tree and every commit of the history, with the reviewed
+# allow list of .gitleaks.toml. It makes no network call. A finding fails the job; the report shows no secret value.
+secret-scan:
+  stage: check
+  image:
+    name: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    entrypoint: [""]
+  script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - gitleaks dir . --config .gitleaks.toml --redact --no-banner --exit-code 1
+    - gitleaks git . --config .gitleaks.toml --redact --no-banner --exit-code 1
+
+# docs/editions.md decision 6: each Python package that dezk installs has a licence of
+# scripts/licence_approved.json, and so does each package of the guest Hermes runtime. The check reads the package
+# metadata and makes no network call; pip gets the wheels from the public package index, as open-tests does.
+# The frontend job checks the npm packages.
+licences:
+  stage: build
+  needs: []
+  script:
+    - python3 -m pip wheel --quiet --wheel-dir wheels '.[web-server]'
+    - python3 scripts/licence_check.py --wheels wheels
+    - for record in guest/hermes/runtime-*/licenses.json; do python3 scripts/licence_check.py --hermes "$record" || exit 1; done
+
+# The built frontend is not in git; the suite renders the generated includes and the staged page compiler.
+# After npm ci, the licence check reads the npm packages that the frontend ships.
+frontend:
+  stage: build
+  image: node:22@sha256:e13726ca604184d7a91fcacab1fc09eefd642dc28e79ac34e85540dd93b78cfb
+  script:
+    - npm --prefix frontend ci --no-audit --no-fund
+    - python3 scripts/licence_check.py --npm frontend
+    - npm --prefix frontend run build
+  artifacts:
+    expire_in: 1 day
+    paths:
+      - tenancy/static/tenancy/chat-assets/
+      - tenancy/templates/tenancy/chat_assets.html
+      - tenancy/templates/tenancy/security_assets.html
+      - tenancy/templates/tenancy/page_runtime.html
+      - tenancy/templates/tenancy/page_frame_assets.html
+      - .artifacts/page-compiler/
+
+# docs/editions.md: the bundles that the frontend job built, the templates and the scripts hold no reviewed commercial
+# string. The strings are in the vocabulary data of the private repository, so here the check
+# says that it is skipped; the private repository runs it on each export.
+open-strings:
+  stage: test
+  needs: [frontend]
+  script:
+    - python3 scripts/check_open_strings.py
+
+open-tests:
+  stage: test
+  needs: [frontend]
+  services:
+    - name: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+      alias: postgres
+  variables:
+    POSTGRES_DB: dezk_ci
+    POSTGRES_USER: dezk_ci
+    POSTGRES_PASSWORD: dezk-ci-only
+    DEZK_DB_ENGINE: postgresql
+    DEZK_DB_NAME: dezk_ci
+    DEZK_DB_USER: dezk_ci
+    DEZK_DB_PASSWORD: dezk-ci-only
+    DEZK_DB_HOST: postgres
+    DEZK_DB_PORT: "5432"
+    # The verified-TLS PostgreSQL tests read the fixture CA that scripts/ci_postgresql_tls.py writes, and
+    # the copy tests run pg_dump and pg_restore of PostgreSQL 18, the version of the service.
+    DEZK_TEST_POSTGRESQL_CA: $CI_PROJECT_DIR/.ci-postgresql/ca.crt
+    DEZK_TEST_POSTGRESQL_BIN: /usr/lib/postgresql/18/bin
+  script:
+    # The suite runs as an unprivileged user: some checks compare file ownership with the effective uid.
+    - useradd --create-home --shell /bin/bash ci && chown -R ci:ci "$CI_PROJECT_DIR"
+    - su ci -c "cd '$CI_PROJECT_DIR' && python3 -m venv .venv && .venv/bin/pip install --quiet -e '.[document-test,web-server]'"
+    # Verified TLS and SCRAM on the job's disposable PostgreSQL service. Fixtures that bind a service profile to
+    # 127.0.0.1 reach the service through a loopback bridge (socat from the Debian archive). Debian bookworm has no
+    # PostgreSQL 18 client, so it comes from the PostgreSQL project's signed archive, which postgresql-common adds.
+    - su ci -c "cd '$CI_PROJECT_DIR' && .venv/bin/python scripts/ci_postgresql_tls.py"
+    - apt-get update --quiet=2 && apt-get install --quiet=2 --yes --no-install-recommends socat postgresql-common >/dev/null
+    - /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+    - apt-get install --quiet=2 --yes --no-install-recommends postgresql-client-18 >/dev/null
+    - socat TCP4-LISTEN:5432,bind=127.0.0.1,reuseaddr,fork,nodelay TCP4:postgres:5432,nodelay >/dev/null 2>&1 &
+    - timeout 10 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/5432) 2>/dev/null; do sleep 0.1; done'
+    - su ci -c "cd '$CI_PROJECT_DIR' && DEZK_EDITION=open .venv/bin/python manage.py makemigrations --check --dry-run"
+    # --durations 0 writes the time of each test; a merge request checks its new tests against it (ADR 0214).
+    - su ci -c "set -o pipefail && cd '$CI_PROJECT_DIR' && mkdir -p test-logs && DEZK_EDITION=open .venv/bin/python manage.py test --noinput --parallel 8 --durations 0 2>&1 | tee test-logs/open-tests.log"
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then
+        su ci -c "cd '$CI_PROJECT_DIR' && python3 scripts/check_test_budget.py test-logs"
+      fi
+
+# ADR 0304: the browser specs of the open edition. Some specs render a Django page through .venv/bin/python, and the
+# desktop specs read the pinned noVNC client, so the job prepares both first. The private repository runs the same
+# specs on each export (open-export-browser-tests).
+open-browser-tests:
+  stage: test
+  needs: [frontend]
+  image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:47b510dd9230bf0b9bfc9b20102241e577ea7a99334ab4c3ca19f19770e9b8ea
+  variables:
+    # uv 0.13.6, the release archive and the SHA-256 that its release publishes: no install script runs.
+    UV_VERSION: "0.13.6"
+    UV_SHA256: f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645
+  script:
+    - curl -fsSL -o /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz"
+    - echo "$UV_SHA256  /tmp/uv.tar.gz" | sha256sum -c -
+    - tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+    - uv venv --python 3.14 .venv && uv pip install --python .venv/bin/python -e '.[document-test,web-server]'
+    - .venv/bin/python scripts/install_desktop_client.py
+    - npm --prefix frontend ci --no-audit --no-fund
+    - cd frontend && npx playwright test --workers=4
+
+# ADR 0294: the package list of the pinned Community guest image has no high or critical finding
+# that a fix exists for, except the reviewed entries of guest/image-sbom/trivyignore.yaml, each until its expired_at.
+# It runs each night and on a merge request that changes the package inventory or the scanner exceptions.
+# Trivy gets its public vulnerability database; the scan reads only the committed list.
+guest-image-scan:
+  stage: test
+  needs: []
+  image:
+    name: aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+    entrypoint: [""]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - guest/image-sbom/desktop.cdx.json
+        - guest/image-sbom/trivyignore.yaml
+  script:
+    - trivy sbom --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --ignorefile guest/image-sbom/trivyignore.yaml guest/image-sbom/desktop.cdx.json

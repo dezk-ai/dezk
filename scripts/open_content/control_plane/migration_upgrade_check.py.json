@@ -1,0 +1,8 @@
+{
+ "entry_points": {
+  "control_plane/migration_upgrade_check.py": "CI tooling: the private CI's migration upgrade job runs it (ADR 0214 amendment); the public CI has no such job yet"
+ },
+ "allow": [
+  {"check": "edition_branches", "file": "control_plane/migration_upgrade_check.py", "count": 1, "reason": "#1412 TN11 (owner decision Q24), a tree seam (#1502): an open tree (open_tree()) takes the Community upgrade baseline; a tree with extensions takes its upgrade_baseline part with DEZK_EDITION=commercial, whatever the environment says, and refuses (EditionRefused) when it is missing."}
+ ]
+}

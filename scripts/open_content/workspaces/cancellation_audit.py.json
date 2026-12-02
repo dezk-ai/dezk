@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "unreferenced_symbols", "file": "workspaces/cancellation_audit.py", "count": 1, "symbols": ["CancellationQueue"], "reason": "#1412 R20: the typing Protocol of the ADR 0195 cancellation seam (AGENTS.md seam rule): the dispatch queue's cancel matches it by shape, and the open test workspaces/test_dispatch_queue.py binds the real call against it, so no shipped module names it. Open code of both editions, not a commercial feature."}
+ ]
+}

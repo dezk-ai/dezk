@@ -1,0 +1,310 @@
+{
+  "schema": 1,
+  "skill": "dezk-help",
+  "bundle": "scripts/platform_skill_seeds/dezk-help/SKILL.md",
+  "owners": [
+    "Product maintainers",
+    "Skill maintainers"
+  ],
+  "qualification_limit": "Source seed only. Initial operator qualification must use desktop-v1. Publication requires scanning and qualification of the exact digest. Workflow checks verify application behavior, not model compliance, publication, or an operating-system boundary. No broader profile evidence is claimed.",
+  "sections": [
+    {
+      "heading": "Create and edit an agent",
+      "sources": [
+        "frontend/src/bots.tsx",
+        "frontend/src/bot-presets.ts",
+        "frontend/src/chat-controller.ts",
+        "scripts/platform_skill_seeds/data-analysis-2d/SKILL.md",
+        "scripts/platform_skill_seeds/interactive-charts/SKILL.md",
+        "tenancy/bootstrap_view.py",
+        "frontend/src/company.tsx",
+        "frontend/src/agent-pill.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "adding a bot confirms it, opens its chat and sets the model chosen for it"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "the composer line names the model with its pill, and the agent pill toggles the panel with Edit bot"
+        }
+      ]
+    },
+    {
+      "heading": "Chat and start fresh",
+      "sources": [
+        "frontend/src/chat-commands.ts",
+        "frontend/src/bots.tsx",
+        "frontend/src/app.tsx",
+        "frontend/src/past-conversations.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "chat commands: /new starts a new conversation, and a retried /new is only text"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "bot sidebar reset and delete retain confirmation and unsaved instructions"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "bot sidebar keyboard menu does not select another bot, and Past conversations reopens one"
+        }
+      ]
+    },
+    {
+      "heading": "Choose an allowed model",
+      "sources": [
+        "frontend/src/model-pill.tsx",
+        "frontend/src/composer-line.tsx",
+        "frontend/src/models.tsx",
+        "tenancy/group_model_policy.py"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "each bot has its own model, picked from the model pill and back to the default"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a refused pick says why and keeps the current model"
+        }
+      ]
+    },
+    {
+      "heading": "Work with files and previews",
+      "sources": [
+        "frontend/src/workspace-files.tsx",
+        "frontend/src/file-preview.tsx",
+        "frontend/src/page-preview.tsx",
+        "frontend/src/chat-commands.ts",
+        "frontend/src/inbound-apps.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a corrupt Word file in the Files viewer says it cannot be previewed, and Download stays"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "ADR 0145/0178: a room file previews only in its safe form, says when it changed, and a refused file is not shown"
+        },
+        {
+          "path": "frontend/tests/code-preview.spec.ts",
+          "name": "an interactive page runs in its frame on its data, filters and sorts, and reads no cookie or network"
+        },
+        {
+          "path": "frontend/tests/code-preview.spec.ts",
+          "name": "a page that leaves its frame is closed, and a company with pages off sees the source"
+        }
+      ]
+    },
+    {
+      "heading": "Select skills and keep learning",
+      "sources": [
+        "frontend/src/skills.tsx",
+        "frontend/src/personal-skills.tsx",
+        "frontend/src/chat-commands.ts",
+        "tenancy/skill_hub_views.py",
+        "workspaces/attached_skill_tools.py",
+        "workspaces/skill_catalog_snapshot.py",
+        "publication/skill_catalog.py",
+        "workspaces/skill_index.py",
+        "frontend/src/bots.tsx",
+        "workspaces/bot_store.py",
+        "frontend/src/chat-controller.ts"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "ADR 0202: /learn asks the bot for a draft and the command list offers it"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "ADR 0202: the draft card shows the full text and only Save writes the skill"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "ADR 0269: the one list shows a selected personal skill without the computer and removes only the selection"
+        },
+        {
+          "path": "workspaces/test_bot_effects.py",
+          "name": "test_pinned_catalog_skill_is_served_only_while_the_local_publication_allows_it"
+        },
+        {
+          "path": "workspaces/test_model_broker_v2_preload.py",
+          "name": "test_a_message_with_files_has_them_fetched_in_the_opening_round"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "skill commands: selected skills show in suggestions and /help, marked as skills, after built-ins"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "skill commands: /daily-brief sends the fixed wording, and other names are plain text"
+        }
+      ]
+    },
+    {
+      "heading": "Create and review routines",
+      "sources": [
+        "frontend/src/routines.tsx",
+        "frontend/src/routine-edit.tsx",
+        "frontend/src/routine-ui.tsx",
+        "frontend/src/chat-commands.ts",
+        "workspaces/schedule_tools.py"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "routine suggestion: the card opens the shared routine editor filled in, and only Save routine creates the routine"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a member sees why a routine paused and cannot approve or cancel another member's routine"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a routine posting to a room shows what runs, how often, and who reads it, and runs only after approval"
+        },
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "the owner edits a routine after a host preview; Cancel sends nothing (issue #201)"
+        },
+        {
+          "path": "workspaces/test_schedule_store.py",
+          "name": "test_table_is_reviewed_automation_called_by_the_guest"
+        }
+      ]
+    },
+    {
+      "heading": "Connect personal accounts",
+      "sources": [
+        "frontend/src/connections.tsx",
+        "frontend/src/connector-row.tsx",
+        "frontend/src/app.tsx",
+        "frontend/src/company.tsx",
+        "frontend/src/network.tsx",
+        "frontend/src/route.ts",
+        "tenancy/network_view.py",
+        "tenancy/company_view.py",
+        "frontend/src/connector-catalog.tsx",
+        "tenancy/connector_endpoints.py",
+        "tenancy/connections_view.py",
+        "tenancy/views.py"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a reconnect alert names its connection and opens Connections"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "Connections show tools and isolate refreshes"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "each Overview link opens its Admin tab in the same drawer"
+        },
+        {
+          "path": "tenancy/test_connector_grants.py",
+          "name": "test_an_mcp_grant_is_retired_in_custody_without_a_provider_service"
+        }
+      ]
+    },
+    {
+      "heading": "Work in rooms and between agents",
+      "sources": [
+        "frontend/src/rooms.tsx",
+        "workspaces/agent_message_tools.py"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "the creator deletes a room for everyone after confirming"
+        }
+      ]
+    },
+    {
+      "heading": "Use your shared computer",
+      "sources": [
+        "frontend/src/computers.tsx",
+        "frontend/src/vm-recovery.tsx",
+        "frontend/src/company.tsx",
+        "tenancy/computer_sizes.py",
+        "frontend/src/computer-chip.tsx",
+        "frontend/src/computer-state.ts",
+        "tenancy/vm_recovery.py"
+      ],
+      "scenarios": [
+        {
+          "path": "tenancy/test_vm_recovery.py",
+          "name": "test_exact_member_owner_reaches_host_without_client_identity"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "reset warns before sending and retries one command after an uncertain reply"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "the computer chip in the agent float names each computer state with an icon, a short word, and an accessible name"
+        },
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "Company computer sizes: every member sees theirs, and an administrator sets any member and the default"
+        },
+        {
+          "path": "workspaces/test_desktop_resource_profile.py",
+          "name": "test_a_size_change_rebinds_the_label_at_the_next_cold_boot"
+        }
+      ]
+    },
+    {
+      "heading": "Invite people and choose roles",
+      "sources": [
+        "frontend/src/company.tsx",
+        "frontend/src/company_roles.tsx",
+        "tenancy/capabilities.py",
+        "tenancy/edition_features.py",
+        "tenancy/invitations.py"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "Company invitation sends a role set and keeps checkbox controls compact"
+        },
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "People lists pending invitations and revokes one"
+        },
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "Company fits phone width and explains disabled invitations"
+        },
+        {
+          "path": "tenancy/test_company_drawer.py",
+          "name": "test_invitation_carries_the_chosen_role"
+        }
+      ]
+    },
+    {
+      "heading": "Handle unavailable services",
+      "sources": [
+        "frontend/src/service-health.ts",
+        "frontend/src/turn.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "the lost-connection notice above the top bar leaves the Admin tabs usable"
+        },
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "a model service error offers Retry and one Details with its support code"
+        }
+      ]
+    }
+  ]
+}

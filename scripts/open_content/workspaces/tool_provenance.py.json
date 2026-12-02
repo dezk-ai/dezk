@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/tool_provenance.py", "count": 1, "reason": "#1412 audit 17 S1, a tree seam (#1502): provider_entry_checks gives an open tree (open_tree()) no check and provider_host_entry no provider host entry, because an open tree has no provider tool; a tree with extensions resolves the provider_entry check of each connector kind's host calls when a worker is composed, before any effect, and refuses (EditionRefused) host calls without a callable check or a check answer that is not a bool, so it never takes the open answer. The entry field that the check reads is in the commercial host calls."}
+ ]
+}

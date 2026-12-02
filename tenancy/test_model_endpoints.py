@@ -1,0 +1,1015 @@
+"""ADR 0076: the Company drawer's Models tab registers, tests and selects the tenant's model endpoints."""
+from unittest.mock import patch
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.test import TestCase, TransactionTestCase, override_settings
+from django.urls import reverse
+
+from workspaces.firecracker import ProviderDenied
+from workspaces.model_endpoint import endpoint_checked
+from workspaces.model_selection_registry import django_current_model_selection, selection_checked
+from .model_endpoints import (KEY_ARTICLES, current_model_endpoints, describe_test, effort_choices, endpoint_answer, recorded_digest,
+                              register_model_endpoint, revise_model_endpoint, selectable, test_model_endpoint)
+from .model_selection import current_model_selection, select_model
+from .models import (ConnectorEndpointTest, Membership, ModelEndpoint, ModelEndpointTest, ModelKey, ModelProviderKey,
+                     ModelSelection, Organization, User)
+from .membership_test_fixtures import cutover_roles
+
+DIGEST = 'a' * 64
+OLLAMA = {'label': 'lab-ollama', 'kind': 'ollama', 'base_url': 'https://ollama.example.test:11434',
+          'model': 'gemma4:26b-a4b-it-mtp-q4_K_M', 'context_tokens': 65536, 'max_output_tokens': 1024}
+ANTHROPIC = {'label': 'claude', 'kind': 'anthropic', 'base_url': 'https://api.anthropic.com', 'model': 'claude-sonnet-5',
+             'context_tokens': 200000, 'max_output_tokens': 4096}
+LLAMA = {'label': 'local-llm', 'kind': 'llama-server', 'base_url': 'https://llm.example.test',
+         'model': '/models/qwen.gguf', 'context_tokens': 131072, 'max_output_tokens': 16384}
+
+
+def reachable(**fields):
+    return {'outcome': 'reachable', 'server_version': '', 'model_digest': '', 'model_path': '', **fields}
+
+
+
+# A page save is tested first. These tests use a registry whose Test passes, and keep
+# the targets it was asked to test.
+REACHABLE = {'outcome': 'reachable', 'server_version': '', 'model_digest': '', 'model_path': ''}
+
+
+def reachable_registry(case, result=REACHABLE):
+    """A test sets ``case.live_registry`` to reach the registry through its own RPC mock instead."""
+    from . import model_endpoints
+    real, case.probed, case.live_registry = model_endpoints.registry_probe, [], False
+    case.enterContext(override_settings(MODEL_SELECTION_REGISTRY_SOCKET='/synthetic/registry'))
+    case.enterContext(patch('tenancy.model_endpoints.registry_probe', side_effect=lambda member, target: (
+        real(member, target) if case.live_registry else case.probed.append(target) or dict(result))))
+
+class ModelEndpointTests(TestCase):
+    def setUp(self):
+        reachable_registry(self)
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin_user = User.objects.create_user(username='sec', password='synthetic-test-password', first_name='Sam', last_name='Admin')
+        cls.network_user = User.objects.create_user(username='net', password='synthetic-test-password')
+        cls.member_user = User.objects.create_user(username='mem', password='synthetic-test-password')
+        cls.company = Organization.objects.create(name='Fixture Company', slug='fixture')
+        cls.other = Organization.objects.create(name='Other Company', slug='other')
+        cls.admin = cutover_roles(Membership.objects.create(user=cls.admin_user, organization=cls.company, role=Membership.Role.SECURITY_ADMIN))
+        cls.network = Membership.objects.create(user=cls.network_user, organization=cls.company, role=Membership.Role.NETWORK_ADMIN)
+        cls.plain = Membership.objects.create(user=cls.member_user, organization=cls.company)
+
+    def post(self, url, form):
+        """ADR 0084 step 4b: a form post, then the bootstrap the standalone page reads after its redirect."""
+        response = self.client.post(url, form)
+        if response.status_code != 302:
+            return response
+        return self.boot()
+
+    def boot(self):
+        return self.client.get(reverse('api-bootstrap'))
+
+    def record_test(self, record, outcome='reachable', digest=DIGEST, **fields):
+        return ModelEndpointTest.objects.create(organization=self.company, endpoint=record, outcome=outcome,
+                                                model_digest=digest, tested_by=self.admin, **fields)
+
+    def test_summaries_and_choices_read_a_fixed_number_of_queries_however_many_endpoints(self):
+        # No query per endpoint for its digest or its last test.
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from .group_model_policy import model_choices
+        from .model_endpoints import endpoint_summaries
+
+        def count(start, total):
+            for index in range(start, start + total):
+                record = register_model_endpoint(self.admin, **{**OLLAMA, 'label': f'ollama-{index}'})
+                if index % 2:
+                    self.record_test(record, digest='')
+                    self.record_test(record, digest=f'{index:064x}')
+                    self.record_test(record, outcome='unreachable', digest='')
+            with CaptureQueriesContext(connection) as queries:
+                rows = endpoint_summaries(self.company)
+                choices = model_choices(self.company)
+            for row in rows:
+                record = row['record']
+                self.assertEqual(row['digest'], recorded_digest(record))
+                self.assertEqual(row['selectable'], bool(row['digest']))
+                newest = ModelEndpointTest.objects.filter(endpoint=record).order_by('-tested_at').first()
+                self.assertEqual(row['last_test'] and row['last_test'].tested_at, newest and newest.tested_at)
+            self.assertEqual({c['key'] for c in choices if c['key'].startswith('endpoint:')},
+                             {f'endpoint:{row["record"].pk}' for row in rows if row['selectable']})
+            return len(queries)
+
+        self.assertEqual(count(0, 2), count(2, 6))
+
+    def test_a_registration_is_an_immutable_revision_by_a_security_administrator(self):
+        first = register_model_endpoint(self.admin, **OLLAMA)
+        second = register_model_endpoint(self.admin, **LLAMA)
+        third = register_model_endpoint(self.admin, **{**OLLAMA, 'base_url': 'http://10.0.0.7:11434/', 'enabled': False})
+        self.assertEqual((first.revision, first.label, first.kind, first.base_url, first.model, first.context_tokens,
+                          first.max_output_tokens, first.key, first.enabled, first.created_by),
+                         (1, 'lab-ollama', 'ollama', 'https://ollama.example.test:11434', 'gemma4:26b-a4b-it-mtp-q4_K_M',
+                          65536, 1024, None, True, self.admin))
+        self.assertEqual((second.revision, second.kind, second.model), (2, 'llama-server', '/models/qwen.gguf'))
+        self.assertEqual((third.revision, third.base_url, third.enabled), (3, 'http://10.0.0.7:11434', False))
+        # The newest revision per label is what the tab lists; the disabled one is not selectable.
+        self.assertEqual([r.pk for r in current_model_endpoints(self.company)], [third.pk, second.pk])
+        self.assertEqual(current_model_endpoints(self.other), [])
+        self.assertEqual(ModelEndpoint.objects.count(), 3)
+        self.assertEqual(selectable(third), (False, 'disabled'))
+        self.assertEqual(selectable(second), (True, ''))
+        for member in (self.network, self.plain, None):
+            with self.subTest(member=member), self.assertRaises(ValidationError):
+                register_model_endpoint(member, **OLLAMA)
+        Membership.objects.filter(pk=self.admin.pk).update(status=Membership.Status.SUSPENDED)
+        with self.assertRaises(ValidationError):
+            register_model_endpoint(Membership.objects.get(pk=self.admin.pk), **OLLAMA)
+        self.assertEqual(ModelEndpoint.objects.count(), 3)
+
+    def test_manage_edit_creates_a_current_revision_with_a_display_name_and_cannot_cross_tenants(self):
+        current = register_model_endpoint(self.admin, **OLLAMA)
+        foreign_admin = cutover_roles(Membership.objects.create(
+            user=User.objects.create_user(username='other-admin'), organization=self.other,
+            role=Membership.Role.SECURITY_ADMIN))
+        foreign = register_model_endpoint(foreign_admin, **{**LLAMA, 'label': 'foreign'})
+        self.client.force_login(self.admin_user)
+        page = self.boot()
+        endpoint = page.json()['snapshots']['model_setup']['endpoints'][0]
+        self.assertEqual({name: endpoint[name] for name in (
+            'id', 'label', 'kind', 'base_url', 'model', 'context_tokens',
+            'max_output_tokens', 'use_key', 'enabled')}, {
+            'id': str(current.pk), 'label': current.label, 'kind': current.kind,
+            'base_url': current.base_url, 'model': current.model,
+            'context_tokens': current.context_tokens,
+            'max_output_tokens': current.max_output_tokens,
+            'use_key': False, 'enabled': True})
+        response = self.post(reverse('model-endpoint-update'), {
+            'endpoint': str(current.pk), 'label': 'attempted-rename', 'kind': 'openai',
+            'base_url': 'http://10.0.0.8:8888/v1', 'model': 'qwen3.8-flash-next',
+            'context_tokens': '131072', 'max_output_tokens': '2048', 'enabled': 'on'})
+        self.assertContains(response, 'Saved model attempted-rename')
+        self.assertContains(response, 'Agents that used it now use these settings.')
+        revised = current_model_endpoints(self.company)[0]
+        self.assertEqual((revised.label, revised.kind, revised.base_url, revised.model,
+                          revised.context_tokens, revised.max_output_tokens, revised.enabled),
+                         ('lab-ollama', 'openai', 'http://10.0.0.8:8888', 'qwen3.8-flash-next',
+                          131072, 2048, True))
+        self.assertEqual(ModelEndpoint.objects.filter(organization=self.company).count(), 2)
+        edit = {'kind': 'openai', 'base_url': 'http://10.0.0.9:8888', 'model': 'other',
+                'context_tokens': '65536', 'max_output_tokens': '1024', 'enabled': 'on'}
+        refused = self.post(reverse('model-endpoint-update'), {
+            **edit, 'endpoint': str(current.pk)})
+        self.assertContains(refused, 'That model was changed since this page loaded.')
+        hidden = self.client.post(reverse('model-endpoint-update'), {
+            **edit, 'endpoint': str(foreign.pk)})
+        self.assertEqual(hidden.status_code, 404)
+        self.assertEqual(ModelEndpoint.objects.filter(organization=self.company).count(), 2)
+
+    def test_name_only_edit_keeps_tests_and_selection_and_rejects_duplicate_names(self):
+        from .model_endpoints import revise_model_endpoint
+        record = register_model_endpoint(self.admin, **OLLAMA)
+        self.record_test(record)
+        select_model(self.admin, transport='endpoint', endpoint=record.pk)
+        fields = {key: value for key, value in OLLAMA.items() if key != 'label'}
+        from publication.models import AuthorityChange
+        AuthorityChange.objects.all().delete()
+        renamed = revise_model_endpoint(self.admin, record, display_name='Friendly model', **fields)
+        self.assertTrue(AuthorityChange.objects.filter(tenant=self.company.pk, source='model_endpoint').exists())
+        self.assertEqual(renamed.pk, record.pk)
+        self.assertEqual(renamed.name, 'Friendly model')
+        self.assertEqual(renamed.label, OLLAMA['label'])
+        self.assertEqual(recorded_digest(renamed), DIGEST)
+        self.assertEqual(current_model_selection(self.company).endpoint_id, record.pk)
+        self.assertEqual(ModelEndpoint.objects.count(), 1)
+        with self.assertRaises(ValidationError):
+            revise_model_endpoint(self.admin, record, display_name='', **fields)
+        with self.assertRaisesMessage(ValidationError, 'display name is already used'):
+            register_model_endpoint(self.admin, **{**LLAMA, 'label': 'Friendly model'})
+        self.client.force_login(self.admin_user)
+        self.assertEqual(self.boot().json()['snapshots']['model_setup']['endpoints'][0]['label'], 'Friendly model')
+
+    def test_name_only_post_keeps_a_rotated_key_binding_and_the_selected_revision(self):
+        from .model_access import save as save_access
+        first_key = ModelProviderKey.objects.create(
+            organization=self.company, provider='openai', provider_workspace='Fixture',
+            key_id='old-key', key_version=1, registered_by=self.admin)
+        values = {**LLAMA, 'kind': 'openai', 'model': 'fixture-model'}
+        endpoint = register_model_endpoint(self.admin, **values, use_key=True)
+        select_model(self.admin, transport='endpoint', endpoint=endpoint.pk)
+        save_access(self.admin, expected_revision=None,
+                    allowed_models=[f'endpoint:{endpoint.pk}'], allowed_origins=None)
+        ModelProviderKey.objects.filter(pk=first_key.pk).update(state=ModelProviderKey.State.RETIRED)
+        replacement = ModelProviderKey.objects.create(
+            organization=self.company, provider='openai', provider_workspace='Fixture',
+            key_id='new-key', key_version=2, registered_by=self.admin)
+        self.client.force_login(self.admin_user)
+        response = self.post(reverse('model-endpoint-update'), {
+            **values, 'endpoint': str(endpoint.pk), 'label': 'Friendly model',
+            'use_key': 'on', 'enabled': 'on'})
+        self.assertContains(response, 'Saved model Friendly model')
+        self.assertContains(response, 'Only the display name changed.')
+        self.assertEqual(ModelEndpoint.objects.count(), 1)
+        endpoint.refresh_from_db()
+        self.assertEqual(endpoint.name, 'Friendly model')
+        self.assertEqual(endpoint.key_id, first_key.pk)
+        self.assertEqual(current_model_selection(self.company).endpoint_id, endpoint.pk)
+        fresh = self.boot().json()
+        self.assertIn('Friendly model', fresh['shell']['models_current_label'])
+        self.assertEqual(fresh['snapshots']['model_setup']['endpoints'][0]['label'], 'Friendly model')
+        self.assertEqual(ModelProviderKey.objects.get(pk=replacement.pk).state, ModelProviderKey.State.ACTIVE)
+        self.assertFalse(selectable(ModelEndpoint.objects.select_related('key').get(pk=endpoint.pk))[0])
+
+    def test_name_only_edit_names_the_editing_administrator_without_replacing_the_creator(self):
+        from .model_endpoints import revise_model_endpoint
+        record = register_model_endpoint(self.admin, **OLLAMA)
+        editor = cutover_roles(Membership.objects.create(
+            user=User.objects.create_user(username='rename-admin'), organization=self.company,
+            role=Membership.Role.SECURITY_ADMIN))
+        fields = {key: value for key, value in OLLAMA.items() if key != 'label'}
+        from .test_rooms import saved_rows
+        with saved_rows(ModelEndpoint) as saved:
+            renamed = revise_model_endpoint(editor, record, display_name='Friendly model', **fields)
+        self.assertEqual(renamed.created_by_id, self.admin.pk)
+        # Only the saved row carries the editing administrator; the row keeps no such field.
+        self.assertEqual([(row.pk, row._display_name_actor_id) for row in saved], [(record.pk, editor.pk)])
+        self.assertFalse(hasattr(renamed, '_display_name_actor_id'))
+
+    def test_removal_hides_latest_without_reviving_old_rows_or_changing_default(self):
+        from .group_model_policy import model_choices
+        from .model_endpoints import is_current, remove_model_endpoint, set_enabled
+        first = register_model_endpoint(self.admin, **LLAMA)
+        current = register_model_endpoint(self.admin, **LLAMA)
+        select_model(self.admin, transport='endpoint', endpoint=current.pk)
+        with self.assertRaises(ValidationError):
+            remove_model_endpoint(self.network, current)
+        foreign = cutover_roles(Membership.objects.create(user=self.admin_user, organization=self.other,
+                                            role=Membership.Role.SECURITY_ADMIN))
+        with self.assertRaises(ValidationError):
+            remove_model_endpoint(foreign, current)
+        self.client.force_login(self.admin_user)
+        response = self.post(reverse('model-endpoint-remove', args=[current.pk]), {})
+        self.assertContains(response, 'Removed model local-llm')
+        removed = ModelEndpoint.objects.latest('revision')
+        self.assertTrue(removed.removed)
+        self.assertFalse(removed.enabled)
+        self.assertFalse(is_current(first))
+        self.assertFalse(is_current(current))
+        self.assertEqual(current_model_endpoints(self.company), [])
+        self.assertEqual(current_model_selection(self.company).endpoint_id, current.pk)
+        with self.assertRaises(ProviderDenied):
+            django_current_model_selection()(str(self.company.pk), str(self.admin.pk))
+        self.assertFalse(any(row['key'].startswith('endpoint:') for row in model_choices(self.company, ignore_security=True)))
+        with self.assertRaises(ValidationError):
+            set_enabled(self.admin, removed, True)
+        self.assertEqual(ModelEndpoint.objects.count(), 3)
+        self.assertEqual(self.client.post(reverse('model-endpoint-remove', args=[removed.pk]), {}).status_code, 302)
+        self.assertEqual(ModelEndpoint.objects.count(), 3)
+
+    def test_failed_edit_restores_only_bounded_non_secret_fields_and_edit_identity(self):
+        record = register_model_endpoint(self.admin, **LLAMA)
+        self.client.force_login(self.admin_user)
+        response = self.post(reverse('model-endpoint-update'), {
+            **LLAMA, 'endpoint': str(record.pk), 'label': 'A friendly name',
+            'context_tokens': '4096', 'max_output_tokens': '4096',
+            'enabled': 'on', 'api_key': 'synthetic-secret-not-to-preserve'})
+        setup = response.json()['snapshots']['model_setup']
+        self.assertEqual(setup['task'], 'add')
+        self.assertIn('smaller than', setup['draft']['error'])
+        self.assertEqual(setup['draft']['values']['endpoint'], str(record.pk))
+        self.assertEqual(setup['draft']['values']['label'], 'A friendly name')
+        self.assertEqual(setup['draft']['values']['context_tokens'], '4096')
+        self.assertNotContains(response, 'synthetic-secret-not-to-preserve')
+        self.assertEqual(ModelEndpoint.objects.count(), 1)
+        self.assertIsNone(self.boot().json()['snapshots']['model_setup']['draft'])
+        # An enabled save is tested with the exact proposed connection before it is saved.
+        # Anything but reachable saves nothing and keeps the previous revision and its draft.
+        edit = {**LLAMA, 'endpoint': str(record.pk), 'base_url': 'https://llama2.example.test', 'enabled': 'on'}
+        self.probed.clear()
+        for answer, text in (
+                ({**REACHABLE, 'outcome': 'model-missing'}, 'The model was not saved. Model missing'),
+                ({**REACHABLE, 'outcome': 'key-refused'}, 'The model was not saved. Key refused'),
+                ({**REACHABLE, 'outcome': 'unreachable', 'credential_unavailable': True},
+                 'The model was not saved. The key could not be loaded'),
+                (ProviderDenied('lost'), "The test didn't finish, so the model was not saved.")):
+            with self.subTest(answer=answer), patch('tenancy.model_endpoints.registry_probe', side_effect=[answer]):
+                refused = self.post(reverse('model-endpoint-update'), edit)
+                self.assertContains(refused, text)
+                self.assertContains(refused, 'The previous settings are still in use.')
+                self.assertEqual(refused.json()['snapshots']['model_setup']['draft']['values']['base_url'],
+                                 'https://llama2.example.test')
+                self.assertEqual(current_model_endpoints(self.company), [record])
+        with override_settings(MODEL_SELECTION_REGISTRY_SOCKET=''):
+            self.assertContains(self.post(reverse('model-endpoint-update'), edit), "can't be tested right now")
+        self.assertEqual((ModelEndpoint.objects.count(), self.probed), (1, []))
+        # A display-name change and a disabled save make no provider request.
+        self.post(reverse('model-endpoint-update'), {**LLAMA, 'endpoint': str(record.pk), 'label': 'Renamed',
+                                                     'enabled': 'on'})
+        off = self.post(reverse('model-endpoint-update'), {**LLAMA, 'endpoint': str(record.pk), 'label': 'Renamed',
+                                                           'base_url': 'https://llama2.example.test'})
+        self.assertEqual(self.probed, [])
+        record = current_model_endpoints(self.company)[0]
+        self.assertEqual((record.name, record.base_url, record.enabled), ('Renamed', 'https://llama2.example.test', False))
+        self.assertContains(off, 'disabled')
+        # Enabling is tested; the target is exactly the saved connection, and the result is recorded.
+        on = self.post(reverse('model-endpoint-enable', args=[record.pk]), {'enabled': 'on'})
+        self.assertContains(on, 'enabled.')
+        self.assertEqual(self.probed, [{'kind': 'llama-server', 'base_url': 'https://llama2.example.test',
+                                        'model': '/models/qwen.gguf', 'digest': None, 'build': None}])
+        enabled = current_model_endpoints(self.company)[0]
+        self.assertEqual(ModelEndpointTest.objects.get(endpoint=enabled).outcome, 'reachable')
+        # A key version that changed after the Test refuses the save, so an untested key is never bound.
+        with self.assertRaisesMessage(ValidationError, 'The key changed while the model was tested.'):
+            register_model_endpoint(self.admin, **{**LLAMA, 'label': 'other'}, probed=enabled.pk)
+
+    def test_an_untested_ollama_revision_leaves_the_selection_on_the_tested_one(self):
+        from .model_endpoints import revise_model_endpoint
+        tested = register_model_endpoint(self.admin, **OLLAMA)
+        self.record_test(tested)
+        select_model(self.admin, transport='endpoint', endpoint=tested.pk)
+        fields = {k: v for k, v in OLLAMA.items() if k != 'label'}
+        revised = revise_model_endpoint(self.admin, tested, **{**fields, 'max_output_tokens': 2048})
+        self.assertEqual(selectable(revised), (False, 'Test required'))
+        self.assertEqual(current_model_selection(self.company).endpoint, tested)
+
+    def test_validation_refuses_each_out_of_bound_field_with_a_message_and_stores_nothing(self):
+        cases = (
+            ({'label': ''}, 'The label is one line'),
+            ({'label': 'x' * 65}, 'at most 64 characters'),
+            ({'kind': 'unsupported'}, 'listed endpoint kinds'),
+            ({'base_url': 'http://ollama.example.test:11434'}, 'Plain http is allowed only for a loopback or private'),
+            ({'base_url': 'ftp://ollama.example.test'}, 'must use https'),
+            ({'base_url': 'https://ollama.example.test/v1'}, 'no path, query or fragment'),
+            ({'base_url': 'https://ollama.example.test/?x=1'}, 'no path, query or fragment'),
+            ({'base_url': 'https://sam:pw@ollama.example.test'}, 'user name or password'),
+            ({'base_url': ''}, 'Enter the endpoint'),
+            ({'base_url': 'https://bad_host.example'}, 'not a valid DNS name'),
+            ({'base_url': 'http://169.254.169.254'}, 'link-local, metadata'),
+            ({'base_url': 'https://[fd00:ec2::254]'}, 'link-local, metadata'),
+            ({'kind': 'anthropic', 'base_url': 'https://proxy.example.test', 'model': 'claude-sonnet-5', 'use_key': True},
+             'An Anthropic model uses https://api.anthropic.com only'),
+            ({'model': ''}, 'The model name is one word'),
+            ({'model': 'gemma 4'}, 'The model name is one word'),
+            ({'model': 'g' * 129}, 'at most 128 characters'),
+            ({'context_tokens': 4095}, 'Context must be between 4096 and 2097152'),
+            ({'context_tokens': 2097153}, 'Context must be between 4096 and 2097152'),
+            ({'context_tokens': 'lots'}, 'Context must be a whole number'),
+            ({'max_output_tokens': 127}, 'Maximum reply length must be between 128 and 32768'),
+            ({'max_output_tokens': 32769}, 'Maximum reply length must be between 128 and 32768'),
+            ({'context_tokens': 4096, 'max_output_tokens': 4096}, 'smaller than the context'),
+            ({'use_key': True}, 'OpenAI API or compatible server (vLLM) type use a key'),
+            ({'kind': 'anthropic', 'base_url': 'https://api.anthropic.com', 'model': 'claude-sonnet-5'},
+             'An Anthropic model needs a key'),
+            ({'kind': 'anthropic', 'base_url': 'https://api.anthropic.com', 'model': 'claude-sonnet-5', 'use_key': True},
+             'Your company has no active Anthropic key'),
+        )
+        for form, message in cases:
+            with self.subTest(form=form), self.assertRaises(ValidationError) as caught:
+                register_model_endpoint(self.admin, **{**OLLAMA, **form})
+            self.assertIn(message, '; '.join(caught.exception.messages))
+        self.assertFalse(ModelEndpoint.objects.exists())
+        # Loopback and RFC 1918 hosts may use plain http; the URL is normalized.
+        for url, expected in (('http://127.0.0.1:11434/', 'http://127.0.0.1:11434'), ('http://localhost:11434', 'http://localhost:11434'),
+                              ('http://192.168.1.20:80', 'http://192.168.1.20'), ('https://models.example.test:443', 'https://models.example.test'),
+                              ('http://[::1]:11434', 'http://[::1]:11434')):
+            with self.subTest(url=url):
+                self.assertEqual(register_model_endpoint(self.admin, **{**OLLAMA, 'base_url': url}).base_url, expected)
+
+    def test_an_anthropic_endpoint_references_the_registered_key(self):
+        key = ModelProviderKey.objects.create(organization=self.company, provider_workspace='ws', key_id='k1',
+                                              key_version=1, registered_by=self.admin)
+        record = register_model_endpoint(self.admin, label='claude', kind='anthropic', base_url='https://api.anthropic.com',
+                                         model='claude-sonnet-5', context_tokens=200000, max_output_tokens=4096, use_key=True)
+        self.assertEqual(record.key, key)
+        self.assertEqual(selectable(record), (True, ''))
+        self.assertEqual(endpoint_answer(record)['key'], {'handle': str(key.handle), 'provider_workspace': 'ws', 'key_id': 'k1', 'key_version': 1})
+        # The efforts come from a test that read the provider's capabilities. The
+        # family presents Claude Sonnet 5 with direct host tools, which thinking forbids.
+        revise = lambda effort: revise_model_endpoint(
+            self.admin, ModelEndpoint.objects.filter(label='claude').order_by('-revision').first(), kind='anthropic',
+            base_url=record.base_url, model=record.model, context_tokens=200000, max_output_tokens=4096,
+            use_key=True, effort=effort)
+        with self.assertRaises(ValidationError):
+            revise('none')
+        self.record_test(record, digest='', thinking='optional', efforts='low,medium,high')
+        self.assertEqual(effort_choices(record), ('none',))
+        with self.assertRaises(ValidationError):
+            revise('high')
+        revised = revise('none')
+        # The capability carries to the untested revision, and the turn gets the level.
+        self.assertEqual((effort_choices(revised), endpoint_checked(endpoint_answer(revised))['effort']), (('none',), 'none'))
+        # ADR 0289: prompt caching is a setting of the model, on by default; a form without the field
+        # keeps it, and only an Anthropic model's answer carries it.
+        self.assertIs(endpoint_checked(endpoint_answer(revised))['prompt_cache'], True)
+        uncached = revise_model_endpoint(self.admin, revised, kind='anthropic', base_url=record.base_url, model=record.model,
+                                         context_tokens=200000, max_output_tokens=4096, use_key=True, prompt_cache=False)
+        kept = revise_model_endpoint(self.admin, uncached, kind='anthropic', base_url=record.base_url, model=record.model,
+                                     context_tokens=200000, max_output_tokens=8192, use_key=True)
+        self.assertEqual([('prompt_cache' in endpoint_checked(endpoint_answer(item))) for item in (uncached, kept)], [False, False])
+        # ADR 0289: Behaves like is offered and kept only for a name the family table does not list.
+        from workspaces.model_endpoint_transport import select_endpoint_profile
+        fable = register_model_endpoint(self.admin, label='fable', kind='anthropic', base_url=record.base_url,
+                                        model='claude-fable-5-1', context_tokens=200000, max_output_tokens=4096,
+                                        use_key=True, family='claude-thinking')
+        listed = revise_model_endpoint(self.admin, kept, kind='anthropic', base_url=record.base_url, model=record.model,
+                                       context_tokens=200000, max_output_tokens=8192, use_key=True, family='claude-haiku-5')
+        self.assertEqual((select_endpoint_profile(endpoint_answer(fable)).presentation.family, listed.family),
+                         ('claude-thinking', ''))
+        # Fable must think, and the Haiku 5.5 settings forbid thinking: refused at the save, not at a turn.
+        for wrong in ('qwen-flash', 'claude-haiku-5'):
+            with self.subTest(family=wrong), self.assertRaises(ValidationError):
+                register_model_endpoint(self.admin, label='fable', kind='anthropic', base_url=record.base_url,
+                                        model='claude-fable-5-1', context_tokens=200000, max_output_tokens=4096,
+                                        use_key=True, family=wrong)
+        # The worker picks the OpenAI API's wire from the model's family; the answer names no API.
+        ModelProviderKey.objects.create(organization=self.company, provider='openai-api', provider_workspace='ws',
+                                        key_id='o1', key_version=1, registered_by=self.admin)
+        gpt = register_model_endpoint(self.admin, label='gpt', kind='openai', base_url='https://api.openai.com',
+                                      model='gpt-7-synthetic', context_tokens=200000, max_output_tokens=4096, use_key=True)
+        self.assertNotIn('api', endpoint_answer(gpt))
+        # ADR 0289: Reads images reaches the answer of an OpenAI or self-hosted model only, and a form without it keeps it.
+        seeing = revise_model_endpoint(self.admin, gpt, kind='openai', base_url='https://api.openai.com',
+                                       model='gpt-7-synthetic', context_tokens=200000, max_output_tokens=4096,
+                                       use_key=True, reads_images=True)
+        kept_images = revise_model_endpoint(self.admin, seeing, kind='openai', base_url='https://api.openai.com',
+                                            model='gpt-7-synthetic', context_tokens=200000, max_output_tokens=8192, use_key=True)
+        claude_images = revise_model_endpoint(self.admin, listed, kind='anthropic', base_url=record.base_url, model=record.model,
+                                              context_tokens=200000, max_output_tokens=8192, use_key=True, reads_images=True)
+        self.assertEqual([endpoint_checked(endpoint_answer(item)).get('images') for item in (gpt, kept_images, claude_images)],
+                         [None, True, None])
+        # ADR 0289: a round limit and run time within the platform bounds; 0 keeps the family's; a form without
+        # the fields keeps them.
+        limited = revise_model_endpoint(self.admin, claude_images, kind='anthropic', base_url=record.base_url,
+                                        model=record.model, context_tokens=200000, max_output_tokens=8192, use_key=True,
+                                        round_limit=40, run_seconds=600)
+        kept_limits = revise_model_endpoint(self.admin, limited, kind='anthropic', base_url=record.base_url,
+                                            model=record.model, context_tokens=200000, max_output_tokens=4096, use_key=True)
+        answer = endpoint_checked(endpoint_answer(kept_limits))
+        self.assertEqual((answer['rounds'], answer['run_seconds'], 'rounds' in endpoint_answer(kept_images)), (40, 600, False))
+        # ADR 0289: sampling is kept for a self-hosted model only, and a value out of bounds is refused.
+        self.assertNotIn('sampling', endpoint_answer(revise_model_endpoint(
+            self.admin, kept_limits, kind='anthropic', base_url=record.base_url, model=record.model,
+            context_tokens=200000, max_output_tokens=4096, use_key=True, sampling={'temperature': 0.5})))
+        own = register_model_endpoint(self.admin, label='own', kind='llama-server', base_url='https://llm.example.test',
+                                      model='/models/q.gguf', context_tokens=131072, max_output_tokens=4096,
+                                      sampling={'temperature': 0.6, 'top_k': 40})
+        self.assertEqual(endpoint_checked(endpoint_answer(own))['sampling'], {'temperature': 0.6, 'top_k': 40})
+        # ADR 0289: Strict tool rules are on by default and in no answer; off reaches the answer and a form
+        # without the field keeps it.
+        relaxed = revise_model_endpoint(self.admin, own, kind='llama-server', base_url=own.base_url, model=own.model,
+                                        context_tokens=131072, max_output_tokens=4096, strict_tool_rules=False)
+        kept_off = revise_model_endpoint(self.admin, relaxed, kind='llama-server', base_url=own.base_url, model=own.model,
+                                         context_tokens=131072, max_output_tokens=2048)
+        self.assertEqual(['strict_tools' in endpoint_answer(own), endpoint_checked(endpoint_answer(kept_off))['strict_tools']],
+                         [False, False])
+        # ADR 0289: the skill list is "described" by default and in no answer; "matches" reaches the answer, a form
+        # without the field keeps it, and another value is refused.
+        matches = revise_model_endpoint(self.admin, kept_off, kind='llama-server', base_url=own.base_url,
+                                        model=own.model, context_tokens=131072, max_output_tokens=4096,
+                                        skill_list='matches')
+        kept_off = revise_model_endpoint(self.admin, matches, kind='llama-server', base_url=own.base_url,
+                                         model=own.model, context_tokens=131072, max_output_tokens=2048)
+        self.assertEqual(['skill_list' in endpoint_answer(own), endpoint_checked(endpoint_answer(kept_off))['skill_list']],
+                         [False, 'matches'])
+        with self.assertRaises(ValidationError):
+            revise_model_endpoint(self.admin, kept_off, kind='llama-server', base_url=own.base_url, model=own.model,
+                                  context_tokens=131072, max_output_tokens=4096, skill_list='all')
+        # ADR 0290: Compact at is the platform default (0) and in no answer; a share reaches the answer, a form
+        # without the field keeps it, and a share outside 20-95 is refused.
+        compacting = revise_model_endpoint(self.admin, kept_off, kind='llama-server', base_url=own.base_url,
+                                           model=own.model, context_tokens=131072, max_output_tokens=4096, compact_at=70)
+        kept_off = revise_model_endpoint(self.admin, compacting, kind='llama-server', base_url=own.base_url,
+                                         model=own.model, context_tokens=131072, max_output_tokens=2048)
+        self.assertEqual(['compact_at' in endpoint_answer(own), endpoint_checked(endpoint_answer(kept_off))['compact_at']],
+                         [False, 70])
+        for refused in (10, 99, -1):
+            with self.assertRaises(ValidationError):
+                revise_model_endpoint(self.admin, kept_off, kind='llama-server', base_url=own.base_url, model=own.model,
+                                      context_tokens=131072, max_output_tokens=4096, compact_at=refused)
+        # ADR 0289 section 8: Cache warm-up is off and in no answer; on, a self-hosted model's answer carries it.
+        warmed = revise_model_endpoint(self.admin, kept_off, kind='llama-server', base_url=own.base_url,
+                                       model=own.model, context_tokens=131072, max_output_tokens=4096, cache_warmup=True)
+        self.assertEqual(['cache_warmup' in endpoint_answer(kept_off), endpoint_checked(endpoint_answer(warmed))['cache_warmup']],
+                         [False, True])
+        # Check before ending is off and in no answer; on, the answer carries it, and a later save keeps it.
+        checking = revise_model_endpoint(self.admin, warmed, kind='llama-server', base_url=own.base_url,
+                                         model=own.model, context_tokens=131072, max_output_tokens=4096, check_ending=True)
+        kept = revise_model_endpoint(self.admin, checking, kind='llama-server', base_url=own.base_url,
+                                     model=own.model, context_tokens=131072, max_output_tokens=2048)
+        self.assertEqual(['check_ending' in endpoint_answer(warmed), endpoint_checked(endpoint_answer(kept))['check_ending']],
+                         [False, True])
+        # Maximum corrections is absent for no limit; a limit reaches the answer and a later save keeps it.
+        limited = revise_model_endpoint(self.admin, kept, kind='llama-server', base_url=own.base_url,
+                                        model=own.model, context_tokens=131072, max_output_tokens=4096, correction_limit=3)
+        kept = revise_model_endpoint(self.admin, limited, kind='llama-server', base_url=own.base_url,
+                                     model=own.model, context_tokens=131072, max_output_tokens=2048)
+        self.assertEqual(['correction_limit' in endpoint_answer(warmed),
+                          endpoint_checked(endpoint_answer(kept))['correction_limit']], [False, 3])
+        for refused in (100, -1):
+            with self.assertRaises(ValidationError):
+                revise_model_endpoint(self.admin, kept, kind='llama-server', base_url=own.base_url, model=own.model,
+                                      context_tokens=131072, max_output_tokens=4096, correction_limit=refused)
+        own = kept
+        with self.assertRaises(ValidationError):
+            revise_model_endpoint(self.admin, own, kind='llama-server', base_url=own.base_url, model=own.model,
+                                  context_tokens=131072, max_output_tokens=4096, sampling={'top_k': 0})
+        kept = revise_model_endpoint(self.admin, own, kind='anthropic', base_url=record.base_url, model=record.model,
+                                     context_tokens=200000, max_output_tokens=4096, use_key=True)
+        self.assertNotIn('sampling', endpoint_answer(kept))
+        for wrong in (dict(round_limit=1), dict(round_limit=101), dict(run_seconds=200), dict(run_seconds=-1)):
+            with self.subTest(**wrong), self.assertRaises(ValidationError):
+                revise_model_endpoint(self.admin, kept_limits, kind='anthropic', base_url=record.base_url, model=record.model,
+                                      context_tokens=200000, max_output_tokens=4096, use_key=True, **wrong)
+        tested = self.record_test(gpt, digest='', api='responses')
+        self.assertNotIn('api', endpoint_checked(endpoint_answer(gpt)))
+        self.assertEqual(describe_test(tested), 'Reachable, model present.')
+        ModelProviderKey.objects.filter(pk=key.pk).update(state=ModelProviderKey.State.RETIRED)
+        self.assertEqual(selectable(ModelEndpoint.objects.get(pk=record.pk)), (False, 'unavailable: its key is retired'))
+
+    def test_an_anthropic_short_name_is_refused_with_its_dated_name(self):
+        ModelProviderKey.objects.create(organization=self.company, provider_workspace='ws', key_id='k1',
+                                        key_version=1, registered_by=self.admin)
+        anthropic = dict(label='claude', kind='anthropic', base_url='https://api.anthropic.com',
+                         context_tokens=200000, max_output_tokens=4096, use_key=True)
+        # 2026-10-10: Anthropic answers the short name with its dated id, so every turn failed.
+        with self.assertRaises(ValidationError) as caught:
+            register_model_endpoint(self.admin, model='claude-haiku-4-5', **anthropic)
+        self.assertIn('Register claude-haiku-4-5-20251001 instead.', '; '.join(caught.exception.messages))
+        with self.assertRaises(ValidationError):
+            register_model_endpoint(self.admin, model='claude-3-7-sonnet-latest', **anthropic)
+        self.assertEqual(register_model_endpoint(self.admin, model='claude-haiku-4-5-20251001', **anthropic).model,
+                         'claude-haiku-4-5-20251001')
+        # Another kind may name its own model however its server does.
+        self.assertEqual(register_model_endpoint(self.admin, **{**OLLAMA, 'model': 'claude-haiku-4-5'}).model,
+                         'claude-haiku-4-5')
+
+    def test_the_selection_names_a_current_enabled_and_tested_endpoint(self):
+        record = register_model_endpoint(self.admin, **OLLAMA)
+        with self.assertRaises(ValidationError) as caught:
+            select_model(self.admin, transport='endpoint', endpoint=str(record.pk))
+        self.assertIn('Test required', '; '.join(caught.exception.messages))
+        self.record_test(record)
+        selection = select_model(self.admin, transport='endpoint', endpoint=str(record.pk))
+        self.assertEqual((selection.revision, selection.transport, selection.endpoint), (1, 'endpoint', record))
+        # The registry answer carries the endpoint's fields and the recorded digest, and passes the runtime's check.
+        tenant = str(self.company.pk)
+        answer = django_current_model_selection()(tenant)
+        self.assertEqual(answer['endpoint'], {'revision': 1, 'label': 'lab-ollama', 'kind': 'ollama',
+                                              'base_url': 'https://ollama.example.test:11434', 'model': 'gemma4:26b-a4b-it-mtp-q4_K_M',
+                                              'context_tokens': 65536, 'max_output_tokens': 1024, 'digest': DIGEST, 'key': None})
+        self.assertEqual(selection_checked(answer, tenant)['endpoint'], endpoint_checked(answer['endpoint']))
+        # A disabled revision hides the endpoint from the selection; a replaced one too.
+        disabled = register_model_endpoint(self.admin, **{**OLLAMA, 'enabled': False})
+        for bad, message in ((str(disabled.pk), 'disabled'), (str(record.pk), 'has been replaced'),
+                             ('', 'Choose one of the registered models'), ('nope', 'Choose one of the registered models')):
+            with self.subTest(bad=bad), self.assertRaises(ValidationError) as caught:
+                select_model(self.admin, transport='endpoint', endpoint=bad)
+            self.assertIn(message, '; '.join(caught.exception.messages))
+        self.assertEqual(ModelSelection.objects.count(), 1)
+        # Another tenant's endpoint does not exist here.
+        other_admin = cutover_roles(Membership.objects.create(user=User.objects.create_user(username='o', password='x'),
+                                                organization=self.other, role=Membership.Role.SECURITY_ADMIN))
+        with self.assertRaises(ValidationError):
+            select_model(other_admin, transport='endpoint', endpoint=str(record.pk))
+        # ADR 0200: a built-in transport cannot be selected.
+        with self.assertRaises(ValidationError):
+            select_model(self.admin, transport='local', local_model='gemma4:26b-a4b-it-mtp-q4_K_M')
+
+    @override_settings(MODEL_SELECTION_REGISTRY_SOCKET='/private/registry.sock', MODEL_SELECTION_REGISTRY_UID=510002)
+    @patch('tenancy.model_endpoints.rpc')
+    def test_the_page_registers_tests_and_selects_an_endpoint(self, rpc):
+        self.client.force_login(self.admin_user)
+        home = self.boot()
+        self.assertEqual(home.json()['snapshots']['model_setup']['endpoints'], [])
+        # ADR 0200: no platform pins and no built-in choices.
+        self.assertNotIn('deployment', home.json()['snapshots']['model_setup'])
+        self.assertEqual(home.json()['snapshots']['models']['choices'], [])
+        after = self.post(reverse('model-endpoint-update'), {**OLLAMA, 'enabled': 'on'})
+        self.assertContains(after, 'Saved model lab-ollama: Ollama, gemma4:26b-a4b-it-mtp-q4_K_M at '
+                                   'https://ollama.example.test:11434, enabled. Choose Test once')
+        record = ModelEndpoint.objects.get()
+        endpoint = after.json()['snapshots']['model_setup']['endpoints'][0]
+        self.assertEqual((endpoint['id'], endpoint['reason']), (str(record.pk), 'Test required'))
+        self.assertTrue(next(row for row in after.json()['snapshots']['models']['choices'] if row['id'] == f'endpoint:{record.pk}')['disabled'])
+        # The save was tested first; this registry reported no digest, so a Test is still required.
+        self.assertEqual(endpoint['test_text'], 'Reachable, model present.')
+        self.assertEqual(len(self.probed), 1)
+        self.assertEqual(after.json()['shell']['company_tab'], 'models')
+        # Selecting it before a test is refused with the rule.
+        refused = self.post(reverse('model-selection-update'), {'transport': 'endpoint', 'endpoint': str(record.pk)})
+        self.assertContains(refused, 'cannot be selected: Test required')
+        self.assertFalse(ModelSelection.objects.exists())
+        # The Test button asks the registry with the endpoint as registered and records the outcome.
+        self.live_registry = True
+        rpc.return_value = reachable(server_version='0.32.13', model_digest=DIGEST)
+        tested = self.post(reverse('model-endpoint-test'), {'endpoint': str(record.pk)})
+        self.assertContains(tested, 'Test of lab-ollama: Reachable, model present. (server 0.32.13, digest aaaaaaaaaaaa)')
+        endpoint = tested.json()['snapshots']['model_setup']['endpoints'][0]
+        self.assertEqual(endpoint['digest'], 'aaaaaaaaaaaa')
+        self.assertIn('Sam Admin', endpoint['tested'])
+        socket_path, request = rpc.call_args.args
+        self.assertEqual(socket_path, '/private/registry.sock')
+        self.assertEqual(rpc.call_args.kwargs['expected_uid'], 510002)
+        self.assertEqual(request, {'action': 'test', 'tenant': str(self.company.pk),
+                                   'endpoint': {'kind': 'ollama', 'base_url': 'https://ollama.example.test:11434',
+                                                'model': 'gemma4:26b-a4b-it-mtp-q4_K_M', 'digest': None, 'build': None}})
+        self.assertEqual(rpc.call_args.kwargs['wait'], 15)
+        test = ModelEndpointTest.objects.get(server_version='0.32.13')
+        self.assertEqual((test.endpoint, test.outcome, test.server_version, test.model_digest, test.tested_by),
+                         (record, 'reachable', '0.32.13', DIGEST, self.admin))
+        self.assertEqual(recorded_digest(record), DIGEST)
+        # Now selectable; the selection names it and the Overview names it too.
+        selected = self.post(reverse('model-selection-update'), {'transport': 'endpoint', 'endpoint': str(record.pk)})
+        self.assertContains(selected, 'Company default set to lab-ollama.')
+        self.assertEqual(selected.json()['snapshots']['models']['selected'], f'endpoint:{record.pk}')
+        self.assertEqual(selected.json()['snapshots']['company']['model']['name'], 'lab-ollama')
+        self.assertIsNot(selected.json()['shell']['model_selection_available'], False)
+        # A second test compares against the recorded digest; a changed digest is its own outcome.
+        rpc.return_value = reachable(outcome='digest-changed', server_version='0.32.13', model_digest='b' * 64)
+        changed = self.post(reverse('model-endpoint-test'), {'endpoint': str(record.pk)})
+        self.assertContains(changed, 'The model on that server changed since it was tested')
+        self.assertEqual(rpc.call_args.args[1]['endpoint']['digest'], DIGEST)
+        self.assertEqual(recorded_digest(record), DIGEST)  # the first successful test's digest stays the pin
+        # ADR 0200: a removed platform pin is not testable.
+        calls = rpc.call_count
+        self.assertEqual(self.post(reverse('model-endpoint-test'), {'pin': 'local:qwen3.8:27b-mtp-q4_K_M'}).status_code, 404)
+        self.assertEqual(rpc.call_count, calls)
+        # Disabling is a new revision; the selection must then change.
+        off = self.post(reverse('model-endpoint-enable', args=[record.pk]), {})
+        self.assertContains(off, 'Saved model lab-ollama: disabled')
+        self.assertEqual(ModelEndpoint.objects.count(), 2)
+        self.assertEqual(current_model_endpoints(self.company)[0].enabled, False)
+        self.assertEqual(current_model_selection(self.company).endpoint, record)  # the selection row is immutable
+        # The server's text never reaches the page beyond the fixed outcomes.
+        rpc.return_value = {'outcome': 'weird', 'server_version': 'x', 'model_digest': '', 'model_path': ''}
+        bad = self.post(reverse('model-endpoint-test'), {'endpoint': str(record.pk)})
+        self.assertContains(bad, "The test didn't finish, so nothing was recorded.")
+        rpc.side_effect = ProviderDenied('down')
+        down = self.post(reverse('model-endpoint-test'), {'endpoint': str(current_model_endpoints(self.company)[0].pk)})
+        self.assertContains(down, "The test didn't finish")
+        self.assertEqual(ModelEndpointTest.objects.count(), 3)
+
+    @override_settings(MODEL_PROVIDER_CUSTODY_SOCKET='/private/model-custody.sock', MODEL_PROVIDER_KEYS_ENABLED=True,
+                       MODEL_SELECTION_REGISTRY_SOCKET='/private/registry.sock')
+    @patch('tenancy.model_endpoints.rpc')
+    @patch('tenancy.model_provider_keys.rpc')
+    def test_an_anthropic_endpoint_from_the_page_uses_the_registered_key_and_its_test_verifies_the_model(self, custody, registry):
+        """ADR 0076 (amended): on a launcher started local, the key form and the
+        endpoint form sit together; the key registered there is what an Anthropic
+        endpoint uses, its Test carries the key reference to the registry, and
+        retiring the key marks the endpoint unavailable."""
+        from .model_selection import selection_available
+        self.client.force_login(self.admin_user)
+        home = self.boot()
+        self.assertTrue(home.json()['snapshots']['model_setup']['can_register_keys'])
+        self.assertFalse(home.json()['snapshots']['model_setup']['keys']['anthropic'])
+        self.assertEqual(home.json()['snapshots']['model_setup']['task'], 'choose')
+        # An Anthropic endpoint needs the key; another kind must not tick it. Nothing is stored either way.
+        anthropic = {**ANTHROPIC, 'enabled': 'on'}
+        response = self.post(reverse('model-endpoint-update'), anthropic)
+        self.assertContains(response, 'An Anthropic model needs a key. Choose an Anthropic key under Authentication.')
+        response = self.post(reverse('model-endpoint-update'), {**anthropic, 'use_key': 'on'})
+        self.assertContains(response, 'Your company has no active Anthropic key. Add an Anthropic key under Authentication, or ask whoever runs Dezk for your company.')
+        self.assertEqual(response.json()['snapshots']['model_setup']['task'], 'add')
+        response = self.post(reverse('model-endpoint-update'), {**OLLAMA, 'enabled': 'on', 'use_key': 'on'})
+        self.assertContains(response, 'Only the Anthropic Messages API type and the OpenAI API or compatible server (vLLM) type use a key.')
+        self.assertFalse(ModelEndpoint.objects.exists())
+        # The key registered from the page (custody first, then the handle) is what the endpoint references.
+        registered = self.post(reverse('model-key-register'), {'provider_workspace': 'Fixture WS', 'key_id': 'k-2026',
+                                                                       'api_key': 'sk-ant-synthetic-test-key-000000'})
+        self.assertContains(registered, 'Anthropic key k-2026 saved as Anthropic')
+        key = ModelProviderKey.objects.get()
+        self.assertEqual(custody.call_args.args[1]['action'], 'create')
+        self.assertTrue(registered.json()['snapshots']['model_setup']['keys']['anthropic'])
+        self.assertEqual(registered.json()['snapshots']['model_setup']['task'], 'keys')
+        saved = self.post(reverse('model-endpoint-update'), {**anthropic, 'use_key': 'on'})
+        self.assertContains(saved, 'Saved model claude: Anthropic Messages API, claude-sonnet-5 at https://api.anthropic.com, enabled.')
+        record = ModelEndpoint.objects.get()
+        self.assertEqual(record.key, key)
+        self.assertEqual(saved.json()['snapshots']['model_setup']['task'], 'manage')
+        endpoint = saved.json()['snapshots']['model_setup']['endpoints'][0]
+        self.assertEqual({k: v for k, v in endpoint['key'].items() if k != 'named_key'},
+                         {'id': 'k-2026', 'version': 1, 'state': 'Active', 'name': 'Anthropic'})
+        self.assertNotIn(str(key.handle), str(saved.json()['snapshots']['model_setup']))
+        self.assertNotIn('sk-ant-synthetic-test-key-000000', saved.content.decode())
+        # The Test carries the key reference (a handle, never the key) to the registry, which verifies the model with it.
+        self.live_registry = True
+        registry.return_value = reachable()
+        tested = self.post(reverse('model-endpoint-test'), {'endpoint': str(record.pk)})
+        self.assertContains(tested, 'Test of claude: Reachable, model present.')
+        self.assertEqual(registry.call_args.args[1], {'action': 'test', 'tenant': str(self.company.pk),
+                                                       'endpoint': {'kind': 'anthropic', 'base_url': 'https://api.anthropic.com',
+                                                                    'model': 'claude-sonnet-5', 'digest': None, 'build': None,
+                                                                    'key': {'handle': str(key.handle), 'provider_workspace': 'Fixture WS',
+                                                                            'key_id': 'k-2026', 'key_version': 1}}})
+        self.assertNotIn('sk-ant', str(registry.call_args))
+        for outcome, text in (('model-missing', 'Model missing: the server answered but does not serve that model.'),
+                              ('key-refused', 'Key refused: the API did not accept the registered key, or the key is no longer current.')):
+            registry.return_value = reachable(outcome=outcome)
+            self.assertContains(self.post(reverse('model-endpoint-test'), {'endpoint': str(record.pk)}), text)
+        self.assertEqual(list(ModelEndpointTest.objects.order_by('tested_at').values_list('outcome', flat=True)),
+                         ['reachable', 'reachable', 'model-missing', 'key-refused'])  # The save's Test first
+        # An explicit prompt test goes through the real administrative core:
+        # trusted owner grant, spend reservation, custody, then one fake provider.
+        import base64
+        from workspaces.admin_model_round import AdministrativeRoundService
+        from workspaces.model_endpoint_transport import select_endpoint_profile
+        from workspaces.model_endpoint import endpoint_key_provider
+        from workspaces.test_admin_model_round import FakeTransport
+        from tenancy.model_endpoint_prompt import PROMPT
+        audits, key_reads = [], []
+        transport = FakeTransport(events=[
+            {'type': 'response.output_text.delta', 'delta': 'OK'},
+            {'type': 'response.completed', 'response': {'usage': {'input_tokens': 15, 'output_tokens': 1}}}])
+        service = AdministrativeRoundService(allowed_uid=777,
+            custody=lambda request: key_reads.append(request) or base64.b64encode(b'sk-ant-synthetic-only').decode(),
+            audit=lambda request: audits.append(request) or ('event' if request['action'] == 'admin-reserve' else True),
+            models=lambda selection, prompt_test: (select_endpoint_profile(selection['endpoint']), transport,
+                                      endpoint_key_provider(selection['endpoint']['kind'], selection['endpoint']['base_url'])))
+        with override_settings(ADMIN_ROUND_SOCKET='/synthetic/admin', ADMIN_ROUND_UID=778), \
+                patch('tenancy.model_endpoint_prompt.rpc', side_effect=lambda socket, request, **kw: service.handle(request, 777)) as round_rpc:
+            registry.return_value = reachable()
+            tested = self.post(reverse('model-endpoint-test'), {'endpoint': str(record.pk), 'prompt': '1'})
+            result = tested.json()['snapshots']['model_setup']['endpoints'][0]
+            self.assertTrue(result['test_ok'])
+            self.assertEqual(result['generation'], {'status': 'passed', 'response': 'OK', 'shortened': False})
+            sent = round_rpc.call_args.args[1]
+            self.assertEqual(sent['context']['messages'], [{'role': 'user', 'content': PROMPT}])
+            self.assertEqual(sent['context']['tools'], [])
+            self.assertFalse(ModelSelection.objects.exists(), 'Testing must not change the company default.')
+            self.assertEqual(sent['grant']['membership'], str(self.admin.pk))
+            self.assertEqual(sent['selection']['endpoint']['max_output_tokens'], 1024)
+            self.assertEqual(round_rpc.call_args.kwargs['expected_uid'], 778)
+            self.assertEqual([row['action'] for row in audits], ['admin-reserve', 'admin-finish'])
+            self.assertEqual(audits[-1]['outcome'], 'completed')
+            self.assertNotIn('sk-ant-synthetic-only', tested.content.decode())
+            # Provider refusal retains its closed diagnostic and no partial text.
+            from workspaces.denials import DiagnosticDenied
+            transport.script = []
+            transport.failure = DiagnosticDenied('provider-authentication')
+            tested = self.post(reverse('model-endpoint-test'), {'endpoint': str(record.pk), 'prompt': '1'})
+            failed = tested.json()['snapshots']['model_setup']['endpoints'][0]['generation']
+            self.assertEqual((failed['status'], failed['code']), ('failed', 'provider-authentication'))
+            self.assertNotIn('response', failed)
+            self.assertEqual(audits[-1]['outcome'], 'unknown')
+            before = round_rpc.call_count
+            registry.return_value = reachable(outcome='key-refused', credential_unavailable=True)
+            tested = self.post(reverse('model-endpoint-test'), {'endpoint': str(record.pk), 'prompt': '1'})
+            failed = tested.json()['snapshots']['model_setup']['endpoints'][0]
+            self.assertFalse(failed['test_ok'])
+            self.assertEqual(failed['generation']['status'], 'not-run')
+            self.assertIn('could not be loaded', failed['generation']['connection_error'])
+            self.assertEqual(round_rpc.call_count, before, 'Connectivity failure must not send a prompt.')
+            # The OpenAI API uses its own provider binding, through the same
+            # service and actual profile as the reported GPT-6 Sol problem.
+            api_key = ModelProviderKey.objects.create(organization=self.company, provider='openai-api',
+                provider_workspace='synthetic-project', key_id='synthetic-api-key', key_version=1,
+                registered_by=self.admin)
+            api_model = register_model_endpoint(self.admin, label='gpt-api-test', kind='openai',
+                base_url='https://api.openai.com', model='gpt-6-sol', context_tokens=262144,
+                max_output_tokens=16384, use_key=True, model_key=api_key.named_key_id)
+            registry.return_value = reachable()
+            transport.failure = None
+            transport.script = [
+                {'type': 'response.output_text.delta', 'delta': 'OK'},
+                {'type': 'response.completed', 'response': {'usage': {'input_tokens': 15, 'output_tokens': 1}}}]
+            tested = self.post(reverse('model-endpoint-test'), {'endpoint': str(api_model.pk), 'prompt': '1'})
+            result = next(row for row in tested.json()['snapshots']['model_setup']['endpoints'] if row['id'] == str(api_model.pk))
+            self.assertEqual((result['test_ok'], result['generation']['response']), (True, 'OK'))
+            self.assertEqual(key_reads[-1]['binding']['provider'], 'openai-api')
+            self.assertEqual(round_rpc.call_args.args[1]['selection']['endpoint']['model'], 'gpt-6-sol')
+            # A completed stream without text is not a successful prompt test.
+            transport.script = [{'type': 'response.completed', 'response': {'usage': {'input_tokens': 15, 'output_tokens': 1}}}]
+            tested = self.post(reverse('model-endpoint-test'), {'endpoint': str(api_model.pk), 'prompt': '1'})
+            result = next(row for row in tested.json()['snapshots']['model_setup']['endpoints'] if row['id'] == str(api_model.pk))
+            self.assertEqual(result['generation']['status'], 'failed')
+            self.assertIn('no text', result['generation']['message'])
+            # Every server type gets the same prompt test, with the real profile.
+            transport.script = [
+                {'type': 'response.output_text.delta', 'delta': 'OK'},
+                {'type': 'response.completed', 'response': {'usage': {'input_tokens': 15, 'output_tokens': 1}}}]
+            for kind, base_url in (('llama-server', 'http://10.20.0.5:8080'), ('ollama', 'http://10.20.0.6:11434')):
+                local = register_model_endpoint(self.admin, label=f'{kind}-test', kind=kind, base_url=base_url,
+                    model='/models/test.gguf' if kind == 'llama-server' else 'gemma:test',
+                    context_tokens=8192, max_output_tokens=1024)
+                registry.return_value = reachable(model_digest='a' * 64 if kind == 'ollama' else '')
+                tested = self.post(reverse('model-endpoint-test'), {'endpoint': str(local.pk), 'prompt': '1'})
+                result = next(row for row in tested.json()['snapshots']['model_setup']['endpoints'] if row['id'] == str(local.pk))
+                self.assertEqual(result['generation'], {'status': 'passed', 'response': 'OK', 'shortened': False})
+                self.assertIs(round_rpc.call_args.args[1]['prompt_test'], True)
+            # An Ollama server on this host needs the host model gate, which the test service does not hold.
+            before = round_rpc.call_count
+            loopback = register_model_endpoint(self.admin, label='ollama-here', kind='ollama',
+                base_url='http://127.0.0.1:11434', model='gemma:test', context_tokens=8192, max_output_tokens=1024)
+            tested = self.post(reverse('model-endpoint-test'), {'endpoint': str(loopback.pk), 'prompt': '1'})
+            result = next(row for row in tested.json()['snapshots']['model_setup']['endpoints'] if row['id'] == str(loopback.pk))
+            self.assertEqual(result['generation']['status'], 'not-run')
+            self.assertIn('on this host', result['generation']['message'])
+            self.assertEqual(round_rpc.call_count, before)
+        # Selectable and served: the custody socket is what an Anthropic endpoint needs, not another transport.
+        selected = self.post(reverse('model-selection-update'), {'transport': 'endpoint', 'endpoint': str(record.pk)})
+        self.assertContains(selected, 'Company default set to')
+        self.assertIsNot(selected.json()['shell']['model_selection_available'], False)
+        self.assertIs(selection_available(current_model_selection(self.company)), True)
+        with override_settings(MODEL_PROVIDER_KEYS_ENABLED=False):
+            self.assertIs(selection_available(current_model_selection(self.company)), False)
+        # The registry answer for the turn names the endpoint's key reference.
+        self.assertEqual(django_current_model_selection()(str(self.company.pk))['endpoint']['key']['handle'], str(key.handle))
+        # Retiring the key from the page marks the endpoint unavailable and refuses selecting it.
+        custody.return_value = None
+        retired = self.post(reverse('model-key-disable'), {})
+        self.assertContains(retired, 'Anthropic key k-2026 retired.')
+        endpoint = retired.json()['snapshots']['model_setup']['endpoints'][0]
+        self.assertEqual(endpoint['reason'], 'unavailable: its key is retired')
+        self.assertEqual(endpoint['key']['state'], 'Retired')
+        self.assertEqual(retired.json()['snapshots']['models']['selected'], f'endpoint:{record.pk}')
+        self.assertTrue(next(row for row in retired.json()['snapshots']['models']['choices'] if row['id'] == f'endpoint:{record.pk}')['disabled'])
+        refused = self.post(reverse('model-selection-update'), {'transport': 'endpoint', 'endpoint': str(record.pk)})
+        self.assertContains(refused, 'cannot be selected: unavailable: its key is retired')
+        self.assertEqual(ModelSelection.objects.count(), 1)
+
+    @override_settings(MODEL_SELECTION_REGISTRY_SOCKET='')
+    def test_without_a_registry_the_test_button_reports_it_and_records_nothing(self):
+        record = register_model_endpoint(self.admin, **OLLAMA)
+        with self.assertRaises(ValidationError) as caught:
+            test_model_endpoint(self.admin, record=record)
+        self.assertIn("Testing models isn't available right now", '; '.join(caught.exception.messages))
+        self.client.force_login(self.admin_user)
+        home = self.boot()
+        self.assertFalse(home.json()['snapshots']['model_setup']['tests_offered'])
+        self.assertFalse(ModelEndpointTest.objects.exists())
+
+    def test_a_refused_form_reports_the_reason_and_stores_nothing(self):
+        self.client.force_login(self.admin_user)
+        response = self.post(reverse('model-endpoint-update'), {**OLLAMA, 'context_tokens': 100, 'enabled': 'on'})
+        self.assertContains(response, 'Context must be between 4096 and 2097152 tokens.')
+        response = self.post(reverse('model-endpoint-update'), {**OLLAMA, 'base_url': 'http://ollama.example.test', 'enabled': 'on'})
+        self.assertContains(response, 'Plain http is allowed only for a loopback or private (RFC 1918) address')
+        self.assertFalse(ModelEndpoint.objects.exists())
+
+    def test_only_security_administrators_see_or_post_the_endpoints(self):
+        record = register_model_endpoint(self.admin, **OLLAMA)
+        for user in (self.network_user, self.member_user):
+            self.client.force_login(user)
+            home = self.boot().json()
+            self.assertNotIn('models', home['shell']['company_tabs'])
+            self.assertNotIn('model_setup', home['snapshots'])
+            self.assertEqual(self.client.post(reverse('model-endpoint-update'), {**OLLAMA, 'enabled': 'on'}).status_code, 404)
+            self.assertEqual(self.client.post(reverse('model-endpoint-test'), {'endpoint': str(record.pk)}).status_code, 404)
+            self.assertEqual(self.client.post(reverse('model-endpoint-test'), {'endpoint': str(record.pk), 'prompt': '1'}).status_code, 404)
+            self.assertEqual(self.client.post(reverse('model-endpoint-enable', args=[record.pk]), {}).status_code, 404)
+            self.assertEqual(self.client.post(reverse('model-endpoint-remove', args=[record.pk]), {}).status_code, 404)
+            self.assertEqual(self.client.post(reverse('connector-endpoint-test'), {'provider': 'docs'}).status_code, 404)
+        self.assertEqual(ModelEndpoint.objects.count(), 1)
+        self.assertFalse(ModelEndpointTest.objects.exists())
+        # Another tenant's endpoint is not found.
+        other_admin_user = User.objects.create_user(username='o', password='x')
+        cutover_roles(Membership.objects.create(user=other_admin_user, organization=self.other, role=Membership.Role.SECURITY_ADMIN))
+        self.client.force_login(other_admin_user)
+        self.assertEqual(self.client.post(reverse('model-endpoint-test'), {'endpoint': str(record.pk)}).status_code, 404)
+        self.assertEqual(self.client.post(reverse('model-endpoint-enable', args=[record.pk]), {}).status_code, 404)
+
+        self.assertEqual(self.client.post(reverse('model-endpoint-remove', args=[record.pk]), {}).status_code, 404)
+
+    def named_key(self, provider, name, version, *, default, state=ModelProviderKey.State.ACTIVE):
+        named = ModelKey.objects.create(organization=self.company, provider=provider, name=name, default=default)
+        ModelProviderKey.objects.create(organization=self.company, provider=provider, named_key=named,
+                                        provider_workspace='w', key_id=name.lower(), key_version=version,
+                                        registered_by=self.admin, state=state)
+
+    def refusal(self, form):
+        response = self.client.post(reverse('model-endpoint-update'), {**form, 'enabled': 'on'})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(ModelEndpoint.objects.filter(organization=self.company).exists())
+        return self.boot().json()['notices']['settings']
+
+    def test_a_retired_default_key_names_an_active_key_in_the_legacy_use_key_form(self):
+        """A client that leaves out `model_key` sends the legacy `use_key` field. The
+        Models page sends `model_key` for each kind that takes a key."""
+        self.client.force_login(self.admin_user)
+        # The default key's only version is retired; a second named key is active but not the default.
+        self.named_key('anthropic', 'Old', 1, default=True, state=ModelProviderKey.State.RETIRED)
+        self.named_key('anthropic', 'Second', 2, default=False)
+        self.assertEqual(self.refusal({**ANTHROPIC, 'use_key': 'on'}),
+                         'Your company has no active default Anthropic key. '
+                         'Choose an active Anthropic key under Authentication.')
+
+    def test_an_anthropic_model_with_an_empty_model_key_is_refused(self):
+        # A client can post an empty `model_key`. The page disables Add model in this state.
+        self.client.force_login(self.admin_user)
+        self.assertEqual(self.refusal({**ANTHROPIC, 'model_key': ''}),
+                         'An Anthropic model needs a key. Choose an Anthropic key under Authentication.')
+
+    def test_an_openai_compatible_server_names_no_key_first_in_the_legacy_use_key_form(self):
+        self.client.force_login(self.admin_user)
+        server = {'label': 'vllm', 'kind': 'openai', 'base_url': 'https://vllm.example.test', 'model': 'qwen',
+                  'context_tokens': 65536, 'max_output_tokens': 1024, 'use_key': 'on'}
+        self.assertEqual(self.refusal(server), (
+            'Your company has no active OpenAI-compatible key. For a server without authentication, choose No key. '
+            'Otherwise add an OpenAI-compatible key under Authentication, or ask whoever runs Dezk for your company.'))
+        self.named_key('openai', 'Second', 1, default=False)
+        self.assertEqual(self.refusal(server), (
+            'Your company has no active default OpenAI-compatible key. For a server without authentication, '
+            'choose No key. Otherwise choose an active OpenAI-compatible key under Authentication.'))
+        # Only the person who entered a compatible key sends it to a new server.
+        second = ModelKey.objects.get(organization=self.company, name='Second')
+        fields = {'kind': 'openai', 'model': 'qwen', 'context_tokens': 65536, 'max_output_tokens': 1024,
+                  'use_key': True, 'model_key': second.pk}
+        register_model_endpoint(self.admin, label='vllm', base_url='https://vllm.example.test', **fields)
+        colleague = cutover_roles(Membership.objects.create(
+            user=User.objects.create_user(username='colleague', password='synthetic-test-password'),
+            organization=self.company, role=Membership.Role.SECURITY_ADMIN))
+        register_model_endpoint(colleague, label='vllm-two', base_url='https://vllm.example.test', **fields)
+        with self.assertRaisesMessage(ValidationError, 'Only the person who entered this key'):
+            register_model_endpoint(colleague, label='mine', base_url='https://mine.example.test', **fields)
+        register_model_endpoint(self.admin, label='second-server', base_url='https://gpu.example.test', **fields)
+
+    def test_every_key_type_has_an_article_for_its_refusal(self):
+        self.assertEqual(set(KEY_ARTICLES), set(ModelProviderKey.Provider))
+
+
+class ModelEndpointTransactionTests(TransactionTestCase):
+    """Each model writer (register, revise, enable and remove) locks the company row
+    with select_for_update. PostgreSQL refuses that lock outside a transaction, and a
+    TestCase hides a missing one, so these tests run without the per-test transaction.
+    The PostgreSQL CI job runs this class, where a lost transaction raises
+    TransactionManagementError."""
+
+    def setUp(self):
+        reachable_registry(self)
+        self.user = User.objects.create_user(username='tx-sec', password='synthetic-test-password')
+        self.company = Organization.objects.create(name='Transaction Company', slug='transaction')
+        self.admin = cutover_roles(Membership.objects.create(user=self.user, organization=self.company,
+                                               role=Membership.Role.SECURITY_ADMIN))
+
+    def test_registering_a_model_runs_in_its_own_transaction(self):
+        seen = []
+        original = Organization.objects.select_for_update
+
+        def locked(*args, **kwargs):
+            seen.append(transaction.get_connection().in_atomic_block)
+            return original(*args, **kwargs)
+        self.assertFalse(transaction.get_connection().in_atomic_block)
+        with patch.object(Organization.objects, 'select_for_update', side_effect=locked):
+            register_model_endpoint(self.admin, **OLLAMA)
+        self.assertEqual(seen, [True])
+        from django.db import connection
+        if connection.vendor == 'postgresql':
+            from tenancy.model_provider_keys import register_key
+            observed = []
+            def inspect_candidate(member, target):
+                # A publisher uses a different database connection. The new
+                # ACTIVE version must be committed before its Test begins.
+                observer = connection.copy()
+                try:
+                    with observer.cursor() as cursor:
+                        cursor.execute('SELECT state FROM tenancy_modelproviderkey WHERE handle=%s AND organization_id=%s',
+                                       [target['key']['handle'], self.company.pk])
+                        observed.append(cursor.fetchone())
+                finally:
+                    observer.close()
+                return reachable()
+            with override_settings(MODEL_PROVIDER_CUSTODY_SOCKET='/synthetic/custody',
+                                   MODEL_SELECTION_REGISTRY_SOCKET='/synthetic/registry'), \
+                    patch('tenancy.model_provider_keys.custody'), \
+                    patch('tenancy.model_endpoints.registry_probe', side_effect=inspect_candidate):
+                old = register_key(self.admin, 'synthetic-key', provider='openai', name='Commit test',
+                                   provider_workspace='fixture', key_id='first')
+                register_model_endpoint(self.admin, label='commit-observer', kind='openai',
+                    base_url='https://models.example.test', model='qwen3.8-flash-next',
+                    context_tokens=65536, max_output_tokens=1024, use_key=True, model_key=old.named_key_id)
+                register_key(self.admin, 'synthetic-new-key', named_key=old.named_key,
+                             provider_workspace='fixture', key_id='second')
+            self.assertEqual(observed, [('active',)])
+
+    def test_the_page_saves_edits_disables_and_removes_a_model(self):
+        """Each model writer locks the company row in its own transaction."""
+        self.client.force_login(self.user)
+        self.assertFalse(transaction.get_connection().in_atomic_block)
+
+        def current():
+            return ModelEndpoint.objects.filter(organization=self.company).order_by('-revision').first()
+
+        def notice():
+            return self.client.get(reverse('api-bootstrap')).json()['notices']['settings']
+        response = self.client.post(reverse('model-endpoint-update'), {**OLLAMA, 'enabled': 'on'})
+        self.assertEqual(response.status_code, 302)
+        record = current()
+        self.assertEqual((record.label, record.kind, record.model, record.enabled, record.removed),
+                         (OLLAMA['label'], 'ollama', OLLAMA['model'], True, False))
+        self.assertTrue(notice().startswith('Saved model lab-ollama'))
+        response = self.client.post(reverse('model-endpoint-update'), {
+            **OLLAMA, 'max_output_tokens': 2048, 'enabled': 'on', 'endpoint': str(record.pk)})
+        self.assertEqual(response.status_code, 302)
+        edited = current()
+        self.assertEqual((edited.revision > record.revision, edited.max_output_tokens), (True, 2048))
+        self.assertTrue(notice().startswith('Saved model lab-ollama'))
+        response = self.client.post(reverse('model-endpoint-enable', args=[edited.pk]), {})
+        self.assertEqual(response.status_code, 302)
+        disabled = current()
+        self.assertEqual((disabled.revision > edited.revision, disabled.enabled), (True, False))
+        self.assertTrue(notice().startswith('Saved model lab-ollama: disabled.'))
+        response = self.client.post(reverse('model-endpoint-remove', args=[disabled.pk]), {})
+        self.assertEqual(response.status_code, 302)
+        removed = current()
+        self.assertEqual((removed.revision > disabled.revision, removed.removed), (True, True))
+        self.assertTrue(notice().startswith('Removed model lab-ollama.'))

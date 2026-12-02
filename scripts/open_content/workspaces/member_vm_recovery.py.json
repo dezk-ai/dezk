@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/member_vm_recovery.py", "count": 1, "reason": "#1412 R18 GT3: a tree seam (#1502): maintenance_audit takes NullAudit in an open tree (open_tree()), which keeps no record and calls no socket, and the host's audit service in a commercial tree, whatever edition the launcher names; without the service it refuses (fail closed)."}
+ ]
+}

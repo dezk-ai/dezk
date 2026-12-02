@@ -1,0 +1,70 @@
+{% extends 'tenancy/base.html' %}{% load extensions %}{% block title %}Security · {{ organization.name }}{% endblock %}{% block body %}
+{% block security_app %}{% if not invite_status %}<div id="security-react" data-api="{% url 'security-api' %}" data-notice="{{ notice|default:'' }}" data-error="{{ error|default:'' }}" hidden></div>{% endif %}{% endblock %}
+<div id="security-fallback">
+<main class="security-page">
+<header class="security-header">
+{% block security_back %}{% if 'account.page_text'|has_extension_blocks %}{% extension_blocks 'account.page_text' part='security_back' %}{% else %}<a class="security-back" href="/">← Back to your workspace</a>{% endif %}{% endblock %}
+<form method="post" action="{% url 'logout' %}">{% csrf_token %}<button type="submit" class="secondary">Sign out</button></form>
+</header>
+
+<div class="security-title">
+{% if logo %}<img src="{% url 'company-logo' %}?v={{ logo.sha256|slice:':12' }}" alt="" class="security-title-logo">{% endif %}
+<div><p class="eyebrow">{% if 'account.page_text'|has_extension_blocks %}{% extension_blocks 'account.page_text' part='security_eyebrow' %}{% else %}SECURITY SETTINGS{% endif %}</p>
+<h1>{{ organization.name }}</h1></div>
+</div>
+{% extension_blocks 'account.page_text' part='security_note' %}
+{% if notice and not invite_status %}<p class="security-message ok" role="status">{{ notice }}</p>{% endif %}
+{% if error and not invite_status %}<p class="security-message error" role="alert">{{ error }}</p>{% endif %}
+
+{% extension_blocks 'security.setup_steps' %}
+
+{% extension_blocks 'security.access_cards' %}
+
+<section class="security-card" id="invite"><div class="security-card-head"><h2>Invite people</h2><p class="muted">{% if invitation_email_enabled %}Email one-time invitations to up to 20 colleagues. Separate addresses with spaces or commas.{% else %}Create a one-time link for a colleague. You send it to them yourself.{% endif %}</p></div>
+<form method="post" class="security-row-form">{% csrf_token %}<input type="hidden" name="action" value="invite">
+<div class="field-grid"><div><label for="email">Work email{% if invitation_email_enabled %} addresses{% endif %}</label><input id="email" name="email" type="{% if invitation_email_enabled %}text{% else %}email{% endif %}" value="{{ values.email|default:'' }}" required></div>
+<div><label for="role">Role</label><select id="role" name="role">{% for value, label in roles %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div></div>
+<button type="submit">{% if invitation_email_enabled %}Email invitation{% else %}Create invitation link{% endif %}</button></form>
+{% if invite_status and notice %}<p class="security-message ok" role="status">{{ notice }}</p>{% endif %}
+{% if invite_status and error %}<p class="security-message error" role="alert">{{ error }}</p>{% endif %}</section>
+
+{% block security_directory %}{% extension_blocks 'security.member_cards' %}{% endblock %}
+
+<section class="security-card" id="sign-in-policy"><div class="security-card-head"><h2>Sign-in policy</h2><p class="muted">{% if 'security.sign_in_text'|has_extension_blocks %}{% extension_blocks 'security.sign_in_text' part='policy' %}{% else %}Choose whether members also enter a code from an authenticator app.{% endif %}</p></div>
+<div class="security-status"><span class="pill {{ sign_in_policy_pill|default:'neutral' }}">Current</span> <strong>{{ organization.sign_in_policy_label }}</strong></div>
+{% extension_blocks 'security.sign_in_policy' %}
+{% if organization.sign_in_policy == 'password_allowed' and authenticator_offered %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="authenticator-on">
+<p class="muted">{% if 'security.sign_in_text'|has_extension_blocks %}{% extension_blocks 'security.sign_in_text' part='authenticator' %}{% else %}Every member enters a code from an authenticator app after their password. Each member sets up the app at their next sign-in.{% endif %}</p>
+<button type="submit">Require an authenticator app</button></form>{% endif %}
+{% if organization.sign_in_policy == 'password_totp' and sign_in_finish and 'security.sign_in_finish'|has_extension_blocks %}{% extension_blocks 'security.sign_in_finish' %}{% elif organization.sign_in_policy == 'password_totp' %}{% block authenticator_off %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="authenticator-off">
+<p class="muted">Every member enters a code from an authenticator app after their password.</p>
+<button type="submit">Stop requiring an authenticator app</button></form>{% endblock %}{% endif %}</section>
+
+{% block security_settings %}
+
+{% if device_files_admin %}<section class="security-card" id="operations-policy"><div class="security-card-head"><h2>Company operations policy</h2><p class="muted">{% if 'security.operations_text'|has_extension_blocks %}{% extension_blocks 'security.operations_text' state='description' %}{% else %}Set up the company policy that inbound apps need.{% endif %}</p></div>
+{% if operations_policy_missing %}<p>Not initialized.</p><p>Initialize the standard company policy. {% if 'security.operations_text'|has_extension_blocks %}{% extension_blocks 'security.operations_text' state='missing' %}{% else %}Inbound apps stay off until you enable them.{% endif %} Group permissions and member approvals still apply.</p>
+<form method="post">{% csrf_token %}<input type="hidden" name="action" value="operations-policy-initialize"><button type="submit">Initialize company operations policy</button></form>
+{% elif device_files_ready %}<p>Ready. The company operations policy is saved. {% if 'security.operations_text'|has_extension_blocks %}{% extension_blocks 'security.operations_text' state='ready' %}{% else %}Turn on inbound apps in Shared apps.{% endif %}</p>
+{% else %}<p>The saved policy cannot be used by these controls. Ask whoever runs Dezk for your company to review it. Initialization does not replace an existing policy.</p>{% endif %}</section>{% endif %}
+
+{% extension_blocks 'security.operations_cards' %}
+{% if device_files_admin %}<section class="security-card" id="inbound-apps"><div class="security-card-head"><h2>Inbound apps</h2><p class="muted">Control whether members may publish apps that agents build in their workspace at public links.</p></div>
+<p>{% if 'security.inbound_apps_status'|has_extension_blocks %}{% extension_blocks 'security.inbound_apps_status' %}{% else %}{% if inbound_apps_enabled %}On{% else %}Off{% endif %}{% endif %}. Group permissions are set in Groups. A member approves each app and its start command. Anyone with an app's link can reach it, and its requests reach that member's workspace. The server tells the browser to open apps in a sandbox on this site, so they do not receive members' sign-in cookies. This is an application guard that the browser applies, not an isolation boundary.</p>
+{% if 'security.inbound_apps_switch'|has_extension_blocks %}{% extension_blocks 'security.inbound_apps_switch' %}{% else %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="{% if inbound_apps_enabled %}inbound-apps-disable{% else %}inbound-apps-enable{% endif %}">
+<button type="submit"{% if not inbound_apps_enabled and not device_files_ready %} disabled{% endif %}>{% if inbound_apps_enabled %}Turn off inbound apps{% else %}Turn on inbound apps{% endif %}</button></form>{% endif %}
+{% if inbound_apps %}<h3>Published apps</h3><ul>{% for item in inbound_apps %}<li>{{ item.name }} on port {{ item.port }}, {{ item.member }} <form method="post" style="display: inline">{% csrf_token %}<input type="hidden" name="action" value="inbound-app-stop"><input type="hidden" name="app" value="{{ item.id }}"><button type="submit">Stop</button></form></li>{% endfor %}</ul>{% endif %}</section>{% endif %}
+
+<section class="security-card" id="logo"><div class="security-card-head"><h2>Company logo</h2><p class="muted">Shown to your members in the workspace header at 24 pixels high. Recommended: a wide PNG with a transparent background, about 480 × 96 pixels. PNG or JPEG, up to 256 KB and 1024 pixels on each side.</p></div>
+{% if logo %}<div class="logo-current"><img src="{% url 'company-logo' %}?v={{ logo.sha256|slice:':12' }}" alt="{{ organization.name }} logo" class="company-logo-preview">
+<form method="post">{% csrf_token %}<input type="hidden" name="action" value="logo-remove"><button type="submit" class="secondary">Remove logo</button></form></div>{% endif %}
+<form method="post" enctype="multipart/form-data" class="security-row-form">{% csrf_token %}<input type="hidden" name="action" value="logo">
+<label for="logo-file">Image file</label><div class="field-row"><input id="logo-file" name="logo" type="file" accept="image/png,image/jpeg" required>
+<button type="submit">{% if logo %}Replace logo{% else %}Upload logo{% endif %}</button></div></form></section>
+
+{% extension_blocks 'security.record_cards' %}
+
+<section class="security-card" id="history"><div class="security-card-head"><h2>History</h2></div>
+{% if history %}<ul class="security-history">{% for when, who, what in history %}<li><time>{{ when|date:"Y-m-d H:i" }}</time><span>{{ what }}</span><span class="muted">{{ who }}</span></li>{% endfor %}</ul>
+{% else %}<p class="security-empty">No changes yet.</p>{% endif %}</section>{% endblock %}
+</main></div>{% block security_assets %}{% include 'tenancy/security_assets.html' %}{% endblock %}{% endblock %}

@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "stand_ins", "file": "workspaces/denials.py", "count": 1, "reason": "#1412 R18 GT3: an exception class whose name starts with No (NoEffectDiagnosticDenied: a denial before any tool ran), not a stand-in."}
+ ]
+}

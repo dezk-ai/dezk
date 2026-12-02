@@ -1,0 +1,7 @@
+{% load static %}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{% block title %}{% endblock %} · Dezk</title><link rel="icon" type="image/svg+xml" href="{% static 'tenancy/favicon.svg' %}"><link rel="stylesheet" href="{% static 'tenancy/public.css' %}"></head>
+<body><header class="public-header"><a class="public-brand" href="{% url 'public-about' %}"><img src="{% url 'public-logo' %}" alt="" width="28" height="28"><span>Dezk</span></a>
+<nav aria-label="Product"><a href="{% url 'public-privacy' %}">Privacy</a><a href="{% url 'public-terms' %}">Terms</a><a href="{% url 'login' %}">Sign in</a></nav></header>
+<main class="public-main">{% block body %}{% endblock %}</main>
+<footer class="public-footer"><p>{{ attribution }}</p><p><a href="{% url 'public-about' %}">About</a> · <a href="{% url 'public-privacy' %}">Privacy policy</a> · <a href="{% url 'public-terms' %}">Terms of service</a></p></footer>
+</body></html>

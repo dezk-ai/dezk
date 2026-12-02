@@ -1,0 +1,344 @@
+"""Current node-family records and exact metadata guards."""
+from pathlib import Path
+import json
+import os
+from tempfile import TemporaryDirectory
+from unittest import TestCase, skipUnless
+from uuid import uuid4
+
+from .firecracker import ProviderDenied
+from .admission_owner import owner_checked
+from control_plane import dezk_env
+
+
+class NodeProcessCases:
+    """Shared current node-family cases; a subclass supplies records and new_records."""
+
+    def test_authority_binding_and_monotonic_barrier_preserve_exact_candidate(self):
+        r=self.records
+        with r.transaction():
+            r.enroll_authority(self.company)
+            r.remember(self.tenant,7,b'original candidate bytes')
+        with r.transaction(readonly=True):
+            self.assertEqual(r.authority(self.tenant)['candidate'],b'original candidate bytes')
+        with self.assertRaises(ProviderDenied),r.transaction():r.remember(self.tenant,6,b'older')
+        with self.assertRaises(ProviderDenied),r.transaction():
+            r.enroll_authority(dict(self.company,tenant_epoch=str(uuid4())))
+        with self.assertRaises(ProviderDenied),r.transaction(readonly=True):r.authority(str(uuid4()))
+
+    def test_run_retirement_and_spent_tombstone_cannot_rearm(self):
+        r=self.records;run=str(uuid4())
+        value=dict(run=run,owner='exact owner',generation=3,claim='original claim',grant='original grant',retired=False)
+        with r.transaction():r.insert_run(value)
+        with r.transaction():self.assertIs(r.renew_run(run,'renewed grant'),True)
+        # An admit reads the owner's live runs and the runs of other generations, and not a run that
+        # retired in its own generation.
+        ended,earlier=str(uuid4()),str(uuid4())
+        with r.transaction():
+            r.insert_run(dict(value,run=ended));r.retire_run(ended)
+            r.insert_run(dict(value,run=earlier,generation=2));r.retire_run(earlier)
+        with r.transaction(readonly=True):
+            self.assertEqual(sorted(r.owner_runs('exact owner',3)),sorted([(run,3,False),(earlier,2,True)]))
+            self.assertEqual(list(r.owner_runs('another owner',3)),[])
+        with r.transaction():r.retire_run(run,spent=True)
+        # A renewal that a retire overtook stores nothing and says so (review of an internal merge request).
+        with r.transaction():self.assertIs(r.renew_run(run,'late grant'),False)
+        with r.transaction(readonly=True):
+            self.assertEqual(r.run(run),dict(value,owner=None,generation=None,claim='{}',grant='{}',retired=True))
+        with self.assertRaises(ProviderDenied),r.transaction():
+            r._query('UPDATE {schema}runs SET retired=? WHERE run=?',(False,r._id(run)))
+        # ADR 0281 decision G and amendment 7: a retired run keeps its first retired time. The runtime
+        # deletes it an hour later; the database refuses to delete a live run and a younger retired one.
+        import time
+        from .node_process_operations import RUN_RETENTION_SECONDS
+        old,young,live=str(uuid4()),str(uuid4()),str(uuid4())
+        long_ago=time.time()-2*3600
+        with r.transaction():
+            for item in (old,young,live):r.insert_run(dict(value,run=item,generation=5))
+            r.retire_run(old,now=long_ago);r.retire_run(old,now=time.time());r.retire_run(young)
+        at=lambda item:r._query('SELECT retired_at FROM {schema}runs WHERE run=?',(r._id(item),)).fetchone()
+        with r.transaction(readonly=True):
+            self.assertEqual((at(old)[0],at(live)[0]),(long_ago,None))
+        for kept in (young,live):
+            with self.subTest(kept=kept),self.assertRaises(ProviderDenied),r.transaction():
+                r._query('DELETE FROM {schema}runs WHERE run=?',(r._id(kept),))
+        with self.assertRaises(ProviderDenied),r.transaction():
+            r._query('UPDATE {schema}runs SET retired_at=? WHERE run=?',(0.0,r._id(young)))
+        with r.transaction():
+            self.assertEqual(r.purge_runs(time.time()-RUN_RETENTION_SECONDS,time.time()),1)
+        with r.transaction(readonly=True):
+            self.assertEqual((at(old),at(young) is None,r.run(live)['retired']),(None,False,False))
+
+    def seal_row(self, records, values):
+        """Note: a dispatch seal, which only an extension writes, for the open reads of
+        the records. With ``records`` the runtime role writes it, which only an extension's added rights permit;
+        without, the operator writes it in an exclusive write of the records, whose commit makes kept views stale as
+        a seal of an extension does."""
+        values = dict(group_role='dispatch', **values)
+        if records is not None:
+            records._query('INSERT INTO {schema}generation_seals(' + ','.join(values) + ') VALUES (' +
+                           ','.join('?' for _ in values) + ')',
+                           tuple(records._id(value) if name in ('command', 'incarnation') else value
+                                 for name, value in values.items()))
+            return
+        with self.records.transaction():
+            self.operator.execute('INSERT INTO node_process.generation_seals(' + ','.join(values) + ') VALUES (' +
+                                  ','.join('%s' for _ in values) + ')', tuple(values.values()))
+
+    def test_startup_retires_saved_runs(self):
+        # Note: the node process store has no activities; the node activity member holds them.
+        r=self.records;run=str(uuid4())
+        with r.transaction():
+            r.insert_run(dict(run=run,owner='exact owner',generation=4,claim='claim',grant='grant',retired=False))
+            r.startup()
+        with r.transaction(readonly=True):
+            self.assertTrue(r.run(run)['retired'])
+
+    def test_seal_is_per_group_and_has_immutable_command(self):
+        r=self.records;seal=dict(owner='exact owner',generation=2,command=str(uuid4()),incarnation=str(uuid4()))
+        # Note: the runtime role inserts a seal only with the rights that an extension adds; an open
+        # tree adds none, so there it only reads seals.
+        from . import node_process_schema_generated as generated
+        from .runtime_postgresql_schema import runtime_rights
+        try:
+            with r.transaction():self.seal_row(r,dict(seal,owner='probe owner'))
+            inserted=True
+        except ProviderDenied:inserted=False
+        self.assertEqual(inserted,'INSERT' in runtime_rights(generated)[0]['generation_seals'])
+        self.seal_row(None,seal)
+        with r.transaction(readonly=True):
+            self.assertEqual(r.seal('dispatch','exact owner',2),dict(command=seal['command'],incarnation=seal['incarnation']))
+            self.assertIsNone(r.seal('model','exact owner',2))
+        with self.assertRaises(ProviderDenied),r.transaction():
+            r._query('UPDATE {schema}generation_seals SET command=?',(r._id(str(uuid4())),))
+        # A dispatch check reads the binding, drain, run and seal in one statement.
+        import time
+        from unittest.mock import patch
+        from .bot_dispatch import ROLES
+        from .service_rpc import canonical
+        from .node_dispatch import NodeDispatchService
+        from .node_process_operations import dispatch_check
+        core=NodeDispatchService.__new__(NodeDispatchService);now=time.time()
+        directory=TemporaryDirectory();self.addCleanup(directory.cleanup)
+        core._now,core.path,core.records=lambda:now,Path(directory.name)/'dispatch.sqlite3',r
+        core.placements={role:dict(id='node-'+role,incarnation=str(uuid4())) for role in ROLES}
+        claim=dict(owner=dict(tenant=self.tenant,subject=str(uuid4()),workspace=str(uuid4())),generation=2,
+            slot=str(uuid4()),kind='bot',context=dict(conversation=str(uuid4()),message=str(uuid4()),bot_version=str(uuid4()),
+            statement_version=1,session_digest='a'*64,permission_revision=7))
+        expires=dict(expires_at_ms=now*1000+60000)
+        grant=core._grant(claim,dict(session=dict(session_epoch=2,**expires),applied=dict(binding=self.company,revision=8,**expires)),
+                          now+30,1,('bot:dispatch',))
+        with r.transaction():r.insert_run(dict(run=claim['slot'],owner=owner_checked(claim['owner']),generation=2,
+            claim=canonical(claim),grant=canonical(grant),retired=False))
+        current,statements,execute=[],[],r._execute
+        core._current=lambda *value:current.append(value)
+        def counted(query,values=()):
+            statements.append(query);return execute(query,values)
+        with patch.object(r,'_execute',counted):self.assertEqual(dispatch_check(core,claim['slot']),grant)
+        self.assertEqual((len(statements),current),(1,[(claim,grant)]))
+        # ADR 0281 amendment of 2026-11-12: the view is kept, so the next check reads nothing. A shared
+        # write of another run keeps it; a committed write of this run, or any other write, makes it stale.
+        with r.transaction(shared=True):r.retire_run(str(uuid4()))
+        with patch.object(r,'_execute',counted):self.assertEqual(dispatch_check(core,claim['slot']),grant)
+        self.assertEqual(len(statements),1)
+        # A renewal is kept in memory and writes no row (ADR 0281 amendment of 2026-11-12); a restart retires it.
+        renewed=core._grant(claim,dict(session=dict(session_epoch=2,**expires),applied=dict(binding=self.company,revision=8,**expires)),
+                            now+30,2,('bot:dispatch',))
+        with r.transaction(shared=True):self.assertTrue(r.renew_run(claim['slot'],canonical(renewed)))
+        with patch.object(r,'_execute',counted):self.assertEqual(dispatch_check(core,claim['slot']),renewed)
+        self.assertEqual(len(statements),2)
+        with r.transaction(readonly=True):self.assertEqual(r.run(claim['slot'])['grant'],canonical(renewed))
+        self.assertEqual(self.operator.execute('SELECT "grant" FROM node_process.runs WHERE run=%s',
+                                               (claim['slot'],)).fetchone()[0],canonical(grant))
+        self.seal_row(None,dict(seal,owner=owner_checked(claim['owner'])))
+        with self.assertRaisesRegex(ProviderDenied,'sealed'):dispatch_check(core,claim['slot'])
+        self.assertEqual(len(current),3)
+        # ADR 0255 amendment of 2026-11-10: a records transaction runs with the six settings,
+        # which a connection gets once for each schema and keeps after a rolled-back transaction.
+        with r.transaction(readonly=True):
+            self.assertEqual([r._execute('SHOW '+name).fetchone()[0] for name in ('statement_timeout','search_path')],
+                             ['5s','pg_catalog,node_process'])
+        from .runtime_postgresql_schema import apply_connection_settings
+        connection=self.connect();self.addCleanup(connection.close)
+        sent,execute=[],connection.execute
+        def counted(query,*args,**kwargs):
+            sent.append(query);return execute(query,*args,**kwargs)
+        with patch.object(connection,'execute',counted):
+            for schema in ('node_process','node_process','content_service','content_service'):
+                apply_connection_settings(connection,schema)
+        self.assertEqual(len(sent),2)  # 2 statements for 4 calls across 2 schemas.
+        with self.assertRaises(RuntimeError),connection.transaction():raise RuntimeError
+        self.assertEqual([connection.execute('SHOW '+name).fetchone()[0] for name in
+                          ('lock_timeout','statement_timeout','transaction_timeout','idle_in_transaction_session_timeout',
+                           'search_path','synchronous_commit')],['1s','5s','5s','10s','pg_catalog,content_service','on'])
+        # ADR 0281 amendment of 2026-11-10: a dispatch retire locks the configuration row FOR SHARE,
+        # so it does not wait for another dispatch write; with FOR UPDATE it waits out lock_timeout.
+        from .node_process_operations import dispatch_handle
+        from .synchronized import KeyedLock,SharedLock
+        other=self.new_records();self.addCleanup(other.close)
+        core.records,core.lock,core.writers,core.db=other,SharedLock(),KeyedLock(),object()
+        core.controller_uid,core.reader_uids=os.getuid(),frozenset()
+        with r.transaction(shared=True):
+            self.assertIs(dispatch_handle(core,{'action':'retire','run':claim['slot']},os.getuid()),True)
+
+    def test_queries_require_checked_transactions_and_fixed_page_bounds(self):
+        from copy import deepcopy
+        from unittest.mock import patch
+        import psycopg
+        with self.assertRaises(ProviderDenied):self.records.group('dispatch')
+        with self.assertRaises(ProviderDenied),self.records.transaction():self.records.run_page(limit=129)
+        # One fresh header read checks the node, launch assignment and every service group. A later
+        # read transaction does not read it again until an exclusive write of this process, such as a bind
+        # or a drain, could have changed the groups.
+        self.records.__dict__.pop('_binding_checked', None)
+        with patch.object(self.records, '_execute', wraps=self.records._execute) as queries:
+            with self.records.transaction(readonly=True):pass
+            self.assertEqual(len(queries.call_args_list), 1)
+            with self.records.transaction(readonly=True):pass
+            self.assertEqual(len(queries.call_args_list), 1)
+            with self.records.transaction():pass
+            calls = len(queries.call_args_list)
+            with self.records.transaction(readonly=True):pass
+            self.assertEqual(len(queries.call_args_list), calls + 1)
+        # A write transaction still locks its configuration row, against a dispatch write too.
+        with self.records.transaction():
+            for mode in ('UPDATE', 'SHARE'):
+                with self.subTest(mode=mode), self.assertRaises(psycopg.errors.LockNotAvailable), \
+                        self.operator.transaction():
+                    self.operator.execute("SET LOCAL lock_timeout='50ms'")
+                    self.operator.execute('SELECT store FROM node_process.configuration FOR ' + mode)
+        # ADR 0281 amendment of 2026-11-10: a dispatch write locks it FOR SHARE, so another
+        # dispatch write does not wait, and every other writer (FOR UPDATE) still does.
+        with self.records.transaction(shared=True):
+            with self.operator.transaction():
+                self.operator.execute("SET LOCAL lock_timeout='50ms'")
+                self.operator.execute('SELECT store FROM node_process.configuration FOR SHARE')
+            with self.assertRaises(psycopg.errors.LockNotAvailable), self.operator.transaction():
+                self.operator.execute("SET LOCAL lock_timeout='50ms'")
+                self.operator.execute('SELECT store FROM node_process.configuration FOR UPDATE')
+            # A row lock has no queue. The store's advisory lock queues writers: while a FOR UPDATE
+            # writer waits, a new dispatch write waits behind it, so a stream of them cannot starve it.
+            from concurrent.futures import ThreadPoolExecutor
+            import time
+            other=self.new_records();self.addCleanup(other.close)
+            pool=ThreadPoolExecutor(max_workers=1);self.addCleanup(pool.shutdown)
+            def write():
+                with other.transaction():pass
+            # Budget: the writer has the 1 s lock_timeout of the records, so the main thread finds it,
+            # fails its 50 ms request and commits well inside that second. Only this key of this database counts.
+            key=self.records.writer_key&0xFFFFFFFFFFFFFFFF
+            waiting=pool.submit(write);deadline=time.monotonic()+.9
+            while not self.operator.execute("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted "
+                    "AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) "
+                    "AND classid=%s::oid AND objid=%s::oid AND objsubid=1",(key>>32,key&0xFFFFFFFF)).fetchone()[0]:
+                self.assertLess(time.monotonic(),deadline,'The writer does not wait on the store advisory lock.')
+                time.sleep(.01)
+            with self.assertRaises(psycopg.errors.LockNotAvailable), self.operator.transaction():
+                self.operator.execute("SET LOCAL lock_timeout='50ms'")
+                self.operator.execute('SELECT pg_advisory_xact_lock_shared(%s)',(self.records.writer_key,))
+        waiting.result(timeout=5)
+        with self.assertRaises(ProviderDenied),self.records.transaction(readonly=True,shared=True):pass
+        variants = []
+        for field in ('node', 'launch_binding', 'store'):
+            binding = deepcopy(self.binding);binding[field] = str(uuid4());variants.append(binding)
+        for field in ('role', 'identity', 'service'):
+            binding = deepcopy(self.binding);binding['groups'][0][field] = str(uuid4());variants.append(binding)
+        binding = deepcopy(self.binding);binding['groups'].pop();variants.append(binding)
+        for binding in variants:
+            records = self.new_records()
+            records.expected = binding
+            records.store = binding['store']
+            try:
+                for readonly in (True, False):
+                    with self.subTest(binding=binding, readonly=readonly), self.assertRaises(ProviderDenied):
+                        with records.transaction(readonly=readonly):pass
+            finally:records.close()
+
+    def test_current_authority_reopen_never_infers_applied_enforcement(self):
+        from unittest.mock import patch
+        from .node_authority import NodeAuthorityBinding
+        from .node_authority_runtime import DurableNodeAuthority
+        from .test_node_authority import NodeAuthorityFixture,Enforcer
+        fixture=NodeAuthorityFixture();fixture.setUp();fixture.binding=NodeAuthorityBinding(**self.company)
+        candidate=fixture.document().encode()
+        with TemporaryDirectory() as directory:
+            records=self.new_records()
+            with patch('sqlite3.connect',side_effect=AssertionError('Current authority opened SQLite')):
+                store=DurableNodeAuthority(directory,fixture.binding,records=records,wall_ms=lambda:fixture.now)
+            try:
+                store.install(candidate,Enforcer())
+                self.assertEqual(store.applied().revision,8)
+                store.require_revision(9)
+            finally:store.close()
+            records=self.new_records()
+            with patch('sqlite3.connect',side_effect=AssertionError('Current authority reopened SQLite')):
+                reopened=DurableNodeAuthority(directory,fixture.binding,records=records,wall_ms=lambda:fixture.now)
+            try:
+                with self.assertRaises(ProviderDenied):reopened.applied()
+                with records.transaction(readonly=True):
+                    self.assertEqual(records.authority(self.tenant)['required_revision'],9)
+                    self.assertEqual(records.authority(self.tenant)['candidate'],candidate)
+            finally:reopened.close()
+
+
+import os
+from unittest import skipUnless
+from django.db import connection
+from testing.service_schema_test_support import ServiceDatabaseFixture
+
+
+class NodeProcessPostgreSQLFixture(ServiceDatabaseFixture):
+    """The node-process records on the private PostgreSQL database; the commercial edition tests its isolated restore on it."""
+    fixture_service, fixture_schema = 'node-process', 'node_process'
+
+    def setUp(self):
+        self.operator.execute('TRUNCATE node_process.activities,node_process.generation_seals,node_process.runs,'
+                              'node_process.authorities,node_process.service_groups,node_process.configuration')
+        self.node, self.tenant = str(uuid4()), str(uuid4())
+        self.company = dict(node=self.node,tenant=self.tenant,tenant_epoch=str(uuid4()))
+        self.binding = dict(schema=2,database_identity=str(uuid4()),store=str(uuid4()),epoch=1,
+                            runtime_role=self.role,node=self.node,
+                            launch_binding=json.dumps(self.company,sort_keys=True,separators=(',',':')),
+                            groups=[dict(role='dispatch',identity=str(uuid4()),service='node-dispatch')])
+        b=self.binding
+        self.operator.execute('INSERT INTO node_process.configuration VALUES (%s,%s,2,1,%s,%s,%s)',
+            (b['store'],b['database_identity'],b['runtime_role'],self.node,b['launch_binding']))
+        for group in b['groups']:
+            self.operator.execute('INSERT INTO node_process.service_groups(role,store,identity,service,incarnation,drain) '
+                'VALUES (%s,%s,%s,%s,NULL,NULL)',(group['role'],b['store'],group['identity'],group['service']))
+        from .node_process_postgresql import PostgreSQLNodeProcessRecords
+        self.records=PostgreSQLNodeProcessRecords(self.connect,binding=b,database_identity=b['database_identity'],
+                                                  store=b['store'],runtime_role=b['runtime_role'],epoch=1)
+        self.addCleanup(self.records.close)
+
+    def new_records(self,binding=None):
+        from .node_process_postgresql import PostgreSQLNodeProcessRecords
+        b=binding or self.binding
+        return PostgreSQLNodeProcessRecords(self.connect,binding=b,database_identity=b['database_identity'],
+                                             store=b['store'],runtime_role=b['runtime_role'],epoch=1)
+
+
+@skipUnless(connection.vendor == 'postgresql' and dezk_env.get('DEZK_TEST_POSTGRESQL_CA'),
+            'Actual private verified-TLS PostgreSQL required.')
+class CurrentNodeProcessPostgreSQLTests(NodeProcessPostgreSQLFixture, NodeProcessCases, TestCase):
+    @skipUnless(dezk_env.get('DEZK_NATIVE_NODE_PROCESS')=='1',
+                'Protected node world requires the private root profile selection.')
+    def test_protected_node_world_capability_and_alias_refusal(self):
+        import time
+        from dataclasses import replace
+        from hashlib import sha256
+        from .node_authority import NodeAuthorityBinding,SubjectAuthority
+        from .test_node_authority import NodeAuthorityFixture
+        from testing.node_process_test_support import verify_protected_node_world
+        fixtures=[]
+        for index in range(2):
+            current=NodeAuthorityFixture();current.setUp();current.now=int(time.time()*1000)
+            current.binding=(NodeAuthorityBinding(**self.company) if index==0 else
+                NodeAuthorityBinding(self.node,str(uuid4()),str(uuid4())))
+            current.policy=SubjectAuthority(current.subject,('bot:dispatch','model:respond'),(),(),())
+            current.digest=sha256(('native-node-session-'+str(index)).encode()).hexdigest()
+            current.session=replace(current.session,session_digest=current.digest,expires_at_ms=current.now+60000,
+                                    csrf='synthetic-native-node-csrf')
+            fixtures.append(current)
+        verify_protected_node_world(self,fixtures[0].document().encode().decode('ascii'),
+                                    fixtures[1].document().encode().decode('ascii'))

@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "control_plane/release_migration_class.py", "count": 1, "reason": "#1412 TN9, a tree seam (#1502): an open tree (open_tree()) takes the open review of the pending migrations; a tree with extensions takes its migration_review part with DEZK_EDITION=commercial, whatever the environment says, and refuses (EditionRefused) when it is missing. The backup gate class is in the part."}
+ ]
+}

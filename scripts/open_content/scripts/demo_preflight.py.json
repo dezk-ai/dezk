@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "scripts/demo_preflight.py": "operator command: hostname policy mode preflight before a launch"
+ }
+}

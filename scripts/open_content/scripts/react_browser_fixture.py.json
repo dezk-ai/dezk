@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "scripts/react_browser_fixture.py": "#1412 R18 GT2c: test support of both editions: the reader of the matched React bundle for the open frontend client tests (scripts/test_chat_client.py, scripts/test_desktop_client.py); no shipped module runs it"
+ }
+}

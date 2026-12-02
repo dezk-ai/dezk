@@ -1,0 +1,3 @@
+{% extends 'tenancy/base.html' %}{% load extensions %}{% block title %}Invitation unavailable{% endblock %}{% block body %}
+<div id="auth-shell-view"><main class="login-card"><div class="brand dezk-brand">{% include "tenancy/brand.html" %}</div><p class="eyebrow">YOUR WORKSPACE</p><h1>Invitation unavailable.</h1><p class="muted">Already joined? {% if 'account.page_text'|has_extension_blocks %}{% extension_blocks 'account.page_text' part='enrollment_denied' %}{% else %}Sign in.{% endif %} Invitations work only once; ask your administrator for a new link if you have not joined yet.</p><a href="{% url 'login' %}">Go to sign in →</a></main></div>
+{{ auth_snapshot|json_script:"auth-shell-data" }}{% include 'tenancy/auth_assets.html' %}{% endblock %}

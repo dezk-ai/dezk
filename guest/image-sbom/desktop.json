@@ -1,0 +1,7 @@
+{
+ "apt_snapshot": "20261129T000000Z",
+ "chromium_version": "156.0.8078.114",
+ "kernel_sha256": "414a5207f700886d2be65989714eb7ac5ebd70763685254cfac13485a5b28c38",
+ "kernel_version": "6.18.62",
+ "root_sha256": "108517854dec90f2bdc517d591eab8f36a5f5fcbcdf2c63d22f9a7d1203ec052"
+}

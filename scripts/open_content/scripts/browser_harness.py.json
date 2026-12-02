@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "scripts/browser_harness.py": "developer command: the local browser control harness (#1245)"
+ }
+}

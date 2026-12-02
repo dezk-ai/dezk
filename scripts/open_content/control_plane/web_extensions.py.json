@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "control_plane/web_extensions.py", "count": 1, "reason": "#1412 audit 18 (N18-TA-1), a tree seam (#1502, the !7293 rule): required_offered gives an open tree (open_tree()) False for a view module of GUARD_VIEWS, the open answer of each guard that reads it; a tree with extensions takes its web registry and refuses (EditionRefused) when the key or name is missing. check_views runs it at web start."}
+ ]
+}

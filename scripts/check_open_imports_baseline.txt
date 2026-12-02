@@ -1,0 +1,3 @@
+# ADR 0303 #1412: shipped files that still name the extension package, or a first-party module that the dezk export
+# leaves out, as path<TAB>dotted name. Each batch of the move removes lines; the split (#1422) needs an empty
+# list. scripts/check_open_imports.py fails on a new finding; a line that no longer occurs is a note.

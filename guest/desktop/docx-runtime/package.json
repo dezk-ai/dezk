@@ -1,0 +1,9 @@
+{
+  "name": "agent-platform-guest-docx-runtime",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Pinned guest dependency for the installed DOCX skill",
+  "dependencies": {
+    "docx": "9.7.1"
+  }
+}

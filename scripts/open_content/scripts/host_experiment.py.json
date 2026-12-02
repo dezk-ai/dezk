@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "scripts/host_experiment.py", "count": 2, "reason": "#1412 WRONG REASON 8 of the tenth audit, the edition of the launch (args.edition, which demo_runtime sets from selected_edition at the parse; args with no edition take the tree's own edition, workspaces.edition.launch_edition_of): an open-edition world has no key shares, so its prepared control-plane profile marks it as initialised; an open start keeps the Community uid layout (300100 and 510100 up), which the pins of an install name, so that an upgrade and a rollback select the same uids (a commercial start takes its uids from its allocations; #1447)."}
+ ]
+}

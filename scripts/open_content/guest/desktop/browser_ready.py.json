@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "unreferenced_symbols", "file": "guest/desktop/browser_ready.py", "count": 1, "reason": "#1412 R18 GT3, corrected by audit 14 WR-B: fixture_ready, with _dns_ready, _http_ready and the DNS_ADDRESS, HTTP_ADDRESS and QUESTION constants, is dead in the guest image: chromium.sh runs run() with its default readiness, and only the open test workspaces/test_browser_launch_readiness.py calls it. The file is baked into the desktop root, so the next desktop root rebuild that changes this file deletes them, their test case test_closed_egress_remains_a_retryable_probe_failure, the unused static helper dns_response (which reads QUESTION), the comment of run() about explicit fixture callers, and this entry. Open code of the guest image.", "symbols": ["fixture_ready"]}
+ ]
+}

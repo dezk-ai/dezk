@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "stand_ins", "file": "workspaces/key_protocol.py", "count": 1, "reason": "#1412 R18-L6c (gate GT3): _not_offered is the answer of the key client to each public name that it does not offer; it refuses (NOT_OFFERED). It is an application guard, not a stand-in."}
+ ]
+}

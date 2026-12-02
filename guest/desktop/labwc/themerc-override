@@ -1,0 +1,2 @@
+# Keep an unmodified pointer drag reachable after the guest display is scaled into the web canvas.
+border.width: 6

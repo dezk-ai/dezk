@@ -1,0 +1,22 @@
+{
+ "aml-1.0.0": {
+  "url": "https://codeload.github.com/any1/aml/tar.gz/refs/tags/v1.0.0",
+  "file": "aml-1.0.0.tar",
+  "sha256": "b2b8f743213af39f40e8bc611147d69e2ea9e010b9b19cb65246582338f28d96"
+ },
+ "neatvnc-1.0.3": {
+  "url": "https://codeload.github.com/any1/neatvnc/tar.gz/refs/tags/v1.0.3",
+  "file": "neatvnc-1.0.3.tar",
+  "sha256": "7a54d1b950f8898ea4be0f9b0e0d3ab4065812a8f6517707a8e02a384fe9af4a"
+ },
+ "wayvnc-0.10.2": {
+  "url": "https://codeload.github.com/any1/wayvnc/tar.gz/refs/tags/v0.10.2",
+  "file": "wayvnc-0.10.2.tar",
+  "sha256": "a85c6556a249b631551213f1e0fc20861458aea381996fd30a11fea431a465f9"
+ },
+ "sfwbar-1.0_beta13": {
+  "url": "https://codeload.github.com/LBCrion/sfwbar/tar.gz/refs/tags/v1.0_beta13",
+  "file": "sfwbar-1.0_beta13.tar",
+  "sha256": "06abcfbdf1c0d1e547cdf5110a8b58f2997bbc243d350c2a3e02f70120ee0c5a"
+ }
+}

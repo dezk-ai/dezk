@@ -1,0 +1,3 @@
+{% extends 'tenancy/base.html' %}{% block title %}Invitation{% endblock %}{% block body %}
+<div id="auth-shell-view"><main class="login-card"><div class="brand dezk-brand">{% include "tenancy/brand.html" %}</div><p class="eyebrow">INVITATION</p><h1>Invitation created.</h1><p class="muted">Copy this private link now because it is shown once.{% if invited_role %} The person lands as {{ invited_role }}.{% endif %}</p><p><a href="{{ invitation_url }}">{{ invitation_url }}</a></p><p><a href="{% url 'home' %}">Return to your workspace</a></p></main></div>
+{{ auth_snapshot|json_script:"auth-shell-data" }}{% include 'tenancy/auth_assets.html' %}{% endblock %}

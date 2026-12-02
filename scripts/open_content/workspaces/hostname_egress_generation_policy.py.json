@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "stand_ins", "file": "workspaces/hostname_egress_generation_policy.py", "count": 1, "reason": "#1412 R18 GT3: the base egress generation policy refuses a guardian configuration (fail closed); only a policy that owns the node network gives one."}
+ ]
+}

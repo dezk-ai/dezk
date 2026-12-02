@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "tenancy/audit_sink.py", "count": 4, "reason": "#1412 WRONG REASON 8 of the tenth audit, the audit sink of the tree (#1503): an open tree (open_tree()) uses NullAudit, which keeps no record and makes no audit claim; a tree with extensions uses its audit service and refuses an unrecorded answer, so it fails closed. The two branches select the sink and refuse an unrecorded answer outside an open tree. The third (#1412 R24 Q50) selects the composer of the tenancy security records: an open tree sends their identifier outcome fields to its NullAudit, which records nothing; a tree with extensions takes its named part with DEZK_EDITION=commercial, whatever the environment says, and refuses (EditionRefused) when it is missing. The record composition is in the part (owner decisions Q43 and Q50). The fourth refuses (EditionRefused) to make the open fields outside an open tree, so a commercial caller without the part never sends them."}
+ ]
+}

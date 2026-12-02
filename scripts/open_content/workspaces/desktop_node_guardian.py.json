@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/desktop_node_guardian.py", "count": 2, "reason": "#1412 R22 Q43, a tree seam (#1502): an open tree (open_tree()) sends the outcome fields of a guardian's network hold, fence and window, a desktop channel renewal, a provider's disk grow, and a browser console's preflight and command (#1412 R23, R24) to its NullAudit, which records nothing; a tree with extensions takes its named part with DEZK_EDITION=commercial, whatever the environment says, and refuses (EditionRefused) when it is missing. The record composition is in the part (owner decision Q43). The second branch (channel_record) decides by the tree at each reservation, so a commercial tree without a composer refuses (EditionRefused) and never sends the bare open fields (#1412 R24, the !7293 review pattern)."}
+ ]
+}

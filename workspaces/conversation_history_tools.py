@@ -1,0 +1,78 @@
+"""Bounded search of the current owner's retained bot conversations.
+
+The host content service derives the owner and bot from the admitted run.
+The model supplies only search text and a small result limit.
+This is a user-facing history read, not tenant-audit access or guest SessionDB.
+"""
+import json
+
+from .firecracker import ProviderDenied
+
+
+TOOL_NAME = 'conversation_history.search'
+QUERY_LIMIT = 256
+MAX_RESULTS = 10
+RESULT_LIMIT = 32 * 1024
+ARGUMENT_REFUSAL = {'ran': False, 'refused': 'tool-arguments-invalid',
+                    'guidance': 'Nothing was searched. Give query as text of at most %d bytes, such as a few key '
+                                'words, and limit as a whole number from 1 to %d, or leave limit out.'
+                                % (QUERY_LIMIT, MAX_RESULTS)}
+
+
+DECLARATION = {'type': 'function', 'function': {
+    'name': TOOL_NAME,
+    'description': (
+        'Search this user\'s retained conversations with this agent, including conversations '
+        'closed by Reset context. Use it only when older conversation details would help. '
+        'It never searches another user or another agent.'),
+    'parameters': {
+        'type': 'object',
+        'properties': {
+            'query': {'type': 'string', 'description': 'Text to find in prior user messages and answers.'},
+            'limit': {'type': 'integer', 'description': f'Maximum matches to return, 1 through {MAX_RESULTS}.'},
+        },
+        'required': ['query'],
+        'additionalProperties': False,
+    },
+}}
+
+
+class ConversationHistoryToolExecutor:
+    def __init__(self, content):
+        if not callable(content):
+            raise ProviderDenied('Conversation history search unavailable.')
+        self.content = content
+
+    def execute(self, grant, request, call):
+        try:
+            name, arguments = call['name'], call['arguments']
+        except (KeyError, TypeError) as exc:
+            raise ProviderDenied('Conversation history tool binding denied.') from exc
+        if name != TOOL_NAME:
+            raise ProviderDenied('Invalid conversation history search.')
+        query = arguments.get('query') if isinstance(arguments, dict) else None
+        limit = arguments.get('limit', 5) if isinstance(arguments, dict) else None
+        if (not isinstance(arguments, dict) or set(arguments) - {'query', 'limit'}
+                or type(query) is not str or not query.strip()
+                or len(query.encode('utf-8')) > QUERY_LIMIT
+                or type(limit) is not int or not 1 <= limit <= MAX_RESULTS):
+            # The model reads a refusal and corrects its call; a raised denial ended the whole
+            # turn (dev, 2026-11-18, a LinkedIn turn of 168 steps). Nothing is searched.
+            return json.dumps(ARGUMENT_REFUSAL, sort_keys=True, separators=(',', ':'))
+        result = self.content(grant, 'conversation.search', query=query.strip(), limit=limit)
+        encoded = json.dumps(result, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+        if len(encoded.encode('utf-8')) > RESULT_LIMIT:
+            raise ProviderDenied('Conversation history search result too large.')
+        return encoded
+
+
+def conversation_history_host_tools(executor):
+    if not isinstance(executor, ConversationHistoryToolExecutor):
+        raise ProviderDenied('Conversation history tool executor unavailable.')
+    return {TOOL_NAME: {
+        'declaration': DECLARATION,
+        'execute': executor.execute,
+        'action_class': 'connector',
+        'execution': 'guest-called',
+        'programmatic_read': True,
+    }}

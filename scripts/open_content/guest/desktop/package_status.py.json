@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "guest/desktop/package_status.py": "guest image command: the full desktop build copies it into the image (scripts/build_desktop_image_2604.sh), and scripts/derive_desktop_image.py copies it when a derivation names it; no host code runs it, and the open test workspaces/test_guest_package_status.py keeps it"
+ }
+}

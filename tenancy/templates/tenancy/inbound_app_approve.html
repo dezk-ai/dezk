@@ -1,0 +1,35 @@
+{% extends 'tenancy/base.html' %}{% load extensions %}{% block title %}Publish an app{% endblock %}{% block body %}
+<div class="login-shell"><main class="login-card auth-card device-confirmation">
+  <div class="brand dezk-brand">{% include "tenancy/brand.html" %}</div>
+  <p class="eyebrow">INBOUND APP</p>
+  <h1>Publish “{{ pending.name }}”</h1>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if not open %}
+  <p class="muted">This request is no longer waiting for approval.</p>
+  <p><a href="{% url 'inbound-apps' %}">Your apps</a></p>
+  {% else %}
+  <p class="muted">Your agent asks to publish an app from your workspace.</p>
+  <dl class="device-facts">
+    <dt>Company</dt><dd>{{ member.organization.name }}</dd>
+    <dt>Port</dt><dd>{{ pending.port }}</dd>
+    <dt>Starts with</dt><dd><code>{{ command_text }}</code></dd>
+    <dt>Folder</dt><dd><code>~/{{ pending.cwd }}</code></dd>
+  </dl>
+  <p class="muted small">Its requests reach your workspace, which holds your files and browser sessions, so an app that leaks them leaks them to whoever can open it. A request may wake your workspace, and the command above starts the app when nothing answers on its port.</p>
+  <p class="muted small">The server tells the browser to open apps in a sandbox on this site: they cannot use cookies or browser storage, and their pages must use relative links. This is an application guard that the browser applies, not an isolation boundary.</p>
+  {% if allowed %}
+  <form method="post">
+    {% csrf_token %}
+    <fieldset class="app-visibility"><legend>Who can open it</legend>
+      <label><input type="radio" name="visibility" value="company" checked> Members of {{ member.organization.name }}, inside Dezk. The app learns the name and email of each member who opens it. Opening it starts your computer when it is off.</label>
+      {% if 'apps.public_reach'|has_extension_blocks %}{% extension_blocks 'apps.public_reach' %}{% else %}<label><input type="radio" name="visibility" value="public"> Anyone with the link, on the internet.</label>{% endif %}
+    </fieldset>
+    <button type="submit" name="decision" value="approve">Publish this app</button>
+    <button type="submit" name="decision" value="decline" class="secondary">Decline</button>
+  </form>
+  {% else %}
+  <p class="error">Your company or group does not allow inbound apps.</p>
+  <form method="post">{% csrf_token %}<button type="submit" name="decision" value="decline" class="secondary">Decline</button></form>
+  {% endif %}
+  {% endif %}
+</main></div>{% endblock %}

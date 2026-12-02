@@ -1,0 +1,1170 @@
+"""ADR 0021 durable workspace admission application guard.
+
+Trusted adapters provide owner, eligibility, current host generation, and fence
+proof. This is not dispatch authority, a guest channel, or a provider executor.
+Content remains in the separate encrypted conversation service.
+"""
+
+from contextlib import contextmanager
+from copy import deepcopy
+import fcntl
+import json
+import os
+from pathlib import Path
+import stat
+import time
+from uuid import uuid4
+from typing import Protocol
+
+from .admission_owner import owner_checked
+from .conversations import identifier
+from .firecracker import ProviderDenied
+from .controller_records import AdmissionOperation
+from .fleet_admission import FleetAdmissionMixin
+from .stream_wake import owner_key
+
+
+class RestartStarted(Protocol):
+    """Trusted proof of the exact running restart successor, not client input."""
+
+    def __call__(self, claim: dict) -> int: ...
+
+
+class MaintenanceStopped(Protocol):
+    """Trusted exact stopped maintenance and predecessor fencing proof.
+
+    Return the idle admission generation, not a provider journal revision.
+    """
+
+    def __call__(self, claim: dict) -> int: ...
+
+
+BOT_CONTEXT_FIELDS = frozenset({
+    'conversation', 'message', 'bot_version', 'statement_version',
+    'session_digest', 'permission_revision',
+})
+# The flags a queued bot turn may carry besides its context: ADR 0260 read_only and ADR 0287 background.
+QUEUED_FLAG_SETS = (frozenset(), frozenset({'read_only'}), frozenset({'background'}),
+                    frozenset({'read_only', 'background'}))
+
+
+class RetirementPending(ProviderDenied):
+    """The exact admitted generation is not yet independently fenced."""
+
+
+# ADR 0195: the diagnostic code of a turn that an administrator's Stop run ended.
+STOPPED_BY_ADMINISTRATOR = 'stopped-by-administrator'
+# The ends a person named: the member's own Cancel and an administrator's Stop run (ADR 0195).
+STOP_CODES = ('canceled-by-member', STOPPED_BY_ADMINISTRATOR)
+
+
+class WorkspaceAdmission(FleetAdmissionMixin):
+    def __init__(self, path, *, eligible, generation, fenced, coexisting=None,
+                 coexisting_use=None, wall=time.time, records=None, parallel=None):
+        """``records`` are the selected PostgreSQL controller admission records.
+
+        No records refuse: there is no local admission file to fall back to.
+        """
+        self.records = records
+        if records is None:
+            raise ProviderDenied('Selected controller database capability required.')
+        try:
+            self._initialize_current(path, eligible=eligible, generation=generation,
+                                     fenced=fenced, coexisting=coexisting,
+                                     coexisting_use=coexisting_use, wall=wall)
+            # ADR 0300 step 4: the host's answer whether a turn may run beside the workspace's bot turn.
+            # Without it the workspace runs one bot turn at a time, as before.
+            self.parallel = (lambda claim: False) if parallel is None else parallel
+            if not callable(self.parallel):
+                raise ProviderDenied('Trusted admission callbacks are unavailable.')
+        except BaseException:
+            records.close()
+            raise
+
+    def _initialize_current(self, path, *, eligible, generation, fenced,
+                            coexisting, coexisting_use, wall):
+        # The local locator names locks only. The checked records bind the database.
+        self.path = Path(path)
+        parent = self.path.parent.lstat()
+        if (not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.geteuid()
+                or parent.st_mode & 0o077):
+            raise ProviderDenied('Private admission directory required.')
+        self.lock_root = self.path.with_name(self.path.name + '.workspace-locks')
+        self.lock_root.mkdir(mode=0o700, exist_ok=True)
+        info = self.lock_root.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077):
+            raise ProviderDenied('Private workspace admission lock directory required.')
+        self.database_binding = self.records.binding
+        self.eligible, self.generation, self.fenced = eligible, generation, fenced
+        self.coexisting = (lambda claim: False) if coexisting is None else coexisting
+        self.coexisting_use, self.wall = coexisting_use, wall
+        if not all(callable(value) for value in
+                   (eligible, generation, fenced, self.coexisting, wall)):
+            raise ProviderDenied('Trusted admission callbacks are unavailable.')
+        self._fleet_state()
+
+    def _execute(self, operation, values=()):
+        return self.records.operation(operation, tuple(values))
+
+    @staticmethod
+    def _cancellation_operation(table, action):
+        return {
+            ('member_cancellations', 'read'): AdmissionOperation.MEMBER_CANCELLATION_READ_SELECT,
+            ('member_cancellations', 'remove'): AdmissionOperation.MEMBER_CANCELLATION_REMOVE_DELETE,
+            ('administrator_cancellations', 'read'): AdmissionOperation.ADMINISTRATOR_CANCELLATION_READ_SELECT,
+            ('administrator_cancellations', 'remove'): AdmissionOperation.ADMINISTRATOR_CANCELLATION_REMOVE_DELETE,
+        }[table, action]
+
+    def turn_replay(self, owner, turn):
+        """Check enqueue replay before a caller writes the separate content unit."""
+        binding=owner_checked(owner)
+        identifier(turn)
+        row=self._execute(AdmissionOperation.ENQUEUE_SELECT,(turn,)).fetchone()
+        if row is not None and row['owner']!=binding:
+            raise ProviderDenied('Turn not found.')
+        return row
+
+    def turn_record(self, owner, turn):
+        """Return an exact owned turn; a foreign turn is absent."""
+        identifier(turn)
+        return self._execute(AdmissionOperation.REJECT_QUEUED_SELECT,
+                             (turn, owner_checked(owner))).fetchone()
+
+    def first_free_turn(self, owner):
+        """ADR 0300 step 4: the turn admission would take next, by the same rule; an observation only."""
+        return self._execute(AdmissionOperation.ACQUIRE_FREE_SELECT, (owner_checked(owner),)).fetchone()
+
+    def first_queued_turn(self, owner):
+        return self._execute(AdmissionOperation.FIRST_QUEUED_TURN_SELECT,
+                             (owner_checked(owner),)).fetchone()
+
+    def active_owners(self):
+        """Owner bindings with a held slot or a queued turn, in one read.
+        The coordinator ticks only these hosts; admission still checks each one."""
+        return {row['owner'] for row in self._execute(AdmissionOperation.ACTIVE_OWNERS_SELECT).fetchall()}
+
+    def poll_state(self, owner):
+        """Observe one owner's polling state; admission still checks it again."""
+        context = self.records.transaction(readonly=True)
+        with context:
+            row = self.workspace(owner)
+            bot_channel = turn = None
+            if row is None or row['slot'] is None:
+                turn = self.first_queued_turn(owner)
+            elif row['kind'] == 'desktop':
+                bot_channel = self.channel(owner, 'bot')
+                if bot_channel is None:
+                    turn = self.first_queued_turn(owner)
+            return {'workspace': None if row is None else dict(row),
+                    'bot_channel': None if bot_channel is None else dict(bot_channel),
+                    'turn': None if turn is None else dict(turn)}
+
+    def queued_turn_record(self, owner):
+        """A named compatibility read for callers that distinguish absent rows."""
+        return self._execute(AdmissionOperation.HAS_QUEUED_TURN_SELECT,
+                             (owner_checked(owner),)).fetchone()
+
+    def member_turn_record(self, tenant, subject, turn):
+        """Trusted controller read after the caller authorizes company Stop run."""
+        identifier(tenant)
+        identifier(subject)
+        identifier(turn)
+        row = self._execute(AdmissionOperation.ENQUEUE_SELECT, (turn,)).fetchone()
+        if row is None:
+            return None
+        owner = json.loads(row['owner'])
+        owner_checked(owner)
+        return row if owner['tenant'] == tenant and owner['subject'] == subject else None
+
+    def repair_claim(self, owner, command):
+        binding = owner_checked(owner)
+        identifier(command)
+        row = self._execute(AdmissionOperation.RESERVE_REPAIR_SELECT,
+                             (owner['workspace'], command)).fetchone()
+        return row if row is not None and row['owner'] == binding else None
+
+    def repair_release(self, owner, command):
+        binding = owner_checked(owner)
+        identifier(command)
+        row = self._execute(AdmissionOperation.RELEASE_REPAIR_SELECT,
+                             (owner['workspace'], command)).fetchone()
+        return row if row is not None and row['owner'] == binding else None
+
+    def has_queued_turn(self, owner):
+        return self._execute(AdmissionOperation.HAS_QUEUED_TURN_SELECT,
+                             (owner_checked(owner),)).fetchone() is not None
+
+    def conversation_turns(self, owner, conversation):
+        """This owner's turns of one conversation as (id, state) rows, oldest first."""
+        owner = owner_checked(owner)
+        identifier(conversation)
+        return self._execute(AdmissionOperation.CONVERSATION_TURNS_SELECT, (owner, conversation)).fetchall()
+
+    def record_failure(self, owner, turn, value):
+        """Host-only metadata for an owned turn; does not advance admission."""
+        from .denials import checked
+        binding = owner_checked(owner)
+        identifier(turn)
+        with self.transaction(owner):
+            if self._execute(AdmissionOperation.RECORD_FAILURE_SELECT_2,
+                               (turn, binding)).fetchone() is None:
+                raise ProviderDenied('Turn not found.')
+            # The member's own cancellation names the turn's end; the host's
+            # later report of the run it stopped does not replace it.
+            kept = self._execute(AdmissionOperation.RECORD_FAILURE_SELECT,
+                                   (turn, binding)).fetchone()
+            if kept is not None and json.loads(kept['diagnostic']).get('code') in STOP_CODES:
+                return
+            self._execute(AdmissionOperation.DIAGNOSTIC_REPLACE_INSERT,
+                            (turn, binding, json.dumps(checked(value))))
+
+    def failure(self, owner, turn):
+        owner = owner_checked(owner)
+        return self._stored_end(owner, turn)
+
+    def _stored_end(self, binding, turn):
+        """The checked diagnostic that ends the turn, or None. The one read of a turn's
+        end, for ``failure`` and inside ``confirm_cancellation``'s transaction."""
+        from .denials import checked
+        row = self._execute(AdmissionOperation.STORED_END_SELECT, (turn, binding)).fetchone()
+        return checked(json.loads(row['diagnostic'])) if row else None
+
+    @contextmanager
+    def read_snapshot(self):
+        """One read-only transaction for several current reads."""
+        with self.records.transaction(readonly=True):
+            yield
+
+    def failures(self, owner, turns):
+        """``failure`` for many turns of one owner in one query per 500 turns."""
+        from .denials import checked
+        owner = owner_checked(owner)
+        turns = list(dict.fromkeys(turns))
+        if not turns:
+            return {}
+        result = {}
+        for start in range(0, len(turns), 500):
+            part = turns[start:start + 500]
+            for row in self._execute(AdmissionOperation.FAILURES_SELECT,
+                    (owner, *part)):
+                result[row['turn']] = checked(json.loads(row['diagnostic']))
+        return result
+
+    def tenant_failures(self, tenant, wanted):
+        """ADR 0178: the closed failure of each named turn, for the company activity view.
+        ``wanted`` is (subject, turn) pairs; a row counts only when its owner is that
+        subject of that tenant, read from the owner record, never matched as text."""
+        from .denials import checked
+        identifier(tenant)
+        pairs = {}
+        for subject, turn in wanted:
+            identifier(subject)
+            identifier(turn)
+            pairs[turn] = subject
+        if not pairs:
+            return {}
+        result = {}
+        turns = list(pairs)
+        for start in range(0, len(turns), 500):
+            part = turns[start:start + 500]
+            for row in self._execute(AdmissionOperation.TENANT_FAILURES_SELECT, part):
+                owner = json.loads(row['owner'])
+                if owner.get('tenant') == tenant and owner.get('subject') == pairs[row['turn']]:
+                    result[row['turn']] = checked(json.loads(row['diagnostic']))
+        return result
+
+    def states(self, owner, turns):
+        """Each named turn's state, for this owner's turns only, in one query per 500 turns."""
+        owner = owner_checked(owner)
+        turns = list(dict.fromkeys(turns))
+        result = {}
+        for start in range(0, len(turns), 500):
+            part = turns[start:start + 500]
+            result.update((row['id'], row['state']) for row in self._execute(
+                AdmissionOperation.STATES_SELECT,
+                (owner, *part)))
+        return result
+
+    def close(self):
+        (self.records).close()
+
+    @contextmanager
+    def transaction(self, owner=None, *, exclusive=False):
+        """``owner``: a write that changes what the member's open pages show;
+        their streams wake when it commits. ``exclusive``: the write changes the fleet row."""
+        with self.records.transaction(exclusive=exclusive) if exclusive else self.records.transaction():
+            if owner is not None:
+                self.records.notify(owner_key(owner))
+            yield
+
+    @contextmanager
+    def workspace_lock(self, owner, *, blocking=True):
+        with self.fleet_lock(blocking=blocking) as held:
+            if not held:
+                yield False
+                return
+            with self._owner_lock(owner, blocking=blocking) as held:
+                yield held
+
+    @contextmanager
+    def _owner_lock(self, owner, *, blocking=True):
+        """Serialize one workspace across trusted host processes.
+
+        This process-coordination lock is not workspace isolation or dispatch
+        authority.  Durable state remains in the admission database.
+        """
+        owner_checked(owner)
+        path = self.lock_root / owner['workspace']
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or stat.S_IMODE(info.st_mode) & 0o077 or info.st_nlink != 1):
+                raise ProviderDenied('Private workspace admission lock required.')
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            except BlockingIOError:
+                if blocking:
+                    raise
+                yield False
+                return
+            yield True
+        finally:
+            os.close(fd)
+
+    def check(self, owner, action, context=None):
+        owner_checked(owner)
+        if action != 'cancel':
+            self._admission_open()
+        if self.eligible(owner, action, context) is not True:
+            raise ProviderDenied('Admission authority denied.')
+
+    def workspace(self, owner):
+        binding = owner_checked(owner)
+        row = self._execute(AdmissionOperation.WORKSPACE_SELECT, (owner['workspace'],)).fetchone()
+        if row is not None and row['owner'] != binding:
+            raise ProviderDenied('Workspace not found.')
+        return row
+
+    def channel(self, owner, kind):
+        """Return one trusted channel row without treating its slot as authority."""
+        if kind not in ('desktop', 'bot'):
+            raise ProviderDenied('Invalid admission kind.')
+        binding = owner_checked(owner)
+        row = self.workspace(owner)
+        if row is not None and row['slot'] is not None and row['kind'] == kind:
+            return {
+                'owner': dict(owner), 'generation': row['generation'],
+                'slot': row['slot'], 'kind': kind, 'channel_class': 'exclusive',
+            }
+        if kind == 'bot':
+            extra = self._execute(
+                AdmissionOperation.CHANNEL_SELECT,
+                (owner['workspace'],)).fetchone()
+            if extra is not None:
+                if extra['owner'] != binding:
+                    raise ProviderDenied('Workspace not found.')
+                return {
+                    'owner': dict(owner), 'generation': extra['generation'],
+                    'slot': extra['slot'], 'kind': 'bot',
+                    'channel_class': 'coexisting',
+                    'context': json.loads(extra['context']),
+                }
+        return None
+
+    def parallel_channels(self, owner):
+        """ADR 0300 step 4: the bot slots that run beside the workspace's bot slot, in slot order."""
+        binding = owner_checked(owner)
+        found = []
+        for row in self._execute(AdmissionOperation.PARALLEL_SELECT, (owner['workspace'],)).fetchall():
+            if row['owner'] != binding:
+                raise ProviderDenied('Workspace not found.')
+            found.append({'owner': dict(owner), 'generation': row['generation'], 'slot': row['slot'],
+                          'kind': 'bot', 'channel_class': 'parallel', 'context': json.loads(row['context'])})
+        return found
+
+    def bot_channel(self, owner, slot):
+        """The bot channel that holds this slot: the workspace's, the one beside a desktop, or a parallel one."""
+        channel = self.channel(owner, 'bot')
+        if channel is not None and channel['slot'] == slot:
+            return channel
+        return next((item for item in self.parallel_channels(owner) if item['slot'] == slot), None)
+
+    def channels(self, owner):
+        """Enumerate every channel locator for trusted lifecycle reconciliation.
+        A parallel bot slot (ADR 0300) is keyed ``parallel:<slot>``."""
+        found = {
+            kind: value for kind in ('desktop', 'bot')
+            if (value := self.channel(owner, kind)) is not None
+        }
+        found.update(('parallel:' + item['slot'], item) for item in self.parallel_channels(owner))
+        return found
+
+    def current_generation(self, owner):
+        generation = self.generation(owner)
+        if type(generation) is not int or generation < 1:
+            raise ProviderDenied('Current host generation unavailable.')
+        return generation
+
+    def enqueue(self, owner, turn, context, *, manual_handoff=False, read_only=False, background=False):
+        """``read_only`` (ADR 0260) is the flag the connector authority reads for the route
+        proxy, which has no turn record. The caller also marks the turn's stored origin.
+        ``background`` (ADR 0287 rule 6) marks a turn that a routine or an agent message
+        started; only the host that wakes it sets it, and a member's turn never has it."""
+        identifier(turn)
+        if (type(manual_handoff) is not bool or type(read_only) is not bool or type(background) is not bool
+                or manual_handoff and (read_only or background)):
+            raise ProviderDenied('Invalid desktop handoff request.')
+        if not isinstance(context, dict) or set(context) != BOT_CONTEXT_FIELDS:
+            raise ProviderDenied('Invalid queued context.')
+        for name in ('conversation', 'message', 'bot_version'):
+            identifier(context[name])
+        digest = context['session_digest']
+        if (not isinstance(digest, str) or len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest)
+                or type(context['permission_revision']) is not int or context['permission_revision'] < 0
+                or type(context['statement_version']) is not int
+                or not 1 <= context['statement_version'] < 2**63):
+            raise ProviderDenied('Invalid queued authority context.')
+        self.check(owner, 'enqueue', context)
+        binding = owner_checked(owner)
+        with self.workspace_lock(owner), self.transaction(owner, exclusive=True):
+            self._admission_open()
+            self.workspace(owner)
+            old = self._execute(AdmissionOperation.ENQUEUE_SELECT, (turn,)).fetchone()
+            if old:
+                retained = json.loads(old['context'])
+                base = {key: retained.get(key) for key in context}
+                if (old['owner'] != binding or base != context
+                        or (not manual_handoff and 'manual_handoff' in retained)
+                        or read_only != ('read_only' in retained)
+                        or background != ('background' in retained)):
+                    raise ProviderDenied('Conflicting queued turn.')
+                return old['state']
+            count = self._execute(AdmissionOperation.ENQUEUE_SELECT_2, (binding,)).fetchone()[0]
+            if count >= 8:
+                raise ProviderDenied('Workspace queue full.')
+            if manual_handoff:
+                desktop = self.channel(owner, 'desktop')
+                context = {**context, 'manual_handoff': (
+                    {'generation': desktop['generation'], 'slot': desktop['slot']}
+                    if desktop is not None else None)}
+            if read_only:
+                context = {**context, 'read_only': True}
+            if background:
+                context = {**context, 'background': True}
+            encoded = json.dumps(context, sort_keys=True, separators=(',', ':'))
+            self._execute(AdmissionOperation.ENQUEUE_INSERT, (turn, binding, encoded))
+            self._execute(AdmissionOperation.ENQUEUE_INSERT_2,
+                            (turn, binding, context['conversation']))
+        return 'queued'
+
+    def background(self, owner, turn):
+        """ADR 0287 rule 6: True when this owner's stored turn was queued as background.
+        A missing or foreign turn reads as interactive, so it never rests a computer early."""
+        with self.records.transaction(readonly=True):
+            row = self.turn_record(owner, turn)
+        if row is None:
+            return False
+        try:
+            retained = json.loads(row['context'])
+        except (TypeError, ValueError):
+            return False
+        return isinstance(retained, dict) and retained.get('background') is True
+
+    def acquire(self, owner, kind):
+        if kind not in ('desktop', 'bot'):
+            raise ProviderDenied('Invalid admission kind.')
+        self.check(owner, 'acquire-' + kind)
+        binding = owner_checked(owner)
+        with self.workspace_lock(owner), self.transaction(owner):
+            self._admission_open()
+            row = self.workspace(owner)
+            existing_bot = self.channel(owner, 'bot') if kind == 'bot' else None
+            parallel = self.parallel_channels(owner)
+            if kind == 'desktop' and parallel:
+                raise ProviderDenied('Workspace busy; retirement required.')
+            if existing_bot is not None:
+                if existing_bot['channel_class'] != 'exclusive':
+                    raise ProviderDenied('Workspace bot channel is busy.')
+                return self._acquire_parallel(owner, binding, row, parallel)
+            if (row is not None and row['slot'] is not None
+                    and (kind == 'desktop' or row['kind'] != 'desktop')):
+                raise ProviderDenied('Workspace busy; retirement required.')
+            if kind == 'desktop' and existing_bot is None:
+                existing_bot = self.channel(owner, 'bot')
+            if kind == 'desktop' and existing_bot is not None:
+                if self.coexisting(dict(existing_bot)) is not True:
+                    raise ProviderDenied('Existing bot channel is not eligible to coexist.')
+            if kind == 'bot':
+                turn = self._execute(
+                    AdmissionOperation.ACQUIRE_FREE_SELECT,
+                    (binding,)).fetchone()
+                if turn is None:
+                    if row is not None and row['slot'] is not None:
+                        raise ProviderDenied('Workspace busy; retirement required.')
+                    return None
+            generation = self.current_generation(owner)
+            if row is not None and generation < row['generation']:
+                raise ProviderDenied('Host generation regressed.')
+            if any(item['generation'] != generation for item in parallel):
+                # A parallel slot of another generation waits for its retirement.
+                raise ProviderDenied('Workspace busy; retirement required.')
+            if kind == 'bot':
+                context = self._queued_bot_context(owner, turn)
+                slot = turn['id']
+                if row is not None and row['slot'] is not None:
+                    candidate = {
+                        'owner': dict(owner), 'generation': generation,
+                        'slot': slot, 'kind': 'bot', 'context': context,
+                        'channel_class': 'coexisting',
+                    }
+                    if (row['kind'] != 'desktop'
+                            or self.coexisting(candidate) is not True):
+                        raise ProviderDenied('Workspace busy; retirement required.')
+                    if (not callable(self.coexisting_use)
+                            or self.coexisting_use(dict(candidate)) is not True):
+                        raise ProviderDenied('The coexisting use was not retained.')
+                    self._execute(
+                        AdmissionOperation.ACQUIRE_INSERT_2,
+                        (owner['workspace'], binding, generation, slot,
+                         json.dumps(context, sort_keys=True, separators=(',', ':'))))
+                    self._execute(
+                        AdmissionOperation.ACQUIRE_UPDATE,
+                        (slot,))
+                    if self.current_generation(owner) != generation:
+                        raise ProviderDenied('Host generation changed during admission.')
+                    self.check(owner, 'acquire-bot')
+                    return candidate
+                self._execute(AdmissionOperation.ACQUIRE_UPDATE, (slot,))
+            else:
+                if row is not None and row['slot'] is not None:
+                    raise ProviderDenied('Workspace busy; retirement required.')
+                context, slot = None, str(uuid4())
+            # Both modes claim the same durable row before any guest effect.
+            self._execute(AdmissionOperation.ACQUIRE_INSERT, (owner['workspace'], binding, generation, slot, kind))
+            if self.current_generation(owner) != generation:
+                raise ProviderDenied('Host generation changed during admission.')
+            self.check(owner, 'acquire-' + kind)
+            return {'owner': dict(owner), 'generation': generation, 'slot': slot, 'kind': kind, 'context': context}
+
+    def _queued_bot_context(self, owner, turn):
+        """The closed bot context of a queued turn, checked as dispatch authority."""
+        retained = json.loads(turn['context'])
+        extras = set(retained) - BOT_CONTEXT_FIELDS if isinstance(retained, dict) else None
+        if (extras is None or not BOT_CONTEXT_FIELDS <= set(retained)
+                or extras not in ({'manual_handoff'}, *QUEUED_FLAG_SETS)
+                or retained.get('read_only', True) is not True
+                or retained.get('background', True) is not True):
+            raise ProviderDenied('Invalid queued context.')
+        if 'manual_handoff' in retained:
+            desktop = retained['manual_handoff']
+            if desktop is not None:
+                if (not isinstance(desktop, dict)
+                        or set(desktop) != {'generation', 'slot'}
+                        or type(desktop['generation']) is not int
+                        or desktop['generation'] < 1):
+                    raise ProviderDenied('Invalid queued desktop handoff.')
+                identifier(desktop['slot'])
+        # The handoff receipt stays on the durable turn only.
+        # Every bot authority consumer expects the original closed context.
+        context = {field: retained[field] for field in BOT_CONTEXT_FIELDS}
+        self.check(owner, 'dispatch', context)
+        return context
+
+    def _acquire_parallel(self, owner, binding, row, parallel):
+        """ADR 0300 step 4: admit the oldest queued turn of a conversation with no admitted turn beside the
+        bot slot of this workspace, at its generation, when the host says the turn may run beside it.
+        The caller holds the workspace lock and the transaction."""
+        turn = self._execute(AdmissionOperation.ACQUIRE_FREE_SELECT, (binding,)).fetchone()
+        if turn is None:
+            raise ProviderDenied('Workspace bot channel is busy.')
+        generation = self.current_generation(owner)
+        if generation != row['generation'] or any(item['generation'] != generation for item in parallel):
+            raise ProviderDenied('Workspace bot channel is busy.')
+        context = self._queued_bot_context(owner, turn)
+        candidate = {'owner': dict(owner), 'generation': generation, 'slot': turn['id'], 'kind': 'bot',
+                     'context': context, 'channel_class': 'parallel'}
+        if self.parallel(deepcopy(candidate)) is not True:
+            raise ProviderDenied('Workspace bot channel is busy.')
+        self._execute(AdmissionOperation.PARALLEL_INSERT,
+                      (owner['workspace'], binding, generation, turn['id'],
+                       json.dumps(context, sort_keys=True, separators=(',', ':'))))
+        self._execute(AdmissionOperation.ACQUIRE_UPDATE, (turn['id'],))
+        if self.current_generation(owner) != generation:
+            raise ProviderDenied('Host generation changed during admission.')
+        self.check(owner, 'acquire-bot')
+        return candidate
+
+    def reserve_repair(self, owner, command, expected_generation, context=None):
+        """Reserve the workspace slot for a generation-bound repair command."""
+        identifier(command)
+        if type(expected_generation) is not int or expected_generation < 0:
+            raise ProviderDenied('Invalid repair generation.')
+        self.check(owner, 'repair', context)
+        binding = owner_checked(owner)
+        encoded_context = json.dumps(context, sort_keys=True, separators=(',', ':'))
+        with self.workspace_lock(owner), self.transaction(owner):
+            self._admission_open()
+            row = self.workspace(owner)
+            if self.channels(owner) and (row is None or row['kind'] != 'repair'):
+                raise ProviderDenied('Workspace busy; retirement required.')
+            if row is not None:
+                if row['owner'] != binding:
+                    raise ProviderDenied('Workspace not found.')
+                if row['slot'] is not None:
+                    if (row['slot'] != command or row['kind'] != 'repair'
+                            or row['generation'] != expected_generation):
+                        raise ProviderDenied('Workspace busy; retirement required.')
+                    self.check(owner, 'repair', context)
+                    claim = self._execute(
+                        AdmissionOperation.RESERVE_REPAIR_SELECT,
+                        (owner['workspace'], command)).fetchone()
+                    if (claim is None or claim['owner'] != binding
+                            or claim['generation'] != expected_generation
+                            or claim['context'] != encoded_context):
+                        raise ProviderDenied('Conflicting repair reservation.')
+                    return {'owner': dict(owner), 'generation': expected_generation,
+                            'slot': command, 'kind': 'repair', 'context': context}
+            generation = self.generation(owner)
+            if generation != expected_generation:
+                raise ProviderDenied('Repair generation is stale.')
+            self._execute(AdmissionOperation.ACQUIRE_INSERT,
+                (owner['workspace'], binding, generation, command, 'repair'))
+            if self.generation(owner) != generation:
+                raise ProviderDenied('Host generation changed during repair admission.')
+            self.check(owner, 'repair', context)
+            self._execute(AdmissionOperation.RESERVE_REPAIR_INSERT,
+                            (owner['workspace'], command, binding, generation, encoded_context))
+            return {'owner': dict(owner), 'generation': generation,
+                    'slot': command, 'kind': 'repair', 'context': context}
+
+    def advance_repair_after_fence(self, owner, command, source_generation, stopped_generation):
+        """Keep an exclusive maintenance claim across fencing an idle guest."""
+        identifier(command)
+        if (type(source_generation) is not int or type(stopped_generation) is not int
+                or stopped_generation != source_generation + 1):
+            raise ProviderDenied('Invalid fenced repair generation.')
+        binding = owner_checked(owner)
+        with self.workspace_lock(owner), self.transaction():
+            row = self.workspace(owner)
+            claim = self._execute(
+                AdmissionOperation.RESERVE_REPAIR_SELECT,
+                (owner['workspace'], command)).fetchone()
+            if (row is None or row['owner'] != binding or row['slot'] != command
+                    or row['kind'] != 'repair' or claim is None or claim['owner'] != binding):
+                raise ProviderDenied('Repair admission not found.')
+            if row['generation'] == stopped_generation and claim['generation'] == stopped_generation:
+                return True
+            if (row['generation'] != source_generation or claim['generation'] != source_generation
+                    or self.channels(owner) or self.current_generation(owner) != stopped_generation
+                    or self.fenced({'owner': dict(owner), 'generation': source_generation,
+                                    'slot': command, 'kind': 'repair'}) is not True):
+                raise ProviderDenied('Idle generation fencing is unconfirmed.')
+            self._execute(AdmissionOperation.ADVANCE_REPAIR_AFTER_FENCE_UPDATE,
+                            (stopped_generation, owner['workspace'], command))
+            self._execute(AdmissionOperation.ADVANCE_REPAIR_AFTER_FENCE_UPDATE_2,
+                            (stopped_generation, owner['workspace'], command))
+            return True
+
+    def reject_queued(self, owner, turn, context):
+        """Trusted host recovery only; never authorize or interrupt a dispatch."""
+        identifier(turn)
+        binding = owner_checked(owner)
+        encoded = json.dumps(context, sort_keys=True, separators=(',', ':'))
+        with self.workspace_lock(owner), self.transaction(owner):
+            row = self._execute(AdmissionOperation.REJECT_QUEUED_SELECT,
+                                  (turn, binding)).fetchone()
+            if row is None or row['context'] != encoded:
+                raise ProviderDenied('Queued turn not found.')
+            if row['state'] != 'queued':
+                return False
+            self._execute(AdmissionOperation.REJECT_QUEUED_UPDATE, (turn,))
+            return True
+
+    def cancel(self, owner, turn, *, participant=False, administrator=False, attempting=None, committed=None):
+        """``participant`` is the member's own Cancel; ``administrator`` an authorized
+        administrator's Stop run of ADR 0195, whose eligibility the caller supplies.
+        ``attempting`` runs after authorization and before the cancellation lock or transaction.
+        Its absence is not evidence from an arbitrary or legacy implementation.
+        ``committed``, when given, is called with ``(state, changed, names)`` right after
+        the transaction commits and before the queue lock is released; ``changed`` says
+        whether this call moved a queued or admitted turn to its canceled state, and
+        ``names`` whether this administrator cancellation named a queued turn's end in
+        the same transaction (false when the host recorded a reason first, and always
+        false for an admitted turn, whose end is named only once its run stopped)."""
+        identifier(turn)
+        if type(participant) is not bool or type(administrator) is not bool or (participant and administrator):
+            raise ProviderDenied('Invalid cancellation attribution.')
+        if ((attempting is not None and not callable(attempting))
+                or (committed is not None and not callable(committed))):
+            raise ProviderDenied('Invalid cancellation report.')
+        self.check(owner, 'cancel')
+        if attempting is not None:
+            attempting()
+        with self.workspace_lock(owner):
+            with self.transaction(owner):
+                state, changed, names = self._cancel_in_transaction(owner, turn, participant, administrator)
+            if committed is not None:
+                committed(state, changed, names)
+        return state  # Active cancellation never clears the workspace slot.
+
+    def _cancel_in_transaction(self, owner, turn, participant, administrator):
+        row = self._execute(AdmissionOperation.REJECT_QUEUED_SELECT, (turn, owner_checked(owner))).fetchone()
+        if row is None:
+            raise ProviderDenied('Turn not found.')
+        state = {'queued': 'canceled', 'admitted': 'canceling'}.get(row['state'], row['state'])
+        self._execute(AdmissionOperation.CANCEL_IN_TRANSACTION_UPDATE, (state, turn))
+        names = False
+        if administrator and row['state'] in ('queued', 'admitted'):
+            # ADR 0195: named as the turn's end once the run is known to have
+            # stopped, as the member's own Cancel is; a prior reason stays.
+            binding = owner_checked(owner)
+            prior = self._execute(AdmissionOperation.CANCEL_IN_TRANSACTION_SELECT,
+                                    (turn, binding)).fetchone() is not None
+            self._execute(AdmissionOperation.CANCEL_IN_TRANSACTION_INSERT,
+                            (turn, binding, int(prior)))
+            if row['state'] == 'queued':
+                # A queued turn never ran, so this settlement names its end now. An
+                # admitted turn's end is known only once its run stopped.
+                names = self._settle_member_cancellation(
+                    binding, turn, replace=False) == STOPPED_BY_ADMINISTRATOR
+        if participant and row['state'] == 'queued':
+            # A queued turn never ran, so its cancellation is complete now.
+            self._name_member_cancellation(owner_checked(owner), turn, replace=False)
+        elif participant and row['state'] == 'admitted':
+            # An admitted run may still be running, so the
+            # member's cancellation is named only once the run is known to
+            # have stopped (``confirm_cancellation`` or retirement). A
+            # reason the host already recorded stays the turn's reason.
+            binding = owner_checked(owner)
+            prior = self._execute(AdmissionOperation.CANCEL_IN_TRANSACTION_SELECT,
+                                    (turn, binding)).fetchone() is not None
+            self._execute(AdmissionOperation.CANCEL_IN_TRANSACTION_INSERT_2,
+                            (turn, binding, int(prior)))
+        return state, row['state'] in ('queued', 'admitted'), names
+
+    def _name_member_cancellation(self, binding, turn, *, replace, code='canceled-by-member'):
+        from .denials import diagnostic
+        verb = 'INSERT OR REPLACE' if replace else 'INSERT OR IGNORE'
+        return self._execute((AdmissionOperation.DIAGNOSTIC_REPLACE_INSERT if replace else AdmissionOperation.DIAGNOSTIC_IGNORE_INSERT),
+                               (turn, binding, json.dumps(diagnostic(code)))).rowcount == 1
+
+    def _settle_member_cancellation(self, binding, turn, *, replace):
+        """Settle the turn's pending member or administrator cancellation once its run
+        stopped, and name the turn's end with it unless the host recorded a reason
+        first. Returns the code that named the turn, or None when none did."""
+        settled, named = False, None
+        for table, code in (('member_cancellations', 'canceled-by-member'),
+                            ('administrator_cancellations', STOPPED_BY_ADMINISTRATOR)):
+            pending = self._execute(self._cancellation_operation(table, 'read'),
+                                      (turn, binding)).fetchone()
+            if pending is None:
+                continue
+            self._execute(self._cancellation_operation(table, 'remove'), (turn,))
+            # The member's own Cancel, settled first, keeps its name.
+            if (not pending['prior'] and not settled
+                    and self._name_member_cancellation(binding, turn, replace=replace, code=code)):
+                named = code
+            settled = True
+        return named
+
+    def confirm_cancellation(self, owner, turn):
+        """The host stopped the run of a canceled turn. A report the host made of that
+        stop after the cancellation is replaced by the pending member or administrator
+        cancellation; a reason recorded before it is kept. Returns the code of the turn's
+        stored end after this settlement, read and checked in the same transaction (for
+        example ``STOPPED_BY_ADMINISTRATOR``), or None when no end is stored. A read that
+        fails rolls the settlement back."""
+        identifier(turn)
+        binding = owner_checked(owner)
+        with self.transaction(owner):
+            self._settle_member_cancellation(binding, turn, replace=True)
+            end = self._stored_end(binding, turn)
+            return end['code'] if end else None
+
+    def _dispatch_activation_check(self, claim):
+        if (type(claim) is not dict
+                or not {'owner', 'generation', 'slot', 'kind', 'context'} <= set(claim)
+                or set(claim) - {'owner', 'generation', 'slot', 'kind', 'context', 'channel_class'}
+                or claim['kind'] != 'bot'
+                or type(claim['generation']) is not int or claim['generation'] < 1
+                or type(claim['context']) is not dict
+                or set(claim['context']) != BOT_CONTEXT_FIELDS):
+            raise ProviderDenied('Exact bot activation claim required.')
+        identifier(claim['slot'])
+        owner = owner_checked(claim['owner'])
+        channel = self.bot_channel(claim['owner'], claim['slot'])
+        turn = self._execute(AdmissionOperation.DISPATCH_ACTIVATION_CHECK_SELECT,
+                               (claim['slot'],)).fetchone()
+        if (channel is None or channel['slot'] != claim['slot']
+                or channel['generation'] != claim['generation']
+                or channel['channel_class'] != claim.get('channel_class', 'exclusive')
+                or turn is None or turn['state'] != 'admitted' or turn['owner'] != owner
+                or {key: value for key, value in json.loads(turn['context']).items() if key in BOT_CONTEXT_FIELDS}
+                != claim['context']
+                or self.current_generation(claim['owner']) != claim['generation']):
+            raise ProviderDenied('Bot activation no longer admitted.')
+        self.check(claim['owner'], 'dispatch', claim['context'])
+
+    @contextmanager
+    def dispatch_activation(self, claim):
+        """Exclude fleet drain through delivery without blocking cancellation.
+
+        SQLite transactions cover only validation, never the launch callback.
+        """
+        claim = deepcopy(claim)
+        with self.fleet_lock():
+            with self.transaction():
+                self._dispatch_activation_check(claim)
+            yield
+            with self.transaction():
+                self._dispatch_activation_check(claim)
+
+    def _claim_channel(self, claim):
+        if claim['kind'] == 'bot' and isinstance(claim.get('slot'), str):
+            return self.bot_channel(claim['owner'], claim['slot'])
+        return self.channel(claim['owner'], claim['kind'])
+
+    def prepare(self, claim, prepare, *, previous_fenced=None):
+        """Prepare a claimed slot before any dispatch channel is granted.
+
+        The host may boot a stopped workspace into its next generation.
+        A changed generation requires proof that the previous one is fenced.
+        The workspace lock excludes cancellation until preparation is recorded.
+        No SQLite write transaction remains open during the host callback.
+        """
+        with self.workspace_lock(claim['owner']):
+            with self.transaction():
+                row = self.workspace(claim['owner'])
+                turn = self._execute(AdmissionOperation.PREPARE_SELECT, (claim['slot'],)).fetchone()
+                channel = self._claim_channel(claim)
+                if (channel is None or channel['slot'] != claim['slot']
+                        or channel['generation'] != claim['generation']
+                        or claim['kind'] not in ('bot', 'desktop')
+                        or (claim['kind'] == 'bot' and (turn is None or turn['state'] != 'admitted'))):
+                    raise ProviderDenied('Workspace preparation no longer admitted.')
+                action = 'dispatch' if claim['kind'] == 'bot' else 'acquire-desktop'
+                self.check(claim['owner'], action, claim['context'])
+            generation = prepare(dict(claim))
+            with self.transaction():
+                row = self.workspace(claim['owner'])
+                turn = self._execute(AdmissionOperation.PREPARE_SELECT, (claim['slot'],)).fetchone()
+                channel = self._claim_channel(claim)
+                if (channel is None or channel['slot'] != claim['slot']
+                        or channel['generation'] != claim['generation']
+                        or (claim['kind'] == 'bot' and (turn is None or turn['state'] != 'admitted'))):
+                    raise ProviderDenied('Workspace preparation no longer admitted.')
+                if (type(generation) is not int or generation < claim['generation']
+                        or generation != self.current_generation(claim['owner'])):
+                    raise ProviderDenied('Prepared host generation conflicts.')
+                proof = self.fenced if previous_fenced is None else previous_fenced
+                if (generation != claim['generation']
+                        and proof({key: claim[key] for key in ('owner', 'generation', 'slot', 'kind')}) is not True):
+                    raise ProviderDenied('Previous host generation is not fenced.')
+                if channel.get('channel_class') in ('coexisting', 'parallel'):
+                    if generation != claim['generation']:
+                        raise ProviderDenied('Coexisting channel cannot replace its workspace generation.')
+                else:
+                    self._execute(AdmissionOperation.ADVANCE_REPAIR_AFTER_FENCE_UPDATE,
+                        (generation, claim['owner']['workspace'], claim['slot']))
+                self.check(claim['owner'], action, claim['context'])
+                return {**claim, 'generation': generation}
+
+    def retire(self, owner, slot, *, requeue=False):
+        """Trusted controller cleanup; works after user authority is revoked.
+
+        The proof callback must verify actual host/channel fencing, not a caller
+        boolean, clock expiry, canceled status, or a later journal number alone.
+        ``requeue`` returns a bot turn to the queue instead of retiring it: for
+        the controller's reconcile of a turn whose dispatch never began (a
+        reminder wake admitted as the old world drained was retired with no run
+        and no diagnostic, 2026-09-21). A turn whose dispatch began is never
+        replayed.
+        """
+        identifier(slot)
+        with self.workspace_lock(owner), self.transaction(owner):
+            row = self.workspace(owner)
+            parallel = next((item for item in self.parallel_channels(owner) if item['slot'] == slot), None)
+            if parallel is not None:
+                # ADR 0300 step 4: the proof of a bot slot; the host released the turn and kept its
+                # generation, or the generation is fenced.
+                proof = {'owner': dict(owner), 'generation': parallel['generation'], 'slot': slot, 'kind': 'bot'}
+                if self.fenced(proof) is not True:
+                    raise RetirementPending('Workspace retirement unconfirmed.')
+                self._execute(AdmissionOperation.PARALLEL_DELETE, (owner['workspace'], slot))
+                self._execute(AdmissionOperation.RETIRE_UPDATE_2, ('queued' if requeue else 'retired', slot))
+                self._retire_turn(slot, only_unfinished=True)
+                return
+            extra = self._execute(
+                AdmissionOperation.RETIRE_SELECT,
+                (owner['workspace'], slot)).fetchone()
+            if extra is not None:
+                if extra['owner'] != owner_checked(owner):
+                    raise ProviderDenied('Admission not found.')
+                proof = {
+                    'owner': dict(owner), 'generation': extra['generation'],
+                    'slot': slot, 'kind': 'bot', 'channel_class': 'coexisting',
+                }
+                expected = {**proof, 'scope': 'channel', 'fenced': True}
+                if self.fenced(proof) != expected:
+                    raise RetirementPending('Workspace retirement unconfirmed.')
+                self._execute(
+                    AdmissionOperation.RETIRE_DELETE,
+                    (owner['workspace'], slot))
+                self._retire_turn(slot)
+                return
+            if row is None or row['slot'] != slot:
+                raise ProviderDenied('Admission not found.')
+            if row['kind'] == 'repair':
+                raise ProviderDenied('Repair admission requires release_repair.')
+            proof = {'owner': dict(owner), 'generation': row['generation'], 'slot': slot, 'kind': row['kind']}
+            other = self.channel(owner, 'bot' if row['kind'] == 'desktop' else 'desktop')
+            result = self.fenced(proof)
+            expected = {**proof, 'scope': 'channel', 'fenced': True}
+            if other is not None:
+                confirmed = result == expected
+            elif row['kind'] == 'desktop':
+                # A closed viewer leaves its eligible guest running (ADR 0041), so the
+                # guardian's exact channel receipt retires the desktop slot as it does
+                # beside a bot (ADR 0047); a stopped generation still proves it too.
+                # Without this the slot stayed reserved behind a closed desktop and
+                # every later bot turn waited on it (2026-09-23).
+                confirmed = result is True or result == expected
+            else:
+                confirmed = result is True
+            host_generation = None
+            if not confirmed and other is None and row['kind'] == 'bot':
+                host_generation = self._unbooted_generation(proof, result)
+                confirmed = host_generation is not None
+            if not confirmed:
+                raise RetirementPending('Workspace retirement unconfirmed.')
+            if host_generation is None:
+                self._execute(AdmissionOperation.RETIRE_UPDATE,
+                                (owner['workspace'], slot))
+            if row['kind'] == 'bot':
+                self._execute(AdmissionOperation.RETIRE_UPDATE_2,
+                                ('queued' if requeue else 'retired', slot))
+                self._retire_turn(slot, only_unfinished=True)
+            if host_generation is not None:
+                # ADR 0243: the row returns to the host's generation, because the
+                # next acquire compares the two. The database accepts this decrease
+                # only after the turn row changed in this transaction.
+                self._execute(AdmissionOperation.COMPLETE_STOPPED_MAINTENANCE_UPDATE,
+                                (host_generation, owner['workspace'], slot))
+
+    @staticmethod
+    def _unbooted_generation(proof, result):
+        """Return the host generation from an exact unbooted receipt, or None.
+
+        ADR 0243: a deferred turn claims the generation that its first guest
+        call would boot. Only the host can prove that the boot did not occur.
+        """
+        if not isinstance(result, dict):
+            return None
+        generation = result.get('host_generation')
+        if (type(generation) is not int or generation < 1
+                or generation != proof['generation'] - 2
+                or result != {**proof, 'scope': 'unbooted', 'fenced': True,
+                              'host_generation': generation}):
+            return None
+        return generation
+
+    def _retire_turn(self, slot, *, only_unfinished=False):
+        """Retire a fenced bot turn. A member's pending cancellation
+        of it is now known to have stopped the run, unless the host recorded a
+        reason first."""
+        turn = self._execute(AdmissionOperation.RETIRE_TURN_SELECT, (slot,)).fetchone()
+        if turn is None or (only_unfinished and turn['state'] in ('queued', 'retired')):
+            return
+        if turn['state'] == 'canceling':
+            self._settle_member_cancellation(turn['owner'], slot, replace=False)
+        self._execute(AdmissionOperation.RETIRE_TURN_UPDATE, (slot,))
+
+    def retire_generation(self, owner, generation):
+        """Atomically clear both locators only after exact whole-generation fencing."""
+        if type(generation) is not int or generation < 1:
+            raise ProviderDenied('Invalid retirement generation.')
+        with self.workspace_lock(owner), self.transaction(owner):
+            channels = self.channels(owner)
+            if not channels or any(item['generation'] != generation for item in channels.values()):
+                raise ProviderDenied('Generation channel set is unavailable.')
+            proof = {
+                'owner': dict(owner), 'generation': generation,
+                'kind': 'generation', 'slots': sorted(
+                    item['slot'] for item in channels.values()),
+            }
+            if self.fenced(proof) is not True:
+                raise RetirementPending('Workspace generation retirement unconfirmed.')
+            for item in channels.values():
+                if item['kind'] == 'bot':
+                    self._retire_turn(item['slot'])
+            self._execute(
+                AdmissionOperation.RETIRE_GENERATION_DELETE, (owner['workspace'],))
+            self._execute(
+                AdmissionOperation.PARALLEL_GENERATION_DELETE, (owner['workspace'],))
+            self._execute(
+                AdmissionOperation.RETIRE_GENERATION_UPDATE,
+                (owner['workspace'],))
+
+    def release_repair(self, owner, command):
+        """Release a repair slot only after independent fencing confirmation."""
+        identifier(command)
+        binding = owner_checked(owner)
+        with self.workspace_lock(owner), self.transaction(owner):
+            row = self.workspace(owner)
+            if row is None or row['slot'] != command or row['kind'] != 'repair':
+                tombstone = self._execute(
+                    AdmissionOperation.RELEASE_REPAIR_SELECT,
+                    (owner['workspace'], command)).fetchone()
+                if tombstone is not None and tombstone['owner'] == binding:
+                    return json.loads(tombstone['result'])
+                raise ProviderDenied('Repair admission not found.')
+            proof = {'owner': dict(owner), 'generation': row['generation'],
+                     'slot': command, 'kind': 'repair'}
+            if self.fenced(proof) is not True:
+                raise RetirementPending('Repair retirement unconfirmed.')
+            result = {'released': True, 'generation': row['generation'], 'slot': command,
+                      'kind': 'repair'}
+            self._execute(AdmissionOperation.RELEASE_REPAIR_INSERT,
+                            (owner['workspace'], command, binding,
+                             json.dumps(result, sort_keys=True, separators=(',', ':'))))
+            self._execute(AdmissionOperation.RELEASE_REPAIR_DELETE,
+                            (owner['workspace'], command))
+            self._execute(AdmissionOperation.RETIRE_UPDATE,
+                            (owner['workspace'], command))
+            return result
+
+    def complete_reset(self, claim, stopped: MaintenanceStopped):
+        return self._complete_stopped_maintenance(claim, stopped, 'reset', 'completed')
+
+    def fail_restart(self, claim, stopped: MaintenanceStopped):
+        return self._complete_stopped_maintenance(claim, stopped, 'restart', 'failed')
+
+    def _complete_stopped_maintenance(self, claim, stopped, mode, status):
+        """Retain a terminal receipt after exact, independently fenced cleanup."""
+        self.require_repair(claim)
+        owner, command = claim['owner'], claim['slot']
+        binding = owner_checked(owner)
+        with self.workspace_lock(owner), self.transaction(owner):
+            row = self.workspace(owner)
+            retained = self._execute(
+                AdmissionOperation.COMPLETE_STOPPED_MAINTENANCE_SELECT,
+                (owner['workspace'], command)).fetchone()
+            if (row is None or row['owner'] != binding or row['slot'] != command
+                    or row['kind'] != 'repair' or row['generation'] != claim['generation']
+                    or retained is None or json.loads(retained['context']) != claim['context']
+                    or claim['context'].get('mode') != mode or self.channels(owner)):
+                raise ProviderDenied('Maintenance completion unavailable.')
+            generation = stopped(claim)
+            current = self.current_generation(owner)
+            if (type(generation) is not int or not 0 <= generation < current
+                    or current <= claim['generation']):
+                raise ProviderDenied('Stopped maintenance completion unconfirmed.')
+            result = {'released': True, 'generation': generation, 'slot': command,
+                      'kind': 'repair', 'context': claim['context'], 'status': status}
+            self._execute(AdmissionOperation.RELEASE_REPAIR_INSERT,
+                (owner['workspace'], command, binding,
+                 json.dumps(result, sort_keys=True, separators=(',', ':'))))
+            self._execute(AdmissionOperation.RELEASE_REPAIR_DELETE,
+                            (owner['workspace'], command))
+            self._execute(AdmissionOperation.COMPLETE_STOPPED_MAINTENANCE_UPDATE,
+                            (generation, owner['workspace'], command))
+            return result
+
+    def complete_restart(self, claim, started: RestartStarted):
+        """Release exact maintenance only after trusted successor verification.
+
+        ``started(claim)`` independently proves the running successor, unchanged
+        disk, derived boot command and prior resource fencing. It returns its
+        generation. The callback is trusted host code, never a client value.
+        """
+        self.require_repair(claim)
+        owner, command = claim['owner'], claim['slot']
+        binding = owner_checked(owner)
+        with self.workspace_lock(owner), self.transaction(owner):
+            row = self.workspace(owner)
+            retained = self._execute(
+                AdmissionOperation.COMPLETE_STOPPED_MAINTENANCE_SELECT,
+                (owner['workspace'], command)).fetchone()
+            if (row is None or row['owner'] != binding or row['slot'] != command
+                    or row['kind'] != 'repair' or row['generation'] != claim['generation']
+                    or retained is None or json.loads(retained['context']) != claim['context']
+                    or claim['context'].get('mode') != 'restart' or self.channels(owner)):
+                raise ProviderDenied('Restart admission unavailable.')
+            generation = started(claim)
+            if (type(generation) is not int or generation <= claim['generation']
+                    or generation != self.current_generation(owner)):
+                raise ProviderDenied('Restart completion unconfirmed.')
+            result = {'released': True, 'generation': generation, 'slot': command,
+                      'kind': 'repair', 'context': claim['context']}
+            self._execute(AdmissionOperation.RELEASE_REPAIR_INSERT,
+                (owner['workspace'], command, binding,
+                 json.dumps(result, sort_keys=True, separators=(',', ':'))))
+            self._execute(AdmissionOperation.RELEASE_REPAIR_DELETE,
+                            (owner['workspace'], command))
+            self._execute(AdmissionOperation.COMPLETE_STOPPED_MAINTENANCE_UPDATE,
+                            (generation, owner['workspace'], command))
+            return result
+
+    def cancel_repair(self, owner, command, receipt=None):
+        """Drop a reservation whose provider intent was never durably created.
+
+        With ``receipt`` the command keeps that terminal result, so a replay of it reads its
+        failure and never runs again."""
+        identifier(command)
+        with self.workspace_lock(owner), self.transaction(owner):
+            row = self.workspace(owner)
+            if row is None or row['slot'] != command or row['kind'] != 'repair':
+                raise ProviderDenied('Repair admission not found.')
+            if receipt is not None:
+                self._execute(AdmissionOperation.RELEASE_REPAIR_INSERT,
+                    (owner['workspace'], command, owner_checked(owner),
+                     json.dumps({'released': True, 'generation': row['generation'], 'slot': command,
+                                 'kind': 'repair', **receipt}, sort_keys=True, separators=(',', ':'))))
+            self._execute(AdmissionOperation.RELEASE_REPAIR_DELETE,
+                            (owner['workspace'], command))
+            self._execute(AdmissionOperation.RETIRE_UPDATE,
+                            (owner['workspace'], command))
+            return {'released': True, 'generation': row['generation'], 'slot': command,
+                    'kind': 'repair'}
+
+    def resume_repair(self, owner, command, expected_generation, context=None):
+        """Reopen an exact retained repair for cleanup after authority changes.
+
+        This path proves the durable claim and deliberately skips current
+        eligibility; forward commit still calls require_repair.
+        """
+        identifier(command)
+        if type(expected_generation) is not int or expected_generation < 0:
+            raise ProviderDenied('Invalid repair generation.')
+        binding = owner_checked(owner)
+        encoded_context = json.dumps(context, sort_keys=True, separators=(',', ':'))
+        with self.workspace_lock(owner), self.transaction():
+            row = self.workspace(owner)
+            claim = self._execute(
+                AdmissionOperation.RESERVE_REPAIR_SELECT,
+                (owner['workspace'], command)).fetchone()
+            if (row is None or row['owner'] != binding or row['slot'] != command
+                    or row['kind'] != 'repair' or row['generation'] != expected_generation
+                    or claim is None or claim['owner'] != binding
+                    or claim['generation'] != expected_generation
+                    or claim['context'] != encoded_context):
+                raise ProviderDenied('Retained repair admission unavailable.')
+            return {'owner': dict(owner), 'generation': expected_generation,
+                    'slot': command, 'kind': 'repair', 'context': context}
+
+    def require_repair(self, claim):
+        """Revalidate one exact repair slot and its current trusted authority."""
+        if (type(claim) is not dict
+                or set(claim) != {'owner', 'generation', 'slot', 'kind', 'context'}
+                or claim.get('kind') != 'repair'):
+            raise ProviderDenied('Repair admission unavailable.')
+        identifier(claim['slot'])
+        with self.workspace_lock(claim['owner']), self.transaction():
+            row = self.workspace(claim['owner'])
+            if (row is None or row['slot'] != claim['slot'] or row['kind'] != 'repair'
+                    or row['generation'] != claim['generation']):
+                raise ProviderDenied('Repair admission unavailable.')
+            self.check(claim['owner'], 'repair', claim['context'])
+            return True

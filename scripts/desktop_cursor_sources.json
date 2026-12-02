@@ -1,0 +1,52 @@
+{
+  "wayland-1.23.1": {
+    "url": "https://gitlab.freedesktop.org/wayland/wayland/-/archive/1.23.1/wayland-1.23.1.tar.gz",
+    "file": "wayland-1.23.1.tar",
+    "sha256": "158ec49af498f2558c7fbf7e8b070d010d4e270cc6076003a18a6c813f87e244"
+  },
+  "wayland-protocols-1.41": {
+    "url": "https://gitlab.freedesktop.org/wayland/wayland-protocols/-/archive/1.41/wayland-protocols-1.41.tar.gz",
+    "file": "wayland-protocols-1.41.tar",
+    "sha256": "f25b0d00f3c610158b00b57b1b7b6e59c4bfd4d91aed46f24d9eba7acf220788"
+  },
+  "libdrm-2.4.124": {
+    "url": "https://dri.freedesktop.org/libdrm/libdrm-2.4.124.tar.xz",
+    "file": "libdrm-2.4.124.tar",
+    "sha256": "ac36293f61ca4aafaf4b16a2a7afff312aa4f5c37c9fbd797de9e3c0863ca379"
+  },
+  "pixman-0.44.2": {
+    "url": "https://cairographics.org/releases/pixman-0.44.2.tar.gz",
+    "file": "pixman-0.44.2.tar",
+    "sha256": "6349061ce1a338ab6952b92194d1b0377472244208d47ff25bef86fc71973466"
+  },
+  "wlroots-0.19.2": {
+    "url": "https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.19.2/wlroots-0.19.2.tar.gz",
+    "file": "wlroots-0.19.2.tar",
+    "sha256": "f0530ecaa8739d15f97bd1e1edddb77e281d57e42d4263fccb67157f71730d17"
+  },
+  "labwc-0.9.1": {
+    "url": "https://codeload.github.com/labwc/labwc/tar.gz/refs/tags/0.9.1",
+    "file": "labwc-0.9.1.tar",
+    "sha256": "bf7a245d5fc5665329b3f5c9cb589eb33e658b8eb638cf4f4c9ad68f4b5979f0"
+  },
+  "libinput-1.26.2": {
+    "url": "https://gitlab.freedesktop.org/libinput/libinput/-/archive/1.26.2/libinput-1.26.2.tar.gz",
+    "file": "libinput-1.26.2.tar",
+    "sha256": "5c1c4150f217fea1db2d1fd88e2607b2f1928cfde65c34da65a9f24dcfd69464"
+  },
+  "aml-1.0.0": {
+    "url": "https://codeload.github.com/any1/aml/tar.gz/refs/tags/v1.0.0",
+    "file": "aml-1.0.0.tar",
+    "sha256": "b2b8f743213af39f40e8bc611147d69e2ea9e010b9b19cb65246582338f28d96"
+  },
+  "neatvnc-1.0.3": {
+    "url": "https://codeload.github.com/any1/neatvnc/tar.gz/refs/tags/v1.0.3",
+    "file": "neatvnc-1.0.3.tar",
+    "sha256": "7a54d1b950f8898ea4be0f9b0e0d3ab4065812a8f6517707a8e02a384fe9af4a"
+  },
+  "wayvnc-0.10.2": {
+    "url": "https://codeload.github.com/any1/wayvnc/tar.gz/refs/tags/v0.10.2",
+    "file": "wayvnc-0.10.2.tar",
+    "sha256": "a85c6556a249b631551213f1e0fc20861458aea381996fd30a11fea431a465f9"
+  }
+}

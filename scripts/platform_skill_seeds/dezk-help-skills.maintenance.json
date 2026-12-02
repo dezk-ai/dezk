@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "skill": "dezk-help-skills",
+  "bundle": "scripts/platform_skill_seeds/dezk-help-skills/SKILL.md",
+  "owners": [
+    "Product maintainers",
+    "Skill maintainers"
+  ],
+  "qualification_limit": "Source seed only. Publication requires scanning and qualification of the exact digest. Workflow checks verify application behavior, not model compliance, publication, or an operating-system boundary.",
+  "sections": [
+    {
+      "heading": "See and change an agent's skills",
+      "sources": [
+        "frontend/src/skills.tsx",
+        "frontend/src/chat-commands.ts",
+        "frontend/src/skill-pane.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "skills drawer: one list has one switch for each skill of an owned agent"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "the bot panel removes a curated Hub skill through the catalog action"
+        }
+      ]
+    },
+    {
+      "heading": "Use a skill now",
+      "sources": [
+        "frontend/src/chat-commands.ts",
+        "frontend/src/bots.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "skill commands: /daily-brief sends the fixed wording, and other names are plain text"
+        }
+      ]
+    },
+    {
+      "heading": "Find a skill",
+      "sources": [
+        "frontend/src/skills.tsx",
+        "tenancy/skill_hub_views.py"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "skills drawer: one list has one switch for each skill of an owned agent"
+        }
+      ]
+    },
+    {
+      "heading": "Make a skill with /learn",
+      "sources": [
+        "frontend/src/skill-draft.tsx",
+        "frontend/src/chat-commands.ts"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "ADR 0202: the draft card shows the full text and only Save writes the skill"
+        }
+      ]
+    },
+    {
+      "heading": "Keep your own skills",
+      "sources": [
+        "frontend/src/personal-skills.tsx",
+        "frontend/src/skill-pane.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "ADR 0202: Your skills creates, edits, selects, and deletes a personal skill"
+        }
+      ]
+    },
+    {
+      "heading": "Handle failures",
+      "sources": [
+        "frontend/src/skills.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "skills: existing attachment controls remain available, with no separate Hub link"
+        }
+      ]
+    }
+  ]
+}

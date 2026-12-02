@@ -1,0 +1,296 @@
+from datetime import timedelta
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.core.exceptions import ValidationError
+from django.test import Client, TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from publication.models import AuthorityRecord, TenantAuthority
+from .groups import active_memberships, remove_group, save_group
+from .group_views import group_snapshot
+from .group_model_policy import effective_group_model, save_group_model_policy
+from .hostname_policy import create_hostname_policy, current_hostname_policy, generation_policy_source
+from .managed_policy import resolve_subject_policy
+from .models import Membership, Organization, PolicyProfile, PolicyTeamMembership, Team, User
+from .model_selection import select_model
+from .membership_test_fixtures import cutover_roles
+
+
+class GroupSettingsTests(TestCase):
+    def setUp(self):
+        self.org = Organization.objects.create(name='Company', slug='company')
+        self.admin = cutover_roles(Membership.objects.create(organization=self.org, role=Membership.Role.SECURITY_ADMIN,
+            user=User.objects.create_user(username='admin')))
+        self.person = Membership.objects.create(organization=self.org, user=User.objects.create_user(username='member'))
+        self.foreign = Membership.objects.create(organization=Organization.objects.create(name='Elsewhere', slug='elsewhere'),
+            user=User.objects.create_user(username='foreign'))
+        self.client.force_login(self.admin.user)
+        dims = [{'name': 'operations', 'type': 'allowed-set', 'value': ['bot:dispatch']}]
+        PolicyProfile.objects.create(organization=self.org, revision=1, company_defaults=dims,
+            platform_envelope=dims, team_delegation_ceiling=dims)
+        TenantAuthority.objects.create(organization=self.org, current_revision=1)
+        # ADR 0200: the company's model choices are its registered endpoints.
+        from .model_endpoints import register_model_endpoint
+        register = lambda label, origin: register_model_endpoint(
+            self.admin, label=label, kind='openai', base_url=origin, model=label + '-model',
+            context_tokens=131072, max_output_tokens=4096)
+        self.qwen_endpoint = register('qwen', 'https://qwen.example.test')
+        self.spark_endpoint = register('spark', 'https://spark.example.test')
+        self.qwen, self.spark = f'endpoint:{self.qwen_endpoint.pk}', f'endpoint:{self.spark_endpoint.pk}'
+
+    def create(self, **changes):
+        return save_group(self.admin, **{'name': 'Research', 'subjects': [str(self.person.pk)], **changes})
+
+    def test_snapshot_flags_read_current_authority_once(self):
+        # The five editor flags share one capability read.
+        import tenancy.capabilities as capabilities
+        with patch.object(capabilities, 'current_member', wraps=capabilities.current_member) as current:
+            snapshot = group_snapshot(self.admin)
+        flags = {name: snapshot[name] for name in ('can_manage_models', 'can_manage_security', 'can_manage_network',
+                                                   'can_manage_members', 'can_manage_sharing')}
+        self.assertEqual(flags, {name: True for name in flags})
+        self.assertLessEqual(current.call_count, 2)
+        self.assertEqual(self.client.get(reverse('model-access')).json()['can_manage'], True)
+        self.client.force_login(self.person.user)
+        self.assertEqual(self.client.get(reverse('model-access')).status_code, 404)
+
+
+    def test_one_mapping_names_each_group_model_keys_transport(self):
+        from .group_model_policy import key_transport
+        # ADR 0200: only a registered endpoint is a transport; removed choices name none.
+        self.assertEqual([key_transport(key) for key in ('local:qwen', 'anthropic-direct', f'endpoint:{uuid4()}',
+                                                         'runtime-default', None)],
+                         [None, None, 'endpoint', None, None])
+
+    def test_creation_and_removal_use_existing_membership_and_audited_outbox(self):
+        group = self.create()
+        self.assertEqual(list(active_memberships(group).values_list('subject_id', flat=True)), [self.person.pk])
+        # docs/editions.md: only an extension adds the provider write operations; the open edition adds none.
+        from .test_managed_policy import connector_write_operations
+        google = connector_write_operations()
+        self.assertEqual({d.name: d.value for d in resolve_subject_policy(self.person).policy.dimensions}['operations'],
+                         tuple(sorted({'bot:dispatch'} | google)))
+        record = AuthorityRecord.objects.latest('revision')
+        self.assertEqual(record.payload['members'], [str(self.person.pk)])
+        self.assertFalse(record.audit_acknowledged)
+        self.assertFalse(record.published)
+        saved = save_group(self.admin, group=str(group.pk), expected_revision=group.revision, name='Research', subjects=[])
+        self.assertGreater(saved.revision, group.revision)
+        self.assertFalse(active_memberships(saved).exists())
+        self.assertEqual(PolicyTeamMembership.objects.filter(team=group).count(), 1)
+        self.assertIsNotNone(PolicyTeamMembership.objects.get(team=group).expires_at)
+        self.assertEqual(AuthorityRecord.objects.latest('revision').payload['previous_members'], [str(self.person.pk)])
+
+    def test_remove_group_retires_access_and_preserves_history(self):
+        group = self.create()
+        original_name = group.name
+        removed = remove_group(self.admin, str(group.pk), expected_revision=group.revision)
+        self.assertFalse(removed.active)
+        self.assertFalse(active_memberships(removed).exists())
+        self.assertTrue(PolicyTeamMembership.objects.filter(team=removed).exists())
+        self.assertEqual(AuthorityRecord.objects.latest('revision').payload['previous_name'], original_name)
+        self.assertFalse(any(row['id'] == str(group.pk) for row in group_snapshot(self.admin)['groups']))
+        replacement = self.create()
+        self.assertEqual(replacement.name, original_name)
+        with self.assertRaises(ValidationError):
+            remove_group(self.admin, str(group.pk), expected_revision=group.revision)
+
+    def network_policy(self, **grants):
+        return create_hostname_policy(self.admin, mode='team-only', company_defaults=[],
+            company_restrictions=[], company_locks=[], **{'team_grants': {}, **grants})
+
+    def test_remove_group_is_refused_while_the_network_policy_grants_to_it(self):
+        group = self.create()
+        rule = {'cidr': '203.0.113.10/32', 'protocol': 'tcp', 'port_start': 1194, 'port_end': 1194}
+        self.network_policy(team_grants={str(group.pk): ['vpn.example.com']},
+                            team_address_grants={str(group.pk): [rule]})
+        row = next(row for row in group_snapshot(self.admin)['groups'] if row['id'] == str(group.pk))
+        self.assertEqual((row['hostnames'], row['address_grants']), (['vpn.example.com'], 1))
+        with self.assertRaisesMessage(ValidationError, 'still grants 1 hostname and 1 IP address rule'):
+            remove_group(self.admin, str(group.pk), expected_revision=group.revision)
+        group.refresh_from_db()
+        self.assertTrue(group.active)
+        self.assertTrue(active_memberships(group).exists())
+        self.network_policy(team_address_grants={str(group.pk): [rule]})
+        with self.assertRaisesMessage(ValidationError, 'still grants 1 IP address rule in'):
+            remove_group(self.admin, str(group.pk), expected_revision=group.revision)
+        self.network_policy()
+        self.assertFalse(remove_group(self.admin, str(group.pk), expected_revision=group.revision).active)
+
+
+    def test_network_page_names_removed_groups_the_saved_policy_still_grants_to(self):
+        from .network_view import retired_policy_teams
+        group, kept = self.create(), self.create(name='Kept')
+        rule = {'cidr': '203.0.113.10/32', 'protocol': 'tcp', 'port_start': 1194, 'port_end': 1194}
+        self.network_policy(team_grants={str(kept.pk): ['kept.example.com']},
+                            team_address_grants={str(group.pk): [rule]})
+        self.assertEqual(retired_policy_teams(current_hostname_policy(self.org)), [])
+        # A group removed before removal checked grants left its rule behind.
+        Team.objects.filter(pk=group.pk).update(active=False)
+        self.assertEqual(retired_policy_teams(current_hostname_policy(self.org)), [str(group.pk)])
+        with self.assertRaisesMessage(ValidationError, 'unavailable group'):
+            self.network_policy(team_address_grants={str(group.pk): [rule]})
+        self.network_policy(team_address_grants={str(kept.pk): [rule]})
+        self.assertEqual(retired_policy_teams(current_hostname_policy(self.org)), [])
+
+    def test_remove_group_form_requires_current_revision_and_admin(self):
+        group = self.create()
+        url = reverse('company-groups')
+        self.assertRedirects(self.client.post(url, {'remove_group': str(group.pk), 'revision': '0'}),
+                             reverse('home'), fetch_redirect_response=False)
+        self.assertNotEqual(self.client.session['settings_notice'], 'Group removed. Its access ends within a few minutes.')
+        group.refresh_from_db()
+        self.assertTrue(group.active)
+        self.client.force_login(self.person.user)
+        self.assertEqual(self.client.post(url, {
+            'remove_group': str(group.pk), 'revision': str(group.revision)}).status_code, 404)
+        self.client.force_login(self.admin.user)
+        self.assertEqual(self.client.post(url, {
+            'remove_group': str(group.pk), 'revision': str(group.revision)}).status_code, 302)
+        group.refresh_from_db()
+        self.assertFalse(group.active)
+
+    def test_role_tenant_and_stale_revision_are_checked_without_mutation(self):
+        group = self.create()
+        count = AuthorityRecord.objects.count()
+        bad = [(self.person, {}), (self.admin, {'subjects': [str(self.foreign.pk)]}),
+               (self.admin, {'group': str(uuid4()), 'expected_revision': group.revision}),
+               (self.admin, {'group': str(group.pk), 'expected_revision': 0})]
+        for actor, change in bad:
+            with self.subTest(change=change), self.assertRaises(ValidationError):
+                save_group(actor, **{'name': 'Another', 'subjects': [], **change})
+        Membership.objects.filter(pk=self.admin.pk).update(status=Membership.Status.SUSPENDED)
+        with self.assertRaises(ValidationError):
+            self.create(name='Stale administrator')
+        self.assertEqual(AuthorityRecord.objects.count(), count)
+        self.assertEqual(Team.objects.count(), 1)
+
+
+    def test_network_editor_preserves_company_restrictions_and_other_group_grants(self):
+        group = self.create()
+        other = self.create(name='Other', subjects=[])
+        network = create_hostname_policy(self.admin, mode='team-only', company_defaults=[],
+            company_restrictions=['blocked.example.com'], company_locks=[],
+            team_grants={str(other.pk): ['other.example.com']},
+            company_address_grants=[{'cidr': '203.0.113.0/24', 'protocol': 'tcp',
+                                     'port_start': 443, 'port_end': 443}])
+        form = {'group': str(group.pk), 'revision': group.revision, 'name': group.name,
+                'subjects': [str(self.person.pk)], 'hostnames': 'research.example.com', 'network_revision': network.revision}
+        # The change is reviewed and confirmed before it is saved (ADR 0120).
+        unconfirmed = self.client.post(reverse('company-groups'), form)
+        self.assertRedirects(unconfirmed, reverse('home'), fetch_redirect_response=False)
+        self.assertEqual(self.client.session['settings_notice'], 'Review the network change and confirm.')
+        self.assertEqual(current_hostname_policy(self.org).revision, network.revision)
+        form['confirm'] = self.client.post(reverse('network-policy-preview'), form).json()['confirm']
+        response = self.client.post(reverse('company-groups'), form)
+        self.assertEqual(response.status_code, 302)
+        saved = current_hostname_policy(self.org)
+        self.assertEqual(saved.delta_counts['new-hostname'], 1)
+        self.assertEqual(saved.company_restrictions, ['blocked.example.com'])
+        self.assertEqual(saved.team_grants, {str(group.pk): ['research.example.com'], str(other.pk): ['other.example.com']})
+        self.assertEqual(saved.company_address_grants, network.company_address_grants)
+        now = int(timezone.now().timestamp()) + 1
+        source = generation_policy_source(saved, self.person, evaluated_at=now, expires_at=now+60, platform_revision=1)
+        self.assertEqual([t['team'] for t in source['teams']], [str(group.pk)])
+
+    def test_stale_network_form_rolls_back_membership_and_name_changes(self):
+        group = self.create()
+        create_hostname_policy(self.admin, mode='team-only', company_defaults=[],
+            company_restrictions=[], company_locks=[], team_grants={})
+        response = self.client.post(reverse('company-groups'), {
+            'group': str(group.pk), 'revision': group.revision, 'name': 'Changed',
+            'subjects': [], 'hostnames': 'new.example.com', 'network_revision': '0'})
+        self.assertRedirects(response, reverse('home'), fetch_redirect_response=False)
+        self.assertEqual(self.client.session['settings_tab'], 'groups')
+        group.refresh_from_db()
+        self.assertEqual(group.name, 'Research')
+        self.assertTrue(active_memberships(group).exists())
+
+    def test_page_csrf_roles_and_effective_policy_owner_filter(self):
+        self.create()
+        page = self.client.get(reverse('company-groups'))
+        self.assertRedirects(page, reverse('home'), fetch_redirect_response=False)
+        self.assertEqual(self.client.session['settings_tab'], 'groups')
+        effective = self.client.get(reverse('company-groups'), {'format': 'json', 'subject': str(self.person.pk)})
+        from .test_managed_policy import connector_write_operations
+        google = connector_write_operations()
+        self.assertEqual({d['name']: d['value'] for d in effective.json()['dimensions']}['operations'],
+                         sorted({'bot:dispatch'} | google))
+        self.assertEqual(self.client.get(reverse('company-groups'), {
+            'format': 'json', 'subject': str(self.foreign.pk)}).status_code, 404)
+        csrf = Client(enforce_csrf_checks=True)
+        csrf.force_login(self.admin.user)
+        self.assertEqual(csrf.post(reverse('company-groups'), {'name': 'Blocked'}).status_code, 403)
+        self.client.force_login(self.person.user)
+        self.assertEqual(self.client.get(reverse('company-groups')).status_code, 404)
+        self.assertEqual(self.client.post(reverse('company-groups'), {'name': 'Blocked'}).status_code, 404)
+
+
+    def test_a_revised_endpoint_carries_the_company_selection_and_group_policies(self):
+        """Product owner, 2026-10-02: raising an endpoint's output limit must
+        not need a second selection; a replaced revision is unavailable."""
+        from .model_endpoints import register_model_endpoint, revise_model_endpoint
+        fields = dict(kind='openai', base_url='https://api.openai.com', model='gpt-5.6-luna',
+                      context_tokens=262144, max_output_tokens=1024)
+        endpoint = register_model_endpoint(self.admin, label='luna', **fields)
+        select_model(self.admin, transport='endpoint', endpoint=endpoint.pk)
+        key, qwen = f'endpoint:{endpoint.pk}', self.qwen
+        # A key in the group's list that is no longer a company choice must not stop the carry.
+        sol = register_model_endpoint(self.admin, label='sol', **{**fields, 'model': 'gpt-5.6-sol'})
+        group = self.create()
+        save_group_model_policy(self.admin, group, allowed_models=[key, qwen, f'endpoint:{sol.pk}'], default_model=key)
+        before = effective_group_model(self.person)
+        self.assertEqual(before['key'], key)
+        # A bot's own pick follows the revision too.
+        from .bot_model import choose
+        from .group_model_policy import bot_model
+        bot = str(uuid4())
+        choose(self.person, bot, key)
+        from .models import BotModelChoice
+        from .test_rooms import saved_rows
+        with saved_rows(BotModelChoice) as saved:
+            revise_model_endpoint(self.admin, sol, **{**fields, 'model': 'gpt-5.6-sol', 'enabled': False})
+            revised = revise_model_endpoint(self.admin, endpoint, **{**fields, 'max_output_tokens': 4096})
+        self.assertEqual([getattr(row, '_carried_by', None) for row in saved], [self.admin.pk])
+        new = f'endpoint:{revised.pk}'
+        self.assertEqual(self.org.model_selections.latest('revision').endpoint, revised)
+        policy = group.model_policies.latest('revision')
+        self.assertEqual((sorted(policy.allowed_models), policy.default_model), (sorted([new, qwen]), new))
+        after = effective_group_model(self.person)
+        self.assertEqual((after['key'], after['selection']['endpoint']['max_output_tokens']), (new, 4096))
+        self.assertEqual((bot_model(self.person, bot)['key'], bot_model(self.person, bot)['source']), (new, 'bot-choice'))
+        # A disabled revision is not selectable, so nothing moves to it.
+        selections = self.org.model_selections.count()
+        disabled = revise_model_endpoint(self.admin, revised, **{**fields, 'enabled': False})
+        self.assertEqual(self.org.model_selections.count(), selections)
+        self.assertEqual(self.org.model_selections.latest('revision').endpoint, revised)
+        self.assertNotIn(f'endpoint:{disabled.pk}', group.model_policies.latest('revision').allowed_models)
+        # The pick is not moved to it or to another model.
+        self.assertEqual(self.person.bot_model_choices.get().model_key, new)
+
+    def test_explicit_empty_group_model_allowlist_denies_and_stale_save_is_atomic(self):
+        group = self.create()
+        policy = save_group_model_policy(self.admin, group, allowed_models=[])
+        # Without a company model a member has no model at all (ADR 0200), so
+        # the empty allowlist's own denial shows once the company has one.
+        self.assertIsNone(effective_group_model(self.person)['selection'])
+        select_model(self.admin, transport='endpoint', endpoint=self.spark_endpoint.pk)
+        self.assertFalse(effective_group_model(self.person)['available'])
+        count = AuthorityRecord.objects.count()
+        with self.assertRaises(ValidationError):
+            save_group_model_policy(self.admin, group, allowed_models=[self.spark], expected_revision=0)
+        self.assertEqual(AuthorityRecord.objects.count(), count)
+        self.assertEqual(group.model_policies.latest('revision'), policy)
+
+    def test_group_page_saves_and_displays_model_policy(self):
+        group = self.create()
+        response = self.client.post(reverse('company-groups'), {
+            'group': str(group.pk), 'revision': group.revision, 'name': group.name,
+            'subjects': [str(self.person.pk)], 'model_policy': '1',
+            'model_revision': '', 'allowed_models': [self.spark], 'default_model': self.spark})
+        self.assertEqual(response.status_code, 302)
+        model = self.client.get(reverse('company-groups'), {
+            'format': 'json', 'subject': str(self.person.pk)}).json()['model']
+        self.assertEqual((model['key'], model['source']), (self.spark, 'group-default'))

@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "scripts/build_desktop_calc_runtime_image.py": "developer command: desktop image build"
+ }
+}

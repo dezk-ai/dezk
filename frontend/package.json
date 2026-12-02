@@ -1,0 +1,29 @@
+{
+  "name": "agent-platform-chat",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build --config vite.mermaid.config.ts && vite build --config vite.office.config.ts && vite build --config vite.code.config.ts && vite build && vite build --config vite.security.config.ts && vite build --config vite.page.config.ts && node stage-page-compiler.mjs",
+    "pretest": "npm run build",
+    "test": "playwright test",
+    "prescreenshots": "npm run build",
+    "screenshots": "playwright test -c playwright.screenshots.config.ts"
+  },
+  "dependencies": {
+    "@tanstack/react-virtual": "3.14.13",
+    "mammoth": "1.13.0",
+    "mermaid": "12.3.0",
+    "prismjs": "1.30.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "@types/node": "26.6.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.5"
+  }
+}

@@ -1,0 +1,371 @@
+"""OpenAI-compatible chat endpoints, qualified against vLLM.
+
+Reuse the bounded chat/tool wire format; discovery has no llama.cpp dependency.
+Provider keys exist only in a round's task context and never in worker config.
+
+An endpoint at exactly OPENAI_API_BASE uses the openai-api dialect (ADR 0111):
+the host payload, its validation and its digests are unchanged, and only the
+wire request renames tools to the provider's grammar, sends the output bound
+as max_completion_tokens, and may set a family-approved reasoning effort.
+Sampling settings are not offered there.
+
+A model at the OpenAI API gets the same payload sent to /v1/responses,
+unless its measured family runs on Chat Completions, as pinned
+Hermes's codex_responses mode builds
+it (agent/codex_responses_adapter.py), and its stream is read into the same
+closed events. Its encrypted reasoning items stay in this worker for the turn.
+"""
+import asyncio
+import json
+from copy import deepcopy
+from dataclasses import replace
+
+from .anthropic_model import AnthropicCredentialResolver, _credential, tool_aliases
+from .denials import DiagnosticDenied
+from .firecracker import ProviderDenied
+from .model_endpoint import OPENAI_API_BASE, endpoint_checked, endpoint_key_provider, listed_model
+from .model_family import admin_efforts, with_sampling, with_turn_limits
+from .model_performance_timing import decoded_output, unobserved_output
+from .model_protocol import MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_TOOL_CALLS
+from .remote_llama import STREAM_LIMIT, RemoteLlamaProfileV2, RemoteLlamaTransport, SSEDecoder
+
+# A Responses frame repeats a whole output item, and its terminal frame the whole
+# response, so a frame holds up to the answer and argument bounds.
+RESPONSES_FRAME_LIMIT = 1024 * 1024
+# The encrypted reasoning this worker keeps for one turn; past it the oldest is
+# not sent again, which the API accepts without item ids (owner decision).
+REASONING_REPLAY_LIMIT = 256 * 1024
+
+
+def openai_api(endpoint):
+    """The dialect follows the registered base URL exactly, never a pattern."""
+    return endpoint['base_url'] == OPENAI_API_BASE
+
+
+class OpenAICredentialResolver(AnthropicCredentialResolver):
+    """The OpenAI-compatible bearer (vLLM and compatible servers)."""
+    PROVIDER = 'openai'
+
+
+class OpenAIAPICredentialResolver(AnthropicCredentialResolver):
+    """The tenant's OpenAI API key, for an endpoint at exactly OPENAI_API_BASE."""
+    PROVIDER = 'openai-api'
+
+
+def credential_resolver(endpoint):
+    """The resolver class for a checked `openai` endpoint's key provider."""
+    provider = endpoint_key_provider(endpoint['kind'], endpoint['base_url'])
+    if provider == 'openai':
+        return OpenAICredentialResolver
+    if provider == 'openai-api':
+        return OpenAIAPICredentialResolver
+    raise ProviderDenied('Endpoint has no OpenAI key provider.')
+
+
+class OpenAIProfile(RemoteLlamaProfileV2):
+    def __init__(self, endpoint):
+        self.endpoint = endpoint_checked(endpoint)
+        if self.endpoint['kind'] != 'openai':
+            raise ProviderDenied('Endpoint profile kind mismatch.')
+        wire = 'openai'
+        if openai_api(self.endpoint):
+            self.dialect, wire = 'openai-api', 'openai-api'
+        super().__init__(model=self.endpoint['model'], version=f"endpoint-r{self.endpoint['revision']}-{wire}-v1",
+                         context_tokens=self.endpoint['context_tokens'], max_output_tokens=self.endpoint['max_output_tokens'],
+                         family=self.endpoint.get('family'))
+        if self.dialect == 'openai-api' and (self.presentation.temperature is not None
+                                              or self.presentation.top_p is not None
+                                              or set(self.presentation.server_settings()) - {'reasoning_effort'}):
+            raise ProviderDenied('Unsupported OpenAI API family presentation.')
+        # An administrator's effort replaces the family's, inside the
+        # levels the family declares for this exact model.
+        effort = self.endpoint.get('effort')
+        if effort is not None:
+            if effort not in admin_efforts(self.dialect, self.model, family=self.endpoint.get('family')):
+                raise ProviderDenied('Unsupported model effort.')
+            self.presentation = replace(self.presentation, reasoning_effort=effort)
+            self.version += '+effort-' + effort
+        # The Responses API for every OpenAI API model except a measured Chat Completions family.
+        # A model name the code does not list, such as gpt-6.2-astra, needs no table entry or test.
+        self.responses = self.dialect == 'openai-api' and not self.presentation.chat_completions
+        # ADR 0289: the administrator says whether this model reads the member's images.
+        self.accepts_images = self.endpoint.get('images') is True
+        if self.accepts_images:
+            self.version += '+images'
+        self.presentation, suffix = with_turn_limits(self.presentation, self.endpoint)
+        self.version += suffix
+        self.presentation, suffix = with_sampling(self.presentation, self.endpoint)
+        self.version += suffix
+        self._reasoning = []
+
+    def remember_reasoning(self, items, call_ids):
+        """Keep one response's encrypted reasoning for the calls it made, in this worker only."""
+        if not items or not call_ids:
+            return
+        size = len(json.dumps(items, separators=(',', ':')).encode())
+        if size > REASONING_REPLAY_LIMIT:
+            return
+        self._reasoning.append({'calls': frozenset(call_ids), 'items': deepcopy(items), 'size': size})
+        while sum(group['size'] for group in self._reasoning) > REASONING_REPLAY_LIMIT:
+            self._reasoning.pop(0)
+
+    def reasoning_for(self, call_id):
+        return next((group for group in self._reasoning if call_id in group['calls']), None)
+
+
+class ResponsesDecoder(SSEDecoder):
+    """Read one Responses API stream into the closed provider events, as
+    pinned Hermes assembles it (agent/codex_runtime.py): text from output_text
+    deltas, calls and reasoning from output_item.done, and usage and status from
+    the terminal frame, never its repeated output. Call ids stay the host's."""
+
+    def __init__(self, *args, on_terminal=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.reasoning, self.on_terminal = [], on_terminal
+
+    def feed(self, chunk):
+        self.total += len(chunk)
+        if self.total > STREAM_LIMIT:
+            raise ProviderDenied('Model stream byte limit exceeded.')
+        self.buffer += chunk
+        events = []
+        while b'\n' in self.buffer:
+            line, self.buffer = self.buffer.split(b'\n', 1)
+            line = line.rstrip(b'\r')
+            if not line or line.startswith(b':') or line.startswith(b'event: ') or line == b'data: [DONE]':
+                continue
+            if len(line) > RESPONSES_FRAME_LIMIT or self.terminal or not line.startswith(b'data: '):
+                raise ProviderDenied('Invalid model stream framing.')
+            try:
+                value = json.loads(line[6:])
+            except ValueError:
+                raise ProviderDenied('Invalid model stream frame.') from None
+            if not isinstance(value, dict):
+                raise ProviderDenied('Invalid model stream frame.')
+            kind = value.get('type')
+            # Event types counted for last_stream; never their content.
+            if (isinstance(kind, str) and kind.isascii() and len(kind) <= 64
+                    and (kind in self.fields or len(self.fields) < 16)):
+                self.fields[kind] = self.fields.get(kind, 0) + 1
+            if kind == 'response.output_text.delta':
+                self._text(value.get('delta'))
+            elif kind == 'response.refusal.delta':
+                raise ProviderDenied('Model provider refused the request.')
+            elif kind == 'response.output_item.done':
+                self._item(value.get('item'))
+            elif kind in ('response.completed', 'response.incomplete'):
+                events.extend(self._terminal(kind, value.get('response')))
+            elif kind in ('response.failed', 'error'):
+                raise ProviderDenied('Model stream identity or status invalid.')
+            if self.batch.due():
+                self._flush_text(events)
+        if len(self.buffer) > RESPONSES_FRAME_LIMIT:
+            raise ProviderDenied('Model frame limit exceeded.')
+        return events
+
+    def _text(self, delta):
+        if not isinstance(delta, str):
+            raise ProviderDenied('Invalid model text.')
+        if delta:
+            self.answer_bytes += len(delta.encode())
+            if self.answer_bytes > MAX_ANSWER_BYTES:
+                raise ProviderDenied('Model answer limit exceeded.')
+            self.batch.add(delta)
+            decoded_output(self)
+
+    def _item(self, item):
+        kind = item.get('type') if isinstance(item, dict) else None
+        if kind == 'function_call':
+            name, arguments = item.get('name'), item.get('arguments')
+            if not isinstance(name, str) or not isinstance(arguments, str):
+                raise ProviderDenied('Invalid model tool-call output.')
+            index = len(self.calls) + len(self.dropped)
+            if len(self.calls) >= MAX_TOOL_CALLS:
+                self.dropped.add(index)  # As on Chat Completions: the model issues the rest next round.
+                return
+            oversized = len(arguments.encode()) > MAX_ARGUMENT_BYTES
+            self.calls[index] = {'name': name, 'arguments': '' if oversized else arguments,
+                                 **({'oversized': True} if oversized else {})}
+            decoded_output(self)
+        elif kind == 'reasoning':
+            encrypted = item.get('encrypted_content')
+            if isinstance(encrypted, str) and encrypted:
+                self.reasoning.append({'type': 'reasoning', 'encrypted_content': encrypted, 'summary': []})
+            unobserved_output(self)
+        elif kind != 'message':  # A message's text arrived as output_text deltas.
+            raise ProviderDenied('Unsupported model output.')
+
+    def _terminal(self, kind, response):
+        if not isinstance(response, dict):
+            raise ProviderDenied('Model terminal usage unavailable.')
+        usage = response.get('usage')
+        if isinstance(usage, dict):
+            details = usage.get('input_tokens_details')
+            self.usage = {'prompt_tokens': usage.get('input_tokens'), 'completion_tokens': usage.get('output_tokens'),
+                          'prompt_tokens_details': {'cached_tokens': details.get('cached_tokens')}
+                          if isinstance(details, dict) else None}
+        if kind == 'response.incomplete':
+            details = response.get('incomplete_details')
+            reason = details.get('reason') if isinstance(details, dict) else None
+            if reason == 'content_filter':
+                raise ProviderDenied('Model provider filtered the output.')
+            if reason != 'max_output_tokens':
+                raise ProviderDenied('Unsupported model terminal status.')
+            self.finish_reason = 'length'
+        else:
+            self.finish_reason = 'tool_calls' if self.calls else 'stop'
+        events = self._finish()
+        if self.on_terminal is not None:
+            self.on_terminal(self.reasoning, [event['item']['call_id'] for event in events
+                                              if event['type'] == 'response.output_item.done'])
+        return events
+
+
+class OpenAITransport(RemoteLlamaTransport):
+    def __init__(self, endpoint, profile, *, sock_read_timeout=60):
+        self.endpoint = endpoint_checked(endpoint)
+        if self.endpoint['kind'] != 'openai' or profile.model != self.endpoint['model']:
+            raise ProviderDenied('Endpoint transport kind mismatch.')
+        super().__init__({'base_url': self.endpoint['base_url'], 'api_key': '', 'model_path': profile.model,
+                          'build': None, 'context_tokens': profile.context_tokens,
+                          'ca': '/etc/ssl/certs/ca-certificates.crt'},
+                         profile=profile, sock_read_timeout=sock_read_timeout)
+        # The round's bearer is instance state, not a context variable: the
+        # broker consumes the stream one anext() per task, and a ContextVar
+        # token set in the first task cannot be reset in another (ValueError
+        # ended every live round on the first vLLM endpoint, 2026-09-22).
+        # ``_active`` keeps a transport to one round at a time.
+        self._secret = None
+        self._active = False
+
+    def _headers(self):
+        key = self._secret
+        return {'Accept': 'text/event-stream', **({'Authorization': 'Bearer ' + key} if key else {})}
+
+    def _wire(self, payload):
+        wire = super()._wire(payload)
+        # vLLM refuses tools=[]; plain chat has neither tools nor tool_choice.
+        if not wire['tools']:
+            wire.pop('tools')
+            wire.pop('tool_choice')
+        if openai_api(self.endpoint):
+            wire = self._openai_api_wire(wire, self._aliases(payload))
+        elif 'reasoning_effort' in wire.get('chat_template_kwargs', {}):
+            # ADR 0289 section 9: Ollama and vLLM read the effort at the top level, llama-server templates in
+            # chat_template_kwargs; the same level goes in both places.
+            wire['reasoning_effort'] = wire['chat_template_kwargs']['reasoning_effort']
+        if getattr(self.profile, 'responses', False):
+            wire = self._responses_wire(wire)
+        return wire
+
+    def _path(self, payload):
+        return '/v1/responses' if getattr(self.profile, 'responses', False) else super()._path(payload)
+
+    def _responses_wire(self, wire):
+        """The Chat Completions wire as Responses API input items, as
+        Hermes's _chat_messages_to_responses_input converts them: no item ids and
+        store false, each kept reasoning group before the response it came from."""
+        messages = wire['messages']
+        items, replayed = [], set()
+        for message in messages[1:]:
+            role = message['role']
+            if role == 'user' and isinstance(message.get('content'), list):
+                # ADR 0289: the member's images as Responses input_image parts, before the text.
+                items.append({'type': 'message', 'role': role, 'content': [
+                    {'type': 'input_image', 'image_url': part['image_url']['url']} if part['type'] == 'image_url'
+                    else {'type': 'input_text', 'text': part['text']} for part in message['content']]})
+            elif role in ('user', 'assistant') and message.get('content'):
+                items.append({'type': 'message', 'role': role, 'content': [
+                    {'type': 'input_text' if role == 'user' else 'output_text', 'text': message['content']}]})
+            for call in message.get('tool_calls') or []:
+                group = self.profile.reasoning_for(call['id'])
+                if group is not None and id(group) not in replayed:
+                    # The response's own text came before its calls, so its reasoning goes before both.
+                    at = len(items) - 1 if items and items[-1]['type'] == 'message' and items[-1]['role'] == 'assistant' \
+                        else len(items)
+                    items[at:at] = deepcopy(group['items'])
+                    replayed.add(id(group))
+                items.append({'type': 'function_call', 'call_id': call['id'], 'name': call['function']['name'],
+                              'arguments': call['function']['arguments']})
+            if role == 'tool':
+                items.append({'type': 'function_call_output', 'call_id': message['tool_call_id'],
+                              'output': message['content']})
+        result = {'model': wire['model'], 'instructions': messages[0]['content'], 'input': items,
+                  'stream': True, 'store': False, 'max_output_tokens': wire['max_completion_tokens']}
+        if 'tools' in wire:
+            result['tools'] = [{'type': 'function', 'name': tool['function']['name'],
+                                'description': tool['function'].get('description', ''),
+                                'parameters': tool['function']['parameters'], 'strict': False}
+                               for tool in wire['tools']]
+            result['tool_choice'] = wire['tool_choice']
+        if 'reasoning_effort' in wire:
+            result['reasoning'] = {'effort': wire['reasoning_effort']}
+            result['include'] = ['reasoning.encrypted_content']
+        return result
+
+    @staticmethod
+    def _aliases(payload):
+        return tool_aliases([item['function']['name'] for item in payload['tools']])
+
+    @staticmethod
+    def _openai_api_wire(wire, aliases):
+        """Provider tool names and the output bound field of the OpenAI API."""
+        wire = deepcopy(wire)
+        template = wire.pop('chat_template_kwargs', None)
+        if template is not None:
+            if set(template) != {'reasoning_effort'}:
+                raise ProviderDenied('Unsupported OpenAI API family presentation.')
+            wire['reasoning_effort'] = template['reasoning_effort']
+        for tool in wire.get('tools', []):
+            tool['function']['name'] = aliases[tool['function']['name']]
+        for message in wire['messages']:
+            for call in message.get('tool_calls') or []:
+                call['function']['name'] = aliases[call['function']['name']]
+        wire['max_completion_tokens'] = wire.pop('max_tokens')
+        return wire
+
+    def _decoder(self, request_scope, payload):
+        if not openai_api(self.endpoint):
+            return super()._decoder(request_scope, payload)
+        aliases = self._aliases(payload)
+        responses = getattr(self.profile, 'responses', False)
+        decoder = (ResponsesDecoder if responses else SSEDecoder)(
+            request_scope, set(aliases), text_batch_seconds=self.text_batch_seconds,
+            aliases={alias: name for name, alias in aliases.items()},
+            **({'on_terminal': self.profile.remember_reasoning} if responses else {}))
+        self._last_decoder = decoder  # Its shape is read by last_stream.
+        return decoder
+
+    async def preflight(self, session):
+        if not listed_model(await self.metadata(session, '/v1/models'), self.profile.model):
+            raise DiagnosticDenied('model-not-served')
+
+    async def events(self, payload, credential):
+        if self._active:
+            raise ProviderDenied('A model round is already active on this transport.')
+        key = self.endpoint['key']
+        if key is None:
+            if credential is not None:
+                raise ProviderDenied('Unexpected model credential.')
+            secret = None
+        else:
+            value = _credential(credential)
+            if any(value[field] != key[field] for field in ('provider_workspace', 'key_id', 'key_version')):
+                raise ProviderDenied('Model credential does not match this endpoint.')
+            secret = value['api_key']
+            if any(ord(c) < 33 or ord(c) > 126 for c in secret):
+                raise ProviderDenied('Invalid model bearer credential.')
+        self._active = True
+        self._secret = secret
+        try:
+            async for event in super().events(payload, None):
+                yield event
+        finally:
+            # Cancellation closes this round's network task and its credential context.
+            readers = set(self._readers)
+            for reader in readers:
+                reader.cancel()
+            if readers:
+                await asyncio.gather(*readers, return_exceptions=True)
+            self._secret = None
+            self._active = False

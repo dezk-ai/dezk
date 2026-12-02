@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "control_plane/database_grants.py", "count": 1, "reason": "#1412 owner decision of 2026-12-01, a tree seam (#1502): added_write_tables reads the tree once. An open tree (open_tree()) reads no part and gives write rights only on the tables that open code writes; a tree with extensions takes its named part of added write tables with DEZK_EDITION=commercial, whatever the environment says, and refuses (EditionRefused) when it is missing, None or malformed, so no grant step, preparation or runtime grant check runs with the open rules. The ceiling EXTENSION_WRITE_TABLES is open data; the added tables are data in the commercial package."}
+ ]
+}

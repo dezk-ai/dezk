@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "publication/authority_trigger_registry.py": "the current runtime trigger source list that the publication trigger tests check"
+ }
+}

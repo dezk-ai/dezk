@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/worker_assembly.py", "count": 1, "reason": "#1412 WRONG REASON 8 of the tenth audit, the edition that the launcher writes into the service configuration: only an open worker gives each model call to the per-turn usage record with the company rates (decision 2g); another worker sets no record here, and the target of its round records checks its configuration."}
+ ]
+}

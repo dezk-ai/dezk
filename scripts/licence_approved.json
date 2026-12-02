@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "comment": "ADR 0303 plan step 4.2 (#1418): the one approved licence list of the open repository and the extension repository. A permissive licence passes for any package. A package named in packages passes only with the exact declared licence; its reason says why it is acceptable and what the release must ship.",
+  "permissive": ["0BSD", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "ISC", "MIT", "MIT-0", "MIT-CMU", "PSF-2.0", "Python-2.0", "Unlicense", "Zlib"],
+  "own": ["dezk"],
+  "packages": {
+    "certifi": {"declared": "MPL-2.0", "reason": "File-level copyleft; used unmodified. Ship its licence and notice."},
+    "npm:elkjs": {"declared": "EPL-2.0 OR GPL-3.0-or-later", "reason": "We take EPL-2.0, file-level copyleft; used unmodified. Ship its licence and notice."},
+    "npm:khroma": {"declared": "", "reason": "The package.json has no license field; its license file is MIT (Fabio Spampinato, Andrew Maney)."},
+    "pathspec": {"declared": "MPL-2.0", "reason": "File-level copyleft; used unmodified (guest Hermes runtime). Ship its licence and notice."},
+    "psycopg": {"declared": "LGPL-3.0-only", "reason": "A replaceable library; our code stays Apache-2.0. Ship its licence text with the wheel."},
+    "psycopg-binary": {"declared": "LGPL-3.0-only", "reason": "As psycopg. Ship its licence text with the wheel."},
+    "psycopg-c": {"declared": "LGPL-3.0-only", "reason": "As psycopg. Ship its licence text with the wheel."},
+    "qrcode": {"declared": "BSD-3-Clause AND Other/Proprietary License", "reason": "The wheel's LICENSE file is BSD (Lincoln Loop); the proprietary classifier has no licence text behind it."},
+    "resvg_py": {"declared": "", "reason": "The metadata declares no licence; its LICENSE file is MIT (baseplate-admin) (guest Hermes runtime)."},
+    "tqdm": {"declared": "MPL-2.0 AND MIT", "reason": "File-level copyleft; used unmodified (guest Hermes runtime). Ship its licence and notice."}
+  }
+}

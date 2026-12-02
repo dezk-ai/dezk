@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "stand_ins", "file": "workspaces/connector_service.py", "count": 1, "reason": "#1412 R18-L6c (gate GT3): the plain constructor of the quota ledger refuses (ADR 0198, #461): the ledger opens only from its PostgreSQL records and never falls back to SQLite. It is a refusal, not a stand-in."}
+ ]
+}

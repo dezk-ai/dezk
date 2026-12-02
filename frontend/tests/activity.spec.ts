@@ -1,0 +1,62 @@
+import {test, expect} from '@playwright/test';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+const root = resolve(import.meta.dirname, '../..');
+const include = readFileSync(resolve(root, 'tenancy/templates/tenancy/chat_assets.html'), 'utf8');
+const bundle = readFileSync(resolve(root, 'tenancy/static/tenancy/chat-assets', include.match(/chat-assets\/([^']+)/)![1]), 'utf8');
+
+// ADR 0098: member input reports activity at most every five minutes, from the
+// page or its same-origin desktop frame; a page left alone never reports.
+test('activity reports follow member input, not time', async ({page}) => {
+  const reports: string[] = [];
+  await page.clock.install();
+  await page.route('https://chat.test/api/session/activity', route => {
+    reports.push(route.request().headers()['x-csrftoken']);
+    return route.fulfill({contentType: 'application/json', body: '{"idle_limit":3600}'});
+  });
+  await page.route('https://chat.test/', route => route.fulfill({contentType: 'text/html', body: `<!doctype html>
+    <html><head><meta name="platform-activity" content="csrf-activity"></head><body><input id="text">
+    <iframe id="frame" srcdoc="<body><div id='screen' style='width:200px;height:100px'>desktop</div></body>"></iframe></body></html>`}));
+  await page.goto('https://chat.test/');
+  await page.addScriptTag({content: bundle});
+  await page.locator('#text').press('a');
+  expect(reports).toEqual([]);
+  await page.clock.fastForward('10:00');
+  expect(reports).toEqual([]);
+  await page.locator('#text').press('b');
+  await expect.poll(() => reports.length).toBe(1);
+  await page.locator('#text').press('c');
+  expect(reports).toEqual(['csrf-activity']);
+  await page.clock.fastForward('05:01');
+  await page.frameLocator('#frame').locator('#screen').click();
+  await expect.poll(() => reports.length).toBe(2);
+});
+
+test('a shortened idle limit shortens the report interval', async ({page}) => {
+  let reports = 0;
+  await page.clock.install();
+  await page.route('https://chat.test/api/session/activity', route => { reports++; return route.fulfill({contentType: 'application/json', body: '{}'}); });
+  await page.route('https://chat.test/', route => route.fulfill({contentType: 'text/html', body:
+    '<!doctype html><html><head><meta name="platform-activity" content="csrf" data-idle-seconds="60"></head><body><input id="text"></body></html>'}));
+  await page.goto('https://chat.test/');
+  await page.addScriptTag({content: bundle});
+  await page.clock.fastForward('00:21');
+  await page.locator('#text').press('a');
+  await expect.poll(() => reports).toBe(1);
+  await page.clock.fastForward('00:10');
+  await page.locator('#text').press('b');
+  expect(reports).toBe(1);
+});
+
+test('pages without the signed-in marker never report', async ({page}) => {
+  let reports = 0;
+  await page.clock.install();
+  await page.route('https://chat.test/api/session/activity', route => { reports++; return route.fulfill({body: '{}'}); });
+  await page.route('https://chat.test/', route => route.fulfill({contentType: 'text/html', body: '<!doctype html><input id="text">'}));
+  await page.goto('https://chat.test/');
+  await page.addScriptTag({content: bundle});
+  await page.clock.fastForward('10:00');
+  await page.locator('#text').press('a');
+  await page.waitForTimeout(100);
+  expect(reports).toBe(0);
+});

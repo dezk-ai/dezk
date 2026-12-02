@@ -1,0 +1,606 @@
+import {createRoot} from 'react-dom/client';
+import {createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode} from 'react';
+import {ConnectorRow, type Status} from './connector-row';
+import {ModelLogo} from './model-logo';
+import {ModelPicker, type Snapshot as ModelsSnapshot} from './models';
+import {Badge, badgeText, EFFORT_NAMES as effortNames} from './model-pill';
+import {MODEL_PROVIDERS, providerOf} from './model-templates';
+import {slotText} from './slots';
+
+type PromptResult = {status:'passed'|'failed'|'not-run';response?:string;message?:string;code?:string;connection_error?:string;shortened?:boolean};
+type Endpoint = {id: string; label: string; registration_label?:string; kind: string; kind_label: string; base_url: string; model: string;
+  test_ok?:boolean|null; generation?:PromptResult|null;
+  context_tokens: number; max_output_tokens: number; use_key: boolean; enabled: boolean; revision: number;
+  effort?: string; efforts?: string[]; prompt_cache?: boolean; family?: string; families?: [string, string][]; reads_images?: boolean; round_limit?: number; run_seconds?: number; sampling?: Record<string,number>; sampling_offered?: boolean; strict_tool_rules?: boolean; skill_list?: string; compact_at?: number; cache_warmup?: boolean; check_ending?: boolean; correction_limit?: number;
+  selectable: boolean; reason: string; selected: boolean; digest: string; test_text: string; tested: string;
+  key: null|{id:string;version:number;state:string;named_key?:string;name?:string}; registered: string;
+  // An extension may add entries of the endpoint and show them with a model badge (Badge, badgeText).
+  actions:{select:string;test:string;enable:string;remove?:string}};
+type Credential = null|{id:string;workspace:string;version:number;state:string;registered:string};
+// ADR 0199: one named company key; versions rotate inside it.
+export type NamedKey = {id:string;name:string;provider:Provider;provider_label:string;default:boolean;deletable?:boolean;state:'active'|'retired';
+  version:number|null;key_id:string|null;workspace:string|null;registered:string;models:string[];stale_models:string[]};
+type Provider = 'anthropic'|'openai'|'openai-api';
+// The OpenAI API origin (workspaces/model_endpoint.py OPENAI_API_BASE). The
+// server decides the key by the stored base URL; this only labels the form.
+const OPENAI_API_HOST='api.openai.com';
+export function isOpenAIAPI(value: string): boolean {
+  let url: URL;
+  try { url=new URL(value.trim()); } catch { return false; }
+  return url.protocol==='https:' && url.hostname===OPENAI_API_HOST && (url.port===''||url.port==='443')
+    && !url.username && !url.password && !url.search && !url.hash && ['','/','/v1','/v1/'].includes(url.pathname);
+}
+/** The API address as an admin types it and as calls use it. The server stores an OpenAI-compatible model's
+ * origin and adds /v1 to each call, so showing the origin read as if a saved /v1 had not been kept (owner, 2026-11-13). */
+export function apiAddress(kind: string, baseUrl: string): string {
+  return kind==='openai' && baseUrl && !/\/v1\/?$/.test(baseUrl) ? baseUrl.replace(/\/+$/,'')+'/v1' : baseUrl;
+}
+export function keyProvider(kind: string, baseUrl: string): Provider|null {
+  if (kind==='anthropic') return 'anthropic';
+  if (kind==='openai') return isOpenAIAPI(baseUrl) ? 'openai-api' : 'openai';
+  return null;
+}
+export type SetupSnapshot = {action: string; kinds: {value: string; label: string; description: string}[];
+  draft?: {values:Record<string,string>;error:string}|null;
+  bounds: {context: [number,number]; output: [number,number]; known_output?: Record<string,number>; rounds?: [number,number]; run_seconds?: [number,number]}; task: string;
+  keys: Record<Provider,boolean>; can_register_keys: boolean; endpoints: Endpoint[];
+  credentials:Record<Provider,Credential>;model_keys?:NamedKey[];credential_actions:{register:string;disable:string;rebind?:string;rename?:string;default?:string;delete?:string};
+  tests_offered:boolean};
+const providerNames:Record<Provider,string>={anthropic:'Anthropic API key',openai:'OpenAI-compatible bearer key','openai-api':'OpenAI API key'};
+// Menus name the provider, not the wire protocol.
+const providerTypes:Record<Provider,string>={anthropic:'Anthropic (Claude)',openai:'Other service or your own server','openai-api':'OpenAI (GPT)'};
+function Registration({data,csrf,openKey,editing,draft,cancel}: {data: SetupSnapshot; csrf: string; openKey: (provider:string)=>void; editing?: Endpoint;draft?:SetupSnapshot["draft"];cancel:()=>void}) {
+  // GUI sweep: a display name already in use replaces that model, so it asks first.
+  const [replacing,setReplacing]=useState('');
+  // A confirmation covers one submission of the name it confirmed.
+  const confirmed=useRef('');
+  const values=draft?.values;
+  const errorRef=useRef<HTMLParagraphElement>(null);
+  useEffect(()=>{if(draft?.error){errorRef.current?.focus();errorRef.current?.scrollIntoView({block:'nearest'});}},[draft]);
+  const offered=new Set(data.kinds.map(item=>item.value));
+  const providers=MODEL_PROVIDERS.filter(item=>offered.has(item.kind)||item.servers?.some(server=>offered.has(server.kind)));
+  // Owner, 2026-11-12: a provider first, then a popular model, which fills the connection.
+  const savedKind=values?.kind || editing?.kind || '', savedUrl=values?.base_url ?? (editing ? apiAddress(editing.kind,editing.base_url) : '');
+  const [providerId,setProviderId]=useState(savedKind ? providerOf(savedKind,savedUrl) : providers[0]?.id || 'other');
+  const provider=MODEL_PROVIDERS.find(item=>item.id===providerId) || MODEL_PROVIDERS[MODEL_PROVIDERS.length-1];
+  const [kind,setKind]=useState(savedKind || provider.kind);
+  const [url,setUrl]=useState(savedKind ? savedUrl : provider.url);
+  const [model,setModel]=useState(values?.model ?? editing?.model ?? '');
+  const [label,setLabel]=useState(values?.label ?? editing?.label ?? '');
+  const named=useRef(Boolean(values?.label || editing));
+  const [contextTokens,setContextTokens]=useState(values?.context_tokens ?? String(editing?.context_tokens ?? ''));
+  const [outputTokens,setOutputTokens]=useState(values?.max_output_tokens ?? String(editing?.max_output_tokens ?? ''));
+  const template=provider.models.find(item=>item.id===model);
+  const [details,setDetails]=useState(Boolean(editing || draft?.error));
+  // A known model's published output limit fills the field until the administrator types in it.
+  const typed=useRef(Boolean(values?.max_output_tokens || editing));
+  const [suggested,setSuggested]=useState(0);
+  const clamp=(value:number,[low,high]:[number,number])=>Math.max(low,Math.min(high,value));
+  function suggest(name:string,context:string){
+    const id=name.toLowerCase().replaceAll('.','-');
+    const known=Object.keys(data.bounds.known_output||{}).filter(key=>id.includes(key)).sort((a,b)=>b.length-a.length)[0];
+    if(typed.current||!known)return;
+    const room=/^\d+$/.test(context)?Number(context)-1:Infinity;
+    const value=Math.max(data.bounds.output[0],Math.min(data.bounds.known_output![known],data.bounds.output[1],room));
+    setOutputTokens(String(value));setSuggested(value);
+  }
+  function chooseProvider(id:string){
+    const next=MODEL_PROVIDERS.find(item=>item.id===id)!;
+    setProviderId(id);setKind(next.servers?.[0]?.kind ?? next.kind);setUrl(next.url);
+    chooseModel(next.models[0]?.id ?? '',next);
+    if(!next.models.length)setDetails(true);
+  }
+  function chooseModel(id:string,owner=provider){
+    const picked=owner.models.find(item=>item.id===id);
+    setModel(id);
+    if(!picked){setDetails(true);return;}
+    if(!named.current)setLabel(picked.label);
+    const context=clamp(picked.context,data.bounds.context);
+    setContextTokens(String(context));
+    const output=Math.min(clamp(picked.output ?? data.bounds.output[1],data.bounds.output),context-1);
+    setOutputTokens(String(output));typed.current=false;setSuggested(picked.output?output:0);
+  }
+  const validLimits=/^\d+$/.test(contextTokens) && /^\d+$/.test(outputTokens)
+    && Number(contextTokens)>=data.bounds.context[0] && Number(contextTokens)<=data.bounds.context[1]
+    && Number(outputTokens)>=data.bounds.output[0] && Number(outputTokens)<=data.bounds.output[1]
+    && Number(outputTokens)<Number(contextTokens);
+  const keyed=keyProvider(kind,url);
+  const requiredKey=kind==='anthropic';
+  const [keyChoice,setKeyChoice]=useState('');
+  const server=provider.servers;
+  useEffect(()=>{if(!savedKind)chooseModel(provider.models[0]?.id ?? '');else if(!provider.models.length)setDetails(true);},[]);
+  return <section className="model-add"><p className="muted small">{editing ? 'Saving keeps the previous settings in history.' : 'Choose a provider and a model. Adding a model keeps the company default and group choices unchanged.'}</p>
+    {draft?.error && <p ref={errorRef} tabIndex={-1} role="alert" className="model-choice-warning is-failed">Changes were not saved. {draft.error}</p>}
+    <form method="post" action={data.action} id="model-endpoint-form" autoComplete="off" onSubmit={event=>{
+      if(!validLimits){event.preventDefault();setDetails(true);return;}
+      if(editing)return;
+      const name=String(new FormData(event.currentTarget).get('label')||'').trim();
+      const approved=confirmed.current===name;confirmed.current='';
+      if(!approved&&data.endpoints.some(item=>item.label===name || item.registration_label===name)){event.preventDefault();setReplacing(name);}
+    }}>
+      <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
+      {(values?.endpoint || editing) && <input type="hidden" name="endpoint" value={values?.endpoint || editing!.id}/>}
+      <input type="hidden" name="kind" value={kind}/>
+      <label htmlFor="model-endpoint-provider">Provider</label>
+      <select id="model-endpoint-provider" value={providerId} onChange={event=>chooseProvider(event.target.value)}>
+        {providers.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
+      </select><p className="muted small">{provider.help}</p>
+      {server ? <><label htmlFor="model-endpoint-server">Server software</label>
+        <select id="model-endpoint-server" value={kind} onChange={event=>{setKind(event.target.value);setUrl('');}}>
+          {server.filter(item=>offered.has(item.kind)).map(item=><option key={item.kind} value={item.kind}>{item.label}</option>)}
+        </select></>
+      : provider.models.length>0 && <><label htmlFor="model-endpoint-template">Model</label>
+        <select id="model-endpoint-template" value={template ? model : ''} onChange={event=>chooseModel(event.target.value)}>
+          {provider.models.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
+          <option value="">Other model…</option>
+        </select></>}
+      <label htmlFor="model-endpoint-label">Name shown to members</label><input id="model-endpoint-label" name="label" required maxLength={64}
+        placeholder="Team assistant model" value={label} onChange={event=>{named.current=true;setLabel(event.target.value);}}/>
+      <details className="model-connection" open={details} onToggle={event=>setDetails((event.target as HTMLDetailsElement).open)}>
+        <summary>Connection details{template && !details ? ` · ${model}` : ''}</summary>
+        <label htmlFor="model-endpoint-url">API address</label><input id="model-endpoint-url" name="base_url" type="url" required maxLength={253}
+          value={url} onChange={event=>setUrl(event.target.value)} placeholder={kind==='openai' ? 'https://models.example.com/v1' : 'https://models.example.com'}/>
+        {kind==='openai' && <p className="muted small">An origin or a URL ending in /v1. Plain HTTP is available only for private IP addresses.</p>}
+        <label htmlFor="model-endpoint-model">{kind==='llama-server' ? 'Model path' : 'Model ID'}</label>
+        <input id="model-endpoint-model" name="model" required maxLength={512} value={model}
+          onChange={event=>{setModel(event.target.value);suggest(event.target.value,contextTokens);}}
+          placeholder={kind==='ollama' ? 'gemma4:26b' : kind==='openai' ? 'qwen3.8-flash-next' : ''}/>
+      </details>
+      {/* Owner, 2026-11-12: the limits stay in view; they are not connection details. */}
+      <section className="model-limits" aria-labelledby="model-limits-heading">
+        <h4 id="model-limits-heading">Token limits</h4>
+        <label htmlFor="model-endpoint-context">Context window (tokens)</label><input id="model-endpoint-context" name="context_tokens" type="number" required min={data.bounds.context[0]} max={data.bounds.context[1]} value={contextTokens} onChange={event=>{setContextTokens(event.target.value);suggest(model,event.target.value);}} aria-describedby="model-context-help"/>
+        <p id="model-context-help" className="muted small">Space for instructions, conversation history, tool results, and the response. Accepted range: {data.bounds.context[0].toLocaleString('en-US')}–{data.bounds.context[1].toLocaleString('en-US')} tokens.</p>
+        <label htmlFor="model-endpoint-output">Maximum response (tokens)</label><input id="model-endpoint-output" name="max_output_tokens" type="number" required min={data.bounds.output[0]} max={Math.min(data.bounds.output[1],Number(contextTokens)-1)} value={outputTokens} onChange={event=>{typed.current=true;setSuggested(0);setOutputTokens(event.target.value);}} aria-describedby="model-output-help"/>
+        {suggested>0 && String(suggested)===outputTokens && <p className="muted small" role="status">Suggested from the model’s published output limit. You can change it.</p>}
+        <p id="model-output-help" className="muted small">Maximum tokens the model may generate in one step. This must be smaller than the context window. Accepted range: {data.bounds.output[0].toLocaleString('en-US')}–{data.bounds.output[1].toLocaleString('en-US')} tokens.</p>
+        {/* The limits are checked as they are typed; no separate button. */}
+        {contextTokens!=='' && outputTokens!=='' && <p role={validLimits?'status':'alert'} className={validLimits?'muted small':'model-choice-warning'}>{validLimits
+          ? `Up to ${(Number(contextTokens)-Number(outputTokens)).toLocaleString('en-US')} tokens remain for input before other runtime reservations. Provider capacity is not verified.`
+          : 'Enter whole numbers within the ranges above. Maximum response must be smaller than the context window.'}</p>}
+        <p className="muted small">These are configured limits, not detected capacities. A template fills them from the model’s published limits; check them against your provider or server.</p>
+      </section>
+      {keyed && <KeyChoice key={keyed} data={data} provider={keyed} required={requiredKey} editing={editing?.kind===kind ? editing : undefined}
+        drafted={values?.kind===kind ? values : undefined} onChange={setKeyChoice}/>}
+      {editing && editing.kind===kind && <Effort endpoint={editing} drafted={values?.effort}/>}
+      {kind==='anthropic' ? <PromptCache editing={editing?.kind===kind ? editing : undefined} drafted={values?.prompt_cache}/>
+        : <p className="muted small" id="model-prompt-cache-note">Prompt caching: OpenAI reuses the unchanged start of each request by itself, and a server you run does so when its software is set to. Dezk keeps that start the same from step to step, so there is nothing to switch here.</p>}
+      {editing && editing.kind===kind && !!editing.families?.length && <BehavesLike endpoint={editing} drafted={values?.family}/>}
+      {(kind==='openai' || kind==='llama-server') && <ReadsImages editing={editing?.kind===kind ? editing : undefined} drafted={values?.reads_images}/>}
+      {editing && editing.kind===kind && kind!=='ollama' && data.bounds.rounds && data.bounds.run_seconds
+        && <TurnLimits endpoint={editing} rounds={data.bounds.rounds} seconds={data.bounds.run_seconds} drafted={values}/>}
+      {editing && editing.kind===kind && editing.sampling_offered && <Sampling endpoint={editing} drafted={values}/>}
+      {editing && editing.kind===kind && <StrictToolRules endpoint={editing} drafted={values?.strict_tool_rules}/>}
+      {editing && editing.kind===kind && <SkillList endpoint={editing} drafted={values?.skill_list}/>}
+      {editing && editing.kind===kind && <CompactAt endpoint={editing} drafted={values?.compact_at}/>}
+      {editing && editing.kind===kind && editing.sampling_offered && <CacheWarmup endpoint={editing} drafted={values?.cache_warmup}/>}
+      {editing && editing.kind===kind && <CheckEnding endpoint={editing} drafted={values?.check_ending}/>}
+      {editing && editing.kind===kind && <CorrectionLimit endpoint={editing} drafted={values?.correction_limit}/>}
+      <label className="check"><input type="checkbox" name="enabled" defaultChecked={values ? values.enabled==='on' : editing?.enabled ?? true}/> Available for selection</label>
+      {replacing ? <span className="room-confirm" role="group" aria-label="Confirm replacing a model" onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();setReplacing('');}}}>
+        <span className="small">A model named “{replacing}” is already registered. Adding this replaces its registration; agents using it switch to the new settings on their next turn.</span>
+        <button type="button" className="secondary small-button danger" autoFocus onClick={event=>{confirmed.current=replacing;const form=event.currentTarget.form;setReplacing('');form?.requestSubmit();}}>Replace {replacing}</button>
+        <button type="button" className="quiet small-button" onClick={()=>setReplacing('')}>Keep the existing model</button></span>
+      : <div className="model-form-actions"><button type="submit" disabled={requiredKey && !keyChoice}>{editing ? 'Save changes' : 'Add model'}</button>
+        <button type="button" className="secondary" onClick={cancel}>Cancel</button></div>}
+      <p className="muted small">{editing ? 'The existing revision remains in history.' : 'Using an existing name replaces its registration, after you confirm. Other models are kept.'}</p>
+    </form>
+  </section>;
+}
+/** ADR 0199: the model's key: one of the company's keys of the derived type,
+ * no key for a server without authentication, or a new key typed here. */
+// The levels come from the server; it checks the choice again when it saves and when a turn starts.
+function Effort({endpoint,drafted}:{endpoint:Endpoint;drafted?:string}) {
+  const levels=endpoint.efforts ?? [];
+  if(!levels.length)return <p className="muted small">{endpoint.kind==='anthropic'
+    ? 'Effort: model default. Test the connection to list the effort levels this model accepts.'
+    : 'Effort: model default. This model has no other effort level on this platform.'}</p>;
+  const saved=drafted ?? endpoint.effort ?? '';
+  return <><label htmlFor="model-endpoint-effort">Effort</label>
+    <select id="model-endpoint-effort" name="effort" defaultValue={levels.includes(saved) ? saved : ''} aria-describedby="model-effort-help">
+      <option value="">Model default</option>
+      {levels.map(level=><option key={level} value={level}>{effortNames[level] ?? level}</option>)}
+    </select>
+    <p id="model-effort-help" className="muted small">How much the model thinks before it answers. A higher level can give better answers and costs more tokens and time. Only the levels this model accepts are listed.</p></>;
+}
+
+// ADR 0289: the card's read-only caching line. Only Anthropic has a switch; the OpenAI API caches a
+// repeated request start by itself, and a self-hosted server caches as its own configuration says.
+function cacheText(endpoint:Endpoint) {
+  if(endpoint.kind==='anthropic')return endpoint.prompt_cache===false ? 'off' : 'on';
+  return endpoint.kind==='openai' && endpoint.base_url.replace(/\/+$/,'').startsWith('https://api.openai.com') ? 'automatic (OpenAI)' : 'on your server';
+}
+
+// ADR 0289: Anthropic caches only what the request marks; other providers cache by themselves.
+function PromptCache({editing,drafted}:{editing?:Endpoint;drafted?:string}) {
+  const saved=drafted ? drafted : editing?.prompt_cache===false ? 'off' : 'on';
+  return <><label htmlFor="model-endpoint-prompt-cache">Prompt caching</label>
+    <select id="model-endpoint-prompt-cache" name="prompt_cache" defaultValue={saved} aria-describedby="model-prompt-cache-help">
+      <option value="on">On</option><option value="off">Off</option>
+    </select>
+    <p id="model-prompt-cache-help" className="muted small">Reuses the unchanged start of each request for five minutes, so the later steps of an agent's turn cost less and start sooner. Anthropic keeps the cached state in memory only and keeps each company's cache separate. Changing this needs no new test.</p></>;
+}
+
+// ADR 0289: an Anthropic model always reads images; another model only when it can and the admin says so.
+function ReadsImages({editing,drafted}:{editing?:Endpoint;drafted?:string}) {
+  const saved=drafted ? drafted : editing?.reads_images ? 'on' : 'off';
+  return <><label htmlFor="model-endpoint-images">Reads images</label>
+    <select id="model-endpoint-images" name="reads_images" defaultValue={saved} aria-describedby="model-images-help">
+      <option value="off">Off</option><option value="on">On</option>
+    </select>
+    <p id="model-images-help" className="muted small">Turn this on only for a model that accepts images, such as GPT-6 or a vision model on your server. The model then sees the images attached to the message it answers and the images that its image tool reads. Changing this needs no new test.</p></>;
+}
+
+// ADR 0289: how many steps and how long one turn with this model may take; empty keeps the tested default.
+function TurnLimits({endpoint,rounds,seconds,drafted}:{endpoint:Endpoint;rounds:[number,number];seconds:[number,number];drafted?:Record<string,string>}) {
+  const saved=(field:'round_limit'|'run_seconds')=>drafted?.[field] ?? (endpoint[field] ? String(endpoint[field]) : '');
+  return <><label htmlFor="model-endpoint-rounds">Step limit</label>
+    <input id="model-endpoint-rounds" name="round_limit" type="number" min={rounds[0]} max={rounds[1]} placeholder="Default" defaultValue={saved('round_limit')} aria-describedby="model-turn-limits-help"/>
+    <label htmlFor="model-endpoint-run-seconds">Run time (seconds)</label>
+    <input id="model-endpoint-run-seconds" name="run_seconds" type="number" min={seconds[0]} max={seconds[1]} placeholder="Default" defaultValue={saved('run_seconds')} aria-describedby="model-turn-limits-help"/>
+    <p id="model-turn-limits-help" className="muted small">The most model steps and seconds one agent turn with this model may take, from {rounds[0]} to {rounds[1]} steps and {seconds[0]} to {seconds[1]} seconds. Leave a field empty to keep the default Dezk tested for this model. A change applies from the next turn and needs no new test.</p></>;
+}
+
+// ADR 0289: Hermes's tool-use enforcement and execution discipline, per model (owner, 2026-11-15).
+function StrictToolRules({endpoint,drafted}:{endpoint:Endpoint;drafted?:string}) {
+  const saved=drafted ? drafted : endpoint.strict_tool_rules===false ? 'off' : 'on';
+  return <><label htmlFor="model-endpoint-strict-tools">Strict tool rules</label>
+    <select id="model-endpoint-strict-tools" name="strict_tool_rules" defaultValue={saved} aria-describedby="model-strict-tools-help">
+      <option value="on">On</option><option value="off">Off</option>
+    </select>
+    <p id="model-strict-tools-help" className="muted small">Extra instructions that make a model use its tools instead of describing what it would do, and check its work before it answers. They add about 6 KB to every request. Turn them off for a model that already works well without them; a small self-hosted model then answers sooner. Changing this needs no new test.</p></>;
+}
+
+// ADR 0289: how a model sees the skills it may read.
+function SkillList({endpoint,drafted}:{endpoint:Endpoint;drafted?:string}) {
+  const saved=drafted ? drafted : endpoint.skill_list==='matches' ? 'matches' : 'described';
+  return <><label htmlFor="model-endpoint-skill-list">Skill list</label>
+    <select id="model-endpoint-skill-list" name="skill_list" defaultValue={saved} aria-describedby="model-skill-list-help">
+      <option value="described">Full list</option><option value="matches">Names plus matches</option>
+    </select>
+    <p id="model-skill-list-help" className="muted small">Full list shows the model every skill with its description, about 8 KB in every request. Names plus matches shows only the names, and describes the few skills that match each message. A small self-hosted model finds the right skill more often with names plus matches; large models do well with the full list. Changing this needs no new test.</p></>;
+}
+
+// ADR 0290: when a long conversation is summarized, as a share of the context window.
+function CompactAt({endpoint,drafted}:{endpoint:Endpoint;drafted?:string}) {
+  const saved=drafted!==undefined ? drafted : endpoint.compact_at ? String(endpoint.compact_at) : '';
+  return <><label htmlFor="model-endpoint-compact-at">Compact at (% of context window)</label>
+    <input id="model-endpoint-compact-at" name="compact_at" type="number" min={20} max={95} step={1} defaultValue={saved} placeholder="Default" aria-describedby="model-compact-at-help"/>
+    <p id="model-compact-at-help" className="muted small">When a conversation's history reaches this share of the model's context window, its older messages are summarized, and the summary and the newest messages go to the model. From 20 to 95; leave it empty for the Dezk default of 75. Changing this needs no new test.</p></>;
+}
+
+// ADR 0289 section 8: a warm-up request that keeps a self-hosted server's prompt cache between turns.
+function CacheWarmup({endpoint,drafted}:{endpoint:Endpoint;drafted?:string}) {
+  const saved=drafted ? drafted : endpoint.cache_warmup ? 'on' : 'off';
+  return <><label htmlFor="model-endpoint-cache-warmup">Cache warm-up</label>
+    <select id="model-endpoint-cache-warmup" name="cache_warmup" defaultValue={saved} aria-describedby="model-cache-warmup-help">
+      <option value="off">Off</option><option value="on">On</option>
+    </select>
+    <p id="model-cache-warmup-help" className="muted small">Before each reply, Dezk sends this model one short request that ends at the member's message, so the server can reuse its prompt cache on the next turn instead of processing the whole conversation again. It helps models with sliding-window or hybrid attention on Ollama or llama.cpp, such as Gemma 2–4, gpt-oss, Llama 4, Qwen3-Next and Kimi Linear. Models with full attention, such as DeepSeek V3, Kimi K2 and most Qwen3 models, reuse their cache without it, so leave it off for them. If the server's log shows “forcing full prompt re-processing” on every turn, turn it on. It adds one small request each turn. Changing this needs no new test.</p></>;
+}
+
+// Owner, 2026-11-17: a check before a tool turn ends early, for a model that stops between steps.
+function CheckEnding({endpoint,drafted}:{endpoint:Endpoint;drafted?:string}) {
+  const saved=drafted ? drafted : endpoint.check_ending ? 'on' : 'off';
+  return <><label htmlFor="model-endpoint-check-ending">Check before ending</label>
+    <select id="model-endpoint-check-ending" name="check_ending" defaultValue={saved} aria-describedby="model-check-ending-help">
+      <option value="off">Off</option><option value="on">On</option>
+    </select>
+    <p id="model-check-ending-help" className="muted small">Some models, such as Qwen 3.8, reply with a progress line between steps and so end the turn before the work is done. With this on, when the agent has used tools and ends with text before half its step limit, Dezk sends the model one short check without tools: is the work finished? Only when the check says that work is still open does Dezk ask the agent to continue, once in a turn. A finished reply costs one short check, not an extra step. Leave it off for models that finish on their own. Changing this needs no new test.</p></>;
+}
+
+// Owner, 2026-11-19: the most times Dezk asks this model to finish its work in one turn.
+function CorrectionLimit({endpoint,drafted}:{endpoint:Endpoint;drafted?:string}) {
+  const saved=drafted!==undefined ? drafted : endpoint.correction_limit ? String(endpoint.correction_limit) : '';
+  return <><label htmlFor="model-endpoint-correction-limit">Maximum corrections per turn</label>
+    <input id="model-endpoint-correction-limit" name="correction_limit" type="number" min={1} max={99} step={1} defaultValue={saved} placeholder="No limit" aria-describedby="model-correction-limit-help"/>
+    <p id="model-correction-limit-help" className="muted small">When a reply says more work follows but the agent stopped, or says it did something it did not do, Dezk asks the model to finish. Some models, such as Qwen 3.8, then start a finished task again. Set the most times Dezk asks in one turn; after that the agent's reply stands as it wrote it. From 1 to 99; leave it empty for no limit. Changing this needs no new test.</p></>;
+}
+
+// ADR 0289: the sampling of a self-hosted model; an empty field keeps the default Dezk tested.
+const samplingFields:[string,string,number,number,number][]=[['temperature','Temperature',0,2,0.05],['top_p','Top-p',0,1,0.01],
+  ['top_k','Top-k',1,1000,1],['min_p','Min-p',0,1,0.01],['presence_penalty','Presence penalty',-2,2,0.1]];
+function Sampling({endpoint,drafted}:{endpoint:Endpoint;drafted?:Record<string,string>}) {
+  const saved=(name:string)=>drafted?.[`sampling_${name}`] ?? (endpoint.sampling?.[name]!==undefined ? String(endpoint.sampling[name]) : '');
+  return <details className="model-sampling" open={!!Object.keys(endpoint.sampling ?? {}).length || undefined}>
+    <summary>Advanced sampling</summary>
+    {samplingFields.map(([name,label,min,max,step])=><span key={name}><label htmlFor={`model-endpoint-${name}`}>{label}</label>
+      <input id={`model-endpoint-${name}`} name={`sampling_${name}`} type="number" min={min} max={max} step={step} placeholder="Default" defaultValue={saved(name)} aria-describedby="model-sampling-help"/></span>)}
+    <p id="model-sampling-help" className="muted small">How your server picks each word of a response. Leave a field empty to keep the default Dezk tested for this model. A lower temperature gives steadier answers. A change applies from the next turn and needs no new test.</p>
+  </details>;
+}
+
+// ADR 0289: a model name Dezk has no settings for runs with plain defaults unless it behaves like a known one.
+function BehavesLike({endpoint,drafted}:{endpoint:Endpoint;drafted?:string}) {
+  const choices=endpoint.families ?? [];
+  const saved=drafted ?? endpoint.family ?? '';
+  return <><label htmlFor="model-endpoint-family">Behaves like</label>
+    <select id="model-endpoint-family" name="family" defaultValue={choices.some(([key])=>key===saved) ? saved : ''} aria-describedby="model-family-help">
+      <option value="">Default (plain settings)</option>
+      {choices.map(([key,label])=><option key={key} value={key}>{label}</option>)}
+    </select>
+    <p id="model-family-help" className="muted small">Dezk has no settings for this model name. Choose the model it is most like to use that model's tested settings for tools, rounds and instructions. Changing this needs no new test.</p></>;
+}
+
+function KeyChoice({data,provider,required,editing,drafted,onChange}: {data:SetupSnapshot;provider:Provider;required:boolean;
+  editing?:Endpoint;drafted?:Record<string,string>;onChange:(value:string)=>void}) {
+  const keys=(data.model_keys||[]).filter(key=>key.provider===provider);
+  const usable=keys.filter(key=>key.state==='active');
+  const bound=editing?.key?.named_key;
+  const initial=drafted?.model_key!==undefined ? drafted.model_key
+    : editing ? (bound ?? '') : (usable.find(key=>key.default)?.id ?? usable[0]?.id ?? (required && data.can_register_keys ? 'new' : ''));
+  const [choice,setChoice]=useState(initial);
+  useEffect(()=>onChange(choice),[choice]);
+  const retiredBound=keys.find(key=>key.id===bound && key.state!=='active');
+  return <section className="model-auth"><h4>Authentication</h4>
+    <label htmlFor="model-endpoint-key">{providerTypes[provider]} key</label>
+    <select id="model-endpoint-key" name="model_key" value={choice} onChange={event=>setChoice(event.target.value)}>
+      {!required && <option value="">No key (server without authentication)</option>}
+      {required && !usable.length && !data.can_register_keys && <option value="">No key available</option>}
+      {usable.map(key=><option key={key.id} value={key.id}>{key.name}{key.default?' (default)':''}</option>)}
+      {retiredBound && <option value={retiredBound.id}>{retiredBound.name} (retired)</option>}
+      {data.can_register_keys && <option value="new">Add a new key…</option>}
+    </select>
+    {choice==='new' ? <div className="model-new-key">
+      <label htmlFor="model-endpoint-new-key-name">Key name</label>
+      <input id="model-endpoint-new-key-name" name="new_key_name" required maxLength={64} defaultValue={drafted?.new_key_name||''} placeholder={provider==='openai' ? 'Team vLLM' : 'Production'}/>
+      <label htmlFor="model-endpoint-new-key">{provider==='openai' ? 'Bearer key' : 'API key'}</label>
+      <input id="model-endpoint-new-key" name="new_key" type="password" required minLength={provider==='anthropic'?20:1} maxLength={4096} autoComplete="new-password" spellCheck={false}/>
+      <p className="muted small">{slotText('model.key-storage', 'The key is kept on the host, outside members\' computers, when you save. It is never shown again.')}</p></div>
+    : <p className="muted small">{choice ? 'Each model uses its own choice of company key. Rotating a key changes only the models that use it. Saving connection changes uses the key’s current version.' : required ? 'Add an Anthropic key to use this model.' : 'Requests go to the server without an Authorization header.'}</p>}
+    {retiredBound && choice===retiredBound.id && <p className="model-choice-warning">This key is retired. A name-only change keeps it. To change the connection, rotate the key or choose another.</p>}
+    {!data.can_register_keys && <p className="muted small">Saving API keys isn't set up for your company. Ask whoever runs Dezk for your company.</p>}
+  </section>;
+}
+/** ADR 0199: the company's named keys; each rotates and retires on its own. */
+function NamedKeys({data,csrf,list,reopen}: {data:SetupSnapshot;csrf:string;list:string;reopen:string}) {
+  const keys=data.model_keys||[];
+  return <>{keys.map(key=><NamedKeyRow key={key.id} named={key} data={data} csrf={csrf} list={list} reopen={reopen}/>)}
+    <ConnectorRow id="model-key-add-section" list={list} name="Add a key" glyph="+" status={{text:keys.length?'Keep one key for each server or provider account':'No company keys yet',tone:'off'}}>
+      <BoxNotice box="model-key-add-section"/>
+      <p className="muted small">Each model uses one of these keys. A company can keep several keys of each type, for example one for each private server or provider account. Rotating or retiring a key changes only the models that use it. The default key of a type is preselected for new models and serves platform routes that have no model key. Secrets are never displayed or stored in browser state.</p>
+      <form method="post" action={data.credential_actions.register} id="model-key-add-form" autoComplete="off">
+        <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
+        <label htmlFor="model-key-add-type">Key type</label><select id="model-key-add-type" name="provider" defaultValue="openai">
+          {(['anthropic','openai-api','openai'] as Provider[]).map(provider=><option key={provider} value={provider}>{providerTypes[provider]}</option>)}</select>
+        <label htmlFor="model-key-add-name">Key name</label><input id="model-key-add-name" name="name" required maxLength={64} placeholder="Team vLLM"/>
+        <label htmlFor="model-key-add-secret">Secret</label><input id="model-key-add-secret" name="api_key" type="password" required maxLength={4096} autoComplete="new-password" spellCheck={false}/>
+        <button type="submit">Add key</button>
+      </form></ConnectorRow></>;
+}
+const keyStatus=(named:NamedKey):Status=>{
+  const facts=[named.provider_label,...named.default?['default']:[],named.state==='active'?`version ${named.version}`:'retired'].join(' · ');
+  return named.stale_models.length>0?{text:`${facts} · ${named.stale_models.length===1?'1 model needs':`${named.stale_models.length} models need`} the new version`,tone:'warn'}
+    :{text:facts,tone:named.state==='active'?'ok':'off'};
+};
+function NamedKeyRow({named,data,csrf,list,reopen}: {named:NamedKey;data:SetupSnapshot;csrf:string;list:string;reopen:string}) {
+  const [rotating,setRotating]=useState(false);
+  const [renaming,setRenaming]=useState(false);
+  const [deleting,setDeleting]=useState(false);
+  const id=`model-key-${named.id}`;
+  return <ConnectorRow id={id} list={list} name={named.name} glyph={named.name.trim().charAt(0).toUpperCase()} label={named.name} status={keyStatus(named)} open={named.stale_models.length>0||reopen===id}>
+    <BoxNotice box={id}/>
+    <dl className="model-facts"><div><dt>Type</dt><dd>{named.provider_label}</dd></div>
+      <div><dt>Status</dt><dd>{named.state==='active'?`Active, version ${named.version}`:'Retired'}</dd></div>
+      {named.key_id&&<div><dt>Key label</dt><dd>{named.key_id}</dd></div>}
+      {named.registered&&<div><dt>Registered</dt><dd>{named.registered}</dd></div>}
+      <div><dt>Used by</dt><dd>{named.models.length?named.models.join(', '):'No models'}</dd></div></dl>
+    {named.stale_models.length>0 && data.credential_actions.rebind && named.state==='active' &&
+      <form method="post" action={data.credential_actions.rebind} className="model-key-rebind"><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
+        <input type="hidden" name="model_key" value={named.id}/>
+        <p className="model-choice-warning">{named.stale_models.join(', ')} still {named.stale_models.length===1?'uses':'use'} an earlier version and {named.stale_models.length===1?'is':'are'} unavailable.</p>
+        <button type="submit">Save {named.stale_models.length===1?'this model':`these ${named.stale_models.length} models`} with the new version</button></form>}
+    <div className="model-card-actions">
+      <button type="button" className="secondary" aria-expanded={rotating} onClick={()=>setRotating(value=>!value)}>Rotate key</button>
+      {data.credential_actions.rename&&<button type="button" className="secondary" aria-expanded={renaming} onClick={()=>setRenaming(value=>!value)}>Rename</button>}
+      {!named.default&&named.state==='active'&&data.credential_actions.default&&<form method="post" action={data.credential_actions.default}>
+        <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="model_key" value={named.id}/>
+        <button className="secondary" type="submit" aria-label={`Make ${named.name} the default ${named.provider_label} key`}>Make default</button></form>}
+      {named.state==='active'&&<form method="post" action={data.credential_actions.disable}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
+        <input type="hidden" name="model_key" value={named.id}/><button className="secondary danger" type="submit" aria-label={`Retire ${named.name}`}>Retire key</button></form>}
+      {/* Delete for a key that no model uses and that is not the default; the row keeps its history. */}
+      {named.deletable&&data.credential_actions.delete&&!deleting&&<button type="button" className="secondary danger"
+        aria-label={`Delete ${named.name}`} onClick={()=>setDeleting(true)}>Delete key</button>}
+    </div>
+    {deleting&&data.credential_actions.delete&&<form method="post" action={data.credential_actions.delete} className="room-confirm"
+      role="group" aria-label={`Confirm deleting ${named.name}`}>
+      <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="model_key" value={named.id}/>
+      <span className="small">Delete {named.name}? Its secret is retired and it leaves the key list. Its name can be used again. Past model history still shows it as a deleted key.</span>
+      <button type="submit" className="secondary small-button danger">Delete {named.name}</button>
+      <button type="button" className="quiet small-button" onClick={()=>setDeleting(false)}>Keep the key</button></form>}
+    {!named.deletable&&data.credential_actions.delete&&<p className="muted small">{named.default
+      ? 'To delete this key, make another key the default first.'
+      : `To delete this key, choose another key for ${named.models.join(', ')} first.`}</p>}
+    {renaming && data.credential_actions.rename && <form method="post" action={data.credential_actions.rename} aria-label={`Rename ${named.name}`}>
+      <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="model_key" value={named.id}/>
+      <label htmlFor={`model-key-${named.id}-name`}>New name for {named.name}</label>
+      <input id={`model-key-${named.id}-name`} name="name" required maxLength={64} defaultValue={named.name}/>
+      <p className="muted small">A name change does not change the key or the models that use it.</p>
+      <button type="submit">Save name</button></form>}
+    {rotating && <form method="post" action={data.credential_actions.register} autoComplete="off" aria-label={`Rotate ${named.name}`}>
+      <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="model_key" value={named.id}/>
+      <label htmlFor={`model-key-${named.id}-secret`}>New secret for {named.name}</label>
+      <input id={`model-key-${named.id}-secret`} name="api_key" type="password" required minLength={named.provider==='anthropic'?20:1} maxLength={4096} autoComplete="new-password" spellCheck={false}/>
+      <p className="muted small">The new version is stored first; then the previous version is retired. Models on the previous version stay unavailable until you save them with the new version.</p>
+      <button type="submit">Save new version</button></form>}
+  </ConnectorRow>;
+}
+
+/* GUI sweep: the badge says what the body says; "Enabled" over a retired key read as usable. */
+export function endpointState(endpoint: Pick<Endpoint,'selected'|'enabled'|'selectable'>) {
+  return endpoint.selected ? 'Company default' : !endpoint.enabled ? 'Disabled' : !endpoint.selectable ? 'Unavailable' : 'Enabled';
+}
+const endpointStatus=(endpoint:Endpoint):Status=>{
+  const state=endpointState(endpoint),failed=endpoint.enabled&&endpoint.test_ok===false;
+  return {text:[state,badgeText(endpoint, 'label'),...failed?['last test failed']:[]].filter(Boolean).join(' · '),
+    tone:failed||state==='Unavailable'?'warn':state==='Disabled'?'off':'ok'};
+};
+function EndpointCard({endpoint,data,csrf,onEdit,refreshed}: {endpoint:Endpoint;data:SetupSnapshot;csrf:string;onEdit:(id:string)=>void;refreshed:number}) {
+  const [removing,setRemoving]=useState(false);
+  const [testing,setTesting]=useState<''|'connection'|'model'>('');
+  useEffect(()=>setTesting(''),[refreshed]);
+  const provider=keyProvider(endpoint.kind,endpoint.base_url);
+  return <article className="model-endpoint" id={`model-endpoint-${endpoint.id}`}><BoxNotice box={'model-box-endpoint-'+endpoint.id}/><p className="model-card-id">{endpoint.model}</p>
+    <p className="muted small">{endpoint.kind_label}</p>
+    <p className="small model-card-limits">Context window: {endpoint.context_tokens.toLocaleString('en-US')} tokens · Maximum response: {endpoint.max_output_tokens.toLocaleString('en-US')} tokens{endpoint.effort ? ` · Effort: ${effortNames[endpoint.effort] ?? endpoint.effort}` : ''}{` · Prompt caching: ${cacheText(endpoint)}`}{endpoint.reads_images && endpoint.kind!=='anthropic' ? ' · Reads images' : ''}{endpoint.round_limit ? ` · Step limit: ${endpoint.round_limit}` : ''}{endpoint.run_seconds ? ` · Run time: ${endpoint.run_seconds} s` : ''}{Object.keys(endpoint.sampling ?? {}).length ? ' · Custom sampling' : ''}{endpoint.strict_tool_rules===false ? ' · Strict tool rules: off' : ''}{endpoint.skill_list==='matches' ? ' · Skill list: names plus matches' : ''}{endpoint.compact_at ? ` · Compact at ${endpoint.compact_at}%` : ''}{endpoint.cache_warmup ? ' · Cache warm-up' : ''}{endpoint.check_ending ? ' · Check before ending' : ''}{endpoint.correction_limit ? ` · Corrections: at most ${endpoint.correction_limit}` : ''}{endpoint.family ? ` · Behaves like ${endpoint.families?.find(([key])=>key===endpoint.family)?.[1] ?? endpoint.family}` : ''}</p>
+    <p className="muted small">{endpoint.key && provider ? `Uses company key ${endpoint.key.name ?? providerNames[provider]} · version ${endpoint.key.version} · ${endpoint.key.state}.` : 'No company API key is attached to this model.'}</p>
+    <Badge model={endpoint} place="line"/>{endpoint.reason&&<p className="model-choice-warning">{endpoint.reason}</p>}
+    <div className="model-card-actions"><button type="button" className="secondary" aria-label={`Edit ${endpoint.label}`} onClick={()=>onEdit(endpoint.id)}>Edit</button>
+      {endpoint.selected ? <span className="muted small model-in-use">Default for agents that inherit it</span>
+        : endpoint.selectable && <form method="post" action={endpoint.actions.select}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="transport" value="endpoint"/><input type="hidden" name="local_model" value=""/><input type="hidden" name="endpoint" value={endpoint.id}/><button type="submit">Set as company default</button></form>}
+    </div>
+    <details><summary>Connection details</summary><dl className="model-facts"><div><dt>Revision</dt><dd>{endpoint.revision}</dd></div><div><dt>API address</dt><dd><code>{apiAddress(endpoint.kind,endpoint.base_url)}</code></dd></div><div><dt>Model</dt><dd><code>{endpoint.model}</code>{endpoint.digest&&` · digest ${endpoint.digest}`}</dd></div>{endpoint.key&&<div><dt>Key</dt><dd>{endpoint.key.id} · version {endpoint.key.version} · {endpoint.key.state}</dd></div>}<div><dt>Registered</dt><dd>{endpoint.registered}</dd></div></dl></details>
+    {endpoint.actions.remove && <div className="model-card-actions">{removing
+      ? <form method="post" action={endpoint.actions.remove} aria-label={`Remove ${endpoint.label}`}>
+          <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
+          <p>Remove {endpoint.label} from the catalog? Company, group and review defaults that use it become unavailable. Agents with a saved choice of this model follow their permitted default. History and company API keys are kept.</p>
+          <button type="submit" className="secondary danger">Remove model</button>
+          <button type="button" className="secondary" onClick={()=>setRemoving(false)}>Keep model</button>
+        </form>
+      : <button type="button" className="secondary danger" onClick={()=>setRemoving(true)}>Remove</button>}</div>}
+    <section className="model-test-result" aria-label={`Test results for ${endpoint.label}`} aria-busy={!!testing}>
+      {testing&&<p role="status">{testing==='model'?'Testing connectivity and a short model response…':'Testing connectivity…'}</p>}
+      <p className={endpoint.test_ok===false?'field-error':'muted small'} role={endpoint.test_ok===false?'alert':undefined}>
+        <strong>Connectivity:</strong> {endpoint.generation?.connection_error||endpoint.test_text}{endpoint.tested&&` · ${endpoint.tested}`}
+      </p>
+      {endpoint.generation&&<div className={endpoint.generation.status==='passed'?'model-test-passed':'model-test-error'}
+        role={endpoint.generation.status==='passed'?'status':'alert'}>
+        <strong>Test prompt: {endpoint.generation.status==='passed'?'Passed':endpoint.generation.status==='failed'?'Failed':'Not run'}</strong>
+        <p>Prompt: <code>Reply with the single word OK.</code></p>
+        {endpoint.generation.message&&<p>{endpoint.generation.message}</p>}
+        {endpoint.generation.code&&<p>Support code: <code>{endpoint.generation.code}</code></p>}
+        {endpoint.generation.response&&<><p>Model response:</p><pre>{endpoint.generation.response}</pre></>}
+        {endpoint.generation.shortened&&<p>The displayed response was shortened.</p>}
+      </div>}
+    </section>
+    <div className="model-card-tests">
+      <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(testing)event.preventDefault();else setTesting('model');}}>
+        <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/>
+        <input type="hidden" name="prompt" value="1"/><button className="small" type="submit" disabled={!data.tests_offered||!endpoint.enabled||!!testing}>Test model</button>
+      </form>
+      <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(testing)event.preventDefault();else setTesting('connection');}}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/><button className="secondary small" type="submit" disabled={!data.tests_offered||!!testing}>Test connection</button></form>
+      <form method="post" action={endpoint.actions.enable}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>{!endpoint.enabled&&<input type="hidden" name="enabled" value="on"/>}<button className="secondary small" type="submit">{endpoint.enabled?'Disable':'Enable'}</button></form>
+    </div>
+    <p className="muted small">Test model sends “Reply with the single word OK.” after connecting, with up to 1,024 response tokens. Both checks may use provider credits. Neither verifies full context or response capacity.</p>
+  </article>;
+}
+
+// A form posts in place; its result shows in the box it came from, not after a reload.
+const BoxNoticeContext=createContext<{text:string;box:string;error:boolean}|null>(null);
+function BoxNotice({box}:{box:string}){
+  const notice=useContext(BoxNoticeContext);
+  return notice&&notice.box===box&&notice.text?<p className={notice.error?'model-choice-warning':'security-message ok'} role={notice.error?'alert':'status'}>{notice.text}</p>:null;
+}
+const REOPEN='platform:model-box';
+/** A model or key form posts and the page reloads. The box it came from opens again, so its result shows. */
+function remember(event:FormEvent<HTMLDivElement>){
+  const row=(event.target as Element).closest('.connector');
+  if(row?.id.startsWith('model-box-endpoint-')||(row?.id.startsWith('model-key-')&&row.id!=='model-key-add-section'))sessionStorage.setItem(REOPEN,row.id);
+}
+function reopened(){const id=sessionStorage.getItem(REOPEN)||'';sessionStorage.removeItem(REOPEN);return id;}
+function openBox(id:string){
+  const box=document.getElementById(id),details=box?.querySelector('details');
+  if(details)details.open=true;
+  box?.scrollIntoView({block:'nearest'});
+}
+const GROUP=(title:string)=><h3 className="eyebrow connector-group">{title}</h3>;
+
+/* The Models tab, as one list of boxes in the form of Connections. One box stays open, and a closed box
+ * keeps its forms mounted, so a partly entered model or key stays. Each form still posts to its own server action. */
+function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,csrf}:{models:ModelsSnapshot;setup?:SetupSnapshot;saved:ReactNode;savedStatus:Status;csrf:string}){
+  const list=useId();
+  const [models,setModels]=useState(initialModels);
+  const [setup,setSetup]=useState(initialSetup);
+  const [notice,setNotice]=useState<{text:string;box:string;error:boolean}|null>(null);
+  const [refreshed,setRefreshed]=useState(0);
+  const [reopen]=useState(reopened);
+  // The box of a saved model opens after the render that adds it. An animation frame could run first,
+  // find no box, and leave the new model closed with its notice hidden.
+  const openAfterRender=useRef('');
+  useLayoutEffect(()=>{if(openAfterRender.current){openBox(openAfterRender.current);openAfterRender.current='';}});
+  const [form,setForm]=useState({generation:0,draft:setup?.draft,editing:setup?.endpoints.find(item=>item.id===setup.draft?.values.endpoint)});
+  const edit=(id:string)=>{setForm(value=>({generation:value.generation+1,draft:null,editing:setup?.endpoints.find(item=>item.id===id)}));openBox('model-box-add');};
+  const cancel=()=>{
+    const editing=form.editing;
+    setForm(value=>({generation:value.generation+1,draft:null,editing:undefined}));
+    if(editing)openBox('model-box-endpoint-'+editing.id);
+    else{const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;}
+  };
+  const openKey=(provider:string)=>{
+    openBox('model-key-add-section');
+    const target=document.getElementById('model-key-add-section'),type=target?.querySelector<HTMLSelectElement>('select[name=provider]');
+    if(type&&provider in providerTypes)type.value=provider;
+    target?.querySelector<HTMLInputElement>('input[name=name]')?.focus();
+  };
+  useEffect(()=>{
+    const follow=()=>requestAnimationFrame(()=>document.getElementById('model-keys-section')?.scrollIntoView({block:'start'}));
+    window.addEventListener('platform:model-keys',follow);
+    if(setup?.task==='keys'&&!reopen)follow();
+    return()=>window.removeEventListener('platform:model-keys',follow);
+  },[]);
+  // Owner, 2026-11-12: a model or key form posts in place. The server keeps its notice, its draft
+  // and its task for the next page read as before; the page reads them from the bootstrap at once,
+  // so an error shows in the open form and a test result in its card. The default picker still reloads.
+  async function inPlace(event:FormEvent<HTMLDivElement>){
+    const target=event.target as HTMLFormElement;
+    if(event.defaultPrevented||!setup||!(target instanceof HTMLFormElement))return;
+    const actions=new Set([setup.action,...Object.values(setup.credential_actions),
+      ...setup.endpoints.flatMap(item=>[item.actions.test,item.actions.enable,item.actions.remove||''])].filter(Boolean)
+      .map(path=>new URL(path,location.href).pathname));
+    if(!actions.has(new URL(target.action,location.href).pathname))return;
+    event.preventDefault();
+    sessionStorage.removeItem(REOPEN);
+    const box=target.closest('.connector')?.id||'';
+    const body=new FormData(target,(event.nativeEvent as SubmitEvent).submitter ?? undefined);
+    const before=new Set(setup.endpoints.map(item=>item.id)),editing=form.editing;
+    try{
+      const posted=await fetch(target.action,{method:'POST',body,credentials:'same-origin',redirect:'manual'});
+      if(posted.type!=='opaqueredirect'&&!posted.ok)throw new Error(String(posted.status));
+      const fresh=await (await fetch('/api/bootstrap',{credentials:'same-origin',headers:{Accept:'application/json'}})).json();
+      const next:SetupSnapshot|undefined=fresh?.snapshots?.model_setup;
+      if(fresh?.snapshots?.models)setModels(fresh.snapshots.models);
+      if(next)setSetup(next);
+      setRefreshed(value=>value+1);
+      const text=String(fresh?.notices?.settings||'');
+      if(next?.draft){
+        // The open form shows the error with the values it sent; a typed secret is not kept.
+        setForm(value=>({generation:value.generation+1,draft:next.draft,editing:value.editing}));setNotice(null);
+      }else{
+        const failed=/not saved|refused|failed|could not|couldn't|isn't|not available/i.test(text);
+        // Owner, 2026-11-12: a saved model closes the form and opens its own box, which says so.
+        // Owner, 2026-11-13: saving an edit makes a new revision with a new ID, so the saved model
+        // is the one that was not there before; the form then reset to a new Anthropic model as if the save failed.
+        const saved=box==='model-box-add'&&!failed
+          ?next?.endpoints.find(item=>!before.has(item.id))??next?.endpoints.find(item=>item.id===editing?.id):undefined;
+        if(box==='model-box-add')setForm(value=>({generation:value.generation+1,draft:null,editing:undefined}));
+        if(saved){
+          const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;
+          setNotice({text:`Model ${saved.label} ${editing?'saved':'added'}.`,box:'model-box-endpoint-'+saved.id,error:false});
+          openAfterRender.current='model-box-endpoint-'+saved.id;
+        }else setNotice({text,box,error:failed});
+      }
+    }catch{
+      setNotice({text:'The change could not be confirmed. Reload the page to see the current state.',box,error:true});
+    }
+  }
+  return <BoxNoticeContext.Provider value={notice}><div className="connector-list model-boxes" onSubmitCapture={remember} onSubmit={event=>void inPlace(event)}>
+    {GROUP('Company default')}
+    <ConnectorRow id="model-box-default" list={list} name="Company default" glyph="★" label="Company default" status={savedStatus} open={savedStatus.tone!=='ok'}>
+      {saved}<ModelPicker snapshot={models} csrf={csrf}/></ConnectorRow>
+    {setup&&<>{GROUP('Models')}
+      {setup.endpoints.map(endpoint=><ConnectorRow key={endpoint.id} id={'model-box-endpoint-'+endpoint.id} list={list} name={endpoint.label} label={endpoint.label}
+        glyph={<ModelLogo kind={endpoint.kind} model={endpoint.model} baseUrl={endpoint.base_url}/>} status={endpointStatus(endpoint)} open={reopen==='model-box-endpoint-'+endpoint.id}>
+        <EndpointCard endpoint={endpoint} data={setup} csrf={csrf} onEdit={edit} refreshed={refreshed}/></ConnectorRow>)}
+      <ConnectorRow id="model-box-add" list={list} name={form.editing?`Edit ${form.editing.label}`:'Add a model'} glyph="+" open={setup.task==='add'||!!setup.draft}
+        status={{text:form.editing?'Not saved yet':setup.endpoints.length?'Connect a provider or a model server':'No models added yet',tone:'off'}}>
+        <BoxNotice box="model-box-add"/>
+        <Registration key={`${form.editing?.id||'new'}-${form.generation}`} data={setup} csrf={csrf} openKey={openKey} editing={form.editing} draft={form.draft} cancel={cancel}/></ConnectorRow>
+      <div id="model-keys-section" className="connector-list">{GROUP('Company keys')}
+        {setup.can_register_keys?<NamedKeys data={setup} csrf={csrf} list={list} reopen={reopen}/>
+          :<p className="muted">Saving API keys isn't set up for your company. Ask whoever runs Dezk for your company.</p>}</div></>}
+  </div></BoxNoticeContext.Provider>;
+}
+export function mountModelsPage(container:HTMLElement,page:{models:ModelsSnapshot;setup?:SetupSnapshot;saved:ReactNode;savedStatus:Status},csrf:string){
+  const root=createRoot(container);root.render(<ModelsPage {...page} csrf={csrf}/>);
+  return{clear(){root.unmount();}};
+}

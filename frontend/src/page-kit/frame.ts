@@ -1,0 +1,81 @@
+/* ADR 0224: the page frame's bootstrap. The frame is a fixed platform document
+ * with an opaque origin and no network. It says it is ready, takes one message
+ * from its parent with the compiled module, the data and the colour tokens,
+ * imports the module from a blob: URL of its own origin, and renders it. It
+ * sends the parent only its height, a short failure message, that it tried to
+ * leave, and (page-kit's Link) an address that it asks the member to open. */
+/// <reference types="vite/client" />
+import {Component, createElement, type ErrorInfo, type ReactNode} from 'react';
+import {createRoot} from 'react-dom/client';
+import {__PageRoot} from './index';
+import './page-kit.css';
+
+const MESSAGE_LIMIT = 300;
+const TOKENS = /^--pk-[a-z0-9-]{1,32}$/;
+const parent = window.parent;
+let started = false;
+
+function fail(message: string) {
+  parent.postMessage({type: 'page-failed', message: String(message).slice(0, MESSAGE_LIMIT)}, '*');
+}
+
+class Boundary extends Component<{children: ReactNode}, {failed: boolean}> {
+  state = {failed: false};
+  static getDerivedStateFromError() { return {failed: true}; }
+  componentDidCatch(error: Error, _info: ErrorInfo) { fail(error?.message || 'The page stopped with an error.'); }
+  render() { return this.state.failed ? null : this.props.children; }
+}
+
+function theme(tokens: unknown, scheme: unknown) {
+  if (tokens && typeof tokens === 'object') {
+    for (const [name, value] of Object.entries(tokens as Record<string, unknown>)) {
+      if (TOKENS.test(name) && typeof value === 'string' && value.length <= 200 && !/[;{}<>]/.test(value)) {
+        document.documentElement.style.setProperty(name, value);
+      }
+    }
+  }
+  document.documentElement.style.colorScheme = scheme === 'light' ? 'light' : 'dark';
+}
+
+async function start(module: string, data: unknown) {
+  const url = URL.createObjectURL(new Blob([module], {type: 'text/javascript'}));
+  let page: {default?: unknown};
+  try { page = await import(/* @vite-ignore */ url); }
+  finally { URL.revokeObjectURL(url); }
+  if (typeof page.default !== 'function') throw new Error('The page module has no default component.');
+  createRoot(document.getElementById('page')!).render(
+    createElement(Boundary, null, createElement(__PageRoot, {data}, createElement(page.default as () => ReactNode))));
+}
+
+/* ADR 0224: no browser control stops a frame from navigating itself, and a
+ * destination that answers 204 leaves this document in place with no new load.
+ * `beforeunload` fires when a navigation starts, so the frame tells the chat page,
+ * which removes it; requests that leave first are the record's stated residual.
+ * ICE requests do not pass connect-src, so the WebRTC constructors go before the
+ * page runs. */
+window.addEventListener('beforeunload', () => parent.postMessage({type: 'page-left'}, '*'));
+for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCSessionDescription', 'RTCIceCandidate']) {
+  try { delete (window as any)[name]; } catch { /* a missing name is fine */ }
+  try { Object.defineProperty(window, name, {value: undefined, configurable: false, writable: false}); } catch { /* already gone */ }
+}
+
+window.addEventListener('message', event => {
+  if (started || event.source !== parent) return;
+  // The chat asks again when its listener came after this frame's first ready.
+  if (event.data?.type === 'page-ping') { parent.postMessage({type: 'page-ready'}, '*'); return; }
+  if (event.data?.type !== 'page-init') return;
+  const {module, data, tokens, scheme} = event.data;
+  if (typeof module !== 'string' || !data || typeof data !== 'object' || Array.isArray(data)) return;
+  started = true;
+  theme(tokens, scheme);
+  start(module, data).catch(error => fail(error?.message || 'The page could not start.'));
+});
+window.addEventListener('error', event => fail(event.message || 'The page stopped with an error.'));
+window.addEventListener('unhandledrejection', event => fail((event.reason as Error)?.message || 'The page stopped with an error.'));
+
+let reported = 0;
+new ResizeObserver(() => {
+  const height = Math.ceil(document.documentElement.scrollHeight);
+  if (height !== reported) { reported = height; parent.postMessage({type: 'page-height', height}, '*'); }
+}).observe(document.documentElement);
+parent.postMessage({type: 'page-ready'}, '*');

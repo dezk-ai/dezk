@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "plugin_lookups", "file": "schema_authority/bootstrap.py", "count": 1, "reason": "#1412 GT3: the dezk.schema_profiles point: the database members of an extension and their bootstrap profile classes; the open tree has none, so its bootstrap reads only the open profiles. It is the registry seam of the schema members, not a commercial feature"}
+ ]
+}

@@ -1,0 +1,357 @@
+/* ADR 0083 amendment 2026-10-11: the member picks which model each of their bots uses,
+ * among the models their groups allow. The server rechecks every pick and the published
+ * model settings apply it from that bot's next turn, in chats, routines and rooms; a pick
+ * the groups no longer allow falls back to the default. */
+import {Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {pageCsrf as csrf} from './client';
+import {ModelLogo} from './model-logo';
+import {pollVisible} from './polling';
+import {accountInterval, onAccountChange} from './feed';
+import {EFFORT_NAMES} from './run-usage';
+import {useSlot, extensionText} from './slots';
+
+/** The server may send more entries for a model and for a picker; only an extension reads them, through the
+ * `model.badge` entries below. */
+export type ModelChoice = {key: string; label: string; name?: string; model?: string; rates: {input: number; output: number} | null;
+  // Whether a member can choose an effort on this model.
+  effort?: boolean;
+  // The cost tier, "$" to "$$$$", from the rate the company pays; '' when not metered.
+  tier?: string};
+export type ModelPicker = {bot: string; choices: ModelChoice[]; current: string; current_label?: string; current_model?: string; current_tier?: string;
+  default: string; choice: string; choice_dropped: boolean; no_model?: string;
+  // The bot's own effort, the levels its current model accepts, and the model's own setting.
+  effort?: string; efforts?: string[]; effort_default?: string; effort_dropped?: boolean};
+/** Effort level names, shared by Admin › Models and each agent's settings. */
+export {EFFORT_NAMES};
+
+const API = '/account/model/api/';
+const REFRESH_MS = 60_000;
+// The CSRF cookie is HttpOnly, so the token comes from the page.
+/** The cost tier, then the estimated dollars per million tokens, input and output; "not metered" without rates. */
+export function rateText(rates: ModelChoice['rates'], tier?: string) {
+  if (!rates) return 'not metered';
+  const usd = (micro: number) => '$' + (micro / 1e6).toFixed(micro % 1e6 ? 2 : 0);
+  return `${tier ? tier + ' · ' : ''}${usd(rates.input)} in · ${usd(rates.output)} out per M tokens`;
+}
+
+/** A model's line in a list: the admin's name, (default), the cost tier and an extension's badge text. The model id
+ * and the rates show under the list for the chosen model, so each line stays short (owner, 2026-11-21).
+ * The owner (2026-11-25): the tier comes first. */
+export function optionText(choice: ModelChoice, fallback: string) {
+  return [(choice.name || choice.label) + (choice.key === fallback ? ' (default)' : ''), choice.tier, badgeText(choice, 'option')]
+    .filter(Boolean).join(' · ');
+}
+
+/** The chosen model's id and estimated rates, under a model list. */
+export function ModelDetails({choice}: {choice?: ModelChoice}) {
+  if (!choice) return null;
+  return <p className="muted small model-details">{[choice.model, rateText(choice.rates)].filter(Boolean).join(' · ')}</p>;
+}
+
+/* Small shared stores: the bot the chat shows (set by the bot list), and each bot's picker. */
+function store<T>(initial: T) {
+  let value = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => value,
+    set(next: T) { if (next === value) return; value = next; listeners.forEach(listener => listener()); },
+    use: () => useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => value),
+  };
+}
+const currentBot = store<string | null>(null);
+const pickers = store<Record<string, ModelPicker>>({});
+/** The bot list says which bot the chat shows, so the pill names that bot's model. */
+export const setCurrentBot = (bot: string | null) => currentBot.set(bot);
+/** The bot the chat shows, for header controls that follow it. */
+export const useCurrentBot = () => currentBot.use();
+function publish(answer: ModelPicker) { pickers.set({...pickers.get(), [answer.bot]: answer}); }
+/** The shown bot's picker as last read. */
+export function useModelPicker() {
+  const bot = currentBot.use(), all = pickers.use();
+  return bot ? all[bot] ?? null : null;
+}
+
+async function load(bot: string, live: () => boolean) {
+  if (!live()) return;
+  // A confirmed choice publishes a new object. A read from before that choice is obsolete.
+  const previous = pickers.get()[bot];
+  try {
+    const response = await fetch(API + '?bot=' + encodeURIComponent(bot), {credentials: 'same-origin',
+      headers: {Accept: 'application/json'}, signal: AbortSignal.timeout(15000)});
+    if (!response.ok || response.redirected) return;
+    const answer = await response.json();
+    if (live() && pickers.get()[bot] === previous && Array.isArray(answer?.choices) && answer.bot === bot) publish(answer);
+  } catch { /* The picker waits for the next refresh. */ }
+}
+
+// The pill and Edit bot already share picker data; they also share its read lifecycle.
+const polls = new Map<string, {users: number; stop: () => void}>();
+function watchPicker(bot: string) {
+  let poll = polls.get(bot);
+  if (!poll) {
+    const entry = {users: 0, stop: () => {}};
+    polls.set(bot, entry);
+    // An empty picker may gain choices. Keep discovery active while the document is visible.
+    entry.stop = pollVisible(() => load(bot, () => polls.get(bot) === entry), {selector: null, intervalMs: accountInterval(REFRESH_MS),
+      wakeOn: wake => onAccountChange('model', wake)});
+    poll = entry;
+  }
+  poll.users++;
+  return () => {
+    if (--poll.users === 0) {poll.stop(); polls.delete(bot);}
+  };
+}
+
+/** One bot's picker, read on mount and every minute while the page is visible. */
+function usePicker(bot: string | null) {
+  const all = pickers.use();
+  useEffect(() => bot ? watchPicker(bot) : undefined, [bot]);
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [pending, setPending] = useState<{bot: string; key: string} | null>(null);
+  const generation = useRef(0);
+  useEffect(() => {
+    generation.current++;
+    setError(''); setBusy(false); setPending(null);
+    return () => { generation.current++; };
+  }, [bot]);
+  const value = bot ? all[bot] ?? null : null;
+  const pick = async (key: string) => {
+    if (!bot || !value) return;
+    const started = generation.current;
+    const current = () => generation.current === started;
+    setPending({bot, key}); setBusy(true); setError('');
+    try {
+      // Picking the default clears the bot's pick, so it follows a later default change.
+      const response = await fetch(API, {method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+        body: JSON.stringify({bot, model: key === value.default ? '' : key})});
+      if (!response.ok) {
+        const answer = await response.json().catch(() => null);
+        if (current()) setError(typeof answer?.error === 'string' && answer.error ? answer.error : 'The model was not changed.');
+        return;
+      }
+      const answer = await response.json();
+      if (answer?.bot !== bot || !Array.isArray(answer.choices) || typeof answer.current !== 'string'
+          || typeof answer.default !== 'string' || typeof answer.choice !== 'string' || typeof answer.choice_dropped !== 'boolean'
+          || !answer.choices.every((choice: ModelChoice) => typeof choice?.key === 'string' && typeof choice.label === 'string')) throw new Error();
+      // A valid reply still belongs in its original bot's shared picker after navigation.
+      publish(answer);
+    } catch {
+      if (current()) setError('The model change could not be confirmed. Check your connection and try again.');
+    } finally { if (current()) {setPending(null); setBusy(false);} }
+  };
+  return {value, busy, error, pick, pending: pending?.bot === bot ? pending.key : null};
+}
+
+/** The agent's effort among the levels its model accepts, as part of the Edit agent draft.
+ * '' keeps the model's setting; undefined in the draft means unchanged. */
+function EffortField({value, draft, change, disabled}: {value: ModelPicker; draft: ModelDraft; change: (draft: ModelDraft) => void; disabled: boolean}) {
+  const dropped = value.effort_dropped ? <p className="muted small" role="status">This agent's effort is not available on this model, so it uses the model's setting.</p> : null;
+  if (draft.model !== undefined && draft.model !== value.current)
+    return <p className="small effort-fixed"><span className="muted">Effort</span> Choose it after you save the new model.</p>;
+  const levels = value.efforts ?? [];
+  // A model with one level or none says so in one line; the models that take an effort are behind a disclosure.
+  if (levels.length < 2) {
+    const others = value.choices.filter(choice => choice.effort && choice.key !== value.current).map(choice => choice.name || choice.label);
+    const fixed = levels[0] || value.effort_default || '';
+    const text = fixed === 'none' || !fixed ? 'none on this model' : `${(EFFORT_NAMES[fixed] ?? fixed).toLowerCase()}, fixed on this model`;
+    return <>{others.length > 0 ? <details className="small effort-fixed"><summary><span className="muted">Effort</span> {text}</summary>
+      <p className="muted small">To choose an effort, pick {others.join(', ')}.</p></details>
+      : <p className="small effort-fixed"><span className="muted">Effort</span> {text}</p>}{dropped}</>;
+  }
+  // The owner (2026-11-10): the list names the level the model runs at by default, as the Model list
+  // marks its default; choosing it clears the agent's own level.
+  const fallback = value.effort_default && levels.includes(value.effort_default) ? value.effort_default : '';
+  const name = (level: string) => EFFORT_NAMES[level] ?? level;
+  const shown = draft.effort !== undefined ? draft.effort || fallback : value.effort || fallback;
+  return <>
+    <label>Effort<select aria-label="Effort for this agent" value={shown} disabled={disabled}
+      title="How much the model thinks before it answers. A higher level can give better answers and costs more."
+      onChange={event => change({...draft, effort: event.target.value === fallback ? '' : event.target.value})}>
+      {!fallback && <option value="">Default</option>}
+      {levels.map(level => <option key={level} value={level}>{name(level)}{level === fallback ? ' (default)' : ''}</option>)}
+    </select></label>
+    {dropped}
+  </>;
+}
+
+/** Clears a deleted bot's model pick and effort, so the pick holds no place (owner, 2026-11-10). */
+export async function forgetBotModel(bot: string) {
+  await fetch(API, {method: 'POST', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()}, body: JSON.stringify({bot, forget: true})}).catch(() => undefined);
+}
+
+/** Sets a bot's model outside the pill, as a new bot's creation does; the default clears the pick. */
+export async function setBotModel(bot: string, key: string, fallback: string) {
+  const response = await fetch(API, {method: 'POST', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+    body: JSON.stringify({bot, model: key === fallback ? '' : key})});
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(answer.error || 'The model was not changed.');
+  publish(answer);
+}
+
+const DROPPED = 'The model you chose for this agent is no longer allowed, so it uses the default.';
+export const modelLabel = (value: ModelPicker, key: string) => value.choices.find(choice => choice.key === key)?.label || key;
+const label = modelLabel;
+/** Display metadata only; never infer a family from an editable label. */
+export function PickerModelLogo({picker, modelKey = picker.current}: {picker: ModelPicker; modelKey?: string}) {
+  const model = picker.choices.find(choice => choice.key === modelKey)?.model
+    || (modelKey === picker.current ? picker.current_model : undefined);
+  return <ModelLogo model={model}/>;
+}
+/** The model picker of one agent, read while the caller shows; undefined until its first read. */
+export function useBotPicker(bot: string): ModelPicker | undefined {
+  const value = pickers.use()[bot];
+  useEffect(() => watchPicker(bot), [bot]);
+  return value;
+}
+/** docs/editions.md: an extension may show a badge of a model. A `model.badge` entry gives one render and one text, and
+ * each takes the model as the server sent it (a model of a list, a model of a page, or the picker of an agent for its
+ * current model) and the place of the page. The open pages read no entry of the model, and the open edition has no
+ * badge entry, so each place shows nothing.
+ * Places with an element: `compact` and `icon` beside a model name, `pill` in the model pill, `detail` before the rates of
+ * the chosen model, `line` under a model of Admin, and `note` at the end of the composer line.
+ * Places with text: `option` in a native list, `word` in a title or an accessible name, and `label` in an Admin line. */
+export type BadgePlace = 'compact' | 'icon' | 'pill' | 'detail' | 'line' | 'note' | 'option' | 'word' | 'label';
+export type ModelBadge = {render?: (model: unknown, place: BadgePlace) => ReactNode;
+  text?: (model: unknown, place: BadgePlace) => string | undefined};
+const badges = () => useSlot('model.badge').map(entry => (entry.data ?? {}) as ModelBadge);
+/** The first badge text of a model at a place, or ''. */
+export const badgeText = (model: unknown, place: BadgePlace) =>
+  badges().map(badge => badge.text?.(model, place)).find(Boolean) ?? '';
+/** The badges of a model at a place, in the order of their entries. */
+export function Badge({model, place}: {model: unknown; place: BadgePlace}) {
+  return <>{badges().map((badge, index) => <Fragment key={index}>{badge.render?.(model, place)}</Fragment>)}</>;
+}
+/** The owner (2026-11-21): the current model's cost tier, "$" to "$$$$", beside its class below the message box. */
+export const currentTier = (value: ModelPicker) => value.current_tier ?? value.choices.find(choice => choice.key === value.current)?.tier ?? '';
+export function TierTag({tier}: {tier: string}) {
+  return tier ? <span className="model-tier" title="Cost among your company's models, from $ to $$$$">{' · '}{tier}</span> : null;
+}
+
+/** ADR 0202: the window event /model sends; a shown picker sets `detail.opened`. */
+export const OPEN_MODEL_PICKER = 'platform:open-model-picker';
+
+/** A pill in the status row naming the shown bot's model, only when the member has a choice. */
+export function ModelPill() {
+  const bot = currentBot.use();
+  const {value, busy, error, pick, pending} = usePicker(bot);
+  const [open, setOpen] = useState(false);
+  const holder = useRef<HTMLSpanElement>(null);
+  useEffect(() => setOpen(false), [bot]);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !holder.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
+  }, [open]);
+  // ADR 0202: /model opens this picker; the detail says whether a picker answered.
+  useEffect(() => {
+    const opened = (event: Event) => {
+      // /model names a missing model instead of saying there is no other model.
+      if (value && !value.current && value.choices.length < 2) (event as CustomEvent<{missing?: boolean}>).detail.missing = true;
+      if (!value || value.choices.length < 2) return;
+      (event as CustomEvent<{opened: boolean}>).detail.opened = true;
+      setOpen(true);
+      requestAnimationFrame(() => document.querySelector<HTMLInputElement>('#model-picker input[name="bot-model"]:checked, #model-picker input[name="bot-model"]')?.focus());
+    };
+    window.addEventListener(OPEN_MODEL_PICKER, opened);
+    return () => window.removeEventListener(OPEN_MODEL_PICKER, opened);
+  }, [value]);
+  if (!value || value.choices.length < 2) return null;
+  // The owner (2026-10-22): the pill shows the model's display name, as the composer line does;
+  // the model id is only in the tooltip.
+  const id = value.current_model || value.choices.find(choice => choice.key === value.current)?.model;
+  return <span className="pill-holder" ref={holder}>
+    <button type="button" className="status-pill model" aria-expanded={open} aria-controls="model-picker"
+      title={open ? undefined : 'The model this agent uses' + (id ? ` (${id})` : '') + '. Click to choose another.'} onClick={() => setOpen(!open)}>
+      <PickerModelLogo picker={value}/><span aria-hidden="true">◆</span> {value.current_label || label(value, value.current)}{value.choice_dropped ? ' · default' : ''}<span className="model-pill-class"><TierTag tier={currentTier(value)}/><Badge model={value} place="pill"/></span>
+    </button>
+    {open && <div id="model-picker" className="pill-details model-picker" role="dialog" aria-label="Choose a model">
+      <p><strong>Model for this agent</strong></p>
+      <p className="muted">Your groups allow these models. The change applies from this agent's next turn, in chats, routines and rooms. Each of your agents has its own.</p>
+      {value.choice_dropped && <p role="status">{DROPPED}</p>}
+      <div role="radiogroup" aria-label="Models">{value.choices.map(choice =>
+        <label key={choice.key} className="check">
+          <input type="radio" name="bot-model" value={choice.key} checked={(pending ?? value.current) === choice.key} disabled={busy}
+            aria-label={choice.label + (choice.key === value.default ? ' (default)' : '') + (badgeText(choice, 'word') ? ', ' + badgeText(choice, 'word') : '')}
+            onChange={() => void pick(choice.key)}/>
+          {' '}<ModelLogo model={choice.model}/>{choice.label}{choice.key === value.default ? ' (default)' : ''} <Badge model={choice} place="compact"/>
+          <span className="muted"> · {rateText(choice.rates, choice.tier)}</span>
+        </label>)}</div>
+      {pending && <p role="status">Saving model choice…</p>}
+      {error && <p role="alert">{error}</p>}
+      {/* docs/editions.md (amendment of 2026-11-26): an extension may add a note under the choices; the open edition has none. */}
+      {extensionText('model.picker-note') && <p className="muted">{extensionText('model.picker-note')}</p>}
+    </div>}
+  </span>;
+}
+
+/** The model and effort a member chose in Edit agent and has not saved; undefined is unchanged. */
+export type ModelDraft = {model?: string; effort?: string};
+/** Whether a draft changes the agent's saved model or effort. */
+export function modelDraftChanged(bot: string, draft: ModelDraft) {
+  const value = pickers.get()[bot];
+  if (!value) return false;
+  return (draft.model !== undefined && draft.model !== value.current) || (draft.effort !== undefined && draft.effort !== (value.effort || ''));
+}
+async function postPicker(bot: string, body: Record<string, string>, refused: string) {
+  const unconfirmed = new Error(`The ${'model' in body ? 'model' : 'effort'} change could not be confirmed. Check your connection and try again.`);
+  const response = await fetch(API, {method: 'POST', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()}, body: JSON.stringify({bot, ...body})}).catch(() => { throw unconfirmed; });
+  const answer = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(typeof answer?.error === 'string' && answer.error ? answer.error : refused);
+  if (answer?.bot !== bot || !Array.isArray(answer?.choices) || typeof answer.current !== 'string') throw unconfirmed;
+  publish(answer);
+}
+/** Saves a draft's model, then its effort; the default model clears the agent's pick. Throws the refusal text. */
+export async function saveModelDraft(bot: string, draft: ModelDraft) {
+  const value = pickers.get()[bot];
+  if (!value) return;
+  if (draft.model !== undefined && draft.model !== value.current)
+    await postPicker(bot, {model: draft.model === value.default ? '' : draft.model}, 'The model was not changed.');
+  else if (draft.effort !== undefined && draft.effort !== (value.effort || ''))
+    await postPicker(bot, {effort: draft.effort}, 'The effort was not changed.');
+}
+
+/** What Edit agent and /model say when the agent's model does not resolve. */
+export const NO_WORKING_MODEL = 'This agent has no working model. A company admin can change the company model in Admin › Models, or allow more models in People › Groups.';
+
+/** The Model section of Edit agent: the list, one line of facts, and the effort. Changes go into the draft. */
+export function BotModelField({bot, draft, change, disabled}: {bot: string; draft: ModelDraft; change: (draft: ModelDraft) => void; disabled: boolean}) {
+  const value = useBotPicker(bot) ?? null;
+  if (!value) return null;
+  // An unavailable model is when the field matters most; it names the state and who can fix it.
+  if (!value.current && !value.choices.length) return <div className="bot-model-field">
+    <p className="small">No working model</p>
+    <p className="muted small" role="status">{NO_WORKING_MODEL}</p>
+  </div>;
+  const chosen = draft.model ?? value.current;
+  const choice = value.choices.find(item => item.key === chosen);
+  // The owner (2026-11-21): the chosen model's id and rates show under the list, after an extension's badge.
+  const facts = choice && <p className="muted small model-details">{choice.model ? choice.model + ' · ' : ''}
+    <Badge model={choice} place="detail"/>{rateText(choice.rates)}</p>;
+  // The owner (2026-10-19): without a choice, Edit agent still names the model and who can change it.
+  if (value.current && value.choices.length < 2) return <div className="bot-model-field">
+    <p className="small model-picker-line"><PickerModelLogo picker={value}/>{value.current_label || label(value, value.current)}</p>
+    {facts}
+    <p className="muted small">Your groups allow only this model. A company admin can allow more in People › Groups.</p>
+    <EffortField value={value} draft={draft} change={change} disabled={disabled}/>
+  </div>;
+  return <div className="bot-model-field">
+    <span className="model-picker-line"><PickerModelLogo picker={value} modelKey={chosen}/><select aria-label="Model for this agent" value={chosen} disabled={disabled}
+      title="Among the models your groups allow. It applies from this agent's next turn, in chats, routines and rooms."
+      onChange={event => change({model: event.target.value})}>
+      {!chosen && <option value="" disabled>No working model: choose one</option>}
+      {value.choices.map(item => <option key={item.key} value={item.key}>{optionText(item, value.default)}</option>)}
+    </select></span>
+    {facts}
+    {!value.current && !draft.model && <p className="muted small" role="status">This agent has no working model. Choose one here.</p>}
+    {value.choice_dropped && <p className="muted small" role="status">{DROPPED}</p>}
+    {value.current && <EffortField value={value} draft={draft} change={change} disabled={disabled}/>}
+  </div>;
+}

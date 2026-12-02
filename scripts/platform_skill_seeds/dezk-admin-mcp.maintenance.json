@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "skill": "dezk-admin-mcp",
+  "bundle": "scripts/platform_skill_seeds/dezk-admin-mcp/SKILL.md",
+  "owners": [
+    "Product maintainers",
+    "Skill maintainers"
+  ],
+  "qualification_limit": "Source seed only. Publication requires scanning and qualification of the exact digest. Workflow checks verify application behavior, not model compliance, publication, or an operating-system boundary.",
+  "sections": [
+    {
+      "heading": "Check the current state",
+      "sources": [
+        "tenancy/admin_assistant.py"
+      ],
+      "scenarios": [
+        {
+          "path": "tenancy/test_connector_mcp.py",
+          "name": "test_registration_discovers_tools_and_only_enabled_operations_are_offered"
+        }
+      ]
+    },
+    {
+      "heading": "Add the server",
+      "sources": [
+        "frontend/src/connector-catalog.tsx",
+        "tenancy/admin_assistant.py"
+      ],
+      "scenarios": [
+        {
+          "path": "tenancy/test_connector_mcp.py",
+          "name": "test_registration_discovers_tools_and_only_enabled_operations_are_offered"
+        }
+      ]
+    },
+    {
+      "heading": "Discover the tools",
+      "sources": [
+        "frontend/src/connector-catalog.tsx",
+        "tenancy/admin_assistant.py"
+      ],
+      "scenarios": [
+        {
+          "path": "tenancy/test_connector_mcp.py",
+          "name": "test_registration_discovers_tools_and_only_enabled_operations_are_offered"
+        }
+      ]
+    },
+    {
+      "heading": "Choose the tools",
+      "sources": [
+        "tenancy/admin_assistant.py",
+        "frontend/src/connector-catalog.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "tenancy/test_connector_mcp.py",
+          "name": "test_registration_discovers_tools_and_only_enabled_operations_are_offered"
+        }
+      ]
+    },
+    {
+      "heading": "Choose who can use it",
+      "sources": [
+        "tenancy/admin_assistant.py"
+      ],
+      "scenarios": [
+        {
+          "path": "tenancy/test_connector_mcp.py",
+          "name": "test_registration_discovers_tools_and_only_enabled_operations_are_offered"
+        }
+      ]
+    },
+    {
+      "heading": "Finish",
+      "sources": [
+        "frontend/src/connector-catalog.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "tenancy/test_connector_mcp.py",
+          "name": "test_registration_discovers_tools_and_only_enabled_operations_are_offered"
+        }
+      ]
+    }
+  ]
+}

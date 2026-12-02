@@ -1,0 +1,274 @@
+"""Loopback-only shell proxy for the controlled TLS desktop fixture.
+
+The production edge is not qualified by this helper. It serves public noVNC
+modules and forwards shell HTTP only, never desktop WebSocket frames to Django.
+"""
+import logging
+import os
+import re
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+
+from aiohttp import ClientConnectionError, ClientSession, ClientTimeout, DummyCookieJar, web
+from multidict import CIMultiDict
+
+from control_plane import dezk_env
+from tenancy.recovery_address import (CLIENT_ADDRESS_HEADER, CLIENT_ADDRESS_SETTING, edge_client_address,
+                                      trusted_client_address_header)
+
+ANNOUNCEMENT_FEED_PATH = '/api/announcements'
+
+
+# Most shell requests are small forms. The two upload routes accept their own
+# bound plus multipart framing: a 64 KiB cap for every body refused each real
+# company logo with a 413 that the Security page read as a lost sign-in
+# (2026-09-28). The body is streamed, so aiohttp's 1 MiB read cap does not apply.
+BODY_LIMIT = 65536
+SHELL_RESPONSE_LIMIT = 2 * 1024 * 1024
+# A shared file's bytes and slides answer up to the size a share accepts
+# (tenancy.published_pages.FILE_LIMIT; a test keeps them equal); every other answer keeps the bound above.
+# They stream from the host share store with a declared size, as the app downloads do,
+# for a public link and for a members-only share.
+PUBLISHED_FILE_RESPONSE_LIMIT = 20 * 1024 * 1024
+PUBLISHED_FILE_PATH = re.compile(r'/p/[A-Za-z0-9_-]{8,64}/(?:file|slides)'
+                                 r'|/pages/company/[0-9a-f-]{36}/(?:file|slides)')
+TRANSPORT_POLICY = 'max-age=31536000'
+UPLOAD_LIMITS = {
+    '/company/security/': 320 * 1024,
+    '/company/security/api/logo/': 320 * 1024,
+    '/company/plugin': 2 * 1024 * 1024 + 65536,
+    # Each view's own bound, so the view answers with its own JSON refusal. A page over
+    # 64 KiB met the edge's plain-text 413, which the publish confirmation showed as a JSON
+    # parse error. The edge runs without Django; a test keeps these equal to the views' limits.
+    '/pages/published/api/publish': 5 * 1024 * 1024,           # tenancy.published_pages.REQUEST_LIMIT
+    '/pages/published/api/publish-file': 20 * 1024 * 1024,     # tenancy.published_pages.FILE_LIMIT (ADR 0280)
+    '/company/assistant/api/': 256 * 1024,                     # tenancy.admin_assistant_views.REQUEST_LIMIT
+    '/company/assistant/call/': 256 * 1024,                    # tenancy.assistant_bot_views.REQUEST_LIMIT
+}
+SHARE_FILE_PATH = '/pages/published/api/publish-file'
+# ADR 0155: one assistant message runs up to eight model rounds, and a
+# confirmation may save a network policy; both outlast the ordinary bound.
+ASSISTANT_ACTIONS_TIMEOUT = 150
+# The message routes of the company assistants: the upload routes above that end in assistant/api/.
+ASSISTANT_API_PATHS = frozenset(path for path in UPLOAD_LIMITS if path.endswith('assistant/api/'))
+# Django closed or refused the connection before it answered. The edge does not
+# send the request again, because it cannot know whether Django acted on it; the caller may retry.
+UPSTREAM_UNAVAILABLE = 'The service is temporarily unavailable. Try again in a moment.'
+UPSTREAM_RETRY_SECONDS = '2'
+# A request attribute: the edge started its own streamed answer and can send no other.
+STREAMING = 'desktop_edge.streaming'
+# A request attribute: Django's error handler made the upstream answer.
+HANDLED = 'desktop_edge.handled'
+
+
+def log_edge_answer(request, status, layer, exception=None):
+    """One line for each 5xx answer that the edge makes or passes on.
+
+    It names the layer that failed (edge, django, or upstream for an answer that Django's
+    error handler did not make), the method, the path without its query,
+    and for an edge failure the exception classes of the chain and the innermost line of this
+    application's code. It logs no body, cookie, token or exception message."""
+    from control_plane.availability import failure_summary
+    chain, _state, where = failure_summary(exception) if exception is not None else ('-', '-', '-')
+    logging.getLogger(__name__).error('Edge answer: status=%s layer=%s method=%s path=%s exception=%s at=%s',
+                                      status, layer, request.method, request.path[:80], chain, where)
+
+
+def edge_routes():
+    """The per-path handling of one mounted edge: the routes of this module and the routes of the ``edge_routes``
+    part. The open edition registers no such part, so it adds no route, and those paths keep the ordinary
+    bounds and headers. A part can add request headers and upload bounds, POST routes with a longer timeout and
+    their timeout answer, and GET routes that stream a bounded attachment unless their probe parameter is 1. These
+    are application guards, not a security boundary."""
+    from workspaces import extensions
+    part = extensions.provided('edge_routes')
+    if part is None:
+        return SimpleNamespace(headers={}, upload_limits=UPLOAD_LIMITS, assistant_paths=ASSISTANT_API_PATHS,
+                               slow_actions=frozenset(), slow_timeout=None, slow_answer=None,
+                               downloads=frozenset(), download_limit=None, download_probe=None)
+    upload_limits = {**UPLOAD_LIMITS, **part.UPLOAD_LIMITS}
+    return SimpleNamespace(headers=dict(part.REQUEST_HEADERS), upload_limits=upload_limits,
+                           assistant_paths=frozenset(path for path in upload_limits if path.endswith('assistant/api/')),
+                           slow_actions=frozenset(part.SLOW_ACTIONS), slow_timeout=part.SLOW_ACTIONS_TIMEOUT,
+                           slow_answer=dict(part.SLOW_ACTIONS_ANSWER), downloads=frozenset(part.DOWNLOAD_PATHS),
+                           download_limit=part.DOWNLOAD_LIMIT, download_probe=part.DOWNLOAD_PROBE)
+
+
+def _assistant_action(request, assistant_paths=ASSISTANT_API_PATHS):
+    return request.method == 'POST' and (request.path in assistant_paths
+                                         or request.path.startswith('/company/assistant/proposals/'))
+
+
+async def bounded_body(request, upload_limits=UPLOAD_LIMITS):
+    """The request body, refused past its route's bound without reading further."""
+    limit = upload_limits.get(request.path, BODY_LIMIT)
+    body = bytearray()
+    async for chunk in request.content.iter_chunked(65536):
+        body.extend(chunk)
+        if len(body) > limit:
+            raise web.HTTPRequestEntityTooLarge(max_size=limit, actual_size=len(body))
+    return bytes(body)
+
+
+def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, trusted_client_header=None):
+    parsed = urlsplit(django_url)
+    if parsed.scheme != 'http' or parsed.hostname not in ('127.0.0.1', 'localhost') or parsed.path not in ('', '/'):
+        raise ValueError('The controlled shell backend must be loopback HTTP.')
+    # The per-install front header, read once; an unknown value stops the edge.
+    trusted_client_header = trusted_client_address_header(
+        dezk_env.get(CLIENT_ADDRESS_SETTING, '') if trusted_client_header is None else trusted_client_header)
+    root = Path(vendor_root).resolve()
+    routes = edge_routes()
+    shared = {}
+
+    async def transport_policy(_request, response):
+        # The edge serves only TLS. Each response carries the policy, including an edge error.
+        response.headers['Strict-Transport-Security'] = TRANSPORT_POLICY
+
+    app.on_response_prepare.append(transport_policy)
+
+    async def client_session(_app):
+        # One pooled session for every proxied request. It keeps no cookies:
+        # each request carries only its own caller's Cookie header, and a
+        # Set-Cookie reply is passed back, never stored for the next caller.
+        shared['client'] = ClientSession(timeout=ClientTimeout(total=10), cookie_jar=DummyCookieJar())
+        try:
+            yield
+        finally:
+            await shared.pop('client').close()
+
+    app.cleanup_ctx.append(client_session)
+
+    async def vendor(request):
+        relative = request.match_info['path']
+        target = (root / relative).resolve()
+        if not target.is_relative_to(root) or not target.is_file() or target.suffix not in ('.js', '.json', '.txt'):
+            raise web.HTTPNotFound()
+        return web.FileResponse(target, headers={'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'X-Content-Type-Options': 'nosniff'})
+
+    async def forward(request):
+        if (request.path.startswith('/desktop/api/') or request.path.startswith('/chat/api')
+                or request.path == '/desktop/ws' or request.headers.get('Upgrade')):
+            raise web.HTTPNotFound()
+        body = await bounded_body(request, routes.upload_limits)
+        allowed = ('Content-Type', 'Cookie', 'Origin', 'Referer', 'X-CSRFToken', 'Accept')
+        # A route of the part may read more request headers; no other path gets them.
+        allowed += routes.headers.get(request.path, ())
+        if request.path == ANNOUNCEMENT_FEED_PATH:
+            # ADR 0208: the feed refuses a poll without this display binding (409). It is not a credential.
+            allowed += ('X-Announcement-Context',)
+        if request.path == SHARE_FILE_PATH:
+            # ADR 0280: a shared file's name, title, reach and the shown file it follows travel beside its bytes.
+            allowed += ('X-File-Name', 'X-Title', 'X-Visibility', 'X-Conversation', 'X-Path', 'X-Bot')
+        headers = {key: request.headers[key] for key in allowed if key in request.headers}
+        headers.update({'Host': request.host, 'X-Forwarded-Proto': 'https'})
+        # The allow list above drops any caller copy; the edge alone sets this value.
+        client = edge_client_address(request.remote or '', request.headers, trusted_client_header)
+        if client:
+            headers[CLIENT_ADDRESS_HEADER] = client
+        # A part's download route streams an attachment; its probe returns bounded JSON, not an attachment.
+        # Match Django QueryDict.get: the last repeated value selects the probe.
+        part_download = (request.method == 'GET' and request.path in routes.downloads
+                           and request.query.getall(routes.download_probe, [''])[-1] != '1')
+        published_path = request.method == 'GET' and PUBLISHED_FILE_PATH.fullmatch(request.path) is not None
+        request_options = ({'timeout': ClientTimeout(total=None, sock_connect=10, sock_read=60)}
+                           if part_download or published_path else {})
+        if _assistant_action(request, routes.assistant_paths):
+            request_options = {'timeout': ClientTimeout(total=ASSISTANT_ACTIONS_TIMEOUT, sock_connect=10,
+                                                        sock_read=ASSISTANT_ACTIONS_TIMEOUT)}
+        if request.method == 'POST' and request.path in routes.slow_actions:
+            request_options = {'timeout': ClientTimeout(total=routes.slow_timeout, sock_connect=10,
+                                                        sock_read=routes.slow_timeout)}
+        if request.method == 'POST' and request.path == '/workspace/recover':
+            # Leave room for HTTP before a front proxy times out.
+            request_options = {'timeout': ClientTimeout(total=95, sock_connect=10, sock_read=95)}
+        async with shared['client'].request(request.method, django_url.rstrip('/') + request.rel_url.path_qs,
+                                            headers=headers, data=body, allow_redirects=False,
+                                            **request_options) as upstream:
+            # The mark of Django's error handler (control_plane.availability.HANDLER_HEADER); it is not passed on.
+            request[HANDLED] = upstream.headers.get('X-Dezk-Error-Handler') == '1'
+            outgoing = CIMultiDict()
+            for key, value in upstream.headers.items():
+                if key.lower() in ('content-type', 'set-cookie', 'location', 'cache-control', 'retry-after', 'vary', 'x-frame-options', 'content-security-policy'):
+                    outgoing.add(key, value)
+                elif key.lower() == 'referrer-policy' and value in ('same-origin', 'no-referrer'):
+                    outgoing.add(key, value)
+                elif key.lower() == 'x-csrf-failure' and value == '1':
+                    # The page refreshes an outdated CSRF token on this marker.
+                    outgoing.add(key, value)
+            if private_replica_header:
+                replica = upstream.headers.get('X-Private-Web-Replica')
+                if replica in ('web-a', 'web-b', 'web-c', 'web-d'):
+                    outgoing['X-Private-Web-Replica'] = replica
+            published_file = published_path and upstream.status == 200
+            if (part_download or published_file) and upstream.status == 200:
+                try:
+                    size = int(upstream.headers['Content-Length'])
+                except (KeyError, ValueError):
+                    raise web.HTTPBadGateway()
+                disposition = upstream.headers.get('Content-Disposition', '').lower()
+                if (size < 1 or size > (PUBLISHED_FILE_RESPONSE_LIMIT if published_file else routes.download_limit)
+                        or not (disposition == 'attachment' if published_file else disposition.startswith('attachment;'))):
+                    raise web.HTTPBadGateway()
+                outgoing['Content-Length'] = str(size)
+                outgoing['Content-Disposition'] = upstream.headers['Content-Disposition']
+                outgoing['X-Content-Type-Options'] = 'nosniff'
+                response = web.StreamResponse(status=200, headers=outgoing)
+                request[STREAMING] = True
+                await response.prepare(request)
+                written = 0
+                async for chunk in upstream.content.iter_chunked(65536):
+                    written += len(chunk)
+                    if written > size:
+                        raise ConnectionError('Download exceeded its declared size')
+                    await response.write(chunk)
+                if written != size:
+                    raise ConnectionError('Download ended before its declared size')
+                await response.write_eof()
+                return response
+            if request.path.startswith(('/static/', '/web-assets/')):
+                outgoing['Access-Control-Allow-Origin'] = '*'
+                outgoing['Cross-Origin-Resource-Policy'] = 'cross-origin'
+            outgoing['X-Content-Type-Options'] = 'nosniff'
+            content = bytearray()
+            async for chunk in upstream.content.iter_chunked(65536):
+                content.extend(chunk)
+                if len(content) > SHELL_RESPONSE_LIMIT:
+                    raise web.HTTPBadGateway()
+            response = web.Response(status=upstream.status, headers=outgoing, body=content)
+            if request.path.startswith('/web-assets/') and upstream.status == 200:
+                # Public code only, so compressing it reveals nothing secret.
+                response.enable_compression()
+            return response
+
+    async def proxy(request):
+        try:
+            response = await forward(request)
+        except web.HTTPException:
+            raise
+        except TimeoutError as exc:
+            # aiohttp answers 504; its own log line does not name the path.
+            log_edge_answer(request, 504, 'edge', exc)
+            if request.method != 'POST' or request.path not in routes.slow_actions:
+                raise
+            return web.json_response(routes.slow_answer, status=504)
+        except ClientConnectionError as exc:
+            if request.get(STREAMING):
+                log_edge_answer(request, 500, 'edge', exc)
+                raise
+            # A closed or refused Django connection is a retryable 503, not an unexplained 500.
+            log_edge_answer(request, 503, 'edge', exc)
+            return web.Response(status=503, text=UPSTREAM_UNAVAILABLE, headers={'Retry-After': UPSTREAM_RETRY_SECONDS})
+        except Exception as exc:
+            # aiohttp answers 500; its own log line does not name the path.
+            log_edge_answer(request, 500, 'edge', exc)
+            raise
+        if response.status >= 500 and response.status != 503:
+            # Django's 503 is a deliberate retry answer. Django's error handler marks
+            # its answers; an unmarked 5xx is the WSGI server's own error page or a view's own answer.
+            log_edge_answer(request, response.status, 'django' if request.get(HANDLED) else 'upstream')
+        return response
+
+    app.router.add_get('/desktop/vendor/{path:.*}', vendor)
+    app.router.add_route('*', '/{path:.*}', proxy)

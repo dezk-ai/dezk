@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "workspaces/views.py": "Django application stub"
+ }
+}

@@ -1,0 +1,5 @@
+# High and critical findings in the Community desktop guest image that a refresh will fix.
+# Each entry ends at its patch timeline: 7 days for critical and 30 days for high after the fix is found
+# (owner, 2026-11-18). After `expired_at` the nightly guest-image-scan job fails again.
+# This is not a general exception: each entry names one vulnerability and its packages.
+vulnerabilities: []

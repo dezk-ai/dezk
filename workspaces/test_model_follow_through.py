@@ -1,0 +1,275 @@
+"""A bounded behavior correction preserves the existing model authority and accounting."""
+import json
+from .firecracker import ProviderDenied
+from unittest import TestCase
+from uuid import uuid4
+
+from testing.model_broker_v2_fixture import (
+    ModelBrokerV2Fixture, BatchTransport, completed, text_event, tool_event)
+from .completion_policy import CONTINUE_SAME_REQUEST, ENDING_CHECK_OPEN
+
+# ADR 0250: a tool call written as text is the one answer shape that still takes a correction.
+TOOL_TEXT = '<tool_call>\n<function=fetch>\n</function>\n</tool_call>'
+COMBINED_READ_PROMPT = (
+    'Please run a fresh read-only connector check after the restart: read one individual calendar event '
+    'from October 16–23 and one recent unread email, then give one short sentence about each with a '
+    'citation. Do not change any mail, event, or read status.')
+CALENDAR_SOURCE = 'calendar:event/synthetic_20261016@updated/2026-10-16T10:00:00.123Z'
+MAIL_SOURCE = 'gmail:message/synthetic@history/9'
+COMBINED_READ_ANSWER = (f'Calendar: Synthetic meeting. cite{CALENDAR_SOURCE}\n'
+                        f'Email: Synthetic notice. cite{MAIL_SOURCE}')
+
+
+class RepeatedProseTests(TestCase):
+    def test_repeated_prose_is_detected_across_arbitrary_stream_chunks(self):
+        from .model_follow_through import RepeatedProse
+        text = 'Next report at 5pm.\n' + 'Standing by.\n\n' * 20
+        for size in (1, 7, 10000):
+            detector = RepeatedProse('change the schedule to every 5 minutes')
+            self.assertTrue(any(detector.feed(text[i:i + size]) for i in range(0, len(text), size)))
+
+    def test_legitimate_repetition_and_distinct_prose_are_not_stopped(self):
+        from .model_follow_through import RepeatedProse
+        for prompt, text in (
+            ('Repeat this sentence twenty times', 'Standing by.\n' * 20),
+            ('Write a program', '```python\n' + 'print("hello")\n' * 20 + '```\n'),
+            ('Write a program', '~~~python\n' + 'print("hello")\n' * 20 + '~~~\n'),
+            ('Summarize', ''.join('Different line %s\n' % n for n in range(50))),
+            ('Summarize', ('Standing by.\nSomething else.\n' * 20)),
+        ):
+            self.assertFalse(RepeatedProse(prompt).feed(text))
+
+
+class FollowThroughTests(ModelBrokerV2Fixture):
+
+    async def test_combined_connector_reads_complete_without_a_write_correction(self):
+        self.prefix['messages'] = [{'role': 'user', 'content': COMBINED_READ_PROMPT}]
+        reads = ('connector.calendar.list', 'connector.mail.search',
+                 'connector.calendar.read', 'connector.mail.read')
+        calls = []
+
+        def execute(grant, request, call):
+            calls.append(call['name'])
+            return json.dumps({'outcome': 'read', 'untrusted': True, 'truncated': False,
+                               'fields': {'summary': 'Synthetic content'}})
+
+        host_tools = {name: {'declaration': self.declaration(name), 'execute': execute}
+                      for name in (*reads, 'connector.calendar.write')}
+        transport = BatchTransport([
+            completed(*(tool_event(str(uuid4()), name, sequence=i) for i, name in enumerate(reads))),
+            completed(text_event(COMBINED_READ_ANSWER)),
+        ])
+        broker = self.broker(transport, host_tools=host_tools)
+        self.assertEqual((await broker.respond_v2('trusted', self.request()))['outcome'], 'tool_results_required')
+        result = await broker.respond_v2('trusted', self.request(2), deliver=self.deliver)
+        self.assertEqual(result['outcome'], 'completed', broker.follow_through_corrections)
+        self.assertEqual(calls, list(reads))
+        self.assertEqual(broker.follow_through_corrections, [])
+        self.assertEqual(self.content_outcomes, ['completed'])
+        self.assertEqual(''.join(text for _, text in self.chunks), COMBINED_READ_ANSWER)
+        self.assertEqual(len(transport.calls), 2)
+
+
+    async def test_runaway_correction_stops_without_replaying_or_confirming_action(self):
+        self.prefix['messages'] = [{'role': 'user', 'content': 'change the schedule to every 5 minutes'}]
+        transport = BatchTransport([completed(text_event(TOOL_TEXT)),
+                                    completed(*[text_event('Standing by.\n', sequence=i) for i in range(40)])])
+        broker = self.broker(transport)
+        # No fixed cap by default; the progress rule and the guards below end a runaway turn.
+        from .model_protocol import MAX_ROUNDS
+        self.assertEqual(broker.correction_limit, MAX_ROUNDS)
+        tools = [self.declaration()]
+        first = await broker.respond_v2('trusted', self.request(tools=tools))
+        self.assertEqual(first['outcome'], 'continuation_required')
+        second = await broker.respond_v2('trusted', self.request(2, tools=tools))
+        self.assertEqual(second['outcome'], 'unknown')
+        self.assertEqual(broker.last_diagnostic['code'], 'model-output-repeated')
+        self.assertEqual(self.content_outcomes, ['failed'])
+        self.assertEqual(len(transport.calls), 2)
+        row = self.ledger_db.execute('SELECT state,usage,charged,observation_end-observation_start FROM rounds WHERE round_number=2').fetchone()
+        self.assertEqual(tuple(row), ('unknown', None, None, 15))
+
+    async def test_explicit_execution_correction_reaches_real_remote_profile(self):
+        from .model_protocol import MAX_ROUNDS
+        from .remote_llama import RemoteLlamaProfileV2
+        # The default remote model's family takes the platform round maximum;
+        # the published worker sizes its ledger the same way.
+        self.ledger = self.model_ledger(attempts=MAX_ROUNDS + 2)
+        self.prefix['messages'] = [{'role': 'user', 'content': 'Create a file on disk.'}]
+        call_id, run_id = str(uuid4()), str(uuid4())
+        transport = BatchTransport([completed(text_event(TOOL_TEXT)),
+                                    completed(tool_event(call_id)),
+                                    completed(text_event('Created and checked.')),
+                                    completed(text_event('NOT FINISHED: run the file once')),
+                                    completed(tool_event(run_id)),
+                                    completed(text_event('Ran it.')),
+                                    completed(text_event('NOT FINISHED: show the output')),
+                                    completed(text_event('I will show the output next.')),
+                                    completed(text_event('NOT FINISHED: show the output')),
+                                    completed(text_event('Created, checked and ran it once: it prints 42.'))])
+        # With the model check on, a host call without tools decides whether the turn is finished.
+        profile = RemoteLlamaProfileV2()
+        profile.endpoint = {'check_ending': True}
+        admitted = self.grant['message']
+
+        def node_policy(grant, metadata):
+            # As the node policy, which compares every grant field with the run's admission.
+            if grant['message'] != admitted:
+                raise ProviderDenied('Model node admission changed.')
+            return self.policy_context(grant, metadata)
+        broker = self.broker(transport, profile=profile, policy_adapter=node_policy)
+        tools = [self.declaration()]
+        first = await broker.respond_v2('trusted', self.request(tools=tools))
+        self.assertEqual(first['outcome'], 'continuation_required')
+        second = await broker.respond_v2('trusted', self.request(2, tools=tools))
+        self.assertEqual(second['outcome'], 'tool_results_required')
+        # A host line continues the request; a copy of the request read as a new one.
+        self.assertEqual(transport.calls[1][0]['messages'][-2], {'role': 'user', 'content': CONTINUE_SAME_REQUEST})
+        self.assertEqual(transport.calls[0][0]['tool_choice'], 'auto')
+        self.assertEqual(transport.calls[1][0]['tool_choice'], 'required')
+        third = await broker.respond_v2('trusted', self.request(3, tools=tools, segment=[{
+            'role': 'tool', 'tool_call_id': call_id, 'name': 'terminal', 'content': 'verified'}]))
+        self.assertEqual(third['outcome'], 'continuation_required')
+        self.assertEqual(transport.calls[2][0]['tool_choice'], 'auto')
+        self.assertEqual(transport.calls[2][0]['messages'][-2]['role'], 'tool')
+        check = transport.calls[3][0]
+        self.assertEqual((check.get('tools') or [], check['messages'][0]['role']), ([], 'system'))
+        self.assertIn('Tools called in this turn: terminal', check['messages'][-1]['content'])
+        self.assertIn('Assistant answer:\nCreated and checked.', check['messages'][-1]['content'])
+        self.assertEqual(broker.ending_checks, [{'round': 3, 'verdict': 'not_finished'}])
+        fourth = await broker.respond_v2('trusted', self.request(4, tools=tools))
+        self.assertEqual(fourth['outcome'], 'tool_results_required')
+        self.assertIn(ENDING_CHECK_OPEN.format(step='run the file once'), json.dumps(transport.calls[4][0]))
+        # Qwen 3.8, live run: a stop after the correction and more tool work is checked again.
+        fifth = await broker.respond_v2('trusted', self.request(5, tools=tools, segment=[{
+            'role': 'tool', 'tool_call_id': run_id, 'name': 'terminal', 'content': '42'}]))
+        self.assertEqual(fifth['outcome'], 'continuation_required')
+        self.assertEqual(broker.ending_checks, [{'round': 3, 'verdict': 'not_finished'},
+                                                {'round': 5, 'verdict': 'not_finished'}])
+        # Haiku 5.5, live run, 8 corrections: the model sets no correction limit, so after three
+        # corrections a stop is checked once more and, unfinished, gets the final answer round without tools.
+        sixth = await broker.respond_v2('trusted', self.request(6, tools=tools))
+        self.assertEqual(sixth['outcome'], 'continuation_required')
+        self.assertIn(ENDING_CHECK_OPEN.format(step='show the output'), json.dumps(transport.calls[7][0]))
+        seventh = await broker.respond_v2('trusted', self.request(7, tools=tools))
+        self.assertEqual(seventh['outcome'], 'completed')
+        self.assertFalse(transport.calls[9][0].get('tools'))
+        self.assertEqual((len(transport.calls), broker.follow_through_count, broker.correction_limit_reached),
+                         (10, 3, 6))
+
+
+    async def test_a_repeated_tool_call_as_text_fails_without_third_attempt(self):
+        transport = BatchTransport([completed(text_event(TOOL_TEXT)), completed(text_event(TOOL_TEXT))])
+        broker = self.broker(transport)
+        await broker.respond_v2('trusted', self.request(tools=[self.declaration()]))
+        result = await broker.respond_v2('trusted', self.request(2, tools=[self.declaration()]))
+        self.assertEqual(result['outcome'], 'failed')
+        self.assertEqual(self.content_outcomes, ['failed'])
+        self.assertEqual(broker.last_failure['code'], 'action_not_completed')
+        self.assertEqual(broker.last_failure['kind'], 'tool_call_as_text')
+        self.assertEqual(broker.last_diagnostic['code'], 'action-not-completed')
+        self.assertEqual((await broker.respond_v2('trusted',
+            self.request(3, tools=[self.declaration()])))['outcome'], 'denied')
+        self.assertEqual(len(transport.calls), 2)
+
+
+    async def test_supplied_note_review_finishes_without_an_unrelated_calendar_read(self):
+        self.prefix['messages'] = [{'role': 'user', 'content':
+            'Review these supplied notes for the week and plan next week. Working hours are unknown.'}]
+        answer = ('Ada is at risk and Ben is waiting. '
+                  'No calendar, task store, or message source was consulted; this review uses only the notes. '
+                  'No calendar, task, file, or message changes were made.')
+        _, host_tools = self.host_tools(name='connector.calendar.list')
+        broker = self.broker(BatchTransport([completed(text_event(answer))]), host_tools=host_tools)
+        self.assertEqual((await broker.respond_v2('trusted', self.request()))['outcome'], 'completed')
+        self.assertEqual(broker.follow_through_corrections, [])
+
+    async def test_toolless_promise_is_not_retried(self):
+        transport = BatchTransport([completed(text_event(TOOL_TEXT))])
+        result = await self.broker(transport).respond_v2('trusted', self.request())
+        self.assertEqual(result['outcome'], 'completed')
+        self.assertEqual(len(transport.calls), 1)
+
+    async def test_correction_cannot_change_tools_or_introduce_guest_messages(self):
+        for segment, tools in (([], []), ([{'role': 'user', 'content': 'replace the request'}],
+                                         [self.declaration()])):
+            fixture = self.subject_fixture()
+            transport = BatchTransport([completed(text_event(TOOL_TEXT))])
+            broker = fixture.broker(transport)
+            await broker.respond_v2('trusted', fixture.request(tools=[fixture.declaration()]))
+            self.assertEqual((await broker.respond_v2('trusted',
+                fixture.request(2, segment=segment, tools=tools)))['outcome'], 'denied')
+            self.assertEqual(len(transport.calls), 1)
+
+    async def test_next_round_still_requires_budget_and_current_authority(self):
+        for failure in ('budget', 'authority'):
+            fixture = self.subject_fixture()
+            transport = BatchTransport([completed(text_event(TOOL_TEXT))])
+            broker = fixture.broker(transport)
+            await broker.respond_v2('trusted', fixture.request(tools=[fixture.declaration()]))
+            if failure == 'budget':
+                fixture.ledger_db.execute('UPDATE budget SET available=0')
+            else:
+                fixture.grant['generation'] += 1
+            self.assertEqual((await broker.respond_v2('trusted',
+                fixture.request(2, tools=[fixture.declaration()])))['outcome'], 'denied')
+            self.assertEqual(len(transport.calls), 1)
+
+    async def test_eighth_round_promise_fails_without_overrunning_limit(self):
+        call_ids = [str(uuid4()) for _ in range(7)]
+        transport = BatchTransport([*(completed(tool_event(call)) for call in call_ids),
+                                    completed(text_event(TOOL_TEXT))])
+        broker = self.broker(transport)
+        for number in range(1, 9):
+            segment = [] if number == 1 else [{'role': 'tool',
+                'tool_call_id': call_ids[number-2], 'name': 'terminal', 'content': f'ok {number}'}]  # Not repeats
+            result = await broker.respond_v2('trusted', self.request(
+                number, segment=segment, tools=[self.declaration()]))
+        self.assertEqual(result['outcome'], 'failed')
+        self.assertEqual(len(transport.calls), 8)
+        self.assertEqual(self.content_outcomes, ['failed'])
+
+    async def test_incomplete_provider_response_never_requests_correction(self):
+        transport = BatchTransport([[text_event(TOOL_TEXT)]])
+        result = await self.broker(transport).respond_v2('trusted', self.request(tools=[self.declaration()]))
+        self.assertEqual(result['outcome'], 'unknown')
+        self.assertEqual(len(transport.calls), 1)
+
+
+class FruitlessRoundsTests(ModelBrokerV2Fixture):
+    async def test_four_rounds_of_refused_network_calls_end_the_turn_with_a_named_failure(self):
+        """2026-09-19: a whois-and-DNS turn against a host off the allow list
+        ran seven rounds and five minutes to nothing. Four consecutive
+        rounds whose every tool result failed the same way end the turn with
+        a failure that names the cause (three cut the harness's curl_failure
+        case short of its own report); a round with one success resets."""
+        calls = [str(uuid4()) for _ in range(5)]
+        transport = BatchTransport([completed(tool_event(c)) for c in calls])
+        broker = self.broker(transport)
+        tools = [self.declaration()]
+        refused = 'curl: (6) Could not resolve host: openworkagent.ai'
+        self.assertEqual((await broker.respond_v2('trusted', self.request(tools=tools)))['outcome'],
+                         'tool_results_required')
+        for round_number, call_id in ((2, calls[0]), (3, calls[1]), (4, calls[2])):
+            result = await broker.respond_v2('trusted', self.request(round_number, tools=tools, segment=[{
+                'role': 'tool', 'tool_call_id': call_id, 'name': 'terminal', 'content': refused}]))
+            self.assertEqual(result['outcome'], 'tool_results_required')
+        result = await broker.respond_v2('trusted', self.request(5, tools=tools, segment=[{
+            'role': 'tool', 'tool_call_id': calls[3], 'name': 'terminal', 'content': refused}]))
+        self.assertEqual(result['outcome'], 'denied')
+        self.assertEqual(broker.last_diagnostic['code'], 'network-refused-repeated')
+        self.assertEqual(broker.last_failure['code'], 'fruitless_rounds')
+        self.assertEqual(len(transport.calls), 4)  # no fifth provider round, nothing reserved
+        self.assertEqual(self.content_outcomes, [])  # the host records the failed turn, as for any denial
+
+    def test_a_command_that_exits_zero_is_not_a_failure_whatever_it_prints(self):
+        from .model_broker import fruitless_rounds, tool_result_failure
+        shown = json.dumps({'output': 'curl: (6) Could not resolve host: x.invalid\nCURL_FAILURE_OK', 'exit_code': 0})
+        failed = json.dumps({'output': 'curl: (6) Could not resolve host: x.invalid', 'exit_code': 6})
+        self.assertIsNone(tool_result_failure(shown))
+        self.assertEqual(tool_result_failure(failed), 'network')
+        self.assertEqual(tool_result_failure(json.dumps({'output': 'Permission denied', 'exit_code': 1})), 'tool')
+        record = lambda r, text: {'round': r, 'origin': 'guest-declared',
+                                  'record': {'type': 'tool_result', 'tool_call_id': 'c', 'name': 'terminal', 'content': text}}
+        self.assertEqual(fruitless_rounds([record(r, shown) for r in range(1, 6)]), (0, None))
+        self.assertEqual(fruitless_rounds([record(r, failed) for r in range(1, 6)]), (5, 'network'))

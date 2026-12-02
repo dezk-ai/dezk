@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "stand_ins", "file": "workspaces/node_network_world.py", "count": 1, "reason": "#1412 GT3: NodeDocumentPolicySource refuses a direct call, because the node document gives the hostname policy of a node world generation; an application guard of open code of both editions."}
+ ]
+}

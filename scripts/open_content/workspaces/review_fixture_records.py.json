@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "workspaces/review_fixture_records.py": "#1412 R18 GT2c: the process-local review records of the open browser tool tests (test_browser_console, test_browser_tool_*); not a runtime backend (ADR 0198)"
+ }
+}

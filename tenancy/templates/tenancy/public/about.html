@@ -1,0 +1,7 @@
+{% extends 'tenancy/public/base.html' %}{% load extensions %}{% block title %}About{% endblock %}{% block body %}{% if 'public.about'|has_extension_blocks %}{% extension_blocks 'public.about' %}{% else %}{# docs/editions.md: an extension may give the text of this page; the open text follows. #}
+<h1>Dezk</h1>
+<p>Dezk gives the members of an organization AI assistants ("agents") that use the tools of that organization.</p>
+<p>The organization that operates this install selects the model providers, connected services and computers that its agents can use.
+Ask the operator of this install for its terms of service and its privacy policy.</p>
+<a class="public-cta" href="{% url 'login' %}">Sign in →</a>
+{% endif %}{% endblock %}

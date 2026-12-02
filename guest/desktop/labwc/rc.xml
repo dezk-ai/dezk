@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<labwc_config>
+  <core>
+    <decoration>server</decoration>
+    <gap>0</gap>
+    <adaptiveSync>no</adaptiveSync>
+    <allowTearing>no</allowTearing>
+    <reuseOutputMode>no</reuseOutputMode>
+  </core>
+  <placement>
+    <policy>cascade</policy>
+  </placement>
+  <theme>
+    <name></name>
+    <cornerRadius>0</cornerRadius>
+    <keepBorder>yes</keepBorder>
+    <font place="ActiveWindow"><name>DejaVu Sans</name><size>11</size></font>
+    <font place="InactiveWindow"><name>DejaVu Sans</name><size>11</size></font>
+    <font place="MenuItem"><name>DejaVu Sans</name><size>11</size></font>
+  </theme>
+  <keyboard>
+    <keybind key="W-b"><action name="Execute" command="/opt/desktop/launch-or-focus.sh browser" /></keybind>
+    <keybind key="W-f"><action name="Execute" command="/opt/desktop/launch-or-focus.sh files" /></keybind>
+    <keybind key="W-Return"><action name="Execute" command="/opt/desktop/launch-or-focus.sh terminal" /></keybind>
+    <keybind key="W-S-q"><action name="Close" /></keybind>
+    <keybind key="W-space"><action name="Execute" command="/opt/desktop/launcher.sh" /></keybind>
+  </keyboard>
+  <mouse>
+    <default />
+    <context name="Frame">
+      <mousebind button="A-Left" action="Press"><action name="Focus" /><action name="Raise" /></mousebind>
+      <mousebind button="A-Left" action="Drag"><action name="Move" /></mousebind>
+      <mousebind button="A-Right" action="Press"><action name="Focus" /><action name="Raise" /></mousebind>
+      <mousebind button="A-Right" action="Drag"><action name="Resize" /></mousebind>
+    </context>
+  </mouse>
+  <windowRules>
+    <windowRule identifier="*" serverDecoration="yes" />
+    <windowRule identifier="chromium-browser (/run/workspace/profile)" matchOnce="true">
+      <action name="Maximize" />
+    </windowRule>
+  </windowRules>
+</labwc_config>

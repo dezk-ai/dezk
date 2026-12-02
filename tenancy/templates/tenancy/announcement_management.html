@@ -1,0 +1,33 @@
+{% load tz %}
+<div class="announcement-management">
+<p><strong>{{ scope_label }}</strong> · Audience: {{ audience }}</p>
+<p>Schedule in <strong>UTC</strong>. List times use {{ viewer_zone }}. Notices are announcements, not a maintenance fence.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<section aria-labelledby="announcement-editor-title">
+<h2 id="announcement-editor-title">{% if editing %}Edit announcement{% else %}New announcement{% endif %}</h2>
+<form method="post">{% csrf_token %}<input type="hidden" name="context" value="{{ announcement_context }}">
+{% if editing %}<input type="hidden" name="id" value="{{ editing.pk }}"><input type="hidden" name="revision" value="{{ expected_revision }}"><a href="?edit={{ editing.pk }}">Reload announcement</a>{% endif %}
+{{ form.as_p }}
+<p>Text is displayed as plain text. A saved edit shows a new popup revision, even to members who dismissed the previous revision.</p>
+<button name="action" value="preview">Preview</button>
+{% if editing.published %}<button name="action" value="edit">Save changes</button>{% else %}<button name="action" value="draft">Save draft</button><button name="action" value="schedule">Schedule announcement</button>{% endif %}
+{% if editing %}<a href="?">New announcement</a>{% endif %}
+</form>
+</section>
+{% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">Previous announcements</a>{% endif %}
+{% if page.has_next %}<a href="?page={{ page.next_page_number }}">More announcements</a>{% endif %}
+{% if preview %}<section aria-label="Announcement preview"><h2>Preview · {{ scope_label }}</h2><strong>{{ preview.title }}</strong><p>Issuer: {{ preview_issuer }} · {{ preview_importance }} · Popup: {{ preview.popup|yesno:'Yes,No' }}</p><p>{{ preview.message|linebreaksbr }}</p><p>{{ preview.starts_at|date:'Y-m-d H:i T' }} to {{ preview.ends_at|date:'Y-m-d H:i T' }}</p><p>This preview has not been saved.</p></section>{% endif %}
+<section aria-labelledby="announcement-list-title"><h2 id="announcement-list-title">All announcements</h2>
+{% for record in records %}{% with notice=record.notice %}
+<article class="product-update"><h3>{{ notice.title }}</h3><p>{{ record.state }} · {{ notice.get_importance_display }} · {{ scope_label }} · Audience: {{ audience }}</p>
+<p>Issuer: {{ notice.issuer }} · Revision {{ notice.revision }}</p>
+<p>{{ notice.starts_at|date:'Y-m-d H:i T' }} to {{ notice.ends_at|date:'Y-m-d H:i T' }}</p>
+<p>{{ notice.message|linebreaksbr }}</p>
+{% if record.can_edit %}<a href="?edit={{ notice.pk }}">Edit{% if not notice.published %} or schedule{% endif %}</a>
+<form method="post">{% csrf_token %}<input type="hidden" name="context" value="{{ announcement_context }}"><input type="hidden" name="id" value="{{ notice.pk }}"><input type="hidden" name="revision" value="{{ notice.revision }}">
+<label>Reason <input name="reason" maxlength="500" required></label>
+<button name="action" value="cancel">Cancel announcement</button>{% if record.can_end %}<button name="action" value="end">End now</button>{% endif %}</form>{% endif %}
+</article>{% endwith %}{% empty %}<p>No announcements.</p>{% endfor %}
+</section>
+
+</div>

@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "scripts/platform_skill_seeds/dashboard/page.py": "skill seed helper: the agent runs it in the guest"
+ }
+}

@@ -1,0 +1,28 @@
+Dezk Community Edition
+Copyright 2026 Equ Digital Inc.
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+The Dezk name and logo are trademarks of Equ Digital Inc.; the licence does not grant their use.
+
+This product includes or is built with third-party software under these licences:
+
+- Code adapted from Hermes Agent by Nous Research, under the MIT License:
+  workspaces/conversation_compaction.py.
+- psycopg, psycopg-binary and psycopg-c, under the GNU Lesser General Public License v3.0. They are
+  installed as separate, replaceable packages; their licence text ships with each package.
+- certifi, pathspec and tqdm in the computer's Hermes runtime, under the Mozilla Public License 2.0,
+  unmodified. Their source is available from their projects.
+- DOMPurify, used under the Apache License 2.0 (it is also offered under MPL-2.0).
+- elkjs, used under the Eclipse Public License 2.0 (it is also offered under GPL-3.0-or-later), unmodified.
+- jszip, used under the MIT License (it is also offered under GPL-3.0-or-later).
+- pako, under the MIT License and the zlib License.
+- SheetJS xlsx 0.20.3, under the Apache License 2.0.
+- The IBM Plex, JetBrains Mono and Noto fonts, under the SIL Open Font License 1.1, with their reserved
+  font names.
+- Model provider icons from LobeHub icons, under the MIT License. The logos are trademarks of their owners.
+- Other Python and JavaScript packages under the MIT, BSD, ISC, Apache-2.0, PSF, Unlicense, 0BSD and zlib
+  licences; the copyright notices of each are in the package files that ship with it.
+
+The computer and host images contain separate programs, such as the Linux kernel, Ubuntu packages and
+the Debian Chromium packages, under their own licences, including the GPL. The notices and the source offer
+of each image release are published with that release.

@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "unreferenced_symbols", "file": "guest/hermes/bootstrap.py", "count": 2, "symbols": ["LOCAL_TOOL_NAMES", "TOOL_SEARCH_NAMES"], "reason": "#1412 R20: guest image content. LOCAL_TOOL_NAMES and TOOL_SEARCH_NAMES are the declared guest tool surface (ADR 0209 names LOCAL_TOOL_NAMES); only the open test workspaces/test_model_broker_v2_tools.py reads them. A change to this file changes the guest image, so they leave with the next guest image change of this file, not with a gate change. Not commercial."}
+ ]
+}

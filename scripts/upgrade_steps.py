@@ -1,0 +1,333 @@
+"""Upgrade steps shared by the upgrade adapters (ADR 0234 Environments).
+
+Each upgrade keeps its own adapter (scripts/dezk_open_upgrade.py in the open edition); these functions are the
+steps that must behave the same in each of them. A further step of another upgrade comes from the ``upgrade_steps``
+part, and this module gives the names that the part lists (``FORMER_NAMES``) to earlier releases.
+Every step is an application guard run by the root operator.
+"""
+from pathlib import Path
+
+
+class StepRefused(RuntimeError):
+    """A shared step refused; each adapter maps it to its own refusal type."""
+
+
+def apply_service_schemas(schemas, *, refuse=StepRefused, planned=None):
+    """Apply each pending service schema migration as its schema owner, then require none pending.
+
+    ``schemas(command, name, member=None)`` runs ``scripts/demo_root_service_schemas.py`` as the
+    PostgreSQL account and returns its decoded list. Returns the applied ``[member, pending]`` pairs.
+    """
+    if planned is None:  # An adapter can plan in its preflight and pass that plan.
+        planned = [item for item in schemas('plan', 'service-migration-plan') if item['pending']]
+    for item in planned:
+        schemas('migrate', 'service-migration-apply', item['member'])
+    remaining = [item['member'] for item in schemas('plan', 'service-migration-check') if item['pending']]
+    if remaining:
+        raise refuse('A pending service schema migration was not applied.')
+    return [[item['member'], item['pending']] for item in planned]
+
+
+# The company configuration that a migration must keep (ported from the former
+# install upgrade in an internal issue): each table's rows keep their values in the columns they had, unless the
+# release's migration review names a reviewed column drop, table drop or row addition.
+# An adapter passes its own tables (``tables``) when its edition keeps more configuration.
+CONFIG_TABLES = ('tenancy_organization', 'tenancy_membership', 'tenancy_membershiprole',
+                 'tenancy_modelproviderkey', 'tenancy_modelendpoint', 'tenancy_modelselection',
+                 'tenancy_hostnamepolicydocument')
+# Each query counts violations and must return 0 after migration.
+CONFIG_INVARIANTS = {
+    'memberships without role rows': 'SELECT count(*) FROM tenancy_membership m WHERE NOT EXISTS '
+                                     '(SELECT 1 FROM tenancy_membershiprole r WHERE r.membership_id=m.id)',
+}
+
+
+class ConfigurationChanged(StepRefused):
+    """A migration changed company configuration that its review did not accept."""
+
+
+def configuration_rule(report, *, refuse=StepRefused, tables=CONFIG_TABLES):
+    """The configuration changes that a release migration review accepts.
+
+    ``report`` is the JSON of ``classify_release_migrations``. A reviewed RemoveField leaves its
+    column out of the comparison, a reviewed DeleteModel removes the table, and a reviewed row
+    addition may add rows to its tables. Every other change of a configuration table refuses, and
+    a pending migration that drops unreviewed rows refuses before anything runs.
+    """
+    if type(report) is not dict or report.get('format') != 'agent-platform.release-migration-class.v1':
+        raise refuse('The migration review is unavailable.')
+    dropped, added = report.get('dropped_rows'), report.get('added_rows')
+    if (type(dropped) is not list or type(added) is not list
+            or not all(type(item) is dict and item.get('reviewed') is True for item in dropped + added)):
+        raise refuse('A pending migration drops or adds unreviewed rows.')
+    configured = set(tables)
+    columns, dropped_tables, additions = {}, set(), set()
+    for item in dropped:
+        if item['table'] in configured:
+            if item['column'] is None:
+                dropped_tables.add(item['table'])
+            else:
+                columns.setdefault(item['table'], set()).add(item['column'])
+    for item in added:
+        additions.update(set(item['tables']) & configured)
+    return {'dropped_columns': {table: sorted(names) for table, names in sorted(columns.items())},
+            'dropped_tables': sorted(dropped_tables), 'added_rows': sorted(additions)}
+
+
+class ConfigurationGuard:
+    """Fingerprint the configuration tables before a migration and compare them after it.
+
+    ``sql(query)`` runs one query on the selected database and returns ``psql -At`` text. An
+    upgrade runs it on each database that it migrates. This is an application guard, not a boundary.
+    """
+    def __init__(self, sql, *, refuse=StepRefused, tables=CONFIG_TABLES, invariants=None):
+        self.sql, self.refuse, self.tables = sql, refuse, tuple(tables)
+        self.invariants = CONFIG_INVARIANTS if invariants is None else invariants
+
+    def require(self, condition, message, kind=None):
+        if not condition:
+            raise (kind or self.refuse)(message)
+
+    def fingerprint(self, table, columns, last_id=None):
+        import re
+        self.require(type(columns) is list and 0 < len(columns) <= 256 and len(set(columns)) == len(columns)
+                     and all(type(name) is str and re.fullmatch(r'[a-z_][a-z0-9_]{0,62}', name) for name in columns),
+                     'The configuration column projection is unavailable.')
+        projection = ','.join('"' + name + '"' for name in columns)
+        bound = '' if last_id is None else ' WHERE "id"<=' + str(int(last_id))
+        # Compare exactly the original columns; an additive null column is not a changed old value.
+        row = self.sql("SELECT count(*),md5(COALESCE(string_agg(to_jsonb(t)::text,E'\\n' ORDER BY "
+                       "to_jsonb(t)::text),'')) FROM (SELECT " + projection + ' FROM ' + table + bound
+                       + ') t').strip().split('|')
+        self.require(len(row) == 2, 'The configuration fingerprint is unavailable.')
+        return int(row[0]), row[1]
+
+    def columns(self, table):
+        return self.sql("SELECT attname FROM pg_attribute WHERE attrelid='public." + table
+                        + "'::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum").split()
+
+    def configuration(self, rule):
+        """Capture the configuration tables under the reviewed rule, before the migration."""
+        tables = {}
+        for table in self.tables:
+            live = self.columns(table)
+            dropped = set(rule['dropped_columns'].get(table, ()))
+            self.require(dropped <= set(live), 'A reviewed dropped column is not in its table.')
+            columns = [name for name in live if name not in dropped]
+            count, value = self.fingerprint(table, columns)
+            tables[table] = {'count': count, 'digest': value, 'columns': columns}
+            if table in rule['added_rows']:
+                self.require('id' in columns, 'A reviewed row addition needs a row identifier.')
+                tables[table]['last_id'] = int(self.sql('SELECT COALESCE(max("id"),0) FROM ' + table).strip())
+        return {'rule': rule, 'tables': tables}
+
+    def configuration_check(self, before):
+        """Refuse each configuration change after the migration that the reviewed rule does not accept.
+
+        Each kept row keeps its values in the columns it had, less the reviewed drops. Only a table
+        with a reviewed row addition may gain rows, after its last row identifier. Raises
+        ConfigurationChanged; returns the row counts before and after.
+        """
+        rule, result = before['rule'], {}
+        changed = ConfigurationChanged
+        for table in self.tables:
+            old = before['tables'][table]
+            if table in rule['dropped_tables']:
+                self.require(self.sql("SELECT to_regclass('public." + table + "') IS NULL").strip() == 't',
+                             'A reviewed table drop did not apply.', changed)
+                result[table] = {'before': old['count'], 'after': None}
+                continue
+            live = set(self.columns(table))
+            self.require(not live & set(rule['dropped_columns'].get(table, ())),
+                         'A reviewed column drop did not apply.', changed)
+            self.require(set(old['columns']) <= live,
+                         f'Company configuration in {table} lost a column during migration.', changed)
+            kept = self.fingerprint(table, old['columns'], old.get('last_id'))
+            count = int(self.sql('SELECT count(*) FROM ' + table).strip()) if 'last_id' in old else kept[0]
+            self.require(kept == (old['count'], old['digest']) and count >= old['count'],
+                         f'Company configuration in {table} changed during migration.', changed)
+            result[table] = {'before': old['count'], 'after': count}
+        for name, query in self.invariants.items():
+            self.require(self.sql(query).strip() == '0',
+                         'The migrated configuration breaks an invariant: ' + name + '.', changed)
+        return result
+
+
+# The step names every upgrade adapter records. An adapter records the steps it
+# performs, in this order; the phases close an operation. These are the steps of the open upgrade
+# (scripts/dezk_open_upgrade.py); the install upgrade of a launch service records more (docs/editions.md).
+STEPS = ('preflight', 'stop', 'capture', 'migrate', 'grants', 'start', 'release-skills')
+PHASES = ('activate', 'rollback')
+OUTCOMES = ('succeeded', 'failed')
+
+
+class Journal:
+    """Append-only JSON lines, one row per step with its exact outcome, fsynced before return."""
+    # The step and phase names that this journal records; the install upgrade of a launch service gives its own.
+    NAMES = STEPS + PHASES
+
+    def __init__(self, path, *, echo=False, output=print):
+        self.path = Path(path)
+        self.echo = echo
+        self.output = output
+
+    def record(self, step, outcome, **detail):
+        import json
+        import os
+        import time
+        if step not in self.NAMES or outcome not in OUTCOMES or {'time', 'step', 'outcome'} & set(detail):
+            raise StepRefused('Unknown upgrade journal step or outcome.')
+        row = dict(time=round(time.time(), 3), step=step, outcome=outcome, **detail)
+        with self.path.open('a') as stream:
+            stream.write(json.dumps(row, sort_keys=True) + '\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        if self.echo:
+            self.output(f"[{time.strftime('%H:%M:%S')}] {step}: {outcome}" + (f' {detail}' if detail else ''), flush=True)
+        return row
+
+    def rows(self):
+        import json
+        if not self.path.exists():
+            return []
+        return [json.loads(line) for line in self.path.read_text().splitlines() if line.strip()]
+
+
+def restore_fresh(*, database, scratch, kept, client, dump_path, refuse=StepRefused):
+    """Restore a capture into a fresh database and swap it in for ``database``.
+
+    ``pg_restore --clean`` over the real database leaves objects that the capture does not hold,
+    such as a table that a refused migration created. Here the capture is restored into
+    ``scratch``, made with the real database's owner, access list and database-level settings;
+    then the real database is renamed to ``kept`` (left for inspection, not dropped) and
+    ``scratch`` takes its name. ``client(tool, *arguments, stdin=None)`` runs one PostgreSQL
+    client tool as the environment's operator connection and returns the completed process.
+    The service must be stopped. A failure before the swap leaves the real
+    database unchanged and drops the scratch database.
+    Each caller gives a ``scratch`` name of its own operation. A database that already has the ``scratch`` or the
+    ``kept`` name refuses the restore, and the call drops only the scratch database that it created
+    (Community hardening B6).
+    """
+    import re
+    names = (database, scratch, kept)
+    if not all(re.fullmatch('[a-z0-9_]{1,63}', name) for name in names) or len(set(names)) != 3:
+        raise refuse('The restore database names are invalid.')
+
+    def run(failure, tool, *arguments, stdin=None):
+        result = client(tool, *arguments, stdin=stdin)
+        if result.returncode != 0:
+            message = result.stderr.decode('utf-8', 'replace') if isinstance(result.stderr, bytes) else str(result.stderr)
+            raise refuse(failure + ': ' + message.strip()[-300:])
+        out = result.stdout
+        return out.decode().strip() if isinstance(out, bytes) else (out or '').strip()
+
+    def sql(failure, statement):
+        return run(failure, 'psql', '-d', 'postgres', '-qAtX', '-v', 'ON_ERROR_STOP=1', '-c', statement)
+    for name in (kept, scratch):
+        if sql('The restore database names are unavailable',
+               f"SELECT count(*) FROM pg_database WHERE datname = '{name}'") != '0':
+            raise refuse(f'The database {name} already exists. The restore does not remove a database that it did not create.')
+    owner = sql('The database owner is unavailable',
+                f"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{database}'")
+    # createdb refuses a name that exists, so a database that another session makes after the check is not dropped.
+    run('The restore database could not be created', 'createdb', '-O', owner, scratch)
+    swapped = False
+    try:
+        sql('The restore database access list and settings could not be copied',
+            f"UPDATE pg_database SET datacl = (SELECT datacl FROM pg_database WHERE datname = '{database}') "
+            f"WHERE datname = '{scratch}'; "
+            f"INSERT INTO pg_db_role_setting (setdatabase, setrole, setconfig) "
+            f"SELECT (SELECT oid FROM pg_database WHERE datname = '{scratch}'), setrole, setconfig "
+            f"FROM pg_db_role_setting WHERE setdatabase = (SELECT oid FROM pg_database WHERE datname = '{database}')")
+        with open(dump_path, 'rb') as source:
+            run('The capture could not be restored', 'pg_restore', '--exit-on-error', '-d', scratch, stdin=source)
+        sql('Sessions on the database could not be ended',
+            f"SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '{database}' "
+            f"AND pid <> pg_backend_pid()")
+        sql('The database could not be set aside', f'ALTER DATABASE {database} RENAME TO {kept}')
+        swapped = True
+        sql('The restored database could not take the name', f'ALTER DATABASE {scratch} RENAME TO {database}')
+    except BaseException:
+        if swapped:
+            # Put the real database back under its name before reporting the failure.
+            client('psql', '-d', 'postgres', '-qAtX', '-c', f'ALTER DATABASE {kept} RENAME TO {database}')
+        client('dropdb', scratch)  # The database that this call created.
+        raise
+    return kept
+
+
+# A release start rewrites some state-root selection markers forward (the controller and
+# repair-audit markers) and can create new ones. A rollback restores the database, so it must also
+# put back the markers that went with it; otherwise the previous release refuses its start.
+SELECTION_MARKER_SUFFIXES = ('postgresql-selected', 'postgresql-selected.json', 'repair-selected')
+SELECTION_MARKER_DEPTH = 3
+
+
+def selection_markers(state):
+    """The selection markers of a state root, as relative paths, without following links."""
+    import os
+    state = Path(state)
+    found = []
+    for directory, folders, files in os.walk(state):
+        depth = len(Path(directory).relative_to(state).parts)
+        if depth >= SELECTION_MARKER_DEPTH:
+            folders[:] = []
+            continue
+        found += [str((Path(directory) / name).relative_to(state)) for name in files
+                  if name.endswith(SELECTION_MARKER_SUFFIXES) and not (Path(directory) / name).is_symlink()]
+    return sorted(found)
+
+
+def keep_selection_markers(state, into):
+    """Copy each selection marker with its owner and mode into ``into``; return the manifest."""
+    import json, os
+    into = Path(into)
+    into.mkdir(mode=0o700, exist_ok=True)
+    manifest = {}
+    for relative in selection_markers(state):
+        source = Path(state) / relative
+        status = source.lstat()
+        name = f'{len(manifest):03d}'
+        (into / name).write_bytes(source.read_bytes())
+        os.chmod(into / name, 0o600)
+        manifest[relative] = {'copy': name, 'uid': status.st_uid, 'gid': status.st_gid, 'mode': status.st_mode & 0o7777}
+    (into / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True))
+    os.chmod(into / 'manifest.json', 0o600)
+    return manifest
+
+
+def restore_selection_markers(state, kept, *, refuse=StepRefused):
+    """Put back exactly the kept markers: each kept one with its bytes, owner and mode, and remove
+    a marker that the newer release created. Each write is an atomic replace."""
+    import json, os
+    state, kept = Path(state), Path(kept)
+    manifest = json.loads((kept / 'manifest.json').read_text())
+    for relative in selection_markers(state):
+        if relative not in manifest:
+            (state / relative).unlink()
+    for relative, entry in manifest.items():
+        target = state / relative
+        if not target.parent.is_dir() or target.parent.is_symlink():
+            raise refuse(f'The folder of selection marker {relative} is missing.')
+        staged = target.with_name(target.name + '.restore')
+        staged.unlink(missing_ok=True)
+        staged.write_bytes((kept / entry['copy']).read_bytes())
+        if os.geteuid() == 0:
+            os.chown(staged, entry['uid'], entry['gid'])
+        os.chmod(staged, entry['mode'])
+        os.replace(staged, target)
+    return sorted(manifest)
+
+
+def __getattr__(name):
+    """A former name of this module that the ``upgrade_steps`` part gives now (docs/editions.md). Earlier releases
+    import these names from here; without the part there is none."""
+    if not name.startswith('_'):
+        try:
+            from workspaces.extensions import launch_part
+        except ImportError:  # A caller without the repository on its path reaches no launch service.
+            raise AttributeError(f'module {__name__!r} has no attribute {name!r}') from None
+        steps = launch_part('upgrade_steps')
+        if steps is not None and name in steps().FORMER_NAMES:
+            return getattr(steps(), name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

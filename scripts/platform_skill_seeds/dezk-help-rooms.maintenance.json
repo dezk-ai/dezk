@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "skill": "dezk-help-rooms",
+  "bundle": "scripts/platform_skill_seeds/dezk-help-rooms/SKILL.md",
+  "owners": [
+    "Product maintainers",
+    "Skill maintainers"
+  ],
+  "qualification_limit": "Source seed only. Publication requires scanning and qualification of the exact digest. Workflow checks verify application behavior, not model compliance, publication, or an operating-system boundary.",
+  "sections": [
+    {
+      "heading": "Create or join a room",
+      "sources": [
+        "frontend/src/rooms.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "the creator deletes a room for everyone after confirming"
+        }
+      ]
+    },
+    {
+      "heading": "Add an agent",
+      "sources": [
+        "frontend/src/rooms.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a room covers the bot's model and icon, and the next bot shows its own"
+        }
+      ]
+    },
+    {
+      "heading": "Ask agents",
+      "sources": [
+        "frontend/src/rooms.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "room posts show a 24-hour time column, \"you\", the bots asked, and day dividers"
+        }
+      ]
+    },
+    {
+      "heading": "Choose sources",
+      "sources": [
+        "frontend/src/rooms.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a room answer shows its sources and facts, and the chips count the agents"
+        },
+        {
+          "path": "tenancy/test_connector_grants.py",
+          "name": "test_an_mcp_grant_is_retired_in_custody_without_a_provider_service"
+        }
+      ]
+    },
+    {
+      "heading": "Keep files in a room",
+      "sources": [
+        "frontend/src/rooms.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "the room folder lists files every member sees, a shared post names its bot, and a file downloads"
+        },
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a bot's owner gives it notes and a file for the room, which the room can read"
+        }
+      ]
+    },
+    {
+      "heading": "Run a routine in a room",
+      "sources": [
+        "frontend/src/rooms.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a room routine shows its exact terms to the bot owner, who approves it, and its creator or owner cancels it"
+        }
+      ]
+    },
+    {
+      "heading": "Share an answer to a room",
+      "sources": [
+        "frontend/src/room-share.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a member shares a finished answer to a room after seeing the exact text and who will see it"
+        }
+      ]
+    },
+    {
+      "heading": "Leave or delete a room",
+      "sources": [
+        "frontend/src/rooms.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "the last person in a room may delete it but not leave it"
+        }
+      ]
+    },
+    {
+      "heading": "Handle failures",
+      "sources": [
+        "frontend/src/rooms.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/app.spec.ts",
+          "name": "a refused room change shows the server reason in view until dismissed"
+        }
+      ]
+    }
+  ]
+}

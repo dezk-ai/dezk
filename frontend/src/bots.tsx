@@ -1,0 +1,639 @@
+import {usePhone} from './media-queries';
+import {useRailView} from './rail-sections';
+import {useSimpleMode} from './interface-mode';
+import {createRoot} from 'react-dom/client';
+import {ConfirmButton} from './confirm';
+import {createPortal} from 'react-dom';
+import {useEffect, useLayoutEffect, useRef, useState, type LiHTMLAttributes, type RefObject} from 'react';
+import {moveBot, orderBots, useBotOrder} from './bot-order';
+import {accentOf, setAccentBots, useAccents} from './bot-accents';
+import {ICONS, TEMPLATES, templateBlurb, templateInstructions, templateSkills} from './bot-presets';
+/** Owner, 2026-11-04: the New agent grid shows the templates by name, with Getting Started, the starting
+ * point for a new member, first. TEMPLATES keeps each template's content in the order it was added. */
+const SHOWN_TEMPLATES = [...TEMPLATES].sort((a, b) => Number(b.name === 'Getting Started') - Number(a.name === 'Getting Started')
+  || a.name.localeCompare(b.name, 'en'));
+import {BotIcon as Icon} from './bot-icon';
+import {BotModelField, ModelDetails, type ModelDraft, modelDraftChanged, optionText, PickerModelLogo, saveModelDraft, setBotModel, setCurrentBot, useCurrentBot, useModelPicker} from './model-pill';
+import {PAST_EVENT} from './past-conversations';
+import {stopApp, useRunningApps, useSharedApps} from './app-pane';
+import {openBeside} from './panes';
+import {NavIcon, type NavIconName} from './nav-icons';
+import {slotText, extensionText, useSlot} from './slots';
+import {checkQuery, clearSearch, ConversationSearchResults, searchConversations, useConversationSearch} from './conversation-search';
+export type Bot = {id: string; name: string; bot_version?: string; instructions?: string; icon?: string; default?: boolean; shared?: boolean; suspended?: boolean; owner?: string; shares?: string[];
+  // The skills the bot reads at the start of every turn, as Hermes skills.auto_load.
+  catalog_skills?: boolean;
+  // The agent browses in its own hidden browser session; its owner chooses. Off by default.
+  own_browser?: boolean;
+  // ADR 0209 phase 2: an assistant bot's reserved kind; the platform fixes its name and instructions.
+  kind?: string};
+// The tag, the glyph and the fixed description of each assistant bot: its stored instructions are empty, because the
+// platform pins them. docs/editions.md (amendment of 2026-11-26): an extension's assistant bot gives them as the text entries
+// `assistant.KIND.tag`, `assistant.KIND.glyph` and `assistant.KIND.about`.
+const ADMIN_ASSISTANT = {tag: 'Admin', glyph: 'settings', about: 'Helps you manage your company. Proposes changes for you to confirm.'};
+const assistant = (kind: string, field: keyof typeof ADMIN_ASSISTANT) =>
+  kind === 'admin_assistant' ? ADMIN_ASSISTANT[field] : (extensionText(`assistant.${kind}.${field}`) ?? '');
+/** The assistant bots first, at the top of the rail, then every other bot in the member's own order. */
+// An assistant bot opens from its own entry above this list, so it has no row here.
+const railOrder = (bots: Bot[], order: readonly string[]) => orderBots(bots.filter(bot => !bot.kind), order);
+// A row's place in the member's order, and its drag and drop handlers.
+type Reorder = {index: number; count: number; by: (delta: number) => void; row: LiHTMLAttributes<HTMLLIElement> & {[key: `data-${string}`]: string | undefined}};
+type Mutation = 'bot_create' | 'bot_delete' | 'bot_update' | 'bot_catalog_skills' | 'bot_own_browser' | 'bot_share' | 'bot_unshare';
+export type BotActions = {computerSetup?: {size: string; setup_url: string | null}; choose: (id: string) => void; reset: (id: string) => Promise<void>; mutate: (action: Mutation, payload: Record<string, string | string[] | boolean>) => Promise<unknown>};
+// `running` names the bots with a turn in flight, for the rail's state dot.
+type State = {bots: Bot[]; current: string | null; previews: Record<string, string>; disabled: boolean; running?: string[]};
+function Avatar({bot}: {bot: Pick<Bot, 'id' | 'name' | 'icon' | 'kind'>}) {
+  const accent = useAccents();
+  if (bot.kind) return <span className="avatar assistant-avatar" aria-hidden="true"><NavIcon name={assistant(bot.kind, 'glyph') as NavIconName}/></span>;
+  return <span className="avatar" data-accent={accent(bot.id)}><Icon icon={bot.icon} name={bot.name}/></span>;
+}
+function IconPicker({value, change, label, disabled}: {value: string; change: (icon: string) => void; label: string; disabled: boolean}) {
+  return <div className="icon-picker" role="radiogroup" aria-label={label}>{['', ...ICONS].map(icon =>
+    <button key={icon} type="button" role="radio" aria-checked={value === icon} aria-label={icon || 'Initial'} title={icon || 'Initial'} data-icon={icon} disabled={disabled} onClick={() => change(icon)}>{icon ? <Icon icon={icon}/> : 'Aa'}</button>)}</div>;
+}
+// ADR 0052 amendment 2026-10-12: the share form names a colleague from the
+// company's active members; the page shares one recent read of them and names shares by them.
+// The read was kept for the page's life, so a colleague who joined
+// later could not be picked; it now expires, and the share form reads afresh on focus.
+export type Colleague = {subject: string; name: string; handle: string};
+const COLLEAGUE_READ_MS = 60_000;
+let colleagueRead: Promise<Colleague[]> | null = null, colleagueReadAt = 0;
+function loadColleagues(fresh = false) {
+  if (fresh || Date.now() - colleagueReadAt > COLLEAGUE_READ_MS) colleagueRead = null;
+  if (!colleagueRead) {
+    colleagueReadAt = Date.now();
+    colleagueRead = fetch('/account/colleagues/api/', {credentials: 'same-origin', headers: {Accept: 'application/json'}})
+      .then(response => response.ok ? response.json() : Promise.reject(new Error(String(response.status))))
+      .then((body: {colleagues?: unknown}) => Array.isArray(body.colleagues) ? body.colleagues as Colleague[] : [])
+      .catch(() => { colleagueRead = null; return [] as Colleague[]; });
+  }
+  return colleagueRead;
+}
+function useColleagues(wanted = true): [Colleague[] | null, () => void] {
+  const [list, setList] = useState<Colleague[] | null>(null);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    if (wanted) void loadColleagues().then(rows => { if (live.current) setList(rows); });
+    return () => { live.current = false; };
+  }, [wanted]);
+  // A failed fresh read keeps the list the form already shows.
+  const refresh = () => { void loadColleagues(true).then(rows => { if (live.current && rows.length) setList(rows); }); };
+  return [list, refresh];
+}
+const colleagueName = (list: Colleague[] | null, subject?: string) =>
+  list?.find(person => person.subject === subject)?.name || (list ? 'a former colleague' : 'a colleague');
+/** The agent's icon as a button; the icon choices open in a small popover under it. */
+function IconMenu({bot, icon, change, disabled}: {bot: Bot; icon: string; change: (icon: string) => void; disabled: boolean}) {
+  const [open, setOpen] = useState(false);
+  const holder = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !holder.current?.contains(event.target as Node)) {
+        setOpen(false);
+        if (event instanceof KeyboardEvent) button.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', close, true);
+    document.addEventListener('keydown', close);
+    return () => {document.removeEventListener('pointerdown', close, true); document.removeEventListener('keydown', close);};
+  }, [open]);
+  return <div className="bot-icon-menu" ref={holder}>
+    <button ref={button} type="button" className="quiet bot-icon-button" aria-label={'Icon for ' + bot.name} aria-haspopup="true" aria-expanded={open}
+      disabled={disabled} onClick={() => setOpen(!open)}><Avatar bot={{...bot, icon}}/><span aria-hidden="true">▾</span></button>
+    <div className="bot-icon-popover" hidden={!open}><IconPicker value={icon} label={'Icon for ' + bot.name} disabled={disabled}
+      change={next => {change(next); setOpen(false); button.current?.focus();}}/></div>
+  </div>;
+}
+function SharePicker({bot, busy, share}: {bot: Bot; busy: boolean; share: (subject: string) => Promise<boolean>}) {
+  const [colleagues, refreshColleagues] = useColleagues(), [query, setQuery] = useState(''), [problem, setProblem] = useState('');
+  const shared = new Set(bot.shares || []);
+  const choices = (colleagues || []).filter(person => !shared.has(person.subject));
+  const label = (person: Colleague) => person.name === person.handle ? person.handle : `${person.name} (${person.handle})`;
+  const list = 'share-colleagues-' + bot.id;
+  if (colleagues && !colleagues.length) return <p className="muted small">No colleagues in your company to share with yet.</p>;
+  return <form className="bot-share" onSubmit={async event => {
+    event.preventDefault();
+    const text = query.trim().toLowerCase();
+    const named = (item: Colleague) => [item.handle, item.name, label(item)].some(value => value.toLowerCase() === text);
+    const person = choices.find(named);
+    if (!person) { setProblem(text && colleagues?.some(item => shared.has(item.subject) && named(item))
+      ? 'This agent is already shared with that colleague.' : 'Choose a colleague from the list.'); return; }
+    setProblem('');
+    if (await share(person.subject)) setQuery('');
+  }}>
+    <label htmlFor={list + '-input'}>Share with a colleague</label>
+    <input id={list + '-input'} list={list} placeholder={colleagues ? 'Type a name or email' : 'Loading colleagues…'} autoComplete="off"
+      aria-describedby={problem ? list + '-problem' : undefined} aria-invalid={!!problem} value={query}
+      disabled={busy || !colleagues} onFocus={refreshColleagues} onChange={event => { setProblem(''); setQuery(event.target.value); }}/>
+    <datalist id={list}>{choices.map(person => <option key={person.subject} value={label(person)}/>)}</datalist>
+    <button className="secondary" type="submit" disabled={busy || !colleagues}>Share</button>
+    {problem && <p id={list + '-problem'} className="small" role="alert">{problem}</p>}
+  </form>;
+}
+function useMutation() {
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const locked = useRef(false);
+  async function run(action: () => Promise<unknown>) {
+    if (locked.current) return false;
+    locked.current = true; setBusy(true); setError('');
+    try {await action(); return true;}
+    catch {setError('The change could not be confirmed. Refresh before trying again.'); return false;}
+    finally {locked.current = false; setBusy(false);}
+  }
+  return {busy, error, run};
+}
+type BotIntent = {action: 'reset' | 'delete'; sequence: number};
+type RailApp = {id: string; name: string; visibility?: string};
+// Owner, 2026-11-07: an agent's running apps as a menu by its opener, in the icon strip and the chat header.
+// A choice opens the app in a pane beside the chat; Esc or Tab returns to the opener; a click outside closes it.
+function useAppsMenu(opener: RefObject<HTMLElement | null>) {
+  const [at, setAt] = useState<{left: number; top: number} | null>(null);
+  // The app whose Stop asks "for everyone?" before it acts, and the last stop error.
+  const [asking, setAsking] = useState('');
+  const [failed, setFailed] = useState('');
+  const box = useRef<HTMLDivElement>(null);
+  const close = (focus = false) => {setAt(null); setAsking(''); if (focus) opener.current?.focus();};
+  const stop = async (app: RailApp) => {
+    if (app.visibility !== 'private' && asking !== app.id) {setAsking(app.id); return;}
+    setAsking('');
+    const result = await stopApp(app.id);
+    setFailed(result.error);
+    if (!result.error) close(true);
+  };
+  useLayoutEffect(() => {
+    if (!at || !box.current) return;
+    box.current.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const bounds = box.current.getBoundingClientRect();
+    const left = Math.max(8, Math.min(at.left, innerWidth - bounds.width - 8)), top = Math.max(8, Math.min(at.top, innerHeight - bounds.height - 8));
+    if (left !== at.left || top !== at.top) setAt({left, top});
+    const outside = (event: PointerEvent) => {if (!box.current?.contains(event.target as Node) && !opener.current?.contains(event.target as Node)) close();};
+    const hide = (event: Event) => {if (event.type !== 'scroll' || !box.current?.contains(event.target as Node)) close();};
+    document.addEventListener('pointerdown', outside, true);
+    window.addEventListener('resize', hide);
+    window.addEventListener('scroll', hide, true);
+    return () => {document.removeEventListener('pointerdown', outside, true); window.removeEventListener('resize', hide); window.removeEventListener('scroll', hide, true);};
+  }, [at]);
+  const menu = (id: string, name: string, apps: RailApp[]) => at && createPortal(<div ref={box} id={id} className="bot-row-menu bot-apps-menu" role="menu" aria-label={`Apps by ${name}`} style={at}
+    onClick={event => event.stopPropagation()} onKeyDown={event => {
+      const items = [...box.current!.querySelectorAll<HTMLElement>('[role="menuitem"]')], index = items.indexOf(document.activeElement as HTMLElement);
+      if (event.key === 'ArrowDown') items[(index + 1) % items.length].focus();
+      else if (event.key === 'ArrowUp') items[(index - 1 + items.length) % items.length].focus();
+      else if (event.key === 'Escape' || event.key === 'Tab') {event.preventDefault(); event.stopPropagation(); close(true); return;}
+      else return;
+      event.preventDefault();
+    }}>
+    <div className="bot-apps-menu-head" aria-hidden="true">{name}</div>
+    {apps.map(app => <div key={app.id} className="bot-apps-menu-row">
+      <button type="button" role="menuitem" tabIndex={-1} onClick={() => {close(); openBeside({kind: 'app', app: app.id});}}>{app.name}<span aria-hidden="true"> ↗</span></button>
+      <button type="button" role="menuitem" tabIndex={-1} className={asking === app.id ? 'danger' : 'quiet'}
+        aria-label={asking === app.id ? `Stop ${app.name} for everyone who has it open` : `Stop ${app.name}`}
+        onClick={() => void stop(app)}>{asking === app.id ? 'Stop for everyone?' : 'Stop'}</button></div>)}
+    {failed && <p className="small error" role="alert">{failed}</p>}
+  </div>, document.body);
+  return {at, setAt, close, menu};
+}
+const appCount = (count: number) => `${count} running app${count === 1 ? '' : 's'}`;
+// The apps an agent built and that run now, each one opened in a pane beside the chat (ADR 0138, ADR 0201).
+// In the icon strip the count is a badge on the agent's icon, and it opens the apps as a menu just right
+// of the strip; in the full list they open under the agent.
+function BotApps({bot, apps}: {bot: Bot; apps: RailApp[]}) {
+  const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const {at, setAt, close, menu} = useAppsMenu(toggle);
+  if (!apps.length) return null;
+  const label = `${appCount(apps.length)} by ${bot.name}`;
+  const strip = () => toggle.current?.closest('.bot-rail-row')?.querySelector('.bot-text')?.getClientRects().length === 0;
+  const press = () => {
+    if (!strip()) {setOpen(value => !value); return;}
+    if (at) {close(); return;}
+    const row = toggle.current!.closest('.bot-rail-row')!.getBoundingClientRect();
+    setAt({left: toggle.current!.closest('.rail')!.getBoundingClientRect().right + 4, top: row.top});
+  };
+  return <>
+    <button ref={toggle} type="button" className="quiet bot-apps-toggle" aria-label={label} title={label} aria-expanded={open || !!at} aria-controls={`bot-apps-${bot.id}`} onClick={event => {event.stopPropagation(); press();}}><span aria-hidden="true">▣</span> {apps.length}</button>
+    {open && !at && <ul id={`bot-apps-${bot.id}`} className="bot-apps" aria-label={`Apps by ${bot.name}`}>{apps.map(app =>
+      <li key={app.id}><button type="button" className="quiet" onClick={() => openBeside({kind: 'app', app: app.id})}>{app.name}<span aria-hidden="true"> ↗</span></button></li>)}</ul>}
+    {menu(`bot-apps-${bot.id}`, bot.name, apps)}
+  </>;
+}
+/** Owner, 2026-11-07: the chat header shows the shown agent's running apps, and opens them as a menu. */
+/** Owner, 2026-11-07: the apps that colleagues share with this member, in the rail under the agents.
+ * Each row names the app and who shared it, and opens it beside the chat. An app leaves the list when
+ * its owner stops it or stops sharing it with the member. Folded, the rail keeps one icon for each. */
+export function SharedApps() {
+  const shared = useSharedApps();
+  if (!shared.length) return null;
+  return <section id="shared-apps" className="shared-apps" aria-labelledby="shared-apps-name">
+    <h2 className="eyebrow rail-group-name shared-apps-name" id="shared-apps-name">Shared with you</h2>
+    <ul className="shared-apps-list">{shared.map(app => {
+      const by = `Shared by ${app.owner}${app.groups?.length ? ` with ${app.groups.join(', ')}` : ''}`;
+      return <li key={app.id}><button type="button" className="shared-app" title={`${app.name} · ${by}`} aria-label={`${app.name}, ${by}`}
+        onClick={() => openBeside({kind: 'app', app: app.id})}>
+        <span className="shared-app-icon" aria-hidden="true">▣</span>
+        <span className="shared-app-text"><span className="shared-app-title">{app.name}</span><span className="shared-app-by">{by}</span></span>
+      </button></li>;
+    })}</ul>
+  </section>;
+}
+
+export function AgentApps() {
+  const bot = useCurrentBot(), running = useRunningApps();
+  const button = useRef<HTMLButtonElement>(null);
+  const {at, setAt, close, menu} = useAppsMenu(button);
+  const apps = bot ? running.filter(app => app.bot === bot) : [];
+  if (!apps.length) return null;
+  const name = document.getElementById('chat-bot-line')?.textContent?.trim() || 'this agent';
+  const label = `${appCount(apps.length)} by ${name}`;
+  return <>
+    <button ref={button} type="button" className="agent-apps-chip" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={!!at} aria-controls="agent-apps-menu"
+      onClick={() => {
+        if (at) {close(); return;}
+        const bounds = button.current!.getBoundingClientRect();
+        setAt({left: bounds.left, top: bounds.bottom + 4});
+      }}><span aria-hidden="true">▣</span> {apps.length} app{apps.length === 1 ? '' : 's'}</button>
+    {menu('agent-apps-menu', name, apps)}
+  </>;
+}
+/** A state that an extension marks on an agent in the rail (`bot.state`): its words in the row and in the agent's label. */
+type BotMark = {state: string; note: string};
+function BotRailRow({bot, preview, current, mark, running = false, actions, disabled, reorder, apps = []}: {bot: Bot; preview: string; current: boolean; mark?: BotMark; running?: boolean; actions: BotActions; disabled: boolean; reorder?: Reorder; apps?: RailApp[]}) {
+  const attention = !!mark;
+  const [colleagues] = useColleagues(!!bot.shared);
+  const simple = useSimpleMode();
+  const [menu, setMenu] = useState<{left: number; top: number} | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null), focusLast = useRef(false);
+  const close = (focus = false) => {setMenu(null); if (focus) trigger.current?.focus();};
+  const state = bot.suspended ? 'Suspended' : mark ? mark.state : running ? 'Running' : 'Idle';
+  const sharedBy = bot.shared ? 'Shared by ' + colleagueName(colleagues, bot.owner) : '';
+  const entries: {label: string; action?: BotIntent['action']; move?: number; past?: boolean}[] = [{label: bot.shared || bot.default || bot.kind ? 'View agent' : 'Edit agent'},
+    // The agent's earlier conversations, which New chat replaced.
+    ...(!bot.kind && !bot.suspended ? [{label: 'Past conversations…', past: true}] : []),
+    ...(reorder && reorder.index > 0 ? [{label: 'Move up', move: -1}] : []),
+    ...(reorder && reorder.index < reorder.count - 1 ? [{label: 'Move down', move: 1}] : []),
+    ...(!bot.suspended ? [{label: bot.kind ? 'New conversation…' : 'Reset context…', action: 'reset' as const}] : []),
+    ...(!bot.shared && !bot.default && !bot.kind ? [{label: 'Delete agent…', action: 'delete' as const}] : [])];
+  const view = useRailView();
+  useEffect(() => setMenu(null), [current, disabled, view, simple]);
+  useLayoutEffect(() => {
+    if (!menu) return;
+    const items = box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]');
+    items?.[focusLast.current ? items.length - 1 : 0]?.focus();
+    const bounds = box.current!.getBoundingClientRect();
+    const left = Math.max(8, Math.min(menu.left, innerWidth - bounds.width - 8));
+    const top = Math.max(8, Math.min(menu.top, innerHeight - bounds.height - 8));
+    if (left !== menu.left || top !== menu.top) setMenu({left, top});
+    const outside = (event: PointerEvent) => {if (!box.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) close();};
+    const hide = (event: Event) => {if (event.type !== 'scroll' || !box.current?.contains(event.target as Node)) close();};
+    document.addEventListener('pointerdown', outside, true);
+    window.addEventListener('resize', hide);
+    window.addEventListener('scroll', hide, true);
+    return () => {document.removeEventListener('pointerdown', outside, true); window.removeEventListener('resize', hide); window.removeEventListener('scroll', hide, true);};
+  }, [menu]);
+  const open = (last = false) => {
+    focusLast.current = last;
+    if (disabled) return;
+    if (menu) {close(true); return;}
+    const bounds = trigger.current!.getBoundingClientRect();
+    setMenu({left: Math.max(8, Math.min(bounds.right - 192, innerWidth - 200)), top: Math.max(8, Math.min(bounds.bottom + 4, innerHeight - entries.length * 44 - 16))});
+  };
+  const edit = (index: number) => {
+    close();
+    // The existing editor owns the confirmation and effect; the menu only opens it.
+    if (trigger.current?.closest('dialog[open]')) document.getElementById('close-navigation')?.click();
+    window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: bot.id, action: entries[index].action}}));
+  };
+  return <li className="bot-rail-row" data-current={current} data-accent={accentOf(bot.id)} {...reorder?.row}>
+    <button type="button" className={'bot-item' + (current ? ' active' : '')} data-bot={bot.id} data-rail-tooltip={bot.name + (mark ? ' · ' + mark.note : '') + (apps.length ? ` · ${apps.length} app${apps.length === 1 ? '' : 's'}` : '')}
+      disabled={disabled || !!bot.suspended} aria-label={bot.name + (mark ? ' · ' + mark.note : '')} aria-describedby={`bot-state-${bot.id}`} aria-pressed={current} onClick={() => actions.choose(bot.id)}>
+      <span className="bot-avatar-shell" aria-hidden="true"><Avatar bot={bot}/><span className={'bot-state-dot ' + (attention ? 'attention' : running ? 'running' : 'idle')}/>{attention && <span className="bot-attention-dot">!</span>}</span>
+      <span className="bot-text"><span className="bot-name"><span className="bot-title">{bot.name}</span>{bot.kind ? <span className="bot-tag">{assistant(bot.kind, 'tag')}</span>
+        : (bot.shared || bot.suspended || bot.default) && <span className={'bot-tag' + (bot.default ? ' bot-default-tag' : '')}
+          title={bot.default && !bot.suspended && !bot.shared ? 'Default agent' : undefined}>{bot.suspended ? 'Suspended' : bot.shared ? sharedBy
+            : <><span aria-hidden="true">★</span><span className="visually-hidden">Default</span></>}</span>}</span><span className="bot-preview">{preview}</span></span>
+      <span id={`bot-state-${bot.id}`} className="visually-hidden">{state}{sharedBy && ` · ${sharedBy}`}</span>
+    </button>
+    <BotApps bot={bot} apps={apps}/>
+    <button ref={trigger} type="button" className="quiet bot-row-actions" aria-label={`Actions for ${bot.name}`} aria-haspopup="menu" aria-expanded={!!menu} aria-controls={`bot-menu-${bot.id}`} disabled={disabled}
+      onClick={event => {event.stopPropagation(); open();}} onKeyDown={event => {if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {event.preventDefault(); open(event.key === 'ArrowUp');}}}>⋯</button>
+    {menu && !disabled && createPortal(<div ref={box} id={`bot-menu-${bot.id}`} className="bot-row-menu" role="menu" aria-label={`Actions for ${bot.name}`} style={menu}
+      onClick={event => event.stopPropagation()} onKeyDown={event => {
+        const items = [...box.current!.querySelectorAll<HTMLElement>('[role="menuitem"]')], index = items.indexOf(document.activeElement as HTMLElement);
+        if (event.key === 'ArrowDown') items[(index + 1) % items.length].focus();
+        else if (event.key === 'ArrowUp') items[(index - 1 + items.length) % items.length].focus();
+        else if (event.key === 'Home') items[0].focus();
+        else if (event.key === 'End') items.at(-1)!.focus();
+        else if (event.key === 'Escape') close(true);
+        else if (event.key === 'Tab') {close(true); return;}
+        else return;
+        event.preventDefault(); event.stopPropagation();
+      }}>{entries.map(({label, action, move, past}, index) => <button type="button" role="menuitem" tabIndex={-1} className={'quiet' + (action === 'delete' ? ' danger' : '')} key={label}
+        onClick={() => {if (move && reorder) {close(); reorder.by(move);} else if (past) {close(); window.dispatchEvent(new CustomEvent(PAST_EVENT, {detail: {bot: bot.id, name: bot.name}}));} else edit(index);}}>{label}</button>)}</div>, trigger.current?.closest('dialog[open]') || document.body)}
+  </li>;
+}
+function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions: BotActions; disabled: boolean; intent?: BotIntent | null; taken?: string[]}) {
+  const mutation = useMutation(), deletion = useMutation();
+  // The names of the member's other own agents, so a rename to one of them says so before it is sent.
+  const [nameTaken, setNameTaken] = useState('');
+  const [colleagues] = useColleagues(!bot.default);
+  const [saved, setSaved] = useState(false), [saveError, setSaveError] = useState(''), [saving, setSaving] = useState(false), [modelError, setModelError] = useState('');
+  // Every change in Edit agent goes into one draft; the Save bar shows while it differs from the agent.
+  const [draftName, setDraftName] = useState(bot.name), [draftInstructions, setDraftInstructions] = useState(bot.instructions || '');
+  const [draftIcon, setDraftIcon] = useState(bot.icon || ''), [draftBrowser, setDraftBrowser] = useState(bot.own_browser === true);
+  const [draftModel, setDraftModel] = useState<ModelDraft>({});
+  // What the last save sent, until the agent list confirms it; a slow list must not show the saved draft as unsaved.
+  const [sent, setSent] = useState<{name: string; instructions: string; icon: string; browser: boolean} | null>(null);
+  const base = sent ?? {name: bot.name, instructions: bot.instructions || '', icon: bot.icon || '', browser: bot.own_browser === true};
+  const busy = disabled || mutation.busy || deletion.busy || saving;
+  const discard = () => {setDraftName(bot.name); setDraftInstructions(bot.instructions || ''); setDraftIcon(bot.icon || '');
+    setDraftBrowser(bot.own_browser === true); setDraftModel({}); setSent(null); setNameTaken(''); setSaveError(''); setModelError('');};
+  useEffect(discard, [bot.id, bot.name, bot.instructions, bot.icon, bot.own_browser]);
+  const identityChanged = draftName !== base.name || draftInstructions !== base.instructions || draftIcon !== base.icon;
+  const browserChanged = draftBrowser !== base.browser;
+  const dirty = identityChanged || browserChanged || modelDraftChanged(bot.id, draftModel);
+  const edit = (change: () => void) => {setSaved(false); setSaveError(''); setModelError(''); change();};
+  const save = async () => {
+    if (identityChanged && taken.includes(draftName.trim().toLowerCase())) { setNameTaken(`You already have an agent named ${draftName.trim()}. Choose another name.`); return; }
+    setSaveError(''); setModelError(''); setSaving(true);
+    try {
+      // The model first: a refused model returns to the saved one and nothing else is sent, so the rest of the draft waits.
+      try { await saveModelDraft(bot.id, draftModel); }
+      catch (error) { setDraftModel({}); setModelError(error instanceof Error ? error.message : 'The model was not changed.'); return; }
+      setDraftModel({});
+      if (identityChanged) await actions.mutate('bot_update', {bot: bot.id, name: draftName, instructions: draftInstructions, icon: draftIcon});
+      if (browserChanged) await actions.mutate('bot_own_browser', {bot: bot.id, on: draftBrowser});
+      setSent({name: draftName, instructions: draftInstructions, icon: draftIcon, browser: draftBrowser});
+      setSaved(true);
+    } catch { setSaveError('The change could not be confirmed. Refresh before trying again.'); }
+    finally { setSaving(false); }
+  };
+  if (bot.kind) return <li className="chat-bot"><div className="bot-details-heading"><Avatar bot={bot}/><div><h3>{bot.name}</h3>
+    <span className="muted small">Built-in assistant</span></div></div>
+    <span className="instructions">{assistant(bot.kind, 'about')}</span>
+    <p className="muted small">The platform sets its name, instructions, and tools. It uses the company model. It has no browser, no web access, and no terminal. You cannot rename, share, or delete it.</p>
+    <ConfirmButton key={intent?.action === 'reset' ? intent.sequence : 'reset'} initiallyOpen={intent?.action === 'reset'} label="New conversation" confirm="Start new conversation" cancel="Keep conversation" disabled={busy || !!bot.suspended}
+      question={`Start a new conversation with ${bot.name}? The current one is kept for your records.`}
+      onConfirm={() => void mutation.run(() => actions.reset(bot.id))}/>
+    {mutation.error && <p role="alert">{mutation.error}</p>}
+  </li>;
+  const editable = !bot.shared && !bot.default;
+  // The rail menu's Reset context… opens this confirmation; the pane itself has no reset button.
+  const reset = intent?.action === 'reset' && <ConfirmButton key={intent.sequence} initiallyOpen label="Reset context" confirm="Start new conversation" cancel="Keep conversation" disabled={busy || !!bot.suspended}
+    question={`Start a new conversation with ${bot.name}? The agent starts fresh. This conversation moves to the agent's Past conversations, where you can reopen it.`}
+    onConfirm={() => void mutation.run(() => actions.reset(bot.id))}/>;
+  return <li className="chat-bot bot-edit-pane">
+    <div className="bot-details-heading">
+      {editable ? <IconMenu bot={bot} icon={draftIcon} disabled={busy} change={icon => edit(() => setDraftIcon(icon))}/> : <Avatar bot={bot}/>}
+      {editable ? <input className="bot-name-input" aria-label="Agent name" required maxLength={80} value={draftName} disabled={busy}
+          onChange={event => edit(() => {setNameTaken(''); setDraftName(event.target.value);})}/>
+        : <div><h3>{bot.name}</h3><span className="muted small">{bot.default ? 'Default agent' : 'Shared with you'}</span>
+          {bot.shared && <span className="muted small"> · Shared by {colleagueName(colleagues, bot.owner)}</span>}</div>}
+    </div>
+    {nameTaken && <p className="small" role="alert">{nameTaken}</p>}
+    {reset}
+    <section className="bot-edit-section" aria-labelledby={'bot-instructions-' + bot.id}>
+      <h4 id={'bot-instructions-' + bot.id}>Instructions</h4>
+      {editable ? <><textarea aria-label="Agent instructions" rows={5} maxLength={8192} value={draftInstructions} disabled={busy}
+          onChange={event => edit(() => setDraftInstructions(event.target.value))}/>
+        <p className="muted small">Used from the agent's next turn.</p></>
+        : <p className="instructions">{bot.instructions || (bot.default ? "The platform's own instructions." : 'No instructions.')}</p>}
+    </section>
+    <section className="bot-edit-section" aria-labelledby={'bot-model-' + bot.id}>
+      <h4 id={'bot-model-' + bot.id}>Model</h4>
+      <BotModelField bot={bot.id} draft={draftModel} change={next => edit(() => setDraftModel(next))} disabled={busy}/>
+      {modelError && <p role="alert">{modelError}</p>}
+    </section>
+    {!bot.shared && <section className="bot-edit-section bot-browser-field" aria-labelledby={'bot-browser-' + bot.id}>
+      <h4 id={'bot-browser-' + bot.id}>Browser</h4>
+      <label className="check"><input type="checkbox" aria-describedby={'bot-browser-about-' + bot.id} checked={draftBrowser} disabled={busy}
+        onChange={event => {const on = event.currentTarget.checked; edit(() => setDraftBrowser(on));}}/> Give this agent its own browser</label>
+      <details className="small"><summary className="muted" id={'bot-browser-about-' + bot.id}>Does not wait for your other agents; no saved sign-ins.</summary>
+        <p className="muted small">The agent browses in a hidden browser of its own. That browser does not have the sign-ins of your browser.
+          Watch agent does not show its pages.
+          While you have the computer open, the agent uses your browser as before.</p></details>
+    </section>}
+    {editable && <section className="bot-edit-section" aria-labelledby={'bot-sharing-' + bot.id}>
+      <h4 id={'bot-sharing-' + bot.id}>Sharing</h4>
+      {!bot.shares?.length && <p className="muted small">Not shared.</p>}
+      {bot.shares?.map(recipient => <span className="muted bot-recipient" key={recipient}>Shared with {colleagueName(colleagues, recipient)} <button className="secondary" type="button" disabled={busy} aria-label={'Stop sharing ' + bot.name + ' with ' + colleagueName(colleagues, recipient)}
+        onClick={() => void mutation.run(() => actions.mutate('bot_unshare', {bot: bot.id, subject: recipient}))}>Stop sharing</button></span>)}
+      <SharePicker bot={bot} busy={busy} share={subject => mutation.run(() => actions.mutate('bot_share', {bot: bot.id, subject}))}/>
+    </section>}
+    {editable && <details className="bot-danger-zone" open={intent?.action === 'delete' || undefined}>
+      <summary>Delete agent</summary>
+      <p className="muted small">Stops this agent’s routines. Past conversations remain in history.</p>
+      <ConfirmButton key={intent?.action === 'delete' ? intent.sequence : 'delete'} initiallyOpen={intent?.action === 'delete'} label={deletion.busy ? 'Deleting…' : 'Delete agent'} className="danger" danger confirm="Delete agent" cancel="Keep agent"
+        disabled={busy || !!deletion.error} question={`Delete ${bot.name}? This stops its routines and removes it from your agent list. Past conversations remain in history. This cannot be undone.`}
+        onConfirm={() => void deletion.run(() => actions.mutate('bot_delete', {bot: bot.id}))}/>
+      {deletion.error && <p role="alert">{deletion.error}</p>}
+    </details>}
+    {mutation.error && <p role="alert">{mutation.error}</p>}
+    {saveError && <p role="alert">{saveError}</p>}
+    {(dirty || saved || saving) && <div className="bot-save-bar" role="group" aria-label="Unsaved changes">
+      {saving ? <span className="muted small" role="status">Saving…</span> : dirty ? <><span className="muted small">Unsaved changes</span>
+        <button className="secondary" type="button" disabled={busy} onClick={() => {setSaved(false); discard();}}>Discard</button>
+        <button type="button" disabled={busy || (editable && !draftName.trim())} onClick={() => void save()}>Save agent</button></>
+        : <span className="muted small" role="status">Saved</span>}
+    </div>}
+  </li>;
+}
+function BotEditor({actions, disabled}: {actions: BotActions; disabled: boolean}) {
+  const [name, setName] = useState(''), [instructions, setInstructions] = useState(''), [icon, setIcon] = useState('');
+  const input = useRef<HTMLInputElement>(null), mutation = useMutation();
+  const busy = disabled || mutation.busy;
+  // GUI sweep: a new bot is confirmed and opened, and may get its model
+  // here when the member's groups allow more than one.
+  const picker = useModelPicker(), [model, setModel] = useState(''), [added, setAdded] = useState('');
+  const choices = picker && picker.choices.length > 1 ? picker : null;
+  async function create() {
+    let id = null as string | null;
+    let label = name.trim();
+    if (!await mutation.run(async () => {
+      const created = await actions.mutate('bot_create', {name, instructions, ...(icon ? {icon} : {})}) as {id?: unknown; name?: unknown} | null;
+      if (typeof created?.id === 'string') id = created.id;
+      // A name another agent has gets a number, so say the name that was saved.
+      if (typeof created?.name === 'string') label = created.name;
+    })) return;
+    let note = `${label} was added.`;
+    if (id && choices && model && model !== choices.default) {
+      try { await setBotModel(id, model, choices.default); }
+      catch { note = `${label} was added; its model could not be set, so it uses the default. Change it in Edit agent.`; }
+    }
+    setName(''); setInstructions(''); setIcon(''); setModel(''); setAdded(note);
+    if (id) { actions.choose(id); window.dispatchEvent(new CustomEvent('platform:close-drawer')); }
+  }
+  return <><section id="bot-templates" aria-label="Agent templates"><p className="muted small">Start from a template, or write your own below. A template agent gets the skills it uses that your company offers.</p><div className="template-grid">{SHOWN_TEMPLATES.map((template, index) =>
+    <button type="button" className="template" key={template.name} data-autofocus={index === 0 ? '' : undefined} disabled={busy} onClick={() => {setName(template.name); setInstructions(templateInstructions(template)); setIcon(template.icon); input.current?.focus();}}>
+      <Avatar bot={{...template, id: template.name}}/><span>{template.name}<small>{templateBlurb(template)}</small>
+        {templateSkills(template).length > 0 && <small className="template-skills">Uses: {templateSkills(template).join(', ')}</small>}
+</span>
+    </button>)}</div></section>
+    <form id="bot-form" className="inline-form" onSubmit={e => {e.preventDefault(); void create();}}>
+      <label htmlFor="bot-name">Agent name</label>
+      <input ref={input} id="bot-name" name="name" aria-label="Agent name" maxLength={80} placeholder="For example, Research helper" required value={name} disabled={busy} onChange={e => {setAdded(''); setName(e.target.value);}}/>
+      <label htmlFor="bot-instructions">Description / instructions</label>
+      <textarea id="bot-instructions" name="instructions" aria-label="Agent instructions" rows={4} maxLength={8192} placeholder="Describe what this agent should do" value={instructions} disabled={busy} onChange={e => setInstructions(e.target.value)}/>
+      <p className="muted small">These instructions are included in the agent’s prompt on each turn. You can view and edit them later.</p>
+      {choices && <label className="bot-model-field">Model<span className="model-picker-line"><PickerModelLogo picker={choices} modelKey={model || choices.default}/><select aria-label="Model for the new agent" value={model || choices.default} disabled={busy} onChange={e => setModel(e.target.value)}>
+        {choices.choices.map(choice => <option key={choice.key} value={choice.key}>{optionText(choice, choices.default)}</option>)}
+      </select></span></label>}
+      {choices && <ModelDetails choice={choices.choices.find(choice => choice.key === (model || choices.default))}/>}
+      {instructions === TEMPLATES.find(template => template.name === 'Data Scientist')?.instructions && <aside className="muted small" aria-label="Data Scientist computer">
+        {/* docs/editions.md: an extension's slot text can replace this help. */}
+        <p>{slotText('agents.size-help', 'Suggested computer: Large · 16 GB memory, 8 processors. All your agents share this computer.')}</p>
+        {actions.computerSetup && <p>Current computer: {actions.computerSetup.size}.</p>}
+        {actions.computerSetup?.setup_url ? <a href={actions.computerSetup.setup_url}>Review Large computer in People</a>
+          : <p>Ask a company administrator to choose Large for you in Admin → People.</p>}
+        <p>Save size in People to confirm. The change applies at the next cold start; open windows and unsaved work are lost then, and files are kept.</p>
+      </aside>}
+      <IconPicker value={icon} change={setIcon} label="Icon" disabled={busy}/><button id="bot-create" className="secondary" disabled={busy}>Add agent</button>
+      {added && <p className="muted small" role="status">{added}</p>}
+      {mutation.error && <p role="alert">{mutation.error}</p>}
+    </form></>;
+}
+export function mountBots(actions: BotActions) {
+  const rail = document.getElementById('bot-list');
+  const search = document.getElementById('bot-search')?.parentElement;
+  const searchAction = document.getElementById('bot-search-action');
+  // ADR 0204: the results of a conversation search, under the search box.
+  const searchResults = document.getElementById('conversation-search');
+  const editor = document.getElementById('bot-editor') || document.getElementById('bot-form');
+  const editorHost = document.createElement('div'); editorHost.id = 'bot-editor';
+  if (editor && editor.id !== 'bot-editor') {document.getElementById('bot-templates')?.remove(); editor.replaceWith(editorHost);}
+  const editorTarget = editor?.id === 'bot-editor' ? editor : editor ? editorHost : null;
+  const avatar = document.getElementById('chat-bot-avatar'), editPane = document.getElementById('chat-bot-edit');
+  for (const target of [rail, search, searchResults, editorTarget, avatar, editPane]) target?.replaceChildren();
+  const root = createRoot(document.createElement('div'));
+  function Bots({state}: {state: State}) {
+    const simple = useSimpleMode();
+    const [filter, setFilter] = useState(''), [editId, setEditId] = useState<string | null>(null);
+    const [searchOpen, setSearchOpen] = useState(false);
+    const conversationSearch = useConversationSearch();
+    const searchButton = useRef<HTMLButtonElement>(null), searchInput = useRef<HTMLInputElement>(null);
+    const [intent, setIntent] = useState<BotIntent | null>(null);
+    const sequence = useRef(0), view = useRailView(), phone = usePhone();
+    // The status pills read the apps; the rail shows their copy.
+    const runningApps = useRunningApps();
+    // The Rooms view has its own heading, so the Bots heading's search button is
+    // absent there. Keep its existing field available instead.
+    const roomsView = view === 'rooms' && !!document.getElementById('room-rail');
+    const roomSearch = roomsView && !phone;
+    const expandedSearch = !simple || roomSearch || searchOpen || !!filter;
+    useLayoutEffect(() => { if (search) search.dataset.searchOpen = String(expandedSearch); }, [expandedSearch]);
+    useEffect(() => {
+      const edit = (event: Event) => {
+        const {bot: id, action} = (event as CustomEvent)?.detail || {};
+        setEditId(typeof id === 'string' ? id : null);
+        setIntent(action === 'reset' || action === 'delete' ? {action, sequence: ++sequence.current} : null);
+      };
+      window.addEventListener('platform:bot-edit', edit);
+      return () => window.removeEventListener('platform:bot-edit', edit);
+    }, []);
+    useEffect(() => {setEditId(null); setIntent(null);}, [state.current]);
+    // ADR 0083 amendment 2026-10-11: the status row's model pill names the shown bot's model.
+    useEffect(() => setCurrentBot(state.current), [state.current]);
+    // Accents follow the member's bot list; the header icon repeats the shown bot's accent.
+    setAccentBots(state.bots.map(bot => bot.id));
+    useEffect(() => {
+      if (!avatar) return;
+      if (state.current) avatar.dataset.accent = accentOf(state.current); else delete avatar.dataset.accent;
+    }, [state.current, state.bots]);
+    // docs/editions.md: each `bot.state` entry's hook gives the agents that it marks; the open rail marks none.
+    const marks = useSlot('bot.state').filter(entry => entry.hook)
+      .map(entry => ({bots: entry.hook!(undefined) as ReadonlySet<string>, ...entry.data as BotMark}));
+    const markOf = (id: string) => marks.find(mark => mark.bots.has(id));
+    // ADR 0204: `/search <text>` fills this box and shows the same results.
+    useEffect(() => {
+      const show = (event: Event) => {
+        const text = (event as CustomEvent<{query?: unknown}>).detail?.query;
+        if (typeof text !== 'string') return;
+        setFilter(text); setSearchOpen(true);
+      };
+      window.addEventListener('platform:conversation-search', show);
+      return () => window.removeEventListener('platform:conversation-search', show);
+    }, []);
+    const checkedFilter = checkQuery(filter);
+    const searchable = 'query' in checkedFilter, filterQuery = 'query' in checkedFilter ? checkedFilter.query : '';
+    const searchFor = () => { if (searchable) void searchConversations(filter).catch(() => {}); };
+    const query = filter.trim().toLowerCase();
+    // The rail search also filters the rooms list (GUI sweep).
+    useEffect(() => { window.dispatchEvent(new CustomEvent('platform:rail-filter', {detail: {query}})); }, [query]);
+    const previewOf = (bot: Bot) => state.previews[bot.id] || (bot.kind ? assistant(bot.kind, 'about') : bot.instructions
+      || (bot.default ? "The platform's own instructions." : 'No conversation yet.'));
+    const botOrder = useBotOrder();
+    const ordered = railOrder(state.bots, botOrder.order);
+    const matching = ordered.filter(bot => !query || (bot.name + ' ' + previewOf(bot)).toLowerCase().includes(query));
+    // The member places their bots by drag and drop, or with Move up and Move down in a bot's menu.
+    // A filtered list is not reordered, because a move among some bots has no clear place among the others.
+    const [dragging, setDragging] = useState<string | null>(null), [drop, setDrop] = useState<{id: string; after: boolean} | null>(null);
+    const [moved, setMoved] = useState('');
+    const shown = ordered.map(bot => bot.id);
+    const place = (id: string, to: number) => {
+      const name = state.bots.find(bot => bot.id === id)?.name || 'Bot';
+      void moveBot(shown, id, to).then(saved => {
+        if (saved) setMoved(`${name} moved to position ${to + 1} of ${shown.length}.`);
+        // The moved row keeps keyboard focus on its menu button.
+        requestAnimationFrame(() => document.querySelector<HTMLElement>(`#bot-list [aria-controls="bot-menu-${id}"]`)?.focus());
+      });
+    };
+    const reorder = (bot: Bot): Reorder | undefined => {
+      const index = shown.indexOf(bot.id);
+      if (query || state.disabled || bot.kind || index < 0) return undefined;
+      const end = () => {setDragging(null); setDrop(null);};
+      return {index, count: shown.length, by: delta => place(bot.id, index + delta), row: {
+        draggable: true, 'data-dragging': dragging === bot.id ? 'true' : undefined,
+        'data-drop': drop?.id === bot.id ? (drop.after ? 'after' : 'before') : undefined,
+        onDragStart: event => {event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', bot.name); setDragging(bot.id);},
+        onDragOver: event => {
+          if (!dragging || dragging === bot.id) return;
+          event.preventDefault(); event.dataTransfer.dropEffect = 'move';
+          const bounds = event.currentTarget.getBoundingClientRect(), after = event.clientY > bounds.top + bounds.height / 2;
+          if (drop?.id !== bot.id || drop.after !== after) setDrop({id: bot.id, after});
+        },
+        onDragLeave: event => {if (!event.currentTarget.contains(event.relatedTarget as Node)) setDrop(current => current?.id === bot.id ? null : current);},
+        onDrop: event => {
+          event.preventDefault();
+          if (dragging && drop && dragging !== drop.id) place(dragging, shown.filter(id => id !== dragging).indexOf(drop.id) + (drop.after ? 1 : 0));
+          end();
+        },
+        onDragEnd: end}};
+    };
+    const current = state.bots.find(bot => bot.id === state.current);
+    const edited = editId === null ? current : state.bots.find(bot => bot.id === editId);
+    // Each agent's running apps, from the member's own app list.
+    const appsBy = new Map<string, RailApp[]>();
+    for (const app of runningApps) if (app.bot) appsBy.set(app.bot, [...appsBy.get(app.bot) ?? [], app]);
+    return <>
+      {simple && (searchAction || search) && createPortal(<button ref={searchButton} type="button" className="icon bot-search-toggle" aria-label={searchOpen || filter ? 'Close agent search' : 'Search agents'}
+          aria-expanded={searchOpen || !!filter} aria-controls="bot-search" disabled={state.disabled}
+          onClick={() => { const next = !(searchOpen || filter); setSearchOpen(next); if (!next) setFilter('');
+            else requestAnimationFrame(() => searchInput.current?.focus()); }}>{searchOpen || filter ? '×' : <NavIcon name="search"/>}</button>, searchAction || search!)}
+      {search && createPortal(<>
+        {!simple && <NavIcon name="search"/>}<input ref={searchInput} id="bot-search" type="search" hidden={!expandedSearch}
+          placeholder={phone ? 'Search agents and rooms' : roomsView ? 'Find a room' : 'Find an agent'} aria-label="Search agents and rooms" autoComplete="off" disabled={state.disabled} value={filter}
+          aria-describedby={roomSearch ? undefined : 'conversation-search-hint'} enterKeyHint="search"
+          onChange={e => { setFilter(e.target.value); if (!e.target.value.trim()) clearSearch(); }}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !roomSearch) { event.preventDefault(); searchFor(); return; }
+            if (event.key === 'Escape' && conversationSearch.status !== 'idle') { event.preventDefault(); event.stopPropagation(); clearSearch(); setFilter(''); return; }
+            if (simple && !roomSearch && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setFilter(''); setSearchOpen(false); searchButton.current?.focus(); } }}/>
+        <span id="conversation-search-hint" className="visually-hidden">Filters your agents. Press Enter to search your conversations.</span></>, search)}
+      {searchResults && createPortal(<ConversationSearchResults onClear={() => { setFilter(''); searchInput.current?.focus(); }}/>, searchResults)}
+      {rail && createPortal(<>{matching.map(bot =>
+        <BotRailRow key={bot.id} bot={bot} preview={previewOf(bot)} current={bot.id === state.current} mark={markOf(bot.id)}
+          running={!!state.running?.includes(bot.id)} actions={actions} disabled={state.disabled} reorder={reorder(bot)} apps={appsBy.get(bot.id)}/>)}
+        {moved && <li className="visually-hidden" role="status">{moved}</li>}
+        {botOrder.failed && <li className="muted small rail-no-match" role="alert">The new order could not be saved. Refresh before trying again.</li>}
+        {query && !matching.length && conversationSearch.query !== filterQuery && <li className="muted small rail-no-match" role="status">No agents match “{filter.trim()}”.</li>}
+        {searchable && !roomSearch && conversationSearch.query !== filterQuery && <li className="rail-search-conversations">
+          <button type="button" className="quiet" disabled={state.disabled} onClick={searchFor}>Search conversations for “{filter.trim()}”</button></li>}</>, rail)}
+      {editPane && createPortal(edited ? <ul className="bot-details-list"><BotRow key={edited.id} bot={edited} actions={actions} disabled={state.disabled} intent={intent}
+        taken={state.bots.filter(other => !other.shared && other.id !== edited.id).map(other => other.name.trim().toLowerCase())}/></ul>
+        : <p className="muted">Select an agent to view its settings.</p>, editPane)}
+      {editorTarget && createPortal(<BotEditor actions={actions} disabled={state.disabled}/>, editorTarget)}
+      {avatar && createPortal(<Icon icon={current?.icon} name={current?.name || 'Assistant'}/>, avatar)}
+    </>;
+  }
+  return {update(state: State) {root.render(<Bots key={state.disabled ? 'disabled' : 'active'} state={state}/>);}};
+}

@@ -1,0 +1,21 @@
+[Unit]
+Description=Pinned Hermes guest worker
+After=desktop.service
+
+[Service]
+Type=simple
+UMask=0077
+# The worker's own output (Hermes's console: model text, tool calls, results)
+# is the bot's screen in an automated generation; the bot session's terminal
+# tails this file. Host-visible stage records travel a separate pipe.
+ExecStartPre=/usr/bin/install -m 0644 -o root -g root /dev/null /run/hermes-console.log
+StandardOutput=append:/run/hermes-console.log
+StandardError=append:/run/hermes-console.log
+ExecStart=/opt/agent-platform/guest/hermes/start.sh
+Restart=on-failure
+RestartSec=1
+NoNewPrivileges=no
+# PrivateTmp hides the workspace mount created after this service starts.
+
+[Install]
+WantedBy=multi-user.target

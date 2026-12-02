@@ -1,0 +1,65 @@
+/* An in-app confirmation for an action that cannot be undone or that affects someone
+ * else. The trigger is replaced in place by the question and two buttons, in the
+ * full-width style rooms use; Escape or the cancel button keeps things as they were.
+ * The confirming button is filled (or bordered in the danger colour) and the cancelling one is
+ * bordered, so both read as buttons (owner, 2026-10-23).
+ * The browser's own confirm() is not used: it blocks the page and looks unlike the app. */
+import {useEffect, useRef, useState, type ReactNode} from 'react';
+
+type Props = {
+  /** The trigger's text, e.g. "Delete". */
+  label: ReactNode;
+  /** The question, stating the consequence. */
+  question: ReactNode;
+  /** The confirming button's text. */
+  confirm: string;
+  /** The cancelling button's text. */
+  cancel?: string;
+  /** Runs on confirm; omit when the confirming button submits its form. */
+  onConfirm?: () => void | Promise<unknown>;
+  /** With `wait`, the promise `onConfirm` returns keeps the question open with both buttons disabled until it
+   * settles; a rejection leaves the question open for another try. */
+  wait?: boolean;
+  /** Form submission: the confirming button becomes type=submit with this name and value. */
+  submit?: {name: string; value: string};
+  className?: string;
+  title?: string;
+  ariaLabel?: string;
+  disabled?: boolean;
+  /** Open the existing question when a new keyed trigger comes from a row menu. */
+  initiallyOpen?: boolean;
+  danger?: boolean;
+  id?: string;
+  /** The accessible name of the question's group; "Confirm" when omitted. */
+  groupLabel?: string;
+};
+
+export function ConfirmButton({label, question, confirm, cancel = 'Keep', onConfirm, submit, className = 'secondary',
+  title, ariaLabel, disabled, danger, id, initiallyOpen = false, groupLabel = 'Confirm', wait = false}: Props) {
+  const [asking, setAsking] = useState(initiallyOpen);
+  const [pending, setPending] = useState(false);
+  const yes = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  useEffect(() => {
+    if (asking) yes.current?.focus();
+    else if (returnFocus.current) {returnFocus.current = false; trigger.current?.focus();}
+  }, [asking]);
+  if (!asking) return <button ref={trigger} id={id} type="button" className={className} title={title} aria-label={ariaLabel}
+    disabled={disabled} onClick={() => setAsking(true)}>{label}</button>;
+  const keep = () => {if (pending) return; returnFocus.current = true; setAsking(false);};
+  const run = () => {
+    const result = onConfirm?.();
+    if (!wait || !(result instanceof Promise)) { setAsking(false); return; }
+    setPending(true);
+    result.then(() => setAsking(false), () => undefined).finally(() => setPending(false));
+  };
+  return <span className="room-confirm" role="group" aria-label={groupLabel}
+    onKeyDown={event => {if (event.key === 'Escape') {event.stopPropagation(); keep();}}}>
+    <span className="small">{question}</span>
+    <button ref={yes} type={submit ? 'submit' : 'button'} name={submit?.name} value={submit?.value}
+      className={danger ? 'secondary small-button danger' : 'small-button'} disabled={disabled || pending}
+      onClick={submit ? undefined : () => { if (!pending) run(); }}>{confirm}</button>
+    <button type="button" className="secondary small-button" disabled={pending} onClick={keep}>{cancel}</button>
+  </span>;
+}

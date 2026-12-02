@@ -1,0 +1,63 @@
+import {useState} from 'react';
+import {Answer} from './turn';
+
+/* ADR 0133, 2026-10-10: a member shares one of their bot's finished answers
+ * into a room they are in. They see the exact text and the room's current
+ * members first; the post is theirs, marked as shared from the bot, and it is
+ * refused if the text or the members change before they confirm. */
+
+export type RoomRequest = (action: 'rooms' | 'room_share_preview' | 'room_share' | 'schedules' | 'schedule_room',
+  values: Record<string, unknown>) => Promise<any>;
+type Preview = {room: string; room_name: string; text: string; members: string[]; digest: string; bot_name?: string};
+
+export function ShareToRoom({conversation, message, request, offline}: {conversation: string; message: string;
+    request: RoomRequest; offline: boolean}) {
+  const [open, setOpen] = useState(false);
+  const [rooms, setRooms] = useState<{id: string; name: string}[] | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [status, setStatus] = useState(''), [busy, setBusy] = useState(false);
+  async function start() {
+    setOpen(true); setStatus(''); setPreview(null);
+    try { setRooms((await request('rooms', {})).map((room: {id: string; name: string}) => ({id: room.id, name: room.name}))); }
+    catch { setStatus('Your rooms could not be loaded.'); }
+  }
+  async function choose(room: string) {
+    if (!room) { setPreview(null); return; }
+    setBusy(true); setStatus('');
+    try { setPreview(await request('room_share_preview', {room, conversation, message})); }
+    catch { setStatus('This answer cannot be shared to that room.'); }
+    finally { setBusy(false); }
+  }
+  async function share() {
+    if (!preview) return;
+    setBusy(true);
+    try {
+      const result = await request('room_share', {room: preview.room, conversation, message, request: crypto.randomUUID(),
+                                                  digest: preview.digest});
+      if (result.posted) { setStatus(`Shared to ${preview.room_name}.`); setPreview(null); setOpen(false); }
+      // A refused share's fresh preview keeps the bot it is shared from.
+      else { setPreview({...result, bot_name: result.bot_name || preview.bot_name}); setStatus('The room\'s members changed. Check who will see it, then share again.'); }
+    } catch { setStatus('The answer was not shared. Try again.'); }
+    finally { setBusy(false); }
+  }
+  if (!open) return <div className="room-share">
+    <button type="button" className="quiet" aria-label="Share to a room" title="Share to a room" disabled={offline} onClick={() => void start()}>↗ Share</button>
+    {status && <span className="muted small" role="status">{status}</span>}
+  </div>;
+  return <section className="room-share open" aria-label="Share this answer to a room">
+    {rooms === null && !status && <p className="muted small" role="status">Loading your rooms…</p>}
+    {rooms !== null && (rooms.length
+      ? <select aria-label="Room to share to" defaultValue="" disabled={busy} onChange={e => void choose(e.target.value)}>
+        <option value="">Choose a room…</option>{rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}</select>
+      : <p className="muted small">You are not in any rooms yet.</p>)}
+    {preview && <div className="room-share-preview">
+      <p className="small">Posts to <strong>{preview.room_name}</strong> as your message, marked as shared from {preview.bot_name || 'your agent'}.
+        Everyone in the room sees it: {preview.members.join(', ')}.</p>
+      <div className="room-share-text"><Answer text={preview.text} unverified={false}/></div>
+    </div>}
+    <div className="desktop-actions">
+      {preview && <button type="button" disabled={busy || offline} onClick={() => void share()}>Share to {preview.room_name}</button>}
+      <button type="button" className="secondary" onClick={() => { setOpen(false); setPreview(null); setStatus(''); }}>Cancel</button></div>
+    {status && <p className="muted small" role="status">{status}</p>}
+  </section>;
+}

@@ -1,0 +1,418 @@
+"""Round, transcript, replay, reconnect, and uncertainty tests for the model.respond v2 broker path."""
+from copy import deepcopy
+import json
+from unittest import TestCase
+from uuid import uuid4
+import aiohttp
+from .anthropic_model import AnthropicStreamSelectionDenied
+from .firecracker import ProviderDenied
+from .model_broker import ROUND_STAGE_KEYS, ROUND_TIMING_KEYS, ModelNotAttempted
+
+from testing.model_broker_v2_fixture import (ModelBrokerV2Fixture, BatchTransport, ToolProfile,
+                                      completed, text_event, tool_event)
+
+
+class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
+    async def test_reply_observation_preserves_fragmented_text_and_replay(self):
+        transport = BatchTransport([completed(text_event('WARMUP'), text_event('-OK', 1))])
+        transport.last_stream = {'text_bytes': 9, 'finish_reason': 'stop', 'payload': 'PRIVATE'}
+        broker = self.broker(transport)
+        broker.turn('trusted')
+        request = self.request()
+        first = await broker.respond_v2('trusted', request, deliver=self.deliver)
+        self.assertEqual(first['outcome'], 'completed')
+        self.assertEqual(''.join(text for _, text in self.chunks), 'WARMUP-OK')
+        self.assertEqual(broker.reply_observations, [{'round': 1, 'provider_text_bytes': 9,
+            'decoded_text_bytes': 9, 'broker_text_bytes': 9, 'finish_reason': 'stop'}])
+        before = list(broker.reply_observations)
+        await broker.respond_v2('trusted', request, deliver=self.deliver)
+        self.assertEqual(broker.reply_observations, before)
+
+    async def test_unavailable_reply_diagnostic_does_not_fail_completed_round(self):
+        class BrokenShape(BatchTransport):
+            @property
+            def last_stream(self):
+                raise RuntimeError('PRIVATE')
+        broker = self.broker(BrokenShape([completed(text_event('WARMUP-OK'))]))
+        broker.turn('trusted')
+        result = await broker.respond_v2('trusted', self.request(), deliver=self.deliver)
+        self.assertEqual(result['outcome'], 'completed')
+        self.assertEqual(''.join(text for _, text in self.chunks), 'WARMUP-OK')
+        self.assertEqual(broker.reply_observations, [{'round': 1, 'provider_text_bytes': None,
+            'decoded_text_bytes': 9, 'broker_text_bytes': 9, 'finish_reason': None}])
+
+    async def test_new_turn_clocks_leave_cached_system_bytes_fixed_and_reach_review(self):
+        from .anthropic_model import AnthropicProfileV2
+        from .bot_effects import BotEffectsService
+        from .model_protocol import MAX_ROUNDS
+        fixtures = [self, self.subject_fixture(tenant=self.owner['tenant'])]
+        payloads = []
+        for fixture, now in zip(fixtures, (1_800_000_000, 1_800_000_060)):
+            # Clock-looking instruction text is preserved; the broker does not parse it.
+            fixture.prefix['instructions'] += ' Current date and time: instruction text.'
+            fixture.host_clock = BotEffectsService.clock_text(now, 'America/Chicago')
+            profile = AnthropicProfileV2()
+            self.assertTrue(profile.enable_prompt_cache())
+            transport = BatchTransport([completed(text_event('done'))])
+            reviewed = []
+            def review(grant, context):
+                reviewed.append(deepcopy(context))
+                return fixture.review(grant, context)
+            ledger = fixture.model_ledger(budget=1_000_000, attempts=MAX_ROUNDS + 2)
+            self.addCleanup(ledger.close)
+            broker = fixture.broker(transport, profile=profile, agent_review=review, ledger=ledger)
+            broker.turn('trusted')
+            result = await broker.respond_v2('trusted', fixture.request(), deliver=fixture.deliver)
+            self.assertEqual(result['outcome'], 'completed')
+            payload = transport.calls[0][0]
+            payloads.append(payload)
+            self.assertIn('instruction text.', payload['system'][0]['text'])
+            self.assertNotIn(fixture.host_clock, payload['system'][0]['text'])
+            self.assertIn(fixture.host_clock, reviewed[0]['messages'][-1]['content'])
+            self.assertIn('America/Chicago', reviewed[0]['messages'][-1]['content'])
+            self.assertEqual(reviewed[0]['messages'][0], {'role': 'user', 'content': 'hello'})
+        self.assertEqual(payloads[0]['system'], payloads[1]['system'])
+        self.assertNotEqual(payloads[0]['messages'], payloads[1]['messages'])
+
+
+    async def test_thinking_profile_keeps_the_system_prefix_fixed_across_tool_rounds(self):
+        profile = ToolProfile()
+        profile.preserves_thinking = True
+        call_id = str(uuid4())
+        transport = BatchTransport([
+            completed(tool_event(call_id)),
+            completed(text_event('done')),
+        ])
+        broker = self.broker(transport, profile=profile)
+        broker.turn('trusted')
+        first = await broker.respond_v2('trusted', self.request(tools=[self.declaration()]),
+                                        deliver=self.deliver)
+        self.assertEqual(first['outcome'], 'tool_results_required')
+        second = await broker.respond_v2('trusted', self.request(2, segment=[{
+            'role': 'tool', 'tool_call_id': call_id,
+            'name': 'terminal', 'content': '/workspace',
+        }], tools=[self.declaration()]), deliver=self.deliver)
+        self.assertEqual(second['outcome'], 'completed')
+        self.assertEqual(transport.calls[0][0]['context']['instructions'],
+                         transport.calls[1][0]['context']['instructions'])
+
+    async def test_anthropic_non_stream_status_is_retained_without_provider_content(self):
+        class RefusedTransport(BatchTransport):
+            async def events(self, payload, credential):
+                raise AnthropicStreamSelectionDenied(429, "http-status", "rate-limit")
+                yield  # Keep the transport shape as an async iterator.
+
+        broker = self.broker(RefusedTransport([]))
+        terminal = await broker.respond_v2('trusted', self.request())
+        self.assertEqual(terminal['outcome'], 'failed')
+        self.assertEqual(broker.last_diagnostic['code'], 'provider-rate-limit')
+        self.assertEqual(broker.last_failure['provider_http_status'], 429)
+        self.assertEqual(broker.last_failure['provider_stream_reason'], 'http-status')
+        self.assertEqual(broker.last_failure['provider_error_category'], 'rate-limit')
+        self.assertEqual(set(broker.last_failure),
+                         {'type', 'frames', 'provider_http_status', 'provider_stream_reason',
+                          'provider_error_category'})
+
+
+    async def test_read_timeout_and_output_before_connect_timeout_are_not_retried(self):
+        class TimedStream:
+            retry_pre_send_connect_timeout = True
+
+            def __init__(self, error):
+                self.calls = 0
+                self.error = error
+
+            async def events(self, payload, credential):
+                self.calls += 1
+                yield text_event('partial')
+                raise self.error
+
+        for error in (aiohttp.SocketTimeoutError(), aiohttp.ConnectionTimeoutError()):
+            with self.subTest(error=type(error).__name__):
+                fixture = self if isinstance(error, aiohttp.SocketTimeoutError) else self.subject_fixture()
+                transport = TimedStream(error)
+                broker = fixture.broker(transport)
+                terminal = await broker.respond_v2('trusted', fixture.request())
+                self.assertEqual(terminal['outcome'], 'unknown')
+                self.assertEqual(broker.last_diagnostic['code'], 'provider-unreachable')
+                self.assertEqual(transport.calls, 1)
+        # A body that broke mid-stream keeps the transport's closed facts, with the round.
+        error = aiohttp.ClientPayloadError()
+        error.stream_break = {'error': 'ClientPayloadError<TransferEncodingError', 'reused': True}
+        fixture = self.subject_fixture()
+        broker = fixture.broker(TimedStream(error))
+        self.assertEqual((await broker.respond_v2('trusted', fixture.request()))['outcome'], 'unknown')
+        self.assertEqual((broker.last_failure['type'], broker.last_failure['stream_break']),
+                         ('ClientPayloadError', {'error': 'ClientPayloadError<TransferEncodingError',
+                                                 'reused': True, 'round': 1}))
+
+    async def test_provider_preflight_timeout_is_denied_without_a_post(self):
+        class PreflightTimeout:
+            def __init__(self):
+                self.calls = 0
+
+            async def events(self, payload, credential):
+                self.calls += 1
+                try:
+                    raise aiohttp.ConnectionTimeoutError()
+                except aiohttp.ConnectionTimeoutError as exc:
+                    raise ModelNotAttempted('preflight timed out') from exc
+                yield
+
+        transport = PreflightTimeout()
+        broker = self.broker(transport)
+        terminal = await broker.respond_v2('trusted', self.request())
+        self.assertEqual(terminal['outcome'], 'denied')
+        self.assertEqual(broker.last_diagnostic['code'], 'provider-unreachable')
+        self.assertEqual(broker.last_failure['type'], 'ModelNotAttempted')
+        self.assertEqual(transport.calls, 1)
+
+
+    async def test_first_round_consumes_the_authenticated_turn_context_once(self):
+        calls = []
+        timings = []
+
+        def context(grant):
+            calls.append(grant['run'])
+            return self.agent_context(grant)
+
+        broker = self.broker(
+            BatchTransport([completed(text_event('answer'))]),
+            agent_context=context, timing=timings.append)
+        self.assertEqual(broker.turn('trusted')['text'], 'hello')
+        terminal = await broker.respond_v2(
+            'trusted', self.request(), deliver=self.deliver)
+        self.assertEqual(terminal['outcome'], 'completed')
+        self.assertEqual(calls, [self.grant['run']])
+        self.assertEqual(timings[:4], [
+            'turn_started', 'turn_ready', 'round_received', 'round_context_ready'])
+        self.assertEqual(timings[-2:], ['round_provider_starting', 'round_stream_ended'])
+        # The stored round timing splits the round into stages that add up to it.
+        stored = json.loads(self.ledger_db.execute(
+            'SELECT timings FROM rounds WHERE round_number=1').fetchone()[0])
+        self.assertEqual(set(stored), set(ROUND_TIMING_KEYS) | set(ROUND_STAGE_KEYS) | {'tools_before_seconds'})
+        self.assertAlmostEqual(sum(stored[key] for key in ROUND_STAGE_KEYS),
+                               sum(stored[key] for key in ROUND_TIMING_KEYS), delta=.01)
+
+    async def test_later_round_reloads_context_after_tool_results(self):
+        """A later round reads the stored records again. ADR 0024 amendment of 2026-11-13 (owner):
+        a turn reads its earlier turns once, so the later round asks for the narrow context and keeps
+        the prefix of the turn's first context. A broker with no narrow read reads the whole context at
+        each round, as the other tests of several rounds do."""
+        whole, narrow = [], []
+
+        def context(grant):
+            whole.append(len(self.records))
+            return self.agent_context(grant)
+
+        def round_context(grant, start=0):
+            narrow.append((len(self.records), start))
+            return self.agent_round(grant, start)
+
+        call_id, again = str(uuid4()), str(uuid4())
+        transport = BatchTransport([completed(tool_event(call_id)), completed(tool_event(again, arguments={'command': 'ls'})),
+                                    completed(text_event('done'))])
+        broker = self.broker(transport, agent_context=context, agent_round=round_context)
+        # A profile that takes a measured prompt scale gets, from round 2 on, the scale that the provider's
+        # count of the round before gave (8 counted tokens of a 1,024-token estimate: the 0.5 floor).
+        scales, original = [], broker.profile.request
+        broker.profile.scales_bound = True
+
+        def scaled(context, *, allow_tools=True, estimate_only=False, **options):
+            if estimate_only:
+                return 1024
+            scales.append(options.get('bound_scale'))
+            return original(context, allow_tools=allow_tools)
+        broker.profile.request = scaled
+        broker.turn('trusted')
+        first = await broker.respond_v2(
+            'trusted', self.request(tools=[self.declaration()]), deliver=self.deliver)
+        self.assertEqual(first['outcome'], 'tool_results_required')
+        # A change of the earlier turns while the turn runs does not reach its later rounds.
+        self.prefix = {**self.prefix, 'instructions': 'Changed while the turn runs.'}
+        second = await broker.respond_v2('trusted', self.request(2, tools=[self.declaration()], segment=[{
+            'role': 'tool', 'tool_call_id': call_id,
+            'name': 'terminal', 'content': '/workspace',
+        }]), deliver=self.deliver)
+        self.assertEqual(second['outcome'], 'tool_results_required')
+        # An earlier guest image gave Hermes's RPC token in the kernel's environment; history stores a mark.
+        third = await broker.respond_v2('trusted', self.request(3, segment=[{
+            'role': 'tool', 'tool_call_id': again,
+            'name': 'terminal', 'content': "/second {'HERMES_RPC_TOKEN': 'x9_-Q'}",
+        }]), deliver=self.deliver)
+        self.assertEqual(third['outcome'], 'completed')
+        self.assertEqual((scales[0], scales.count(0.5)), (None, 2))
+        # Each round read asks only for the records after those the turn's reads gave.
+        self.assertEqual(whole, [0])
+        self.assertEqual([start for _, start in narrow], [0, narrow[0][0]])
+        self.assertGreater(narrow[0][0], 0)
+        sent = [json.dumps(payload) for payload, _ in transport.calls]
+        self.assertIn('Follow the host instructions.', sent[2])
+        self.assertNotIn('Changed while the turn runs.', sent[2])
+        for text in ('/workspace', '/second'):  # The records of the later rounds are the stored ones.
+            self.assertIn(text, sent[2])
+        self.assertEqual([item['record']['content'] for item in self.records if item['record'].get('tool_call_id') == again],
+                         ["/second {'HERMES_RPC_TOKEN': '[Hermes RPC token]'}"])
+        # Another turn in this process reads its whole context again.
+        self.assertEqual(broker._turn_context({**self.grant, 'message': str(uuid4())})['prefix']['instructions'],
+                         'Changed while the turn runs.')
+        self.assertEqual(len(whole), 2)
+
+    async def test_a_later_round_starts_a_paragraph_of_the_same_answer(self):
+        """The page joins a turn's parts verbatim, so the host separates rounds, but not mid-sentence."""
+        for first, later, expected in (
+                ('Let me check that.', 'There is a stocks skill.', 'Let me check that.\n\nThere is a stocks skill.'),
+                ('The price is ', '42 dollars.', 'The price is 42 dollars.')):
+            self.chunks, self.records = [], []
+            self.grant.update(run=str(uuid4()), message=str(uuid4()))
+            call_id = str(uuid4())
+            broker = self.broker(BatchTransport([
+                completed(text_event(first), tool_event(call_id, sequence=1)),
+                completed(text_event(later)),
+            ]))
+            broker.turn('trusted')
+            await broker.respond_v2('trusted', self.request(tools=[self.declaration()]), deliver=self.deliver)
+            await broker.respond_v2('trusted', self.request(2, segment=[{
+                'role': 'tool', 'tool_call_id': call_id,
+                'name': 'terminal', 'content': '/workspace',
+            }]), deliver=self.deliver)
+            answer = ''.join(text for _sequence, text in self.chunks)
+            self.assertEqual(answer, expected)
+            # The durable record and the chunk stay identical.
+            messages = [item['record']['content'] for item in self.records
+                        if item['record']['type'] == 'message' and item['record'].get('role') == 'assistant']
+            self.assertEqual(''.join(messages), answer)
+            # The first round's text is working text; a room post or an agent reply starts after it.
+            self.assertEqual(self.content_flags[-1], {'working': 1})
+
+
+    async def test_changed_authority_denies_cached_context_before_provider(self):
+        grant = deepcopy(self.grant)
+        transport = BatchTransport([completed(text_event('must not run'))])
+        broker = self.broker(
+            transport, authorize=lambda _channel: deepcopy(grant))
+        broker.turn('trusted')
+        grant['generation'] += 1
+        with self.assertRaisesRegex(ProviderDenied, 'binding changed'):
+            await broker.respond_v2('trusted', self.request())
+        self.assertEqual(transport.calls, [])
+
+
+    async def test_alignment_exposure_records_each_reviewed_round(self):
+        call_id = str(uuid4())
+        transport = BatchTransport([
+            completed(tool_event(call_id)),
+            completed(text_event('done')),
+        ])
+        recorded = []
+        broker = self.broker(transport, record_alignment=lambda grant, round_number, alignment:
+                             recorded.append((round_number, deepcopy(alignment))))
+        await broker.respond_v2('trusted', self.request(tools=[self.declaration()]),
+                                deliver=self.deliver)
+        await broker.respond_v2('trusted', self.request(2, segment=[
+            {'role': 'tool', 'tool_call_id': call_id,
+             'name': 'terminal', 'content': '/workspace'}]), deliver=self.deliver)
+        expected = {'decision': 'pass', 'policy': 'test'}
+        self.assertEqual(recorded, [(1, expected), (2, expected)])
+
+    async def test_same_tenant_and_cross_tenant_subjects_isolate_hostile_guest_and_provider_messages(self):
+        sibling = self.subject_fixture(tenant=self.owner['tenant'])
+        foreign = self.subject_fixture()
+        call_id = str(uuid4())
+        transport_a = BatchTransport([completed(tool_event(call_id)), completed(text_event('done'))])
+        broker_a = self.broker(transport_a)
+        request_a = self.request(tools=[self.declaration()])
+        terminal = await broker_a.respond_v2('trusted', request_a, deliver=self.deliver)
+        self.assertEqual(terminal['outcome'], 'tool_results_required')
+
+        for other, ledger in ((sibling, self.ledger), (foreign, foreign.ledger)):
+            with self.subTest(owner='same-tenant' if other is sibling else 'cross-tenant'):
+                transport_o = BatchTransport([completed(text_event('other answer'))])
+                broker_o = other.broker(transport_o, ledger=ledger)
+                # A hostile guest on the other channel claims A's outstanding call.
+                forged = other.request(segment=[{'role': 'tool', 'tool_call_id': call_id,
+                                                 'name': 'terminal', 'content': 'forged'}])
+                with self.assertRaisesRegex(ProviderDenied, 'outstanding|forged|result'):
+                    await broker_o.respond_v2('trusted', forged, deliver=other.deliver)
+                self.assertEqual(other.records, [])
+                self.assertEqual(transport_o.calls, [])
+                # Replaying A's request identifier on the other channel yields no replay of A's round.
+                replay = {**other.request(), 'request': request_a['request']}
+                outcome = await broker_o.respond_v2('trusted', replay, deliver=other.deliver)
+                self.assertEqual(outcome['outcome'], 'completed')
+                self.assertEqual(len(transport_o.calls), 1)
+                self.assertEqual([event['type'] for event in other.delivered if event['type'] != 'terminal'], ['text'])
+                self.assertNotIn(call_id, json.dumps(other.delivered))
+                # The other owner's provider may reuse A's call identifier in its own
+                # round, but that observes a new call there and resolves nothing of A's.
+                fresh = self.subject_fixture(tenant=other.owner['tenant'])
+                hostile = BatchTransport([completed(tool_event(call_id))])
+                broker_h = fresh.broker(hostile, ledger=ledger)
+                outcome = await broker_h.respond_v2(
+                    'trusted', fresh.request(tools=[fresh.declaration()]), deliver=fresh.deliver)
+                self.assertEqual(outcome['outcome'], 'tool_results_required')
+                self.assertEqual([(w['record']['type'], w['record']['id']) for w in fresh.records],
+                                 [('tool_call', call_id)])
+                self.assertEqual([w['record']['type'] for w in self.records], ['tool_call'])
+
+        # A's round two still requires exactly A's own result and completes.
+        second = self.request(2, segment=[{'role': 'tool', 'tool_call_id': call_id,
+                                           'name': 'terminal', 'content': '/workspace'}])
+        self.assertEqual((await broker_a.respond_v2('trusted', second, deliver=self.deliver))['outcome'],
+                         'completed')
+        self.assertEqual([wrapper['record']['type'] for wrapper in self.records],
+                         ['tool_call', 'tool_result', 'message'])
+        self.assertEqual(len(transport_a.calls), 2)
+
+
+    async def test_a_refusal_past_the_run_deadline_is_the_turn_time_limit(self):
+        """Slow Qwen skill runs read as outcome-unconfirmed at 299 s of 300 s (iteration 573)."""
+        clock = {'now': 1000}
+
+        class LateTransport(BatchTransport):
+            async def events(self, payload, credential):
+                async for event in super().events(payload, credential):
+                    clock['now'] = 1200  # past the fixture's run_deadline of 1120
+                    yield event
+
+        broker = self.broker(LateTransport([[text_event('durable prefix')]]))
+        broker.wall = lambda: clock['now']
+        terminal = await broker.respond_v2('trusted', self.request())
+        self.assertEqual(terminal['outcome'], 'unknown')
+        self.assertEqual(broker.last_diagnostic['code'], 'turn-time-limit')
+
+
+    async def test_reordered_context_conflicts_before_second_attempt(self):
+        transport = BatchTransport([[text_event('prefix')]])
+        request = self.request(segment=[{'role': 'user', 'content': 'guest'}])
+        broker = self.broker(transport)
+        self.assertEqual((await broker.respond_v2('trusted', request))['outcome'],
+                         'unknown')
+        self.records.reverse()
+        with self.assertRaisesRegex(ProviderDenied, 'Conflicting model round transcript'):
+            await broker.respond_v2('trusted', request)
+        self.assertEqual(len(transport.calls), 1)
+
+
+    async def test_changed_host_context_conflicts_with_audited_replay(self):
+        transport = BatchTransport([completed(text_event('answer'))])
+        request = self.request()
+        broker = self.broker(transport)
+        self.assertEqual((await broker.respond_v2('trusted', request))['outcome'],
+                         'completed')
+        self.prefix['instructions'] = 'Changed host instructions.'
+        with self.assertRaisesRegex(ProviderDenied, 'policy binding conflicts'):
+            await broker.respond_v2('trusted', request)
+        self.assertEqual(len(transport.calls), 1)
+
+
+class RoundCacheTests(TestCase):
+    def test_a_round_reports_cache_only_inside_its_input(self):
+        from .model_broker import round_cache
+        usage = {'input_tokens': 100, 'output_tokens': 4}
+        self.assertIsNone(round_cache(None, usage))
+        self.assertEqual(round_cache({'read': 60, 'write': 40}, usage), {'read': 60, 'write': 40})
+        for value in ({'read': 60, 'write': 41}, {'read': 1}, {'read': 1, 'write': 0, 'extra': 0},
+                      {'read': True, 'write': 0}, {'read': -1, 'write': 0}, [1, 2]):
+            with self.subTest(value=value), self.assertRaises(ProviderDenied):
+                round_cache(value, usage)

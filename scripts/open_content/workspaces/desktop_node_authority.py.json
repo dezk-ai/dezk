@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "stand_ins", "file": "workspaces/desktop_node_authority.py", "count": 2, "reason": "#1412 R18 GT3: the read-only client of the shared node's desktop authority refuses publish and revoke: those writes happen at the shared node. Open code of both editions."}
+ ]
+}

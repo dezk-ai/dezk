@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "guest/hermes/tool_catalog_export.py": "guest image command: workspaces/image_tool_catalog.py reads its output from the image"
+ }
+}

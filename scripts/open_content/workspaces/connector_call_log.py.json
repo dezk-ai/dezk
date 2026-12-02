@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "stand_ins", "file": "workspaces/connector_call_log.py", "count": 1, "reason": "#1412 R18-L6c (gate GT3): the plain constructor of the call log refuses (ADR 0198, #461): the call log opens only from its PostgreSQL records and never falls back to a SQLite file. It is a refusal, not a stand-in."}
+ ]
+}

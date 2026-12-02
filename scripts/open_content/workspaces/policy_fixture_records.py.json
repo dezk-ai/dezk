@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "edition_branches", "file": "workspaces/policy_fixture_records.py", "count": 2, "reason": "#1412 R25 Q43, a test double that follows the tree (#1502): FixtureContentAudit checks an open tree's (open_tree()) reservation of outcome fields and its finish with the event and the outcome itself, and a tree with extensions checks every request through the delivery record part that the broker resolves (content_delivery.reservation_records, which refuses when it is missing), so a missing part never applies the open checks to commercial requests. It is a test double, not an audit service or a boundary."}
+ ]
+}

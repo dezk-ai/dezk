@@ -1,0 +1,5 @@
+{
+ "allow": [
+  {"check": "unreferenced_symbols", "file": "workspaces/desktop_gateway.py", "count": 1, "reason": "the in-process session registry class of the gateway interface: the open gateway tests build it (workspaces/test_desktop_gateway.py); no shipped non-test file builds it (the test support that does, testing/controller_execution_test_support.py, and the commercial fixture run do not ship)", "symbols": ["AuthorityRegistry"]}
+ ]
+}

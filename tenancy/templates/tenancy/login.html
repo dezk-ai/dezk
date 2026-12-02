@@ -1,0 +1,23 @@
+{% extends 'tenancy/base.html' %}{% load static extensions %}{% block title %}Sign in{% endblock %}{% block body %}
+<div id="auth-shell-view">
+  <main class="login-card auth-card">
+    <div class="brand dezk-brand">{% include "tenancy/brand.html" %}</div>
+    <p class="eyebrow">YOUR WORKSPACE</p>
+    <h1>Welcome back.</h1>
+    <p class="muted">Sign in to Dezk.</p>
+    <form method="post">
+      {% csrf_token %}
+      {% if auth_snapshot.invalid %}<p role="alert">Your email or username and password were not recognized.</p>{% endif %}
+      {% if password_refused %}<p role="alert">{% if 'login.password_refused'|has_extension_blocks %}{% extension_blocks 'login.password_refused' %}{% else %}Your company requires more than a password to sign in.{% endif %}</p>{% endif %}
+      {% if auth_snapshot.adminRequired %}<p role="alert">{% if 'login.sign_in_text'|has_extension_blocks %}{% extension_blocks 'login.sign_in_text' part='admin' %}{% else %}Company administrators cannot sign in with a password alone.{% endif %}</p>{% endif %}
+      <label for="id_username">Email or username</label>
+      <input id="id_username" name="username" autocomplete="username" value="{{ auth_snapshot.username|default:'' }}" required autofocus>
+      <label for="id_password">Password</label>
+      <input id="id_password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit">Sign in →</button>
+    </form>
+    {% if auth_snapshot.passwordResetUrl %}<p class="auth-return"><a href="{{ auth_snapshot.passwordResetUrl }}">Forgot your password?</a></p>{% endif %}
+    {% extension_blocks 'login.sign_in_options' %}  </main>
+</div>
+{% if public_pages %}<footer class="public-links"><a href="{% url 'public-about' %}">About Dezk</a> · <a href="{% url 'public-privacy' %}">Privacy policy</a> · <a href="{% url 'public-terms' %}">Terms of service</a></footer>{% endif %}
+{{ auth_snapshot|json_script:"auth-shell-data" }}{% include 'tenancy/auth_assets.html' %}{% endblock %}
