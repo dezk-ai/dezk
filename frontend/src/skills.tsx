@@ -121,26 +121,41 @@ function PublicSkills({bot, query, actions}: {bot: string; query: string; action
     actions.installPublic?.(bot, identifier).then(() => setAsked(now => ({...now, [identifier]: 'sent'})))
       .catch(() => setAsked(now => ({...now, [identifier]: 'unconfirmed'})));
   };
+  const installable = found?.skills.filter(skill => skill.installable) ?? [];
+  const unavailable = found?.skills.filter(skill => !skill.installable) ?? [];
   return <>
     <p className="muted small">A search here goes to the public Hermes hub. Public skills are unverified. The agent installs one on your computer, which does not select it for an agent or give it tools or permissions.</p>
     {!wanted ? <p className="muted small">Enter a search to find public skills.</p>
       : failed ? <p role="status">The public skill hub could not answer. Try again later.</p>
       : found === null ? <p className="muted small">Searching…</p>
       : found.error ? <p role="status">{found.error}</p>
-      : <ul className="agent-skill-list">
-        {found.skills.length === 0 && <li className="muted">No matching skills.</li>}
-        {found.skills.map(skill => { const state = asked[skill.identifier];
-          return <li key={skill.identifier} className="agent-skill agent-skill-public">
-            <span className="agent-skill-text"><span className="agent-skill-name">{skill.name}</span>
-              <span className="skill-description">{skill.description || 'No description.'}</span>
-              {state === 'sent' ? <span role="status" className="muted small">Installation requested. Check chat for the result.</span>
-                : state === 'unconfirmed' ? <span role="status" className="muted small">The request was not confirmed. Check chat before you ask again.</span>
-                : skill.reason && <span className="muted small">{skill.reason}</span>}
-              <span className="agent-skill-meta"><span className="agent-skill-source">Public</span></span></span>
-            <button type="button" className="secondary" aria-label={`Ask agent to install ${skill.name}`} disabled={!skill.installable || !!state}
-              onClick={() => ask(skill.identifier)}>{state === 'sent' ? 'Request sent' : state === 'unconfirmed' ? 'Check chat' : 'Ask to install'}</button>
-          </li>; })}
-      </ul>}
+      : <>
+        {installable.length === 0 && <p role="status" className="muted">
+          {unavailable.length ? 'No matching skills can be installed.' : 'No matching skills.'}
+        </p>}
+        {installable.length > 0 && <ul className="agent-skill-list">
+          {installable.map(skill => { const state = asked[skill.identifier];
+            return <li key={skill.identifier} className="agent-skill agent-skill-public">
+              <span className="agent-skill-text"><span className="agent-skill-name">{skill.name}</span>
+                <span className="skill-description">{skill.description || 'No description.'}</span>
+                {state === 'sent' && <span role="status" className="muted small">Installation requested. Check chat for the result.</span>}
+                {state === 'unconfirmed' && <span role="status" className="muted small">The request was not confirmed. Check chat before you ask again.</span>}
+                <span className="agent-skill-meta"><span className="agent-skill-source">Public</span></span></span>
+              <button type="button" className="secondary" aria-label={`Ask agent to install ${skill.name}`} disabled={!!state}
+                onClick={() => ask(skill.identifier)}>{state === 'sent' ? 'Request sent' : state === 'unconfirmed' ? 'Check chat' : 'Ask to install'}</button>
+            </li>; })}
+        </ul>}
+        {unavailable.length > 0 && <details>
+          <summary>Unavailable results ({unavailable.length})</summary>
+          <ul className="agent-skill-list">
+            {unavailable.map(skill => <li key={skill.identifier} className="agent-skill">
+              <span className="agent-skill-text"><span className="agent-skill-name">{skill.name}</span>
+                <span className="muted small">{skill.reason || 'This skill cannot be installed.'}</span>
+              </span>
+            </li>)}
+          </ul>
+        </details>}
+      </>}
   </>;
 }
 

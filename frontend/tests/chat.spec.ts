@@ -4193,9 +4193,14 @@ test('skills drawer: one list has one switch for each skill of an owned agent', 
         return [{name: 'docx', description: 'Word files.', scope: 'platform'}, {name: 'recap', description: 'Meeting notes.', scope: 'company'},
           {name: 'copied', description: 'From the hub.', scope: 'platform', hub: true}]; },
       publicSkills: async (query: string) => { w.calls.push(['public', query]);
-        return query === 'off' ? {skills: [], error: 'Public skills are off for this company.'} : {error: null, skills: [
+        if (query === 'off') return {skills: [], error: 'Public skills are off for this company.'};
+        const blocked = {name: 'lost', description: 'Blocked.', identifier: 'x/lost', source: 'x',
+          installable: false, reason: 'The source did not provide a publisher identity.'};
+        if (query === 'lost') return {error: null, skills: [blocked]};
+        if (query === 'empty') return {error: null, skills: []};
+        return {error: null, skills: [
+          blocked,
           {name: 'web', description: 'Search.', identifier: 'official/web', source: 'official', installable: true, reason: ''},
-          {name: 'lost', description: 'Blocked.', identifier: 'x/lost', source: 'x', installable: false, reason: 'This source cannot be installed.'},
           {name: 'flaky', description: 'No reply.', identifier: 'x/flaky', source: 'x', installable: true, reason: ''}]}; },
       installPublic: async (bot: string, identifier: string) => { w.calls.push(['install', bot, identifier]);
         if (identifier === 'x/flaky') throw new Error('lost reply'); },
@@ -4267,13 +4272,25 @@ test('skills drawer: one list has one switch for each skill of an owned agent', 
   await root.getByRole('button', {name: 'Ask agent to install web'}).click();
   await expect(root.locator('.agent-skill').filter({hasText: 'web'})).toContainText('Installation requested.');
   await expect(root.getByRole('button', {name: 'Ask agent to install web'})).toBeDisabled();
-  await expect(root.getByRole('button', {name: 'Ask agent to install lost'})).toBeDisabled();
-  await expect(root.locator('.agent-skill').filter({hasText: 'lost'})).toContainText('cannot be installed');
+  const unavailable = root.getByText('Unavailable results (1)', {exact: true});
+  await expect(unavailable).toBeVisible();
+  await expect(root.getByText('lost', {exact: true})).toBeHidden();
+  await unavailable.press('Enter');
+  await expect(root.getByText('lost', {exact: true})).toBeVisible();
+  await expect(root.getByText('The source did not provide a publisher identity.')).toBeVisible();
+  await expect(root.getByRole('button', {name: 'Ask agent to install lost'})).toHaveCount(0);
   await root.getByRole('button', {name: 'Ask agent to install flaky'}).click();
   await expect(root.getByRole('button', {name: 'Ask agent to install flaky'})).toHaveText('Check chat');
   await expect(root.getByRole('button', {name: 'Ask agent to install flaky'})).toBeDisabled();
+  await root.getByRole('searchbox', {name: 'Search skills'}).fill('lost');
+  await expect(root.getByRole('status').filter({hasText: 'No matching skills can be installed.'})).toBeVisible();
+  await expect(unavailable).toBeVisible();
+  await expect(root.getByText('lost', {exact: true})).toBeHidden();
+  await root.getByRole('searchbox', {name: 'Search skills'}).fill('empty');
+  await expect(root.getByRole('status').filter({hasText: 'No matching skills.'})).toBeVisible();
+  await expect(unavailable).toHaveCount(0);
   const calls = await page.evaluate(() => (window as any).calls);
-  expect(calls.filter((row: unknown[]) => row[0] === 'public').map((row: string[]) => row[1])).toEqual(['off', 'web']);
+  expect(calls.filter((row: unknown[]) => row[0] === 'public').map((row: string[]) => row[1])).toEqual(['off', 'web', 'lost', 'empty']);
   expect(calls.filter((row: unknown[]) => row[0] === 'install')).toEqual([['install', 'b1', 'official/web'], ['install', 'b1', 'x/flaky']]);
   expect(calls.filter((row: unknown[]) => !['search', 'read', 'public', 'install'].includes(row[0] as string))).toEqual([['update', 'b1', 'docx'], ['on', 'b1', 'recap'],
     ['off', 'b1', 'docx', 'platform']]);
