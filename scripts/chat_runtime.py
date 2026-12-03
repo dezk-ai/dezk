@@ -970,7 +970,7 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
     environment.update({key: os.environ[key] for key in (
         'SKILL_HUB_PYTHON', 'SKILL_HUB_SOURCE', 'SKILL_HUB_PACKAGES',
         'SKILL_HUB_USER', 'SKILL_HUB_HOME') if key in os.environ})
-    if edition == 'open' and not any(key.startswith('SKILL_HUB_') for key in environment):
+    if not any(key.startswith('SKILL_HUB_') for key in environment):
         from workspaces.skill_hub import bundled_web_hub_environment
         environment.update(bundled_web_hub_environment(Path(__file__).resolve().parents[1]))
     if environment.get('SKILL_HUB_PYTHON') and environment.get('SKILL_HUB_SOURCE'):
