@@ -224,9 +224,13 @@ class FamilyRoundLimitBrokerTests(ModelBrokerV2Fixture):
         self.assertEqual(len(transport.calls), 1)
         self.assertEqual(self.turn_row(), (2, 'active', 50))
         self.ledger = self.model_ledger(attempts=10)
+        limited_transport, limited = self.reading_broker(self.profile(), 0)
         with self.assertRaisesRegex(ProviderDenied, 'attempts'):
-            self.broker(BatchTransport([]), profile=self.profile())
-        self.broker(BatchTransport([]), profile=self.profile(9))
+            limited.turn('trusted')
+        with self.assertRaisesRegex(ProviderDenied, 'attempts'):
+            await limited.respond_v2('trusted', self.request(1), deliver=self.deliver)
+        self.assertEqual(limited_transport.calls, [])
+        self.broker(BatchTransport([]), profile=self.profile(9)).turn('trusted')
 
     async def test_the_limit_bound_at_admission_survives_a_later_profile_change(self):
         self.wide_ledger()
@@ -255,6 +259,28 @@ class FamilyRoundLimitBrokerTests(ModelBrokerV2Fixture):
             self.assertEqual(result['outcome'], 'denied')
         self.assertEqual(len(transport.calls), 3)
         self.assertEqual(self.turn_row(), (4, 'active', 12))
+
+        # The previous default bound eight rounds. A replacement broker may
+        # resume that turn with the original budget and profile version.
+        self.ledger = self.model_ledger(attempts=10)
+        self.grant['message'] = str(uuid4())
+        self.grant['run'] = str(uuid4())
+        self.records.clear()
+        _, previous = self.reading_broker(self.profile(8), 1)
+        previous.turn('trusted')
+        self.assertEqual(await self.run_rounds(previous, 1), ['tool_results_required'])
+        resumed_transport, resumed = self.reading_broker(self.profile(), 1)
+        resumed.turn('trusted')
+        self.assertEqual(resumed.round_limit, 8)
+        self.assertEqual(await self.run_rounds(resumed, 2, start=2), ['tool_results_required'])
+        self.assertIn('this is model round 2 of 8.', resumed_transport.calls[0][0]['context']['instructions'])
+        changed = self.profile()
+        changed.version = 'another-profile-v1'
+        with self.assertRaisesRegex(ProviderDenied, 'turn authority'):
+            self.reading_broker(changed, 0)[1].turn('trusted')
+        with self.assertRaisesRegex(ProviderDenied, 'exceeds the turn round limit'):
+            await resumed.respond_v2('trusted', self.request(9), deliver=self.deliver)
+        self.assertEqual(len(resumed_transport.calls), 1)
 
 
 class FamilyRunTimeTests(TestCase):

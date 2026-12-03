@@ -43,7 +43,8 @@ The host uses 50 steps per turn when the model and its family give no step limit
 An explicit model setting takes precedence over its family limit.
 The host binds the limit at admission.
 Existing turn records keep their stored limit.
-An older record without a limit still means eight steps.
+An admitted eight-step turn can resume with the same authority and profile after the default changes.
+An audit record without a step limit still means eight steps.
 This amendment changes only the fallback step limit.
 
 ## Status review — 2026-10-24
