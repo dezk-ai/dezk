@@ -134,6 +134,7 @@ class HostTurn:
         self.slot = slot
         self.run = None  # The turn's grant (NodeBotRun).
         self.channel = None  # The host end of the turn's guest channel.
+        self.launch_lock = threading.Lock()  # Worker startup and channel cleanup for this turn.
         self.window = None  # The guest window this turn runs in.
         # ADR 0243: the record of a turn that has a claim and a grant but no computer yet.
         self.deferred = None
@@ -142,6 +143,12 @@ class HostTurn:
         self.completed = False
         self.running = False  # The turn's model worker is running now.
         self.attach_canceled = False
+
+    def close_channel(self):
+        with self.launch_lock:
+            if self.channel is not None:
+                self.channel.close()
+                self.channel = None
 
 
 # ADR 0300 decision 2: the install's limit on agent turns at once in one workspace; empty is no limit.
@@ -329,8 +336,8 @@ class ChatHost:
 
     def forget_turn(self, slot):
         turn = (self.turns or {}).pop(slot, None)
-        if turn is not None and turn.channel is not None:
-            turn.channel.close()
+        if turn is not None:
+            turn.close_channel()
 
     def concurrent(self):
         """ADR 0300: turns run on their own threads, so a turn of another conversation can start."""
@@ -1364,8 +1371,10 @@ class ChatHost:
                         or row['generation'] != claim.get('generation')):
                     raise ProviderDenied('Bot no longer owns the host slot.')
             turn = self.turn_of(claim)
-            if turn is not None and turn.run is not None:
-                turn.run.retired = True  # Close local authority without remote waits.
+            if turn is not None:
+                with turn.launch_lock:
+                    if turn.run is not None:
+                        turn.run.retired = True  # Close local authority without remote waits.
             record = self.deferred_turn(claim)
             if record is not None and record['attaching']:
                 # A boot is in flight, so the journal cannot prove anything yet.
@@ -1460,9 +1469,8 @@ class ChatHost:
         """
         retired = True if claim['slot'] in self.wakes() else self.retire_consumers(claim['slot'])
         turn = self.turn_of(claim)
-        if turn is not None and turn.channel is not None:
-            turn.channel.close()
-            turn.channel = None
+        if turn is not None:
+            turn.close_channel()
         if not retired or not self.model.quiescent(self.owner, run=claim['slot']):
             logging.getLogger(__name__).warning(
                 'Bot turn release unconfirmed; fencing the generation: generation=%s', claim['generation'])
@@ -1997,10 +2005,13 @@ class ChatHost:
         `tool.cancel`, and the turn then releases as usual. A turn that does not end in time
         is fenced by the caller, as every Cancel was before."""
         turn = (self.turns or {}).get(run)
-        current = getattr(turn, 'run', None)
-        if not self.persistent or current is None or current.grant is None or not turn.running:
+        if not self.persistent or turn is None:
             return False
-        current.retired = True
+        with turn.launch_lock:
+            current = turn.run
+            if current is None or current.grant is None or not turn.running:
+                return False
+            current.retired = True
         self.retire_consumers(run)
         deadline = time.monotonic() + CANCEL_IN_PLACE_SECONDS
         while time.monotonic() < deadline:
@@ -2246,11 +2257,17 @@ class ChatHost:
                     with self.renewing(running):
                         browser = self.browser_turn(claim)
                         phases.mark('browser_ready')
-                        running.running = True
+                        with running.launch_lock:
+                            channel = running.channel
+                            if channel is None:
+                                from workspaces.denials import DiagnosticDenied
+                                raise DiagnosticDenied('worker-unavailable')
+                            running.running = True
                         try:
-                            result = self.model.model(running.channel, running.run, **browser)
+                            result = self.model.model(channel, running.run, launch_lock=running.launch_lock, **browser)
                         finally:
-                            running.running = False
+                            with running.launch_lock:
+                                running.running = False
                         phases.mark('model_returned')
                     line = round_timing_line(result)
                     if line is not None:
@@ -2286,9 +2303,7 @@ class ChatHost:
                     left = self.turn_of(claim)
                     if left is not None:
                         left.completed = False
-                        if left.channel is not None:
-                            left.channel.close()
-                            left.channel = None
+                        left.close_channel()
                     with self.lock:
                         self.wakes().pop(claim['slot'], None)
         finally:

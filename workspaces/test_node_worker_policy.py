@@ -4,14 +4,17 @@ from contextlib import nullcontext
 from dataclasses import asdict, replace
 import json
 import os
+import socket
 import sys
 from pathlib import Path
 import time
 from uuid import uuid4
 from types import SimpleNamespace
+from threading import Lock
 from unittest import mock
 
 from scripts import published_model_worker as worker
+from .denials import DiagnosticDenied
 from .firecracker import ProviderDenied
 from .model_node_policy import configured_node_policy
 from . import test_model_node_policy as node_tests
@@ -166,13 +169,25 @@ class NodeWorkerPolicyTests(NodeWorkerPolicyFixture):
         launcher, fixture = self.live_fixture()
         run = mock.Mock()
         run.authorize.return_value = deepcopy(self.grant)
-        channel = mock.Mock()
+        channel, guest = socket.socketpair()
+        self.addCleanup(channel.close)
+        self.addCleanup(guest.close)
+        guest_fd = channel.fileno()
+        launch_lock = Lock()
         with mock.patch.object(launcher, 'private_file', side_effect=lambda path, data: path.write_bytes(data)), \
              mock.patch.object(launcher.subprocess, 'Popen') as process:
             process.return_value.communicate.return_value = (b'{"completed":true,"host_gate_idle":true}', b'')
             process.return_value.returncode = 0
-            result = fixture.model(channel, run)
+            def start_worker(*args, **kwargs):
+                self.assertTrue(launch_lock.locked())
+                self.assertEqual(channel.fileno(), guest_fd)
+                return process.return_value
+
+            process.side_effect = start_worker
+            result = fixture.model(channel, run, launch_lock=launch_lock)
         self.assertTrue(result['completed'])
+        self.assertEqual(process.call_args.kwargs['pass_fds'], (guest_fd,))
+        self.assertEqual(process.call_args.args[0][-2:], ['--guest-fd', str(guest_fd)])
         saved = json.loads((self.root / 'model-worker.json').read_text())
         self.assertNotIn('managed_policy', saved)
         self.assertEqual(saved['node_policy'], self.config['node_policy'])
@@ -180,6 +195,16 @@ class NodeWorkerPolicyTests(NodeWorkerPolicyFixture):
         self.assertIn('independent_shell_reviewer', saved)
         fixture.node_policy.assert_called_once_with(self.grant)
         self.assertFalse((self.root / 'policy-supervisor.sock').exists())
+
+        self.assertEqual(channel.fileno(), -1)
+        with mock.patch.object(launcher, 'private_file', side_effect=lambda path, data: path.write_bytes(data)), \
+             mock.patch.object(launcher.subprocess, 'Popen',
+                               side_effect=ValueError('bad value(s) in fds_to_keep')) as process:
+            with self.assertRaises(DiagnosticDenied) as refused:
+                fixture.model(channel, run, launch_lock=launch_lock)
+        self.assertEqual(refused.exception.diagnostic['code'], 'worker-unavailable')
+        process.assert_not_called()
+        self.assertFalse((self.root / 'turns' / (self.grant['run'] + '.json')).exists())
 
     def test_conflicting_capability_flags_refuse_before_authorization(self):
         for name, attribute in (('local_tools', 'local_tools'),
