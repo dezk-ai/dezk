@@ -709,9 +709,9 @@ def build(args, edition=OPEN):
         print(f'version {version} built {built_at}', file=sys.stderr)
 
 
-def tree_digest(tree):
+def tree_digest(tree, *, ignore_bytecode=True):
     """The SHA-256 of a tree's listing in name order: each folder, each link with its target, and each file with
-    its executable bit and its SHA-256. A BYTECODE folder is not part of it."""
+    its executable bit and its SHA-256. By default, omit interpreter bytecode caches."""
     hash_value = hashlib.sha256()
     def walk(folder, relative):
         for entry in sorted(os.scandir(folder), key=lambda entry: entry.name):
@@ -719,7 +719,7 @@ def tree_digest(tree):
             if entry.is_symlink():
                 hash_value.update(encoded(['link', name, os.readlink(entry.path)]))
             elif entry.is_dir():
-                if entry.name != BYTECODE:
+                if not ignore_bytecode or entry.name != BYTECODE:
                     hash_value.update(encoded(['folder', name]))
                     walk(entry.path, name + '/')
             elif entry.is_file():
@@ -847,6 +847,32 @@ def extract(archive, target):
         source.extractall(target, filter='data')
 
 
+def stage_web_skill_hub(release, source, edition):
+    """Use the verified desktop image's pinned Hermes Python modules for Public search."""
+    image = release / 'artifacts/desktop.squashfs'
+    if digest(image) != pinned_hash(source, *edition.root_pin(source)):
+        fail('The desktop image does not match the Hermes source pin.')
+    runtime = release / 'web-skill-hub'
+    subprocess.run(['unsquashfs', '-no-xattrs', '-quiet', '-no-progress', '-processors', '2',
+                    '-d', str(runtime), str(image),
+                    'opt/hermes-agent', 'opt/hermes-runtime/site-packages'], check=True)
+    # Record the extraction of the verified image during trusted staging. The web account cannot edit it.
+    (release / 'web-skill-hub.sha256').write_text(tree_digest(runtime, ignore_bytecode=False) + '\n')
+
+
+def check_staged_web_skill_hub(release):
+    runtime = release / 'web-skill-hub'
+    receipt = release / 'web-skill-hub.sha256'
+    hub = runtime / 'opt'
+    if (runtime.is_symlink() or receipt.is_symlink() or not receipt.is_file()
+            or receipt.stat().st_uid != release.stat().st_uid or receipt.stat().st_size != 65
+            or not (hub / 'hermes-agent/tools/skills_hub_search.py').is_file()
+            or not (hub / 'hermes-runtime/site-packages/httpx/__init__.py').is_file()):
+        fail('The staged Public Skills runtime is missing or incomplete.')
+    if receipt.read_bytes() != (tree_digest(runtime, ignore_bytecode=False) + '\n').encode('ascii'):
+        fail('The staged Public Skills runtime differs from the pinned extraction.')
+
+
 def stage(args, edition=OPEN):
     if os.geteuid() != 0:
         fail('Trusted root invocation required for host installation.')
@@ -886,6 +912,8 @@ def stage(args, edition=OPEN):
     subprocess.run([str(source / '.venv/bin/python'), '-m', 'pip', 'install',
                     '--no-index', '--find-links', str(wheelhouse), *requirement_arguments(source, edition),
                     str(wheels[0]) + edition.extras], check=True)
+    if edition.name == 'open' and args.guest_artifacts:
+        stage_web_skill_hub(release, source, edition)
     (release / 'release.json').write_bytes((bundle / 'release.json').read_bytes())
     content_ready = stage_content(bundle, release, manifest) if set(FILES_FT) <= set(manifest['files']) else False
     normalize_public_permissions(release)
@@ -1030,6 +1058,8 @@ def check_staged_release(release, expected_sha256, *, require_ready=True, guest_
                                         or item.stat().st_size != recorded['bytes']
                                         or digest(item) != recorded['sha256'])):
             fail('Staged pinned artifact is missing or changed.')
+    if edition.name == 'open' and guest_artifacts:
+        check_staged_web_skill_hub(release)
     operations = release / 'operations.json'
     if (not operations.is_file() or operations.stat().st_size != document['files']['operations.json']['bytes']
             or digest(operations) != document['files']['operations.json']['sha256']):

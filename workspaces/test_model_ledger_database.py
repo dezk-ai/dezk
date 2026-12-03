@@ -118,10 +118,15 @@ class ModelLedgerDatabaseTests(ModelProfileFixture,SimpleTestCase):
                         {'expected_gid':202,'supplementary_groups':(None,)}):
             values={'expected_uid':self.uid}|changes
             for deliver in (model_ledger_descriptor_for_service,host_gate_descriptor_for_service):
-                with self.subTest(changes=changes,deliver=deliver.__name__),patch('os.geteuid',return_value=0),\
-                        patch('os.open') as opened,patch('subprocess.run') as child:
-                    with self.assertRaises(ProviderDenied):deliver(self.profile_path,**values)
-                    opened.assert_not_called();child.assert_not_called()
+                with (self.subTest(changes=changes, deliver=deliver.__name__),
+                      patch(f'{deliver.__module__}.os', wraps=os) as delivery_os,
+                      patch(f'{deliver.__module__}.require_service_ca_access') as probe):
+                    delivery_os.geteuid.return_value = 0
+                    delivery_os.open.side_effect = AssertionError('Invalid identity opened a profile.')
+                    with self.assertRaises(ProviderDenied):
+                        deliver(self.profile_path, **values)
+                    delivery_os.open.assert_not_called()
+                    probe.assert_not_called()
 
     def test_both_profile_deliveries_forward_the_checked_probe_identity(self):
         from .host_model_gate_database import host_gate_descriptor_for_service

@@ -7,7 +7,7 @@ A model's words are not evidence that a tool ran.
 
   python scripts/release_checkout.py --access ACCESS.json [--bot ID --second-bot ID] \\
       [--only CHECK,...] [--skills NAMES|all]
-      [--report REPORT.json]
+      [--report REPORT.json] [--public-skills-check] [--public-skill-install-check]
 
 It runs on an install of either edition with the same open checks; ACCESS.json
 names the origin. Without --bot and --second-bot it uses the agents named Checkout one and Checkout two, and it
@@ -28,6 +28,11 @@ The mcp check approves one call of the test connector's tool, and the admin chec
 decide both. The checks add the test connector when the member is an admin. For a plain member, an admin adds it
 for everyone first. In the open edition the two checks call a third-party server, so they run only with
 `--public-mcp-check`; without it they are skipped, and a skipped check does not fail the run.
+
+With `--public-skills-check`, the skills check also searches the public skill hub for `google`.
+An unavailable hub or a search with no named results fails the check.
+Separately, `--public-skill-install-check` installs Google's `gws-gmail-read` in a disposable test computer.
+It verifies the install receipt and reads the skill file back. It does not connect to Gmail.
 
 ACCESS.json holds `origin`, `username`, `password` and `totp_secret` of a test member on the
 password and authenticator app policy (ADR 0245, ADR 0094 amendment of 2026-11-07). The script
@@ -59,6 +64,8 @@ ROOM_TIMEOUT = 120
 # but correct turn passes; a turn that loops is still bound by the host's own turn limits.
 WORKFLOW_SECONDS = 300
 AGENT_NAMES = ('Checkout one', 'Checkout two')
+PUBLIC_GMAIL_SKILL = 'gws-gmail-read'
+PUBLIC_GMAIL_IDENTIFIER = 'skills-sh/googleworkspace/cli/gws-gmail-read'
 # A one-time routine runs at least 60 s after it is made, and the host looks for due runs every 5 s.
 # The lag is to the run's finish, so it holds the turn's own time.
 ROUTINE_WAIT = 240
@@ -303,10 +310,12 @@ def summary(results):
 
 
 class Checkout:
-    def __init__(self, driver, *, bot, second_bot, timeout, public_mcp=False):
+    def __init__(self, driver, *, bot, second_bot, timeout, public_mcp=False, public_skills=False, public_skill_install=False):
         self.driver, self.page = driver, driver.page
         self.bot, self.second_bot, self.timeout = bot, second_bot, timeout
         self.skills = list(CATALOG_SKILLS)
+        self.public_skills = public_skills
+        self.public_skill_install = public_skill_install
         self.connector = test_connector(sys.modules[__name__], public_mcp)
 
     # --- the product's own calls ------------------------------------------
@@ -351,6 +360,11 @@ class Checkout:
         # (2026-11-10); the checks are not about alerts, so they close first.
         self.page.evaluate("document.querySelectorAll('.alert-popup').forEach(el => el.remove())")
         self.driver.send(text)
+        return self.wait_turn(conversation, lambda row: row.get('text') == text,
+                              approve=approve, deny=deny, timeout=timeout)
+
+    def wait_turn(self, conversation, matches, *, approve=False, deny=False, timeout=None):
+        """Wait for one matching turn in the member's own history."""
         timeout = self.timeout if timeout is None else timeout
         deadline = time.monotonic() + timeout
         approved = False
@@ -361,7 +375,7 @@ class Checkout:
                     button.first.click()
                     approved = True
             history = chat(self.page, 'history', {'conversation': conversation})
-            found = next((row for row in reversed(history) if row.get('text') == text), None)
+            found = next((row for row in reversed(history) if matches(row)), None)
             if found is not None and found.get('outcome') in TERMINAL:
                 return found
             self.page.wait_for_timeout(2000)
@@ -953,8 +967,87 @@ class Checkout:
             raise CheckFailed(f'the returned file did not hold the total {sum(values)}: {text[:60]!r}')
         return 'the computer read the attached file and returned the computed file' + unverified(turn)
 
+    def public_skill_search(self, query):
+        found = self.read(f'/skills/public.json?q={query}')
+        if not isinstance(found, dict) or 'error' not in found or not isinstance(found.get('skills'), list):
+            raise CheckFailed('public skill search returned an invalid result')
+        if found['error'] is not None:
+            raise CheckFailed(f"public skill search failed: {found['error']}")
+        return found['skills']
+
+    def workspace_skill(self, name):
+        """Read the installed SKILL.md through the member's Files routes."""
+        return self.page.evaluate('''async name => {
+          const pageToken = document.querySelector('meta[name="platform-activity"]')?.content
+            || document.querySelector('#csrf-source input').value;
+          const post = async (path, token, body) => {
+            const response = await fetch(path, {method: 'POST', credentials: 'same-origin',
+              headers: {'Content-Type': 'application/json', 'X-CSRFToken': token}, body: JSON.stringify(body)});
+            if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+            return response.json();
+          };
+          const {csrf} = await post('/desktop/authorize', pageToken, {});
+          return post('/workspace/skills/read', csrf, {name});
+        }''', name)
+
+    def public_skill_install_check(self):
+        """Request one exact publisher's skill and verify its receipt and installed file."""
+        rows = self.public_skill_search(PUBLIC_GMAIL_SKILL)
+        skill = next((row for row in rows if isinstance(row, dict)
+                      and row.get('identifier') == PUBLIC_GMAIL_IDENTIFIER and row.get('name') == PUBLIC_GMAIL_SKILL), None)
+        if skill is None:
+            raise CheckFailed(f"public search did not find Google's {PUBLIC_GMAIL_SKILL}")
+        if skill.get('installable') is not True:
+            raise CheckFailed(f"{PUBLIC_GMAIL_SKILL} is unavailable: {skill.get('reason', 'no reason supplied')}")
+        conversation = self.conversation(self.bot)
+        claim = chat(self.page, 'skill_install_request', {
+            'conversation': conversation, 'request': str(uuid4()), 'identifier': PUBLIC_GMAIL_IDENTIFIER})
+        message = claim.get('message') if isinstance(claim, dict) else None
+        if not isinstance(message, str) or not message:
+            raise CheckFailed('the public skill install request returned no message')
+        turn = self.wait_turn(conversation, lambda row: row.get('message') == message)
+        if held_back(turn):
+            raise CheckFailed('the turn history was cut before the installation could be verified')
+        actions = turn.get('actions') or []
+        actions = actions.get('items', []) if isinstance(actions, dict) else actions
+        calls = [row for row in actions if row.get('name') == 'skill_install'
+                 and row.get('type') == 'tool_call' and row.get('origin') == 'host-observed']
+        if len(calls) != 1 or not calls[0].get('call_id') or calls[0].get('truncated'):
+            raise CheckFailed('the host did not record exactly one complete skill_install call')
+        results = [row for row in actions if row.get('name') == 'skill_install' and row.get('type') == 'tool_result'
+                   and row.get('origin') == 'guest-declared' and row.get('call_id') == calls[0]['call_id']]
+        if len(results) != 1 or results[0].get('truncated'):
+            raise CheckFailed('the computer did not return one complete receipt for that skill_install call')
+        try:
+            arguments = json.loads(calls[0]['text'])
+            receipt = json.loads(results[0]['text'])
+        except (KeyError, TypeError, json.JSONDecodeError):
+            raise CheckFailed('the skill_install call or receipt was invalid') from None
+        if arguments != {'identifier': PUBLIC_GMAIL_IDENTIFIER} or not isinstance(receipt, dict):
+            raise CheckFailed('the skill_install call or receipt was invalid')
+        if receipt.get('success') is not True:
+            raise CheckFailed(f"{PUBLIC_GMAIL_SKILL} was not installed: {receipt.get('error', 'no reason supplied')}")
+        if (receipt.get('identifier') != PUBLIC_GMAIL_IDENTIFIER or receipt.get('name') != PUBLIC_GMAIL_SKILL
+                or receipt.get('source') != 'skills.sh' or receipt.get('scan_verdict') != 'safe'):
+            raise CheckFailed('the install receipt did not confirm the requested skill and a safe scan')
+        installed = self.workspace_skill(PUBLIC_GMAIL_SKILL)
+        if (not isinstance(installed, dict) or installed.get('name') != PUBLIC_GMAIL_SKILL
+                or not isinstance(installed.get('digest'), str) or not re.fullmatch(r'[0-9a-f]{64}', installed['digest'])
+                or not isinstance(installed.get('text'), str) or not installed['text'].strip()):
+            raise CheckFailed('the installed SKILL.md could not be read back from the computer')
+        return f"Google's {PUBLIC_GMAIL_SKILL} installed after a safe scan and read back"
+
     def skills_check(self):
-        """A published platform skill loads, and the answer uses it (ADR 0247; `dezk-help` is a release skill)."""
+        """Read a platform skill and, with consent, search the public hub (ADR 0247, ADR 0269)."""
+        public_detail = ''
+        if self.public_skills:
+            names = [row['name'] for row in self.public_skill_search('google')
+                     if isinstance(row, dict) and isinstance(row.get('name'), str) and row['name'].strip()]
+            if not names:
+                raise CheckFailed('public skill search for google returned no named results')
+            public_detail = f'; public skill search found {len(names)} result(s)'
+        if self.public_skill_install:
+            public_detail += '; ' + self.public_skill_install_check()
         conversation = self.conversation(self.bot)
         turn = self.turn(conversation, 'Use your dezk-help skill: which slash commands start a new conversation '
                                        'with the same agent in Dezk? List each command.')
@@ -968,7 +1061,7 @@ class Checkout:
         missing = [command for command in ('/new', '/reset', '/clear') if command not in text]
         if missing:
             raise CheckFailed(f'the answer did not use the skill: it lacks {missing}')
-        return 'the agent read dezk-help and answered from it' + unverified(turn)
+        return 'the agent read dezk-help and answered from it' + unverified(turn) + public_detail
 
     def catalog_check(self):
         """Each listed platform skill reaches the agent by name on this release (owner, 2026-11-08).
@@ -1169,10 +1262,20 @@ def main(argv=None):
                         help='Open edition: run the mcp and admin checks. They add a temporary company connector, call '
                              f'the third-party server {OpenConnector.origin}{OpenConnector.path} with a fixed public '
                              'query, and remove the connector. Without it, the two checks are skipped.')
+    parser.add_argument('--public-skills-check', action='store_true',
+                        help='Search the public skill hub for google as part of the skills check. '
+                             'This sends one public query and installs nothing.')
+    parser.add_argument('--public-skill-install-check', action='store_true',
+                        help="Install Google's gws-gmail-read during the skills check on a disposable test computer. "
+                             'Requires public skill installation to be enabled. Does not connect to Gmail.')
     args = parser.parse_args(argv)
     names = [name.strip() for name in args.only.split(',') if name.strip()]
     if set(names) - set(CHECKS):
         parser.error('Choose from ' + ', '.join(CHECKS))
+    if args.public_skills_check and 'skills' not in names:
+        parser.error('--public-skills-check requires the skills check')
+    if args.public_skill_install_check and 'skills' not in names:
+        parser.error('--public-skill-install-check requires the skills check')
     from qualify_crash_matrix import Driver
     access = json.loads(args.access.read_text())
     # A password member signs in fresh, with a code when it has an authenticator (ADR 0245).
@@ -1185,7 +1288,8 @@ def main(argv=None):
             bot, second_bot = bot or found[0], second_bot or found[1]
         release = running_release(driver.page)
         checkout = Checkout(driver, bot=bot, second_bot=second_bot, timeout=args.timeout,
-                            public_mcp=args.public_mcp_check)
+                            public_mcp=args.public_mcp_check, public_skills=args.public_skills_check,
+                            public_skill_install=args.public_skill_install_check)
         # Assistant-only skills (ADR 0241) never reach a member's agent, so `all` leaves them out.
         sys.path.insert(0, str(SEEDS.parents[1]))
         from workspaces.skill_catalog_contract import ASSISTANT_ONLY_SKILLS

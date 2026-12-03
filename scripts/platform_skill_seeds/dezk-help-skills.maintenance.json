@@ -87,6 +87,10 @@
         {
           "path": "frontend/tests/chat.spec.ts",
           "name": "skills: existing attachment controls remain available, with no separate Hub link"
+        },
+        {
+          "path": "frontend/tests/chat.spec.ts",
+          "name": "skills drawer: one list has one switch for each skill of an owned agent"
         }
       ]
     }

@@ -540,6 +540,13 @@ The check reads only the processes of that world.
 Its report gives the process ID and the service name of each such process, and no command line.
 The check signs in as the synthetic member, so it refuses an install with a first administrator, which has no such member.
 
+## Public skills
+
+The installer stages the Public Skills runtime from the pinned Hermes files in the release.
+The staged release check compares those files with the digest recorded during extraction.
+A connected install searches the public hub when a member types a query in Skills > Public.
+An administrator can turn Public Skills off for the company.
+
 ## The release checkout
 
 The release checkout (ADR 0268) runs a short list of checks through the product of a running install, as a member of a test company.
@@ -580,6 +587,18 @@ Then run the checkout:
 ```
 
 Add `--public-mcp-check` to also run the `mcp` and `admin` checks.
+
+For release qualification, add `--public-skills-check` to check the Public filter in Skills.
+The checkout sends the fixed query `google` through the same search route as the Public filter.
+The `skills` check fails if the hub is off, is unavailable, or returns no named results.
+This search does not install a skill.
+
+Add `--public-skill-install-check` to verify installation of Google's `gws-gmail-read`.
+Use a disposable test computer where that skill is absent and public skill installation is enabled for its company.
+The checkout selects the exact `googleworkspace/cli` publisher and requests the install.
+It matches the scanner receipt to the recorded call and reads the installed skill file from the computer.
+The skill stays on the disposable computer.
+The checkout does not connect to Gmail or use the skill.
 
 It prints one line for each check, the release that the About box shows, and `PASS` or `FAIL`.
 The report file holds the same results.

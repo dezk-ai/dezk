@@ -26,7 +26,8 @@ export type SkillActions = {
   installPublic?: (bot: string, identifier: string) => Promise<void>;
   personal?: PersonalActions;
 };
-export type PublicSkill = {name: string; description: string; identifier: string; source: string; installable: boolean; reason: string};
+export type PublicSkill = {name: string; description: string; identifier: string; source: string; source_label: string;
+  install_test: {url: string; description: string} | null; installable: boolean; reason: string};
 export type PublicSearch = {skills: PublicSkill[]; error: string | null};
 export type CatalogRow = {name: string; description: string; scope?: string; hub?: boolean; id?: string};
 type State = {conversation: string; bot: string; botOwned: boolean; attached: Skill[] | null;
@@ -102,6 +103,16 @@ type View = 'on' | 'all' | 'platform' | 'public';
 
 /* ADR 0269: a public skill keeps its own action, because the company controls its install. It has no switch:
  * an install reaches the computer and does not select the skill for an agent. */
+function PublicSkillSource({skill}: {skill: PublicSkill}) {
+  return <>
+    <span className="agent-skill-meta"><span className="agent-skill-source">{skill.source_label || 'Public'}</span></span>
+    {skill.install_test && <span className="muted small">
+      <a href={skill.install_test.url} target="_blank" rel="noopener noreferrer">Revision tested by Dezk</a>{' '}
+      {skill.install_test.description}
+    </span>}
+  </>;
+}
+
 function PublicSkills({bot, query, actions}: {bot: string; query: string; actions: SkillActions}) {
   const [found, setFound] = useState<PublicSearch | null>(null), [failed, setFailed] = useState(false);
   const [asked, setAsked] = useState<Record<string, 'sending' | 'sent' | 'unconfirmed'>>({});
@@ -121,26 +132,42 @@ function PublicSkills({bot, query, actions}: {bot: string; query: string; action
     actions.installPublic?.(bot, identifier).then(() => setAsked(now => ({...now, [identifier]: 'sent'})))
       .catch(() => setAsked(now => ({...now, [identifier]: 'unconfirmed'})));
   };
+  const installable = found?.skills.filter(skill => skill.installable) ?? [];
+  const unavailable = found?.skills.filter(skill => !skill.installable) ?? [];
   return <>
-    <p className="muted small">A search here goes to the public Hermes hub. Public skills are unverified. The agent installs one on your computer, which does not select it for an agent or give it tools or permissions.</p>
+    <p className="muted small">A search here goes to the public Hermes hub. Source labels show where a skill comes from. Installing a skill puts it on your computer without selecting it for an agent or giving it tools or permissions.</p>
     {!wanted ? <p className="muted small">Enter a search to find public skills.</p>
       : failed ? <p role="status">The public skill hub could not answer. Try again later.</p>
       : found === null ? <p className="muted small">Searching…</p>
       : found.error ? <p role="status">{found.error}</p>
-      : <ul className="agent-skill-list">
-        {found.skills.length === 0 && <li className="muted">No matching skills.</li>}
-        {found.skills.map(skill => { const state = asked[skill.identifier];
-          return <li key={skill.identifier} className="agent-skill agent-skill-public">
-            <span className="agent-skill-text"><span className="agent-skill-name">{skill.name}</span>
-              <span className="skill-description">{skill.description || 'No description.'}</span>
-              {state === 'sent' ? <span role="status" className="muted small">Installation requested. Check chat for the result.</span>
-                : state === 'unconfirmed' ? <span role="status" className="muted small">The request was not confirmed. Check chat before you ask again.</span>
-                : skill.reason && <span className="muted small">{skill.reason}</span>}
-              <span className="agent-skill-meta"><span className="agent-skill-source">Public</span></span></span>
-            <button type="button" className="secondary" aria-label={`Ask agent to install ${skill.name}`} disabled={!skill.installable || !!state}
-              onClick={() => ask(skill.identifier)}>{state === 'sent' ? 'Request sent' : state === 'unconfirmed' ? 'Check chat' : 'Ask to install'}</button>
-          </li>; })}
-      </ul>}
+      : <>
+        {installable.length === 0 && <p role="status" className="muted">
+          {unavailable.length ? 'No matching skills can be installed.' : 'No matching skills.'}
+        </p>}
+        {installable.length > 0 && <ul className="agent-skill-list">
+          {installable.map(skill => { const state = asked[skill.identifier];
+            return <li key={skill.identifier} className="agent-skill agent-skill-public">
+              <span className="agent-skill-text"><span className="agent-skill-name">{skill.name}</span>
+                <span className="skill-description">{skill.description || 'No description.'}</span>
+                {state === 'sent' && <span role="status" className="muted small">Installation requested. Check chat for the result.</span>}
+                {state === 'unconfirmed' && <span role="status" className="muted small">The request was not confirmed. Check chat before you ask again.</span>}
+                <PublicSkillSource skill={skill}/></span>
+              <button type="button" className="secondary" aria-label={`Ask agent to install ${skill.name}`} disabled={!!state}
+                onClick={() => ask(skill.identifier)}>{state === 'sent' ? 'Request sent' : state === 'unconfirmed' ? 'Check chat' : 'Ask to install'}</button>
+            </li>; })}
+        </ul>}
+        {unavailable.length > 0 && <details>
+          <summary>Unavailable results ({unavailable.length})</summary>
+          <ul className="agent-skill-list">
+            {unavailable.map(skill => <li key={skill.identifier} className="agent-skill">
+              <span className="agent-skill-text"><span className="agent-skill-name">{skill.name}</span>
+                <span className="muted small">{skill.reason || 'This skill cannot be installed.'}</span>
+                <PublicSkillSource skill={skill}/>
+              </span>
+            </li>)}
+          </ul>
+        </details>}
+      </>}
   </>;
 }
 
