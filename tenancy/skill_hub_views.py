@@ -3,6 +3,7 @@
 These present catalog evidence. They do not grant tools or permissions.
 """
 import json
+from pathlib import Path
 from urllib.parse import urlencode
 
 from workspaces.skill_catalog_contract import ASSISTANT_ONLY_SKILLS, read_only_skills, read_only_states
@@ -29,6 +30,12 @@ from workspaces.skill_hub import SkillHub, SkillHubRefused, SkillHubUnavailable
 # ADR 0130: uploads per authoring form, and one upload's size (the store's file bound).
 MAX_UPLOADS = 16
 MAX_UPLOAD_BYTES = 64 * 1024
+
+GMAIL_READ_INSTALL_TEST = {
+    'url': 'https://github.com/googleworkspace/cli/blob/705fb0ecac6f4249679958f6325b809b63fdde17/skills/gws-gmail-read/SKILL.md',
+    'description': 'Dezk Community 2026.12.3.2 installed this revision and read back its skill file. '
+                   'The checkout tested installation and file contents only.',
+}
 
 
 def _bounded_query(value):
@@ -226,6 +233,42 @@ def skill_text(request):
     return JsonResponse({'name': row.name, 'text': row.files.get('SKILL.md', '')})
 
 
+def _has_local_hermes_skill(*parts):
+    config = settings.SKILL_HUB
+    source = config.get('source') if isinstance(config, dict) else None
+    if type(source) is not str or not Path(source).is_absolute():
+        return False
+    try:
+        root = Path(source).resolve()
+        skill = root.joinpath(*parts, 'SKILL.md').resolve()
+        return skill.is_relative_to(root) and skill.is_file()
+    except (OSError, RuntimeError):
+        return False
+
+
+def _public_source(row):
+    """Describe the source of a bound result using local evidence where available."""
+    if row.get('installable') is not True:
+        return 'Public', None
+    source, identifier = row['source'], row['identifier']
+    parts = identifier.split('/')
+    if source == 'official':
+        local = parts[0] == 'official' and _has_local_hermes_skill('optional-skills', *parts[1:])
+        return ('Official Hermes' if local else 'Public'), None
+    if source in ('skills.sh', 'skills-sh') and len(parts) == 4 and parts[0] == 'skills-sh':
+        owner, repo, slug = parts[1:]
+        if owner.casefold() == row.get('publisher', '').casefold():
+            repository = f'{owner}/{repo}'
+            if repository.casefold() == 'nousresearch/hermes-agent' and slug == 'google-workspace':
+                if _has_local_hermes_skill('skills', 'productivity', 'google-workspace'):
+                    return 'Hermes bundled copy available', None
+            test = GMAIL_READ_INSTALL_TEST if (repository.casefold(), slug) == ('googleworkspace/cli', 'gws-gmail-read') else None
+            return repository, test
+    if source == 'github' and len(parts) >= 2 and parts[0].casefold() == row.get('publisher', '').casefold():
+        return '/'.join(parts[:2]), None
+    return row.get('publisher') or 'Public', None
+
+
 @never_cache
 @login_required
 @require_http_methods(['GET'])
@@ -235,11 +278,17 @@ def public_json(request):
     if member is None:
         raise Http404
     rows, error, install = _public_search(member, _bounded_query(request.GET.get('q', '')))
-    return JsonResponse({'error': error, 'skills': [
-        {'name': row.get('name', ''), 'description': row.get('description', ''), 'identifier': row.get('identifier', ''),
-         'source': row.get('source', ''), 'installable': bool(install and row.get('installable')),
-         'reason': row.get('install_reason', '') if not row.get('installable') else
-         '' if install else 'Public skill installation is off for this company.'} for row in rows]})
+    skills = []
+    for row in rows:
+        source_label, install_test = _public_source(row)
+        skills.append({
+            'name': row.get('name', ''), 'description': row.get('description', ''), 'identifier': row.get('identifier', ''),
+            'source': row.get('source', ''), 'source_label': source_label, 'install_test': install_test,
+            'installable': bool(install and row.get('installable')),
+            'reason': row.get('install_reason', '') if not row.get('installable') else
+            '' if install else 'Public skill installation is off for this company.',
+        })
+    return JsonResponse({'error': error, 'skills': skills})
 
 
 @never_cache

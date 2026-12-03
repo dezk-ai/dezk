@@ -4200,7 +4200,12 @@ test('skills drawer: one list has one switch for each skill of an owned agent', 
         if (query === 'empty') return {error: null, skills: []};
         return {error: null, skills: [
           blocked,
-          {name: 'web', description: 'Search.', identifier: 'official/web', source: 'official', installable: true, reason: ''},
+          {name: 'web', description: 'Search.', identifier: 'official/web', source: 'official', source_label: 'Official Hermes',
+            installable: true, reason: ''},
+          {name: 'gmail', description: 'Read mail.', identifier: 'skills-sh/googleworkspace/cli/gws-gmail-read',
+            source: 'skills.sh', source_label: 'googleworkspace/cli', installable: true, reason: '',
+            install_test: {url: 'https://github.com/googleworkspace/cli/blob/tested/skills/gws-gmail-read/SKILL.md',
+              description: 'The checkout tested installation and file contents only.'}},
           {name: 'flaky', description: 'No reply.', identifier: 'x/flaky', source: 'x', installable: true, reason: ''}]}; },
       installPublic: async (bot: string, identifier: string) => { w.calls.push(['install', bot, identifier]);
         if (identifier === 'x/flaky') throw new Error('lost reply'); },
@@ -4269,6 +4274,11 @@ test('skills drawer: one list has one switch for each skill of an owned agent', 
   await root.getByRole('searchbox', {name: 'Search skills'}).fill('off');
   await expect(root.getByRole('status').filter({hasText: 'off for this company'})).toBeVisible();
   await root.getByRole('searchbox', {name: 'Search skills'}).fill('web');
+  await expect(root.getByText('Official Hermes', {exact: true})).toBeVisible();
+  await expect(root.getByText('googleworkspace/cli', {exact: true})).toBeVisible();
+  await expect(root.getByRole('link', {name: 'Revision tested by Dezk'})).toHaveAttribute('href',
+    'https://github.com/googleworkspace/cli/blob/tested/skills/gws-gmail-read/SKILL.md');
+  await expect(root.getByText('The checkout tested installation and file contents only.')).toBeVisible();
   await root.getByRole('button', {name: 'Ask agent to install web'}).click();
   await expect(root.locator('.agent-skill').filter({hasText: 'web'})).toContainText('Installation requested.');
   await expect(root.getByRole('button', {name: 'Ask agent to install web'})).toBeDisabled();

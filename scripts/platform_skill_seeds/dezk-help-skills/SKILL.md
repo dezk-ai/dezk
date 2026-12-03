@@ -3,7 +3,7 @@ name: dezk-help-skills
 description: "Use skills in Dezk: /skills, a command for each skill, the Skills Hub, /learn, Your skills, updates and removal. Use for any question about adding, making or changing a skill."
 license: MIT
 metadata:
-  version: "1.1.17"
+  version: "1.1.18"
   author: Dezk
   dezk:
     edition: open
@@ -59,6 +59,9 @@ Reading a skill does not install or qualify it.
 The Skills list shows Platform and Company skills, and skills from the Skills Hub that you can add.
 Choose All, search the list and turn a skill on.
 For a public skill, choose Public and enter a search.
+The source label can show the publisher, an official Hermes skill, or a copy that comes with Hermes.
+Open Revision tested by Dezk to see the exact skill file from an install test.
+The test applies to that revision and only to the checks shown.
 Choose Ask to install on a result that you can install.
 Public skill installs are off unless the company turns them on, so do not promise an install.
 

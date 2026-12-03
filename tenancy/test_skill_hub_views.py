@@ -1,4 +1,6 @@
 """Member-facing scope and eligibility checks for the Skills Hub page."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
@@ -210,15 +212,30 @@ class SkillHubPageTests(TestCase):
     def test_only_explicit_public_query_reaches_native_worker(self, hub):
         row = {key: bundle('docx')[key] for key in ('name', 'description', 'identifier', 'source', 'trust_level')}
         row.update(publisher='', installable=True, install_reason='')
-        hub.return_value.search.return_value = [row, {**row, 'identifier': 'https://example.com/skill'}]
+        gmail = {**row, 'source': 'skills.sh', 'identifier': 'skills-sh/googleworkspace/cli/gws-gmail-read',
+                 'publisher': 'googleworkspace'}
+        bundled = {**row, 'source': 'skills.sh', 'identifier': 'skills-sh/nousresearch/hermes-agent/google-workspace',
+                   'publisher': 'nousresearch'}
+        hub.return_value.search.return_value = [row, {**row, 'identifier': 'https://example.com/skill'}, gmail,
+            {**gmail, 'identifier': 'skills-sh/other/cli/gws-gmail-read', 'publisher': 'other'}, bundled,
+            {**row, 'identifier': 'official/unknown', 'publisher': 'nousresearch'}]
         # ADR 0269: nothing leaves the install with no search, and the company's switch still holds the install.
         public = reverse('skills-public-json')
         self.assertEqual(self.client.get(public).json(), {'error': None, 'skills': []})
         hub.assert_not_called()
-        found = self.client.get(public, {'q': 'docx'}).json()['skills']
+        with TemporaryDirectory() as source, self.settings(SKILL_HUB={'source': source}):
+            for path in ('optional-skills/docx', 'skills/productivity/google-workspace'):
+                directory = Path(source, path)
+                directory.mkdir(parents=True)
+                (directory / 'SKILL.md').write_text('# Test skill\n')
+            found = self.client.get(public, {'q': 'docx'}).json()['skills']
         hub.return_value.search.assert_called_once_with('docx')
-        self.assertEqual([(row['identifier'], row['installable'], bool(row['reason'])) for row in found],
+        self.assertEqual([(row['identifier'], row['installable'], bool(row['reason'])) for row in found[:2]],
                          [('official/docx', False, True), ('https://example.com/skill', False, True)])
+        self.assertEqual([row['source_label'] for row in found], [
+            'Official Hermes', 'Public', 'googleworkspace/cli', 'other/cli', 'Hermes bundled copy available', 'Public'])
+        self.assertIn('/blob/705fb0ecac6f4249679958f6325b809b63fdde17/', found[2]['install_test']['url'])
+        self.assertEqual([row['name'] for row in found if row['install_test']], [gmail['name']])
         self.assertEqual(self.client.post(public).status_code, 405)
 
 
