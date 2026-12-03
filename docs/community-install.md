@@ -1,6 +1,7 @@
-# Install Dezk Community Edition on One Host
+# Full install of Dezk Community Edition on one host
 
-This guide tells how to install Dezk Community Edition, the open edition, on one Linux host.
+For a first install, use the [guided quick install](../README.md#quick-install) to select your model and download the verified release.
+Use this full guide to prepare the bundle yourself, build from source or manage an existing install.
 [The architecture](community-architecture.md) gives the parts that the install starts.
 
 This guide does not cover the commercial install of ADR 0234 or its upgrade, or a move to the commercial edition.
@@ -241,10 +242,16 @@ Give that digest in `--manifest-sha256` when you install the bundle.
 ## The command
 
 Copy the bundle directory to the host.
-Then run one command as root:
+This example uses a model you already have in Ollama.
+Set the values to the published manifest digest, your administrator email and a name from `ollama list`.
 
-```sh
-sudo bundle/dezk_community_install.sh bundle --manifest-sha256 <community.json SHA-256> --admin-email admin@example.com --company-name 'Example Ltd' --model-base-url http://127.0.0.1:11434 --model qwen3.8:27b-mtp-q4_K_M
+```bash
+read -rp 'Published community.json SHA-256: ' manifest_sha256
+read -rp 'Administrator email: ' admin_email
+read -rp 'Installed Ollama model name: ' model
+sudo bundle/dezk_community_install.sh bundle \
+  --manifest-sha256 "$manifest_sha256" --admin-email "$admin_email" \
+  --model-kind ollama --model-base-url http://127.0.0.1:11434 --model "$model"
 ```
 
 Give `--admin-email` with the email address of the first company administrator.
@@ -273,7 +280,10 @@ After this check, the script uses only the copy, and it removes the copy when it
 The copy needs free disk space for one more bundle while the script runs.
 
 The script also checks all the options, the model key and the install on the host before the first package or host change.
-Give `--model-kind openai` and `--model-key-env NAME` for an endpoint that needs a key; the key goes only to the open secret store.
+For another model server, set `--model-kind` to `ollama`, `llama-server`, `openai` or `anthropic` and give its base URL and exact model ID.
+Use `openai` for an OpenAI-compatible API.
+For Anthropic, use `https://api.anthropic.com`.
+For an API that requires a key, add `--model-key-env NAME` and supply the key as described below.
 Give the key with `--model-key-file PATH`, or in the environment variable NAME.
 We recommend `--model-key-file`.
 For the variable, set NAME in your shell and run `sudo --preserve-env=NAME`.

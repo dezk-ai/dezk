@@ -7,6 +7,35 @@ The agent loop runs on the host, outside the member's computer, so an agent keep
 Dezk Community Edition is the open edition of Dezk, under the Apache License 2.0.
 A commercial edition adds plugins for compliance, scale and integration with company systems on the same core.
 
+<a id="install"></a>
+<a id="requirements"></a>
+
+## Quick install
+
+Use a fresh Ubuntu 24.04 x86-64 host with KVM, cgroup v2, 8 processors, 16 GiB of memory and 40 GiB of free disk space.
+Allow more memory and disk space if the host also runs your model.
+Have a tool-capable model ready in Ollama or on a model server the host can reach.
+For a hosted API, have the model ID and API key ready.
+
+Run this command in a terminal on the host:
+
+```sh
+curl -fsSL --proto '=https' --proto-redir '=https' \
+  https://dezk.ai/community/quick-setup/install.sh -o dezk-community-setup.sh &&
+  bash dezk-community-setup.sh
+```
+
+Choose your model and enter your administrator email.
+Setup checks the model catalog, downloads the release, verifies its files and runs the installer with sudo.
+Open the one-time link it prints to set your password and enroll your authenticator.
+The [quick setup guide](https://dezk.ai/community/quick-setup/) shows how to connect from another computer and try your first agent.
+If you need a model, start with [Choose a model](https://dezk.ai/community/quick-setup/#choose-model).
+
+## Full install
+
+Use the [full install guide](docs/community-install.md) to prepare and verify a bundle yourself, supply credentials from a protected file, or change host settings.
+It also covers building from source and upgrading an existing install.
+
 ## How a turn runs
 
 ```mermaid
@@ -59,21 +88,6 @@ These are design rules of the edition, not a security guarantee: no external sec
 
 These are in the commercial edition, or not built:
 single sign-on and SCIM, OAuth connectors (Google Workspace, Microsoft 365, sign-in to MCP servers), audit records and their export, a KMS for the keys of stored conversations and disks (the Community Edition keeps its keys in files on the same host), backup and restore of computers, snapshots and hibernation, computer density (more computers on a host than their declared memory), more than one company in an install, usage and spend limits, the desktop application, VPN access to internal networks, and the AWS fleet.
-
-## Requirements
-
-- One Linux host with Ubuntu 24.04 on x86_64 and KVM (`/dev/kvm`).
-- At least 16 GiB of memory, 8 processors and 40 GiB of free disk space.
-- A model endpoint of your choice, such as an OpenAI-compatible server. The edition ships no model.
-
-## Install
-
-See [the install guide](docs/community-install.md).
-See [the architecture](docs/community-architecture.md) for the parts of an install and the decision records that describe them.
-One command installs the database, the computers and the web service from a bundle, and prints a one-time set-up link for the first administrator.
-Each dezk release publishes a ready Community bundle, its guest image and its kernel, with their SHA-256 digests, on the Releases page of this repository.
-Download the bundle and check its digest as [Get a bundle](docs/community-install.md#get-a-bundle) says.
-To build the bundle yourself, see [Build a bundle from source](docs/community-install.md#build-a-bundle-from-source).
 
 ## Security
 
