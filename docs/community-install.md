@@ -543,6 +543,7 @@ The check signs in as the synthetic member, so it refuses an install with a firs
 ## Public skills
 
 The installer stages the Public Skills runtime from the pinned Hermes files in the release.
+The staged release check compares those files with the digest recorded during extraction.
 A connected install searches the public hub when a member types a query in Skills > Public.
 An administrator can turn Public Skills off for the company.
 
