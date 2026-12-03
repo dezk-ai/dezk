@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 from django.test import SimpleTestCase
 
 from .firecracker import ProviderDenied
-from .skill_hub import WORKER, SkillHub, SkillHubRefused, SkillHubUnavailable, hub_config, hub_from_config
+from .skill_hub import (WORKER, SkillHub, SkillHubRefused, SkillHubUnavailable, bundled_web_hub_environment,
+                        hub_config, hub_from_config)
 
 
 def hub_index(signer, key, payload):
@@ -85,6 +86,18 @@ class SkillHubAdapterTests(SimpleTestCase):
 
     def test_configuration_is_closed_and_absent_means_no_hub(self):
         self.assertIsNone(hub_from_config(None))
+        with TemporaryDirectory() as directory:
+            release = Path(directory)
+            source = release / 'source'
+            hub = release / 'web-skill-hub/opt'
+            self.assertEqual(bundled_web_hub_environment(source), {})
+            (hub / 'hermes-agent').mkdir(parents=True)
+            self.assertEqual(bundled_web_hub_environment(source), {})
+            (hub / 'hermes-runtime/site-packages').mkdir(parents=True)
+            self.assertEqual(bundled_web_hub_environment(source), {
+                'SKILL_HUB_PYTHON': str(source / '.venv/bin/python'),
+                'SKILL_HUB_SOURCE': str(hub / 'hermes-agent'),
+                'SKILL_HUB_PACKAGES': str(hub / 'hermes-runtime/site-packages')})
         good = {'python': '/usr/bin/python3', 'source': '/opt/hermes-agent', 'home': '/var/lib/x'}
         self.assertEqual(hub_config(good)['timeout'], 90.)
         self.assertEqual(hub_config({**good, 'packages': '/opt/p', 'timeout': 30})['timeout'], 30.)

@@ -847,6 +847,16 @@ def extract(archive, target):
         source.extractall(target, filter='data')
 
 
+def stage_web_skill_hub(release, source, edition):
+    """Use the verified desktop image's pinned Hermes Python modules for Public search."""
+    image = release / 'artifacts/desktop.squashfs'
+    if digest(image) != pinned_hash(source, *edition.root_pin(source)):
+        fail('The desktop image does not match the Hermes source pin.')
+    subprocess.run(['unsquashfs', '-no-xattrs', '-quiet', '-no-progress', '-processors', '2',
+                    '-d', str(release / 'web-skill-hub'), str(image),
+                    'opt/hermes-agent', 'opt/hermes-runtime/site-packages'], check=True)
+
+
 def stage(args, edition=OPEN):
     if os.geteuid() != 0:
         fail('Trusted root invocation required for host installation.')
@@ -886,6 +896,8 @@ def stage(args, edition=OPEN):
     subprocess.run([str(source / '.venv/bin/python'), '-m', 'pip', 'install',
                     '--no-index', '--find-links', str(wheelhouse), *requirement_arguments(source, edition),
                     str(wheels[0]) + edition.extras], check=True)
+    if edition.name == 'open' and args.guest_artifacts:
+        stage_web_skill_hub(release, source, edition)
     (release / 'release.json').write_bytes((bundle / 'release.json').read_bytes())
     content_ready = stage_content(bundle, release, manifest) if set(FILES_FT) <= set(manifest['files']) else False
     normalize_public_permissions(release)
@@ -1030,6 +1042,11 @@ def check_staged_release(release, expected_sha256, *, require_ready=True, guest_
                                         or item.stat().st_size != recorded['bytes']
                                         or digest(item) != recorded['sha256'])):
             fail('Staged pinned artifact is missing or changed.')
+    if edition.name == 'open' and guest_artifacts:
+        hub = release / 'web-skill-hub/opt'
+        if not (hub / 'hermes-agent/tools/skills_hub_search.py').is_file() or not (
+                hub / 'hermes-runtime/site-packages/httpx/__init__.py').is_file():
+            fail('The staged Public Skills runtime is missing.')
     operations = release / 'operations.json'
     if (not operations.is_file() or operations.stat().st_size != document['files']['operations.json']['bytes']
             or digest(operations) != document['files']['operations.json']['sha256']):

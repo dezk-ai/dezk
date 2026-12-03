@@ -540,6 +540,12 @@ The check reads only the processes of that world.
 Its report gives the process ID and the service name of each such process, and no command line.
 The check signs in as the synthetic member, so it refuses an install with a first administrator, which has no such member.
 
+## Public skills
+
+The installer stages the Public Skills runtime from the pinned Hermes files in the release.
+A connected install searches the public hub when a member types a query in Skills > Public.
+An administrator can turn Public Skills off for the company.
+
 ## The release checkout
 
 The release checkout (ADR 0268) runs a short list of checks through the product of a running install, as a member of a test company.
