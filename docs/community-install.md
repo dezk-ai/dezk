@@ -12,11 +12,13 @@ It does not cover a build of the desktop guest image or the guest kernel: a buil
 
 ## Requirements
 
-- Ubuntu 24.04 on x86_64, with no earlier Dezk install.
+- A fresh x86-64 host running Ubuntu 24.04 or 26.04 LTS.
+  On Ubuntu 26.04, use a release whose installer lists 26.04 in its help.
+  Release `2026.12.3.9` requires Ubuntu 24.04.
 - KVM: the device `/dev/kvm`. On a virtual machine, nested virtualization must be on.
-- The unified cgroup v2 hierarchy (the Ubuntu 24.04 default).
+- The unified cgroup v2 hierarchy.
 - At least 16 GiB of memory, 8 processors and 40 GiB of free disk space. The check used 24 GiB, 8 processors and 120 GiB.
-- Access to the Ubuntu 24.04 repositories that the host already uses, for the Ubuntu base packages only.
+- Access to the package repositories for the host’s Ubuntu release.
 - A Community Edition bundle directory (see the next section).
 - A model endpoint of your choice. The edition ships no model.
 
@@ -33,7 +35,7 @@ The bundle holds these items:
 - `dezk_community_install.sh`, from the release source.
 - `community/firecracker/`: the Firecracker 1.17.0 and jailer binaries from the GitHub release archive. The builder checks the archive digest and the binary digests against the release pins.
 - `community/smoke/`: the diagnostic guest root and kernel from the public Firecracker CI bucket, checked against the release pins.
-- `community/debs/`: the PostgreSQL 18 packages for Ubuntu 24.04 amd64 that only the PostgreSQL apt repository has, checked against the SHA-256 in the repository index. A dependency that an Ubuntu 24.04 repository can satisfy is not in the bundle.
+- `community/debs/`: the PostgreSQL 18 packages for Ubuntu 24.04 amd64 that only the PostgreSQL apt repository has, checked against the SHA-256 in the repository index. A 26.04 host uses its distribution’s PostgreSQL 18 server and client packages instead.
 - `community.json`: the digest of `release.json`, and the size, SHA-256 and source address of each file in `community/`.
 
 ## Get a bundle
@@ -334,7 +336,10 @@ A second run of the script on the same host stops with no change while the first
 ## What the script installs
 
 1. The Ubuntu base packages from the host's Ubuntu repositories: `nftables`, `iproute2`, `cryptsetup`, `squashfs-tools`, `e2fsprogs`, `ca-certificates`, `openssl`, `acl`, `sudo`, `procps` and `python3`, and the Ubuntu packages that PostgreSQL needs.
-2. PostgreSQL 18 from the bundle's `community/debs/`. The script adds no apt repository and no apt key. It stops if an apt step changes the apt sources.
+2. On Ubuntu 24.04, PostgreSQL 18 comes from the verified files in `community/debs/`.
+   On Ubuntu 26.04, it comes from the host’s Ubuntu repositories.
+   The installer adds no apt repository or key.
+   It stops if an apt step changes the apt sources.
 3. The system accounts `postgres` (uid 600) and `agent-platform-model` (uid 601), and the host model gate `/var/lib/agent-platform-local-model/host.db`.
 4. The host settings: IPv4 forwarding, a `needrestart` rule that does not restart the database or the service, and, on a virtual machine only, transparent huge pages set to `always`.
 5. The release, staged by the release's own stager under `/var/lib/dezk/runtime/releases/<commit>`: the source, the portable CPython 3.14 and the free-threaded CPython, the virtual environments from the bundle's wheels with no index, the desktop guest image and kernel, and the noVNC browser client.

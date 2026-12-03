@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Install Dezk Community Edition on one clean Ubuntu 24.04 host with KVM (docs/editions.md decision 6).
+# Install Dezk Community Edition on one clean Ubuntu 24.04 or 26.04 host with KVM (docs/editions.md decision 6).
 #
 #   sudo ./dezk_community_install.sh BUNDLE [options]
 #   sudo ./dezk_community_install.sh BUNDLE --upgrade [--manifest-sha256 HEX]
 #
 # BUNDLE is a local Community Edition bundle directory that scripts/dezk_community_bundle.py wrote: the
 # release bundle files, community.json and community/ (Firecracker, the diagnostic guest image and the
-# PostgreSQL 18 packages). The install fetches none of these. The script:
+# PostgreSQL 18 packages used on 24.04). The script:
 #   1. copies each file that community.json and release.json name into a root-only folder and verifies the
 #      copy before any other change, and then uses only the copy; it checks the options and what the host
 #      holds; then it installs the Ubuntu base packages from the host's Ubuntu repositories and PostgreSQL 18
-#      from the bundle; it adds no apt repository;
+#      from the bundle on 24.04 or the Ubuntu repositories on 26.04; it adds no apt repository;
 #   2. stages the release with the release's own stager;
 #   3. installs the pinned Firecracker and the pinned diagnostic guest image from the bundle;
 #   4. creates a loopback TLS PostgreSQL cluster and a root-only operator profile;
@@ -171,7 +171,11 @@ fi
 check_host() {
   [ "$(id -u)" = 0 ] || fail 'Run as root.'
   . /etc/os-release
-  [ "${ID:-}" = ubuntu ] && [ "${VERSION_ID:-}" = 24.04 ] || fail "This installer supports Ubuntu 24.04 only, not ${PRETTY_NAME:-unknown}."
+  case "${ID:-}:${VERSION_ID:-}" in
+    ubuntu:24.04) bundled_postgresql=1 ;;
+    ubuntu:26.04) bundled_postgresql=0 ;;
+    *) fail "This installer supports Ubuntu 24.04 and 26.04, not ${PRETTY_NAME:-unknown}." ;;
+  esac
   [ "$(uname -m)" = x86_64 ] || fail 'The pinned Firecracker and guest images are x86_64 only.'
   [ -c /dev/kvm ] || fail 'No /dev/kvm: the host must support KVM (or nested virtualization).'
   [ "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs ] || fail 'The host must use the unified cgroup v2 hierarchy.'
@@ -396,7 +400,7 @@ EOF
 
 apt_sources() {
   # The names and bytes of each apt source file that exists. A host can have
-  # only the deb822 sources of Ubuntu 24.04 and no sources.list, or an empty sources.list.d.
+  # only deb822 sources and no sources.list, or an empty sources.list.d.
   local file files=()
   for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
     [ ! -f "$file" ] || files+=("$file")
@@ -522,13 +526,17 @@ install_packages() {
     || echo 'create_main_cluster = false' >> /etc/postgresql-common/createcluster.conf
   export DEBIAN_FRONTEND=noninteractive
   # Only the host's own Ubuntu repositories serve apt: the script adds no repository, and it stops when an
-  # apt step changed the configured sources. PostgreSQL 18 comes from the verified bundle files.
+  # apt step changed the configured sources. The bundled PostgreSQL packages are for 24.04 only.
   local sources
   sources=$(apt_sources)
   apt-get update -q
   apt-get install -y -q --no-install-recommends \
     nftables iproute2 cryptsetup squashfs-tools e2fsprogs ca-certificates openssl acl sudo procps python3
-  apt-get install -y -q --no-install-recommends "$bundle"/community/debs/*.deb
+  if [ "$bundled_postgresql" = 1 ]; then
+    apt-get install -y -q --no-install-recommends "$bundle"/community/debs/*.deb
+  else
+    apt-get install -y -q --no-install-recommends "postgresql-$PG_VERSION" "postgresql-client-$PG_VERSION"
+  fi
   [ "$(apt_sources)" = "$sources" ] || fail 'An apt step changed the apt sources; the installer adds no apt repository.'
   systemctl disable --now postgresql.service 2> /dev/null || true
   log "packages installed: PostgreSQL $(dpkg-query -W -f='${Version}' postgresql-$PG_VERSION)"

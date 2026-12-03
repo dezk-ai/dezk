@@ -1516,6 +1516,39 @@ class CommunityUpgradeTests(SimpleTestCase):
                 text = text.replace(old, new)
             return subprocess.run(['bash', '-c', text], capture_output=True, text=True, timeout=60,
                                   env={'PATH': '/usr/bin:/bin', **(env or {})})
+        # Only Noble uses the bundled PGDG packages. Resolute gets PostgreSQL 18
+        # from Ubuntu. Unsupported hosts refuse before apt or any host change.
+        host_bundle = root / 'host-package-fixture'
+        host_debs = host_bundle / 'community/debs'
+        host_debs.mkdir(parents=True)
+        (host_debs / 'noble.deb').touch()
+        (host_bundle / 'community.json').write_text('{}')
+        apt_log = root / 'apt-invocations'
+        os_release = root / 'os-release'
+        for distro, version, expected in (
+                ('ubuntu', '24.04', str(host_debs / 'noble.deb')),
+                ('ubuntu', '26.04', 'postgresql-18 postgresql-client-18'),
+                ('ubuntu', '25.10', None), ('debian', '26.04', None)):
+            with self.subTest(host=(distro, version)):
+                apt_log.unlink(missing_ok=True)
+                os_release.write_text(f'ID={distro}\nVERSION_ID={version}\n')
+                result = shell(
+                    f'bundle={host_bundle}\nPG_VERSION=18\n'
+                    'id() { echo 0; }\nuname() { echo x86_64; }\nstat() { echo cgroup2fs; }\n'
+                    'getent() { return 0; }\napt_sources() { echo sources; }\n'
+                    f'apt-get() {{ echo "$*" >> {apt_log}; }}\n'
+                    'systemctl() { :; }\ndpkg-query() { echo 18; }\ncheck_host\ninstall_packages\n',
+                    'check_host', 'install_packages', replace=(
+                        ('/etc/os-release', str(os_release)), ('/dev/kvm', '/dev/null'),
+                        ('/etc/postgresql-common', str(host_bundle / 'postgresql-common'))))
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('supports Ubuntu', result.stderr)
+                    self.assertFalse(apt_log.exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(apt_log.read_text().splitlines()[-1],
+                                     f'install -y -q --no-install-recommends {expected}')
         # A failed snapshot must prevent replacement even inside the conditional used by install_guest_tools.
         with self.subTest(case='host copy failed'):
             evidence = root / 'backup-check'
@@ -1791,7 +1824,7 @@ class CommunityUpgradeTests(SimpleTestCase):
                               (['--model-base-url', 'http://m', '--model', 'm', '--model-key-env', 'PATH'],
                                '--model-key-env PATH is a name that the script or a command uses'),
                               (['--model-base-url', 'http://m', '--model', 'm', '--model-key-env', 'KEY'],
-                               'Run as root|Ubuntu 24.04 only|No bundle directory')):
+                               'Run as root|supports Ubuntu|No /dev/kvm|No bundle directory')):
             result = subprocess.run(['bash', str(SCRIPTS / 'dezk_community_install.sh'), str(hard / 'none'), *argv],
                                     capture_output=True, text=True, timeout=30, env={'PATH': '/usr/bin:/bin', 'KEY': 'k'})
             with self.subTest(argv=argv):

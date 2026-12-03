@@ -20,7 +20,8 @@ digest and the size and SHA-256 of each added file; the operator checks the dige
 
 The build fetches from the network; the install does not fetch these pieces. A dependency that an Ubuntu 24.04
 repository (noble, noble-updates or noble-security; main or universe) can satisfy is not bundled: the
-install takes it from Ubuntu. This is a packaging step, not a security boundary.
+install takes it from Ubuntu. On a 26.04 host, Ubuntu also supplies PostgreSQL 18.
+This is a packaging step, not a security boundary.
 """
 import argparse
 import gzip
@@ -243,7 +244,7 @@ def build(release, output):
     document = {'schema': 1, 'release_commit': manifest['release_commit'],
                 'release_manifest_sha256': file_sha256(release / 'release.json'),
                 'firecracker_version': version, 'postgresql_version': PG_VERSION,
-                'ubuntu': '24.04 amd64', 'files': dict(sorted(added.items()))}
+                'ubuntu': '24.04 or 26.04 amd64', 'files': dict(sorted(added.items()))}
     (work / 'community.json').write_text(json.dumps(document, indent=1, sort_keys=True) + '\n')
     work.rename(output)
     return {'bundle': str(output), 'community_sha256': file_sha256(output / 'community.json'),
