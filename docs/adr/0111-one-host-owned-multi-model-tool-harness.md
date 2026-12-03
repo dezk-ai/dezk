@@ -37,6 +37,15 @@ Only the wire changes, as pinned Hermes builds it in its `codex_responses` mode 
 GPT-6 Sol and GPT-6 Luna stay on Chat Completions.
 This amendment does not cover `previous_response_id`, stored responses, reasoning summaries, or provider-side tools.
 
+## Amendment — 2026-12-02: default step limit
+
+The host uses 50 steps per turn when the model and its family give no step limit.
+An explicit model setting takes precedence over its family limit.
+The host binds the limit at admission.
+Existing turn records keep their stored limit.
+An older record without a limit still means eight steps.
+This amendment changes only the fallback step limit.
+
 ## Status review — 2026-10-24
 
 The product owner accepted this record because the family presentation resolution and the exact-identifier family records are built.

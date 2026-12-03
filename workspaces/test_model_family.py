@@ -165,7 +165,10 @@ class FamilyRoundLimitTests(TestCase):
     """ADR 0024 amendment 2026-09-26: a family chooses a turn's round limit within 100 (2026-11-14)."""
 
     def test_the_round_limit_is_optional_and_within_the_platform_maximum(self):
-        self.assertEqual(Presentation('f', 1).round_limit, 8)
+        neutral = resolve('openai-chat', 'self-hosted-test-model')
+        self.assertEqual(neutral.round_limit, 50)
+        updated, _ = model_family.with_turn_limits(neutral, {'rounds': 24})
+        self.assertEqual(updated.round_limit, 24)
         for value in (2, 12, 16, 32, 100):
             self.assertEqual(Presentation('f', 1, max_rounds=value).round_limit, value)
         for value in (0, 1, 101, True, 12.0, '12'):
@@ -196,8 +199,7 @@ class FamilyRoundLimitBrokerTests(ModelBrokerV2Fixture):
     @staticmethod
     def profile(max_rounds=None):
         profile = ToolProfile()
-        if max_rounds is not None:
-            profile.presentation = Presentation('qwen-flash', 1, max_rounds=max_rounds)
+        profile.presentation = Presentation('qwen-flash', 1, max_rounds=max_rounds)
         return profile
 
     def reading_broker(self, profile, rounds):
@@ -216,8 +218,14 @@ class FamilyRoundLimitBrokerTests(ModelBrokerV2Fixture):
 
 
     async def test_a_ledger_without_attempts_for_the_whole_turn_is_refused(self):
+        transport, broker = self.reading_broker(self.profile(), 1)
+        self.assertEqual(broker.round_limit, 50)
+        self.assertEqual(await self.run_rounds(broker, 1), ['tool_results_required'])
+        self.assertEqual(len(transport.calls), 1)
+        self.assertEqual(self.turn_row(), (2, 'active', 50))
+        self.ledger = self.model_ledger(attempts=10)
         with self.assertRaisesRegex(ProviderDenied, 'attempts'):
-            self.broker(BatchTransport([]), profile=self.profile(12))
+            self.broker(BatchTransport([]), profile=self.profile())
         self.broker(BatchTransport([]), profile=self.profile(9))
 
     async def test_the_limit_bound_at_admission_survives_a_later_profile_change(self):
@@ -226,7 +234,7 @@ class FamilyRoundLimitBrokerTests(ModelBrokerV2Fixture):
         broker.turn('trusted')
         self.assertEqual(await self.run_rounds(broker, 2), ['tool_results_required'] * 2)
         # The same profile version presenting another limit cannot join the turn.
-        others = [self.reading_broker(self.profile(changed), 0)[1] for changed in (None, 13)]
+        others = [self.reading_broker(self.profile(changed), 0)[1] for changed in (8, 13)]
         for other in others:
             with self.assertRaisesRegex(ProviderDenied, 'round limit'):
                 other.turn('trusted')

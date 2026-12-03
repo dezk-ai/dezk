@@ -56,7 +56,7 @@ from .tool_provenance import (BROWSER_PAGE_CONTENT_TOOLS, BROWSER_TOOL_NAMES, br
 from .model_family import Presentation
 from .model_follow_through import RepeatedProse
 from .model_protocol import call_observer
-from .model_protocol import (CORRECTION_LIMITS, MODEL_CORRECTION_LIMIT, DEFAULT_ROUNDS, DEFAULT_RUN_SECONDS, MAX_DECLARED_TOOLS, MAX_FRAME_BYTES, MAX_RECORD_BYTES,
+from .model_protocol import (CORRECTION_LIMITS, MODEL_CORRECTION_LIMIT, DEFAULT_ROUNDS, DEFAULT_RUN_SECONDS, DEFAULT_TURN_ROUNDS, MAX_DECLARED_TOOLS, MAX_FRAME_BYTES, MAX_RECORD_BYTES,
                              LEGACY_ANSWER_BYTES, LEGACY_ARGUMENT_BYTES, MAX_ROUND_ARGUMENT_BYTES, _encoded_size,
                              MAX_ROUNDS, MAX_RUN_SECONDS, UNAVAILABLE_DECLARATION, UNAVAILABLE_TOOL, UndeclaredModelTool, build_plugin_frame, round_limit_checked,
                              MAX_HOST_TOOLS, MAX_TOOLS, MAX_TOOL_BYTES, MAX_TOOL_CALLS, NAME,
@@ -2348,7 +2348,7 @@ class ModelBroker:
         # platform maximum; a profile without a family presentation keeps the default.
         presentation = getattr(profile, 'presentation', None)
         self.round_limit = round_limit_checked(
-            presentation.round_limit if isinstance(presentation, Presentation) else DEFAULT_ROUNDS)
+            presentation.round_limit if isinstance(presentation, Presentation) else DEFAULT_TURN_ROUNDS)
         # ADR 0250 "Corrections" states where a turn's correction limit comes from.
         if correction_limit is None:
             # Owner, 2026-11-17: no fixed cap by default. Each correction after the first still needs a tool
@@ -6004,8 +6004,7 @@ class ModelBroker:
             'alignment_digest': alignment_digest, 'payload_digest': payload_digest,
         }
         if round_limit != DEFAULT_ROUNDS:
-            # The turn's bound round limit; a default turn's reservation keeps its
-            # earlier exact shape.
+            # A missing limit in this record denotes the original eight-round bound.
             metadata['round_limit'] = round_limit
         if getattr(self, '_catalog', None) is not None:
             metadata['catalog_revision'] = self._catalog.revision

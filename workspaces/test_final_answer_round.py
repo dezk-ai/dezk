@@ -27,7 +27,7 @@ class FinalAnswerRoundTests(ModelBrokerV2Fixture):
             *[completed(tool_event(str(uuid4()), 'connector.mail.read', {})) for _ in range(DEFAULT_ROUNDS - 1)],
             completed(text_event('Done. Coverage is limited to the messages read.'))])
         profile = ToolProfile()
-        profile.presentation = Presentation('f', 1, final_notice_in_turn=in_turn)
+        profile.presentation = Presentation('f', 1, max_rounds=DEFAULT_ROUNDS, final_notice_in_turn=in_turn)
         broker = self.broker(transport, host_tools=tools, profile=profile)
         await self.run_tool_rounds(broker, [])
         await broker.respond_v2('trusted', self.request(DEFAULT_ROUNDS), deliver=self.deliver)
@@ -158,7 +158,7 @@ class FinalAnswerRoundTests(ModelBrokerV2Fixture):
         # A final round without tool declarations: Qwen wrote its call as text (live run, 2026-11-14).
         self.setUp()
         profile = ToolProfile()
-        profile.presentation = Presentation('f', 1, final_tools=False)
+        profile.presentation = Presentation('f', 1, max_rounds=DEFAULT_ROUNDS, final_tools=False)
         await self.assert_empty_final_answer([text_event(
             '<tool_call>\n<function=file.show>\n<parameter=path>\n/run/workspace/home/a.pptx\n'
             '</parameter>\n</function>\n</tool_call>')], profile)
