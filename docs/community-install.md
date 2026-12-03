@@ -588,6 +588,11 @@ Then run the checkout:
 
 Add `--public-mcp-check` to also run the `mcp` and `admin` checks.
 
+For release qualification, add `--public-skills-check` to check the Public filter in Skills.
+The checkout sends the fixed query `google` through the same search route as the Public filter.
+The `skills` check fails if the hub is off, is unavailable, or returns no named results.
+This search does not install a skill.
+
 It prints one line for each check, the release that the About box shows, and `PASS` or `FAIL`.
 The report file holds the same results.
 The checkout makes the agents Checkout one and Checkout two the first time, and it keeps them.
