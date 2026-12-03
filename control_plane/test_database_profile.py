@@ -1550,6 +1550,47 @@ class CommunityUpgradeTests(SimpleTestCase):
             with self.subTest(failed_backup=name):
                 self.assertEqual((result.returncode, failed.exists(), (folder / 'activated').exists()), (1, False, False))
                 self.assertEqual((folder / 'copies').read_text().splitlines()[-1], str(failed))
+        with self.subTest(case='admin link uses the installed address'):
+            path = root / 'setup-origin-state'
+            (path / 'operator').mkdir(parents=True)
+            (path / 'pins').mkdir()
+            (path / 'pins/first-administrator').write_text('administrator')
+            link = path / 'operator/first-administrator-link'
+            for origin, address in (('', 'https://127.0.0.1:18443'),
+                                    ('https://dezk.example.test', 'https://dezk.example.test')):
+                import dezk_open
+                for action in ('install', 'start'):
+                    argv = [action, '--state-root', '/var/lib/agent-platform/state/community',
+                            '--root', '/var/tmp/setup-origin-run']
+                    if action == 'install':
+                        argv.extend(['--synthetic-member', '--operator-profile', str(root / 'profile'),
+                                     '--database', 'dezk_community'])
+                    if origin:
+                        argv.extend(['--public-origin', origin])
+                    with patch.object(dezk_open.os, 'geteuid', return_value=0), patch.object(
+                            dezk_open, action, side_effect=dezk_open.world_options):
+                        options = dezk_open.main(argv)
+                    self.assertEqual('--public-origin' in options, bool(origin))
+                    if origin:
+                        self.assertEqual(options[options.index('--public-origin') + 1], origin)
+                first_path = '/accounts/invitation/password/?invitation=first-test-token'
+                second_path = '/accounts/invitation/password/?invitation=reissued-test-token'
+                link.write_text(first_path)
+                result = shell(
+                    f'STATE_ROOT={path}\nCONFIG={path}/community.env\nRUN_PARENT={root}\n'
+                    f'source={root}/source\nrelease={root}/release\nSMOKE={root}/smoke\n'
+                    f'port=18443 reserve=4 public_origin={origin!r}\n'
+                    f'RUN_ROOT_FILE={root}/run-root\nUNIT=fixture\n'
+                    'id() { echo 0; }\ntake_lock() { :; }\nunfinished_upgrade() { :; }\n'
+                    f'systemctl() {{ :; }}\nwait_ready() {{ echo "{second_path}" > "{link}"; }}\n'
+                    'write_config\nprint_admin_link\npublic_origin=\nreissue_link\n',
+                    'world_options', 'write_config', 'installed_option', 'print_admin_link', 'reissue_link',
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(address + first_path, result.stdout)
+                self.assertIn(address + second_path, result.stdout)
+                self.assertEqual('quick-setup/#remote-access' in result.stdout, not origin)
+                self.assertFalse(link.exists())
         with self.subTest(case='admin link after failed rollback'):
             admin_state = root / 'admin-state'
             (admin_state / 'pins').mkdir(parents=True)
@@ -1741,6 +1782,11 @@ class CommunityUpgradeTests(SimpleTestCase):
                               (['--model-key-file', '/k'], '--model-key-file needs --model-key-env'),
                               (['--upgrade', '--port', '18500'], 'An upgrade keeps the port'),
                               (['--port', '70000'], 'from 1 to 65535'),
+                              (['--public-origin', 'http://dezk.example.test'], 'an HTTPS address'),
+                              (['--public-origin', 'https://user@dezk.example.test'], 'an HTTPS address'),
+                              (['--public-origin', 'https://dezk.example.test/path'], 'an HTTPS address'),
+                              (['--public-origin', 'https://dezk.example.test:65536'], 'from 1 to 65535'),
+                              (['--upgrade', '--public-origin', 'https://dezk.example.test'], 'keeps the installed'),
                               (['--manifest-sha256', 'abc'], '64 lowercase hex digits'),
                               (['--model-base-url', 'http://m', '--model', 'm', '--model-key-env', 'PATH'],
                                '--model-key-env PATH is a name that the script or a command uses'),
