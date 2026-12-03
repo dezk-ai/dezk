@@ -336,9 +336,9 @@ class BrokerTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, IsolatedAsy
         self.chunks, self.terminals, self.audit_events, self.calls = [], [], [], []
         self.raw = frame(text='answer', thinking='hidden') + frame(done=True, done_reason='stop', prompt_eval_count=12, eval_count=3)
 
-    def open_ledger(self, initialize=False):
+    def open_ledger(self, initialize=False, *, attempts=None):
         """With `initialize`, a new namespace; without it, the same namespace as a restarted process."""
-        return self.model_ledger(budget=CAPACITY * 10) if initialize else self.reopen_ledger()
+        return self.model_ledger(budget=CAPACITY * 10, attempts=attempts) if initialize else self.reopen_ledger()
 
     def audit(self, request):
         self.audit_events.append(deepcopy(request))
@@ -462,13 +462,18 @@ class BrokerTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, IsolatedAsy
         self.assertEqual(self.audit_events[-1]['outcome'], 'failed')
 
     async def test_attempt_quota_is_durable_and_denies_eleventh_effect(self):
+        from .model_family import Presentation
+        self.ledger.close()
+        self.ledger = self.open_ledger(True, attempts=10)
+        profile = TextProfileV1()
+        profile.presentation = Presentation('neutral', max_rounds=8)
         for _ in range(10):
             self.grant['message'] = str(uuid4())
-            self.assertEqual(await self.broker().respond('trusted', self.request), 'completed')
+            self.assertEqual(await self.broker(profile=profile).respond('trusted', self.request), 'completed')
         self.ledger.close()
         self.ledger = self.open_ledger()
         self.grant['message'] = str(uuid4())
-        self.assertEqual(await self.broker().respond('trusted', self.request), 'denied')
+        self.assertEqual(await self.broker(profile=profile).respond('trusted', self.request), 'denied')
         self.assertEqual(len(self.calls), 10)
 
     async def test_cancellation_closes_pending_provider_and_records_uncertainty(self):

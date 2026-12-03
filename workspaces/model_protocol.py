@@ -67,7 +67,9 @@ MAX_PROGRAMMATIC_READS = 24
 # one turn's limit at admission, and a tool round at that limit becomes the
 # round-limit outcome instead of another provider call.
 MAX_ROUNDS = 100
-# The turn limit when the family sets none: the original eight-round bound.
+# The turn limit when neither a model nor its family sets one.
+DEFAULT_TURN_ROUNDS = 50
+# The original audit record omits round_limit when the bound is eight.
 DEFAULT_ROUNDS = 8
 MIN_ROUND_LIMIT = 2
 # ADR 0024 amendment 2026-10-04: one admitted turn's run time. The host binds a

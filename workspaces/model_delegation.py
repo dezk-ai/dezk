@@ -186,6 +186,7 @@ def _child_broker(parent, channel, grant, key, task, base):
     child.context_preload, child.assistant, child._catalog = False, None, None
     child._initial_grant = child._initial_context = child._compacted = None
     child._turn_images = None
+    child._uses_default_round_limit = False
     child.round_limit = parent.round_limit - 1
     # A child records no round timings, so its rounds never took the time pacing, and children that
     # kept calling tools ran the turn out of time before the parent could answer (an install, 2026-11-21).

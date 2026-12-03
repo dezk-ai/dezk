@@ -103,7 +103,7 @@ class EndpointShapeTests(TestCase):
         neutral = select_endpoint_profile({**LLAMA, 'rounds': 12})
         self.assertEqual([(p.presentation.round_limit, p.presentation.run_limit, p.version.split('+', 1)[-1] if '+r' in p.version else '')
                           for p in (limited, plain, neutral)],
-                         [(40, 600, limited.version.split('+', 1)[-1]), (8, 300, ''), (12, 300, 'rounds-12')])
+                         [(40, 600, limited.version.split('+', 1)[-1]), (50, 300, ''), (12, 300, 'rounds-12')])
         self.assertTrue(limited.version.endswith('+rounds-40+time-600'))
         # ADR 0289: a self-hosted model's sampling replaces the family's on the wire, and the version records it.
         sampled = select_endpoint_profile({**LLAMA, 'sampling': {'top_k': 40, 'temperature': 0.6}})

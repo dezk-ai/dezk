@@ -10,6 +10,7 @@ import psycopg
 from psycopg import sql
 
 from workspaces import model_ledger_schema_generated
+from workspaces.model_protocol import DEFAULT_TURN_ROUNDS
 from .postgresql_test_support import FixtureConnections, PrivateSchemaDatabase, install_service_fixture, share_database
 from workspaces.runtime_postgresql_schema import forget_verified_schemas
 from workspaces.service_schema_current import CurrentModelLedgerRecords
@@ -17,6 +18,7 @@ from control_plane import dezk_env
 
 
 class ModelLedgerPostgreSQLFixture:
+    model_attempts = DEFAULT_TURN_ROUNDS + 2
     schema_version = 2
     schema_file = 'model_ledger_v2.sql'
     namespace_write_checks = 1
@@ -72,19 +74,20 @@ class ModelLedgerPostgreSQLFixture:
         self.operator.execute(sql.SQL('TRUNCATE {}').format(
             sql.SQL(',').join(sql.Identifier('model_ledger', name) for name in tables)))
 
-    def model_ledger(self, *, tenant=None, budget=100000, attempts=10):
+    def model_ledger(self, *, tenant=None, budget=100000, attempts=None):
         """A ledger over a new namespace; with the same store it stands for a restarted process."""
         from workspaces.model_broker import ModelLedger
         tenant = self.owner['tenant'] if tenant is None else tenant
-        self.ledger_namespace = self.namespace(tenant, budget=budget, attempts=attempts)
+        self.ledger_attempts = self.model_attempts if attempts is None else attempts
+        self.ledger_namespace = self.namespace(tenant, budget=budget, attempts=self.ledger_attempts)
         self.ledger_tenant = tenant
-        return ModelLedger.from_records(self.backend(self.ledger_namespace), tenant, attempt_limit=attempts)
+        return ModelLedger.from_records(self.backend(self.ledger_namespace), tenant, attempt_limit=self.ledger_attempts)
 
-    def reopen_ledger(self, *, attempts=10):
+    def reopen_ledger(self, *, attempts=None):
         """The same namespace, opened again as a restarted process opens it."""
         from workspaces.model_broker import ModelLedger
         return ModelLedger.from_records(self.backend(self.ledger_namespace), self.ledger_tenant,
-                                        attempt_limit=attempts)
+                                        attempt_limit=self.ledger_attempts if attempts is None else attempts)
 
 
 def share_ledger_database(target, source):

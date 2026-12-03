@@ -15,7 +15,7 @@ import math
 
 from .conversations import bounded_text
 from .firecracker import ProviderDenied
-from .model_protocol import DEFAULT_ROUNDS, DEFAULT_RUN_SECONDS, MAX_ROUNDS, MAX_RUN_SECONDS, MIN_ROUND_LIMIT
+from .model_protocol import DEFAULT_TURN_ROUNDS, DEFAULT_RUN_SECONDS, MAX_ROUNDS, MAX_RUN_SECONDS, MIN_ROUND_LIMIT
 
 REASONING_EFFORTS = ('none', 'low', 'medium', 'high', 'xhigh')
 DIALECTS = ('anthropic-messages', 'openai-chat', 'openai-api')
@@ -60,7 +60,7 @@ class Presentation:
     # Promotion requires paired evaluation evidence for the exact family.
     host_preload_count: int | None = None
     frequent_host_tools: tuple[str, ...] = ()
-    # The turn's round limit within the platform maximum; None is DEFAULT_ROUNDS.
+    # The turn's round limit within the platform maximum; None is DEFAULT_TURN_ROUNDS.
     max_rounds: int | None = None
     # The turn's run time in seconds, from the default to the platform
     # maximum; None is DEFAULT_RUN_SECONDS.
@@ -135,7 +135,7 @@ class Presentation:
     @property
     def round_limit(self):
         """The round limit a turn presented this way is admitted with."""
-        return DEFAULT_ROUNDS if self.max_rounds is None else self.max_rounds
+        return DEFAULT_TURN_ROUNDS if self.max_rounds is None else self.max_rounds
 
     @property
     def run_limit(self):

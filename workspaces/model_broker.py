@@ -56,7 +56,7 @@ from .tool_provenance import (BROWSER_PAGE_CONTENT_TOOLS, BROWSER_TOOL_NAMES, br
 from .model_family import Presentation
 from .model_follow_through import RepeatedProse
 from .model_protocol import call_observer
-from .model_protocol import (CORRECTION_LIMITS, MODEL_CORRECTION_LIMIT, DEFAULT_ROUNDS, DEFAULT_RUN_SECONDS, MAX_DECLARED_TOOLS, MAX_FRAME_BYTES, MAX_RECORD_BYTES,
+from .model_protocol import (CORRECTION_LIMITS, MODEL_CORRECTION_LIMIT, DEFAULT_ROUNDS, DEFAULT_RUN_SECONDS, DEFAULT_TURN_ROUNDS, MAX_DECLARED_TOOLS, MAX_FRAME_BYTES, MAX_RECORD_BYTES,
                              LEGACY_ANSWER_BYTES, LEGACY_ARGUMENT_BYTES, MAX_ROUND_ARGUMENT_BYTES, _encoded_size,
                              MAX_ROUNDS, MAX_RUN_SECONDS, UNAVAILABLE_DECLARATION, UNAVAILABLE_TOOL, UndeclaredModelTool, build_plugin_frame, round_limit_checked,
                              MAX_HOST_TOOLS, MAX_TOOLS, MAX_TOOL_BYTES, MAX_TOOL_CALLS, NAME,
@@ -1292,6 +1292,10 @@ def result_file_content(content, result_file, saved):
     return fit_result(shaped, MAX_RECORD_BYTES)
 
 
+class ModelTurnAuthorityDenied(ProviderDenied):
+    """A stored turn belongs to a different authority or profile."""
+
+
 class ModelLedger:
     """One explicit tenant token quota; unknown attempts keep reservations.
 
@@ -1460,14 +1464,14 @@ class ModelLedger:
         progress = self.records.productive_round_between((grant['owner']['subject'], grant['message'], rows[-1][0], round_number))
         return progress is not None
 
-    def turn_round_limit(self, grant):
+    def turn_round_limit(self, grant, *, profile):
         """The limit bound when this turn's first round was reserved, or None before it."""
         binding = self.binding(grant)
         turn = self.records.turn((grant['owner']['subject'], grant['message']))
         if turn is None:
             return None
-        if turn['binding'] != binding:
-            raise ProviderDenied('Model turn authority unavailable.')
+        if turn['binding'] != binding or turn['profile'] != profile:
+            raise ModelTurnAuthorityDenied('Model turn authority unavailable.')
         return self._turn_limit(turn)
 
     def reserve_round(self, grant, request, profile, payload, amount, audit_event, *,
@@ -2347,8 +2351,9 @@ class ModelBroker:
         # ADR 0024 amendment 2026-09-26: the family's round limit within the
         # platform maximum; a profile without a family presentation keeps the default.
         presentation = getattr(profile, 'presentation', None)
+        self._uses_default_round_limit = not isinstance(presentation, Presentation) or presentation.max_rounds is None
         self.round_limit = round_limit_checked(
-            presentation.round_limit if isinstance(presentation, Presentation) else DEFAULT_ROUNDS)
+            presentation.round_limit if isinstance(presentation, Presentation) else DEFAULT_TURN_ROUNDS)
         # ADR 0250 "Corrections" states where a turn's correction limit comes from.
         if correction_limit is None:
             # Owner, 2026-11-17: no fixed cap by default. Each correction after the first still needs a tool
@@ -2371,15 +2376,12 @@ class ModelBroker:
         if attachment_images is not None and not callable(attachment_images):
             raise ProviderDenied('Invalid attachment image reader.')
         self.attachment_images, self._turn_images = attachment_images, None
-        # Every round reserves one ledger attempt and a turn may add one auxiliary
-        # summary call. A ledger that cannot serve the whole turn refuses it here
-        # rather than ending it in quota exhaustion before its round limit.
-        attempt_limit = getattr(ledger, 'attempt_limit', None)
-        if type(attempt_limit) is int and attempt_limit < self.round_limit + 1:
-            raise ProviderDenied('Model ledger attempts cannot serve the turn round limit.')
         self.authorize, self.context, self.credential = authorize, context, credential
         self.append, self.finish_content, self.audit = append, finish_content, audit
         self.ledger, self.profile, self.transport, self.wall = ledger, profile, transport, wall
+        # A ledger may have been allocated under the old default. Check the full
+        # limit once the turn's grant can identify an existing row.
+        self._check_round_capacity(DEFAULT_ROUNDS if self._uses_default_round_limit else self.round_limit)
         self.agent_context = agent_context
         # ADR 0024 amendment of 2026-11-13: the narrow context of a round after a turn's first,
         # and what the turn's first context gave from the earlier turns.
@@ -2488,18 +2490,25 @@ class ModelBroker:
         self._round_sequence = {}
         self._delegations = {}
 
+    def _check_round_capacity(self, limit):
+        # Each model round uses an attempt, and the turn can add a summary call.
+        attempts = getattr(self.ledger, 'attempt_limit', None)
+        if type(attempts) is int and attempts < limit + 1:
+            raise ProviderDenied('Model ledger attempts cannot serve the turn round limit.')
+
     def turn_round_limit(self, grant):
         """The round limit of this admitted turn: the one its ledger row bound, else this profile's.
 
-        The first reserved round binds the limit durably. A later broker whose
-        profile would choose another limit fails closed rather than changing an
-        in-flight turn, as a changed profile does.
+        The first reserved round binds the limit durably. The old eight-round
+        default also remains valid for an existing turn with the same profile.
         """
-        bound = self.ledger.turn_round_limit(grant)
+        bound = self.ledger.turn_round_limit(grant, profile=self.profile.version)
+        configured = DEFAULT_TURN_ROUNDS if self._uses_default_round_limit else self.round_limit
         if bound is None:
-            return self.round_limit
-        if bound != self.round_limit:
+            bound = configured
+        if bound != configured and not (self._uses_default_round_limit and bound == DEFAULT_ROUNDS):
             raise ProviderDenied('Conflicting model turn round limit.')
+        self._check_round_capacity(bound)
         return bound
 
     def _pace_turn(self, grant, round_number, round_limit):
@@ -4403,7 +4412,7 @@ class ModelBroker:
             pass
 
     def _context_preload_round(self, channel, grant, request, context, initial, prior, existing,
-                               guest_records, declared):
+                               guest_records, declared, round_limit):
         """Record a turn's host-authored first round; None when it does not apply.
 
         ADR 0024 amendments 2026-10-07 and 2026-10-23. The calls are recorded as host-observed
@@ -4463,7 +4472,7 @@ class ModelBroker:
                 self.check(channel, grant)
         self._preload_declarations = declared
         self.ledger.record_preload_round(
-            grant, request, self.profile.version, base_cursor=context['base_cursor'], round_limit=self.round_limit,
+            grant, request, self.profile.version, base_cursor=context['base_cursor'], round_limit=round_limit,
             declarations=declared, observed_calls=records, content_receipt_values=receipts,
             correction_limit=self.correction_limit)
         return records
@@ -4617,6 +4626,7 @@ class ModelBroker:
             raise ProviderDenied('Model v2 content path unavailable.')
         self._mark('turn_started')
         grant = self.check(channel)
+        self.round_limit = self.turn_round_limit(grant)
         context = self.agent_context(grant)
         self.check(channel, grant)
         try:
@@ -4725,8 +4735,6 @@ class ModelBroker:
             self._own_note_text = None
             self._folders = self._note_folders(grant, bot)
             self._source_choice = self._turn_source_choice(grant, context)
-            # A broker whose limit differs from the one this turn's ledger row bound fails closed here.
-            self.turn_round_limit(grant)
             event = build_turn_event(
                 message['content'], label,
                 plugins=plugins,
@@ -5575,6 +5583,13 @@ class ModelBroker:
         round_number = request.get('round') if isinstance(request, dict) else None
         initial = self._initial_context if round_number == 1 else None
         grant = self.check(channel, self._initial_grant if initial is not None else None)
+        try:
+            round_limit = self.turn_round_limit(grant)
+        except ModelTurnAuthorityDenied:
+            denied_round, request_id, _ = ModelLedger.round_request(request)
+            return build_terminal_event(request_id, denied_round, 'denied')
+        if type(round_number) is int and round_number > round_limit:
+            raise ProviderDenied('Model round exceeds the turn round limit.')
         if initial is None:
             context = self._turn_context(grant)
         else:
@@ -5588,12 +5603,6 @@ class ModelBroker:
         records = context['records']
         # The conversation state that the content service holds, which only a route reads (docs/editions.md).
         self._turn_route_state = self._route_state(context)
-        # The turn's limit as this profile admitted it. The ledger bound it with
-        # the turn's first round and refuses any round that presents another.
-        round_limit = self.round_limit
-        if type(round_number) is int and round_number > round_limit:
-            # Refused before any transcript append: no round of this turn exists past its limit.
-            raise ProviderDenied('Model round exceeds the turn round limit.')
         # ADR 0230: the parent and its delegated children share one round sequence.
         lane = PARENT_LANE if self.delegated_child is None else self.delegated_child['lane']
         if type(round_number) is int and self.delegated_child is None:
@@ -5674,7 +5683,7 @@ class ModelBroker:
         if self.assistant is not None:
             self._assistant_marks(grant, context, prior + expected)
         preload = self._context_preload_round(channel, grant, request, context, initial, prior,
-                                              existing, guest_records, declared)
+                                              existing, guest_records, declared, round_limit)
         if preload is not None:
             for index, record in enumerate(preload):
                 if deliver is not None:
@@ -6004,8 +6013,7 @@ class ModelBroker:
             'alignment_digest': alignment_digest, 'payload_digest': payload_digest,
         }
         if round_limit != DEFAULT_ROUNDS:
-            # The turn's bound round limit; a default turn's reservation keeps its
-            # earlier exact shape.
+            # A missing limit in this record denotes the original eight-round bound.
             metadata['round_limit'] = round_limit
         if getattr(self, '_catalog', None) is not None:
             metadata['catalog_revision'] = self._catalog.revision
@@ -7067,6 +7075,8 @@ class ModelBroker:
         identifier(request['request'])
         canonical_bytes(request)
         grant = self.check(channel)
+        if _policy_metadata is None:
+            self._check_round_capacity(self.round_limit)
         context = self.context(grant)
         alignment = None
         if isinstance(context, dict) and set(context) == {'instructions', 'messages', 'alignment'}:

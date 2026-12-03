@@ -22,7 +22,8 @@ from workspaces.model_broker import PINNED_GUEST_TOOLS, ModelBroker, ModelNotAtt
 from .edition_test_support import model_audit_support
 from .model_ledger_test_support import (CurrentLedgerSchema, LedgerTables, ModelLedgerPostgreSQLFixture,
                                        share_ledger_database)
-from workspaces.model_protocol import encode_context
+from workspaces.model_family import Presentation
+from workspaces.model_protocol import DEFAULT_ROUNDS, encode_context
 from workspaces.policy_fixture_records import fixture_policy_store
 
 # docs/editions.md: the PostgreSQL model audit of an extension, or the NullAudit of the open edition.
@@ -31,6 +32,7 @@ ModelAuditFixture, share_audit_database = model_audit_support()
 
 class ToolProfile:
     model = 'synthetic-tools'
+    presentation = Presentation('neutral', max_rounds=DEFAULT_ROUNDS)
     version = 'synthetic-tools-v1'
     units = 'tokens'
     max_output_tokens = 64
