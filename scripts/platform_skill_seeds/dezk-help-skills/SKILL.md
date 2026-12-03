@@ -3,7 +3,7 @@ name: dezk-help-skills
 description: "Use skills in Dezk: /skills, a command for each skill, the Skills Hub, /learn, Your skills, updates and removal. Use for any question about adding, making or changing a skill."
 license: MIT
 metadata:
-  version: "1.1.16"
+  version: "1.1.17"
   author: Dezk
   dezk:
     edition: open
@@ -58,7 +58,8 @@ Reading a skill does not install or qualify it.
 
 The Skills list shows Platform and Company skills, and skills from the Skills Hub that you can add.
 Choose All, search the list and turn a skill on.
-For a public skill, choose Public, enter a search, and choose Ask agent to install.
+For a public skill, choose Public and enter a search.
+Choose Ask to install on a result that you can install.
 Public skill installs are off unless the company turns them on, so do not promise an install.
 
 ## Make a skill with /learn
@@ -85,5 +86,6 @@ Do not overwrite a personal skill to update a platform guide.
 
 - A skill does not show: check that it is on for this agent.
 - An action still fails: a skill does not give access, so check Connections and company rules.
-- A public skill is not available: the company can turn these off.
+- If a matching public skill cannot be installed, open Unavailable results to see the reason.
+- If Public skills are off for this company, ask a company administrator.
 - Do not name a cause without evidence.
