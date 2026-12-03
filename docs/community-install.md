@@ -593,6 +593,13 @@ The checkout sends the fixed query `google` through the same search route as the
 The `skills` check fails if the hub is off, is unavailable, or returns no named results.
 This search does not install a skill.
 
+Add `--public-skill-install-check` to verify installation of Google's `gws-gmail-read`.
+Use a disposable test computer where that skill is absent and public skill installation is enabled for its company.
+The checkout selects the exact `googleworkspace/cli` publisher and requests the install.
+It matches the scanner receipt to the recorded call and reads the installed skill file from the computer.
+The skill stays on the disposable computer.
+The checkout does not connect to Gmail or use the skill.
+
 It prints one line for each check, the release that the About box shows, and `PASS` or `FAIL`.
 The report file holds the same results.
 The checkout makes the agents Checkout one and Checkout two the first time, and it keeps them.
