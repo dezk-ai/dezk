@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 from django.test import SimpleTestCase
 
 from .firecracker import ProviderDenied
-from .skill_hub import WORKER, SkillHub, SkillHubRefused, SkillHubUnavailable, hub_config, hub_from_config
+from .skill_hub import (WORKER, SkillHub, SkillHubRefused, SkillHubUnavailable, bundled_web_hub_environment,
+                        hub_config, hub_from_config)
 
 
 def hub_index(signer, key, payload):
@@ -85,6 +86,39 @@ class SkillHubAdapterTests(SimpleTestCase):
 
     def test_configuration_is_closed_and_absent_means_no_hub(self):
         self.assertIsNone(hub_from_config(None))
+        with TemporaryDirectory() as directory:
+            release = Path(directory)
+            source = release / 'source'
+            hub = release / 'web-skill-hub/opt'
+            self.assertEqual(bundled_web_hub_environment(source), {})
+            (hub / 'hermes-agent').mkdir(parents=True)
+            self.assertEqual(bundled_web_hub_environment(source), {})
+            (hub / 'hermes-runtime/site-packages').mkdir(parents=True)
+            self.assertEqual(bundled_web_hub_environment(source), {
+                'SKILL_HUB_PYTHON': str(source / '.venv/bin/python'),
+                'SKILL_HUB_SOURCE': str(hub / 'hermes-agent'),
+                'SKILL_HUB_PACKAGES': str(hub / 'hermes-runtime/site-packages')})
+            from scripts import release_bundle
+            (release / 'artifacts').mkdir()
+            image = release / 'artifacts/desktop.squashfs'
+            image.write_bytes(b'fixture image')
+            (source / 'workspaces').mkdir(parents=True)
+            (source / 'workspaces/desktop_provider.py').write_text(
+                f'COMMUNITY_ROOT_SHA = "{release_bundle.digest(image)}"\n')
+            tools = hub / 'hermes-agent/tools'
+            tools.mkdir()
+            (tools / 'skills_hub_search.py').touch()
+            module = tools / 'skills_hub_official.py'
+            module.write_text('# Dependency from the pinned image\n')
+            httpx = hub / 'hermes-runtime/site-packages/httpx'
+            httpx.mkdir()
+            (httpx / '__init__.py').touch()
+            with patch.object(release_bundle.subprocess, 'run'):
+                release_bundle.stage_web_skill_hub(release, source, release_bundle.OPEN)
+            release_bundle.check_staged_web_skill_hub(release)
+            module.unlink()
+            with self.assertRaisesRegex(SystemExit, 'differs from the pinned extraction'):
+                release_bundle.check_staged_web_skill_hub(release)
         good = {'python': '/usr/bin/python3', 'source': '/opt/hermes-agent', 'home': '/var/lib/x'}
         self.assertEqual(hub_config(good)['timeout'], 90.)
         self.assertEqual(hub_config({**good, 'packages': '/opt/p', 'timeout': 30})['timeout'], 30.)

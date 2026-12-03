@@ -36,6 +36,17 @@ class SkillHubRefused(ProviderDenied):
     """The hub answered with a refusal the page can show."""
 
 
+def bundled_web_hub_environment(source):
+    """Use the Community install's pinned copy when the deployer supplies no hub."""
+    hub = source.parent / 'web-skill-hub/opt'
+    hermes = hub / 'hermes-agent'
+    packages = hub / 'hermes-runtime/site-packages'
+    if not hermes.is_dir() or not packages.is_dir():
+        return {}
+    return {'SKILL_HUB_PYTHON': str(source / '.venv/bin/python'),
+            'SKILL_HUB_SOURCE': str(hermes), 'SKILL_HUB_PACKAGES': str(packages)}
+
+
 def hub_config(value):
     """The closed hub configuration: the interpreter, the pinned source root, an
     optional package directory, and a private home for the hub's own state."""
