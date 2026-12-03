@@ -35,6 +35,7 @@
 #   --reissue-admin-link      On an installed host: print a new set-up link while the administrator has no password.
 #   --manifest-sha256 HEX     Refuse a bundle whose community.json has another SHA-256 digest.
 #   --port N                  The loopback HTTPS port of the web interface (default 18443). An install keeps it.
+#   --public-origin URL       An existing HTTPS address that forwards to the loopback web port.
 #   --memory-reserve-gib N    Host memory that guests never take (default 4). An install keeps it.
 #   --loopback-model          Register the loopback Ollama endpoint (127.0.0.1:11434) during the install.
 #   --model-base-url URL --model NAME [--model-kind KIND] [--model-key-env NAME]
@@ -98,16 +99,17 @@ BUNDLE_NAMES=' release.json source.tar.gz python.tar.gz wheels.tar.gz desktop.sq
 log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 fail() { echo "dezk-community-install: $*" >&2; exit 1; }
 
-usage() { sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 bundle='' manifest_expected='' port=18443 reserve=4 model=() key_file='' key_env='' upgrade=''
-admin_email='' company='My company' synthetic=0 reissue=0 port_given='' reserve_given=''
+admin_email='' company='My company' synthetic=0 reissue=0 port_given='' reserve_given='' public_origin=''
 model_url='' model_name='' model_kind='' loopback='' key='' key_id='' world_exists='' copy='' backup='' operation='' upgrade_started='' upgrade_result=''
 while [ $# -gt 0 ]; do
   case $1 in
     --upgrade) upgrade=1; shift ;;
     --manifest-sha256) manifest_expected=${2:?}; shift 2 ;;
     --port) port=${2:?}; port_given=1; shift 2 ;;
+    --public-origin) public_origin=${2:?}; shift 2 ;;
     --memory-reserve-gib) reserve=${2:?}; reserve_given=1; shift 2 ;;
     --loopback-model) loopback=1; model+=(--loopback-model); shift ;;
     --model-key-env) key_env=${2:?}; model+=("$1" "$2"); shift 2 ;;
@@ -132,6 +134,20 @@ done
 [ -z "$admin_email" ] || [[ $admin_email =~ ^[^@[:space:]]+@[^@[:space:]]+$ ]] || fail '--admin-email needs an email address.'
 [[ $port =~ ^[0-9]+$ && $reserve =~ ^[0-9]+$ ]] || fail 'The port and the memory reserve are numbers.'
 [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || fail '--port needs a port number from 1 to 65535.'
+if [ -n "$public_origin" ]; then
+  [ -z "$upgrade" ] && [ "$reissue" = 0 ] || fail 'This command keeps the installed browser address.'
+  public_origin=${public_origin%/}
+  origin_host=${public_origin#https://}
+  origin_host=${origin_host%%:*}
+  host_label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+  last_label='[a-z]([a-z0-9-]{0,61}[a-z0-9])?'
+  [[ $public_origin =~ ^https://($host_label[.])+$last_label(:[1-9][0-9]{0,4})?$ && ${#origin_host} -le 253 ]] \
+    || fail '--public-origin needs an HTTPS address with a lowercase hostname and no path.'
+  if [[ $public_origin == https://*:* ]]; then
+    [ "${public_origin##*:}" -le 65535 ] || fail '--public-origin needs a port number from 1 to 65535.'
+    public_origin=${public_origin%:443}
+  fi
+fi
 { [ -n "$model_url" ] && [ -n "$model_name" ]; } || { [ -z "$model_url" ] && [ -z "$model_name" ]; } \
   || fail 'Give --model-base-url and --model together.'
 [ -z "$model_url" ] || [[ $model_url =~ ^https?://[^[:space:]]+$ ]] || fail '--model-base-url needs an http:// or https:// address.'
@@ -394,7 +410,7 @@ apt_sources() {
 
 installed_option() {
   # The value of one start option in community.env: installed_option OPTIONS --port.
-  sed -n "s/.*$2 \([0-9][0-9]*\).*/\1/p" <<< "$1"
+  sed -n "s/.*$2 \([^ ][^ ]*\).*/\1/p" <<< "$1"
 }
 
 check_layout() {
@@ -427,15 +443,18 @@ check_layout() {
   local ready=$RUNTIME_ROOT/releases/$served/.ready
   [ -f "$ready" ] && [ "$(cat "$ready")" = "$manifest" ] \
     || fail "This host serves release $served from another release manifest than the one of this bundle, or its stage is not complete. The script does not change the release that serves."
-  local installed_port installed_reserve
+  local installed_port installed_reserve installed_origin
   installed_port=$(installed_option "$options" --port)
   installed_reserve=$(installed_option "$options" --host-memory-reserve-gib)
+  installed_origin=$(installed_option "$options" --public-origin)
   [ -n "$installed_port" ] && [ -n "$installed_reserve" ] || fail "$CONFIG names no port or memory reserve; the script does not repair it."
   [ -z "$port_given" ] || [ "$port" = "$installed_port" ] \
     || fail "This install uses --port $installed_port. The script does not change it; give the same value or leave the option out."
   [ -z "$reserve_given" ] || [ "$reserve" = "$installed_reserve" ] \
     || fail "This install uses --memory-reserve-gib $installed_reserve. The script does not change it; give the same value or leave the option out."
-  port=$installed_port reserve=$installed_reserve
+  [ -z "${public_origin:-}" ] || [ "$public_origin" = "$installed_origin" ] \
+    || fail 'The browser address differs from the installed address. The script keeps the installed address.'
+  port=$installed_port reserve=$installed_reserve public_origin=$installed_origin
   [ -z "$admin_email$key_file${model[*]}" ] && [ "$synthetic" = 0 ] \
     || log 'the world exists, so the script does not use the administrator, company and model options, and keeps the key file'
   log "this host serves release $served; the script continues its install with port $port and memory reserve $reserve GiB"
@@ -667,6 +686,9 @@ print("%s ROLE %s LOGIN CREATEDB CREATEROLE NOSUPERUSER NOREPLICATION PASSWORD %
 world_options() {
   printf '%s\n' --state-root "$STATE_ROOT" --port "$port" --artifacts "$SMOKE" --desktop-artifacts "$release/artifacts" \
     --host-memory-reserve-gib "$reserve" --duration 86400
+  if [ -n "$public_origin" ]; then
+    printf '%s\n' --public-origin "$public_origin"
+  fi
 }
 
 create_world() {
@@ -1034,8 +1056,11 @@ print_admin_link() {
     return 0
   fi
   path=$(cat "$file"); rm -f "$file"
-  printf '\nFirst administrator set-up link. It works once, for 24 hours. Give it only to the administrator:\n  https://127.0.0.1:%s%s\n' "$port" "$path"
-  printf 'Reach the address through an SSH tunnel, for example: ssh -L %s:127.0.0.1:%s <this host>\n' "$port" "$port"
+  printf '\nFirst administrator setup link (one use, valid for 24 hours):\n  %s%s\n' \
+    "${public_origin:-https://127.0.0.1:$port}" "$path"
+  if [ -z "$public_origin" ]; then
+    printf 'For access from another computer, see https://dezk.ai/community/quick-setup/#remote-access\n'
+  fi
 }
 
 reissue_link() {
@@ -1045,7 +1070,8 @@ reissue_link() {
   unfinished_upgrade refuse
   [ -s "$STATE_ROOT/pins/first-administrator" ] || fail 'This host has no Community Edition install with a first administrator.'
   [ -s "$CONFIG" ] && . "$CONFIG"
-  port=$(sed -n 's/.*--port \([0-9]*\).*/\1/p' <<< "${DEZK_OPTIONS:-}"); port=${port:-18443}
+  port=$(installed_option "${DEZK_OPTIONS:-}" --port); port=${port:-18443}
+  public_origin=$(installed_option "${DEZK_OPTIONS:-}" --public-origin)
   install -d -m 700 "$STATE_ROOT/operator"
   install -m 600 /dev/null "$STATE_ROOT/operator/reissue-first-administrator"
   local since before

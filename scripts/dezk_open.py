@@ -52,6 +52,8 @@ READY_MARKERS = ('Dezk is ready', 'Chat demo is ready')
 def world_options(args):
     options = ['--root', str(args.root), '--state-root', str(args.state_root), '--port', str(args.port),
                '--hostname-egress-mode', args.egress_mode, '--duration', str(args.duration), *ADMIN_FEATURES]
+    if args.public_origin:
+        options += ['--public-origin', args.public_origin]
     # A community install keeps the guest images beside its release, not in the checkout.
     for flag, value in (('--artifacts', args.artifacts), ('--desktop-artifacts', args.desktop_artifacts),
                         ('--host-memory-reserve-gib', args.host_memory_reserve_gib)):
@@ -407,6 +409,7 @@ def main(argv=None):
         each.add_argument('--state-root', type=Path, required=True)
         each.add_argument('--root', type=Path, required=True, help='A new run root for this start.')
         each.add_argument('--port', type=int, default=18443)
+        each.add_argument('--public-origin', default='', help='The browser HTTPS address of the loopback edge.')
         each.add_argument('--egress-mode', default='allow-all',
                           choices=('none', 'allow-all', 'defaults-plus-team', 'team-only'))
         each.add_argument('--resolver', action='append', default=['1.1.1.1'])

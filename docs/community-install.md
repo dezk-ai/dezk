@@ -318,7 +318,7 @@ Before it changes the host, the script finds what the host holds:
   Use this, for example, after a failed service start.
   The release that serves must have the same release manifest as the bundle; if not, the script stops with no change.
   It keeps the installed port and memory reserve.
-  It stops if you give `--port` or `--memory-reserve-gib` with a different value.
+  It stops if you give a different port, memory reserve, or browser address.
   It does not use `--admin-email`, `--company-name` or a model option, because the world exists, and it does not read or delete a key file.
 - An install that serves a different release: the script stops with no change and tells you to use `--upgrade` (see [Upgrade an install](#upgrade-an-install)).
   A run without `--upgrade` never changes the release that serves.
@@ -354,7 +354,28 @@ The Ubuntu `python3` runs only the stager and small file steps.
 ## After the install
 
 The web interface listens on `https://127.0.0.1:18443/` with a certificate of the world.
-Reach it from another computer through an SSH tunnel, for example `ssh -L 18443:127.0.0.1:18443 host`.
+Open the setup link that the installer prints.
+
+### Use an HTTPS address from another computer
+
+Check the help for the installer in your release.
+If it lists `--public-origin`, Quick Setup asks for the HTTPS address of your existing reverse proxy.
+If the option is absent, use the SSH tunnel below.
+For a manual install, add `--public-origin https://dezk.example.com` to the install command.
+Use a lowercase hostname and omit the path.
+The installer saves this address and uses it for the setup link and for a reissued link.
+
+Configure the proxy to forward requests and WebSocket upgrades to `https://127.0.0.1:18443` on the Dezk host.
+If you changed `--port`, use that port.
+Preserve the browser-facing Host header.
+Use a certificate that the browser trusts at the proxy.
+To verify the upstream certificate, configure the proxy to trust the Dezk CA at `/var/lib/agent-platform/state/community/ca.pem`.
+
+If you have no HTTPS address, open an SSH tunnel from the computer where you use the browser.
+For example, run `ssh -N -L 18443:127.0.0.1:18443 user@host` and open the printed local setup link.
+Keep the command running while you use Dezk.
+
+### Service operation
 The service writes its log to the journal with the identifier `dezk-community`: `journalctl -t dezk-community`.
 The service runs the world until the service stops; it does not restart the world at a fixed time.
 The daily timer of [Record expiry](#record-expiry) deletes old records; it does not restart the world.
