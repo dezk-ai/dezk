@@ -127,10 +127,14 @@ class ReleaseCheckoutTests(TestCase):
                    'source': 'skills.sh', 'scan_verdict': 'safe'}
         observed = {'outcome': 'completed', 'chunks': ['The skill installed.'],
                     'actions': [
-                        {'type': 'tool_call', 'call_id': 's', 'name': 'skill_install', 'origin': 'host-observed'},
-                        {'type': 'tool_result', 'call_id': 's', 'text': json.dumps(receipt), 'origin': 'host-observed'}]}
+                        {'type': 'tool_call', 'call_id': 's', 'name': 'skill_install', 'origin': 'host-observed',
+                         'text': json.dumps({'identifier': google['identifier']})},
+                        {'type': 'tool_result', 'call_id': 's', 'name': 'skill_install',
+                         'text': json.dumps(receipt), 'origin': 'guest-declared'}]}
+        installed = {'name': google['name'], 'digest': 'a' * 64, 'text': 'Gmail reader'}
         with (patch.object(member, 'read') as read, patch.object(checkout, 'chat') as request,
-              patch.object(member, 'wait_turn', return_value=observed) as wait):
+              patch.object(member, 'wait_turn', return_value=observed) as wait,
+              patch.object(member, 'workspace_skill', return_value=installed) as file):
             for skills, detail in (([lookalike], "did not find Google's"),
                                    ([{**google, 'installable': False, 'reason': 'Company disabled installs.'}],
                                     'Company disabled installs.')):
@@ -148,11 +152,15 @@ class ReleaseCheckoutTests(TestCase):
             self.assertEqual(request.call_args.args[1], 'skill_install_request')
             self.assertEqual(request.call_args.args[2]['identifier'], google['identifier'])
             self.assertEqual(wait.call_args.args[0], 'conversation-1')
+            file.assert_called_once_with(google['name'])
+            file.return_value = None
+            self.assertFalse(checkout.run(member, ['skills'])[0]['passed'])
+            file.return_value = installed
             matches = wait.call_args.args[1]
             self.assertTrue(matches({'message': 'installed-message'}))
             self.assertFalse(matches({'message': 'a different message'}))
             wait.return_value = {**observed, 'actions': [
-                observed['actions'][0], {**observed['actions'][1], 'origin': 'guest-declared'}]}
+                {**observed['actions'][0], 'origin': 'guest-declared'}, observed['actions'][1]]}
             self.assertFalse(checkout.run(member, ['skills'])[0]['passed'])
             wait.return_value = {**observed, 'actions': [observed['actions'][0],
                 {**observed['actions'][1], 'text': json.dumps({**receipt, 'identifier': lookalike['identifier']})}]}

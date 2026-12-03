@@ -32,7 +32,7 @@ for everyone first. In the open edition the two checks call a third-party server
 With `--public-skills-check`, the skills check also searches the public skill hub for `google`.
 An unavailable hub or a search with no named results fails the check.
 Separately, `--public-skill-install-check` installs Google's `gws-gmail-read` in a disposable test computer.
-It verifies the install result from the turn history. It does not connect to Gmail.
+It verifies the install receipt and reads the skill file back. It does not connect to Gmail.
 
 ACCESS.json holds `origin`, `username`, `password` and `totp_secret` of a test member on the
 password and authenticator app policy (ADR 0245, ADR 0094 amendment of 2026-11-07). The script
@@ -975,8 +975,23 @@ class Checkout:
             raise CheckFailed(f"public skill search failed: {found['error']}")
         return found['skills']
 
+    def workspace_skill(self, name):
+        """Read the installed SKILL.md through the member's Files routes."""
+        return self.page.evaluate('''async name => {
+          const pageToken = document.querySelector('meta[name="platform-activity"]')?.content
+            || document.querySelector('#csrf-source input').value;
+          const post = async (path, token, body) => {
+            const response = await fetch(path, {method: 'POST', credentials: 'same-origin',
+              headers: {'Content-Type': 'application/json', 'X-CSRFToken': token}, body: JSON.stringify(body)});
+            if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+            return response.json();
+          };
+          const {csrf} = await post('/desktop/authorize', pageToken, {});
+          return post('/workspace/skills/read', csrf, {name});
+        }''', name)
+
     def public_skill_install_check(self):
-        """Request one exact publisher's skill and read the host-recorded install receipt."""
+        """Request one exact publisher's skill and verify its receipt and installed file."""
         rows = self.public_skill_search(PUBLIC_GMAIL_SKILL)
         skill = next((row for row in rows if isinstance(row, dict)
                       and row.get('identifier') == PUBLIC_GMAIL_IDENTIFIER and row.get('name') == PUBLIC_GMAIL_SKILL), None)
@@ -991,21 +1006,36 @@ class Checkout:
         if not isinstance(message, str) or not message:
             raise CheckFailed('the public skill install request returned no message')
         turn = self.wait_turn(conversation, lambda row: row.get('message') == message)
-        results = [result for name, result in tool_calls(turn) if name == 'skill_install']
-        if len(results) != 1:
-            raise CheckFailed('the host did not record exactly one skill_install result')
+        if held_back(turn):
+            raise CheckFailed('the turn history was cut before the installation could be verified')
+        actions = turn.get('actions') or []
+        actions = actions.get('items', []) if isinstance(actions, dict) else actions
+        calls = [row for row in actions if row.get('name') == 'skill_install'
+                 and row.get('type') == 'tool_call' and row.get('origin') == 'host-observed']
+        if len(calls) != 1 or not calls[0].get('call_id') or calls[0].get('truncated'):
+            raise CheckFailed('the host did not record exactly one complete skill_install call')
+        results = [row for row in actions if row.get('name') == 'skill_install' and row.get('type') == 'tool_result'
+                   and row.get('origin') == 'guest-declared' and row.get('call_id') == calls[0]['call_id']]
+        if len(results) != 1 or results[0].get('truncated'):
+            raise CheckFailed('the computer did not return one complete receipt for that skill_install call')
         try:
-            receipt = json.loads(results[0])
-        except json.JSONDecodeError:
-            raise CheckFailed('the host recorded an invalid skill_install result') from None
-        if not isinstance(receipt, dict):
-            raise CheckFailed('the host recorded an invalid skill_install result')
+            arguments = json.loads(calls[0]['text'])
+            receipt = json.loads(results[0]['text'])
+        except (KeyError, TypeError, json.JSONDecodeError):
+            raise CheckFailed('the skill_install call or receipt was invalid') from None
+        if arguments != {'identifier': PUBLIC_GMAIL_IDENTIFIER} or not isinstance(receipt, dict):
+            raise CheckFailed('the skill_install call or receipt was invalid')
         if receipt.get('success') is not True:
             raise CheckFailed(f"{PUBLIC_GMAIL_SKILL} was not installed: {receipt.get('error', 'no reason supplied')}")
         if (receipt.get('identifier') != PUBLIC_GMAIL_IDENTIFIER or receipt.get('name') != PUBLIC_GMAIL_SKILL
                 or receipt.get('source') != 'skills.sh' or receipt.get('scan_verdict') != 'safe'):
             raise CheckFailed('the install receipt did not confirm the requested skill and a safe scan')
-        return f"Google's {PUBLIC_GMAIL_SKILL} installed after a safe scan"
+        installed = self.workspace_skill(PUBLIC_GMAIL_SKILL)
+        if (not isinstance(installed, dict) or installed.get('name') != PUBLIC_GMAIL_SKILL
+                or not isinstance(installed.get('digest'), str) or not re.fullmatch(r'[0-9a-f]{64}', installed['digest'])
+                or not isinstance(installed.get('text'), str) or not installed['text'].strip()):
+            raise CheckFailed('the installed SKILL.md could not be read back from the computer')
+        return f"Google's {PUBLIC_GMAIL_SKILL} installed after a safe scan and read back"
 
     def skills_check(self):
         """Read a platform skill and, with consent, search the public hub (ADR 0247, ADR 0269)."""

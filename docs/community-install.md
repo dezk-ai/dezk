@@ -588,7 +588,8 @@ This search does not install a skill.
 
 Add `--public-skill-install-check` to verify installation of Google's `gws-gmail-read`.
 Use a disposable test computer where that skill is absent and public skill installation is enabled for its company.
-The checkout selects the exact `googleworkspace/cli` publisher, requests the install, and checks the recorded scan and install result.
+The checkout selects the exact `googleworkspace/cli` publisher and requests the install.
+It matches the scanner receipt to the recorded call and reads the installed skill file from the computer.
 The skill stays on the disposable computer.
 The checkout does not connect to Gmail or use the skill.
 
