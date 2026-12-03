@@ -31,7 +31,7 @@ for everyone first. In the open edition the two checks call a third-party server
 
 With `--public-skills-check`, the skills check also searches the public skill hub for `google`.
 An unavailable hub or a search with no named results fails the check.
-Separately, `--public-skill-install-check` installs Google's `gws-gmail-read` in a disposable test computer.
+Separately, `--public-skill-install-check` installs googleworkspace/cli's `gws-gmail-read` in a disposable test computer.
 It verifies the install receipt and reads the skill file back. It does not connect to Gmail.
 
 ACCESS.json holds `origin`, `username`, `password` and `totp_secret` of a test member on the
@@ -996,7 +996,7 @@ class Checkout:
         skill = next((row for row in rows if isinstance(row, dict)
                       and row.get('identifier') == PUBLIC_GMAIL_IDENTIFIER and row.get('name') == PUBLIC_GMAIL_SKILL), None)
         if skill is None:
-            raise CheckFailed(f"public search did not find Google's {PUBLIC_GMAIL_SKILL}")
+            raise CheckFailed(f"public search did not find googleworkspace/cli's {PUBLIC_GMAIL_SKILL}")
         if skill.get('installable') is not True:
             raise CheckFailed(f"{PUBLIC_GMAIL_SKILL} is unavailable: {skill.get('reason', 'no reason supplied')}")
         conversation = self.conversation(self.bot)
@@ -1035,7 +1035,7 @@ class Checkout:
                 or not isinstance(installed.get('digest'), str) or not re.fullmatch(r'[0-9a-f]{64}', installed['digest'])
                 or not isinstance(installed.get('text'), str) or not installed['text'].strip()):
             raise CheckFailed('the installed SKILL.md could not be read back from the computer')
-        return f"Google's {PUBLIC_GMAIL_SKILL} installed after a safe scan and read back"
+        return f"googleworkspace/cli's {PUBLIC_GMAIL_SKILL} installed after a safe scan and read back"
 
     def skills_check(self):
         """Read a platform skill and, with consent, search the public hub (ADR 0247, ADR 0269)."""
@@ -1266,7 +1266,7 @@ def main(argv=None):
                         help='Search the public skill hub for google as part of the skills check. '
                              'This sends one public query and installs nothing.')
     parser.add_argument('--public-skill-install-check', action='store_true',
-                        help="Install Google's gws-gmail-read during the skills check on a disposable test computer. "
+                        help="Install googleworkspace/cli's gws-gmail-read during the skills check on a disposable test computer. "
                              'Requires public skill installation to be enabled. Does not connect to Gmail.')
     args = parser.parse_args(argv)
     names = [name.strip() for name in args.only.split(',') if name.strip()]

@@ -45,7 +45,7 @@ from workspaces.retained_processes import RetainedProcesses
 # pinned model answering a repeated source question from the conversation
 # without a tool, listing without reading, and reading an id it was not
 # given (2026-09-15); these sentences are the host's part of the remedy. The ``wording`` slots (OPEN_WORDING) name
-# what the connected tools hold (owner Q32).
+# what the connected tools hold.
 def cited_path(wording):
     return (
     'When the question is about the user\'s own ' + wording['cited_content'] + ' — including a question '
