@@ -117,7 +117,7 @@ class ReleaseCheckoutTests(TestCase):
             self.assertTrue(result['passed'])
             self.assertIn('public skill search found 1 result', result['detail'])
 
-        # A same-name skill from a different publisher cannot substitute for Google's skill.
+        # A same-name skill from a different publisher cannot substitute for googleworkspace/cli's skill.
         member.public_skills = False
         member.public_skill_install = True
         google = {'name': 'gws-gmail-read', 'identifier': 'skills-sh/googleworkspace/cli/gws-gmail-read',
@@ -135,7 +135,7 @@ class ReleaseCheckoutTests(TestCase):
         with (patch.object(member, 'read') as read, patch.object(checkout, 'chat') as request,
               patch.object(member, 'wait_turn', return_value=observed) as wait,
               patch.object(member, 'workspace_skill', return_value=installed) as file):
-            for skills, detail in (([lookalike], "did not find Google's"),
+            for skills, detail in (([lookalike], "did not find googleworkspace/cli's"),
                                    ([{**google, 'installable': False, 'reason': 'Company disabled installs.'}],
                                     'Company disabled installs.')):
                 read.return_value = {'error': None, 'skills': skills}
@@ -147,7 +147,7 @@ class ReleaseCheckoutTests(TestCase):
             request.return_value = {'message': 'installed-message'}
             result = checkout.run(member, ['skills'])[0]
             self.assertTrue(result['passed'])
-            self.assertIn("Google's gws-gmail-read installed after a safe scan", result['detail'])
+            self.assertIn("googleworkspace/cli's gws-gmail-read installed after a safe scan", result['detail'])
             read.assert_called_with('/skills/public.json?q=gws-gmail-read')
             self.assertEqual(request.call_args.args[1], 'skill_install_request')
             self.assertEqual(request.call_args.args[2]['identifier'], google['identifier'])
