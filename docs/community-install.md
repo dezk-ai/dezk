@@ -358,6 +358,10 @@ Open the setup link that the installer prints.
 
 ### Use an HTTPS address from another computer
 
+Choose the HTTPS address during the first install.
+After installation, you cannot add or change this address by running the installer again, upgrading, or requesting a new setup link.
+If you installed without an HTTPS address, use the SSH tunnel below.
+
 Check the help for the installer in your release.
 If it lists `--public-origin`, Quick Setup asks for the HTTPS address of your existing reverse proxy.
 If the option is absent, use the SSH tunnel below.
