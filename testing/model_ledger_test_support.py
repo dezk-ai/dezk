@@ -10,6 +10,7 @@ import psycopg
 from psycopg import sql
 
 from workspaces import model_ledger_schema_generated
+from workspaces.model_protocol import DEFAULT_TURN_ROUNDS
 from .postgresql_test_support import FixtureConnections, PrivateSchemaDatabase, install_service_fixture, share_database
 from workspaces.runtime_postgresql_schema import forget_verified_schemas
 from workspaces.service_schema_current import CurrentModelLedgerRecords
@@ -17,7 +18,7 @@ from control_plane import dezk_env
 
 
 class ModelLedgerPostgreSQLFixture:
-    model_attempts = 10
+    model_attempts = DEFAULT_TURN_ROUNDS + 2
     schema_version = 2
     schema_file = 'model_ledger_v2.sql'
     namespace_write_checks = 1

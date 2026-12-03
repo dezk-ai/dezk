@@ -23,7 +23,7 @@ from .edition_test_support import model_audit_support
 from .model_ledger_test_support import (CurrentLedgerSchema, LedgerTables, ModelLedgerPostgreSQLFixture,
                                        share_ledger_database)
 from workspaces.model_family import Presentation
-from workspaces.model_protocol import DEFAULT_ROUNDS, DEFAULT_TURN_ROUNDS, encode_context
+from workspaces.model_protocol import DEFAULT_ROUNDS, encode_context
 from workspaces.policy_fixture_records import fixture_policy_store
 
 # docs/editions.md: the PostgreSQL model audit of an extension, or the NullAudit of the open edition.
@@ -112,7 +112,6 @@ class ModelBrokerV2Fixture(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Mo
 
     # The optional agent context fields that a test may set (OPTIONAL_CONTEXT); a test of an extension adds its own.
     optional_context = OPTIONAL_CONTEXT
-    model_attempts = DEFAULT_TURN_ROUNDS + 2
 
     def setUp(self):
         self.temp = TemporaryDirectory()
