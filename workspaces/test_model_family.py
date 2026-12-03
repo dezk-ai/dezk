@@ -276,8 +276,11 @@ class FamilyRoundLimitBrokerTests(ModelBrokerV2Fixture):
         self.assertIn('this is model round 2 of 8.', resumed_transport.calls[0][0]['context']['instructions'])
         changed = self.profile()
         changed.version = 'another-profile-v1'
+        denied_transport, denied = self.reading_broker(changed, 0)
         with self.assertRaisesRegex(ProviderDenied, 'turn authority'):
-            self.reading_broker(changed, 0)[1].turn('trusted')
+            denied.turn('trusted')
+        self.assertEqual(await self.run_rounds(denied, 3, start=3), ['denied'])
+        self.assertEqual(denied_transport.calls, [])
         with self.assertRaisesRegex(ProviderDenied, 'exceeds the turn round limit'):
             await resumed.respond_v2('trusted', self.request(9), deliver=self.deliver)
         self.assertEqual(len(resumed_transport.calls), 1)

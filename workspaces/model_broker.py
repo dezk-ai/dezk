@@ -1292,6 +1292,10 @@ def result_file_content(content, result_file, saved):
     return fit_result(shaped, MAX_RECORD_BYTES)
 
 
+class ModelTurnAuthorityDenied(ProviderDenied):
+    """A stored turn belongs to a different authority or profile."""
+
+
 class ModelLedger:
     """One explicit tenant token quota; unknown attempts keep reservations.
 
@@ -1467,7 +1471,7 @@ class ModelLedger:
         if turn is None:
             return None
         if turn['binding'] != binding or turn['profile'] != profile:
-            raise ProviderDenied('Model turn authority unavailable.')
+            raise ModelTurnAuthorityDenied('Model turn authority unavailable.')
         return self._turn_limit(turn)
 
     def reserve_round(self, grant, request, profile, payload, amount, audit_event, *,
@@ -5579,7 +5583,11 @@ class ModelBroker:
         round_number = request.get('round') if isinstance(request, dict) else None
         initial = self._initial_context if round_number == 1 else None
         grant = self.check(channel, self._initial_grant if initial is not None else None)
-        round_limit = self.turn_round_limit(grant)
+        try:
+            round_limit = self.turn_round_limit(grant)
+        except ModelTurnAuthorityDenied:
+            denied_round, request_id, _ = ModelLedger.round_request(request)
+            return build_terminal_event(request_id, denied_round, 'denied')
         if type(round_number) is int and round_number > round_limit:
             raise ProviderDenied('Model round exceeds the turn round limit.')
         if initial is None:
