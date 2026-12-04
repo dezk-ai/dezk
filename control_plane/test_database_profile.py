@@ -1330,9 +1330,9 @@ class CommunityUpgradeTests(SimpleTestCase):
         manage.write_text((SCRIPTS / 'dezk-manage').read_text().replace('CONFIG=/etc/dezk/community.env', f'CONFIG={config}'))
         source = root / ('a' * 40) / 'source'
         (source / 'manage.py').touch()
-        # Both names, so a release from before the DEZK_* names (after a rollback) also finds them.
+        # The new names only; the former names stay unset.
         (source / '.venv/bin/python').write_text('#!/bin/sh\nprintf "%s\\n" "$PWD" "$DEZK_EDITION" "$DEZK_DB_CLIENT" '
-                                                 '"$AGENT_PLATFORM_DB_CLIENT" "$DEZK_DB_PROFILE" "$AGENT_PLATFORM_DB_PROFILE" "$@"\n')
+                                                 '"${AGENT_PLATFORM_DB_CLIENT-unset}" "$DEZK_DB_PROFILE" "$@"\n')
         (source / '.venv/bin/python').chmod(0o755)
 
         def dezk_manage(*argv, uid=0):
@@ -1343,8 +1343,8 @@ class CommunityUpgradeTests(SimpleTestCase):
         argv = ('company_lock', 'my co', 'lock', '--reason', ' two  spaces "q" $(id) * ;')
         result = dezk_manage(*argv)
         self.assertEqual((result.returncode, result.stdout.splitlines()),
-                         (0, [str(source), 'open', 'operator', 'operator', f'{state}/profiles/control-plane.json',
-                              f'{state}/profiles/control-plane.json', '-B', '-E', '-s', 'manage.py', *argv]))
+                         (0, [str(source), 'open', 'operator', 'unset', f'{state}/profiles/control-plane.json',
+                              '-B', '-E', '-s', 'manage.py', *argv]))
         self.assertIn('Run as root', dezk_manage(*argv, uid=1000).stderr)
         for text, refusal in ((None, 'No Community Edition install'), (before.replace(f'DEZK_RELEASE={source}', 'DEZK_RELEASE=/x'), 'no staged release'),
                               (before.replace(f'--state-root {state}', f'--state-root {root}/x'), 'no control-plane profile')):
