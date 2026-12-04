@@ -12,7 +12,9 @@ A commercial edition adds plugins for compliance, scale and integration with com
 
 ## Quick install
 
-Use a fresh Ubuntu 24.04 x86-64 host with KVM, cgroup v2, 8 processors, 16 GiB of memory and 40 GiB of free disk space.
+Use a fresh Ubuntu 24.04 or 26.04 LTS x86-64 host with KVM, cgroup v2, 8 processors, 16 GiB of memory and 40 GiB of free disk space.
+For Ubuntu 26.04, choose a release whose installer lists 26.04 in its help.
+Release `2026.12.3.9` requires Ubuntu 24.04.
 Allow more memory and disk space if the host also runs your model.
 Have a tool-capable model ready in Ollama or on a model server the host can reach.
 For a hosted API, have the model ID and API key ready.
