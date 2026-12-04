@@ -16,6 +16,7 @@ second message is refused until the turn ends or its marker goes stale.
 
 Every check here is an application guard in the control plane.
 """
+from collections.abc import Mapping
 import functools
 import json
 import secrets
@@ -405,7 +406,14 @@ def profile_extension():
     """docs/editions.md: the tools, read kinds and roles that the admin tool kinds add to the open declarations, as
     one value of the shape of ``workspaces.assistant_tools.extended``, in registry order; None when no kind adds one.
     ``manage.py write_assistant_profile`` pins it for the data plane."""
-    found = [kind['profile_extension'] for kind in _admin_kinds() if 'profile_extension' in kind]
+    from workspaces.edition import EditionRefused
+    found = []
+    for kind in _admin_kinds():
+        read_groups = kind.get('tool_tables', {}).get('read_groups', {})
+        if not isinstance(read_groups, Mapping) or read_groups.keys() - (kind['held_reads'] | kind['released_reads']):
+            raise EditionRefused('The Admin tool table has an invalid read classification.')
+        if 'profile_extension' in kind:
+            found.append(kind['profile_extension'])
     if not found:
         return None
     return {key: [item for extension in found for item in extension.get(key, ())]

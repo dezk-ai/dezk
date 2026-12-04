@@ -68,10 +68,19 @@ class ProfileTests(TestCase):
         """The open profile is the shared file, and a kind that no extension gives has no profile entry. True: the
         test ends here. An extension's suite gives its own checks."""
         from workspaces import assistant_tools
+        from workspaces.edition import EditionRefused
         from workspaces.firecracker import ProviderDenied
+        from tenancy import admin_assistant
         self.assertEqual(assistant_tools.profile()[ADMIN], shared)
         with self.assertRaises(ProviderDenied):
             assistant_tools.declarations('operator_assistant', {})
+        entry = {'held_reads': frozenset(), 'released_reads': frozenset({'example_read'}),
+                 'tool_tables': {'read_groups': {'example_read': 'example'}}}
+        with mock.patch.object(admin_assistant, '_admin_kinds', return_value=(entry,)):
+            self.assertIsNone(admin_assistant.profile_extension())
+            entry['tool_tables']['read_groups']['other_read'] = 'example'
+            with self.assertRaises(EditionRefused):
+                admin_assistant.profile_extension()
         return True
 
     @override_settings(**ENABLED)
