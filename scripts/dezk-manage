@@ -37,7 +37,6 @@ profile=$state/profiles/control-plane.json
 [ -s "$profile" ] || fail "The state root $state has no control-plane profile; the Community Edition install is not complete."
 cd "$DEZK_RELEASE"
 # -I would drop the release folder from sys.path; -E -s keep the environment and user site out.
-# Pass both names so an older release can read the settings after a rollback.
+# Each published Community release reads the DEZK_* names, so a rollback also finds them.
 exec env DEZK_EDITION=open DEZK_DB_CLIENT=operator DEZK_DB_PROFILE="$profile" \
-  AGENT_PLATFORM_DB_CLIENT=operator AGENT_PLATFORM_DB_PROFILE="$profile" \
   "$DEZK_RELEASE/.venv/bin/python" -B -E -s manage.py "$@"

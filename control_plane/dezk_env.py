@@ -1,15 +1,15 @@
-"""Read the DEZK_* settings names, with the former AGENT_PLATFORM_* names as a fallback.
+"""Read the DEZK_* settings names; the former AGENT_PLATFORM_* names are no longer read.
 
-A process reads each setting as ``DEZK_X`` first and as ``AGENT_PLATFORM_X`` second.
-The first read of a former name in a process logs one deprecation line for that name.
-When both names are set and their values differ, a read refuses with ``SettingsConflict`` (fail closed).
-``check`` does the same refusal for every pair at start.
-``migrate`` moves the former names of a mapping to the new names; a process entry point calls it once at start,
-so a read of ``os.environ`` through a name that is not a literal, such as a name in a tuple, also sees the new name.
-A writer uses ``put``: it sets the new name and removes the former name, so a child process never
-gets two different values.
-``is_name`` matches a key of a settings file, such as install.env, under either name, and ``prefixes`` gives both
-forms of a name prefix for ``str.startswith``.
+A process reads each setting as ``DEZK_X`` only.
+When only the former name ``AGENT_PLATFORM_X`` is set, a read ignores it, and the first such read in a process logs
+one line that names the new name.
+``check`` logs that line for each former name that is set alone; ``migrate`` is kept for the callers that ran it at
+start, and it moves nothing now.
+A writer uses ``put``: it sets the new name and removes the former name, and ``pop`` removes both names, so a child
+process never gets a former name from this module.
+``prefixes`` gives both forms of a name prefix, for a filter that removes settings from a child environment: a former
+name is removed as well, because it can hold a credential.
+``is_name`` matches a key under either name, for a filter or a guard: a former name is still caught.
 
 This module reads only the environment mapping that it is given, or ``os.environ``.
 It reads no file and imports no project module, so a stand-alone script and a service can both use it.
@@ -31,10 +31,6 @@ _LOCK = threading.Lock()
 _MISSING = object()
 
 
-class SettingsConflict(RuntimeError):
-    """A setting is set under its new name and its former name with different values."""
-
-
 def legacy_name(name):
     """The former name of one DEZK_* name: ``DEZK_X`` gives ``AGENT_PLATFORM_X``."""
     if type(name) is not str or not _NAME.fullmatch(name):
@@ -42,32 +38,26 @@ def legacy_name(name):
     return LEGACY_PREFIX + name[len(PREFIX):]
 
 
-def _deprecated(old, new):
+def _ignored(old, new):
     with _LOCK:
         if old in _WARNED:
             return
         _WARNED.add(old)
-    _LOG.warning('Setting %s is deprecated; use %s.', old, new)
+    _LOG.warning('Setting %s is no longer read; use %s.', old, new)
 
 
 def _lookup(name, environ):
-    """The value of a setting and the name that gave it, or ``_MISSING``; refuses a conflict."""
+    """The value of a setting, or ``_MISSING``. A former name that is set alone is ignored and logged once."""
     old = legacy_name(name)
     environ = os.environ if environ is None else environ
     value = environ.get(name, _MISSING)
-    former = environ.get(old, _MISSING)
-    if former is _MISSING:
-        return value
-    if value is _MISSING:
-        _deprecated(old, name)
-        return former
-    if value != former:
-        raise SettingsConflict(f'{name} and {old} are both set with different values; remove {old}.')
+    if value is _MISSING and old in environ:
+        _ignored(old, name)
     return value
 
 
 def get(name, default=None, environ=None):
-    """Like ``os.environ.get(name, default)``, with the former name as a fallback."""
+    """Like ``os.environ.get(name, default)``."""
     value = _lookup(name, environ)
     return default if value is _MISSING else value
 
@@ -81,7 +71,7 @@ def require(name, environ=None):
 
 
 def contains(name, environ=None):
-    """Like ``name in os.environ``, with the former name as a fallback."""
+    """Like ``name in os.environ``."""
     return _lookup(name, environ) is not _MISSING
 
 
@@ -101,7 +91,7 @@ def pop(name, default=None, environ=None):
 
 
 def setdefault(name, value, environ=None):
-    """Like ``os.environ.setdefault``: keep a value under either name, or set ``name``."""
+    """Like ``os.environ.setdefault``: keep the value of ``name``, or set it."""
     environ = os.environ if environ is None else environ
     current = _lookup(name, environ)
     if current is _MISSING:
@@ -111,12 +101,14 @@ def setdefault(name, value, environ=None):
 
 
 def is_name(key, name):
-    """Whether a key, such as a line key of a settings file, is ``name`` or its former name."""
+    """Whether a key is ``name`` or its former name, for a filter or a guard that must also catch a former name,
+    such as a credential in a child environment."""
     return key == name or key == legacy_name(name)
 
 
 def prefixes(*names):
-    """The new and the former form of each text that starts with DEZK_, for ``str.startswith``."""
+    """The new and the former form of each text that starts with DEZK_, for a ``str.startswith`` filter that
+    removes settings: a former name is removed too."""
     result = []
     for name in names:
         if type(name) is not str or not name.startswith(PREFIX):
@@ -126,25 +118,19 @@ def prefixes(*names):
 
 
 def check(environ=None):
-    """Refuse when any setting has two different values under its two names (run once at start)."""
+    """Log each former name that is set without its new name (run once at start); returns those former names."""
     environ = os.environ if environ is None else environ
-    for key in sorted(environ):
-        if key.startswith(LEGACY_PREFIX) and _NAME.fullmatch(PREFIX + key[len(LEGACY_PREFIX):]):
-            _lookup(PREFIX + key[len(LEGACY_PREFIX):], environ)
-
-
-def migrate(environ=None):
-    """Move each former name in a mapping to its new name, in place; refuse a conflict first.
-
-    A launcher calls this before it copies its environment to a child process.
-    Returns the new names that a former name gave.
-    """
-    environ = os.environ if environ is None else environ
-    check(environ)
-    moved = []
+    ignored = []
     for key in sorted(environ):
         if key.startswith(LEGACY_PREFIX) and _NAME.fullmatch(PREFIX + key[len(LEGACY_PREFIX):]):
             name = PREFIX + key[len(LEGACY_PREFIX):]
-            put(environ, name, _lookup(name, environ))
-            moved.append(name)
-    return moved
+            if name not in environ:
+                _ignored(key, name)
+                ignored.append(key)
+    return ignored
+
+
+def migrate(environ=None):
+    """Kept for the entry points that call it at start: it runs ``check`` and moves nothing; returns ``[]``."""
+    check(environ)
+    return []

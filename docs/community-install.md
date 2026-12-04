@@ -400,9 +400,7 @@ When the pages are on, the sign-in page shows links to them in its footer.
 After the install the pages are off, and each of them answers 404.
 
 To turn the pages on, set `DEZK_PUBLIC_PAGES=1` in the environment of the service.
-<!-- # rename_dezk_env: keep (this line names the former name) -->
-The install also reads the former name `AGENT_PLATFORM_PUBLIC_PAGES`, so a drop-in from an earlier release keeps working.
-<!-- # rename_dezk_env: end -->
+The install does not read the former name `AGENT_PLATFORM_PUBLIC_PAGES`. A drop-in that sets only that name logs one line at the start; rename the setting to `DEZK_PUBLIC_PAGES`.
 Open a drop-in file of the unit:
 
 ```sh
@@ -733,7 +731,7 @@ The script does these steps:
 When `release-skills` fails, the new release serves without its new and changed platform skills.
 The upgrade then prints a line that starts with `WARNING: the release skills were not published`, with the reason and the command that publishes them again, and it exits with status 3.
 Run that command as root after you correct the cause.
-`dezk-manage` gives the database settings under the `DEZK_*` names and the former `AGENT_PLATFORM_*` names, so the release that a rollback starts also finds them.
+`dezk-manage` gives the database settings under the `DEZK_*` names only. Each published Community release reads them, so the release that a rollback starts also finds them.
 
 An open computer boots the squashfs of its desktop guest image, so the world builds no shared root (docs/editions.md decision 2e).
 The upgrade does not remove a guest image.
