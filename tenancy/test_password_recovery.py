@@ -319,7 +319,7 @@ class PasswordRecoveryTests(RecoveryFixture, TestCase):
                     override_settings(PASSWORD_RECOVERY_TRUSTED_EDGE=trusted), \
                     patch.object(recovery, 'reserve_request', return_value=False) as reserve:
                 self.client.post(reverse('password-recovery'), {'email': self.user.email}, REMOTE_ADDR=peer,
-                                 HTTP_X_AGENT_PLATFORM_CLIENT_ADDRESS=forwarded,
+                                 HTTP_X_DEZK_CLIENT_ADDRESS=forwarded,
                                  HTTP_X_FORWARDED_FOR='198.51.100.99', HTTP_CF_CONNECTING_IP='198.51.100.98')
                 reserve.assert_called_once_with(self.user.email, expected)
 
@@ -328,10 +328,10 @@ class PasswordRecoveryTests(RecoveryFixture, TestCase):
         with patch.object(recovery, 'schedule_mail') as scheduled, self.captureOnCommitCallbacks(execute=True):
             for i in range(recovery.GLOBAL_LIMIT):
                 response = self.client.post(reverse('password-recovery'), {'email': f'user{i}@example.test'},
-                    REMOTE_ADDR='127.0.0.1', HTTP_X_AGENT_PLATFORM_CLIENT_ADDRESS='198.51.100.20')
+                    REMOTE_ADDR='127.0.0.1', HTTP_X_DEZK_CLIENT_ADDRESS='198.51.100.20')
                 self.assertEqual(response.status_code, 302)
             self.client.post(reverse('password-recovery'), {'email': self.user.email},
-                REMOTE_ADDR='127.0.0.1', HTTP_X_AGENT_PLATFORM_CLIENT_ADDRESS='198.51.100.21')
+                REMOTE_ADDR='127.0.0.1', HTTP_X_DEZK_CLIENT_ADDRESS='198.51.100.21')
         self.assertEqual(scheduled.call_count, recovery.ADDRESS_LIMIT + 1)
         self.assertEqual(PasswordRecoveryThrottle.objects.get(pk=recovery._digest('global')).count,
                          recovery.ADDRESS_LIMIT + 1)

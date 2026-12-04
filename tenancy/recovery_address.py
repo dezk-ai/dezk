@@ -7,7 +7,7 @@ different address; it never authenticates anyone.
 from ipaddress import IPv6Address, ip_address
 
 # The one header that the shell edge sets for every forwarded request.
-CLIENT_ADDRESS_HEADER = 'X-Agent-Platform-Client-Address'
+CLIENT_ADDRESS_HEADER = 'X-Dezk-Client-Address'
 # The closed per-install setting: unset, or the one front header that the install trusts.
 CLIENT_ADDRESS_SETTING = 'DEZK_TRUSTED_CLIENT_ADDRESS_HEADER'
 TRUSTED_CLIENT_ADDRESS_HEADERS = frozenset(('CF-Connecting-IP',))
