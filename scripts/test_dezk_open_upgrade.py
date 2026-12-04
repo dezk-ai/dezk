@@ -1,5 +1,5 @@
 """The Community Edition upgrade: scripts/dezk_open_upgrade.py, scripts/upgrade_steps.py and the upgrade and rerun
-steps of scripts/dezk_community_install.sh (#1731 moved these tests from control_plane/test_database_profile.py)."""
+steps of scripts/dezk_community_install.sh (an internal issue moved these tests from control_plane/test_database_profile.py)."""
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -80,7 +80,7 @@ class CommunityUpgradeTests(SimpleTestCase):
         import json
         import shutil
         from scripts import dezk_open_upgrade as community
-        # docs/editions.md: the faked upgrades below write each open step and phase, and only those (#1731).
+        # docs/editions.md: the faked upgrades below write each open step and phase, and only those.
         written, record_row = set(), community.Journal.record
 
         def written_row(journal, step, outcome, **detail):
