@@ -184,8 +184,9 @@ class ToolKind(TypedDict):
     profile_extension: NotRequired[Mapping]
     # The read kinds of ``list_records`` and ``inspect_record`` whose Admin results the host holds back from the guest
     # (workspaces/assistant_tools.py ``held``); the conversation and the guest see a placeholder. An admin kind must
-    # give it, a frozenset of read kinds that is empty when the host holds none (R18-27).
+    # give both sets. Together they classify each read kind that the entry adds.
     held_reads: NotRequired[frozenset[str]]
+    released_reads: NotRequired[frozenset[str]]
     command_members: NotRequired[dict[str, object]]
     # The turn-frame fields that ``frame_fields`` can add, and the check of a turn event that names one of them.
     frame_names: NotRequired[frozenset[str]]
@@ -581,10 +582,23 @@ def _names(value):
     return type(value) in (tuple, frozenset) and all(type(name) is str and name for name in value)
 
 
+def _admin_reads_refused(entry):
+    held = entry.get('held_reads')
+    released = entry.get('released_reads')
+    if type(held) is not frozenset or type(released) is not frozenset or held & released:
+        return True
+    members = entry.get('command_members', {}).get('READ_KINDS', ())
+    if type(members) is not tuple or any(type(row) is not tuple or len(row) != 3 for row in members):
+        return True
+    if any(type(value) is not str or not value for _, _, value in members):
+        return True
+    return held | released != frozenset(value for _, _, value in members)
+
+
 def _unit_refusal(kind, entry):
     """Whether the fields of ``entry`` that work only as a unit are incomplete (R18-27). A tool kind that
     releases guest requests redacts them (``guest_requests`` and ``redact``); an admin tool kind classifies its read
-    kinds (``held_reads``, a frozenset); a tool kind with host tools names those that a delegated child never gets
+    kinds (``held_reads`` and ``released_reads``); a tool kind with host tools names those that a delegated child never gets
     (``host_tools`` and ``child_blocked``); a tool kind with a browser part names its browser tools (``browser`` and
     ``browser_tools``, a frozenset that is empty when it adds none), and a browser part that adds relay features
     filters them for each run (``features`` and a callable ``run_features``); the audit record of a
@@ -592,8 +606,7 @@ def _unit_refusal(kind, entry):
     if kind == 'tools':
         browser = entry.get('browser', {})
         return (('guest_requests' in entry and not callable(entry.get('redact')))
-                or (entry['surface'] == 'admin'
-                    and not (type(entry.get('held_reads')) is frozenset and _names(entry['held_reads'])))
+                or (entry['surface'] == 'admin' and _admin_reads_refused(entry))
                 or ('host_tools' in entry and not _names(entry.get('child_blocked')))
                 or ('browser' in entry and not (type(entry.get('browser_tools')) is frozenset
                                                 and _names(entry['browser_tools'])))
