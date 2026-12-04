@@ -9,6 +9,8 @@ removes, and at most one new test module (ADR 0217).
 With LOG_DIRECTORY the check also reads the per-test durations that ``manage.py test --durations 0`` wrote in
 the ``*.log`` files of the folder. A new test over NEW_TEST_SECONDS, a new test module over NEW_MODULE_SECONDS,
 or new tests over NEW_TOTAL_SECONDS in total fail (ADR 0214). A new test that the run did not measure does not fail.
+A test that the change removes from one module and adds to another, with the same class and name, moved: it is not
+a new test for the time budgets.
 The change is ``CI_MERGE_REQUEST_DIFF_BASE_SHA`` to ``CI_MERGE_REQUEST_SOURCE_BRANCH_SHA`` in a merged results
 or merge train pipeline, or to ``CI_COMMIT_SHA`` in an ordinary merge request pipeline.
 A merge request pipeline fails if the check cannot read the range.
@@ -96,17 +98,22 @@ def added_tests(pair, run=git, name_of=module_name):
     return added
 
 
-def removed_tests(pair, run=git, name_of=module_name):
-    """Test names that the change deletes, from modified and deleted test modules."""
+def removed_test_names(pair, run=git, name_of=module_name):
+    """Class-qualified test names that the change deletes, from modified and deleted test modules, with repeats."""
     base, head = pair
-    removed = 0
+    removed = []
     for status, path in changed_paths(base, head, 'MD', run):
         if not name_of(path) or not Path(path).name.startswith('test_'):
             continue
         before = test_names(run('show', f'{base}:{path}').decode(errors='replace')) or set()
         after = set() if status == 'D' else test_names(run('show', f'{head}:{path}').decode(errors='replace'))
-        removed += len(before - (after or set()))
+        removed += sorted(before - (after or set()))
     return removed
+
+
+def removed_tests(pair, run=git, name_of=module_name):
+    """The number of tests that the change deletes, from modified and deleted test modules."""
+    return len(removed_test_names(pair, run, name_of))
 
 
 def growth(added, removed):
@@ -133,12 +140,12 @@ def durations(log_dir):
     return found
 
 
-def check(added, measured):
-    """Failure lines and a summary for the measured new tests."""
+def check(added, measured, moved=frozenset()):
+    """Failure lines and a summary for the measured new tests; a name in ``moved`` is a moved test, not a new one."""
     failures, total, unmeasured = [], 0.0, 0
     per_module = collections.Counter()
     for module, (new_module, names) in sorted(added.items()):
-        for name in sorted(names):
+        for name in sorted(names - set(moved)):
             seconds = measured.get(f'{module}.{name}')
             if seconds is None:
                 unmeasured += 1
@@ -151,10 +158,11 @@ def check(added, measured):
             failures.append(f'{module}: new module takes {per_module[module]:.1f}s, over {NEW_MODULE_SECONDS:.0f}s')
     if total > NEW_TOTAL_SECONDS:
         failures.append(f'new tests take {total:.1f}s in total, over the {NEW_TOTAL_SECONDS:.0f}s budget')
-    count = sum(len(names) for _new, names in added.values())
+    count = sum(len(names - set(moved)) for _new, names in added.values())
     modules = sum(1 for new, _names in added.values() if new)
+    carried = sum(len(names & set(moved)) for _new, names in added.values())
     summary = (f'Test budget: {count} new tests ({modules} in new modules), {total:.1f}s measured, '
-               f'{unmeasured} not run by this job.')
+               f'{unmeasured} not run by this job, {carried} moved.')
     return failures, summary
 
 
@@ -193,8 +201,9 @@ def evaluate(argv, env, pair, approved, approvers_text, run=git, name_of=module_
         failures = growth(added, removed)
         print(f'Test budget: {sum(len(names) for _new, names in added.values())} tests added, {removed} removed.')
     else:
-        failures, summary = check(added, durations(argv[1]))
-        failures += growth(added, removed_tests(pair, run, name_of))
+        removed = removed_test_names(pair, run, name_of)
+        failures, summary = check(added, durations(argv[1]), set(removed))
+        failures += growth(added, len(removed))
         print(summary)
     if not failures:
         return 0
