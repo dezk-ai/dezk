@@ -12,9 +12,10 @@ A commercial edition adds plugins for compliance, scale and integration with com
 
 ## Quick install
 
-Use a fresh Ubuntu 24.04 or 26.04 LTS x86-64 host with KVM, cgroup v2, 8 processors, 16 GiB of memory and 40 GiB of free disk space.
-For Ubuntu 26.04, choose a release whose installer lists 26.04 in its help.
-Release `2026.12.3.9` requires Ubuntu 24.04.
+Use a fresh x86-64 Ubuntu 24.04 or 26.04 LTS host with KVM, cgroup v2, 8 processors, 16 GiB of memory and 40 GiB of free disk space.
+The guided install downloads the latest published release by default.
+Release `2026.12.3.9` requires Ubuntu 24.04 LTS.
+For Ubuntu 26.04 LTS, [build a bundle from a compatible source revision](docs/community-install.md#build-a-bundle-from-source) until a compatible release is published.
 Allow more memory and disk space if the host also runs your model.
 Have a tool-capable model ready in Ollama or on a model server the host can reach.
 For a hosted API, have the model ID and API key ready.
@@ -27,6 +28,8 @@ curl -fsSL --proto '=https' --proto-redir '=https' \
   bash dezk-community-setup.sh
 ```
 
+To use a specific published release, pass its tag to `bash dezk-community-setup.sh RELEASE_TAG`.
+Choose a tag for a release whose installer supports your Ubuntu version.
 Choose your model and enter your administrator email.
 Setup checks the model catalog, downloads the release, verifies its files and runs the installer with sudo.
 Open the one-time link it prints to set your password and enroll your authenticator.
