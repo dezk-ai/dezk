@@ -414,7 +414,7 @@ def client_address(request):
     """
     trusted = settings.PASSWORD_RECOVERY_TRUSTED_EDGE
     return recovery_address(request.META.get('REMOTE_ADDR', ''),
-                            request.META.get('HTTP_X_AGENT_PLATFORM_CLIENT_ADDRESS', ''), trusted_edge=trusted)
+                            request.META.get('HTTP_X_DEZK_CLIENT_ADDRESS', ''), trusted_edge=trusted)
 
 
 def username_throttled(username, now=None):

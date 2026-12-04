@@ -133,12 +133,12 @@ class ThrottleTests(SignInTestCase):
             with self.subTest(trusted=trusted, peer=peer, forwarded=forwarded), \
                     override_settings(PASSWORD_RECOVERY_TRUSTED_EDGE=trusted):
                 request = RequestFactory().post('/accounts/login/', REMOTE_ADDR=peer,
-                                                HTTP_X_AGENT_PLATFORM_CLIENT_ADDRESS=forwarded)
+                                                HTTP_X_DEZK_CLIENT_ADDRESS=forwarded)
                 self.assertEqual(client_address(request), expected)
         with override_settings(PASSWORD_RECOVERY_TRUSTED_EDGE=True), patch('tenancy.sign_in.ADDRESS_FAILURES', 3):
             def attempt(username, address, password='wrong'):
                 return self.client.post(reverse('login'), {'username': username, 'password': password},
-                                        REMOTE_ADDR='127.0.0.1', HTTP_X_AGENT_PLATFORM_CLIENT_ADDRESS=address)
+                                        REMOTE_ADDR='127.0.0.1', HTTP_X_DEZK_CLIENT_ADDRESS=address)
             for index in range(5):
                 attempt(f'rotated-{index}', '198.51.100.30')
             # Every refused attempt is recorded, so it keeps counting toward the limits (owner, 2026-11-02).

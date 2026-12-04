@@ -55,10 +55,10 @@ class RecoveryEdgeTests(IsolatedAsyncioTestCase):
         # The HTTP transport is real; this fake supplies its observed external peer.
         with patch.object(web.Request, 'remote', '198.51.100.7'):
             response = await self.client.post('/accounts/password/recovery/', headers={
-                'CF-Connecting-IP': '198.51.100.99', 'X-Agent-Platform-Client-Address': '198.51.100.97'})
+                'CF-Connecting-IP': '198.51.100.99', 'X-Dezk-Client-Address': '198.51.100.97'})
         observed = await response.json()
         # A non-loopback peer is the client whatever the install trusts.
-        self.assertEqual(observed['X-Agent-Platform-Client-Address'], '198.51.100.7')
+        self.assertEqual(observed['X-Dezk-Client-Address'], '198.51.100.7')
 
     async def test_other_routes_receive_no_recovery_identity(self):
         response = await self.client.post('/accounts/login/', headers={
@@ -67,12 +67,12 @@ class RecoveryEdgeTests(IsolatedAsyncioTestCase):
         # Recovery has no header of its own any more, and a caller copy is dropped.
         self.assertNotIn('X-Recovery-Address', observed)
         # From the loopback front, the header that the install trusts replaces any caller copy.
-        self.assertEqual(observed['X-Agent-Platform-Client-Address'], '198.51.100.7')
-        for headers in ({'X-Agent-Platform-Client-Address': '198.51.100.99'},
-                        {'CF-Connecting-IP': 'not-an-address', 'X-Agent-Platform-Client-Address': '198.51.100.99'}):
+        self.assertEqual(observed['X-Dezk-Client-Address'], '198.51.100.7')
+        for headers in ({'X-Dezk-Client-Address': '198.51.100.99'},
+                        {'CF-Connecting-IP': 'not-an-address', 'X-Dezk-Client-Address': '198.51.100.99'}):
             with self.subTest(headers=headers):
                 response = await self.client.post('/accounts/login/', headers=headers)
-                self.assertNotIn('X-Agent-Platform-Client-Address', await response.json())
+                self.assertNotIn('X-Dezk-Client-Address', await response.json())
         # An install that trusts no header gives a loopback peer no address; an unknown setting stops the edge.
         untrusted = web.Application()
         with patch.dict('os.environ', {'DEZK_TRUSTED_CLIENT_ADDRESS_HEADER': ''}):
@@ -83,8 +83,8 @@ class RecoveryEdgeTests(IsolatedAsyncioTestCase):
         async with TestClient(TestServer(untrusted)) as client:
             for path in ('/accounts/login/', '/accounts/password/recovery/'):
                 response = await client.post(path, headers={
-                    'CF-Connecting-IP': '198.51.100.7', 'X-Agent-Platform-Client-Address': '198.51.100.99'})
-                self.assertNotIn('X-Agent-Platform-Client-Address', await response.json())
+                    'CF-Connecting-IP': '198.51.100.7', 'X-Dezk-Client-Address': '198.51.100.99'})
+                self.assertNotIn('X-Dezk-Client-Address', await response.json())
 
     async def test_only_the_announcement_feed_receives_its_context_header(self):
         # ADR 0208: without this header the feed answers 409 and an open app never shows a banner.
