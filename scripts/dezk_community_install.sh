@@ -9,8 +9,8 @@
 # PostgreSQL 18 packages used on 24.04). The script:
 #   1. copies each file that community.json and release.json name into a root-only folder and verifies the
 #      copy before any other change, and then uses only the copy; it checks the options and what the host
-#      holds; then it installs the Ubuntu base packages from the host's Ubuntu repositories and PostgreSQL 18
-#      from the bundle on 24.04 or the Ubuntu repositories on 26.04; it adds no apt repository;
+#      holds; then it installs the Ubuntu base packages from the host's configured APT sources and PostgreSQL 18
+#      from the bundle on 24.04 or the configured APT sources on 26.04. It adds no apt repository.
 #   2. stages the release with the release's own stager;
 #   3. installs the pinned Firecracker and the pinned diagnostic guest image from the bundle;
 #   4. creates a loopback TLS PostgreSQL cluster and a root-only operator profile;
@@ -525,8 +525,8 @@ install_packages() {
   grep -q '^create_main_cluster = false' /etc/postgresql-common/createcluster.conf 2> /dev/null \
     || echo 'create_main_cluster = false' >> /etc/postgresql-common/createcluster.conf
   export DEBIAN_FRONTEND=noninteractive
-  # Only the host's own Ubuntu repositories serve apt: the script adds no repository, and it stops when an
-  # apt step changed the configured sources. The bundled PostgreSQL packages are for 24.04 only.
+  # APT uses the sources configured on the host. The script adds no repository and stops if an APT step
+  # changes the source files. The bundled PostgreSQL packages are for 24.04 only.
   local sources
   sources=$(apt_sources)
   apt-get update -q

@@ -1,6 +1,6 @@
 # Full install of Dezk Community Edition on one host
 
-For a first install, use the [guided quick install](../README.md#quick-install) to select your model and download the verified release.
+If a published release supports your host, use the [guided quick install](../README.md#quick-install) to select your model and download the verified release.
 Use this full guide to prepare the bundle yourself, build from source or manage an existing install.
 [The architecture](community-architecture.md) gives the parts that the install starts.
 
@@ -15,10 +15,11 @@ It does not cover a build of the desktop guest image or the guest kernel: a buil
 - A fresh x86-64 host running Ubuntu 24.04 or 26.04 LTS.
   On Ubuntu 26.04, use a release whose installer lists 26.04 in its help.
   Release `2026.12.3.9` requires Ubuntu 24.04.
+  Until a compatible release is published, [build a bundle from a source revision that supports Ubuntu 26.04](#build-a-bundle-from-source).
 - KVM: the device `/dev/kvm`. On a virtual machine, nested virtualization must be on.
 - The unified cgroup v2 hierarchy.
 - At least 16 GiB of memory, 8 processors and 40 GiB of free disk space. The check used 24 GiB, 8 processors and 120 GiB.
-- Access to the package repositories for the host’s Ubuntu release.
+- Access to the APT repositories configured on the host.
 - A Community Edition bundle directory (see the next section).
 - A model endpoint of your choice. The edition ships no model.
 
@@ -35,7 +36,8 @@ The bundle holds these items:
 - `dezk_community_install.sh`, from the release source.
 - `community/firecracker/`: the Firecracker 1.17.0 and jailer binaries from the GitHub release archive. The builder checks the archive digest and the binary digests against the release pins.
 - `community/smoke/`: the diagnostic guest root and kernel from the public Firecracker CI bucket, checked against the release pins.
-- `community/debs/`: the PostgreSQL 18 packages for Ubuntu 24.04 amd64 that only the PostgreSQL apt repository has, checked against the SHA-256 in the repository index. A 26.04 host uses its distribution’s PostgreSQL 18 server and client packages instead.
+- `community/debs/`: the PostgreSQL 18 packages for Ubuntu 24.04 amd64 that only the PostgreSQL apt repository has, checked against the SHA-256 in the repository index.
+  On Ubuntu 26.04, APT selects the PostgreSQL 18 server and client from the sources configured on the host.
 - `community.json`: the digest of `release.json`, and the size, SHA-256 and source address of each file in `community/`.
 
 ## Get a bundle
@@ -335,9 +337,10 @@ A second run of the script on the same host stops with no change while the first
 
 ## What the script installs
 
-1. The Ubuntu base packages from the host's Ubuntu repositories: `nftables`, `iproute2`, `cryptsetup`, `squashfs-tools`, `e2fsprogs`, `ca-certificates`, `openssl`, `acl`, `sudo`, `procps` and `python3`, and the Ubuntu packages that PostgreSQL needs.
+1. The Ubuntu base packages from the APT sources configured on the host: `nftables`, `iproute2`, `cryptsetup`, `squashfs-tools`, `e2fsprogs`, `ca-certificates`, `openssl`, `acl`, `sudo`, `procps` and `python3`, and the Ubuntu packages that PostgreSQL needs.
 2. On Ubuntu 24.04, PostgreSQL 18 comes from the verified files in `community/debs/`.
-   On Ubuntu 26.04, it comes from the host’s Ubuntu repositories.
+   On Ubuntu 26.04, APT selects PostgreSQL 18 from the host's configured sources using its package priorities.
+   APT can select PGDG packages if the PostgreSQL apt repository is configured and has the preferred versions.
    The installer adds no apt repository or key.
    It stops if an apt step changes the apt sources.
 3. The system accounts `postgres` (uid 600) and `agent-platform-model` (uid 601), and the host model gate `/var/lib/agent-platform-local-model/host.db`.
