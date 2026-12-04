@@ -244,7 +244,6 @@ class CommunityUpgradeTests(SimpleTestCase):
                                    stderr=error.encode() if binary else error)
         guard = SimpleNamespace(configuration=lambda rule: {}, configuration_check=lambda value: {})
         record = community.Journal.record
-        real_fsync = os.fsync
         original_unlink = Path.unlink
 
         def unlink(path, *args, **kwargs):
@@ -266,7 +265,8 @@ class CommunityUpgradeTests(SimpleTestCase):
         def fsync(fd):
             if 'dump writeback' in broken and 'dump_file' in live and os.path.samestat(os.fstat(fd), live['dump_file']):
                 raise OSError(28, 'No space left on device')
-            return real_fsync(fd)
+            os.fstat(fd)  # a real descriptor; the disk sync itself is not observable here and cost most of the time
+        self.enterContext(patch('os.fsync', side_effect=fsync))
 
         def journal(self, step, outcome, **detail):
             if outcome == 'failed' and 'journal' in broken:  # B11: the journal volume is full
