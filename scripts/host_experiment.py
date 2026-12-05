@@ -242,9 +242,9 @@ class HostExperiment:
 
     def select_allocations(self):
         """The source of the service identities of this start other than the host reservations, or None; a harness
-        of an extension can give one. An open start with a state root reserves the uids that the state root records
+        of an extension gives its own. A start with a state root reserves the uids that the state root records
         (``RecordedAllocations``); a start without a state root has none."""
-        if launch_edition_of(self.args) != 'open' or self.state == self.root:
+        if self.state == self.root:
             return None
         return RecordedAllocations(self.state, self.identities, tag_suffix=f':{self.root}')
 
