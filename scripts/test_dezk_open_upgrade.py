@@ -1252,4 +1252,28 @@ class CommunityUpgradeTests(SimpleTestCase):
                                      ['.', '--admin-email', 'admin@example.test', '--model-kind', 'ollama',
                                       '--model-base-url', catalog, '--model', 'qwen-test:1b'])
                     installed.unlink()
+        # A staging that an earlier run began and did not finish is removed and staged again; an unready release
+        # folder that no run began is refused and kept.
+        import shutil
+        import tempfile
+        releases = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'releases'
+        release, marker = releases / ('c' * 40), releases / ('.staging-' + 'c' * 40)
+        begin = (f'set -euo pipefail\nlog() {{ :; }}\nfail() {{ echo "$*" >&2; exit 1; }}\n'
+                 f'{shell_function(installer, "begin_staging")}begin_staging {release}\n')
+        for case, marked, code in (('unfinished', True, 0), ('foreign', False, 1), ('absent', False, 0)):
+            releases.mkdir(exist_ok=True)
+            marker.unlink(missing_ok=True)
+            if case == 'absent':
+                shutil.rmtree(release)
+            else:
+                (release / 'source').mkdir(parents=True, exist_ok=True)
+            if marked:
+                marker.touch()
+            result = subprocess.run(['bash', '-c', begin], capture_output=True, text=True, timeout=30)
+            with self.subTest(staging=case):
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(release.exists(), case == 'foreign')
+                self.assertEqual(marker.exists(), code == 0)
+                if code:
+                    self.assertIn('no earlier run of this script began it', result.stderr)
         self.assertEqual(written, set(upgrade_steps.STEPS + upgrade_steps.PHASES))

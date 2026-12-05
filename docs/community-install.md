@@ -765,6 +765,9 @@ The logs of the migration steps are in the same folder.
 ### When an upgrade fails
 
 A failure before the stop does not stop the service.
+A refused or interrupted staging can leave an unready folder `/var/lib/dezk/runtime/releases/<commit>`.
+The next run of the script removes that folder and stages the release again, because the earlier run marked it with `releases/.staging-<commit>`.
+The script refuses an unready folder that has no such mark; remove it yourself and run the script again.
 The script puts back the host files of the release that serves, and that release continues to serve.
 A failure after the stop starts a rollback:
 
