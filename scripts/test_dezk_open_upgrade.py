@@ -1179,4 +1179,77 @@ class CommunityUpgradeTests(SimpleTestCase):
                 journal = [line for line in (root / 'systemctl.log').read_text().splitlines() if line.startswith('journalctl -q')]
                 self.assertTrue(all('_UID=0' in line.split() for line in journal))
                 self.assertEqual(bool(journal), before != '/r/1')
+        # The quick setup (scripts/dezk_quick_setup.sh) against a fake release and a fake Ollama catalog: it runs the
+        # installer with the chosen model and no self-computed --manifest-sha256, and a download that differs from
+        # SHA256SUMS stops it before the installer runs.
+        import hashlib
+        import http.server
+        import json
+        import tarfile
+        import threading
+        quick = root / 'quick-setup'
+        files, tools, home = quick / 'release', quick / 'tools', quick / 'home'
+        for folder in (files / 'smoke', tools, home):
+            folder.mkdir(parents=True)
+        bundle = quick / 'dezk-community-1.0'
+        bundle.mkdir()
+        (bundle / 'community.json').write_text(json.dumps({'files': {
+            f'community/smoke/{name}': {'source': f'https://example.test/smoke/{name}'}
+            for name in ('ubuntu-24.04.squashfs', 'vmlinux-6.18.44')}}))
+        (bundle / 'dezk_community_install.sh').write_text(
+            '#!/bin/bash\n[ "${1:-}" = --help ] && { echo "usage: BUNDLE --admin-email E"; exit 0; }\n'
+            'test -s community/smoke/ubuntu-24.04.squashfs && printf "%s\\n" "$@" > "$INSTALLED"\n')
+        (bundle / 'dezk_community_install.sh').chmod(0o755)
+        with tarfile.open(files / 'dezk-community-1.0.tar.gz', 'w:gz') as archive:
+            archive.add(bundle, arcname=bundle.name)
+        for name, data in (('desktop.squashfs', b'desktop'), ('vmlinux-6.18.44', b'kernel'),
+                           ('smoke/ubuntu-24.04.squashfs', b'smoke'), ('smoke/vmlinux-6.18.44', b'smoke kernel')):
+            (files / name).write_bytes(data)
+        (files / 'SHA256SUMS').write_text(''.join(
+            f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n'
+            for path in (files / 'dezk-community-1.0.tar.gz', files / 'desktop.squashfs', files / 'vmlinux-6.18.44',
+                         bundle / 'community.json')))
+        (tools / 'curl').write_text(
+            '#!/bin/bash\nout= url=\nwhile [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2;; '
+            '--proto|--proto-redir) shift 2;; -*) shift;; *) url=$1; shift;; esac; done\n'
+            'case "$url" in https://github.com/dezk-ai/dezk/releases/download/v1/*) src=$FAKE/${url##*/};; '
+            'https://example.test/smoke/*) src=$FAKE/smoke/${url##*/};; *) exit 22;; esac\n'
+            '[ -f "$src" ] || exit 22\nif [ -n "$out" ]; then cp "$src" "$out"; else cat "$src"; fi\n')
+        (tools / 'sudo').write_text('#!/bin/bash\n[ "$1" = -v ] && exit 0\nexec "$@"\n')
+        for tool in ('curl', 'sudo'):
+            (tools / tool).chmod(0o755)
+
+        class Catalog(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps({'models': [{'name': 'qwen-test:1b'}]}).encode()
+                self.send_response(200 if self.path == '/api/tags' else 404)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Catalog)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        catalog = f'http://127.0.0.1:{server.server_address[1]}'
+        installed = quick / 'installed'
+        for case, tamper in (('verified', False), ('differs from SHA256SUMS', True)):
+            if tamper:
+                (files / 'desktop.squashfs').write_bytes(b'changed')
+            result = subprocess.run(
+                ['bash', str(SCRIPTS / 'dezk_quick_setup.sh'), 'v1'], input=f'4\n{catalog}\n1\nadmin@example.test\n',
+                capture_output=True, text=True, timeout=60,
+                env={'PATH': f'{tools}:/usr/bin:/bin', 'HOME': str(home), 'FAKE': str(files), 'INSTALLED': str(installed)})
+            with self.subTest(case=f'quick setup {case}'):
+                if tamper:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('FAILED', result.stdout + result.stderr)
+                    self.assertFalse(installed.exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(installed.read_text().splitlines(),
+                                     ['.', '--admin-email', 'admin@example.test', '--model-kind', 'ollama',
+                                      '--model-base-url', catalog, '--model', 'qwen-test:1b'])
+                    installed.unlink()
         self.assertEqual(written, set(upgrade_steps.STEPS + upgrade_steps.PHASES))
