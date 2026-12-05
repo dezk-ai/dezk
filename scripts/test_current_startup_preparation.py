@@ -53,11 +53,14 @@ class IndependentAuditIdentityTests(TestCase):
         record.write_text('{"chat": [510102]}')
         record.chmod(0o600)
         experiment.args = SimpleNamespace(edition='open', private_uid_exclusion=None)
+        # The Community start runs scripts/dezk_open.py, so it loads the harness as the top-level host_experiment.
+        import host_experiment as started
+        experiment.__class__ = started.HostExperiment
         experiment.allocations = experiment.select_allocations()
         self.assertEqual([experiment.reserve([300050, 300100, 300200], 1, tag='custody'),
                           experiment.reserve([510050, 510100, 510101, 510102], 1, tag='chat')], [[300100], [510102]])
         experiment.identities.reserve.assert_called_with([510102], 1, tag='chat:/run/fixture')
-        experiment.allocations.complete()
+        demo_runtime.HostSteps.__new__(demo_runtime.HostSteps).allocations_complete(experiment)
         self.assertEqual((record.read_text(), record.stat().st_mode & 0o777),
                          ('{"chat": [510102], "custody": [300100]}', 0o600))
         for recorded, message in (('[510102]', "'chat', and one of them is held"),
