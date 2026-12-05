@@ -571,6 +571,20 @@ EOF
   log 'host settings applied'
 }
 
+# A run marks the staging that it begins (releases/.staging-<commit>) and removes the mark when the stage ends.
+# A later run removes an unready release folder that has the mark, so a refused or interrupted staging does not block
+# the next upgrade; it refuses an unready folder that no run of this script began.
+begin_staging() {
+  local release=$1 marker
+  marker=$(dirname "$release")/.staging-$(basename "$release")
+  if [ -e "$release" ]; then
+    [ -f "$marker" ] || fail "$release exists but is not ready, and no earlier run of this script began it; remove it and run again."
+    log "removing the unfinished staging of an earlier run at $release"
+    rm -rf --one-file-system "$release"
+  fi
+  : > "$marker"
+}
+
 stage_release() {
   commit=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["release_commit"])' "$bundle/release.json")
   [[ $commit =~ ^[0-9a-f]{40}$ ]] || fail 'The release manifest names no release commit.'
@@ -579,7 +593,7 @@ stage_release() {
   if [ -f "$release/.ready" ] && [ "$(cat "$release/.ready")" = "$manifest" ]; then
     log "release $commit is already staged"
   else
-    [ ! -e "$release" ] || fail "$release exists but is not ready; remove it and run again."
+    begin_staging "$release"
     local tool
     tool=$(mktemp -d /var/tmp/dezk-release-tool-XXXXXXXX)
     # The release tool of the verified bundle copy (docs/editions.md) verifies the bundle again and stages it.
@@ -587,6 +601,7 @@ stage_release() {
     python3 -I -B "$tool/scripts/release_bundle.py" verify --bundle "$bundle" --manifest-sha256 "$manifest" > /dev/null
     python3 -I -B "$tool/scripts/release_bundle.py" stage --bundle "$bundle" --manifest-sha256 "$manifest" --root "$RUNTIME_ROOT" > /dev/null
     rm -rf "$tool"
+    rm -f "$RUNTIME_ROOT/releases/.staging-$commit"
     log "release $commit staged at $release (manifest $manifest)"
   fi
   # S7: a release that was staged before is checked again too, so a damaged tree stops the script here.
