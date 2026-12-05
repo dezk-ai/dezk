@@ -32,6 +32,7 @@ To use a specific published release, pass its tag to `bash dezk-community-setup.
 Choose a tag for a release whose installer supports your Ubuntu version.
 Choose your model and enter your administrator email.
 Setup checks the model catalog, downloads the release, verifies its files and runs the installer with sudo.
+The setup script is [`scripts/dezk_quick_setup.sh`](scripts/dezk_quick_setup.sh); [Quick setup checks](docs/community-install.md#quick-setup-checks) says what it verifies.
 Open the one-time link it prints to set your password and enroll your authenticator.
 The [quick setup guide](https://dezk.ai/community/quick-setup/) shows how to connect from another computer and try your first agent.
 If you need a model, start with [Choose a model](https://dezk.ai/community/quick-setup/#choose-model).

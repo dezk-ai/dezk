@@ -272,6 +272,25 @@ Check the script before you run it: check the archive that holds it against the 
 This check finds a damaged or incomplete download.
 It does not find a release page that someone changed, because `SHA256SUMS` comes from the same page.
 If the release tag of the source has a signature that you can verify, you can also compare the script with `scripts/dezk_community_install.sh` at that tag.
+
+### Quick setup checks
+
+The guided quick install runs `scripts/dezk_quick_setup.sh`.
+`https://dezk.ai/community/quick-setup/install.sh` serves a copy of that file from the pinned Community release.
+The quick setup checks these items before it runs the installer:
+
+- The model catalog: Ollama lists the model, or the server lists the exact model ID.
+- The bundle archive, `desktop.squashfs` and `vmlinux-6.18.44` against `SHA256SUMS` of the release page.
+- The bundle's `community.json` against the same `SHA256SUMS`.
+
+The digests come from `SHA256SUMS` on the same release page, over HTTPS to `github.com`.
+So the check finds a damaged or incomplete download.
+It does not find a release page that someone changed.
+The quick setup gives no `--manifest-sha256`, because a digest from the same download would compare `community.json` with itself.
+The installer then checks each file that `community.json` and `release.json` name, before it changes the host.
+For a digest that does not come from the release page, use the full steps in [Get a bundle](#get-a-bundle) and give `--manifest-sha256` yourself.
+The quick setup reads an API key without echo and gives it to the installer only in a file that only root can read.
+It does not put the key on a command line.
 Without `--manifest-sha256`, the script trusts the bundle that you copied, and it prints the digest that it verified.
 
 Before it changes the host, the script copies each file that `community.json` and `release.json` name into a new folder under `/var/lib/dezk/bundles` that only root can read.
