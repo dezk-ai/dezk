@@ -12,10 +12,12 @@ The identity reservations and the process group are application guards, not secu
 """
 from datetime import datetime, timedelta, timezone
 import ipaddress
+import json
 import os
 from pathlib import Path
 import resource
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -29,7 +31,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from workspaces.fixture_identities import IdentityReservations
-from workspaces.firecracker import JailerBackend
+from workspaces.firecracker import JailerBackend, ProviderDenied
 from workspaces.edition import launch_edition_of
 
 try:
@@ -74,6 +76,85 @@ def pki(root, roles, days=1):
         private_file(root / directory / "tls.key", key.private_bytes(serialization.Encoding.PEM,
                      serialization.PrivateFormat.PKCS8, serialization.NoEncryption()), uid)
     # CA signing key is not persisted in this diagnostic profile.
+
+
+class RecordedAllocations:
+    """The service uids that an open state root records, per reservation tag (``service-uids.json``).
+
+    A start reserves exactly the recorded uids of a tag, even if a lower uid is free, and refuses if one of them is
+    held or is not a candidate. A tag that the state root does not record takes the first free candidates, as each
+    earlier release did, so an upgrade and a rollback select the same uids. The record is written only after the
+    services of a start have their identities (``complete``), so a start that fails before then records nothing.
+    The choice of a uid is an application guard, not a security boundary.
+    """
+
+    NAME = 'service-uids.json'
+
+    def __init__(self, state, identities, *, tag_suffix):
+        self.path, self.identities, self.tag_suffix = Path(state) / self.NAME, identities, tag_suffix
+        self.recorded, self.chosen = self._read(), {}
+
+    def _read(self):
+        try:
+            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return {}
+        with os.fdopen(fd, 'rb') as source:
+            info = os.fstat(source.fileno())
+            if info.st_uid != os.geteuid() or info.st_mode & 0o077 or not stat.S_ISREG(info.st_mode):
+                raise RuntimeError(f'The service uid record {self.path} must be a private file of the start user.')
+            try:
+                value = json.loads(source.read(65536))
+            except ValueError:
+                value = None
+        uids = [uid for entry in value.values() for uid in entry] if type(value) is dict else None
+        if (uids is None or any(type(tag) is not str or not 1 <= len(tag) <= 64 or type(entry) is not list
+                                or not 1 <= len(entry) <= 16 for tag, entry in value.items())
+                or any(type(uid) is not int or not 0 < uid < 2**31 for uid in uids) or len(set(uids)) != len(uids)):
+            raise RuntimeError(f'The service uid record {self.path} is malformed.')
+        return value
+
+    def reserve(self, candidates, count, *, tag):
+        candidates = list(candidates)
+        recorded = self.recorded.get(tag)
+        if recorded is None:
+            chosen = self.identities.reserve(candidates, count, tag=tag + self.tag_suffix)
+        else:
+            outside = [uid for uid in recorded if uid not in candidates]
+            if len(recorded) != count or outside:
+                raise RuntimeError(f"The state root records uids {recorded} for '{tag}', which this start cannot "
+                                   f"reserve: it needs {count} uid(s) from its candidates"
+                                   + (f', and {outside[0]} is not one.' if outside else '.'))
+            try:
+                chosen = self.identities.reserve(recorded, count, tag=tag + self.tag_suffix)
+            except ProviderDenied as error:
+                raise RuntimeError(f"The state root records uids {recorded} for '{tag}', and one of them is held. "
+                                   f"Stop what holds it and start again. {error}") from error
+        self.chosen[tag] = list(chosen)
+        return chosen
+
+    def complete(self):
+        """Record the uids of this start for each tag that the state root does not record yet."""
+        merged = {**self.chosen, **self.recorded}
+        if merged == self.recorded:
+            return
+        temporary = self.path.with_name(f'.{self.NAME}.{os.getpid()}')
+        fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            with os.fdopen(fd, 'w') as output:
+                json.dump(merged, output, sort_keys=True)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, self.path)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+        directory = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        self.recorded = merged
 
 
 class HostExperiment:
@@ -161,8 +242,11 @@ class HostExperiment:
 
     def select_allocations(self):
         """The source of the service identities of this start other than the host reservations, or None; a harness
-        of an extension can give one. This edition has none."""
-        return None
+        of an extension gives its own. A start with a state root reserves the uids that the state root records
+        (``RecordedAllocations``); a start without a state root has none."""
+        if self.state == self.root:
+            return None
+        return RecordedAllocations(self.state, self.identities, tag_suffix=f':{self.root}')
 
     def harness_stage(self, stage, error=None):
         """A stage of this harness: ``bound`` (at the end of the constructor), ``cleanup`` (when cleanup begins),
@@ -321,9 +405,10 @@ class HostExperiment:
 
     def reserve(self, candidates, count, *, tag):
         selected = getattr(self, 'allocations', None)
-        # The Community uid layout: an open start takes the first free uids from 300100 and 510100 at each start,
-        # and the pins of its state root name those uids. Every release keeps this layout, so that an upgrade and a
-        # rollback select the uids that the pins name.
+        # The Community uid layout: an open start reserves the uids that its state root records (service-uids.json)
+        # and takes the first free uids from 300100 and 510100 only for a tag that it does not record yet. Every
+        # release keeps this layout, so that a release before the record, after an upgrade or a rollback, selects
+        # the uids that the pins name.
         if launch_edition_of(self.args) == 'open':
             candidates = [uid for uid in candidates
                           if not (300000 <= uid < 300100 or 510000 <= uid < 510100)]

@@ -694,8 +694,12 @@ class HostSteps:
         return None
 
     def allocations_complete(self, experiment):
-        """After the consumers are connected: check that the start reserved each service identity that its
-        allocation source names (``HostExperiment.select_allocations``); this edition has no such source."""
+        """After the consumers are connected: the allocation source of the start
+        (``HostExperiment.select_allocations``) records the service uids that the state root does not record yet."""
+        from scripts.host_experiment import RecordedAllocations
+        source = getattr(experiment, 'allocations', None)
+        if type(source) is RecordedAllocations:
+            source.complete()
 
     def connected(self, node_runtime, *, python, runtime):
         """After the consumers are connected and before the publisher starts."""

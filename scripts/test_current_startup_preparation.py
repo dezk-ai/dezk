@@ -43,6 +43,30 @@ class IndependentAuditIdentityTests(TestCase):
             with self.subTest(edition=edition, given=given):
                 self.assertEqual([experiment.reserve([300050, 300100, 300200], 1, tag='custody')[0],
                                   experiment.reserve([510050, 510100, 510101, 510102], 1, tag='chat')[0]], chosen)
+        # An open start with a state root reserves the uids that the state root records, even if a lower uid is free,
+        # and refuses if one is held or outside the layout; a tag that it does not record takes the first free uids,
+        # and the start records them once its services have their identities.
+        from tempfile import TemporaryDirectory
+        from scripts.host_experiment import RecordedAllocations
+        experiment.state = Path(self.enterContext(TemporaryDirectory()))
+        record = experiment.state / 'service-uids.json'
+        record.write_text('{"chat": [510102]}')
+        record.chmod(0o600)
+        experiment.args = SimpleNamespace(edition='open', private_uid_exclusion=None)
+        experiment.allocations = experiment.select_allocations()
+        self.assertEqual([experiment.reserve([300050, 300100, 300200], 1, tag='custody'),
+                          experiment.reserve([510050, 510100, 510101, 510102], 1, tag='chat')], [[300100], [510102]])
+        experiment.identities.reserve.assert_called_with([510102], 1, tag='chat:/run/fixture')
+        experiment.allocations.complete()
+        self.assertEqual((record.read_text(), record.stat().st_mode & 0o777),
+                         ('{"chat": [510102], "custody": [300100]}', 0o600))
+        for recorded, message in (('[510102]', "'chat', and one of them is held"),
+                                  ('[510050]', '510050 is not one'), ('[510101, 510102]', 'needs 1 uid')):
+            record.write_text('{"chat": %s}' % recorded)
+            source = RecordedAllocations(experiment.state, experiment.identities, tag_suffix='')
+            experiment.identities.reserve.side_effect = ProviderDenied('Held IDs: 510102 (another root).')
+            with self.subTest(recorded=recorded), self.assertRaisesRegex(RuntimeError, message):
+                source.reserve([510100, 510101, 510102], 1, tag='chat')
 
     def test_shared_audit_identity_refuses_before_selection_or_process(self):
         import chat_runtime
