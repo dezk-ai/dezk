@@ -696,10 +696,11 @@ class HostSteps:
     def allocations_complete(self, experiment):
         """After the consumers are connected: the allocation source of the start
         (``HostExperiment.select_allocations``) records the service uids that the state root does not record yet."""
-        from scripts.host_experiment import RecordedAllocations
-        source = getattr(experiment, 'allocations', None)
-        if type(source) is RecordedAllocations:
-            source.complete()
+        # The start loads the harness as the top-level module host_experiment (scripts/dezk_open.py), so a class test
+        # here would compare two module copies; the harness checks its own source (HostExperiment.record_allocations).
+        record = getattr(experiment, 'record_allocations', None)
+        if record is not None:
+            record()
 
     def connected(self, node_runtime, *, python, runtime):
         """After the consumers are connected and before the publisher starts."""

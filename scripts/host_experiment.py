@@ -248,6 +248,13 @@ class HostExperiment:
             return None
         return RecordedAllocations(self.state, self.identities, tag_suffix=f':{self.root}')
 
+    def record_allocations(self):
+        """After the services of the start have their identities: record the uids that the state root does not record
+        yet. The class test runs in this module, which made the source, whichever name the start loaded it under."""
+        source = getattr(self, 'allocations', None)
+        if isinstance(source, RecordedAllocations):
+            source.complete()
+
     def harness_stage(self, stage, error=None):
         """A stage of this harness: ``bound`` (at the end of the constructor), ``cleanup`` (when cleanup begins),
         ``release-failed`` (the release of the reservations failed with ``error``), ``group`` (before the control
