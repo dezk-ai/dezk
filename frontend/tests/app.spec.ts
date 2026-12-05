@@ -9286,8 +9286,11 @@ test('Files lists only an awake computer and lists the home folder once a start 
   expect(starts(calls)).toHaveLength(1);
   // A computer that sleeps later in the same page is not started again by itself.
   state = 'asleep';
-  await page.clock.runFor(5100);
-  await expect(files.getByRole('status').first()).toHaveText('off');
+  // A status read that is still open when the clock jumps past its 5 s limit gives unavailable until the next read.
+  await expect.poll(async () => {
+    await page.clock.runFor(5100);
+    return (await files.getByRole('status').first().textContent())?.trim();
+  }).toBe('off');
   await page.clock.runFor(5100);
   expect(starts(calls)).toHaveLength(1);
   await expectNoDesktop(page);
@@ -14182,7 +14185,8 @@ test('/memory on a computer that is off starts it, waits, then opens the notes',
   await expect(page.locator('#chat-text')).toBeEnabled();
   await typeAndSend(page, '/memory');
   await expect(page.locator('#chat-computer-start')).toHaveText('Starting your computer…');
-  expect(calls.map(call => call.route)).toEqual(['start']);
+  // The status shows before the start request leaves, so wait for the route to see it.
+  await expect.poll(() => calls.map(call => call.route)).toEqual(['start']);
   Object.assign(status, {state: 'awake', generation: 3, upload: true, manage: true, skills: true, notes: true});
   const pane = page.getByRole('article', {name: 'Pane: Notes'});
   await expect(pane.getByLabel('Notes of this agent')).toHaveValue('- 2026-10-20: Prefers metric units.\n');
