@@ -917,6 +917,9 @@ def test_model_endpoint(member, *, record, generate=False):
             generation = run_prompt_test(member, record)
         except ValidationError as exc:
             generation = {'status': 'failed', 'message': '; '.join(exc.messages)}
+        # Only a passing prompt verifies a model that the connection test could not.
+        if result.get('model_unverified') and generation.get('status') != 'passed':
+            generation = {**generation, 'model_unverified': True}
         test.generation = generation
         test.save(update_fields=('generation',))
     return test
