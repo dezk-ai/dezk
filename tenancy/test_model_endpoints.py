@@ -522,6 +522,13 @@ class ModelEndpointTests(TestCase):
         tested = self.record_test(gpt, digest='', api='responses')
         self.assertNotIn('api', endpoint_checked(endpoint_answer(gpt)))
         self.assertEqual(describe_test(tested), 'Reachable, model present.')
+        # A server without a model list is reachable, but its model is not verified until a prompt test passes.
+        from .model_endpoints import record_test
+        unverified = record_test(self.admin, gpt, {'outcome': 'reachable', 'server_version': '', 'model_digest': '',
+                                                  'model_path': '', 'model_unverified': True})
+        self.assertTrue(describe_test(unverified).startswith('Reachable, model not verified: '))
+        unverified.generation = {'status': 'passed'}
+        self.assertEqual(describe_test(unverified), 'Reachable, model present.')
         ModelProviderKey.objects.filter(pk=key.pk).update(state=ModelProviderKey.State.RETIRED)
         self.assertEqual(selectable(ModelEndpoint.objects.get(pk=record.pk)), (False, 'unavailable: its key is retired'))
 

@@ -100,7 +100,7 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
     async def test_discovery_bearer_stream_and_keyless_flow_ignore_additive_metadata(self):
         target = probe_target(self.endpoint)
         result = await asyncio.to_thread(probe, target, credential=SECRET)
-        self.assertEqual(result['outcome'], 'reachable')
+        self.assertEqual((result['outcome'], result.get('model_unverified')), ('reachable', None))
         events = await self.events()
         self.assertEqual([e['type'] for e in events], ['response.output_text.delta', 'response.completed'])
         self.assertEqual(self.seen[-1][2]['model'], ENDPOINT['model'])
@@ -124,7 +124,9 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         # and validate auth on POST /chat/completions.
         self.status = 404
         self.chat_error, self.chat_status = {'error': {'message': 'messages required'}}, 400
-        self.assertEqual((await asyncio.to_thread(probe, target, credential=SECRET))['outcome'], 'reachable')
+        # It rejects the empty list whether or not it serves the model, so the model is reported unverified.
+        answer = await asyncio.to_thread(probe, target, credential=SECRET)
+        self.assertEqual((answer['outcome'], answer.get('model_unverified')), ('reachable', True))
         self.assertEqual(self.seen[-1], ('/v1/chat/completions', 'Bearer ' + SECRET, {'model': ENDPOINT['model'], 'messages': []}))
         self.chat_status = 401
         self.assertEqual((await asyncio.to_thread(probe, target, credential=SECRET))['outcome'], 'key-refused')
