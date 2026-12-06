@@ -206,8 +206,19 @@ class CommunityUpgradeTests(SimpleTestCase):
                 self.assertEqual((folder / 'markers' / markers['world.postgresql-selected']['copy']).read_text(), 'previous selection')
             if step:
                 steps.append(step.strip())
+            if step == 'persist capture':
+                live['capture'] = folder
             if step == ' migrate --noinput':
                 (state / 'pins/run.json').write_text('{"run": "migrated"}')
+                # A capture that changes after the capture step: its marker manifest is lost, or a dump changes.
+                if 'lost markers' in broken:
+                    (live['capture'] / 'markers/manifest.json').unlink()
+                if 'lost marker copy' in broken:
+                    kept_markers = json.loads((live['capture'] / 'markers/manifest.json').read_text())
+                    (live['capture'] / 'markers' / kept_markers['world.postgresql-selected']['copy']).unlink()
+                if 'changed dump' in broken:
+                    with (live['capture'] / 'dezk_community.dump').open('ab') as stream:
+                        stream.write(b'changed')
             if step in live.get('signals', {}):  # X1: a stop signal arrives during this step
                 os.kill(os.getpid(), live['signals'].pop(step))
                 if step == 'pg_dump':
@@ -308,7 +319,7 @@ class CommunityUpgradeTests(SimpleTestCase):
                     patch.object(community, 'sync_directory', directory_sync), \
                     patch.object(community, 'ConfigurationGuard', return_value=guard), \
                     patch.object(community.Journal, 'record', journal), \
-                    patch.object(community, 'restore_fresh', side_effect=lambda **kw: steps.append('restore') or kw['kept']), \
+                    patch.object(sys.modules[community.restore_databases.__module__], 'restore_fresh', side_effect=lambda **kw: steps.append('restore') or kw['kept']), \
                     contextlib.redirect_stderr(warning), contextlib.redirect_stdout(console or io.StringIO()):
                 status = item.execute()
             rows = [(row['step'], row['outcome']) for row in community.Journal(item.root / 'journal.jsonl').rows()]
@@ -320,7 +331,8 @@ class CommunityUpgradeTests(SimpleTestCase):
         previous_files = [('start', 'previous start\n')]
         for failing in ((), (' migrate --noinput',), ('classify_release_migrations',), ('release-skills',),
                         ('check-staged',), (' migrate --noinput', 'journal'), ('SIGTERM',),
-                        ('dump writeback',), ('persist capture',)):
+                        ('dump writeback',), ('persist capture',), (' migrate --noinput', 'lost markers'),
+                        (' migrate --noinput', 'changed dump'), (' migrate --noinput', 'lost marker copy')):
             if 'SIGTERM' in failing:
                 # X1: SIGTERM in the capture rolls back, and a SIGINT in the rollback does not stop it.
                 live['signals'] = {'pg_dump': signal.SIGTERM, 'systemctl daemon-reload': signal.SIGINT}
@@ -336,6 +348,15 @@ class CommunityUpgradeTests(SimpleTestCase):
                     self.assertEqual(community.Journal(item.root / 'journal.jsonl').rows()[-1]['reason'], NOT_FOUND)
                     self.assertIn('scripts/dezk_open.py release-skills --state-root', warning)
                     continue
+                if {'lost markers', 'changed dump', 'lost marker copy'} & set(failing):
+                    # A capture that is not whole refuses the rollback before a database is restored or a release starts.
+                    self.assertEqual((status, rows[-1]), (2, ('rollback', 'failed')), warning)
+                    self.assertNotIn('restore', steps)
+                    self.assertNotIn('systemctl start', steps)
+                    self.assertEqual((state / 'pins/run.json').read_text(), '{"run": "migrated"}')
+                    self.assertIn({'lost markers': 'has no manifest of selection markers', 'changed dump': 'changed after the capture step',
+                                   'lost marker copy': 'has no copy of selection marker world.postgresql-selected'}[failing[1]], warning)
+                    continue
                 self.assertEqual(status, 1 if failing else 0, warning)
                 self.assertNotIn('WARNING', warning)
                 if not failing:
@@ -349,6 +370,9 @@ class CommunityUpgradeTests(SimpleTestCase):
                     self.assertIn(f'DEZK_RELEASE={root}/{"b" * 40}/source', config.read_text())
                     # B7: only the databases of the selected profiles; S4: the ready line names this start's run root.
                     self.assertEqual(community.Journal(item.root / 'journal.jsonl').rows()[0]['databases'], ['dezk_community'])
+                    # The capture row gives the digest of each capture file, as the install upgrade does.
+                    capture = next(row for row in community.Journal(item.root / 'journal.jsonl').rows() if row['step'] == 'capture')
+                    self.assertEqual(capture['sha256'], {'dezk_community': hashlib.sha256(b'captured database').hexdigest()})
                     self.assertEqual(sorted(path.name for path in host.iterdir()), ['expiry.timer', 'start'])
                     continue
                 self.assertEqual(config.read_text(), before)
@@ -540,7 +564,7 @@ class CommunityUpgradeTests(SimpleTestCase):
         # operator marks that upgrade as resolved; then it runs.
         with patch.object(community, 'ConfigurationGuard', return_value=guard), patch('os.geteuid', return_value=0), \
                 patch('shutil.chown'), \
-                patch.object(community, 'restore_fresh', side_effect=community.UpgradeFailed('The restore failed.')), \
+                patch.object(sys.modules[community.restore_databases.__module__], 'restore_fresh', side_effect=community.UpgradeFailed('The restore failed.')), \
                 contextlib.redirect_stderr(io.StringIO()) as warning, contextlib.redirect_stdout(io.StringIO()):
             config.write_text(before); steps.clear(); broken.clear(); broken.add(' migrate --noinput')
             failed = upgrade('rerun')

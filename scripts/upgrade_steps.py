@@ -256,6 +256,166 @@ def restore_fresh(*, database, scratch, kept, client, dump_path, refuse=StepRefu
     return kept
 
 
+
+def stop_service(unit, *, run, active, before=(), refuse=StepRefused):
+    """Stop the units in ``before``, then ``unit``, and clear the failed state of ``unit``.
+
+    ``run(argv, timeout)`` runs one command and returns the completed process.
+    ``active()`` tells if ``unit`` still runs; then the stop refuses.
+    """
+    for name in (*before, unit):
+        result = run(['systemctl', 'stop', name], timeout=360)
+        if result.returncode != 0:
+            raise refuse(f'systemctl stop {name} failed: ' + _tail(result))
+    run(['systemctl', 'reset-failed', unit], timeout=10)
+    if active():
+        raise refuse('The service did not stop.')
+
+
+def require_capture_space(*, capture, data, size, require=None, copy='rollback copy', refuse=StepRefused):
+    """Before the stop, the capture and a second copy of the databases must fit with the volume reserve.
+
+    The capture goes to the ``capture`` folder; the second copy (``copy``) is restored into the database volume,
+    the ``data`` folder. Each is at most ``size`` bytes. When both folders are on one filesystem, that filesystem
+    must hold two copies. ``require`` is ``workspaces.volume_space.require`` or a test double of it.
+    """
+    from workspaces.volume_space import SpaceRefused, require as volume_require
+    require = require or volume_require
+    capture, data = Path(capture), Path(data)
+    try:
+        if data.stat().st_dev == capture.stat().st_dev:
+            require(capture, 2 * size, f'The database capture and {copy}')
+        else:
+            require(capture, size, 'The database capture')
+            require(data, size, f'The {copy} of the databases')
+    except SpaceRefused as error:
+        raise refuse(str(error)) from None
+
+
+def capture_databases(*, root, dumps, dump, state, run, run_record=None, markers, copies=(), refuse=StepRefused):
+    """Capture the databases and the state that goes with them, and put all of it on disk before a migration.
+
+    ``dumps`` maps each database to its capture file in ``root``.
+    ``dump(database, stream)`` writes one database to ``stream`` and returns the completed process.
+    ``run_record`` is the copy of the run record ``pins/run.json`` of ``state``; a pending revision refuses.
+    ``markers`` is the folder for the selection markers, and ``copies`` are more ``(source, target)`` files.
+    ``run(argv, timeout)`` runs one command and returns the completed process.
+    The last step syncs the filesystem of ``root``, so a power loss after the stop still leaves a whole capture.
+    The result gives the size and the SHA-256 digest of each capture file and the number of markers.
+    """
+    import hashlib
+    import os
+    import shutil
+    root, state = Path(root), Path(state)
+    record = state / 'pins/run.json'
+    if run_record is not None and record.with_name('run.json.new').exists():
+        raise refuse('The run record has a pending revision; the capture is not consistent.')
+    sizes, digests = {}, {}
+    for database, path in dumps.items():
+        path = Path(path)
+        with path.open('wb') as stream:
+            path.chmod(0o600)
+            result = dump(database, stream)
+            if result.returncode != 0:
+                raise refuse('The database capture failed: ' + _tail(result))
+            stream.flush()
+            os.fsync(stream.fileno())
+        with path.open('rb') as stream:  # A large capture is hashed in parts, not read into memory.
+            digests[database] = hashlib.file_digest(stream, 'sha256').hexdigest()
+        sizes[database] = path.stat().st_size
+    if run_record is not None and record.exists():
+        shutil.copy2(record, run_record)
+    kept = keep_selection_markers(state, markers)
+    for source, target in copies:
+        shutil.copy2(source, target)
+    # All capture files and their folder entries are in the new operation folder on one filesystem.
+    synced = run(['/usr/bin/sync', '--file-system', str(root)], timeout=3600)
+    if synced.returncode != 0:
+        raise refuse('The database capture could not be synced: ' + _tail(synced))
+    return {'bytes': sizes, 'sha256': digests, 'markers': len(kept)}
+
+
+def restore_databases(*, dumps, scratch, kept, client, refuse=StepRefused):
+    """Restore each capture of ``dumps`` with ``restore_fresh``; return the names of the replaced databases.
+
+    ``scratch`` and ``kept`` are the name suffixes of this operation, for example ``restore_<stamp>``.
+    """
+    return [restore_fresh(database=database, scratch=f'{database}_{scratch}', kept=f'{database}_{kept}',
+                          client=client, dump_path=path, refuse=refuse) for database, path in dumps.items()]
+
+
+def verify_capture(*, dumps, sha256, markers=None, refuse=StepRefused):
+    """Check that a capture is whole before a rollback restores any part of it.
+
+    Each capture file of ``dumps`` must exist and have the digest that ``sha256`` recorded for its database.
+    When ``markers`` is given, the manifest of the kept selection markers and each copy that it names must exist.
+    So a missing or changed capture refuses before the first database is replaced.
+    """
+    import hashlib
+    for database, path in dumps.items():
+        path = Path(path)
+        if not path.is_file():
+            raise refuse(f'The capture of {database} is missing: {path}.')
+        with path.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != sha256.get(database):
+                raise refuse(f'The capture of {database} changed after the capture step: {path}.')
+    if markers is not None:
+        import json
+        manifest = Path(markers) / 'manifest.json'
+        if not manifest.is_file():
+            raise refuse(f'The capture has no manifest of selection markers: {markers}.')
+        for relative, entry in json.loads(manifest.read_text()).items():
+            if not (Path(markers) / entry['copy']).is_file():
+                raise refuse(f'The capture has no copy of selection marker {relative}: {markers}.')
+
+
+def restore_run_state(state, *, run_record, markers, required=False, markers_optional=False, refuse=StepRefused):
+    """Put back the run record and the selection markers that a capture kept, each with an atomic replace.
+
+    The restored run record keeps the owner of the record that it replaces.
+    A missing run record copy refuses only if ``required``.
+    A missing manifest of selection markers refuses, except when ``markers_optional`` names a capture format that
+    kept no markers (a capture of an earlier release); then the result is False.
+    """
+    import os
+    import shutil
+    state, run_record, markers = Path(state), Path(run_record), Path(markers)
+    record = state / 'pins/run.json'
+    if run_record.exists():
+        record.with_name('run.json.new').unlink(missing_ok=True)
+        staged = record.with_name('run.json.restore')
+        staged.unlink(missing_ok=True)
+        shutil.copy2(run_record, staged)
+        if record.exists() and os.geteuid() == 0:
+            status = record.stat()
+            os.chown(staged, status.st_uid, status.st_gid)
+        with staged.open('rb') as stream:
+            os.fsync(stream.fileno())
+        os.replace(staged, record)
+        _sync_folder(record.parent)
+    elif required:
+        raise refuse('This operation kept no run record; restore it by hand before a start.')
+    if not (markers / 'manifest.json').exists():
+        if markers_optional:
+            return False
+        raise refuse(f'The capture has no manifest of selection markers: {markers}.')
+    restore_selection_markers(state, markers, refuse=refuse)
+    return True
+
+
+def _tail(result, limit=300):
+    message = result.stderr.decode('utf-8', 'replace') if isinstance(result.stderr, bytes) else str(result.stderr or '')
+    return message.strip()[-limit:]
+
+
+def _sync_folder(path):
+    import os
+    descriptor = os.open(path, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
 # A release start rewrites some state-root selection markers forward (the controller and
 # repair-audit markers) and can create new ones. A rollback restores the database, so it must also
 # put back the markers that went with it; otherwise the previous release refuses its start.
