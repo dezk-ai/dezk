@@ -1274,6 +1274,96 @@ test('typing warm-up sends no draft, is bounded, and a failed hint does not bloc
   expect(warmups).toEqual([]);
 });
 
+test('Hold to dictate puts the transcript in the message box and sends nothing by itself (ADR 0305)', async ({page}) => {
+  // A fake microphone and recorder: each recording is one WebM clip.
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.micDenied = false; w.tracksStopped = 0; w.cancels = 0;
+    // A reply that is spoken now: the microphone stops it before it records.
+    Object.defineProperty(window, 'speechSynthesis', {value: {speaking: true, pending: false, getVoices: () => [],
+      addEventListener() {}, speak() {}, cancel() { w.cancels++; }}});
+    Object.defineProperty(navigator, 'mediaDevices', {value: {getUserMedia: async () => {
+      if (w.micDenied) throw new DOMException('denied', 'NotAllowedError');
+      return {getTracks: () => [{stop() { w.tracksStopped++; }}]};
+    }}});
+    w.MediaRecorder = class {
+      static isTypeSupported(type: string) { return type === 'audio/webm;codecs=opus'; }
+      state = 'inactive'; mimeType: string; ondataavailable: any = null; onstop: any = null;
+      constructor(_stream: unknown, options: {mimeType: string}) { this.mimeType = options.mimeType; }
+      start() { this.state = 'recording'; }
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable?.({data: new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3])], {type: this.mimeType})});
+        this.onstop?.();
+      }
+    };
+  });
+  await shell(page);
+  const posts: {type: string; seconds: number; body: number[]}[] = [];
+  const answers: {status: number; body: unknown}[] = [];
+  await page.route('**/api/speech/transcribe', async route => {
+    const request = route.request();
+    posts.push({type: request.headers()['content-type'], seconds: Number(request.headers()['x-clip-seconds']),
+      body: [...(request.postDataBuffer() || [])].slice(0, 4)});
+    const answer = answers.shift()!;
+    await route.fulfill({status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body)});
+  });
+  await page.evaluate(() => {
+    const w = window as any; w.sent = [];
+    w.composer = w.PlatformChatView.mountComposer(document.querySelector('#chat-form'), {
+      submit: async (text: string) => { w.sent.push(text); return true; }, create: async () => {}, error: () => {},
+    });
+    w.composer.setAvailability({disabled: false, canCreate: true});
+  });
+  const mic = page.locator('#dictate'), input = page.getByRole('textbox', {name: 'Message', exact: true});
+  const status = page.locator('#dictation-status');
+  // Dictation is off until the company turns it on.
+  await expect(mic).toHaveCount(0);
+  await page.evaluate(() => (window as any).PlatformChatView.setDictation(true));
+  await expect(mic).toHaveAccessibleName('Hold to dictate');
+  const hold = async () => {
+    const box = (await mic.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect(mic).toHaveAttribute('aria-pressed', 'true');
+    await page.waitForTimeout(450);
+    await page.mouse.up();
+  };
+  // The transcript joins the typed text for review; nothing is sent until the member presses Send.
+  await input.fill('Note:');
+  answers.push({status: 200, body: {text: 'book the room for Friday'}});
+  await hold();
+  await expect(input).toHaveValue('Note: book the room for Friday');
+  expect(await page.evaluate(() => (window as any).sent)).toEqual([]);
+  expect(posts).toHaveLength(1);
+  expect(posts[0].type).toBe('audio/webm');
+  expect(posts[0].seconds).toBeGreaterThanOrEqual(0.4);
+  expect(posts[0].seconds).toBeLessThanOrEqual(120);
+  expect(posts[0].body).toEqual([0x1a, 0x45, 0xdf, 0xa3]);
+  expect(await page.evaluate(() => (window as any).tracksStopped)).toBe(1);
+  expect(await page.evaluate(() => (window as any).cancels)).toBeGreaterThan(0);
+  // Space in the message box types a space; held elsewhere on the page it records. A refusal keeps the text.
+  await input.press('End'); await input.press('Space');
+  await expect(input).toHaveValue('Note: book the room for Friday ');
+  expect(posts).toHaveLength(1);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  answers.push({status: 502, body: {error: 'The speech service refused the company key. Ask your company administrator to check the dictation key.'}});
+  await page.keyboard.down('Space');
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(450);
+  await page.keyboard.up('Space');
+  await expect(status).toHaveText(/refused the company key/);
+  await expect(input).toHaveValue('Note: book the room for Friday ');
+  // A tap too short to hold speech, and a blocked microphone, send nothing and say what to do.
+  await mic.click();
+  await expect(status).toHaveText('Hold the microphone button while you speak.');
+  await page.evaluate(() => { (window as any).micDenied = true; });
+  await mic.click();
+  await expect(status).toHaveText(/The microphone is blocked/);
+  expect(posts).toHaveLength(2);
+  expect(await page.evaluate(() => (window as any).sent)).toEqual([]);
+});
+
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {
   await shell(page);
   await page.evaluate(() => {

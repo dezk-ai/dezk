@@ -7,6 +7,7 @@ import {useServiceUnavailable} from './service-health';
 import type {StartNote} from './typing-start';
 import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
+import {MicButton} from './dictation';
 import {PastNote} from './timeline';
 import {commands, CommandRefused, type CommandAction, type CommandAnswer, attachSkill, done, parseCommand, runCommand, setCommandHandler, skillCommands, skillMark, skillMessage,
   subscribeSkillCommands, suggestions, type CommandSpec} from './chat-commands';
@@ -334,6 +335,11 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         catch (error) { actions.error(error instanceof Error && error.message ? error.message : 'The turn could not be stopped.'); }
         finally { setStopping(false); }
       }}>{running === 'canceling' || stopping ? 'Stopping…' : 'Stop'}</button>}
+    {/* ADR 0305: the transcript joins the draft for review; it is never sent by itself. */}
+    <MicButton disabled={disabled || busy || offline} onText={spoken => {
+      const before = draft.current.trimEnd();
+      change(before ? before + ' ' + spoken : spoken); input.current?.focus();
+    }}/>
     {(!running || !actions.stop || !!text.trim()) && <button id="send-chat" type="submit" title="Send"
       aria-label="Send" disabled={disabled || busy || offline || !text.trim()}>Send</button>}
   </form></>;

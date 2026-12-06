@@ -2314,3 +2314,11 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .voice-settings-choices { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
 .voice-settings-choices legend { font-weight: 600; margin-bottom: 6px; }
 .voice-settings-choice { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; }
+.composer-mic.recording { background: var(--danger, #b5482a); border-color: var(--danger, #b5482a); color: #fff; }
+.composer-mic { touch-action: none; user-select: none; -webkit-user-select: none; }
+.composer-dictation { flex-basis: 100%; order: -1; }
+.voice-settings-dictation { border: 0; padding: 0; margin: 0 0 18px; display: grid; gap: 8px; }
+.voice-settings-dictation legend { font-weight: 600; margin-bottom: 6px; }
+.voice-settings-field { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 12px; align-items: center; }
+.voice-settings-field input, .voice-settings-field select { min-height: 40px; max-width: 32rem; }
+.voice-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }

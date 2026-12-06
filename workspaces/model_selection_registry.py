@@ -19,13 +19,19 @@ The registry also answers `test` for the control plane's own identity: it
 runs the endpoint probe of `model_endpoint.probe` against a registered
 endpoint and returns the fixed outcome, so the page's Test button never
 connects to a model server itself.
+
+ADR 0305: the same identity sends `transcribe`, one member's dictation clip
+and the company's chosen speech endpoint. The registry resolves the key with
+the reason `speech.transcribe`, sends the clip (`speech_transcription`), and
+answers the text or a fixed failure class. It keeps no clip and no text.
 """
 import base64
 import binascii
+import threading
 from uuid import UUID
 
 from .service_rpc import rpc
-from .key_protocol import MODEL_PROVIDERS
+from .key_protocol import MODEL_PROVIDERS, REGISTRY_KEY_REASONS, SPEECH_KEY_REASON
 from .denials import DiagnosticDenied
 from .firecracker import ProviderDenied
 from .model_endpoint import (endpoint_checked, endpoint_key_provider, key_reference_checked, probe,
@@ -104,20 +110,23 @@ def custody_credential(socket_path, expected_uid):
 
     def resolve(request):
         return rpc(socket_path, request, expected_uid=expected_uid)
-    return lambda tenant, key, provider="anthropic": resolved_credential(resolve, tenant, key, provider=provider)
+    return lambda tenant, key, provider="anthropic", reason="model.test": resolved_credential(
+        resolve, tenant, key, provider=provider, reason=reason)
 
 
-def resolved_credential(resolve, tenant, key, provider="anthropic"):
+def resolved_credential(resolve, tenant, key, provider="anthropic", reason="model.test"):
     """One Test resolve of a key reference through `resolve(request)`: the
     key's text, or a denial. Nothing about the secret is kept or logged."""
     tenant = _tenant(tenant)
     if provider not in MODEL_PROVIDERS:
         raise ProviderDenied('Invalid model-key provider.')
+    if reason not in REGISTRY_KEY_REASONS:
+        raise ProviderDenied('Invalid model-key reason.')
     key = key_reference_checked(key)
     binding = {'class': 'model-provider-key', 'owner': {'tenant': tenant}, 'provider': provider,
                'provider_workspace': key['provider_workspace'], 'key_id': key['key_id'],
                'key_version': key['key_version']}
-    secret = resolve({'action': 'resolve', 'handle': key['handle'], 'binding': binding, 'reason': 'model.test'})
+    secret = resolve({'action': 'resolve', 'handle': key['handle'], 'binding': binding, 'reason': reason})
     try:
         raw = base64.b64decode(secret, validate=True)
         text = raw.decode('ascii')
@@ -132,7 +141,7 @@ class ModelSelectionRegistry:
     """Answer `current` for one caller identity from a trusted lookup, and
     `test` for the control plane's own identity by running the probe."""
 
-    def __init__(self, current, *, allowed_uid, tester_uid=None, probe=probe, credential=None):
+    def __init__(self, current, *, allowed_uid, tester_uid=None, probe=probe, credential=None, transcribe=None):
         if not callable(current) or type(allowed_uid) is not int or allowed_uid < 0:
             raise ProviderDenied('Invalid model-selection registry configuration.')
         if tester_uid is not None and (type(tester_uid) is not int or tester_uid < 0):
@@ -145,15 +154,24 @@ class ModelSelectionRegistry:
         # for a Test of an Anthropic endpoint; None when this world runs no
         # model-provider key store, and such a test is then `unsupported`.
         self.credential = credential
+        from .speech_transcription import CONCURRENT_CLIPS, transcribe as send_clip
+        self.transcribe = transcribe or send_clip
+        # A clip holds a worker for up to the provider deadline; turns' lookups keep the rest of the pool.
+        self.clips = threading.BoundedSemaphore(CONCURRENT_CLIPS)
+
+    def peer_request_limit(self, uid):
+        """ADR 0305: the tester's `transcribe` request holds one clip of at most 4 MiB as base64."""
+        from .speech_transcription import MAX_CLIP_BYTES
+        return 4 * MAX_CLIP_BYTES // 3 + 64 * 1024 if self.tester_uid is not None and uid == self.tester_uid else None
 
     def handle(self, request, uid):
         if type(request) is not dict:
             raise ProviderDenied('Model-selection registry caller denied.')
         action = request.get('action')
-        if action == 'test':
+        if action in ('test', 'transcribe'):
             if self.tester_uid is None or uid != self.tester_uid:
                 raise ProviderDenied('Model-selection registry caller denied.')
-            return self._test(request)
+            return self._test(request) if action == 'test' else self._transcribe(request)
         if uid != self.allowed_uid:
             raise ProviderDenied('Model-selection registry caller denied.')
         # ADR 0083 amendment 2026-10-11: a run names its bot for that bot's pick.
@@ -164,6 +182,28 @@ class ModelSelectionRegistry:
         if 'bot' in request:
             return selection_checked(self.current(tenant, subject, _subject(request['bot'])), tenant)
         return selection_checked(self.current(tenant, subject), tenant)
+
+    def _transcribe(self, request):
+        """One dictation clip (ADR 0305): resolve the company key for this clip only, send it, and answer the text
+        or a failure class. A key that the key store does not resolve is `key-unavailable`; the reason never leaves."""
+        from .speech_transcription import failure, request_checked
+        tenant = _tenant(request.get('tenant'))
+        endpoint, clip, container, language = request_checked(request)
+        if self.credential is None:
+            return failure('key-unavailable')
+        if not self.clips.acquire(blocking=False):
+            return failure('busy')
+        try:
+            try:
+                secret = self.credential(tenant, endpoint['key'], provider=endpoint['provider'], reason=SPEECH_KEY_REASON)
+            except (ProviderDenied, OSError):
+                return failure('key-unavailable')
+            try:
+                return self.transcribe(endpoint, clip, container, language, secret)
+            finally:
+                del secret
+        finally:
+            self.clips.release()
 
     def _test(self, request):
         """The probe against a registered endpoint's target: no prompt, no

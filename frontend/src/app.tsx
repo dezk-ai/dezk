@@ -58,6 +58,7 @@ import {CommandRefused, setCommandHandler} from './chat-commands';
 import {ActivityNoticeSection, mountActivitySettings, type ActivityNotice} from './activity-settings';
 import {ReadAloudSettings, readAloudSupported, setReadAloudCompany, type BrowserVoices} from './read-aloud';
 import {mountVoiceSettings} from './voice-settings';
+import {setDictation} from './dictation';
 import {mountActivityView} from './activity-view';
 import {RunStrip} from './run-strip';
 import {applyInterfaceMode, interfaceMode, useSimpleMode, type InterfaceMode} from './interface-mode';
@@ -166,7 +167,7 @@ export type Bootstrap = {
     // ADR 0178: the member holds the Activity viewer role.
     activity?: boolean;
     // ADR 0305: the browser voices that read-aloud may use; absent from an older server.
-    voice?: {browser_voices: BrowserVoices};
+    voice?: {browser_voices: BrowserVoices; dictation?: boolean};
   };
   // docs/editions.md (amendment of 2026-11-26): a web extension adds its own entries to the account, shell and notices parts
   // (tenancy.bootstrap_view.extended); only its modules read them.
@@ -525,6 +526,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   // ADR 0305: read-aloud follows the company's browser voice setting and keeps this member's choices apart.
   const voiceOwner = data.account.memberships.find(item => item.selected)?.id || '';
   useEffect(() => setReadAloudCompany(shell.voice?.browser_voices, voiceOwner), [shell.voice?.browser_voices, voiceOwner]);
+  useEffect(() => setDictation(shell.voice?.dictation), [shell.voice?.dictation]);
   const csrf = options.csrf;
   const initial = parseRoute(location.hash);
   // ADR 0178: the panes beside the chat, carried in the route.

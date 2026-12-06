@@ -278,21 +278,131 @@ class BootstrapTests(TestCase):
         voice = lambda: self.bootstrap()[1]['shell']['voice']
         save = lambda value, client=self.client: client.post(
             reverse('company-voice-settings'), json.dumps({'browser_voices': value}), content_type='application/json')
-        self.assertEqual(voice(), {'browser_voices': 'local_and_online'})
+        self.assertEqual(voice(), {'browser_voices': 'local_and_online', 'dictation': False})
         plain = Client()
         plain.force_login(Membership.objects.create(user=User.objects.create_user(username='bob'),
                                                     organization=self.company).user)
         self.assertEqual(save('off', plain).status_code, 404)
-        self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice'], {'browser_voices': 'local_and_online'})
+        self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice'],
+                         {'browser_voices': 'local_and_online', 'dictation': False})
         self.assertIn('voice', self.bootstrap()[1]['snapshots'])
         self.assertEqual(save('everything').status_code, 400)
         for value in ('local_only', 'off', 'local_and_online', 'off'):
             with self.subTest(browser_voices=value):
                 response = save(value)
                 self.assertEqual((response.status_code, response.json()['browser_voices']), (200, value))
-                self.assertEqual(voice(), {'browser_voices': value})
+                self.assertEqual(voice(), {'browser_voices': value, 'dictation': False})
         from .voice_settings import browser_voices
         self.assertEqual(browser_voices(self.stranger.organization_id), 'local_and_online')
+        self.check_dictation(plain, voice)
+
+    def check_dictation(self, plain, voice):
+        """ADR 0305 sections 1 and 3: dictation is off by default; an administrator turns it on with an OpenAI API or
+        OpenAI-compatible company key; the route refuses before it reads a clip when dictation is off, bounds the clip,
+        reserves audit before the registry call and records the outcome without audio or text."""
+        from unittest import mock
+        from workspaces.model_endpoint import OPENAI_API_BASE
+        from .models import ModelAccessPolicy, ModelKey, ModelProviderKey
+        from .voice_settings import dictation_endpoint
+        admin = Membership.objects.get(pk=self.member.pk)
+        settings_of = lambda **body: self.client.post(reverse('company-voice-settings'), json.dumps(body),
+                                                      content_type='application/json')
+        dictation = lambda enabled, key, base_url='', model='whisper-1': settings_of(
+            dictation=enabled, key=key, base_url=base_url, model=model)
+        clip = b'\x1a\x45\xdf\xa3' + b'opus' * 64
+        send = lambda client=self.client, body=clip, kind='audio/webm', seconds='3.2': client.post(
+            reverse('speech-transcribe'), body, content_type=kind, HTTP_X_CLIP_SECONDS=seconds, HTTP_X_CLIP_LANGUAGE='en')
+        keys = {}
+        for provider, name in (('openai-api', 'OpenAI'), ('openai', 'Speech box'), ('anthropic', 'Claude')):
+            keys[provider] = ModelKey.objects.create(organization=self.company, provider=provider, name=name)
+            ModelProviderKey.objects.create(organization=self.company, provider=provider, named_key=keys[provider],
+                                            provider_workspace='w', key_id=provider, registered_by=admin,
+                                            key_version={'openai-api': 1, 'openai': 2, 'anthropic': 3}[provider])
+        foreign = ModelKey.objects.create(organization=self.stranger.organization, provider='openai-api', name='Theirs')
+        records, answers = [], []
+        registry = mock.patch('tenancy.voice_settings._registry', side_effect=lambda request: answers.pop(0)(request))
+        emit = mock.patch('tenancy.audit_sink.emit', side_effect=lambda record, required=False: records.append(record))
+        with registry as called, emit:
+            # Off by default: the route refuses before it reads the clip, reserves nothing and calls no provider.
+            self.assertEqual(send().status_code, 404)
+            snapshot = self.bootstrap()[1]['snapshots']['voice']
+            self.assertEqual((snapshot['dictation'], [key['name'] for key in snapshot['keys']]),
+                             (False, ['OpenAI', 'Speech box']))
+            for body, problem in (({'dictation': True, 'key': str(keys['anthropic'].pk), 'base_url': '', 'model': 'm'}, 'kind'),
+                                  ({'dictation': True, 'key': str(foreign.pk), 'base_url': '', 'model': 'm'}, 'other company'),
+                                  ({'dictation': True, 'key': str(keys['openai'].pk), 'base_url': '', 'model': 'm'}, 'no URL'),
+                                  ({'dictation': True, 'key': str(keys['openai'].pk), 'base_url': 'http://speech.example.com',
+                                    'model': 'm'}, 'plain http by name'),
+                                  ({'dictation': True, 'key': str(keys['openai'].pk), 'base_url': OPENAI_API_BASE,
+                                    'model': 'm'}, 'API origin with a compatible key'),
+                                  ({'dictation': True, 'key': str(keys['openai-api'].pk), 'base_url': '', 'model': 'a b'}, 'model'),
+                                  ({'dictation': 'yes', 'key': None, 'base_url': '', 'model': ''}, 'switch'),
+                                  ({'dictation': True}, 'partial')):
+                with self.subTest(problem=problem):
+                    self.assertEqual(settings_of(**body).status_code, 400)
+            self.assertEqual(plain.post(reverse('company-voice-settings'), json.dumps(
+                {'dictation': True, 'key': str(keys['openai-api'].pk), 'base_url': '', 'model': 'm'}),
+                content_type='application/json').status_code, 404)
+            response = dictation(True, str(keys['openai-api'].pk), 'https://ignored.example.com', 'gpt-4o-mini-transcribe')
+            self.assertEqual((response.status_code, response.json()['base_url'], response.json()['working']),
+                             (200, OPENAI_API_BASE, True))
+            self.assertEqual(voice()['dictation'], True)
+            self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice']['dictation'], True)
+            # The clip is bounded and must be the container it says, all before any audit or registry call.
+            for args, status in (({'kind': 'audio/wav'}, 415), ({'seconds': '121.5'}, 413), ({'seconds': 'nan'}, 413),
+                                 ({'seconds': 'x'}, 400), ({'body': b'RIFF....WAVE'}, 400),
+                                 ({'body': clip[:4] + bytes(4 * 1024 * 1024)}, 413)):
+                with self.subTest(args=list(args)):
+                    self.assertEqual(send(**args).status_code, status)
+            self.assertEqual((records, called.call_count), ([], 0))
+            # One clip: reserve, then the registry with the endpoint and key reference, then the outcome.
+            answers.append(lambda request: {'outcome': 'succeeded', 'text': 'Book the room for Friday.'})
+            response = send()
+            self.assertEqual((response.status_code, response.json()), (200, {'text': 'Book the room for Friday.'}))
+            request = called.call_args.args[0]
+            version = ModelProviderKey.objects.get(named_key=keys['openai-api'])
+            self.assertEqual((request['action'], request['tenant'], request['container'], request['language']),
+                             ('transcribe', str(self.company.pk), 'webm', 'en'))
+            self.assertEqual(request['endpoint'], {'provider': 'openai-api', 'base_url': OPENAI_API_BASE,
+                                                   'model': 'gpt-4o-mini-transcribe',
+                                                   'key': {'handle': str(version.handle), 'provider_workspace': 'w',
+                                                           'key_id': 'openai-api', 'key_version': 1}})
+            self.assertEqual([record['outcome'] for record in records], ['reserved', 'succeeded'])
+            self.assertEqual((records[1]['kind'], records[1]['clip_seconds'], records[1]['text_chars'], records[1]['member']),
+                             ('speech.transcribe', 4, 25, str(self.member.pk)))
+            self.assertNotIn('Friday', json.dumps(records))
+            self.assertNotIn('opus', json.dumps(records))
+            # A failure class answers a plain sentence and records the class; a registry that does not answer is unknown.
+            records.clear()
+            answers.append(lambda request: {'outcome': 'failed', 'failure': 'key-refused'})
+            response = send()
+            self.assertEqual((response.status_code, 'company key' in response.json()['error']), (502, True))
+            answers.append(lambda request: (_ for _ in ()).throw(OSError('down')))
+            self.assertEqual(send().status_code, 502)
+            self.assertEqual([(record['outcome'], record.get('failure')) for record in records],
+                             [('reserved', None), ('failed', 'key-refused'), ('reserved', None), ('unknown', None)])
+            # An audit sink that refuses the reservation stops the clip before the registry.
+            calls = called.call_count
+            with mock.patch('tenancy.audit_sink.emit', side_effect=__import__('tenancy.audit_sink', fromlist=['x']).AuditUnavailable):
+                self.assertEqual(send().status_code, 503)
+            self.assertEqual(called.call_count, calls)
+            # A member of another company sends nothing to this company's endpoint; a company origin policy that does
+            # not permit the endpoint turns dictation off for the route and the shell.
+            stranger = Client()
+            stranger.force_login(self.stranger.user)
+            self.assertEqual(send(stranger).status_code, 404)
+            self.assertIsNone(dictation_endpoint(self.stranger.organization_id))
+            ModelAccessPolicy.objects.create(organization=self.company, revision=1, created_by=admin,
+                                             allowed_origins=['https://models.example.com'])
+            self.assertEqual((send().status_code, voice()['dictation']), (404, False))
+            self.assertEqual(called.call_count, calls)
+            # Turning dictation off keeps the endpoint for later and refuses at once.
+            ModelAccessPolicy.objects.create(organization=self.company, revision=2, created_by=admin)
+            response = dictation(False, str(keys['openai-api'].pk), '', 'gpt-4o-mini-transcribe')
+            self.assertEqual((response.status_code, response.json()['dictation'], response.json()['model']),
+                             (200, False, 'gpt-4o-mini-transcribe'))
+            self.assertEqual(send().status_code, 404)
+            self.assertEqual(called.call_count, calls)
 
     def test_the_page_frame_holds_only_public_code_under_its_policy(self):
         """ADR 0224 test 5: the fixed frame document, its import map allowed by hash, and no conversation content."""

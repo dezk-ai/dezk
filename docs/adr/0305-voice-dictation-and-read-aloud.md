@@ -176,6 +176,28 @@ The owner rule is to add a feature as a skill where a skill can do it.
 A skill cannot use the member's microphone or a host-held company key, so dictation is host code.
 Guidance on how an agent answers a dictated message can be a skill later.
 
+### Implementation notes (slice 1)
+
+These notes record the choices of the first implementation.
+They do not change the decisions above, except where a note says so.
+
+- The route is `POST /api/speech/transcribe` in the web application, not in the chat service.
+  The web application already holds the session, the company settings and the audit sink.
+- The route takes no conversation.
+  A transcription reads no conversation data and writes none, so step 1 authorizes the signed-in member of the selected company only.
+  This differs from step 1 of section 3; the required test about another conversation does not apply.
+- The model-selection registry is the host speech service.
+  It already resolves a company key for the Models tab Test.
+  It resolves the dictation key under the new key reason `speech.transcribe` and calls the provider; the web process never reads the key.
+  The key store admits that reason only from the registry's identity.
+- The clip length is the length that the browser states.
+  It is an application guard; the host checks the byte size and the container signature itself.
+- An `openai-api` key goes only to the OpenAI API origin, and an OpenAI-compatible key needs its server URL.
+  The company's allowed model origins also apply to the dictation endpoint.
+- In the open edition there is no allowance.
+  An edition extension can give a `speech_records` part that reserves and records each clip's seconds.
+- Auto-read keeps a queue of the replies that complete in the open conversation and speaks them in order.
+
 ## Control classification
 
 - The member and conversation check of the route is an application guard.
