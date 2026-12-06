@@ -861,6 +861,14 @@ These skills are not offered, because they do not work in a Dezk computer or con
 
 For Google Workspace, use the Hermes `google-workspace` skill.
 The member gives the agent a Google OAuth client file, and the agent runs the skill's setup in the computer.
+The member makes this client in the Google Cloud console as a "Desktop app" client.
+When the member's account is in a Google Workspace organization, set the user type of the OAuth consent screen to **Internal**.
+Google does not review an Internal client, also for the restricted Gmail and Drive scopes, and no Google security assessment (CASA) is necessary.
+Only accounts of that organization can use an Internal client.
+A member with no Workspace organization keeps the client in "Testing" status and adds the own account as a test user.
+Google permits at most 100 test users, and the access stops after 7 days, so the member then runs the skill's setup again.
+An External client that is published with Gmail or Drive scopes needs Google verification and a security assessment for that client.
+The Dezk project does not provide a verified Google client for Community installs.
 The skill keeps the member's Google token in the computer, in `/run/workspace/hermes/google_token.json`.
 The agent, and any program that runs in the computer, can read this token.
 The open edition does not protect this token from the agent.
