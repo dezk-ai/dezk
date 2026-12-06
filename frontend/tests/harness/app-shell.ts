@@ -14,7 +14,7 @@ export const root = resolve(import.meta.dirname, '../../..');
  * edition offers no entry. */
 export const offered: Record<string, string[]> = {};
 /** The server's labels of the Admin tabs; an extension's harness adds the labels of its own tabs. */
-export const TAB_LABELS: Record<string, string> = {overview: 'Overview', models: 'Models', connectors: 'Connectors', skills: 'Skills and plugins',
+export const TAB_LABELS: Record<string, string> = {overview: 'Overview', models: 'Models', voice: 'Voice', connectors: 'Connectors', skills: 'Skills and plugins',
   network: 'Network', people: 'People', groups: 'Groups', security: 'Security'};
 export const SPEC_ROUTES = new Set(['/company/members', '/account/apps/api/', '/account/model/api/', '/account/files-preferences', '/account/getting-started']);
 /** The fields that an extension's server adds to the bootstrap account and shell, and to the Security page answer that
