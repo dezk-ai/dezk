@@ -565,15 +565,21 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     target.querySelectorAll<HTMLInputElement>('input[type=password]').forEach(input=>{input.value='';});
     const before=new Set(setup.endpoints.map(item=>item.id)),beforeKeys=new Set((setup.model_keys||[]).map(item=>item.id)),editing=form.editing;
     try{
-      const posted=await fetch(target.action,{method:'POST',body,credentials:'same-origin',redirect:'manual'});
+      // The key form reads its own result from the answer: the session notice could reach another tab first.
+      const register=new URL(target.action,location.href).pathname===new URL(setup.credential_actions.register,location.href).pathname;
+      const posted=await fetch(target.action,{method:'POST',body,credentials:'same-origin',redirect:'manual',
+        ...(register?{headers:{Accept:'application/json'}}:{})});
       if(posted.type!=='opaqueredirect'&&!posted.ok)throw new Error(String(posted.status));
+      const answer:{notice?:string;saved_key?:string|null}|null=register&&posted.type!=='opaqueredirect'
+        &&(posted.headers.get('Content-Type')||'').includes('application/json')?await posted.json():null;
       const fresh=await (await fetch('/api/bootstrap',{credentials:'same-origin',headers:{Accept:'application/json'}})).json();
       const next:SetupSnapshot|undefined=fresh?.snapshots?.model_setup;
       if(fresh?.snapshots?.models)setModels(fresh.snapshots.models);
       if(next)setSetup(next);
       setRefreshed(value=>value+1);
-      const text=String(fresh?.notices?.settings||'');
-      if(next?.draft){
+      const text=String((answer?answer.notice:fresh?.notices?.settings)||'');
+      // Only the model form takes a draft: another form's answer (such as a refused key) keeps its own message.
+      if(next?.draft&&box==='model-box-add'){
         // The open form shows the error with the values it sent; a typed secret is not kept.
         setForm(value=>({generation:value.generation+1,draft:next.draft,editing:value.editing}));setNotice(null);
       }else{
@@ -583,10 +589,13 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         // is the one that was not there before; the form then reset to a new Anthropic model as if the save failed.
         const saved=box==='model-box-add'&&!failed
           ?next?.endpoints.find(item=>!before.has(item.id))??next?.endpoints.find(item=>item.id===editing?.id):undefined;
-        const savedKey=box==='model-key-add-section'&&!failed
-          ?next?.model_keys?.find(item=>!beforeKeys.has(item.id)):undefined;
+        // A key is saved when the answer to this post names it: neither the notice text nor another administrator's
+        // new key decides it, so a refusal keeps the form open with its message, and a key named "failed" is saved.
+        const savedId=String(answer?.saved_key||'');
+        const savedKey=box==='model-key-add-section'&&savedId
+          ?next?.model_keys?.find(item=>item.id===savedId&&!beforeKeys.has(item.id)):undefined;
         if(box==='model-box-add')setForm(value=>({generation:value.generation+1,draft:null,editing:undefined}));
-        if(box==='model-key-add-section'&&!failed){
+        if(savedKey){
           target.reset();
           const details=document.querySelector<HTMLDetailsElement>('#model-key-add-section details');if(details)details.open=false;
         }
@@ -597,6 +606,8 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         }else if(savedKey){
           setNotice({text:text||`Key ${savedKey.name} added.`,box:'model-key-'+savedKey.id,error:false});
           openAfterRender.current='model-key-'+savedKey.id;
+        }else if(box==='model-key-add-section'){
+          setNotice({text:text||'The key was not saved. Check the form and try again.',box,error:true});
         }else setNotice({text,box,error:failed});
       }
     }catch{
@@ -608,7 +619,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     <ConnectorRow id="model-box-default" list={list} name="Company default" glyph="★" label="Company default" status={savedStatus} open={savedStatus.tone!=='ok'}>
       {saved}<ModelPicker snapshot={models} csrf={csrf}/></ConnectorRow>
     {setup&&<>{GROUP('Models')}
-      <ConnectorRow id="model-box-add" list={list} name={form.editing?`Edit ${form.editing.label}`:'Add a model'} glyph="+" open={setup.task==='add'||!!setup.draft}
+      <ConnectorRow id="model-box-add" list={list} name={form.editing?`Edit ${form.editing.label}`:'Add a model'} glyph="+" open={setup.task==='add'||!!form.draft}
         status={{text:form.editing?'Not saved yet':setup.endpoints.length?'Connect a provider or a model server':'No models added yet',tone:'off'}}>
         <BoxNotice box="model-box-add"/>
         <Registration key={`${form.editing?.id||'new'}-${form.generation}`} data={setup} csrf={csrf} openKey={openKey} editing={form.editing} draft={form.draft} cancel={cancel}/></ConnectorRow>

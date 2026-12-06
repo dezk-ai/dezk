@@ -49,6 +49,9 @@ OUTCOME_TEXT = {
     'key-refused': 'Key refused: the API did not accept the registered key, or the key is no longer current.',
     'unsupported': "This model can't be tested from this page.",
 }
+# A server without a model list answered the route and the key, but not whether it serves the model.
+UNVERIFIED_TEXT = ('Reachable, model not verified: this server lists no models, so the model ID is checked only when '
+                   'it answers a prompt. Use Test model to check it.')
 
 logger = logging.getLogger(__name__)
 
@@ -874,7 +877,8 @@ def record_test(member, record, result, generation=None):
         organization_id=member.organization_id, endpoint=record, pin='',
         outcome=result['outcome'], server_version=result['server_version'],
         model_digest=result['model_digest'], model_path=result['model_path'], thinking=result.get('thinking', ''),
-        efforts=result.get('efforts', ''), generation=generation or {}, tested_by=member)
+        efforts=result.get('efforts', ''),
+        generation=generation or ({'model_unverified': True} if result.get('model_unverified') else {}), tested_by=member)
 
 
 def test_model_endpoint(member, *, record, generate=False):
@@ -913,6 +917,9 @@ def test_model_endpoint(member, *, record, generate=False):
             generation = run_prompt_test(member, record)
         except ValidationError as exc:
             generation = {'status': 'failed', 'message': '; '.join(exc.messages)}
+        # Only a passing prompt verifies a model that the connection test could not.
+        if result.get('model_unverified') and generation.get('status') != 'passed':
+            generation = {**generation, 'model_unverified': True}
         test.generation = generation
         test.save(update_fields=('generation',))
     return test
@@ -922,7 +929,9 @@ def describe_test(test):
     """One line for the page: the fixed outcome text and the fixed fields."""
     if test is None:
         return 'Never tested.'
-    text = test.generation.get('connection_error') or OUTCOME_TEXT.get(test.outcome, test.get_outcome_display())
+    text = (test.generation.get('connection_error')
+            or (UNVERIFIED_TEXT if test.outcome == 'reachable' and test.generation.get('model_unverified') else None)
+            or OUTCOME_TEXT.get(test.outcome, test.get_outcome_display()))
     detail = []
     if test.server_version:
         detail.append('server ' + test.server_version)

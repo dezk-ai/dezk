@@ -522,6 +522,24 @@ class ModelEndpointTests(TestCase):
         tested = self.record_test(gpt, digest='', api='responses')
         self.assertNotIn('api', endpoint_checked(endpoint_answer(gpt)))
         self.assertEqual(describe_test(tested), 'Reachable, model present.')
+        # A server without a model list is reachable, but its model is not verified until a prompt test passes: a
+        # connection test or a failed prompt keeps the note, a passing prompt replaces it.
+        from .model_endpoints import test_model_endpoint
+        unverified = {**REACHABLE, 'model_unverified': True}
+        prompts = [ValidationError('Requested model missing.'), {'status': 'passed'}]
+        def prompt(member, record):
+            answer = prompts.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        with patch('tenancy.model_endpoints.registry_probe', side_effect=lambda member, target: dict(unverified)), \
+                patch('tenancy.model_access.allowed', return_value=True), \
+                patch('tenancy.model_endpoint_prompt.run_prompt_test', side_effect=prompt):
+            for generate, status, verified in ((False, None, False), (True, 'failed', False), (True, 'passed', True)):
+                with self.subTest(generate=generate, status=status):
+                    tested = test_model_endpoint(self.admin, record=gpt, generate=generate)
+                    self.assertEqual(tested.generation.get('status'), status)
+                    self.assertEqual(describe_test(tested).startswith('Reachable, model not verified: '), not verified)
         ModelProviderKey.objects.filter(pk=key.pk).update(state=ModelProviderKey.State.RETIRED)
         self.assertEqual(selectable(ModelEndpoint.objects.get(pk=record.pk)), (False, 'unavailable: its key is retired'))
 

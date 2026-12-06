@@ -62,6 +62,15 @@ class ModelProviderKeyTests(TestCase):
             'class': 'model-provider-key', 'provider': 'anthropic', 'owner': {'tenant': str(self.company.pk)},
             'provider_workspace': 'Fixture Workspace', 'key_id': 'key-2026-09', 'key_version': 1})
         self.assertEqual(base64.b64decode(request['secret']).decode(), KEY)
+        # The page's in-place form asks for JSON: the answer names the key that this post saved, and the notice stays
+        # out of the session, where another tab or a background read could take it.
+        answer = self.client.post(reverse('model-key-register'), {'provider_workspace': 'Fixture Workspace',
+                                  'key_id': 'key-2026-10', 'name': 'Second', 'api_key': KEY}, HTTP_ACCEPT='application/json')
+        second = ModelProviderKey.objects.get(key_id='key-2026-10')
+        self.assertEqual(answer.json(), {'notice': answer.json()['notice'], 'saved_key': str(second.named_key_id)})
+        self.assertIn('saved as Second', answer.json()['notice'])
+        self.assertNotIn(KEY, answer.content.decode())
+        self.assertIsNone(self.boot()['notices']['settings'])
         self.assertNotIn(KEY, response.content.decode())
         self.assertNotIn(KEY, boot.content.decode())
         credential = boot.json()['snapshots']['model_setup']['credentials']['anthropic']
@@ -98,6 +107,9 @@ class ModelProviderKeyTests(TestCase):
     def test_custody_refusal_stores_nothing_and_keeps_the_previous_key(self, rpc):
         self.client.force_login(self.admin_user)
         self.assertIn('finish saving the key', self.notice(self.register()))
+        answer = self.client.post(reverse('model-key-register'), {'provider_workspace': 'W', 'key_id': 'k', 'api_key': KEY},
+                                  HTTP_ACCEPT='application/json').json()
+        self.assertEqual((answer['saved_key'], 'finish saving the key' in answer['notice']), (None, True))
         self.assertFalse(ModelProviderKey.objects.exists())
 
     @patch('tenancy.model_provider_keys.rpc')

@@ -4391,8 +4391,33 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
   await page.getByLabel('Key type').selectOption('anthropic');
   await keys.getByLabel('Key name',{exact:true}).fill('Anthropic research');
   await keys.getByLabel('Secret',{exact:true}).fill('sk-ant-synthetic');
+  // A refusal the page has no words for keeps the form open with its message, also when another administrator's new
+  // key and notice arrive in the same refresh: only the key that this post's own answer names closes the form.
+  await page.evaluate(()=>{
+    const setup=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
+    setup.model_keys=[...setup.model_keys,{id:'key-other',name:'Their key',provider:'anthropic',provider_label:'Anthropic',default:false,state:'active',version:1,key_id:'o',workspace:'',registered:'today by Another Admin',models:[],stale_models:[]}];
+    // An unrelated model draft in the same refresh does not take over the key form's answer.
+    setup.draft={error:'Server unreachable.',values:{label:'Another model',kind:'openai',base_url:'http://10.0.0.6:8888/v1',model:'gemma',context_tokens:'65536',max_output_tokens:'1024',enabled:'on'}};
+    // The bootstrap's notice and key belong to another request; this post's own answer is the refusal.
+    (window as any).bootstrapReply={snapshots:{model_setup:setup},notices:{settings:'Key Their key added.'}};
+    (window as any).postReply={notice:'Enter the workspace that the key belongs to.',saved_key:null};
+  });
   await page.getByRole('button',{name:'Add key',exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>(window as any).submitted)).toEqual({action:'/keys/register',body:{csrfmiddlewaretoken:'csrf',provider:'anthropic',name:'Anthropic research',api_key:'sk-ant-synthetic'}});
+  await expect(page.locator('#model-key-add-section')).toContainText('Enter the workspace that the key belongs to.');
+  await expect(page.locator('#model-key-add-section > details')).toHaveAttribute('open','');
+  await expect(keys.getByLabel('Key name',{exact:true})).toHaveValue('Anthropic research');
+  // A saved key closes the form even when its name has a word such as "failed" in it.
+  await page.evaluate(()=>{
+    const setup=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
+    setup.model_keys=[...setup.model_keys,{id:'key-other',name:'Their key',provider:'anthropic',provider_label:'Anthropic',default:false,state:'active',version:1,key_id:'o',workspace:'',registered:'today by Another Admin',models:[],stale_models:[]},{id:'key-new',name:'failed experiments',provider:'anthropic',provider_label:'Anthropic',default:false,state:'active',version:1,key_id:'n',workspace:'',registered:'today by Admin',models:[],stale_models:[]}];
+    (window as any).bootstrapReply={snapshots:{model_setup:setup},notices:{settings:null}};
+    (window as any).postReply={notice:'Key failed experiments added.',saved_key:'key-new'};
+  });
+  await keys.getByLabel('Key name',{exact:true}).fill('failed experiments');
+  await keys.getByLabel('Secret',{exact:true}).fill('sk-ant-synthetic');
+  await page.getByRole('button',{name:'Add key',exact:true}).click();
+  await expect(page.locator('#model-key-key-new')).toBeVisible();
   await expect(keys.getByLabel('Key name',{exact:true})).toHaveValue('');
   await expect(keys.getByLabel('Secret',{exact:true})).toHaveValue('');
   await expect(page.locator('#model-key-add-section > details')).not.toHaveAttribute('open','');

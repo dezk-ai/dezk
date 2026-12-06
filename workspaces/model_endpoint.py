@@ -496,18 +496,22 @@ def _result(outcome, *, server_version='', model_digest='', model_path='', think
 def result_checked(value):
     """A probe result as the registry returns it: fixed outcome, bounded fields."""
     fields = {'outcome', 'server_version', 'model_digest', 'model_path'}
-    if (type(value) is not dict or set(value) - {'thinking', 'efforts', 'credential_unavailable'} != fields
+    if (type(value) is not dict or set(value) - {'thinking', 'efforts', 'credential_unavailable', 'model_unverified'} != fields
             or value['outcome'] not in OUTCOMES or any(not isinstance(value[f], str) for f in fields)
             or value.get('thinking', '') not in THINKING
             or ','.join(efforts_checked(value.get('efforts', ''))) != value.get('efforts', '')):
         raise ProviderDenied('Invalid model endpoint test result.')
     if 'credential_unavailable' in value and (value['credential_unavailable'] is not True or value['outcome'] != 'key-refused'):
         raise ProviderDenied('Invalid model endpoint test result.')
+    if 'model_unverified' in value and (value['model_unverified'] is not True or value['outcome'] != 'reachable'):
+        raise ProviderDenied('Invalid model endpoint test result.')
     result = _result(value['outcome'], server_version=value['server_version'],
                      model_digest=value['model_digest'], model_path=value['model_path'],
                      thinking=value.get('thinking', ''), efforts=value.get('efforts', ''))
     if value.get('credential_unavailable'):
         result['credential_unavailable'] = True
+    if value.get('model_unverified'):
+        result['model_unverified'] = True
     return result
 
 
@@ -629,13 +633,15 @@ def probe(target, *, timeout=PROBE_TIMEOUT, credential=None):
                 # Some OpenAI-compatible servers (for example AWS Bedrock Runtime /openai/v1)
                 # serve /chat/completions without implementing GET /models. Send an empty
                 # messages list (no prompt, zero tokens) to verify the route and bearer key.
+                # Such a server rejects the empty list whether or not it serves the model, so
+                # the result says that the model ID is not verified; a prompt test verifies it.
                 body = json.dumps({'model': model, 'messages': []}).encode()
                 status, _ = client.send('POST', openai_api_path(target['base_url'], 'chat/completions'),
                                         body, {'Content-Type': 'application/json', **headers})
                 if status in (401, 403):
                     return _result('key-refused')
                 if status in (200, 400, 422):
-                    return _result('reachable')
+                    return {**_result('reachable'), 'model_unverified': True}
                 return _result('unreachable')
             if status != 200:
                 return _result('unreachable')

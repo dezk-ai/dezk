@@ -168,8 +168,11 @@ class EndpointShapeTests(TestCase):
         self.assertEqual(result_checked(result)['server_version'], 'v' * 64)
         pending = {**result, 'outcome': 'key-refused', 'credential_unavailable': True}
         self.assertIs(result_checked(pending)['credential_unavailable'], True)
+        self.assertIs(result_checked({**result, 'model_unverified': True})['model_unverified'], True)
+        self.assertNotIn('model_unverified', result_checked(result))
         for bad in ({**result, 'credential_unavailable': True}, {**pending, 'credential_unavailable': 1},
-                    {**pending, 'credential_unavailable': False}):
+                    {**pending, 'credential_unavailable': False}, {**pending, 'model_unverified': True},
+                    {**result, 'model_unverified': 1}):
             with self.assertRaises(ProviderDenied):
                 result_checked(bad)
         for bad in ({**result, 'outcome': 'ok'}, {**result, 'server_version': 1}, {**result, 'extra': 1}, None):
