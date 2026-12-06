@@ -128,8 +128,17 @@ class ProductRoleTests(ProductRoleFixture):
             with self.assertRaises(ValidationError):test_model_endpoint(self.inside,record=endpoint)
         broker.assert_not_called()
         self.assertTrue(effective_group_model(self.inside)['available'])
-        save(self.admin,expected_revision=policy.revision,allowed_models=[],allowed_origins=None)
+        policy=save(self.admin,expected_revision=policy.revision,allowed_models=[],allowed_origins=None)
         self.assertFalse(effective_group_model(self.inside)['available'])
+        # Path-prefixed OpenAI-compatible endpoints (e.g. OpenRouter) match their canonical origin on both registration and selection.
+        from .model_access import allowed, origin_allowed
+        save(self.admin,expected_revision=policy.revision,allowed_models=None,allowed_origins=['https://openrouter.ai'])
+        prefixed=register_model_endpoint(self.admin,label='OpenRouter Test',kind='openai',
+            base_url='https://openrouter.ai/api/v1',model='openai/gpt-5',
+            context_tokens=65536,max_output_tokens=2048,use_key=False)
+        self.assertTrue(origin_allowed(self.company,prefixed.base_url))
+        self.assertTrue(allowed(self.company,f'endpoint:{prefixed.pk}',endpoint=prefixed))
+        select_model(self.admin,transport='endpoint',endpoint=prefixed.pk)
 
     def test_provider_restriction_cannot_silently_turn_selected_reviewer_off(self):
         from .test_review_model import select_supported_review_model

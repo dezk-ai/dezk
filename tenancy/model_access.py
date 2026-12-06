@@ -15,11 +15,21 @@ def current(organization):
     return ModelAccessPolicy.objects.filter(organization=organization).order_by('-revision').first()
 
 
+def _canonical_origin(value):
+    if type(value) is not str:
+        return None
+    from urllib.parse import urlsplit
+    parts = urlsplit(value)
+    if parts.scheme and parts.netloc and parts.path:
+        return f'{parts.scheme}://{parts.netloc}'
+    return value
+
+
 def origin_allowed(organization, origin):
     policy=current(organization)
     if policy is None or policy.allowed_origins is None:
         return True
-    return type(policy.allowed_origins) is list and origin in policy.allowed_origins
+    return type(policy.allowed_origins) is list and _canonical_origin(origin) in policy.allowed_origins
 
 
 def allowed(organization, key, *, policy=UNRESOLVED, endpoint=None):
@@ -47,7 +57,7 @@ def allowed(organization, key, *, policy=UNRESOLVED, endpoint=None):
     if (not isinstance(endpoint, ModelEndpoint) or endpoint.organization_id != company_id
             or key != f'endpoint:{endpoint.pk}'):
         return False
-    return endpoint.base_url in policy.allowed_origins
+    return _canonical_origin(endpoint.base_url) in policy.allowed_origins
 
 
 @transaction.atomic

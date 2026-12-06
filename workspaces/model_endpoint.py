@@ -145,11 +145,14 @@ def _host_is_refused(hostname):
                                         or address.is_unspecified or address in METADATA_ADDRESSES)
 
 
-def normalized_base_url(value, *, operator=False):
+def normalized_base_url(value, *, operator=False, allow_path=False):
     """One base URL: scheme https, or http for a loopback or RFC 1918 host;
-    a host and port; no path, query, fragment or userinfo. An operator pin
-    (the launcher's own environment) may name a plain-http host by DNS name:
-    the operator chose it, and the launcher already serves it."""
+    a host and port; no query, fragment or userinfo. When ``allow_path`` is
+    true (OpenAI-compatible providers such as OpenRouter, Qwen, Gemini, or
+    Bedrock Runtime), an optional clean ASCII path prefix is kept and a bare
+    ``/v1`` path collapses to the origin. An operator pin (the launcher's own
+    environment) may name a plain-http host by DNS name: the operator chose it,
+    and the launcher already serves it."""
     if not isinstance(value, str) or not value.strip():
         raise EndpointInvalid('Enter the endpoint as a URL, such as https://models.example.com:8443.')
     value = value.strip()
@@ -164,8 +167,20 @@ def normalized_base_url(value, *, operator=False):
         raise EndpointInvalid('The endpoint must use https, or http for a loopback or private (RFC 1918) address.')
     if parts.username is not None or parts.password is not None:
         raise EndpointInvalid('The endpoint must not carry a user name or password.')
-    if parts.path not in ('', '/') or parts.query or parts.fragment:
+    if parts.query or parts.fragment:
         raise EndpointInvalid('The endpoint is the scheme, host and port only: no path, query or fragment.')
+    path = parts.path.rstrip('/')
+    if path:
+        if not allow_path:
+            raise EndpointInvalid('The endpoint is the scheme, host and port only: no path, query or fragment.')
+        if path == '/v1':
+            path = ''
+        else:
+            segments = path.lstrip('/').split('/')
+            if (not path.isascii() or '//' in path or '%' in path
+                    or any(not seg or seg in ('.', '..') or not all(c.isalnum() or c in '._-' for c in seg)
+                           for seg in segments)):
+                raise EndpointInvalid('The endpoint path must use simple ASCII path segments without dot segments.')
     if not hostname:
         raise EndpointInvalid('The endpoint needs a host name or address.')
     if not hostname.isascii():
@@ -183,7 +198,18 @@ def normalized_base_url(value, *, operator=False):
         raise EndpointInvalid('Plain http is allowed only for a loopback or private (RFC 1918) address; use https.')
     host = f'[{hostname}]' if ':' in hostname else hostname
     default = 443 if parts.scheme == 'https' else 80
-    return f'{parts.scheme}://{host}' + (f':{port}' if port and port != default else '')
+    return f'{parts.scheme}://{host}' + (f':{port}' if port and port != default else '') + path
+
+
+def openai_api_path(base_url, suffix):
+    """Full HTTP request path for an OpenAI-compatible endpoint (keeps a custom path prefix, or defaults to /v1)."""
+    prefix = urlsplit(base_url).path.rstrip('/') or '/v1'
+    return prefix + '/' + suffix.lstrip('/')
+
+
+def openai_relative_path(base_url, suffix):
+    """Suffix appended to ``base_url`` by OpenAITransport (adds /v1 only when ``base_url`` has no path)."""
+    return ('/' if urlsplit(base_url).path.rstrip('/') else '/v1/') + suffix.lstrip('/')
 
 
 def normalized_label(value):
@@ -329,7 +355,7 @@ def endpoint_checked(value):
     try:
         label = normalized_label(value['label'])
         kind = checked_kind(value['kind'])
-        base_url = normalized_base_url(value['base_url'])
+        base_url = normalized_base_url(value['base_url'], allow_path=kind == 'openai')
         model = normalized_model(kind, value['model'])
         context = checked_tokens(value['context_tokens'], CONTEXT_TOKENS, 'Context')
         output = checked_tokens(value['max_output_tokens'], OUTPUT_TOKENS, 'Output')
@@ -435,7 +461,7 @@ def probe_target_checked(value, *, operator=False):
         raise ProviderDenied('Invalid model endpoint probe target.')
     try:
         kind = checked_kind(value['kind'])
-        base_url = normalized_base_url(value['base_url'], operator=operator)
+        base_url = normalized_base_url(value['base_url'], operator=operator, allow_path=kind == 'openai')
         model = normalized_model(kind, value['model'])
     except EndpointInvalid:
         raise ProviderDenied('Invalid model endpoint probe target.') from None
@@ -596,7 +622,7 @@ def probe(target, *, timeout=PROBE_TIMEOUT, credential=None):
             return _result('reachable', server_version=build, model_path=path)
         if kind == 'openai':
             headers = {'Authorization': 'Bearer ' + credential} if credential else {}
-            status, data = client.get('/v1/models', headers)
+            status, data = client.get(openai_api_path(target['base_url'], 'models'), headers)
             if status in (401, 403):
                 return _result('key-refused')
             if status != 200:
