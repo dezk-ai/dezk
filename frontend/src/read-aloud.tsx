@@ -22,7 +22,10 @@ export const PART_CHARS = 200;
 export const RATES = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
 
 let policy: BrowserVoices = 'off', owner = '', generation = 0, speaking: string | null = null;
-let waiting: {text: string; key: string} | null = null;
+type Reply = {text: string; key: string};
+// The automatic replies of the open conversation, in the order they completed, and the one that is spoken now.
+let queue: Reply[] = [];
+let automatic: Reply | null = null;
 let version = 0;
 const listeners = new Set<() => void>();
 function changed() { version++; listeners.forEach(listener => listener()); }
@@ -148,27 +151,51 @@ export function readAloudSupported() { return synth !== null; }
 export function readAloudOffered() { return offeredVoices().length > 0; }
 export function autoRead() { return readAloudOffered() && preferences().auto === true; }
 
-export function stopReading() {
-  waiting = null;
+function cancelSpeech() {
+  automatic = null;
   if (!synth) return;
   generation++;
   if (speaking !== null || synth.speaking || synth.pending) synth.cancel();
   if (speaking !== null) { speaking = null; changed(); }
 }
 
-export function speak(markdown: string, key: string) {
-  stopReading();
-  const voice = chosenVoice(), parts = speechParts(speechText(markdown));
-  if (!synth || !voice || !parts.length) return;
+/* Stop: the reply that is spoken now and every automatic reply that waits. */
+export function stopReading() {
+  queue = [];
+  cancelSpeech();
+}
+
+function play(reply: Reply, auto: boolean) {
+  cancelSpeech();
+  const voice = chosenVoice(), parts = speechParts(speechText(reply.text));
+  if (!synth || !voice || !parts.length) { if (auto) nextReply(); return; }
   const mine = ++generation, rate = preferences().rate || 1;
-  speaking = key; changed();
+  speaking = reply.key; automatic = auto ? reply : null; changed();
   parts.forEach((part, index) => {
     const utterance = new SpeechSynthesisUtterance(part);
     utterance.voice = voice; utterance.lang = voice.lang; utterance.rate = rate;
     if (index === parts.length - 1)
-      utterance.onend = utterance.onerror = () => { if (generation === mine) { speaking = null; changed(); } };
+      utterance.onend = utterance.onerror = () => {
+        if (generation !== mine) return;
+        speaking = null; automatic = null; changed();
+        if (auto) nextReply();
+      };
     synth.speak(utterance);
   });
+}
+
+/* The member's Listen: this reply now, in place of any automatic reading. */
+export function speak(markdown: string, key: string) {
+  queue = [];
+  play({text: markdown, key}, false);
+}
+
+/* The next automatic reply, when nothing is spoken and the page is in front (iOS stops speech while it is hidden). */
+function nextReply() {
+  if (speaking !== null || (typeof document !== 'undefined' && document.hidden)) return;
+  if (!autoRead()) { queue = []; return; }
+  const reply = queue.shift();
+  if (reply) play(reply, true);
 }
 
 /* A phone speaks only after a tap on the page, also for a reply that arrives later: an empty utterance in the tap
@@ -177,20 +204,20 @@ export function primeSpeech() {
   if (synth && autoRead() && speaking === null && !synth.speaking) synth.speak(new SpeechSynthesisUtterance(''));
 }
 
-/* A reply that completed in the open conversation; with Auto-read on, it is spoken now, or when the page is in front
- * again (iOS stops speech while the page is hidden). */
+/* A reply that completed in the open conversation; with Auto-read on, it is spoken after the replies that completed
+ * before it. */
 export function readCompleted(markdown: string, key: string) {
   if (!autoRead()) return;
-  if (typeof document !== 'undefined' && document.hidden) { waiting = {text: markdown, key}; return; }
-  speak(markdown, key);
+  queue.push({text: markdown, key});
+  nextReply();
 }
 
 if (synth) {
   synth.addEventListener?.('voiceschanged', changed);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { const kept = waiting; stopReading(); waiting = kept; return; }
-    const next = waiting; waiting = null;
-    if (next && autoRead()) speak(next.text, next.key);
+    // A hidden page cuts the automatic reply, which starts again from its beginning when the page is in front.
+    if (document.hidden) { const cut = automatic; cancelSpeech(); if (cut) queue.unshift(cut); return; }
+    nextReply();
   });
   window.addEventListener('pagehide', () => stopReading());
 }
@@ -229,12 +256,12 @@ export function replyText(turn: SpokenTurn) {
  * (followTurns), so a reply whose row the list has not mounted is followed too. */
 const running = new Set<string>();
 let followed = '';
-export function forgetRunningReplies() { running.clear(); followed = ''; }
+export function forgetRunningReplies() { running.clear(); followed = ''; queue = []; }
 
 /* Speaks each reply once when it completes while its conversation is open: not a reply that was already complete
  * when the conversation opened. */
 export function followTurns(conversation: string, turns: SpokenTurn[]) {
-  if (conversation !== followed) { running.clear(); followed = conversation; }
+  if (conversation !== followed) { running.clear(); queue = []; followed = conversation; }
   for (const turn of turns) {
     if (RUNNING_STATES.includes(turn.state || '') && turn.outcome === 'incomplete') { running.add(turn.message); continue; }
     if (!running.delete(turn.message)) continue;

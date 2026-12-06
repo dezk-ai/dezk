@@ -51,10 +51,16 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
     const w = window as any;
     const voices = [{name: 'Cloud US', lang: 'en-US', localService: false, default: true, voiceURI: 'cloud'},
       {name: 'Local GB', lang: 'en-GB', localService: true, default: false, voiceURI: 'local'}];
-    w.spoken = []; w.cancels = 0;
+    w.spoken = []; w.cancels = 0; w.utterances = [];
     const engine = {speaking: false, pending: false, getVoices: () => voices, addEventListener() {},
-      cancel() { w.cancels++; w.spoken.push('|'); },
-      speak(u: SpeechSynthesisUtterance) { w.spoken.push(u.text ? `${(u.voice as any)?.voiceURI}:${u.text}` : '(prime)'); }};
+      cancel() { w.cancels++; w.spoken.push('|'); w.utterances = []; },
+      speak(u: SpeechSynthesisUtterance) { w.utterances.push(u); w.spoken.push(u.text ? `${(u.voice as any)?.voiceURI}:${u.text}` : '(prime)'); }};
+    // The engine finishes what it holds: each utterance ends in order.
+    w.finish = () => { for (const u of w.utterances.splice(0)) u.onend?.(); };
+    w.hide = (hidden: boolean) => {
+      Object.defineProperty(document, 'hidden', {value: hidden, configurable: true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
     Object.defineProperty(window, 'speechSynthesis', {value: engine});
     // The browser's utterance accepts only its own voice objects.
     w.SpeechSynthesisUtterance = class { text: string; voice = null; lang = ''; rate = 1; onend = null; onerror = null; constructor(text: string) { this.text = text; } };
@@ -95,20 +101,30 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   await expect(page.locator('.chat-listen-online')).toHaveCount(0);
   await listen.click();
   await expect(listen).toHaveText('Listen');
-  // With Auto-read on, a reply that completes in the open conversation is spoken, also when the list has not
-  // mounted its row; the policy limits the voices.
+  // With Auto-read on, each reply that completes in the open conversation is spoken in order, also when the list
+  // has not mounted its row; a hidden page cuts a reply and keeps it; the policy limits the voices.
   await page.evaluate(() => {
     localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true}));
     (window as any).spoken = [];
   });
   const live = {...turn(2), state: 'admitted', outcome: 'incomplete', chunks: ['Working.']};
   const older = Array.from({length: 30}, (_, index) => ({...turn(100 + index), cursor: index - 40, chunks: [reply]}));
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, live]);
+  const second = {...turn(3), state: 'admitted', outcome: 'incomplete', chunks: ['Still working.']};
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, live, second]);
   await page.locator('.history-scroll').evaluate(element => { element.scrollTop = 0; });
   expect(await page.evaluate(() => (window as any).spoken)).toEqual([]);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, {...live, state: 'completed', outcome: 'completed', chunks: ['All done.']}]);
-  await expect.poll(() => page.evaluate(() => (window as any).spoken)).toContain('local:All done.');
-  expect((await page.evaluate(() => (window as any).spoken)).filter((part: string) => part.includes(':'))).toEqual(['local:All done.']);
+  // Two replies complete in one update, before the first can be spoken to its end.
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history,
+    {...live, state: 'completed', outcome: 'completed', chunks: ['All done.']}, {...second, state: 'completed', outcome: 'completed', chunks: ['Second reply.']}]);
+  const said = () => page.evaluate(() => (window as any).spoken.filter((part: string) => part.includes(':')));
+  await expect.poll(said).toEqual(['local:All done.']);
+  // The page goes to the background: the cut reply is kept and starts again first when the page is in front.
+  await page.evaluate(() => { (window as any).hide(true); (window as any).hide(false); });
+  expect(await said()).toEqual(['local:All done.', 'local:All done.']);
+  await page.evaluate(() => (window as any).finish());
+  expect(await said()).toEqual(['local:All done.', 'local:All done.', 'local:Second reply.']);
+  await page.evaluate(() => (window as any).finish());
+  expect(await said()).toEqual(['local:All done.', 'local:All done.', 'local:Second reply.']);
   await page.evaluate(() => localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: false, voice: 'cloud'})));
   await page.locator('.history-scroll').evaluate(element => { element.scrollTop = element.scrollHeight; });
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-2'));
