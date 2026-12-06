@@ -116,6 +116,7 @@ urlpatterns = [
     path('company/computer-size', computer_sizes.company_computer_size, name='company-computer-size'),
     path('company/activity-settings', activity_settings.company_activity_settings, name='company-activity-settings'),
     path('company/voice-settings', voice_settings.company_voice_settings, name='company-voice-settings'),
+    path('api/speech/transcribe', voice_settings.speech_transcribe, name='speech-transcribe'),
     path('company/activity-view/people', activity_view.company_activity_people, name='company-activity-people'),
     path('company/people/status', views.people_status, name='people-status'),
     # ADR 0133: tenant bot rooms.

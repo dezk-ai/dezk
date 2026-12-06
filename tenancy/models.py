@@ -2638,6 +2638,10 @@ class SpeechSetting(models.Model):
     `browser_voices` says which browser voices the chat page offers for read-aloud: local and online voices, local
     voices only, or none. An online voice sends the reply text to the browser vendor (ADR 0305 section 4a).
     The setting is an application guard, not a boundary: a member can still use another reader on the page text.
+
+    Dictation (section 2) is off by default. When it is on, the host sends each clip to `base_url` with the current
+    version of the named key `key` and asks for `model`. The key is a company model key of the `openai-api` kind
+    (the OpenAI API) or of the `openai` kind (an OpenAI-compatible server); this row never holds key bytes.
     """
 
     class BrowserVoices(models.TextChoices):
@@ -2649,6 +2653,10 @@ class SpeechSetting(models.Model):
                                         related_name="speech_setting")
     browser_voices = models.CharField(max_length=16, choices=BrowserVoices,
                                       default=BrowserVoices.LOCAL_AND_ONLINE)
+    dictation = models.BooleanField(default=False, db_default=False)
+    key = models.ForeignKey("ModelKey", null=True, blank=True, on_delete=models.PROTECT, related_name="speech_settings")
+    base_url = models.CharField(max_length=256, blank=True, default="", db_default="")
+    model = models.CharField(max_length=128, blank=True, default="", db_default="")
     updated_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="speech_settings")
     updated_at = models.DateTimeField(auto_now=True)
 

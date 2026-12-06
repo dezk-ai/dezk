@@ -19,7 +19,7 @@ import resource
 from uuid import UUID
 
 from .service_rpc import rpc, serve
-from .key_protocol import ADMIN_KEY_REASON, ADMIN_ROUND_FIELDS, REVIEW_KEY_REASON, REVIEW_ROUND_FIELDS, admin_round_checked, binding_checked, review_round_checked
+from .key_protocol import ADMIN_KEY_REASON, ADMIN_ROUND_FIELDS, REGISTRY_KEY_REASONS, REVIEW_KEY_REASON, REVIEW_ROUND_FIELDS, admin_round_checked, binding_checked, review_round_checked
 from .firecracker import ProviderDenied
 from .model_protocol import MAX_ROUNDS
 from .model_key_registry import configured_registry
@@ -104,7 +104,8 @@ class ModelProviderKeyAuthority:
             raise ProviderDenied("Model-key authority caller denied.")
         action = request.get("operation")
         fields = {"operation", "binding"}
-        test = action == "resolve" and request.get("reason") == "model.test"
+        # ADR 0305: a dictation clip reads the key as a Test does: no dispatch, the current binding only.
+        test = action == "resolve" and request.get("reason") in REGISTRY_KEY_REASONS
         review = action == "resolve" and request.get("reason") == REVIEW_KEY_REASON
         admin = action == "resolve" and request.get("reason") == ADMIN_KEY_REASON
         if action == "resolve":

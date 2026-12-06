@@ -7,6 +7,7 @@ import {useServiceUnavailable} from './service-health';
 import type {StartNote} from './typing-start';
 import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
+import {MicButton} from './dictation';
 import {PastNote} from './timeline';
 import {commands, CommandRefused, type CommandAction, type CommandAnswer, attachSkill, done, parseCommand, runCommand, setCommandHandler, skillCommands, skillMark, skillMessage,
   subscribeSkillCommands, suggestions, type CommandSpec} from './chat-commands';
@@ -49,6 +50,8 @@ function rememberSent(value: string) {
 const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCreate: boolean; running?: RunningTurn}>(({actions, disabled, canCreate, running = null}, ref) => {
   const offline = useServiceUnavailable();
   const [text, setText] = useState(''), [busy, setBusy] = useState(false), [creating, setCreating] = useState(false);
+  // ADR 0305: counts the drafts that the page swaps in (`show`), so a dictation stays with its own draft.
+  const [shown, setShown] = useState(0);
   const [stopping, setStopping] = useState(false);
   const [files, setFiles] = useState<File[]>([]), [dropping, setDropping] = useState(false);
   const current = useRef<File[]>([]);
@@ -238,7 +241,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     input.current?.focus();
   }
   // Attached files belong to the draft, so an emptied draft does not carry them to the next conversation.
-  useImperativeHandle(ref, () => ({draft: value => {change(value); if (!value) setFiles([]);}, show: value => change(value, true), clearFiles: () => setFiles([]), focus: () => input.current?.focus(), submit: value => {if (value !== undefined) change(value); return submit(value);},
+  useImperativeHandle(ref, () => ({draft: value => {change(value); if (!value) setFiles([]);}, show: value => { change(value, true); setShown(count => count + 1); }, clearFiles: () => setFiles([]), focus: () => input.current?.focus(), submit: value => {if (value !== undefined) change(value); return submit(value);},
     start: setStartNote}));
   return <><PastNote/><form id="chat-form" className={'composer' + (dropping ? ' dropping' : '')} onSubmit={event => {event.preventDefault(); void send();}}>
     <ConfirmButton id="reset-bot-context" className="icon composer-attach" label={<><span aria-hidden="true">↻</span><span className="composer-attach-word">New chat</span></>} title="New conversation (reset context)" ariaLabel="New conversation (reset context)"
@@ -334,6 +337,11 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         catch (error) { actions.error(error instanceof Error && error.message ? error.message : 'The turn could not be stopped.'); }
         finally { setStopping(false); }
       }}>{running === 'canceling' || stopping ? 'Stopping…' : 'Stop'}</button>}
+    {/* ADR 0305: the transcript joins the draft for review; it is never sent by itself. */}
+    <MicButton disabled={disabled || busy || offline} draft={shown} onText={spoken => {
+      const before = draft.current.trimEnd();
+      change(before ? before + ' ' + spoken : spoken); input.current?.focus();
+    }}/>
     {(!running || !actions.stop || !!text.trim()) && <button id="send-chat" type="submit" title="Send"
       aria-label="Send" disabled={disabled || busy || offline || !text.trim()}>Send</button>}
   </form></>;

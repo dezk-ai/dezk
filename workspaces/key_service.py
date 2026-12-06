@@ -28,7 +28,7 @@ from .synchronized import LeafLock
 from .model_protocol import MAX_ROUNDS
 from .service_rpc import canonical
 from .key_protocol import (
-    ADMIN_KEY_REASON, ADMIN_ROUND_FIELDS, KEY_CLASSES, MODEL_KEY_REASONS,
+    ADMIN_KEY_REASON, ADMIN_ROUND_FIELDS, KEY_CLASSES, MODEL_KEY_REASONS, REGISTRY_KEY_REASONS,
     REVIEW_KEY_REASON, REVIEW_ROUND_FIELDS, SEARCH_KEY_REASON, SEARCH_KEY_TEST_REASON,
     PLUGIN_KEY_CLASSES, SEED_REASONS, TOKEN_LIMIT, admin_round_checked, binding_checked,
     review_round_checked, site_login_request)
@@ -272,7 +272,8 @@ class KeyServiceCore:
                     and self.reviewer_uid is not None and uid == self.reviewer_uid)
         if self.tester_uid is not None and uid == self.tester_uid:
             # The tester may also be the admin identity; it then has both reasons, nothing else.
-            return action == 'resolve' and req.get('reason') == 'model.test'
+            # ADR 0305: the tester also transcribes a dictation clip (`speech.transcribe`).
+            return action == 'resolve' and req.get('reason') in REGISTRY_KEY_REASONS
         if self.admin_uid is not None and uid == self.admin_uid:
             return False
         if uid == self.allowed_uid:
@@ -286,7 +287,7 @@ class KeyServiceCore:
             # ADR 0245: and the time step that a sign-in code matches.
             return req.get("reason") in SEED_REASONS
         # Where a separate tester runs the Test, the web identity reads no key at all.
-        return (self.key_class == "model-provider-key" and req.get("reason") == "model.test"
+        return (self.key_class == "model-provider-key" and req.get("reason") in REGISTRY_KEY_REASONS
                 and self.tester_uid is None)
 
     def _supplied_secret(self, req):
@@ -430,12 +431,13 @@ class KeyServiceCore:
                 expected = {"action", "handle", "binding"}
                 if action == "create":
                     expected.add("secret")
-                elif action == "resolve" and req.get("reason") == "model.test":
+                elif action == "resolve" and req.get("reason") in REGISTRY_KEY_REASONS:
                     # ADR 0076: the Models tab's Test reads the key to verify
-                    # the model id; no dispatch, no round. The authority still
-                    # admits only the tenant's current binding.
+                    # the model id; no dispatch, no round. ADR 0305: a dictation
+                    # clip reads it the same way. The authority still admits only
+                    # the tenant's current binding.
                     expected.add("reason")
-                    authority_request.update(reason="model.test")
+                    authority_request.update(reason=req["reason"])
                 elif action == "resolve" and req.get("reason") == REVIEW_KEY_REASON:
                     # ADR 0045 amendment 2026-10-02: one admitted review.
                     expected |= set(REVIEW_ROUND_FIELDS)

@@ -498,18 +498,18 @@ class FakeModelKeyCustody:
     account (`MODEL`) resolves for an admitted round. Never a real key."""
     MODEL, REGISTRAR, CUSTODY = 100, 510001, 101
 
-    def __init__(self, tenant, key, secret, grant=None):
+    def __init__(self, tenant, key, secret, grant=None, provider='anthropic'):
         import tempfile
         from .model_provider_key_runtime import ModelProviderKeyAuthority
         from .secret_store import OpenSecretRecords, OpenSecretStore
         self.tenant, self.key, self.requests = tenant, key, []
-        self.binding = {'class': 'model-provider-key', 'owner': {'tenant': tenant}, 'provider': 'anthropic',
+        self.binding = {'class': 'model-provider-key', 'owner': {'tenant': tenant}, 'provider': provider,
                         'provider_workspace': key['provider_workspace'], 'key_id': key['key_id'],
                         'key_version': key['key_version']}
         self.current = {'handle': key['handle'], 'binding': self.binding}
         self.grant = grant
         self.authority = ModelProviderKeyAuthority(lambda run: self.grant, allowed_uid=self.CUSTODY,
-                                                   registry=lambda tenant: self.current, tenant=tenant)
+                                                   registry=lambda tenant, provider=None: self.current, tenant=tenant)
         self.directory = tempfile.TemporaryDirectory()
         self.custody = OpenSecretStore(OpenSecretRecords(self.directory.name, 'model-provider-key'),
                                        lambda request: self.authority.handle(request, self.CUSTODY),
@@ -616,9 +616,123 @@ class RegistryTestActionTests(TestCase):
         with self.assertRaises(ProviderDenied):
             resolved_credential(lambda request: 'not base64!', self.tenant, KEY)
         with self.assertRaises(ProviderDenied):
+            resolved_credential(custody.resolve, self.tenant, KEY, reason='model.respond')
+        self.check_dictation()
+        with self.assertRaises(ProviderDenied):
             resolved_credential(lambda request: '', self.tenant, KEY)
         with self.assertRaises(ProviderDenied):
             ModelSelectionRegistry(lambda tenant, subject: None, allowed_uid=0, credential='nope')
+
+
+    def check_dictation(self):
+        """ADR 0305 section 3: the control plane's identity sends one clip with the company's speech endpoint; the
+        registry resolves the key under `speech.transcribe`, posts the clip to /v1/audio/transcriptions with a
+        bearer key, and answers the text or a fixed failure class. The key never leaves the registry."""
+        from .model_selection_registry import resolved_credential
+        from .speech_transcription import MAX_CLIP_BYTES, answer_checked, transcribe
+
+        class Speech(BaseHTTPRequestHandler):
+            answers, posts = [], []
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                Speech.posts.append((self.path, self.headers.get('Authorization'), body))
+                status, data = Speech.answers.pop(0)
+                if status == 'hang':
+                    time.sleep(0.6)
+                    return
+                if status == 'trickle':
+                    # A provider that keeps sending, a byte at a time: each read is quick, the whole is not.
+                    self.send_response(200)
+                    self.send_header('Content-Length', '100')
+                    # A closing reply: the response object takes the socket over from the connection.
+                    self.send_header('Connection', 'close')
+                    self.end_headers()
+                    for _ in range(100):
+                        try:
+                            self.wfile.write(b' '); self.wfile.flush()
+                        except OSError:
+                            return
+                        time.sleep(0.03)
+                    return
+                self.send_response(status)
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+        server = HTTPServer(('127.0.0.1', 0), Speech)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        custody = FakeModelKeyCustody(self.tenant, KEY, 'sk-speech-company', provider='openai')
+        self.addCleanup(custody.close)
+        core = ModelSelectionRegistry(lambda tenant, subject: None, allowed_uid=0, tester_uid=1001,
+                                      credential=lambda tenant, key, **options: resolved_credential(
+                                          custody.resolve, tenant, key, **options))
+        clip = b'\x1a\x45\xdf\xa3' + b'opus' * 64
+        endpoint = {'provider': 'openai', 'base_url': f'http://127.0.0.1:{server.server_port}', 'model': 'whisper-1',
+                    'key': KEY}
+        request = {'action': 'transcribe', 'tenant': self.tenant, 'endpoint': endpoint, 'clip': base64.b64encode(clip).decode(),
+                   'container': 'webm', 'language': 'en'}
+        Speech.answers.append((200, b'{"text": " Book the room for Friday. "}'))
+        self.assertEqual(core.handle(request, 1001), {'outcome': 'succeeded', 'text': 'Book the room for Friday.'})
+        path, authorization, body = Speech.posts[-1]
+        self.assertEqual((path, authorization), ('/v1/audio/transcriptions', 'Bearer sk-speech-company'))
+        self.assertIn(clip, body)
+        self.assertIn(b'name="model"\r\n\r\nwhisper-1', body)
+        self.assertIn(b'name="language"\r\n\r\nen', body)
+        self.assertEqual(custody.requests[-1]['reason'], 'speech.transcribe')
+        # Each provider answer maps to one failure class; nothing else the provider said comes back.
+        for status, data, kind in ((401, b'{"error": "bad key sk-speech-company"}', 'key-refused'),
+                                   (400, b'{}', 'refused'), (503, b'busy', 'provider-error'),
+                                   (200, b'not json', 'malformed'), (200, b'{"text": 7}', 'malformed')):
+            Speech.answers.append((status, data))
+            with self.subTest(status=status, data=data):
+                self.assertEqual(answer_checked(core.handle(request, 1001)), {'outcome': 'failed', 'failure': kind})
+        Speech.answers.append(('hang', b''))
+        self.assertEqual(transcribe(endpoint, clip, 'webm', None, 'sk-speech-company', deadline=0.2),
+                         {'outcome': 'failed', 'failure': 'timeout'})
+        # One deadline covers the whole exchange, also when the provider keeps sending.
+        Speech.answers.append(('trickle', b''))
+        began = time.monotonic()
+        # The deadline outlasts the server's previous answer, so the headers come first and the body runs past it.
+        self.assertEqual(transcribe(endpoint, clip, 'webm', None, 'sk-speech-company', deadline=0.8),
+                         {'outcome': 'failed', 'failure': 'timeout'})
+        self.assertLess(time.monotonic() - began, 1.5)
+        # An OpenAI-compatible server with a path prefix (Groq: https://api.groq.com/openai/v1) keeps it.
+        prefixed = {**request, 'endpoint': {**endpoint, 'base_url': endpoint['base_url'] + '/openai/v1'}}
+        Speech.answers.append((200, b'{"text": "ok"}'))
+        self.assertEqual(core.handle(prefixed, 1001), {'outcome': 'succeeded', 'text': 'ok'})
+        self.assertEqual(Speech.posts[-1][0], '/openai/v1/audio/transcriptions')
+        self.assertEqual(transcribe({**endpoint, 'base_url': 'http://127.0.0.1:9'}, clip, 'webm', None, 'k'),
+                         {'outcome': 'failed', 'failure': 'unreachable'})
+        posts = len(Speech.posts)
+        # Only the tester sends a clip; the clip must be the container it names and at most 4 MiB; an OpenAI API
+        # key goes only to the OpenAI API origin.
+        for bad, uid in ((request, 0), (request, 1002), ({**request, 'container': 'mp4'}, 1001),
+                         ({**request, 'clip': base64.b64encode(b'RIFF....WAVE').decode()}, 1001),
+                         ({**request, 'clip': base64.b64encode(clip[:4] + bytes(MAX_CLIP_BYTES)).decode()}, 1001),
+                         ({**request, 'language': 'English'}, 1001), ({**request, 'extra': 1}, 1001),
+                         ({**request, 'endpoint': {**endpoint, 'provider': 'openai-api'}}, 1001),
+                         ({**request, 'endpoint': {**endpoint, 'provider': 'anthropic'}}, 1001),
+                         ({**request, 'tenant': 'x'}, 1001)):
+            with self.subTest(bad=list(bad)[-1], uid=uid), self.assertRaises(ProviderDenied):
+                core.handle(bad, uid)
+        self.assertEqual(len(Speech.posts), posts)
+        # A key that custody no longer resolves is `key-unavailable`, with no call; the request line may hold one
+        # whole clip for the tester only.
+        # Clips use at most two of the registry's workers; a third clip is `busy` at once, with no key and no call.
+        resolves = len(custody.requests)
+        core.clips.acquire(); core.clips.acquire()
+        self.assertEqual(core.handle(request, 1001), {'outcome': 'failed', 'failure': 'busy'})
+        core.clips.release(); core.clips.release()
+        self.assertEqual(len(custody.requests), resolves)
+        custody.retire()
+        self.assertEqual(core.handle(request, 1001), {'outcome': 'failed', 'failure': 'key-unavailable'})
+        self.assertEqual(len(Speech.posts), posts)
+        self.assertGreater(core.peer_request_limit(1001), 4 * MAX_CLIP_BYTES // 3)
+        self.assertIsNone(core.peer_request_limit(0))
 
 
 class EndpointCredentialPathTests(TestCase):
