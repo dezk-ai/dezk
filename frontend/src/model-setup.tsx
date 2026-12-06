@@ -565,14 +565,19 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     target.querySelectorAll<HTMLInputElement>('input[type=password]').forEach(input=>{input.value='';});
     const before=new Set(setup.endpoints.map(item=>item.id)),beforeKeys=new Set((setup.model_keys||[]).map(item=>item.id)),editing=form.editing;
     try{
-      const posted=await fetch(target.action,{method:'POST',body,credentials:'same-origin',redirect:'manual'});
+      // The key form reads its own result from the answer: the session notice could reach another tab first.
+      const register=new URL(target.action,location.href).pathname===new URL(setup.credential_actions.register,location.href).pathname;
+      const posted=await fetch(target.action,{method:'POST',body,credentials:'same-origin',redirect:'manual',
+        ...(register?{headers:{Accept:'application/json'}}:{})});
       if(posted.type!=='opaqueredirect'&&!posted.ok)throw new Error(String(posted.status));
+      const answer:{notice?:string;saved_key?:string|null}|null=register&&posted.type!=='opaqueredirect'
+        &&(posted.headers.get('Content-Type')||'').includes('application/json')?await posted.json():null;
       const fresh=await (await fetch('/api/bootstrap',{credentials:'same-origin',headers:{Accept:'application/json'}})).json();
       const next:SetupSnapshot|undefined=fresh?.snapshots?.model_setup;
       if(fresh?.snapshots?.models)setModels(fresh.snapshots.models);
       if(next)setSetup(next);
       setRefreshed(value=>value+1);
-      const text=String(fresh?.notices?.settings||'');
+      const text=String((answer?answer.notice:fresh?.notices?.settings)||'');
       if(next?.draft){
         // The open form shows the error with the values it sent; a typed secret is not kept.
         setForm(value=>({generation:value.generation+1,draft:next.draft,editing:value.editing}));setNotice(null);
@@ -583,10 +588,9 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         // is the one that was not there before; the form then reset to a new Anthropic model as if the save failed.
         const saved=box==='model-box-add'&&!failed
           ?next?.endpoints.find(item=>!before.has(item.id))??next?.endpoints.find(item=>item.id===editing?.id):undefined;
-        // A key is saved when the answer to this post names it (notices.saved_key, kept in this session only): neither
-        // the notice text nor another administrator's new key decides it, so a refusal keeps the form open with its
-        // message, and a key named "failed" is still saved.
-        const savedId=String(fresh?.notices?.saved_key||'');
+        // A key is saved when the answer to this post names it: neither the notice text nor another administrator's
+        // new key decides it, so a refusal keeps the form open with its message, and a key named "failed" is saved.
+        const savedId=String(answer?.saved_key||'');
         const savedKey=box==='model-key-add-section'&&savedId
           ?next?.model_keys?.find(item=>item.id===savedId&&!beforeKeys.has(item.id)):undefined;
         if(box==='model-box-add')setForm(value=>({generation:value.generation+1,draft:null,editing:undefined}));

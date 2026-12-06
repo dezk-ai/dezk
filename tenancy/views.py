@@ -369,8 +369,6 @@ def home_context(request):
     # People) need no custody socket; the keys form inside Models does.
     can_select_model = bool(member and (C.MODELS in permissions))
     settings_notice = request.session.pop('settings_notice', None)
-    # The named key that this session's last key form saved: the form closes only for it.
-    saved_key = request.session.pop('saved_key', None)
     room_notice = request.session.pop('room_notice', None)
     network_notice = request.session.pop('network_notice', None)
     settings_tab = request.session.pop('settings_tab', None)
@@ -435,7 +433,6 @@ def home_context(request):
         'openai_model_key': current_key(member.organization, 'openai') if member else None,
         'openai_api_model_key': current_key(member.organization, 'openai-api') if member else None,
         'settings_notice': settings_notice,
-        'saved_key': saved_key,
         'room_notice': room_notice,
         'connector_result': connector_result,
         # docs/editions.md: the entries that an extension adds to the page context of the connector pages.
@@ -725,6 +722,7 @@ def model_key_register(request):
     if member is None or not member.has_capability(C.MODELS) or not settings.MODEL_PROVIDER_KEYS_ENABLED:
         raise Http404
     secret = request.POST.get('api_key', '')
+    saved = None
     try:
         try:
             # ADR 0199: `model_key` rotates that named key; `name` adds a new one.
@@ -742,17 +740,17 @@ def model_key_register(request):
                                   provider=request.POST.get('provider', 'anthropic'), named_key=rotated,
                                   name=request.POST.get('name') if 'name' in request.POST else None)
         except ValidationError as exc:
-            request.session['settings_notice'] = '; '.join(exc.messages)
+            notice = '; '.join(exc.messages)
         except (ProviderDenied, OSError):
             # Also reached when the new key was stored but the old one could not be retired.
-            request.session['settings_notice'] = ("We couldn't finish saving the key. Check the key "
+            notice = ("We couldn't finish saving the key. Check the key "
                                                   "shown below; if it is not the new one, try again in a minute. "
                                                   "If it keeps failing, ask whoever runs Dezk for your company.")
         else:
             from .model_endpoints import stale_key_endpoints
             stale = stale_key_endpoints(member.organization, record.named_key)
-            request.session['saved_key'] = str(record.named_key.pk)
-            request.session['settings_notice'] = (
+            saved = str(record.named_key.pk)
+            notice = (
                 f'{record.get_provider_display()} key {record.key_id} saved as {record.named_key.name}, '
                 f'version {record.key_version}.'
                 + (f' {len(stale)} model{"s" if len(stale) != 1 else ""} still use the previous version. '
@@ -761,6 +759,11 @@ def model_key_register(request):
         del secret
     request.session['models_task'] = 'keys'
     request.session['settings_tab'] = 'models'
+    if 'application/json' in request.headers.get('Accept', ''):
+        # The page's in-place form reads this request's own result: the key that it saved, or its refusal. The
+        # session would give it to whichever tab or background read fetched the bootstrap first.
+        return JsonResponse({'notice': notice, 'saved_key': saved})
+    request.session['settings_notice'] = notice
     return redirect('home')
 
 

@@ -236,7 +236,9 @@ export async function modelsFlowShell(page: BrowserPage, hasKey = true, task = '
       const url=String(input instanceof Request?input.url:input);
       if(init?.method==='POST'&&init.body instanceof FormData){
         (window as any).submitted={action:new URL(url,location.href).pathname,body:Object.fromEntries(init.body)};
-        return new Response(null,{status:200});
+        // A test that sets postReply answers the post itself, as the key form's JSON answer does.
+        const reply=(window as any).postReply;
+        return reply?new Response(JSON.stringify(reply),{headers:{'Content-Type':'application/json'}}):new Response(null,{status:200});
       }
       if(url.endsWith('/api/bootstrap'))return new Response(JSON.stringify((window as any).bootstrapReply||{snapshots:{},notices:{}}),{headers:{'Content-Type':'application/json'}});
       return real(input,init);

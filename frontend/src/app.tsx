@@ -171,7 +171,7 @@ export type Bootstrap = {
   };
   // docs/editions.md (amendment of 2026-11-26): a web extension adds its own entries to the account, shell and notices parts
   // (tenancy.bootstrap_view.extended); only its modules read them.
-  notices: {connector: string | null; settings: string | null; saved_key?: string | null; network: string | null; connector_result: unknown; rooms?: string | null};
+  notices: {connector: string | null; settings: string | null; network: string | null; connector_result: unknown; rooms?: string | null};
   snapshots: Record<string, any>;
 };
 

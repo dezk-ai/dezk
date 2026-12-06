@@ -4392,11 +4392,13 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
   await keys.getByLabel('Key name',{exact:true}).fill('Anthropic research');
   await keys.getByLabel('Secret',{exact:true}).fill('sk-ant-synthetic');
   // A refusal the page has no words for keeps the form open with its message, also when another administrator's new
-  // key arrives in the same refresh: only the key that this post saved (notices.saved_key) closes it.
+  // key and notice arrive in the same refresh: only the key that this post's own answer names closes the form.
   await page.evaluate(()=>{
     const setup=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
     setup.model_keys=[...setup.model_keys,{id:'key-other',name:'Their key',provider:'anthropic',provider_label:'Anthropic',default:false,state:'active',version:1,key_id:'o',workspace:'',registered:'today by Another Admin',models:[],stale_models:[]}];
-    (window as any).bootstrapReply={snapshots:{model_setup:setup},notices:{settings:'Enter the workspace that the key belongs to.'}};
+    // The bootstrap's notice and key belong to another request; this post's own answer is the refusal.
+    (window as any).bootstrapReply={snapshots:{model_setup:setup},notices:{settings:'Key Their key added.'}};
+    (window as any).postReply={notice:'Enter the workspace that the key belongs to.',saved_key:null};
   });
   await page.getByRole('button',{name:'Add key',exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>(window as any).submitted)).toEqual({action:'/keys/register',body:{csrfmiddlewaretoken:'csrf',provider:'anthropic',name:'Anthropic research',api_key:'sk-ant-synthetic'}});
@@ -4407,7 +4409,8 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
   await page.evaluate(()=>{
     const setup=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
     setup.model_keys=[...setup.model_keys,{id:'key-other',name:'Their key',provider:'anthropic',provider_label:'Anthropic',default:false,state:'active',version:1,key_id:'o',workspace:'',registered:'today by Another Admin',models:[],stale_models:[]},{id:'key-new',name:'failed experiments',provider:'anthropic',provider_label:'Anthropic',default:false,state:'active',version:1,key_id:'n',workspace:'',registered:'today by Admin',models:[],stale_models:[]}];
-    (window as any).bootstrapReply={snapshots:{model_setup:setup},notices:{settings:'Key failed experiments added.',saved_key:'key-new'}};
+    (window as any).bootstrapReply={snapshots:{model_setup:setup},notices:{settings:null}};
+    (window as any).postReply={notice:'Key failed experiments added.',saved_key:'key-new'};
   });
   await keys.getByLabel('Key name',{exact:true}).fill('failed experiments');
   await keys.getByLabel('Secret',{exact:true}).fill('sk-ant-synthetic');
