@@ -578,7 +578,8 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
       if(next)setSetup(next);
       setRefreshed(value=>value+1);
       const text=String((answer?answer.notice:fresh?.notices?.settings)||'');
-      if(next?.draft){
+      // Only the model form takes a draft: another form's answer (such as a refused key) keeps its own message.
+      if(next?.draft&&box==='model-box-add'){
         // The open form shows the error with the values it sent; a typed secret is not kept.
         setForm(value=>({generation:value.generation+1,draft:next.draft,editing:value.editing}));setNotice(null);
       }else{
@@ -618,7 +619,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     <ConnectorRow id="model-box-default" list={list} name="Company default" glyph="★" label="Company default" status={savedStatus} open={savedStatus.tone!=='ok'}>
       {saved}<ModelPicker snapshot={models} csrf={csrf}/></ConnectorRow>
     {setup&&<>{GROUP('Models')}
-      <ConnectorRow id="model-box-add" list={list} name={form.editing?`Edit ${form.editing.label}`:'Add a model'} glyph="+" open={setup.task==='add'||!!setup.draft}
+      <ConnectorRow id="model-box-add" list={list} name={form.editing?`Edit ${form.editing.label}`:'Add a model'} glyph="+" open={setup.task==='add'||!!form.draft}
         status={{text:form.editing?'Not saved yet':setup.endpoints.length?'Connect a provider or a model server':'No models added yet',tone:'off'}}>
         <BoxNotice box="model-box-add"/>
         <Registration key={`${form.editing?.id||'new'}-${form.generation}`} data={setup} csrf={csrf} openKey={openKey} editing={form.editing} draft={form.draft} cancel={cancel}/></ConnectorRow>

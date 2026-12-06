@@ -4396,6 +4396,8 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
   await page.evaluate(()=>{
     const setup=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
     setup.model_keys=[...setup.model_keys,{id:'key-other',name:'Their key',provider:'anthropic',provider_label:'Anthropic',default:false,state:'active',version:1,key_id:'o',workspace:'',registered:'today by Another Admin',models:[],stale_models:[]}];
+    // An unrelated model draft in the same refresh does not take over the key form's answer.
+    setup.draft={error:'Server unreachable.',values:{label:'Another model',kind:'openai',base_url:'http://10.0.0.6:8888/v1',model:'gemma',context_tokens:'65536',max_output_tokens:'1024',enabled:'on'}};
     // The bootstrap's notice and key belong to another request; this post's own answer is the refusal.
     (window as any).bootstrapReply={snapshots:{model_setup:setup},notices:{settings:'Key Their key added.'}};
     (window as any).postReply={notice:'Enter the workspace that the key belongs to.',saved_key:null};
