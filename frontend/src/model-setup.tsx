@@ -583,10 +583,12 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         // is the one that was not there before; the form then reset to a new Anthropic model as if the save failed.
         const saved=box==='model-box-add'&&!failed
           ?next?.endpoints.find(item=>!before.has(item.id))??next?.endpoints.find(item=>item.id===editing?.id):undefined;
-        // A key is saved when the snapshot holds a key that was not there before: the notice text does not decide it,
-        // so an unrecognized error keeps the form open with its message, and a key named "failed" is still saved.
-        const savedKey=box==='model-key-add-section'
-          ?next?.model_keys?.find(item=>!beforeKeys.has(item.id)):undefined;
+        // A key is saved when the answer to this post names it (notices.saved_key, kept in this session only): neither
+        // the notice text nor another administrator's new key decides it, so a refusal keeps the form open with its
+        // message, and a key named "failed" is still saved.
+        const savedId=String(fresh?.notices?.saved_key||'');
+        const savedKey=box==='model-key-add-section'&&savedId
+          ?next?.model_keys?.find(item=>item.id===savedId&&!beforeKeys.has(item.id)):undefined;
         if(box==='model-box-add')setForm(value=>({generation:value.generation+1,draft:null,editing:undefined}));
         if(savedKey){
           target.reset();

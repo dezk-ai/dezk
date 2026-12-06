@@ -280,6 +280,7 @@ def bootstrap(request):
         'shell': _shell(context),
         'start_computer': _start_computer(request, context),
         'notices': extended('notices', {'connector': context['connector_notice'], 'settings': context['settings_notice'],
+                                        'saved_key': context.get('saved_key'),
                                         'rooms': context['room_notice'], 'network': context['network_notice'],
                                         'connector_result': context['connector_result']}, context),
         'snapshots': {name: context[key] for name, key in SNAPSHOTS if context.get(key) is not None},

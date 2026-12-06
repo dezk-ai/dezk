@@ -62,6 +62,9 @@ class ModelProviderKeyTests(TestCase):
             'class': 'model-provider-key', 'provider': 'anthropic', 'owner': {'tenant': str(self.company.pk)},
             'provider_workspace': 'Fixture Workspace', 'key_id': 'key-2026-09', 'key_version': 1})
         self.assertEqual(base64.b64decode(request['secret']).decode(), KEY)
+        # The answer to this post names the key that it saved, once, for the page to close its form.
+        self.assertEqual(boot.json()['notices']['saved_key'], str(record.named_key_id))
+        self.assertIsNone(self.boot()['notices']['saved_key'])
         self.assertNotIn(KEY, response.content.decode())
         self.assertNotIn(KEY, boot.content.decode())
         credential = boot.json()['snapshots']['model_setup']['credentials']['anthropic']
@@ -98,6 +101,8 @@ class ModelProviderKeyTests(TestCase):
     def test_custody_refusal_stores_nothing_and_keeps_the_previous_key(self, rpc):
         self.client.force_login(self.admin_user)
         self.assertIn('finish saving the key', self.notice(self.register()))
+        self.register()
+        self.assertIsNone(self.boot()['notices']['saved_key'])
         self.assertFalse(ModelProviderKey.objects.exists())
 
     @patch('tenancy.model_provider_keys.rpc')
