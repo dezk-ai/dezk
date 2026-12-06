@@ -1571,6 +1571,27 @@ def model_endpoint_test(request):
 @never_cache
 @require_POST
 @login_required
+def model_endpoint_discover(request):
+    """List models offered by a candidate provider through the model-selection registry."""
+    member = selected(request)
+    if member is None or not member.has_capability(C.MODELS):
+        raise Http404
+    from .model_endpoints import discover_provider_models
+    try:
+        result = discover_provider_models(
+            member,
+            kind=request.POST.get('kind', ''),
+            base_url=request.POST.get('base_url', ''),
+            model_key_id=request.POST.get('model_key', ''),
+        )
+    except ValidationError as exc:
+        return JsonResponse({'outcome': 'error', 'models': [], 'message': '; '.join(exc.messages)}, status=400)
+    return JsonResponse(result)
+
+
+@never_cache
+@require_POST
+@login_required
 def connector_endpoint_test(request):
     """ADR 0076: reach the connector's origin as the service would, without any
     member's token, and record the fixed outcome."""

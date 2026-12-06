@@ -15,12 +15,12 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
-from workspaces.service_rpc import rpc
+from workspaces.service_rpc import RPC_HISTORY_RESPONSE_LIMIT, rpc
 from workspaces.firecracker import ProviderDenied
 from workspaces.model_endpoint import (ANTHROPIC_API_BASE, CONTEXT_TOKENS, EFFORTS, KINDS_WITH_KEY, OPENAI_API_BASE,
                                        OUTPUT_TOKENS, EndpointInvalid, anthropic_alias_refusal, checked_kind, checked_tokens,
-                                       clamp_effort, efforts_checked, endpoint_key_provider, normalized_base_url,
-                                       normalized_label, normalized_model, result_checked, sampling_kind)
+                                       clamp_effort, discover_result_checked, efforts_checked, endpoint_key_provider,
+                                       normalized_base_url, normalized_label, normalized_model, result_checked, sampling_kind)
 from workspaces.model_family import admin_efforts
 from .model_provider_keys import current_key, current_version, named_key_checked
 from .model_access import UNRESOLVED
@@ -797,6 +797,65 @@ def registry_probe(member, target):
     request = {'action': 'test', 'tenant': str(member.organization_id), 'endpoint': target}
     return result_checked(rpc(settings.MODEL_SELECTION_REGISTRY_SOCKET, request,
                               expected_uid=peer_uid, wait=TEST_WAIT))
+
+
+DISCOVER_MESSAGES = {
+    'unsupported': 'This server does not list models. Choose a preset or enter a Model ID.',
+    'key-refused': 'The server refused the selected company key. Choose a valid key or enter a Model ID.',
+    'tls-refused': 'TLS certificate verification failed for that address.',
+    'unreachable': 'The server did not answer at that address.',
+}
+
+
+def discover_provider_models(member, *, kind, base_url, model_key_id=''):
+    """List models from a candidate provider through the model-selection registry.
+
+    Checks company model-origin policy and tenant key ownership before any RPC;
+    the web process never reads a key secret."""
+    if not member.has_capability(C.MODELS):
+        raise ValidationError('You do not have permission to manage models.')
+    try:
+        checked = checked_kind(kind)
+        url = ANTHROPIC_API_BASE if checked == ModelEndpoint.Kind.ANTHROPIC else normalized_base_url(
+            base_url, allow_path=checked == ModelEndpoint.Kind.OPENAI)
+    except EndpointInvalid as exc:
+        raise ValidationError(str(exc)) from None
+    from .model_access import origin_allowed
+    if not origin_allowed(member.organization, url):
+        raise ValidationError('This company does not allow models at that address.')
+    target = {'kind': checked, 'base_url': url}
+    provider = endpoint_key_provider(checked, url)
+    if provider is not None:
+        key_id = (model_key_id or '').strip()
+        if key_id and key_id != 'new':
+            named = named_key_checked(member.organization, key_id, provider)
+            version = current_version(named)
+            if version is None:
+                raise ValidationError('The selected company key is retired.')
+        elif checked == ModelEndpoint.Kind.ANTHROPIC or provider == 'openai-api':
+            version = current_key(member.organization, provider)
+            if version is None:
+                raise ValidationError('Add or select a company key for this provider first.')
+        else:
+            version = None
+        if version is not None:
+            target['key'] = {'handle': str(version.handle), 'provider_workspace': version.provider_workspace,
+                             'key_id': version.key_id, 'key_version': version.key_version}
+    if not settings.MODEL_SELECTION_REGISTRY_SOCKET:
+        raise ValidationError('Model discovery is not available in this deployment.')
+    peer_uid = settings.MODEL_SELECTION_REGISTRY_UID
+    if peer_uid is None:
+        peer_uid = os.getuid()
+    elif type(peer_uid) is not int or not 0 < peer_uid < 2**32 - 1:
+        raise ValidationError('Model discovery is not available in this deployment.')
+    request = {'action': 'list_models', 'tenant': str(member.organization_id), 'endpoint': target}
+    try:
+        result = discover_result_checked(rpc(settings.MODEL_SELECTION_REGISTRY_SOCKET, request,
+                                             expected_uid=peer_uid, response_limit=RPC_HISTORY_RESPONSE_LIMIT,
+                                             wait=TEST_WAIT))
+    except (ProviderDenied, OSError):
+        raise ValidationError('The model server could not be queried right now.') from None
+    return {**result, 'message': DISCOVER_MESSAGES.get(result['outcome'], '')}
 
 
 def rotation_targets(organization, named_key):
