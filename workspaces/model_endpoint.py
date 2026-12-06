@@ -148,11 +148,11 @@ def _host_is_refused(hostname):
 def normalized_base_url(value, *, operator=False, allow_path=False):
     """One base URL: scheme https, or http for a loopback or RFC 1918 host;
     a host and port; no query, fragment or userinfo. When ``allow_path`` is
-    true (OpenAI-compatible providers such as OpenRouter, Qwen, Gemini, or
-    Bedrock Runtime), an optional clean ASCII path prefix is kept and a bare
-    ``/v1`` path collapses to the origin. An operator pin (the launcher's own
-    environment) may name a plain-http host by DNS name: the operator chose it,
-    and the launcher already serves it."""
+    true (OpenAI-compatible providers such as OpenRouter, Qwen, or Gemini), an
+    optional clean ASCII path prefix is kept and a bare ``/v1`` path collapses
+    to the origin. An operator pin (the launcher's own environment) may name a
+    plain-http host by DNS name: the operator chose it, and the launcher
+    already serves it."""
     if not isinstance(value, str) or not value.strip():
         raise EndpointInvalid('Enter the endpoint as a URL, such as https://models.example.com:8443.')
     value = value.strip()

@@ -98,7 +98,11 @@ function Registration({data,csrf,openKey,editing,draft,cancel}: {data: SetupSnap
   function chooseModel(id:string,owner=provider){
     const picked=owner.models.find(item=>item.id===id);
     setModel(id);
-    if(!picked){setDetails(true);return;}
+    if(!picked){
+      if(!named.current)setLabel('');
+      setContextTokens('');setOutputTokens('');typed.current=false;setSuggested(0);
+      setDetails(true);return;
+    }
     if(!named.current)setLabel(picked.label);
     const context=clamp(picked.context,data.bounds.context);
     setContextTokens(String(context));

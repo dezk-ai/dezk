@@ -3986,6 +3986,9 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
     'Other OpenAI-compatible or self-hosted server']);
   await page.getByLabel('Provider').selectOption('bedrock');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://bedrock-mantle.us-east-1.api.aws/v1');
+  await expect(page.getByLabel('Name shown to members')).toHaveValue('');
+  await expect(page.getByLabel('Context window (tokens)')).toHaveValue('');
+  await expect(page.getByLabel('Maximum response (tokens)')).toHaveValue('');
   await page.getByLabel('Provider').selectOption('openrouter');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://openrouter.ai/api/v1');
   await page.getByLabel('Provider').selectOption('openai');
