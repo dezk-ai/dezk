@@ -130,10 +130,13 @@ def transcribe(endpoint, clip, container, language, credential, *, deadline=DEAD
     # One deadline for the whole exchange: at its end the socket is shut, so a slow provider that keeps sending
     # never holds the registry's worker past it.
     expired = threading.Event()
+    # The socket of the exchange: a response that reads to the close takes it over from the connection, so the
+    # watchdog keeps its own reference.
+    owned = {}
 
     def expire():
         expired.set()
-        sock = getattr(connection, 'sock', None)
+        sock = owned.get('sock') or getattr(connection, 'sock', None)
         if sock is not None:
             try:
                 sock.shutdown(socket.SHUT_RDWR)
@@ -146,6 +149,7 @@ def transcribe(endpoint, clip, container, language, credential, *, deadline=DEAD
         connection.request('POST', openai_api_path(endpoint['base_url'], SUFFIX), body,
                            {'Authorization': 'Bearer ' + credential, 'Content-Type': kind,
                             'Accept': 'application/json'})
+        owned['sock'] = connection.sock
         if connection.sock is not None:
             connection.sock.settimeout(remaining())
         response = connection.getresponse()

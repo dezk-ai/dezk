@@ -645,6 +645,8 @@ class RegistryTestActionTests(TestCase):
                     # A provider that keeps sending, a byte at a time: each read is quick, the whole is not.
                     self.send_response(200)
                     self.send_header('Content-Length', '100')
+                    # A closing reply: the response object takes the socket over from the connection.
+                    self.send_header('Connection', 'close')
                     self.end_headers()
                     for _ in range(100):
                         try:
@@ -694,7 +696,8 @@ class RegistryTestActionTests(TestCase):
         # One deadline covers the whole exchange, also when the provider keeps sending.
         Speech.answers.append(('trickle', b''))
         began = time.monotonic()
-        self.assertEqual(transcribe(endpoint, clip, 'webm', None, 'sk-speech-company', deadline=0.3),
+        # The deadline outlasts the server's previous answer, so the headers come first and the body runs past it.
+        self.assertEqual(transcribe(endpoint, clip, 'webm', None, 'sk-speech-company', deadline=0.8),
                          {'outcome': 'failed', 'failure': 'timeout'})
         self.assertLess(time.monotonic() - began, 1.5)
         # An OpenAI-compatible server with a path prefix (Groq: https://api.groq.com/openai/v1) keeps it.

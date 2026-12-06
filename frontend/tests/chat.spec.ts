@@ -1285,9 +1285,13 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     Object.defineProperty(window, 'speechSynthesis', {value: {speaking: true, pending: false, getVoices: () => voices,
       addEventListener() {}, speak(u: any) { if (u.text) w.spoken.push(u.text); }, cancel() { w.cancels++; }}});
     w.SpeechSynthesisUtterance = class { text: string; voice = null; lang = ''; rate = 1; onend = null; onerror = null; constructor(text: string) { this.text = text; } };
+    w.opened = 0; w.deferMic = false; w.pendingMic = [];
+    const stream = () => { w.opened++; return {getTracks: () => [{stop() { w.tracksStopped++; }}]}; };
     Object.defineProperty(navigator, 'mediaDevices', {value: {getUserMedia: async () => {
       if (w.micDenied) throw new DOMException('denied', 'NotAllowedError');
-      return {getTracks: () => [{stop() { w.tracksStopped++; }}]};
+      // A permission prompt that the test answers later.
+      if (w.deferMic) return new Promise(resolve => w.pendingMic.push(() => resolve(stream())));
+      return stream();
     }}});
     w.MediaRecorder = class {
       static isTypeSupported(type: string) { return type === 'audio/webm;codecs=opus'; }
@@ -1396,6 +1400,18 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.waitForTimeout(100);
   await expect(input).toHaveValue('Another draft');
   await expect(status).toBeHidden();
+  // A press released while the microphone opens, then a second press: the first stream closes at once, and the
+  // release of the second leaves no microphone open.
+  await page.evaluate(() => { (window as any).deferMic = true; });
+  await page.mouse.down(); await page.mouse.up(); await page.mouse.down();
+  await expect.poll(() => page.evaluate(() => (window as any).pendingMic.length)).toBe(2);
+  await page.evaluate(() => { for (const answer of (window as any).pendingMic.splice(0)) answer(); });
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  await page.mouse.up();
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => [(window as any).opened, (window as any).tracksStopped]))
+    .toEqual(await page.evaluate(() => [(window as any).opened, (window as any).opened]));
+  expect(posts).toHaveLength(3);
 });
 
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {

@@ -49,11 +49,14 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
   const [state, setState] = useState<State>({phase: 'idle'});
   const recorder = useRef<MediaRecorder | null>(null), started = useRef(0), timer = useRef(0), held = useRef(false);
   const shown = useRef(draft), origin = useRef(draft);
+  // Each press has its own number; only the newest press may open a recorder or end the hold on read-aloud.
+  const press = useRef(0);
   shown.current = draft;
   const available = enabled && dictationSupported();
 
   async function start() {
     if (recorder.current || disabled || state.phase === 'sending') return;
+    const mine = ++press.current;
     held.current = true;
     origin.current = shown.current;
     stopReading();
@@ -61,18 +64,23 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
     let stream: MediaStream;
     try { stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}}); }
     catch {
+      if (press.current !== mine) return;
       holdReading(false);
       setState({phase: 'notice', error: true, text: 'The microphone is blocked. Allow it in your browser settings, or type your message.'});
       return;
     }
-    // A short tap ended before the microphone opened.
-    if (!held.current) { stream.getTracks().forEach(track => track.stop()); holdReading(false); return; }
+    // A newer press took over, or this press ended before the microphone opened: its stream closes at once.
+    if (press.current !== mine || !held.current || recorder.current) {
+      stream.getTracks().forEach(track => track.stop());
+      if (press.current === mine && !recorder.current) holdReading(false);
+      return;
+    }
     const type = TYPES.find(item => MediaRecorder.isTypeSupported(item))!;
     const parts: Blob[] = [], media = new MediaRecorder(stream, {mimeType: type});
     media.ondataavailable = event => { if (event.data.size) parts.push(event.data); };
     media.onstop = () => {
       stream.getTracks().forEach(track => track.stop());
-      holdReading(false);
+      if (press.current === mine) holdReading(false);
       const seconds = (Date.now() - started.current) / 1000;
       recorder.current = null;
       // The member moved to another draft while recording: nothing is sent.
