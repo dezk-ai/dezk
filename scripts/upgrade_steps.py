@@ -344,12 +344,32 @@ def restore_databases(*, dumps, scratch, kept, client, refuse=StepRefused):
                           client=client, dump_path=path, refuse=refuse) for database, path in dumps.items()]
 
 
-def restore_run_state(state, *, run_record, markers, required=False, refuse=StepRefused):
+def verify_capture(*, dumps, sha256, markers=None, refuse=StepRefused):
+    """Check that a capture is whole before a rollback restores any part of it.
+
+    Each capture file of ``dumps`` must exist and have the digest that ``sha256`` recorded for its database.
+    When ``markers`` is given, the manifest of the kept selection markers must exist.
+    So a missing or changed capture refuses before the first database is replaced.
+    """
+    import hashlib
+    for database, path in dumps.items():
+        path = Path(path)
+        if not path.is_file():
+            raise refuse(f'The capture of {database} is missing: {path}.')
+        with path.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != sha256.get(database):
+                raise refuse(f'The capture of {database} changed after the capture step: {path}.')
+    if markers is not None and not (Path(markers) / 'manifest.json').is_file():
+        raise refuse(f'The capture has no manifest of selection markers: {markers}.')
+
+
+def restore_run_state(state, *, run_record, markers, required=False, markers_optional=False, refuse=StepRefused):
     """Put back the run record and the selection markers that a capture kept, each with an atomic replace.
 
     The restored run record keeps the owner of the record that it replaces.
     A missing run record copy refuses only if ``required``.
-    The result is False when the capture kept no selection markers (a capture of an earlier release).
+    A missing manifest of selection markers refuses, except when ``markers_optional`` names a capture format that
+    kept no markers (a capture of an earlier release); then the result is False.
     """
     import os
     import shutil
@@ -370,7 +390,9 @@ def restore_run_state(state, *, run_record, markers, required=False, refuse=Step
     elif required:
         raise refuse('This operation kept no run record; restore it by hand before a start.')
     if not (markers / 'manifest.json').exists():
-        return False
+        if markers_optional:
+            return False
+        raise refuse(f'The capture has no manifest of selection markers: {markers}.')
     restore_selection_markers(state, markers, refuse=refuse)
     return True
 

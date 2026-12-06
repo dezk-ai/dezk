@@ -206,8 +206,16 @@ class CommunityUpgradeTests(SimpleTestCase):
                 self.assertEqual((folder / 'markers' / markers['world.postgresql-selected']['copy']).read_text(), 'previous selection')
             if step:
                 steps.append(step.strip())
+            if step == 'persist capture':
+                live['capture'] = folder
             if step == ' migrate --noinput':
                 (state / 'pins/run.json').write_text('{"run": "migrated"}')
+                # A capture that changes after the capture step: its marker manifest is lost, or a dump changes.
+                if 'lost markers' in broken:
+                    (live['capture'] / 'markers/manifest.json').unlink()
+                if 'changed dump' in broken:
+                    with (live['capture'] / 'dezk_community.dump').open('ab') as stream:
+                        stream.write(b'changed')
             if step in live.get('signals', {}):  # X1: a stop signal arrives during this step
                 os.kill(os.getpid(), live['signals'].pop(step))
                 if step == 'pg_dump':
@@ -320,7 +328,8 @@ class CommunityUpgradeTests(SimpleTestCase):
         previous_files = [('start', 'previous start\n')]
         for failing in ((), (' migrate --noinput',), ('classify_release_migrations',), ('release-skills',),
                         ('check-staged',), (' migrate --noinput', 'journal'), ('SIGTERM',),
-                        ('dump writeback',), ('persist capture',)):
+                        ('dump writeback',), ('persist capture',), (' migrate --noinput', 'lost markers'),
+                        (' migrate --noinput', 'changed dump')):
             if 'SIGTERM' in failing:
                 # X1: SIGTERM in the capture rolls back, and a SIGINT in the rollback does not stop it.
                 live['signals'] = {'pg_dump': signal.SIGTERM, 'systemctl daemon-reload': signal.SIGINT}
@@ -335,6 +344,15 @@ class CommunityUpgradeTests(SimpleTestCase):
                     self.assertIn('WARNING: the release skills were not published: ' + NOT_FOUND + '\n', warning)
                     self.assertEqual(community.Journal(item.root / 'journal.jsonl').rows()[-1]['reason'], NOT_FOUND)
                     self.assertIn('scripts/dezk_open.py release-skills --state-root', warning)
+                    continue
+                if 'lost markers' in failing or 'changed dump' in failing:
+                    # A capture that is not whole refuses the rollback before a database is restored or a release starts.
+                    self.assertEqual((status, rows[-1]), (2, ('rollback', 'failed')), warning)
+                    self.assertNotIn('restore', steps)
+                    self.assertNotIn('systemctl start', steps)
+                    self.assertEqual((state / 'pins/run.json').read_text(), '{"run": "migrated"}')
+                    self.assertIn('has no manifest of selection markers' if 'lost markers' in failing
+                                  else 'changed after the capture step', warning)
                     continue
                 self.assertEqual(status, 1 if failing else 0, warning)
                 self.assertNotIn('WARNING', warning)

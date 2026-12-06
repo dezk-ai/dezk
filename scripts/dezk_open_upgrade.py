@@ -67,7 +67,7 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY / 'scripts'))
 from upgrade_steps import (ConfigurationGuard, Journal, StepRefused, apply_service_schemas,  # noqa: E402
                            capture_databases, configuration_rule, require_capture_space, restore_databases,
-                           restore_run_state, stop_service)
+                           restore_run_state, stop_service, verify_capture)
 from dezk_open import DIRECT_PROFILES, installed_connector_databases  # noqa: E402  (dezk_open puts the repository first)
 
 CONFIG = Path('/etc/dezk/community.env')
@@ -425,7 +425,7 @@ class Upgrade:
         return {database: self.root / f'{database}.dump' for database in self.databases}
 
     def capture(self):
-        captured = capture_databases(
+        self.captured = captured = capture_databases(
             root=self.root, dumps=self.dumps(), dump=lambda database, stream: self.client('pg_dump', '-Fc', database, stdout=stream),
             state=self.state, run=lambda argv, timeout: self.command(argv, timeout=timeout, check=False),
             run_record=self.root / 'run.json', markers=self.root / 'markers',
@@ -600,6 +600,10 @@ class Upgrade:
             self.unit('stop')
             self.command(['systemctl', 'reset-failed', UNIT], check=False)
         restored = []
+        if 'capture' in self.done:
+            # The capture must be whole before a database or a state file is put back.
+            verify_capture(dumps=self.dumps(), sha256=self.captured['sha256'], markers=self.root / 'markers',
+                           refuse=UpgradeFailed)
         if 'migrate' in self.done:
             stamp = self.root.name.split('-')[0]
             # B6: scratch names of this operation; restore_fresh refuses one that exists.
