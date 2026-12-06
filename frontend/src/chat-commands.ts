@@ -15,7 +15,9 @@ export type CommandArgument = 'none' | 'required' | 'optional';
 export type CommandSpec = {name: string; aliases?: string[]; argument: CommandArgument; summary: string; usage?: string;
   skill?: 'personal' | 'catalog'; attaches?: boolean;
   /** ADR 0290: sent as an ordinary message, which the host reads. */
-  message?: boolean};
+  message?: boolean;
+  /** Listed only while its feature is on (offerCommand); typed, it still answers. */
+  optional?: boolean};
 
 /* The first set (ADR 0202). /rename has the header's Rename control (2026-10-21); /search has the
  * search box of the conversation list (ADR 0204).
@@ -40,6 +42,8 @@ export const COMMANDS: CommandSpec[] = [
   {name: 'files', argument: 'none', summary: 'Open your files.'},
   {name: 'computer', argument: 'none', summary: 'Show the computer of this agent.'},
   {name: 'attach', argument: 'none', summary: 'Attach a file to your next message.'},
+  // ADR 0305 (owner 2026-12-06): voice mode listens, puts the words in the message box and reads each reply aloud.
+  {name: 'voice', argument: 'none', optional: true, summary: 'Turn voice mode on or off: speak, then pause, and each reply is read aloud.'},
   {name: 'settings', argument: 'none', summary: 'Edit this agent.'},
   {name: 'routine', argument: 'none', summary: 'Start a routine from this conversation.'},
   {name: 'room', argument: 'none', summary: 'Open your rooms.'},
@@ -52,6 +56,13 @@ export const COMMANDS: CommandSpec[] = [
     summary: 'Summarize the earlier messages of this conversation, keeping more detail on an optional focus.'},
 ];
 
+const offered = new Set<string>();
+/** Lists an optional command while its feature is on, as dictation.tsx does for /voice. */
+export function offerCommand(name: string, on: boolean) {
+  if (offered.has(name) === on) return;
+  if (on) offered.add(name); else offered.delete(name);
+}
+const isOffered = (spec: CommandSpec) => !spec.optional || offered.has(spec.name);
 const NAMES = new Map<string, CommandSpec>();
 for (const spec of COMMANDS) for (const name of [spec.name, ...(spec.aliases || [])]) NAMES.set(name, spec);
 
@@ -64,7 +75,7 @@ let listed: CommandSpec[] | null = null;
 export function commands(): CommandSpec[] {
   const added = useSlot('account.page').map(entry => (entry.data as {command?: PageCommand} | undefined)?.command)
     .filter((command): command is PageCommand => !!command && !NAMES.has(command.name));
-  if (!added.length) return COMMANDS;
+  if (!added.length) return COMMANDS.filter(isOffered);
   if (!listed) {
     listed = [...COMMANDS];
     for (const command of added) {
@@ -72,7 +83,7 @@ export function commands(): CommandSpec[] {
       listed.splice(at < 0 ? listed.length : at + 1, 0, {name: command.name, argument: 'none', summary: command.summary});
     }
   }
-  return listed;
+  return listed.filter(isOffered);
 }
 const named = (name: string) => NAMES.get(name) ?? commands().find(spec => spec.name === name);
 

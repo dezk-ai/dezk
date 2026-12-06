@@ -1283,7 +1283,15 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     w.spoken = [];
     const voices = [{name: 'Local GB', lang: 'en-GB', localService: true, default: true, voiceURI: 'local'}];
     Object.defineProperty(window, 'speechSynthesis', {value: {speaking: true, pending: false, getVoices: () => voices,
-      addEventListener() {}, speak(u: any) { if (u.text) w.spoken.push(u.text); }, cancel() { w.cancels++; }}});
+      addEventListener() {}, speak(u: any) { if (u.text) { w.spoken.push(u.text); w.utterances.push(u); } }, cancel() { w.cancels++; }}});
+    // Voice mode's level meter: `level` is what the microphone hears now.
+    w.utterances = []; w.level = 0; w.contexts = 0;
+    w.AudioContext = class {
+      constructor() { w.contexts++; }
+      createAnalyser() { return {fftSize: 32, getFloatTimeDomainData(samples: Float32Array) { samples.fill(w.level); }}; }
+      createMediaStreamSource() { return {connect() {}}; }
+      close() { w.contexts--; return Promise.resolve(); }
+    };
     w.SpeechSynthesisUtterance = class { text: string; voice = null; lang = ''; rate = 1; onend = null; onerror = null; constructor(text: string) { this.text = text; } };
     w.opened = 0; w.deferMic = false; w.pendingMic = [];
     const stream = () => { w.opened++; return {getTracks: () => [{stop() { w.tracksStopped++; }}]}; };
@@ -1425,7 +1433,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   const snapshot = {browser_voices: 'local_and_online', dictation: false, key: '', base_url: '', model: '', working: false,
     browser_voice_choices: [{value: 'local_and_online', label: 'Local and online', help: 'Any voice of the browser.'},
       {value: 'local_only', label: 'Local only', help: 'Only voices on the device.'}, {value: 'off', label: 'Off', help: 'No Listen button.'}],
-    keys: [{id: 'k1', name: 'OPENAI 2', provider: 'openai-api', kind: 'OpenAI API'}, {id: 'k2', name: 'spark02', provider: 'openai', kind: 'OpenAI-compatible'}],
+    keys: [{id: 'k1', name: 'OPENAI 2', provider: 'openai-api', kind: 'OpenAI API'}, {id: 'k2', name: 'Team speech server', provider: 'openai', kind: 'OpenAI-compatible'}],
     openai_api_base: 'https://api.openai.com',
     suggested_models: {'openai-api': 'gpt-4o-mini-transcribe', openai: 'whisper-1'}};
   await page.evaluate(data => { const root = document.createElement('div'); root.id = 'voice-settings-view'; document.body.append(root);
@@ -1453,6 +1461,58 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.locator('#voice-read-aloud summary').click();
   const [radio, words] = [(await page.getByRole('radio', {name: /Local only/}).boundingBox())!, (await page.getByText('Local only', {exact: true}).boundingBox())!];
   expect([Math.abs(radio.y + radio.height / 2 - (words.y + words.height / 2)) < 12, radio.x + radio.width <= words.x]).toEqual([true, true]);
+  // The member's Auto-read checkbox sits before its words on one row.
+  await page.evaluate(() => { const drawer = document.createElement('section'); drawer.className = 'drawer wide'; drawer.id = 'account';
+    const root = document.createElement('div'); drawer.append(root); document.body.prepend(drawer);
+    (window as any).PlatformChatView.mountReadAloudSettings(root); });
+  const auto = page.getByRole('checkbox', {name: /Auto-read replies/});
+  const [check, label] = [(await auto.boundingBox())!, (await page.locator('#read-aloud-auto + span').boundingBox())!];
+  expect([check.x + check.width <= label.x, Math.abs(check.y - label.y) < 12]).toEqual([true, true]);
+  // Voice mode, typed as /voice: the microphone listens, a pause after speech ends the recording, the text waits in the
+  // message box, the reply is read aloud although Auto-read is off, and then the microphone listens again.
+  await page.evaluate(() => { localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: false}));
+    Object.assign(window as any, {utterances: [], deferMic: false}); });
+  await page.clock.install();
+  await input.fill('/voice');
+  await input.press('Enter');
+  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(page.locator('#voice-mode-off')).toBeVisible();
+  const opened = await page.evaluate(() => (window as any).opened);
+  answers.push({status: 200, body: {text: 'what is on my calendar'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(800);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(1600);
+  await expect(input).toHaveValue('what is on my calendar');
+  await expect(status).toContainText('Voice mode · the microphone listens again after the reply');
+  expect(await page.evaluate(() => [(window as any).opened, (window as any).contexts])).toEqual([opened, 0]);
+  expect(posts).toHaveLength(4);
+  expect(await page.evaluate(() => (window as any).sent)).toEqual([]);
+  // The reply completes and is read; at its end the microphone listens again.
+  await page.evaluate(done => (window as any).view.update('one', [done], false),
+    {...turn(3), state: 'admitted', outcome: 'incomplete', chunks: ['…']});
+  await page.evaluate(done => (window as any).view.update('one', [done], false),
+    {...turn(3), state: 'completed', outcome: 'completed', chunks: ['You have two meetings.']});
+  await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('You have two meetings.');
+  expect(await page.evaluate(() => (window as any).opened)).toBe(opened);
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(opened + 1);
+  await expect(status).toContainText('Listening');
+  // A recording without speech is never sent, and 30 seconds of it end voice mode and close the microphone.
+  await page.clock.runFor(30_500);
+  await expect(status).toHaveText('Voice mode is off: no speech for 30 seconds.');
+  expect(posts).toHaveLength(4);
+  expect(await page.evaluate(() => [(window as any).opened, (window as any).tracksStopped, (window as any).contexts]))
+    .toEqual(await page.evaluate(() => [(window as any).opened, (window as any).opened, 0]));
+  // /voice again while it listens turns it off at once and drops the recording.
+  await input.fill('/voice'); await input.press('Enter');
+  await expect(status).toContainText('Listening');
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(500);
+  await input.fill('/voice'); await input.press('Enter');
+  await expect(page.locator('#voice-mode-off')).toHaveCount(0);
+  await page.clock.runFor(3000);
+  expect(posts).toHaveLength(4);
 });
 
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {

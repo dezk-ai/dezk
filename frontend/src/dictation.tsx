@@ -5,10 +5,16 @@
  * and sends the clip to the host route, which turns it into text with the company's own key. The text goes into the
  * composer for the member to read and edit; nothing is sent until the member presses Send.
  * A refused microphone or a failed transcription shows a plain message and keeps the typed text.
- * The button stops read-aloud before it records, so a spoken reply is never recorded into a dictation. */
+ * The button stops read-aloud before it records, so a spoken reply is never recorded into a dictation.
+ *
+ * Voice mode (`/voice`, owner 2026-12-06): the microphone listens without a press. A recording ends after a pause in
+ * speech, its text goes into the composer for the member to check and send, the reply is read aloud, and then the
+ * microphone listens again. A recording with no speech is never sent, and 30 seconds without speech end voice mode,
+ * so the microphone does not stay open unattended. */
 import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
+import {CommandRefused, offerCommand, setCommandHandler} from './chat-commands';
 import {pageCsrf} from './client';
-import {holdReading, stopReading} from './read-aloud';
+import {holdReading, onReplyRead, primeSpeech, setModeReading, stopReading} from './read-aloud';
 
 export const MAX_SECONDS = 120;
 const MIN_SECONDS = 0.4;
@@ -18,6 +24,28 @@ const TYPES = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'];
 let enabled = false, version = 0;
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+const notify = () => { version++; listeners.forEach(listener => listener()); };
+// Voice mode: the pause that ends a recording, the wait for speech, and the level that counts as speech (RMS).
+export const PAUSE_MS = 1500, NO_SPEECH_MS = 30000;
+const SPEECH_LEVEL = 0.02;
+let mode = false, ended = '';
+export function voiceMode() { return mode; }
+/* Turn voice mode on or off; `why` is the notice that an automatic end shows. */
+export function setVoiceMode(on: boolean, why = '') {
+  if (mode === on) return;
+  mode = on; ended = on ? '' : why;
+  setModeReading(on);
+  notify();
+}
+setCommandHandler('voice', async () => {
+  if (mode) { setVoiceMode(false); return 'Voice mode is off.'; }
+  if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
+  if (!dictationSupported()) throw new CommandRefused('This browser cannot record from the microphone.');
+  setVoiceMode(true);
+  // A phone speaks only after a tap; the command's Enter is one.
+  primeSpeech();
+  return 'Voice mode is on. Speak, then pause: your words go into the message box. Type /voice to turn it off.';
+});
 
 /* Whether this browser can record a clip at all. */
 export function dictationSupported() {
@@ -28,7 +56,10 @@ export function dictationSupported() {
 /* The company's switch from the shell; the route checks it again. */
 export function setDictation(on: boolean | undefined) {
   if (enabled === !!on) return;
-  enabled = !!on; version++; listeners.forEach(listener => listener());
+  enabled = !!on;
+  offerCommand('voice', enabled && dictationSupported());
+  if (!enabled) setVoiceMode(false);
+  notify();
 }
 
 type State = {phase: 'idle'} | {phase: 'recording'; seconds: number} | {phase: 'sending'} | {phase: 'notice'; text: string; error: boolean};
@@ -48,16 +79,21 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
   useSyncExternalStore(subscribe, () => version);
   const [state, setState] = useState<State>({phase: 'idle'});
   const recorder = useRef<MediaRecorder | null>(null), started = useRef(0), timer = useRef(0), held = useRef(false);
+  // Voice mode: whether the microphone may listen now, and the level meter of the open recording.
+  const armed = useRef(false), meter = useRef<{context: AudioContext; poll: number} | null>(null);
+  // Whether the open recording is voice mode's own, and whether its audio is dropped (voice mode turned off).
+  const listening = useRef(false), drop = useRef(false);
   const shown = useRef(draft), origin = useRef(draft);
   // Each press has its own number; only the newest press may open a recorder or end the hold on read-aloud.
   const press = useRef(0);
   shown.current = draft;
   const available = enabled && dictationSupported();
 
-  async function start() {
+  async function start(auto = false) {
     if (recorder.current || disabled || state.phase === 'sending') return;
     const mine = ++press.current;
     held.current = true;
+    listening.current = auto; drop.current = false; ended = '';
     origin.current = shown.current;
     stopReading();
     holdReading(true);
@@ -67,6 +103,7 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
       if (press.current !== mine) return;
       holdReading(false);
       setState({phase: 'notice', error: true, text: 'The microphone is blocked. Allow it in your browser settings, or type your message.'});
+      if (auto) setVoiceMode(false);
       return;
     }
     // A newer press took over, or this press ended before the microphone opened: its stream closes at once.
@@ -78,13 +115,22 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
     const type = TYPES.find(item => MediaRecorder.isTypeSupported(item))!;
     const parts: Blob[] = [], media = new MediaRecorder(stream, {mimeType: type});
     media.ondataavailable = event => { if (event.data.size) parts.push(event.data); };
+    let heard = !auto;
     media.onstop = () => {
       stream.getTracks().forEach(track => track.stop());
+      closeMeter();
       if (press.current === mine) holdReading(false);
       const seconds = (Date.now() - started.current) / 1000;
       recorder.current = null;
-      // The member moved to another draft while recording: nothing is sent.
-      if (origin.current !== shown.current) { setState({phase: 'idle'}); return; }
+      // The member moved to another draft while recording, or turned voice mode off: nothing is sent.
+      listening.current = false;
+      if (origin.current !== shown.current || drop.current) { drop.current = false; setState({phase: 'idle'}); return; }
+      // Voice mode sends no recording without speech; 30 seconds of it end voice mode.
+      if (!heard) {
+        setState({phase: 'idle'});
+        if (mode && seconds * 1000 >= NO_SPEECH_MS - 250) setVoiceMode(false, 'Voice mode is off: no speech for 30 seconds.');
+        return;
+      }
       if (seconds < MIN_SECONDS) { setState({phase: 'notice', error: false, text: 'Hold the microphone button while you speak.'}); return; }
       setState({phase: 'sending'});
       transcribe(new Blob(parts, {type: media.mimeType || type}), Math.min(seconds, MAX_SECONDS))
@@ -92,7 +138,11 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
           // A transcript belongs to the draft it was spoken in; after a switch it is dropped.
           if (origin.current !== shown.current) setState({phase: 'idle'});
           else if (text.trim()) { onText(text.trim()); setState({phase: 'idle'}); }
-          else setState({phase: 'notice', error: false, text: 'No speech was heard. Try again closer to the microphone.'});
+          else {
+            setState({phase: 'notice', error: false, text: 'No speech was heard. Try again closer to the microphone.'});
+            // Voice mode listens again for the words it did not hear.
+            if (auto) armed.current = true;
+          }
         })
         .catch(error => setState(origin.current !== shown.current ? {phase: 'idle'}
           : {phase: 'notice', error: true, text: error instanceof Error ? error.message : String(error)}));
@@ -101,13 +151,34 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
     media.start();
     started.current = Date.now();
     setState({phase: 'recording', seconds: 0});
+    if (auto) {
+      // The recording ends after a pause that follows speech, or after the wait for speech.
+      const context = new AudioContext(), analyser = context.createAnalyser(), samples = new Float32Array(analyser.fftSize);
+      context.createMediaStreamSource(stream).connect(analyser);
+      let loud = 0;
+      meter.current = {context, poll: window.setInterval(() => {
+        analyser.getFloatTimeDomainData(samples);
+        let sum = 0;
+        for (const value of samples) sum += value * value;
+        const now = Date.now();
+        if (Math.sqrt(sum / samples.length) >= SPEECH_LEVEL) { heard = true; loud = now; }
+        if (heard ? now - loud >= PAUSE_MS : now - started.current >= NO_SPEECH_MS) stop();
+      }, 100)};
+    }
     timer.current = window.setInterval(() => {
       const seconds = (Date.now() - started.current) / 1000;
       if (seconds >= MAX_SECONDS) stop(); else setState({phase: 'recording', seconds: Math.floor(seconds)});
     }, 250);
   }
+  function closeMeter() {
+    if (!meter.current) return;
+    clearInterval(meter.current.poll);
+    void meter.current.context.close().catch(() => {});
+    meter.current = null;
+  }
   function stop() {
     held.current = false;
+    closeMeter();
     clearInterval(timer.current);
     if (recorder.current?.state === 'recording') recorder.current.stop();
   }
@@ -127,11 +198,26 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
     return () => { document.removeEventListener('keydown', down); document.removeEventListener('keyup', up);
       document.removeEventListener('visibilitychange', hide); };
   });
-  // Another draft is shown: a recording stops, and a notice of the old draft goes.
-  useEffect(() => { stop(); setState(current => current.phase === 'notice' ? {phase: 'idle'} : current); }, [draft]);
-  useEffect(() => () => { stop(); holdReading(false); }, []);
+  // Another draft is shown: a recording stops, a notice of the old draft goes, and voice mode ends.
+  useEffect(() => { stop(); setVoiceMode(false); setState(current => current.phase === 'notice' ? {phase: 'idle'} : current); }, [draft]);
+  useEffect(() => () => { stop(); setVoiceMode(false); holdReading(false); }, []);
+  // Voice mode listens when it turns on, and again after each reply was read.
+  useEffect(() => onReplyRead(() => { if (mode) { armed.current = true; notify(); } }), []);
+  useEffect(() => {
+    armed.current = mode;
+    if (mode) setState(current => current.phase === 'notice' ? {phase: 'idle'} : current);
+    if (!mode && listening.current) { drop.current = true; stop(); }
+  }, [mode]);
+  useEffect(() => {
+    if (!mode || !available || !armed.current || disabled || state.phase === 'sending' || state.phase === 'recording' || recorder.current) return;
+    armed.current = false;
+    void start(true);
+  });
   if (!available) return null;
   const recording = state.phase === 'recording';
+  const status = state.phase === 'recording' ? (listening.current ? 'Listening · pause when you are done' : `Recording · ${state.seconds} s of ${MAX_SECONDS}`)
+    : state.phase === 'sending' ? 'Turning speech into text…' : state.phase === 'notice' ? state.text
+    : mode ? 'Voice mode · the microphone listens again after the reply' : ended;
   return <>
     <button type="button" id="dictate" className={'icon composer-attach composer-mic' + (recording ? ' recording' : '')}
       aria-pressed={recording} aria-label={recording ? 'Recording. Release to stop' : 'Hold to dictate'}
@@ -143,8 +229,7 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
       onKeyUp={event => { if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); stop(); } }}>
       <span aria-hidden="true">🎙</span><span className="composer-attach-word">{recording ? 'Release' : 'Talk'}</span></button>
     <p id="dictation-status" className={'chat-command-notice composer-dictation' + (state.phase === 'notice' && state.error ? ' refused' : '')}
-      role="status" aria-live="polite" hidden={state.phase === 'idle'}>
-      {state.phase === 'recording' ? `Recording · ${state.seconds} s of ${MAX_SECONDS}` : state.phase === 'sending' ? 'Turning speech into text…'
-        : state.phase === 'notice' ? state.text : ''}</p>
+      role="status" aria-live="polite" hidden={!status}>
+      {status}{mode && <> <button type="button" id="voice-mode-off" className="secondary small-button" onClick={() => setVoiceMode(false)}>Turn off voice mode</button></>}</p>
   </>;
 }

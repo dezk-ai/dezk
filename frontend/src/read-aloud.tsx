@@ -9,6 +9,7 @@
  * local storage key; the server keeps none of them.
  * Speech stops when the member records, types, switches conversation, presses Stop reading, or leaves the page.
  * A browser speaks only after a tap on the page, so turning Auto-read on and each Send start an empty utterance. */
+import {createRoot} from 'react-dom/client';
 import {useSyncExternalStore} from 'react';
 import {FENCE_OPEN, fenceCloses} from './markdown';
 
@@ -149,7 +150,20 @@ export function setReadAloudCompany(value: BrowserVoices | undefined, member: st
 /* Whether this browser has speech synthesis at all. */
 export function readAloudSupported() { return synth !== null; }
 export function readAloudOffered() { return offeredVoices().length > 0; }
-export function autoRead() { return readAloudOffered() && preferences().auto === true; }
+/* Voice mode (dictation.tsx) reads each reply too, whatever the member's saved Auto-read choice. */
+let modeReads = false;
+export function autoRead() { return readAloudOffered() && (modeReads || preferences().auto === true); }
+export function setModeReading(on: boolean) {
+  if (modeReads === on) return;
+  modeReads = on;
+  if (!on && preferences().auto !== true) stopReading();
+  changed();
+}
+/* After a reply completed and was read (or could not be read), voice mode listens again. */
+const readListeners = new Set<() => void>();
+export function onReplyRead(listener: () => void) { readListeners.add(listener); return () => { readListeners.delete(listener); }; }
+function replyRead() { readListeners.forEach(listener => listener()); }
+function afterAutomatic(auto: boolean) { if (auto && speaking === null && !queue.length && !held) replyRead(); }
 
 function cancelSpeech() {
   automatic = null;
@@ -168,7 +182,7 @@ export function stopReading() {
 function play(reply: Reply, auto: boolean) {
   cancelSpeech();
   const voice = chosenVoice(), parts = speechParts(speechText(reply.text));
-  if (!synth || !voice || !parts.length) { if (auto) nextReply(); return; }
+  if (!synth || !voice || !parts.length) { if (auto) { nextReply(); afterAutomatic(auto); } return; }
   const mine = ++generation, rate = preferences().rate || 1;
   speaking = reply.key; automatic = auto ? reply : null; changed();
   parts.forEach((part, index) => {
@@ -180,6 +194,7 @@ function play(reply: Reply, auto: boolean) {
         speaking = null; automatic = null; changed();
         // The end of any reading, the member's Listen too, lets the next automatic reply start.
         nextReply();
+        afterAutomatic(auto);
       };
     synth.speak(utterance);
   });
@@ -219,7 +234,7 @@ export function primeSpeech() {
 /* A reply that completed in the open conversation; with Auto-read on, it is spoken after the replies that completed
  * before it. */
 export function readCompleted(markdown: string, key: string) {
-  if (!autoRead()) return;
+  if (!autoRead()) { replyRead(); return; }
   queue.push({text: markdown, key});
   nextReply();
 }
@@ -236,7 +251,7 @@ if (synth) {
 
 function useReadAloud() {
   useSyncExternalStore(subscribe, () => version);
-  return {offered: readAloudOffered(), speaking, auto: autoRead()};
+  return {offered: readAloudOffered(), speaking, auto: readAloudOffered() && preferences().auto === true};
 }
 
 /* "Listen" on an agent reply; while that reply is spoken it is "Stop reading". It makes no request. */
@@ -282,6 +297,13 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
   }
 }
 
+/* The Account page on its own, for the browser tests of its layout. */
+export function mountReadAloudSettings(root: HTMLElement) {
+  const view = createRoot(root);
+  view.render(<ReadAloudSettings/>);
+  return {clear: () => view.unmount()};
+}
+
 /* The Account page of the member's read-aloud choices on this device. */
 export function ReadAloudSettings() {
   const {offered, auto} = useReadAloud();
@@ -300,7 +322,7 @@ export function ReadAloudSettings() {
     <label className="read-aloud-row"><span>Speed</span>
       <select id="read-aloud-rate" value={String(rate)} onChange={event => savePreferences({rate: Number(event.target.value)})}>
         {RATES.map(value => <option key={value} value={String(value)}>{value === 1 ? 'Normal' : `${value}×`}</option>)}</select></label>
-    <label className="read-aloud-row read-aloud-auto"><input type="checkbox" id="read-aloud-auto" checked={auto}
+    <label className="check read-aloud-auto"><input type="checkbox" id="read-aloud-auto" checked={auto}
       onChange={event => { savePreferences({auto: event.target.checked}); if (event.target.checked) primeSpeech(); else stopReading(); }}/>
       <span>Auto-read replies<small className="muted"> · reads each new reply in the open conversation when it is complete</small></span></label>
   </section>;
