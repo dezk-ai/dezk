@@ -38,6 +38,7 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         self.release = asyncio.Event()
         self.redirect = False
         self.chat_error = None
+        self.chat_status = 400
         self.cut = False
         async def models(request):
             self.seen.append((request.path, request.headers.get('Authorization'), None))
@@ -51,7 +52,7 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
             if self.pause:
                 await self.release.wait()
             if self.chat_error is not None:
-                return web.json_response(self.chat_error, status=400)
+                return web.json_response(self.chat_error, status=self.chat_status)
             if self.cut:
                 response = web.StreamResponse(headers={'Content-Type': 'text/event-stream'})
                 await response.prepare(request)
@@ -119,6 +120,18 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         self.assertIsNone(self.seen[-1][1])
         with self.assertRaises(ProviderDenied):
             await anext(transport.events(payload, self.credential))
+        # Servers such as AWS Bedrock Runtime (/openai/v1) omit GET /models (404)
+        # and validate auth on POST /chat/completions.
+        self.status = 404
+        self.chat_error, self.chat_status = {'error': {'message': 'messages required'}}, 400
+        self.assertEqual((await asyncio.to_thread(probe, target, credential=SECRET))['outcome'], 'reachable')
+        self.assertEqual(self.seen[-1], ('/v1/chat/completions', 'Bearer ' + SECRET, {'model': ENDPOINT['model'], 'messages': []}))
+        self.chat_status = 401
+        self.assertEqual((await asyncio.to_thread(probe, target, credential=SECRET))['outcome'], 'key-refused')
+        self.chat_status = 404
+        self.assertEqual((await asyncio.to_thread(probe, target, credential=SECRET))['outcome'], 'unreachable')
+        self.chat_error, self.chat_status = None, 400
+        self.assertEqual((await self.events())[-1]['type'], 'response.completed')
 
     async def test_fragmented_tool_calls_feed_a_followup_round(self):
         self.context['tools'] = [TOOL]

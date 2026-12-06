@@ -3985,7 +3985,13 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
     'Kimi (Moonshot)','DeepSeek','AWS Bedrock (API key)','OpenRouter','Google Gemini','Groq','xAI (Grok)','Mistral','Together AI',
     'Other OpenAI-compatible or self-hosted server']);
   await page.getByLabel('Provider').selectOption('bedrock');
-  await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://bedrock-mantle.us-east-1.api.aws/v1');
+  await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1');
+  await expect(page.getByLabel('Name shown to members')).toHaveValue('Amazon Ergo 1.0 (Global)');
+  await expect(page.getByLabel('Model ID')).toHaveValue('global.amazon.ergo-1.0');
+  await expect(page.getByLabel('Context window (tokens)')).toHaveValue('262144');
+  await expect(page.getByLabel('Maximum response (tokens)')).toHaveValue('4096');
+  await page.getByLabel('Provider').selectOption('gemini');
+  await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://generativelanguage.googleapis.com/v1beta/openai');
   await expect(page.getByLabel('Name shown to members')).toHaveValue('');
   await expect(page.getByLabel('Context window (tokens)')).toHaveValue('');
   await expect(page.getByLabel('Maximum response (tokens)')).toHaveValue('');

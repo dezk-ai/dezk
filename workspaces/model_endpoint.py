@@ -625,6 +625,18 @@ def probe(target, *, timeout=PROBE_TIMEOUT, credential=None):
             status, data = client.get(openai_api_path(target['base_url'], 'models'), headers)
             if status in (401, 403):
                 return _result('key-refused')
+            if status in (404, 405):
+                # Some OpenAI-compatible servers (for example AWS Bedrock Runtime /openai/v1)
+                # serve /chat/completions without implementing GET /models. Send an empty
+                # messages list (no prompt, zero tokens) to verify the route and bearer key.
+                body = json.dumps({'model': model, 'messages': []}).encode()
+                status, _ = client.send('POST', openai_api_path(target['base_url'], 'chat/completions'),
+                                        body, {'Content-Type': 'application/json', **headers})
+                if status in (401, 403):
+                    return _result('key-refused')
+                if status in (200, 400, 422):
+                    return _result('reachable')
+                return _result('unreachable')
             if status != 200:
                 return _result('unreachable')
             if not listed_model(_json(data), model):
