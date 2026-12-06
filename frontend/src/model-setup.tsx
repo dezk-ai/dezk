@@ -45,7 +45,8 @@ export function keyProvider(kind: string, baseUrl: string): Provider|null {
   if (kind==='openai') return isOpenAIAPI(baseUrl) ? 'openai-api' : 'openai';
   return null;
 }
-export type SetupSnapshot = {action: string; kinds: {value: string; label: string; description: string}[];
+type DiscoveredModel = {id:string; label:string; context_tokens:number|null; max_output_tokens:number|null};
+export type SetupSnapshot = {action: string; discover_action?: string; kinds: {value: string; label: string; description: string}[];
   draft?: {values:Record<string,string>;error:string}|null;
   bounds: {context: [number,number]; output: [number,number]; known_output?: Record<string,number>; rounds?: [number,number]; run_seconds?: [number,number]}; task: string;
   keys: Record<Provider,boolean>; can_register_keys: boolean; endpoints: Endpoint[];
@@ -92,6 +93,7 @@ function Registration({data,csrf,openKey,editing,draft,cancel}: {data: SetupSnap
   function chooseProvider(id:string){
     const next=MODEL_PROVIDERS.find(item=>item.id===id)!;
     setProviderId(id);setKind(next.servers?.[0]?.kind ?? next.kind);setUrl(next.url);
+    discoverSeq.current++;setDiscovered(null);setDiscoverNote(null);setDiscoverFilter('');setDiscovering(false);
     chooseModel(next.models[0]?.id ?? '',next);
     if(!next.models.length)setDetails(true);
   }
@@ -116,6 +118,62 @@ function Registration({data,csrf,openKey,editing,draft,cancel}: {data: SetupSnap
   const keyed=keyProvider(kind,url);
   const requiredKey=kind==='anthropic';
   const [keyChoice,setKeyChoice]=useState('');
+  const [discovered,setDiscovered]=useState<DiscoveredModel[]|null>(null);
+  const [discovering,setDiscovering]=useState(false);
+  const [discoverNote,setDiscoverNote]=useState<{text:string;error:boolean}|null>(null);
+  const [discoverFilter,setDiscoverFilter]=useState('');
+  const discoverSeq=useRef(0);
+  useEffect(()=>{
+    discoverSeq.current++;
+    setDiscovered(null);setDiscoverNote(null);setDiscoverFilter('');setDiscovering(false);
+  },[kind,url,keyChoice]);
+  const query=discoverFilter.trim().toLowerCase();
+  const filteredModels=(discovered||[]).filter(item=>!query||item.id.toLowerCase().includes(query)||item.label.toLowerCase().includes(query));
+  async function loadModels(){
+    if(!data.discover_action||discovering)return;
+    const seq=++discoverSeq.current;
+    setDiscovering(true);setDiscoverNote(null);
+    const body=new FormData();
+    body.set('csrfmiddlewaretoken',csrf);body.set('kind',kind);body.set('base_url',url);
+    if(keyChoice && keyChoice!=='new')body.set('model_key',keyChoice);
+    try{
+      const response=await fetch(data.discover_action,{method:'POST',body,credentials:'same-origin',headers:{Accept:'application/json'}});
+      const reply=await response.json();
+      if(seq!==discoverSeq.current)return;
+      if(reply?.outcome==='ok'&&Array.isArray(reply.models)){
+        setDiscovered(reply.models);setDiscoverFilter('');
+        setDiscoverNote({text:reply.models.length
+          ? `Loaded ${reply.models.length} ${reply.models.length===1?'model':'models'} from the server.`
+          : 'The server returned no models.',error:false});
+      }else{
+        setDiscovered(null);
+        setDiscoverNote({text:String(reply?.message||'Could not load models from that server.'),error:reply?.outcome!=='unsupported'});
+      }
+    }catch{
+      if(seq!==discoverSeq.current)return;
+      setDiscovered(null);
+      setDiscoverNote({text:'Could not load models from that server.',error:true});
+    }finally{
+      if(seq===discoverSeq.current)setDiscovering(false);
+    }
+  }
+  function pickDiscovered(id:string){
+    const picked=discovered?.find(item=>item.id===id);
+    if(!picked)return;
+    setModel(picked.id);
+    if(!named.current)setLabel(picked.label||picked.id);
+    let nextContext=contextTokens;
+    if(picked.context_tokens){
+      const ctx=clamp(picked.context_tokens,data.bounds.context);
+      nextContext=String(ctx);setContextTokens(nextContext);
+    }
+    if(picked.max_output_tokens){
+      const room=/^\d+$/.test(nextContext)?Number(nextContext)-1:data.bounds.output[1];
+      const out=Math.min(clamp(picked.max_output_tokens,data.bounds.output),room);
+      setOutputTokens(String(out));typed.current=false;setSuggested(out);
+    }else suggest(picked.id,nextContext);
+    setDetails(true);
+  }
   const server=provider.servers;
   useEffect(()=>{if(!savedKind)chooseModel(provider.models[0]?.id ?? '');else if(!provider.models.length)setDetails(true);},[]);
   return <section className="model-add"><p className="muted small">{editing ? 'Saving keeps the previous settings in history.' : 'Choose a provider and a model. Adding a model keeps the company default and group choices unchanged.'}</p>
@@ -143,6 +201,22 @@ function Registration({data,csrf,openKey,editing,draft,cancel}: {data: SetupSnap
           {provider.models.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
           <option value="">Other model…</option>
         </select></>}
+      {data.discover_action && data.tests_offered && !editing && <div className="model-discover">
+        <button type="button" className="secondary small" disabled={discovering || (kind!=='anthropic' && !url.trim())}
+          onClick={()=>void loadModels()}>{discovering ? 'Loading models…' : 'Load models from server'}</button>
+        {discoverNote && <p role={discoverNote.error ? 'alert' : 'status'} className={discoverNote.error ? 'model-choice-warning' : 'muted small'}>{discoverNote.text}</p>}
+        {discovered && discovered.length>0 && <>
+          <label htmlFor="model-endpoint-discover-filter">Filter loaded models</label>
+          <input id="model-endpoint-discover-filter" type="search" value={discoverFilter} onChange={event=>setDiscoverFilter(event.target.value)}
+            placeholder={`Search ${discovered.length} models by name or ID…`}/>
+          <label htmlFor="model-endpoint-discover-pick">Loaded models ({filteredModels.length})</label>
+          <select id="model-endpoint-discover-pick" value={filteredModels.some(item=>item.id===model) ? model : ''}
+            onChange={event=>pickDiscovered(event.target.value)}>
+            <option value="">Choose a loaded model…</option>
+            {filteredModels.map(item=><option key={item.id} value={item.id}>{item.label && item.label!==item.id ? `${item.label} (${item.id})` : item.id}</option>)}
+          </select>
+        </>}
+      </div>}
       <label htmlFor="model-endpoint-label">Name shown to members</label><input id="model-endpoint-label" name="label" required maxLength={64}
         placeholder="Team assistant model" value={label} onChange={event=>{named.current=true;setLabel(event.target.value);}}/>
       <details className="model-connection" open={details} onToggle={event=>setDetails((event.target as HTMLDetailsElement).open)}>

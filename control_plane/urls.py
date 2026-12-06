@@ -173,6 +173,7 @@ urlpatterns = [
     path('company/model-endpoint/<uuid:endpoint>/enable', views.model_endpoint_enable, name='model-endpoint-enable'),
     path('company/model-endpoint/<uuid:endpoint>/remove', views.model_endpoint_remove, name='model-endpoint-remove'),
     path('company/model-endpoint/test', views.model_endpoint_test, name='model-endpoint-test'),
+    path('company/model-endpoint/discover', views.model_endpoint_discover, name='model-endpoint-discover'),
     path('accounts/logout/', views.sign_out, name='logout'),
     path('account/apps/', inbound_apps.apps, name='inbound-apps'),
     path('account/apps/api/', inbound_apps.apps_api, name='inbound-apps-api'),

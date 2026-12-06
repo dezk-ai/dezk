@@ -149,6 +149,7 @@ def model_setup_snapshot(context):
                 credential_actions={'register': reverse('model-key-register'), 'disable': reverse('model-key-disable'),
                                     'rebind': reverse('model-key-rebind'), 'rename': reverse('model-key-rename'),
                                     'default': reverse('model-key-default'), 'delete': reverse('model-key-delete')},
+                discover_action=reverse('model-endpoint-discover'),
                 tests_offered=context['model_tests_offered'])
 
 

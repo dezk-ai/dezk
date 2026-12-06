@@ -77,6 +77,11 @@ MODEL_PATH_LIMIT = 512
 BASE_URL_LIMIT = 253
 OUTCOMES = ('reachable', 'unreachable', 'tls-refused', 'model-missing', 'digest-changed',
             'version-mismatch', 'key-refused', 'unsupported')
+DISCOVER_OUTCOMES = ('ok', 'unsupported', 'key-refused', 'tls-refused', 'unreachable')
+DISCOVER_MODEL_LIMIT = 1000
+DISCOVER_BYTES_LIMIT = 200 * 1024
+DISCOVER_TARGET_FIELDS = frozenset({'kind', 'base_url'})
+DISCOVER_ENTRY_FIELDS = frozenset({'id', 'label', 'context_tokens', 'max_output_tokens'})
 PROBE_TIMEOUT = 10
 PROBE_LIMIT = 2 * 1024 * 1024
 ANSWER_FIELDS = frozenset({'revision', 'label', 'kind', 'base_url', 'model', 'context_tokens',
@@ -705,3 +710,157 @@ def listed_model(value, model):
     """Read only IDs from provider metadata; additive fields have no authority."""
     data = value.get('data') if isinstance(value, dict) else None
     return isinstance(data, list) and any(isinstance(row, dict) and row.get('id') == model for row in data)
+
+
+def discover_target_checked(value):
+    """Closed target for listing a provider's models: kind, base URL, and optional key reference."""
+    if type(value) is not dict or set(value) - {'key'} != DISCOVER_TARGET_FIELDS:
+        raise ProviderDenied('Invalid model discovery target.')
+    try:
+        kind = checked_kind(value['kind'])
+        base_url = normalized_base_url(value['base_url'], allow_path=kind == 'openai')
+    except EndpointInvalid:
+        raise ProviderDenied('Invalid model discovery target.') from None
+    if kind == 'anthropic' and base_url != ANTHROPIC_API_BASE:
+        raise ProviderDenied('Invalid model discovery target.')
+    target = {'kind': kind, 'base_url': base_url}
+    key = value.get('key')
+    if key is not None:
+        if kind not in KINDS_WITH_KEY:
+            raise ProviderDenied('Invalid model discovery target.')
+        target['key'] = key_reference_checked(key)
+    return target
+
+
+def _positive_int(value):
+    return value if type(value) is int and value > 0 else None
+
+
+def _clean_label(value):
+    if not isinstance(value, str):
+        return ''
+    text = ' '.join(value.split())
+    text = ''.join(ch for ch in text if ch.isprintable())
+    return text[:LABEL_LIMIT].strip()
+
+
+def discover_result_checked(value):
+    """Closed answer for listing a provider's models: fixed outcome and bounded closed entries."""
+    if (type(value) is not dict or set(value) != {'outcome', 'models'}
+            or value['outcome'] not in DISCOVER_OUTCOMES
+            or not isinstance(value['models'], list)
+            or len(value['models']) > DISCOVER_MODEL_LIMIT):
+        raise ProviderDenied('Invalid model discovery result.')
+    models = []
+    for entry in value['models']:
+        if (type(entry) is not dict or set(entry) != DISCOVER_ENTRY_FIELDS
+                or not isinstance(entry['id'], str) or not 1 <= len(entry['id']) <= MODEL_PATH_LIMIT
+                or any(ord(c) < 33 or ord(c) > 126 for c in entry['id'])
+                or not isinstance(entry['label'], str) or len(entry['label']) > LABEL_LIMIT
+                or (entry['context_tokens'] is not None and (type(entry['context_tokens']) is not int or entry['context_tokens'] <= 0))
+                or (entry['max_output_tokens'] is not None and (type(entry['max_output_tokens']) is not int or entry['max_output_tokens'] <= 0))):
+            raise ProviderDenied('Invalid model discovery result.')
+        models.append({'id': entry['id'], 'label': entry['label'],
+                       'context_tokens': entry['context_tokens'],
+                       'max_output_tokens': entry['max_output_tokens']})
+    return {'outcome': value['outcome'], 'models': models}
+
+
+def _discover_entries(kind, rows):
+    models, seen, used_bytes = [], set(), 64
+    for row in rows if isinstance(rows, list) else ():
+        if not isinstance(row, dict):
+            continue
+        raw_id = row.get('name') if kind == 'ollama' else row.get('id')
+        try:
+            model_id = normalized_model(kind, raw_id)
+        except EndpointInvalid:
+            continue
+        if model_id in seen:
+            continue
+        if kind == 'anthropic':
+            label = _clean_label(row.get('display_name'))
+            context = _positive_int(row.get('max_input_tokens'))
+            output = _positive_int(row.get('max_tokens'))
+        elif kind == 'openai':
+            label = _clean_label(row.get('name'))
+            context = _positive_int(row.get('context_length')) or _positive_int(row.get('context_window'))
+            top = row.get('top_provider') if isinstance(row.get('top_provider'), dict) else {}
+            output = _positive_int(top.get('max_completion_tokens')) or _positive_int(row.get('max_output_tokens'))
+        else:
+            label, context, output = '', None, None
+        entry = {'id': model_id, 'label': label, 'context_tokens': context, 'max_output_tokens': output}
+        size = len(json.dumps(entry)) + 2
+        if len(models) >= DISCOVER_MODEL_LIMIT or used_bytes + size > DISCOVER_BYTES_LIMIT:
+            break
+        seen.add(model_id)
+        models.append(entry)
+        used_bytes += size
+    return models
+
+
+def discover_models(target, *, timeout=PROBE_TIMEOUT, credential=None):
+    """Read a provider's model list without member content or a model gate.
+
+    Returns only closed fields (id, optional display label, optional context and
+    output bounds); additive provider metadata has no authority."""
+    target = discover_target_checked(target)
+    if type(timeout) not in (int, float) or not 1 <= timeout <= 60:
+        raise ProviderDenied('Invalid model discovery timeout.')
+    if credential is not None and (target['kind'] not in KINDS_WITH_KEY or not isinstance(credential, str)
+                                   or not credential or len(credential.encode()) > 4096
+                                   or any(ord(c) < 33 or ord(c) > 126 for c in credential)):
+        raise ProviderDenied('Invalid model discovery credential.')
+    kind = target['kind']
+    client = _Probe(target['base_url'], timeout)
+    try:
+        if kind == 'anthropic':
+            if credential is None:
+                return {'outcome': 'key-refused', 'models': []}
+            status, data = client.get('/v1/models?limit=100',
+                                      {'anthropic-version': ANTHROPIC_API_VERSION, 'x-api-key': credential})
+            if status in (401, 403):
+                return {'outcome': 'key-refused', 'models': []}
+            if status in (404, 405):
+                return {'outcome': 'unsupported', 'models': []}
+            if status != 200:
+                return {'outcome': 'unreachable', 'models': []}
+            rows = _json(data).get('data')
+            if not isinstance(rows, list):
+                return {'outcome': 'unsupported', 'models': []}
+            return {'outcome': 'ok', 'models': _discover_entries(kind, rows)}
+        if kind == 'openai':
+            headers = {'Authorization': 'Bearer ' + credential} if credential else {}
+            status, data = client.get(openai_api_path(target['base_url'], 'models'), headers)
+            if status in (401, 403):
+                return {'outcome': 'key-refused', 'models': []}
+            if status in (404, 405):
+                return {'outcome': 'unsupported', 'models': []}
+            if status != 200:
+                return {'outcome': 'unreachable', 'models': []}
+            rows = _json(data).get('data')
+            if not isinstance(rows, list):
+                return {'outcome': 'unsupported', 'models': []}
+            return {'outcome': 'ok', 'models': _discover_entries(kind, rows)}
+        if kind == 'ollama':
+            status, data = client.get('/api/tags')
+            if status in (404, 405):
+                return {'outcome': 'unsupported', 'models': []}
+            if status != 200:
+                return {'outcome': 'unreachable', 'models': []}
+            rows = _json(data).get('models')
+            if not isinstance(rows, list):
+                return {'outcome': 'unsupported', 'models': []}
+            return {'outcome': 'ok', 'models': _discover_entries(kind, rows)}
+        status, data = client.get('/v1/models')
+        if status in (401, 403, 404, 405):
+            return {'outcome': 'unsupported', 'models': []}
+        if status != 200:
+            return {'outcome': 'unreachable', 'models': []}
+        return {'outcome': 'ok', 'models': _discover_entries(kind, _json(data).get('data'))}
+    except ssl.SSLError:
+        return {'outcome': 'tls-refused', 'models': []}
+    except (OSError, http.client.HTTPException, ValueError, TimeoutError, socket.timeout):
+        return {'outcome': 'unreachable', 'models': []}
+    finally:
+        del credential

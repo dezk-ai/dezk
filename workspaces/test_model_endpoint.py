@@ -390,6 +390,26 @@ class ProbeTests(TestCase):
         self.assertEqual(probe(self.target())['outcome'], 'unreachable')  # never followed
         self.assertNotIn('/elsewhere', [path for path, _ in Handler.seen])
         self.assertTrue(all(auth is None for _, auth in Handler.seen))  # no key ever leaves
+        # Model discovery reads closed fields from Ollama and OpenAI-compatible servers and maps 404/401 cleanly.
+        from .model_endpoint import discover_models
+        self.assertEqual(discover_models({'kind': 'ollama', 'base_url': self.base}),
+                         {'outcome': 'ok', 'models': [{'id': 'gemma4:26b-a4b-it-mtp-q4_K_M', 'label': '',
+                                                       'context_tokens': None, 'max_output_tokens': None}]})
+        Handler.routes = {'/api/v1/models': (200, {'data': [
+            {'id': 'anthropic/claude-sonnet-4.5', 'name': 'Anthropic: Claude Sonnet 4.5',
+             'context_length': 1_000_000, 'top_provider': {'max_completion_tokens': 64_000}, 'extra': 'ignored'},
+            {'id': 'bad id with spaces'},
+        ]})}
+        self.assertEqual(discover_models({'kind': 'openai', 'base_url': self.base + '/api/v1'}, credential='sk-test'),
+                         {'outcome': 'ok', 'models': [{'id': 'anthropic/claude-sonnet-4.5',
+                                                       'label': 'Anthropic: Claude Sonnet 4.5',
+                                                       'context_tokens': 1_000_000, 'max_output_tokens': 64_000}]})
+        Handler.routes = {'/openai/v1/models': (404, {})}
+        self.assertEqual(discover_models({'kind': 'openai', 'base_url': self.base + '/openai/v1'}, credential='sk-test'),
+                         {'outcome': 'unsupported', 'models': []})
+        Handler.routes = {'/v1/models': (401, {})}
+        self.assertEqual(discover_models({'kind': 'openai', 'base_url': self.base}, credential='sk-bad'),
+                         {'outcome': 'key-refused', 'models': []})
 
     def test_llama_server_and_anthropic_outcomes(self):
         Handler.routes = {'/props': (200, {'build_info': 'b10798', 'model_path': '/models/q.gguf', 'model_alias': 'q'}),
@@ -580,6 +600,19 @@ class RegistryTestActionTests(TestCase):
                                           probe=lambda target: {'outcome': 'weird', 'server_version': 'x', 'model_digest': '', 'model_path': ''})
         with self.assertRaises(ProviderDenied):
             bad_core.handle({'action': 'test', 'tenant': self.tenant, 'endpoint': target}, 1001)
+        # Model discovery enforces the same tester identity and closed result shape.
+        discovered = []
+        disc_core = ModelSelectionRegistry(
+            lambda tenant, subject: None, allowed_uid=0, tester_uid=1001,
+            discover=lambda target, **kw: (discovered.append((target, kw.get('credential'))),
+                                           {'outcome': 'ok', 'models': [{'id': 'm1', 'label': 'Model 1',
+                                                                         'context_tokens': 8192, 'max_output_tokens': 2048}]})[1],
+            credential=lambda tenant, key, **kw: 'sk-discovered')
+        disc_target = {'kind': 'openai', 'base_url': 'https://openrouter.ai/api/v1', 'key': KEY}
+        self.assertEqual(disc_core.handle({'action': 'list_models', 'tenant': self.tenant, 'endpoint': disc_target}, 1001)['models'][0]['id'], 'm1')
+        self.assertEqual(discovered, [(disc_target, 'sk-discovered')])
+        with self.assertRaises(ProviderDenied):
+            disc_core.handle({'action': 'list_models', 'tenant': self.tenant, 'endpoint': disc_target}, 0)
 
     def test_a_keyed_anthropic_test_resolves_the_key_inside_the_registry_and_never_returns_it(self):
         """ADR 0076: the registry resolves the endpoint's key reference through

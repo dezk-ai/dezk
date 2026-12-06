@@ -4178,6 +4178,25 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await expect(page.getByLabel('Maximum response (tokens)')).toHaveValue('');
   await page.getByLabel('Provider').selectOption('openrouter');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://openrouter.ai/api/v1');
+  // Loading models from the provider lists searchable options and fills Model ID, name, and bounds.
+  await page.evaluate(()=>{
+    (window as any).postReply={outcome:'ok',message:'',models:[
+      {id:'anthropic/claude-sonnet-4.5',label:'Anthropic: Claude Sonnet 4.5',context_tokens:1000000,max_output_tokens:64000},
+      {id:'deepseek/deepseek-v4-pro',label:'DeepSeek V4 Pro',context_tokens:1048576,max_output_tokens:32768}]};
+  });
+  await page.getByRole('button',{name:'Load models from server'}).click();
+  await expect(page.getByText('Loaded 2 models from the server.')).toBeVisible();
+  await page.getByLabel('Filter loaded models').fill('deepseek');
+  await page.getByLabel('Loaded models (1)').selectOption('deepseek/deepseek-v4-pro');
+  await expect(page.getByLabel('Model ID')).toHaveValue('deepseek/deepseek-v4-pro');
+  await expect(page.getByLabel('Name shown to members')).toHaveValue('DeepSeek V4 Pro');
+  await expect(page.getByLabel('Context window (tokens)')).toHaveValue('262144');
+  await expect(page.getByLabel('Maximum response (tokens)')).toHaveValue('4096');
+  // Changing the API address invalidates and clears the loaded model list.
+  await page.getByLabel('API address',{exact:true}).fill('https://other.example.test/v1');
+  await expect(page.getByLabel('Filter loaded models')).toHaveCount(0);
+  await page.getByLabel('API address',{exact:true}).fill('https://openrouter.ai/api/v1');
+  await page.evaluate(()=>{delete (window as any).postReply;});
   await page.getByLabel('Provider').selectOption('openai');
   await expect(page.getByLabel('OpenAI (GPT) key')).toHaveValue('key-gpt');
   await page.getByLabel('Provider').selectOption('own');

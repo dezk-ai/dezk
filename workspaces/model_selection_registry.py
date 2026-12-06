@@ -34,7 +34,8 @@ from .service_rpc import rpc
 from .key_protocol import MODEL_PROVIDERS, REGISTRY_KEY_REASONS, SPEECH_KEY_REASON
 from .denials import DiagnosticDenied
 from .firecracker import ProviderDenied
-from .model_endpoint import (endpoint_checked, endpoint_key_provider, key_reference_checked, probe,
+from .model_endpoint import (discover_models, discover_result_checked, discover_target_checked,
+                             endpoint_checked, endpoint_key_provider, key_reference_checked, probe,
                              probe_target_checked, result_checked)
 
 TRANSPORTS = ('endpoint',)
@@ -141,7 +142,8 @@ class ModelSelectionRegistry:
     """Answer `current` for one caller identity from a trusted lookup, and
     `test` for the control plane's own identity by running the probe."""
 
-    def __init__(self, current, *, allowed_uid, tester_uid=None, probe=probe, credential=None, transcribe=None):
+    def __init__(self, current, *, allowed_uid, tester_uid=None, probe=probe, credential=None, transcribe=None,
+                 discover=discover_models):
         if not callable(current) or type(allowed_uid) is not int or allowed_uid < 0:
             raise ProviderDenied('Invalid model-selection registry configuration.')
         if tester_uid is not None and (type(tester_uid) is not int or tester_uid < 0):
@@ -150,6 +152,7 @@ class ModelSelectionRegistry:
             raise ProviderDenied('Invalid model-selection registry configuration.')
         self.current, self.allowed_uid, self.tester_uid = current, allowed_uid, tester_uid
         self.probe = probe
+        self.discover = discover
         # ADR 0076: `credential(tenant, key)` resolves a registered key's text
         # for a Test of an Anthropic endpoint; None when this world runs no
         # model-provider key store, and such a test is then `unsupported`.
@@ -168,10 +171,14 @@ class ModelSelectionRegistry:
         if type(request) is not dict:
             raise ProviderDenied('Model-selection registry caller denied.')
         action = request.get('action')
-        if action in ('test', 'transcribe'):
+        if action in ('test', 'transcribe', 'list_models'):
             if self.tester_uid is None or uid != self.tester_uid:
                 raise ProviderDenied('Model-selection registry caller denied.')
-            return self._test(request) if action == 'test' else self._transcribe(request)
+            if action == 'test':
+                return self._test(request)
+            if action == 'list_models':
+                return self._list_models(request)
+            return self._transcribe(request)
         if uid != self.allowed_uid:
             raise ProviderDenied('Model-selection registry caller denied.')
         # ADR 0083 amendment 2026-10-11: a run names its bot for that bot's pick.
@@ -237,6 +244,29 @@ class ModelSelectionRegistry:
                                    'model_path': '', 'credential_unavailable': True})
         try:
             return result_checked(self.probe(target, credential=secret))
+        finally:
+            del secret
+
+    def _list_models(self, request):
+        """List a provider's available models without member content or a model gate."""
+        fields = set(request) - {'action', 'tenant'}
+        tenant = _tenant(request.get('tenant'))
+        if fields != {'endpoint'}:
+            raise ProviderDenied('Invalid model-selection registry request.')
+        target = discover_target_checked(request['endpoint'])
+        key = target.get('key')
+        if key is None:
+            return discover_result_checked(self.discover(target))
+        if self.credential is None:
+            return discover_result_checked({'outcome': 'unsupported', 'models': []})
+        try:
+            provider = endpoint_key_provider(target['kind'], target['base_url'])
+            secret = (self.credential(tenant, key) if provider == 'anthropic'
+                      else self.credential(tenant, key, provider=provider))
+        except (ProviderDenied, OSError):
+            return discover_result_checked({'outcome': 'key-refused', 'models': []})
+        try:
+            return discover_result_checked(self.discover(target, credential=secret))
         finally:
             del secret
 
