@@ -23,7 +23,7 @@ from dataclasses import replace
 from .anthropic_model import AnthropicCredentialResolver, _credential, tool_aliases
 from .denials import DiagnosticDenied
 from .firecracker import ProviderDenied
-from .model_endpoint import OPENAI_API_BASE, endpoint_checked, endpoint_key_provider, listed_model
+from .model_endpoint import OPENAI_API_BASE, endpoint_checked, endpoint_key_provider, listed_model, openai_relative_path
 from .model_family import admin_efforts, with_sampling, with_turn_limits
 from .model_performance_timing import decoded_output, unobserved_output
 from .model_protocol import MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_TOOL_CALLS
@@ -259,7 +259,8 @@ class OpenAITransport(RemoteLlamaTransport):
         return wire
 
     def _path(self, payload):
-        return '/v1/responses' if getattr(self.profile, 'responses', False) else super()._path(payload)
+        suffix = 'responses' if getattr(self.profile, 'responses', False) else 'chat/completions'
+        return openai_relative_path(self.endpoint['base_url'], suffix)
 
     def _responses_wire(self, wire):
         """The Chat Completions wire as Responses API input items, as
@@ -337,7 +338,8 @@ class OpenAITransport(RemoteLlamaTransport):
         return decoder
 
     async def preflight(self, session):
-        if not listed_model(await self.metadata(session, '/v1/models'), self.profile.model):
+        if not listed_model(await self.metadata(session, openai_relative_path(self.endpoint['base_url'], 'models')),
+                            self.profile.model):
             raise DiagnosticDenied('model-not-served')
 
     async def events(self, payload, credential):

@@ -33,7 +33,12 @@ export function isOpenAIAPI(value: string): boolean {
 /** The API address as an admin types it and as calls use it. The server stores an OpenAI-compatible model's
  * origin and adds /v1 to each call, so showing the origin read as if a saved /v1 had not been kept (owner, 2026-11-13). */
 export function apiAddress(kind: string, baseUrl: string): string {
-  return kind==='openai' && baseUrl && !/\/v1\/?$/.test(baseUrl) ? baseUrl.replace(/\/+$/,'')+'/v1' : baseUrl;
+  if (kind !== 'openai' || !baseUrl) return baseUrl;
+  try {
+    const parsed = new URL(baseUrl);
+    if (parsed.pathname && parsed.pathname !== '/') return baseUrl.replace(/\/+$/, '');
+  } catch { /* fall through */ }
+  return baseUrl.replace(/\/+$/, '') + '/v1';
 }
 export function keyProvider(kind: string, baseUrl: string): Provider|null {
   if (kind==='anthropic') return 'anthropic';

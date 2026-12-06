@@ -19,6 +19,11 @@ def origin_allowed(organization, origin):
     policy=current(organization)
     if policy is None or policy.allowed_origins is None:
         return True
+    if type(origin) is str:
+        from urllib.parse import urlsplit
+        parts = urlsplit(origin)
+        if parts.scheme and parts.netloc and parts.path:
+            origin = f'{parts.scheme}://{parts.netloc}'
     return type(policy.allowed_origins) is list and origin in policy.allowed_origins
 
 

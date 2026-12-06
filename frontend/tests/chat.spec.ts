@@ -3879,10 +3879,12 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   expect(boxOrder.indexOf('model-box-add')).toBeLessThan(boxOrder.indexOf('model-box-endpoint-endpoint-1'));
   // The menu names providers, not wire protocols; OpenAI (GPT) fills the OpenAI API address.
   await expect(page.getByLabel('Provider').locator('option')).toHaveText(['Anthropic (Claude)','OpenAI (GPT)','Qwen (Alibaba Cloud)',
-    'Kimi (Moonshot)','DeepSeek','AWS Bedrock (API key)','xAI (Grok)','Mistral','Together AI',
+    'Kimi (Moonshot)','DeepSeek','AWS Bedrock (API key)','OpenRouter','Google Gemini','Groq','xAI (Grok)','Mistral','Together AI',
     'Other OpenAI-compatible or self-hosted server']);
   await page.getByLabel('Provider').selectOption('bedrock');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://bedrock-mantle.us-east-1.api.aws/v1');
+  await page.getByLabel('Provider').selectOption('openrouter');
+  await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://openrouter.ai/api/v1');
   await page.getByLabel('Provider').selectOption('openai');
   await expect(page.getByLabel('OpenAI (GPT) key')).toHaveValue('key-gpt');
   await page.getByLabel('Provider').selectOption('own');

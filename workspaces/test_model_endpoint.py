@@ -58,6 +58,21 @@ class EndpointShapeTests(TestCase):
                     'https://', 'https://exa mple.test', 'x' * 254):
             with self.subTest(bad=bad), self.assertRaises(EndpointInvalid):
                 normalized_base_url(bad)
+        from .model_endpoint import openai_api_path, openai_relative_path
+        for value, expected in (('https://api.openai.com/v1', 'https://api.openai.com'),
+                                ('https://openrouter.ai/api/v1/', 'https://openrouter.ai/api/v1'),
+                                ('https://generativelanguage.googleapis.com/v1beta/openai', 'https://generativelanguage.googleapis.com/v1beta/openai'),
+                                ('https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1', 'https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1')):
+            with self.subTest(allow_path=value):
+                self.assertEqual(normalized_base_url(value, allow_path=True), expected)
+        for bad_path in ('https://openrouter.ai/api/../v1', 'https://openrouter.ai/api//v1',
+                         'https://openrouter.ai/api/%2e%2e/v1', 'https://openrouter.ai/api/v1?x=1'):
+            with self.subTest(bad_path=bad_path), self.assertRaises(EndpointInvalid):
+                normalized_base_url(bad_path, allow_path=True)
+        self.assertEqual(openai_api_path('https://api.openai.com', 'models'), '/v1/models')
+        self.assertEqual(openai_api_path('https://openrouter.ai/api/v1', 'models'), '/api/v1/models')
+        self.assertEqual(openai_relative_path('https://api.openai.com', 'chat/completions'), '/v1/chat/completions')
+        self.assertEqual(openai_relative_path('https://openrouter.ai/api/v1', 'chat/completions'), '/chat/completions')
 
     def test_path_variants_never_match_a_wider_path(self):
         """ADR 0120 test 20: an Anthropic model id is one `/v1/models/` segment,

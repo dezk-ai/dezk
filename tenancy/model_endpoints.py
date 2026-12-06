@@ -317,10 +317,8 @@ def _check_display_name(organization, name, original_label):
 def _registered_base_url(kind, base_url):
     """The base URL registration would store, or the input when it is invalid
     (registration then refuses it)."""
-    if kind == 'openai' and isinstance(base_url, str) and base_url.strip().rstrip('/').endswith('/v1'):
-        base_url = base_url.strip().rstrip('/')[:-3]
     try:
-        return normalized_base_url(base_url)
+        return normalized_base_url(base_url, allow_path=kind == 'openai')
     except EndpointInvalid:
         return base_url
 
@@ -416,10 +414,9 @@ def register_model_endpoint(member, *, label, kind, base_url, model, context_tok
         label = normalized_label(label)
         display_name = normalized_label(display_name) if display_name else ""
         kind = checked_kind(kind)
-        # Accept the conventional OpenAI API base URL; store a canonical origin.
-        if kind == 'openai' and isinstance(base_url, str) and base_url.strip().rstrip('/').endswith('/v1'):
-            base_url = base_url.strip().rstrip('/')[:-3]
-        base_url = normalized_base_url(base_url)
+        # Accept OpenAI-compatible base URLs with optional path prefixes (OpenRouter, Qwen, Gemini, Bedrock Runtime);
+        # bare /v1 collapses to the canonical origin.
+        base_url = normalized_base_url(base_url, allow_path=kind == 'openai')
         model = normalized_model(kind, model)
         refusal = anthropic_alias_refusal(model) if kind == 'anthropic' else None
         if refusal is not None:
@@ -830,7 +827,7 @@ def proposed_target(member, *, previous=None, kind, base_url, model, use_key=Fal
     _administrator(member)
     try:
         kind = checked_kind(kind)
-        base_url = normalized_base_url(_registered_base_url(kind, base_url))
+        base_url = normalized_base_url(_registered_base_url(kind, base_url), allow_path=kind == 'openai')
         model = normalized_model(kind, model)
     except EndpointInvalid as exc:
         raise ValidationError(str(exc)) from None
