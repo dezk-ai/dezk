@@ -583,20 +583,23 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         // is the one that was not there before; the form then reset to a new Anthropic model as if the save failed.
         const saved=box==='model-box-add'&&!failed
           ?next?.endpoints.find(item=>!before.has(item.id))??next?.endpoints.find(item=>item.id===editing?.id):undefined;
-        const savedKey=box==='model-key-add-section'&&!failed
+        // Decide key-add success from whether a new key ID appeared, never from notice wording:
+        // unrecognized backend errors keep the form open with an alert, and a saved key whose name
+        // contains error words still succeeds.
+        const savedKey=box==='model-key-add-section'
           ?next?.model_keys?.find(item=>!beforeKeys.has(item.id)):undefined;
         if(box==='model-box-add')setForm(value=>({generation:value.generation+1,draft:null,editing:undefined}));
-        if(box==='model-key-add-section'&&!failed){
-          target.reset();
-          const details=document.querySelector<HTMLDetailsElement>('#model-key-add-section details');if(details)details.open=false;
-        }
         if(saved){
           const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;
           setNotice({text:`Model ${saved.label} ${editing?'saved':'added'}.`,box:'model-box-endpoint-'+saved.id,error:false});
           openAfterRender.current='model-box-endpoint-'+saved.id;
         }else if(savedKey){
+          target.reset();
+          const details=document.querySelector<HTMLDetailsElement>('#model-key-add-section details');if(details)details.open=false;
           setNotice({text:text||`Key ${savedKey.name} added.`,box:'model-key-'+savedKey.id,error:false});
           openAfterRender.current='model-key-'+savedKey.id;
+        }else if(box==='model-key-add-section'){
+          setNotice({text,box,error:true});
         }else setNotice({text,box,error:failed});
       }
     }catch{

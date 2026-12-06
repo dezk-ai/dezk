@@ -121,14 +121,21 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         with self.assertRaises(ProviderDenied):
             await anext(transport.events(payload, self.credential))
         # Servers such as AWS Bedrock Runtime (/openai/v1) omit GET /models (404)
-        # and validate auth on POST /chat/completions.
+        # and verify the key and model on POST /chat/completions; a 400/422 never
+        # reports reachable.
         self.status = 404
-        self.chat_error, self.chat_status = {'error': {'message': 'messages required'}}, 400
+        self.chat_error, self.chat_status = None, 400
         self.assertEqual((await asyncio.to_thread(probe, target, credential=SECRET))['outcome'], 'reachable')
-        self.assertEqual(self.seen[-1], ('/v1/chat/completions', 'Bearer ' + SECRET, {'model': ENDPOINT['model'], 'messages': []}))
+        self.assertEqual(self.seen[-1], ('/v1/chat/completions', 'Bearer ' + SECRET,
+                                         {'model': ENDPOINT['model'], 'messages': [{'role': 'user', 'content': 'OK'}],
+                                          'max_tokens': 16}))
+        self.chat_error, self.chat_status = {'error': {'message': 'The model ID is invalid'}}, 400
+        self.assertEqual((await asyncio.to_thread(probe, target, credential=SECRET))['outcome'], 'model-missing')
+        self.chat_error, self.chat_status = {'error': {'message': 'bad request'}}, 400
+        self.assertEqual((await asyncio.to_thread(probe, target, credential=SECRET))['outcome'], 'unreachable')
         self.chat_status = 401
         self.assertEqual((await asyncio.to_thread(probe, target, credential=SECRET))['outcome'], 'key-refused')
-        self.chat_status = 404
+        self.chat_error, self.chat_status = {'error': 'not found'}, 404
         self.assertEqual((await asyncio.to_thread(probe, target, credential=SECRET))['outcome'], 'unreachable')
         self.chat_error, self.chat_status = None, 400
         self.assertEqual((await self.events())[-1]['type'], 'response.completed')

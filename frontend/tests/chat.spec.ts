@@ -4389,13 +4389,33 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
   expect(await page.evaluate(()=>(window as any).submitted)).toEqual({action:'/keys/delete',body:{csrfmiddlewaretoken:'csrf',model_key:'key-lab'}});
   await page.locator('#model-key-add-section > details > summary').click();
   await page.getByLabel('Key type').selectOption('anthropic');
+  // An unrecognized backend error (no new key ID returned) clears the secret, keeps the form open, and shows an alert.
+  await page.evaluate(()=>{
+    (window as any).bootstrapReply={snapshots:{},notices:{settings:'Choose a provider workspace name first.'}};
+  });
   await keys.getByLabel('Key name',{exact:true}).fill('Anthropic research');
   await keys.getByLabel('Secret',{exact:true}).fill('sk-ant-synthetic');
   await page.getByRole('button',{name:'Add key',exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>(window as any).submitted)).toEqual({action:'/keys/register',body:{csrfmiddlewaretoken:'csrf',provider:'anthropic',name:'Anthropic research',api_key:'sk-ant-synthetic'}});
+  await expect(keys.getByLabel('Key name',{exact:true})).toHaveValue('Anthropic research');
+  await expect(keys.getByLabel('Secret',{exact:true})).toHaveValue('');
+  await expect(page.locator('#model-key-add-section > details')).toHaveAttribute('open','');
+  await expect(page.locator('#model-key-add-section [role=alert]')).toContainText('Choose a provider workspace name first.');
+  // A newly added key closes and resets the form even when its name contains error words like "failed".
+  await page.evaluate(()=>{
+    const setup=JSON.parse(document.getElementById('model-setup-data')?.textContent||'{}');
+    (window as any).bootstrapReply={notices:{settings:'Key Anthropic failed-over stored.'},
+      snapshots:{model_setup:{...setup,model_keys:[...(setup.model_keys||[]),
+        {id:'key-new',name:'Anthropic failed-over',provider:'anthropic',provider_label:'Anthropic',default:true,deletable:false,state:'active',version:1,key_id:'ant-1',workspace:'ws',registered:'just now',models:[],stale_models:[]}]}}};
+  });
+  await keys.getByLabel('Key name',{exact:true}).fill('Anthropic failed-over');
+  await keys.getByLabel('Secret',{exact:true}).fill('sk-ant-synthetic-2');
+  await page.getByRole('button',{name:'Add key',exact:true}).click();
   await expect(keys.getByLabel('Key name',{exact:true})).toHaveValue('');
   await expect(keys.getByLabel('Secret',{exact:true})).toHaveValue('');
   await expect(page.locator('#model-key-add-section > details')).not.toHaveAttribute('open','');
+  await expect(page.locator('#model-key-key-new > details')).toHaveAttribute('open','');
+  await expect(page.locator('#model-key-key-new [role=status]')).toContainText('Key Anthropic failed-over stored.');
   await page.setViewportSize({width:375,height:812});
   expect(await page.locator('#settings').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
 });
