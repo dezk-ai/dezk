@@ -348,7 +348,7 @@ def verify_capture(*, dumps, sha256, markers=None, refuse=StepRefused):
     """Check that a capture is whole before a rollback restores any part of it.
 
     Each capture file of ``dumps`` must exist and have the digest that ``sha256`` recorded for its database.
-    When ``markers`` is given, the manifest of the kept selection markers must exist.
+    When ``markers`` is given, the manifest of the kept selection markers and each copy that it names must exist.
     So a missing or changed capture refuses before the first database is replaced.
     """
     import hashlib
@@ -359,8 +359,14 @@ def verify_capture(*, dumps, sha256, markers=None, refuse=StepRefused):
         with path.open('rb') as stream:
             if hashlib.file_digest(stream, 'sha256').hexdigest() != sha256.get(database):
                 raise refuse(f'The capture of {database} changed after the capture step: {path}.')
-    if markers is not None and not (Path(markers) / 'manifest.json').is_file():
-        raise refuse(f'The capture has no manifest of selection markers: {markers}.')
+    if markers is not None:
+        import json
+        manifest = Path(markers) / 'manifest.json'
+        if not manifest.is_file():
+            raise refuse(f'The capture has no manifest of selection markers: {markers}.')
+        for relative, entry in json.loads(manifest.read_text()).items():
+            if not (Path(markers) / entry['copy']).is_file():
+                raise refuse(f'The capture has no copy of selection marker {relative}: {markers}.')
 
 
 def restore_run_state(state, *, run_record, markers, required=False, markers_optional=False, refuse=StepRefused):
