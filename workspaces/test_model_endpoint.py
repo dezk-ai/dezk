@@ -62,7 +62,7 @@ class EndpointShapeTests(TestCase):
         for value, expected in (('https://api.openai.com/v1', 'https://api.openai.com'),
                                 ('https://openrouter.ai/api/v1/', 'https://openrouter.ai/api/v1'),
                                 ('https://generativelanguage.googleapis.com/v1beta/openai', 'https://generativelanguage.googleapis.com/v1beta/openai'),
-                                ('https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1', 'https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1')):
+                                ('https://api.groq.com/openai/v1', 'https://api.groq.com/openai/v1')):
             with self.subTest(allow_path=value):
                 self.assertEqual(normalized_base_url(value, allow_path=True), expected)
         for bad_path in ('https://openrouter.ai/api/../v1', 'https://openrouter.ai/api//v1',

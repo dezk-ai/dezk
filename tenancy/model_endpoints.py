@@ -414,7 +414,7 @@ def register_model_endpoint(member, *, label, kind, base_url, model, context_tok
         label = normalized_label(label)
         display_name = normalized_label(display_name) if display_name else ""
         kind = checked_kind(kind)
-        # Accept OpenAI-compatible base URLs with optional path prefixes (OpenRouter, Qwen, Gemini, Bedrock Runtime);
+        # Accept OpenAI-compatible base URLs with optional path prefixes (OpenRouter, Qwen, Gemini, Groq);
         # bare /v1 collapses to the canonical origin.
         base_url = normalized_base_url(base_url, allow_path=kind == 'openai')
         model = normalized_model(kind, model)
