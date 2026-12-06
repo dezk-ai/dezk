@@ -45,7 +45,10 @@ UPLOAD_LIMITS = {
     '/pages/published/api/publish-file': 20 * 1024 * 1024,     # tenancy.published_pages.FILE_LIMIT (ADR 0280)
     '/company/assistant/api/': 256 * 1024,                     # tenancy.admin_assistant_views.REQUEST_LIMIT
     '/company/assistant/call/': 256 * 1024,                    # tenancy.assistant_bot_views.REQUEST_LIMIT
+    '/api/speech/transcribe': 4 * 1024 * 1024,                 # workspaces.speech_transcription.MAX_CLIP_BYTES (ADR 0305)
 }
+# ADR 0305: a dictation clip's stated length and language travel beside its bytes, on its route alone.
+SPEECH_PATH = '/api/speech/transcribe'
 SHARE_FILE_PATH = '/pages/published/api/publish-file'
 # ADR 0155: one assistant message runs up to eight model rounds, and a
 # confirmation may save a network policy; both outlast the ordinary bound.
@@ -161,6 +164,8 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
         if request.path == SHARE_FILE_PATH:
             # ADR 0280: a shared file's name, title, reach and the shown file it follows travel beside its bytes.
             allowed += ('X-File-Name', 'X-Title', 'X-Visibility', 'X-Conversation', 'X-Path', 'X-Bot')
+        if request.path == SPEECH_PATH:
+            allowed += ('X-Clip-Seconds', 'X-Clip-Language')
         headers = {key: request.headers[key] for key in allowed if key in request.headers}
         headers.update({'Host': request.host, 'X-Forwarded-Proto': 'https'})
         # The allow list above drops any caller copy; the edge alone sets this value.

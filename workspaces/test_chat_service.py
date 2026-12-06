@@ -2295,9 +2295,10 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                                     or request.path.startswith('/big/') else {'Content-Disposition': 'attachment'})
             received.append((request.path, len(await request.read())))
             names.append(request.headers.get('X-File-Name'))
+            clips.append((request.headers.get('X-Clip-Seconds'), request.headers.get('X-Clip-Language')))
             return web.Response(text='ok')
-        names = []
-        upstream = web.Application(client_max_size=4 * 1024 * 1024)
+        names, clips = [], []
+        upstream = web.Application(client_max_size=5 * 1024 * 1024)
         upstream.router.add_route('*', '/{path:.*}', backend)
         server = TestServer(upstream)
         await server.start_server()
@@ -2321,6 +2322,14 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         for route in ('/pages/published/api/publish-file', '/pages/published/api/publish'):
             self.assertEqual((await client.post(route, data=b'# Plan', headers={'X-File-Name': 'plan.md'})).status, 200)
         self.assertEqual(names[-2:], ['plan.md', None])
+        # ADR 0305: a dictation clip passes up to the route's own bound with its stated length and language; another
+        # route never gets them. The edge, not only the Django test client, must let them through.
+        clip_headers = {'X-Clip-Seconds': '31.5', 'X-Clip-Language': 'en'}
+        self.assertEqual((await client.post('/api/speech/transcribe', data=b'x' * (1024 * 1024), headers=clip_headers)).status, 200)
+        self.assertEqual((await client.post('/pages/published/api/publish', data=b'x', headers=clip_headers)).status, 200)
+        self.assertEqual(clips[-2:], [('31.5', 'en'), (None, None)])
+        self.assertEqual((await client.post('/api/speech/transcribe',
+                                            data=b'x' * (UPLOAD_LIMITS['/api/speech/transcribe'] + 1))).status, 413)
         # A 4.7 MiB shared file answered 502; its bytes pass up to the share's own bound.
         self.assertEqual([(await client.get(route)).status for route in
                           ('/p/UlIljkVWqj73r6m3QXB1Lw/file', '/p/UlIljkVWqj73r6m3QXB1Lw/slides', '/big/page', '/p/x/y/file',
@@ -2329,16 +2338,19 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         streamed = await client.get('/pages/company/40000000-0000-4000-8000-0000000000c1/slides')
         self.assertEqual((streamed.headers['Content-Length'], len(await streamed.read())), (str(3 * 1024 * 1024), 3 * 1024 * 1024))
         from tenancy import admin_assistant_views, assistant_bot_views, published_pages
+        from workspaces.speech_transcription import MAX_CLIP_BYTES
         self.assertEqual(PUBLISHED_FILE_RESPONSE_LIMIT, published_pages.FILE_LIMIT)
         self.assertEqual({route: UPLOAD_LIMITS[route] for route in UPLOAD_LIMITS if not route.startswith('/company/s')
                           and route != '/company/plugin'},
                          {'/pages/published/api/publish': published_pages.REQUEST_LIMIT,
                           '/pages/published/api/publish-file': published_pages.FILE_LIMIT,
                           '/company/assistant/api/': admin_assistant_views.REQUEST_LIMIT,
-                          '/company/assistant/call/': assistant_bot_views.REQUEST_LIMIT})
+                          '/company/assistant/call/': assistant_bot_views.REQUEST_LIMIT,
+                          '/api/speech/transcribe': MAX_CLIP_BYTES})
         self.assertEqual([path for path, _ in received],
                          ['/company/security/api/logo/', '/company/security/', '/company/plugin',
-                          '/pages/published/api/publish', '/pages/published/api/publish-file', '/pages/published/api/publish'])
+                          '/pages/published/api/publish', '/pages/published/api/publish-file', '/pages/published/api/publish',
+                          '/api/speech/transcribe', '/pages/published/api/publish'])
 
     async def test_web_release_changes_keep_chat_stream_and_desktop_transport_open(self):
         """Real local HTTP/SSE/WebSocket; desktop echo and content authority are fakes. Each publish selects a new

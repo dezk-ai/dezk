@@ -190,6 +190,7 @@ They do not change the decisions above, except where a note says so.
   It already resolves a company key for the Models tab Test.
   It resolves the dictation key under the new key reason `speech.transcribe` and calls the provider; the web process never reads the key.
   The key store admits that reason only from the registry's identity.
+- The desktop edge admits the route's body up to 4 MiB and forwards its clip length and language headers on that path alone.
 - The clip length is the length that the browser states.
   It is an application guard; the host checks the byte size and the container signature itself.
 - An `openai-api` key goes only to the OpenAI API origin, and an OpenAI-compatible key needs its server URL.

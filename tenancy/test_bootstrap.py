@@ -384,6 +384,9 @@ class BootstrapTests(TestCase):
             self.assertEqual(send().status_code, 502)
             self.assertEqual([(record['outcome'], record.get('failure')) for record in records],
                              [('reserved', None), ('failed', 'key-refused'), ('reserved', None), ('unknown', None)])
+            # Each record of a clip names the same fields, so an edition's composer reads one shape.
+            self.assertEqual({frozenset(record) for record in records}, {frozenset(records[0])})
+            self.assertIn('text_chars', records[0])
             # An edition's allowance part: a malformed part refuses before any reservation; only a literal True admits
             # the clip; a clip that reached no provider gives its seconds back.
             class Allowance:
