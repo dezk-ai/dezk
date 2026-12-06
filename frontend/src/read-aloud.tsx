@@ -178,7 +178,8 @@ function play(reply: Reply, auto: boolean) {
       utterance.onend = utterance.onerror = () => {
         if (generation !== mine) return;
         speaking = null; automatic = null; changed();
-        if (auto) nextReply();
+        // The end of any reading, the member's Listen too, lets the next automatic reply start.
+        nextReply();
       };
     synth.speak(utterance);
   });

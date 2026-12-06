@@ -125,6 +125,19 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   expect(await said()).toEqual(['local:All done.', 'local:All done.', 'local:Second reply.']);
   await page.evaluate(() => (window as any).finish());
   expect(await said()).toEqual(['local:All done.', 'local:All done.', 'local:Second reply.']);
+  // A reply that completes while the member listens to another waits for the end of that reading.
+  const third = {...turn(4), state: 'admitted', outcome: 'incomplete', chunks: ['Third.']};
+  const done = [{...live, state: 'completed', outcome: 'completed', chunks: ['All done.']},
+    {...second, state: 'completed', outcome: 'completed', chunks: ['Second reply.']}];
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, third]);
+  await page.locator('.chat-listen').first().click();
+  const listened = (await said()).length;
+  expect(listened).toBeGreaterThan(3);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...third, state: 'completed', outcome: 'completed', chunks: ['Third reply.']}]);
+  expect((await said()).length).toBe(listened);
+  await page.evaluate(() => (window as any).finish());
+  expect((await said()).slice(listened)).toEqual(['local:Third reply.']);
   await page.evaluate(() => localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: false, voice: 'cloud'})));
   await page.locator('.history-scroll').evaluate(element => { element.scrollTop = element.scrollHeight; });
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-2'));
