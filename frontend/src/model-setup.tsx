@@ -583,10 +583,12 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         // is the one that was not there before; the form then reset to a new Anthropic model as if the save failed.
         const saved=box==='model-box-add'&&!failed
           ?next?.endpoints.find(item=>!before.has(item.id))??next?.endpoints.find(item=>item.id===editing?.id):undefined;
-        const savedKey=box==='model-key-add-section'&&!failed
+        // A key is saved when the snapshot holds a key that was not there before: the notice text does not decide it,
+        // so an unrecognized error keeps the form open with its message, and a key named "failed" is still saved.
+        const savedKey=box==='model-key-add-section'
           ?next?.model_keys?.find(item=>!beforeKeys.has(item.id)):undefined;
         if(box==='model-box-add')setForm(value=>({generation:value.generation+1,draft:null,editing:undefined}));
-        if(box==='model-key-add-section'&&!failed){
+        if(savedKey){
           target.reset();
           const details=document.querySelector<HTMLDetailsElement>('#model-key-add-section details');if(details)details.open=false;
         }
@@ -597,6 +599,8 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         }else if(savedKey){
           setNotice({text:text||`Key ${savedKey.name} added.`,box:'model-key-'+savedKey.id,error:false});
           openAfterRender.current='model-key-'+savedKey.id;
+        }else if(box==='model-key-add-section'){
+          setNotice({text:text||'The key was not saved. Check the form and try again.',box,error:true});
         }else setNotice({text,box,error:failed});
       }
     }catch{

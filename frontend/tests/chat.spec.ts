@@ -4391,8 +4391,23 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
   await page.getByLabel('Key type').selectOption('anthropic');
   await keys.getByLabel('Key name',{exact:true}).fill('Anthropic research');
   await keys.getByLabel('Secret',{exact:true}).fill('sk-ant-synthetic');
+  // A refusal the page has no words for keeps the form open with its message: only a new key closes it.
+  await page.evaluate(()=>{(window as any).bootstrapReply={snapshots:{},notices:{settings:'Enter the workspace that the key belongs to.'}};});
   await page.getByRole('button',{name:'Add key',exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>(window as any).submitted)).toEqual({action:'/keys/register',body:{csrfmiddlewaretoken:'csrf',provider:'anthropic',name:'Anthropic research',api_key:'sk-ant-synthetic'}});
+  await expect(page.locator('#model-key-add-section')).toContainText('Enter the workspace that the key belongs to.');
+  await expect(page.locator('#model-key-add-section > details')).toHaveAttribute('open','');
+  await expect(keys.getByLabel('Key name',{exact:true})).toHaveValue('Anthropic research');
+  // A saved key closes the form even when its name has a word such as "failed" in it.
+  await page.evaluate(()=>{
+    const setup=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
+    setup.model_keys=[...setup.model_keys,{id:'key-new',name:'failed experiments',provider:'anthropic',provider_label:'Anthropic',default:false,state:'active',version:1,key_id:'n',workspace:'',registered:'today by Admin',models:[],stale_models:[]}];
+    (window as any).bootstrapReply={snapshots:{model_setup:setup},notices:{settings:'Key failed experiments added.'}};
+  });
+  await keys.getByLabel('Key name',{exact:true}).fill('failed experiments');
+  await keys.getByLabel('Secret',{exact:true}).fill('sk-ant-synthetic');
+  await page.getByRole('button',{name:'Add key',exact:true}).click();
+  await expect(page.locator('#model-key-key-new')).toBeVisible();
   await expect(keys.getByLabel('Key name',{exact:true})).toHaveValue('');
   await expect(keys.getByLabel('Secret',{exact:true})).toHaveValue('');
   await expect(page.locator('#model-key-add-section > details')).not.toHaveAttribute('open','');
