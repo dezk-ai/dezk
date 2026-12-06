@@ -63,9 +63,12 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
       {id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', context: 1_000_000},
       {id: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash', context: 1_000_000},
     ]},
-  {id: 'bedrock', label: 'AWS Bedrock (API key)', kind: 'openai', url: 'https://bedrock-mantle.us-east-1.api.aws/v1',
-    help: 'Amazon Bedrock Mantle OpenAI-compatible endpoint. Change the AWS region if needed and use a Bedrock API key.',
-    models: []},
+  {id: 'bedrock', label: 'AWS Bedrock (API key)', kind: 'openai', url: 'https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1',
+    help: 'Amazon Bedrock OpenAI-compatible endpoint. Change the AWS region if needed (or use bedrock-mantle.<region>.api.aws/v1 for Mantle partner models) and use a Bedrock API key.',
+    models: [
+      {id: 'global.amazon.ergo-1.0', label: 'Amazon Ergo 1.0 (Global)', context: 1_000_000, output: 131_072},
+      {id: 'us.amazon.ergo-1.0', label: 'Amazon Ergo 1.0 (US)', context: 1_000_000, output: 131_072},
+    ]},
   {id: 'openrouter', label: 'OpenRouter', kind: 'openai', url: 'https://openrouter.ai/api/v1',
     help: 'OpenRouter unified API. Use an OpenRouter API key and a provider/model ID.',
     models: [

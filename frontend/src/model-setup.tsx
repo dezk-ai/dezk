@@ -98,7 +98,11 @@ function Registration({data,csrf,openKey,editing,draft,cancel}: {data: SetupSnap
   function chooseModel(id:string,owner=provider){
     const picked=owner.models.find(item=>item.id===id);
     setModel(id);
-    if(!picked){setDetails(true);return;}
+    if(!picked){
+      if(!named.current)setLabel('');
+      setContextTokens('');setOutputTokens('');typed.current=false;setSuggested(0);
+      setDetails(true);return;
+    }
     if(!named.current)setLabel(picked.label);
     const context=clamp(picked.context,data.bounds.context);
     setContextTokens(String(context));
@@ -360,8 +364,7 @@ function KeyChoice({data,provider,required,editing,drafted,onChange}: {data:Setu
 /** ADR 0199: the company's named keys; each rotates and retires on its own. */
 function NamedKeys({data,csrf,list,reopen}: {data:SetupSnapshot;csrf:string;list:string;reopen:string}) {
   const keys=data.model_keys||[];
-  return <>{keys.map(key=><NamedKeyRow key={key.id} named={key} data={data} csrf={csrf} list={list} reopen={reopen}/>)}
-    <ConnectorRow id="model-key-add-section" list={list} name="Add a key" glyph="+" status={{text:keys.length?'Keep one key for each server or provider account':'No company keys yet',tone:'off'}}>
+  return <><ConnectorRow id="model-key-add-section" list={list} name="Add a key" glyph="+" status={{text:keys.length?'Keep one key for each server or provider account':'No company keys yet',tone:'off'}}>
       <BoxNotice box="model-key-add-section"/>
       <p className="muted small">Each model uses one of these keys. A company can keep several keys of each type, for example one for each private server or provider account. Rotating or retiring a key changes only the models that use it. The default key of a type is preselected for new models and serves platform routes that have no model key. Secrets are never displayed or stored in browser state.</p>
       <form method="post" action={data.credential_actions.register} id="model-key-add-form" autoComplete="off">
@@ -371,7 +374,8 @@ function NamedKeys({data,csrf,list,reopen}: {data:SetupSnapshot;csrf:string;list
         <label htmlFor="model-key-add-name">Key name</label><input id="model-key-add-name" name="name" required maxLength={64} placeholder="Team vLLM"/>
         <label htmlFor="model-key-add-secret">Secret</label><input id="model-key-add-secret" name="api_key" type="password" required maxLength={4096} autoComplete="new-password" spellCheck={false}/>
         <button type="submit">Add key</button>
-      </form></ConnectorRow></>;
+      </form></ConnectorRow>
+    {keys.map(key=><NamedKeyRow key={key.id} named={key} data={data} csrf={csrf} list={list} reopen={reopen}/>)}</>;
 }
 const keyStatus=(named:NamedKey):Status=>{
   const facts=[named.provider_label,...named.default?['default']:[],named.state==='active'?`version ${named.version}`:'retired'].join(' · ');
@@ -382,6 +386,7 @@ function NamedKeyRow({named,data,csrf,list,reopen}: {named:NamedKey;data:SetupSn
   const [rotating,setRotating]=useState(false);
   const [renaming,setRenaming]=useState(false);
   const [deleting,setDeleting]=useState(false);
+  useEffect(()=>{setRotating(false);setRenaming(false);setDeleting(false);},[named.version,named.name,named.state]);
   const id=`model-key-${named.id}`;
   return <ConnectorRow id={id} list={list} name={named.name} glyph={named.name.trim().charAt(0).toUpperCase()} label={named.name} status={keyStatus(named)} open={named.stale_models.length>0||reopen===id}>
     <BoxNotice box={id}/>
@@ -557,7 +562,8 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     sessionStorage.removeItem(REOPEN);
     const box=target.closest('.connector')?.id||'';
     const body=new FormData(target,(event.nativeEvent as SubmitEvent).submitter ?? undefined);
-    const before=new Set(setup.endpoints.map(item=>item.id)),editing=form.editing;
+    target.querySelectorAll<HTMLInputElement>('input[type=password]').forEach(input=>{input.value='';});
+    const before=new Set(setup.endpoints.map(item=>item.id)),beforeKeys=new Set((setup.model_keys||[]).map(item=>item.id)),editing=form.editing;
     try{
       const posted=await fetch(target.action,{method:'POST',body,credentials:'same-origin',redirect:'manual'});
       if(posted.type!=='opaqueredirect'&&!posted.ok)throw new Error(String(posted.status));
@@ -571,17 +577,26 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         // The open form shows the error with the values it sent; a typed secret is not kept.
         setForm(value=>({generation:value.generation+1,draft:next.draft,editing:value.editing}));setNotice(null);
       }else{
-        const failed=/not saved|refused|failed|could not|couldn't|isn't|not available/i.test(text);
+        const failed=/not saved|refused|failed|could not|couldn't|isn't|not available|nothing was stored|already has that name/i.test(text);
         // Owner, 2026-11-12: a saved model closes the form and opens its own box, which says so.
         // Owner, 2026-11-13: saving an edit makes a new revision with a new ID, so the saved model
         // is the one that was not there before; the form then reset to a new Anthropic model as if the save failed.
         const saved=box==='model-box-add'&&!failed
           ?next?.endpoints.find(item=>!before.has(item.id))??next?.endpoints.find(item=>item.id===editing?.id):undefined;
+        const savedKey=box==='model-key-add-section'&&!failed
+          ?next?.model_keys?.find(item=>!beforeKeys.has(item.id)):undefined;
         if(box==='model-box-add')setForm(value=>({generation:value.generation+1,draft:null,editing:undefined}));
+        if(box==='model-key-add-section'&&!failed){
+          target.reset();
+          const details=document.querySelector<HTMLDetailsElement>('#model-key-add-section details');if(details)details.open=false;
+        }
         if(saved){
           const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;
           setNotice({text:`Model ${saved.label} ${editing?'saved':'added'}.`,box:'model-box-endpoint-'+saved.id,error:false});
           openAfterRender.current='model-box-endpoint-'+saved.id;
+        }else if(savedKey){
+          setNotice({text:text||`Key ${savedKey.name} added.`,box:'model-key-'+savedKey.id,error:false});
+          openAfterRender.current='model-key-'+savedKey.id;
         }else setNotice({text,box,error:failed});
       }
     }catch{

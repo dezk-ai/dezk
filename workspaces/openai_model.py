@@ -27,7 +27,7 @@ from .model_endpoint import OPENAI_API_BASE, endpoint_checked, endpoint_key_prov
 from .model_family import admin_efforts, with_sampling, with_turn_limits
 from .model_performance_timing import decoded_output, unobserved_output
 from .model_protocol import MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_TOOL_CALLS
-from .remote_llama import STREAM_LIMIT, RemoteLlamaProfileV2, RemoteLlamaTransport, SSEDecoder
+from .remote_llama import FRAME_LIMIT, STREAM_LIMIT, RemoteLlamaProfileV2, RemoteLlamaTransport, SSEDecoder, metadata_refusal
 
 # A Responses frame repeats a whole output item, and its terminal frame the whole
 # response, so a frame holds up to the answer and argument bounds.
@@ -338,8 +338,21 @@ class OpenAITransport(RemoteLlamaTransport):
         return decoder
 
     async def preflight(self, session):
-        if not listed_model(await self.metadata(session, openai_relative_path(self.endpoint['base_url'], 'models')),
-                            self.profile.model):
+        route = openai_relative_path(self.endpoint['base_url'], 'models')
+        async with session.get(self.config['base_url'] + route, headers=self._headers(),
+                               allow_redirects=False) as response:
+            if response.status in (404, 405):
+                # OpenAI-compatible servers such as AWS Bedrock Runtime (/openai/v1) omit
+                # GET /models; the chat/completions request itself enforces auth and model ID.
+                return
+            if response.status != 200:
+                raise metadata_refusal(response.status)
+            if (response.content_length or 0) > FRAME_LIMIT:
+                raise ProviderDenied('Remote model metadata oversized.')
+            body = await response.read()
+            if len(body) > FRAME_LIMIT:
+                raise ProviderDenied('Remote model metadata oversized.')
+        if not listed_model(json.loads(body), self.profile.model):
             raise DiagnosticDenied('model-not-served')
 
     async def events(self, payload, credential):

@@ -4125,7 +4125,16 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
     'Kimi (Moonshot)','DeepSeek','AWS Bedrock (API key)','OpenRouter','Google Gemini','Groq','xAI (Grok)','Mistral','Together AI',
     'Other OpenAI-compatible or self-hosted server']);
   await page.getByLabel('Provider').selectOption('bedrock');
-  await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://bedrock-mantle.us-east-1.api.aws/v1');
+  await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1');
+  await expect(page.getByLabel('Name shown to members')).toHaveValue('Amazon Ergo 1.0 (Global)');
+  await expect(page.getByLabel('Model ID')).toHaveValue('global.amazon.ergo-1.0');
+  await expect(page.getByLabel('Context window (tokens)')).toHaveValue('262144');
+  await expect(page.getByLabel('Maximum response (tokens)')).toHaveValue('4096');
+  await page.getByLabel('Provider').selectOption('gemini');
+  await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://generativelanguage.googleapis.com/v1beta/openai');
+  await expect(page.getByLabel('Name shown to members')).toHaveValue('');
+  await expect(page.getByLabel('Context window (tokens)')).toHaveValue('');
+  await expect(page.getByLabel('Maximum response (tokens)')).toHaveValue('');
   await page.getByLabel('Provider').selectOption('openrouter');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://openrouter.ai/api/v1');
   await page.getByLabel('Provider').selectOption('openai');
@@ -4347,6 +4356,7 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
     {id:'key-spark',name:'GPU vLLM',provider:'openai',provider_label:'OpenAI-compatible',default:true,state:'active',version:3,key_id:'spark',workspace:'gpu-lab',registered:'today by Admin',models:['Team vLLM','Qwen small'],stale_models:['Team vLLM','Qwen small']},
     {id:'key-lab',name:'lab vLLM',provider:'openai',provider_label:'OpenAI-compatible',default:false,deletable:true,state:'active',version:4,key_id:'lab',workspace:'lab',registered:'today by Admin',models:[],stale_models:[]}]);
   const keys=page.locator('#model-keys-section');
+  await expect(keys.locator('.connector').first()).toHaveAttribute('id','model-key-add-section');
   const spark=page.locator('#model-key-key-spark');
   await expect(spark.locator('details')).toHaveAttribute('open','');
   await expect(spark).toContainText('Team vLLM, Qwen small still use an earlier version and are unavailable.');
@@ -4360,6 +4370,7 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
   await lab.getByLabel('New secret for lab vLLM').fill('synthetic-rotated');
   await lab.getByRole('button',{name:'Save new version'}).click();
   await expect.poll(()=>page.evaluate(()=>(window as any).submitted)).toEqual({action:'/keys/register',body:{csrfmiddlewaretoken:'csrf',model_key:'key-lab',api_key:'synthetic-rotated'}});
+  await expect(lab.getByLabel('New secret for lab vLLM')).toHaveValue('');
   await lab.getByRole('button',{name:'Retire lab vLLM'}).click();
   await expect.poll(()=>page.evaluate(()=>(window as any).submitted)).toEqual({action:'/keys/disable',body:{csrfmiddlewaretoken:'csrf',model_key:'key-lab'}});
   // ADR 0199: rename and default change post only the key and the new value.
@@ -4382,6 +4393,9 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
   await keys.getByLabel('Secret',{exact:true}).fill('sk-ant-synthetic');
   await page.getByRole('button',{name:'Add key',exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>(window as any).submitted)).toEqual({action:'/keys/register',body:{csrfmiddlewaretoken:'csrf',provider:'anthropic',name:'Anthropic research',api_key:'sk-ant-synthetic'}});
+  await expect(keys.getByLabel('Key name',{exact:true})).toHaveValue('');
+  await expect(keys.getByLabel('Secret',{exact:true})).toHaveValue('');
+  await expect(page.locator('#model-key-add-section > details')).not.toHaveAttribute('open','');
   await page.setViewportSize({width:375,height:812});
   expect(await page.locator('#settings').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
 });
