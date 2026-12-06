@@ -3874,12 +3874,18 @@ test('Models registration shows one server type and posts its exact native field
 
 test('Models Authentication follows the exact OpenAI API URL and lists only keys of that type',async({page})=>{
   await modelsFlowShell(page,true,'add');
+  // Add a model sits at the top of the Models section, ahead of configured endpoints.
+  const boxOrder = await page.locator('.model-boxes > [id^="model-box-"]').evaluateAll(nodes => nodes.map(n => n.id));
+  expect(boxOrder.indexOf('model-box-add')).toBeLessThan(boxOrder.indexOf('model-box-endpoint-endpoint-1'));
   // The menu names providers, not wire protocols; OpenAI (GPT) fills the OpenAI API address.
   await expect(page.getByLabel('Provider').locator('option')).toHaveText(['Anthropic (Claude)','OpenAI (GPT)','Qwen (Alibaba Cloud)',
-    'Kimi (Moonshot)','DeepSeek','Your own server (vLLM, Ollama, llama.cpp)','Other OpenAI-compatible service']);
+    'Kimi (Moonshot)','DeepSeek','AWS Bedrock (API key)','xAI (Grok)','Mistral','Together AI',
+    'Other OpenAI-compatible or self-hosted server']);
+  await page.getByLabel('Provider').selectOption('bedrock');
+  await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://bedrock-mantle.us-east-1.api.aws/v1');
   await page.getByLabel('Provider').selectOption('openai');
   await expect(page.getByLabel('OpenAI (GPT) key')).toHaveValue('key-gpt');
-  await page.getByLabel('Provider').selectOption('other');
+  await page.getByLabel('Provider').selectOption('own');
   await expect(page.getByLabel('Other service or your own server key')).toBeVisible();
   await page.getByLabel('API address',{exact:true}).fill('https://api.openai.com/v1');
   await expect(page.getByLabel('OpenAI (GPT) key')).toHaveValue('key-gpt');

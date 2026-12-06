@@ -61,7 +61,7 @@ function Registration({data,csrf,openKey,editing,draft,cancel}: {data: SetupSnap
   const providers=MODEL_PROVIDERS.filter(item=>offered.has(item.kind)||item.servers?.some(server=>offered.has(server.kind)));
   // Owner, 2026-11-12: a provider first, then a popular model, which fills the connection.
   const savedKind=values?.kind || editing?.kind || '', savedUrl=values?.base_url ?? (editing ? apiAddress(editing.kind,editing.base_url) : '');
-  const [providerId,setProviderId]=useState(savedKind ? providerOf(savedKind,savedUrl) : providers[0]?.id || 'other');
+  const [providerId,setProviderId]=useState(savedKind ? providerOf(savedKind,savedUrl) : providers[0]?.id || 'own');
   const provider=MODEL_PROVIDERS.find(item=>item.id===providerId) || MODEL_PROVIDERS[MODEL_PROVIDERS.length-1];
   const [kind,setKind]=useState(savedKind || provider.kind);
   const [url,setUrl]=useState(savedKind ? savedUrl : provider.url);
@@ -588,13 +588,13 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     <ConnectorRow id="model-box-default" list={list} name="Company default" glyph="★" label="Company default" status={savedStatus} open={savedStatus.tone!=='ok'}>
       {saved}<ModelPicker snapshot={models} csrf={csrf}/></ConnectorRow>
     {setup&&<>{GROUP('Models')}
-      {setup.endpoints.map(endpoint=><ConnectorRow key={endpoint.id} id={'model-box-endpoint-'+endpoint.id} list={list} name={endpoint.label} label={endpoint.label}
-        glyph={<ModelLogo kind={endpoint.kind} model={endpoint.model} baseUrl={endpoint.base_url}/>} status={endpointStatus(endpoint)} open={reopen==='model-box-endpoint-'+endpoint.id}>
-        <EndpointCard endpoint={endpoint} data={setup} csrf={csrf} onEdit={edit} refreshed={refreshed}/></ConnectorRow>)}
       <ConnectorRow id="model-box-add" list={list} name={form.editing?`Edit ${form.editing.label}`:'Add a model'} glyph="+" open={setup.task==='add'||!!setup.draft}
         status={{text:form.editing?'Not saved yet':setup.endpoints.length?'Connect a provider or a model server':'No models added yet',tone:'off'}}>
         <BoxNotice box="model-box-add"/>
         <Registration key={`${form.editing?.id||'new'}-${form.generation}`} data={setup} csrf={csrf} openKey={openKey} editing={form.editing} draft={form.draft} cancel={cancel}/></ConnectorRow>
+      {setup.endpoints.map(endpoint=><ConnectorRow key={endpoint.id} id={'model-box-endpoint-'+endpoint.id} list={list} name={endpoint.label} label={endpoint.label}
+        glyph={<ModelLogo kind={endpoint.kind} model={endpoint.model} baseUrl={endpoint.base_url}/>} status={endpointStatus(endpoint)} open={reopen==='model-box-endpoint-'+endpoint.id}>
+        <EndpointCard endpoint={endpoint} data={setup} csrf={csrf} onEdit={edit} refreshed={refreshed}/></ConnectorRow>)}
       <div id="model-keys-section" className="connector-list">{GROUP('Company keys')}
         {setup.can_register_keys?<NamedKeys data={setup} csrf={csrf} list={list} reopen={reopen}/>
           :<p className="muted">Saving API keys isn't set up for your company. Ask whoever runs Dezk for your company.</p>}</div></>}

@@ -63,28 +63,37 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
       {id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', context: 1_000_000},
       {id: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash', context: 1_000_000},
     ]},
-  {id: 'own', label: 'Your own server (vLLM, Ollama, llama.cpp)', kind: 'openai', url: '',
-    help: 'A model server your company runs. Use the exact model name the server serves.',
+  {id: 'bedrock', label: 'AWS Bedrock (API key)', kind: 'openai', url: 'https://bedrock-mantle.us-east-1.api.aws/v1',
+    help: 'Amazon Bedrock OpenAI-compatible endpoint. Change the AWS region in the address if needed and use a Bedrock API key.',
+    models: []},
+  {id: 'xai', label: 'xAI (Grok)', kind: 'openai', url: 'https://api.x.ai/v1',
+    help: 'xAI API platform. Use an xAI API key and model ID.',
+    models: []},
+  {id: 'mistral', label: 'Mistral', kind: 'openai', url: 'https://api.mistral.ai/v1',
+    help: 'Mistral AI platform. Use a Mistral API key and model ID.',
+    models: []},
+  {id: 'together', label: 'Together AI', kind: 'openai', url: 'https://api.together.xyz/v1',
+    help: 'Together AI platform. Use a Together API key and model ID.',
+    models: []},
+  {id: 'own', label: 'Other OpenAI-compatible or self-hosted server', kind: 'openai', url: '',
+    help: 'Any hosted OpenAI-compatible service or a model server your company runs (vLLM, Ollama, llama.cpp). Use its API address and model ID.',
     models: [],
     servers: [
-      {kind: 'openai', label: 'vLLM or another OpenAI-compatible server', url: '', model: ''},
+      {kind: 'openai', label: 'OpenAI-compatible API (hosted or vLLM)', url: '', model: ''},
       {kind: 'ollama', label: 'Ollama', url: '', model: ''},
       {kind: 'llama-server', label: 'llama.cpp (llama-server)', url: '', model: ''},
     ]},
-  {id: 'other', label: 'Other OpenAI-compatible service', kind: 'openai', url: '',
-    help: 'Any hosted service with an OpenAI-compatible API. Use its API address and model ID.',
-    models: []},
 ];
 
-/** The provider an existing model matches, for an edit; `other` when none does. */
+/** The provider an existing model matches, for an edit; `own` when none does. */
 export function providerOf(kind: string, url: string): string {
   if (kind === 'anthropic') return 'anthropic';
   if (kind === 'ollama' || kind === 'llama-server') return 'own';
   let parsed: URL;
-  try { parsed = new URL(url); } catch { return 'other'; }
-  const found = MODEL_PROVIDERS.find(item => item.url && new URL(item.url).hostname === parsed.hostname);
-  if (found) return found.id;
-  // A plain-HTTP, private-address or local server is the company's own (vLLM and the like).
-  const own = parsed.protocol === 'http:' || /^(localhost|\d+\.\d+\.\d+\.\d+|\[.*\])$/.test(parsed.hostname);
-  return own ? 'own' : 'other';
+  try { parsed = new URL(url); } catch { return 'own'; }
+  const host = parsed.hostname.toLowerCase();
+  if ((host.startsWith('bedrock-mantle.') && host.endsWith('.api.aws'))
+      || (host.startsWith('bedrock') && host.endsWith('.amazonaws.com'))) return 'bedrock';
+  const found = MODEL_PROVIDERS.find(item => item.url && new URL(item.url).hostname === host);
+  return found ? found.id : 'own';
 }
