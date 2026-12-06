@@ -8,7 +8,7 @@ the other as a blank tab named People (2026-10-12).
 """
 
 TAB_LABELS = {
-    'overview': 'Overview', 'models': 'Models',
+    'overview': 'Overview', 'models': 'Models', 'voice': 'Voice',
     'connectors': 'Connectors', 'skills': 'Skills and plugins', 'network': 'Network',
     'people': 'People', 'groups': 'Groups', 'activity': 'Activity', 'security': 'Security',
 }

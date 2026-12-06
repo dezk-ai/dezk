@@ -1243,8 +1243,8 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
               {shell.company_tabs.includes('groups') && <button type="button" className="secondary small-button" onClick={() => setTab('groups')}>Set group model choices</button>}
             </div>
             <div id="model-setup-view"></div>
-            <div id="voice-settings-view"></div>
           </section>}
+          {shell.company_tabs.includes('voice') && <section id="settings-voice-tab" className="tab-panel" hidden={tab !== 'voice'}><div id="voice-settings-view"></div></section>}
           {shell.company_tabs.includes('connectors') && <section id="settings-connectors-tab" className="tab-panel" hidden={tab !== 'connectors'}><div id="connector-catalog-view"></div></section>}
           {shell.company_tabs.includes('skills') && <section id="settings-skills-tab" className="tab-panel" hidden={tab !== 'skills'}><p><a href="/skills/?scope=company&manage=1" target="_blank" rel="noopener noreferrer">Manage company skills</a></p><div id="company-plugins-view"></div></section>}
           {shell.company_tabs.includes('network') && <section id="settings-network-tab" className="tab-panel" hidden={tab !== 'network'}>

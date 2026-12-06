@@ -388,7 +388,10 @@ def home_context(request):
     overview = can_administer_network or can_register_keys or can_select_model
     company_tabs = [name for name, allowed in extended('company_tabs', {
         'overview': overview,
-        'models': can_select_model, 'connectors': bool(member and (C.CATALOG in permissions)), 'skills': bool(member and (C.CATALOG in permissions)),
+        'models': can_select_model,
+        # ADR 0305: dictation and the browser voices that read replies aloud.
+        'voice': can_select_model,
+        'connectors': bool(member and (C.CATALOG in permissions)), 'skills': bool(member and (C.CATALOG in permissions)),
         'network': can_administer_network, 'people': bool(member and (C.PEOPLE in permissions)),
         'groups': bool(member and (C.GROUPS in permissions)),
         # ADR 0178: presence and retention of the activity view, set by security administrators.
@@ -513,9 +516,9 @@ def home_context(request):
         context['groups_snapshot'] = None
     from .activity_settings import snapshot as activity_snapshot
     context['activity_snapshot'] = activity_snapshot(member) if 'activity' in company_tabs else None
-    # ADR 0305: the voice card of the Models tab.
+    # ADR 0305: the Voice tab of Admin.
     from .voice_settings import snapshot as voice_snapshot
-    context['voice_snapshot'] = voice_snapshot(member) if 'models' in company_tabs and member.has_capability(C.MODELS) else None
+    context['voice_snapshot'] = voice_snapshot(member) if 'voice' in company_tabs else None
     # The Security tab reads and writes through the Security page's own API.
     context['security_snapshot'] = ({'api': reverse('security-api')}
                                     if 'security' in company_tabs else None)

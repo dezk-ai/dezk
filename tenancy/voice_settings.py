@@ -1,7 +1,7 @@
 """A company's voice settings and the dictation route (ADR 0305).
 
 The chat page reads `shell(member)`: which browser voices it may offer for read-aloud, and whether dictation is on.
-A company administrator with the Models capability changes the settings on the Models tab.
+A company administrator with the Models capability changes the settings on the Voice tab of Admin.
 Read-aloud uses the browser's own speech synthesis; Dezk makes no network call for it.
 An online browser voice sends the reply text to the browser vendor, so a company can offer local voices only, or no
 browser voices.
@@ -120,7 +120,7 @@ def shell(member):
 
 
 def snapshot(member):
-    """The voice card of the Models tab."""
+    """The Voice tab of Admin."""
     from workspaces.model_endpoint import OPENAI_API_BASE
     row = _row(member.organization_id)
     keys = ModelKey.objects.filter(organization_id=member.organization_id, provider__in=KEY_KINDS).order_by('name')

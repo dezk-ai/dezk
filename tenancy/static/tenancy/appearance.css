@@ -2310,7 +2310,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .read-aloud-row { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 12px; align-items: center; margin: 10px 0; }
 .read-aloud-row select { max-width: 100%; min-height: 40px; }
 .read-aloud-auto { grid-template-columns: auto minmax(0, 1fr); }
-/* ADR 0305: the Voice rows of Admin › Models follow the company key rows above them. */
+/* ADR 0305: the rows of Admin › Voice look like the company key rows of Admin › Models. */
 .voice-settings { margin-top: 4px; }
 .voice-settings fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .voice-settings-form { display: flex; flex-direction: column; gap: 6px; }

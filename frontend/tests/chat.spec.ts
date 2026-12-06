@@ -1425,7 +1425,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   const snapshot = {browser_voices: 'local_and_online', dictation: false, key: '', base_url: '', model: '', working: false,
     browser_voice_choices: [{value: 'local_and_online', label: 'Local and online', help: 'Any voice of the browser.'},
       {value: 'local_only', label: 'Local only', help: 'Only voices on the device.'}, {value: 'off', label: 'Off', help: 'No Listen button.'}],
-    keys: [{id: 'k1', name: 'OPENAI 2', provider: 'openai-api', kind: 'OpenAI API'}], openai_api_base: 'https://api.openai.com',
+    keys: [{id: 'k1', name: 'OPENAI 2', provider: 'openai-api', kind: 'OpenAI API'}, {id: 'k2', name: 'spark02', provider: 'openai', kind: 'OpenAI-compatible'}],
+    openai_api_base: 'https://api.openai.com',
     suggested_models: {'openai-api': 'gpt-4o-mini-transcribe', openai: 'whisper-1'}};
   await page.evaluate(data => { const root = document.createElement('div'); root.id = 'voice-settings-view'; document.body.append(root);
     (window as any).PlatformChatView.mountVoiceSettings(root, data, 'csrf'); }, snapshot);
@@ -1434,7 +1435,17 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await dictationRow.locator('summary').click();
   const model = page.getByLabel('Transcription model');
   expect(await model.getAttribute('placeholder')).toBeNull();
-  await page.getByLabel('Key', {exact: true}).selectOption('k1');
+  // The filled model follows the key's provider until the administrator edits it.
+  const keyField = page.getByLabel('Key', {exact: true});
+  await keyField.selectOption('k1');
+  await expect(model).toHaveValue('gpt-4o-mini-transcribe');
+  await keyField.selectOption('k2');
+  await expect(model).toHaveValue('whisper-1');
+  await model.fill('large-v3');
+  await keyField.selectOption('k1');
+  await expect(model).toHaveValue('large-v3');
+  await model.fill('');
+  await keyField.selectOption('k2'); await keyField.selectOption('k1');
   await expect(model).toHaveValue('gpt-4o-mini-transcribe');
   await page.getByRole('button', {name: 'Turn dictation on'}).click();
   await expect(dictationRow.locator('.connector-status')).toHaveText('On · OPENAI 2 · gpt-4o-mini-transcribe');

@@ -1,10 +1,10 @@
-/* ADR 0305: the Voice card of the Models tab.
+/* ADR 0305: the Voice tab of Admin.
  * A company administrator turns dictation on and chooses its endpoint from the company's model keys: an OpenAI API
  * key, or an OpenAI-compatible key with the server's URL, and the transcription model. Dictation is off by default.
  * The administrator also chooses which browser voices the chat may use to read replies aloud. An online browser voice
  * sends the reply text to the browser vendor; "Local only" keeps it on the device, and "Off" removes Listen and
  * Auto-read replies. These are application guards, not boundaries. */
-import {useId, useState} from 'react';
+import {useId, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ConnectorRow, type Status} from './connector-row';
 import type {BrowserVoices} from './read-aloud';
@@ -17,7 +17,7 @@ export type VoiceSnapshot = {browser_voices: BrowserVoices; browser_voice_choice
 function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) {
   const [data, setData] = useState(initial), [busy, setBusy] = useState(false), [status, setStatus] = useState({text: '', row: ''});
   const [key, setKey] = useState(initial.key), [baseUrl, setBaseUrl] = useState(initial.base_url), [model, setModel] = useState(initial.model);
-  const list = useId();
+  const list = useId(), filled = useRef('');
   const chosen = data.keys.find(item => item.id === key);
   const saved = data.keys.find(item => item.id === data.key);
   async function save(change: Record<string, unknown>, done: string, row: string) {
@@ -39,19 +39,22 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
     : data.working ? {text: `On · ${saved?.name ?? 'key'} · ${data.model}`, tone: 'ok'} : {text: 'On, but cannot work now', tone: 'warn'};
   const voice = data.browser_voice_choices.find(choice => choice.value === data.browser_voices);
   const notice = (row: string) => status.row === row && status.text ? <p role="status" className="muted small">{status.text}</p> : null;
-  return <section className="voice-settings connector-list" aria-labelledby="voice-settings-title">
-    <h3 id="voice-settings-title" className="eyebrow connector-group">Voice</h3>
+  return <section className="voice-settings connector-list" aria-label="Voice">
     <ConnectorRow id="voice-dictation" list={list} name="Dictation" glyph="D" status={dictationStatus}>
       <p className="muted small">Members hold the microphone button to speak a message. Dezk sends each recording to the endpoint below with
         your company's key, puts the text in the message box for the member to check, and keeps no recording.</p>
-      {!data.keys.length && <p className="muted small" id="voice-no-key">Add an OpenAI API key or an OpenAI-compatible key under Company keys to use dictation.</p>}
+      {!data.keys.length && <p className="muted small" id="voice-no-key">Add an OpenAI API key or an OpenAI-compatible key in Admin › Models › Company keys to use dictation.</p>}
       <fieldset className="voice-settings-form" disabled={busy}>
         <label htmlFor="voice-key">Key</label>
         <select id="voice-key" value={key} onChange={event => {
           const next = data.keys.find(item => item.id === event.target.value);
           setKey(event.target.value);
-          // The suggestion is a value, never a placeholder that looks like one.
-          if (next && !model.trim()) setModel(data.suggested_models[next.provider] || '');
+          // The suggestion is a value, never a placeholder that looks like one. It follows the key's provider until the
+          // administrator edits it.
+          if (next && (!model.trim() || model === filled.current)) {
+            filled.current = data.suggested_models[next.provider] || '';
+            setModel(filled.current);
+          }
         }}>
           <option value="">Choose a key</option>
           {data.keys.map(item => <option key={item.id} value={item.id}>{item.name} ({item.kind})</option>)}</select>
