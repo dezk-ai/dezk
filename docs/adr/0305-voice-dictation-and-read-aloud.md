@@ -190,12 +190,15 @@ They do not change the decisions above, except where a note says so.
   It already resolves a company key for the Models tab Test.
   It resolves the dictation key under the new key reason `speech.transcribe` and calls the provider; the web process never reads the key.
   The key store admits that reason only from the registry's identity.
+- The desktop edge admits the route's body up to 4 MiB and forwards its clip length and language headers on that path alone.
+  It waits up to 50 seconds for the answer, longer than the 40-second wait for the speech service.
 - The clip length is the length that the browser states.
   It is an application guard; the host checks the byte size and the container signature itself.
 - An `openai-api` key goes only to the OpenAI API origin, and an OpenAI-compatible key needs its server URL.
   That URL can keep a path prefix, such as Groq's `https://api.groq.com/openai/v1`, and the clip goes to `audio/transcriptions` under it.
   The company's allowed model origins also apply to the dictation endpoint.
 - In the open edition there is no allowance.
+  The schema of an edition allowance is shared: `SpeechSetting.daily_minutes` (default 60 minutes, the owner's choice) and `SpeechUsage` (seconds per company and UTC day), which the open edition keeps empty.
   An edition extension can give a `speech_records` part that reserves and records each clip's seconds.
 - While the microphone records, read-aloud holds its queue; a transcript that returns after a switch of conversation is dropped.
 - The provider deadline covers the whole exchange, and at most two clips run in the registry at once.

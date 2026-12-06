@@ -321,8 +321,16 @@ class BootstrapTests(TestCase):
         foreign = ModelKey.objects.create(organization=self.stranger.organization, provider='openai-api', name='Theirs')
         records, answers = [], []
         registry = mock.patch('tenancy.voice_settings._registry', side_effect=lambda request: answers.pop(0)(request))
-        emit = mock.patch('tenancy.audit_sink.emit', side_effect=lambda record, required=False: records.append(record))
-        with registry as called, emit:
+        # The outcome fields of each record, before the tree composes them (audit_sink.composed): an edition with a
+        # composer makes its own record of the same fields.
+        # The emitter must receive each composed record, the reservation as required and before the registry call.
+        from tenancy import audit_sink
+        real, made, emitted = audit_sink.composed, [], []
+        compose = mock.patch('tenancy.audit_sink.composed', side_effect=lambda kind, fields, composer: (
+            records.append({'kind': kind, **fields}), made.append(real(kind, fields, composer)))[0] or made[-1])
+        emit = mock.patch('tenancy.audit_sink.emit',
+                          side_effect=lambda record, required=False: emitted.append((record, required, called.call_count)))
+        with registry as called, compose, emit:
             # Off by default: the route refuses before it reads the clip, reserves nothing and calls no provider.
             self.assertEqual(send().status_code, 404)
             snapshot = self.bootstrap()[1]['snapshots']['voice']
@@ -371,6 +379,7 @@ class BootstrapTests(TestCase):
                                                    'key': {'handle': str(version.handle), 'provider_workspace': 'w',
                                                            'key_id': 'openai-api', 'key_version': 1}})
             self.assertEqual([record['outcome'] for record in records], ['reserved', 'succeeded'])
+            self.assertEqual(emitted, [(made[0], True, 0), (made[1], False, 1)])
             self.assertEqual((records[1]['kind'], records[1]['clip_seconds'], records[1]['text_chars'], records[1]['member']),
                              ('speech.transcribe', 4, 25, str(self.member.pk)))
             self.assertNotIn('Friday', json.dumps(records))
@@ -384,6 +393,9 @@ class BootstrapTests(TestCase):
             self.assertEqual(send().status_code, 502)
             self.assertEqual([(record['outcome'], record.get('failure')) for record in records],
                              [('reserved', None), ('failed', 'key-refused'), ('reserved', None), ('unknown', None)])
+            # Each record of a clip names the same fields, so an edition's composer reads one shape.
+            self.assertEqual({frozenset(record) for record in records}, {frozenset(records[0])})
+            self.assertIn('text_chars', records[0])
             # An edition's allowance part: a malformed part refuses before any reservation; only a literal True admits
             # the clip; a clip that reached no provider gives its seconds back.
             class Allowance:

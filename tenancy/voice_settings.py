@@ -293,7 +293,9 @@ def speech_transcribe(request):
         return _refused('Dictation is not available right now. Try again, or type your message.', 503)
     fields = {'tenant': str(member.organization_id), 'member': str(member.pk), 'endpoint': endpoint['base_url'],
               'model': endpoint['model'], 'key_version': endpoint['key']['key_version'],
-              'clip_seconds': math.ceil(seconds), 'clip_bytes': size, 'request': base64.b32encode(os.urandom(10)).decode()}
+              'clip_seconds': math.ceil(seconds), 'clip_bytes': size, 'request': base64.b32encode(os.urandom(10)).decode(),
+              # Every record of a clip names the same fields, so an edition composer reads one shape; unused ones are None.
+              'failure': None, 'text_chars': None}
     try:
         audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'reserved'}, composer), required=True)
     except audit_sink.AuditUnavailable:

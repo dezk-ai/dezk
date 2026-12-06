@@ -44,7 +44,7 @@ EXTENSION_WRITE_TABLES = frozenset({
     'tenancy_policyteamadministrator', 'tenancy_priceagreement', 'tenancy_routedestinationcode',
     'tenancy_routeprivatedestination', 'tenancy_scimdirectory', 'tenancy_scopedcomputerauthoritywatermark',
     'tenancy_securityprofileapplication', 'tenancy_signindomain', 'tenancy_signupattempt', 'tenancy_signupcode',
-    'tenancy_signupconfirmation', 'tenancy_spendcappolicy', 'tenancy_vaultitem', 'tenancy_vaultitembot',
+    'tenancy_signupconfirmation', 'tenancy_speechusage', 'tenancy_spendcappolicy', 'tenancy_vaultitem', 'tenancy_vaultitembot',
     'tenancy_vaultsaverequest', 'tenancy_vaultsecret', 'workspaces_dispatch', 'workspaces_lifecyclecommand',
     'workspaces_workspacelease',
 })
