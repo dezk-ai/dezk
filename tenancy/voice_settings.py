@@ -55,6 +55,9 @@ FAILURE_TEXT = {
     'malformed': 'The speech service gave an answer that Dezk cannot read. Try again, or type your message.',
     'busy': 'Dictation is busy. Try again in a moment, or type your message.',
 }
+# The status of a provider failure: a proxy in front of Dezk (such as Cloudflare) replaces the body of a 502 or 504
+# with its own page, and the member then sees no reason; a 424 keeps the plain sentence.
+PROVIDER_FAILED = 424
 # Failure classes after which no provider call took place: the edition's allowance gives the seconds back.
 NO_CALL = ('key-unavailable', 'busy')
 
@@ -311,7 +314,7 @@ def speech_transcribe(request):
     except (ProviderDenied, OSError, ValueError) as exc:
         logger.warning('Dictation registry call failed: %s', type(exc).__name__)
         audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'unknown'}, composer))
-        return _refused(FAILURE_TEXT['unreachable'], 502)
+        return _refused(FAILURE_TEXT['unreachable'], PROVIDER_FAILED)
     finally:
         del clip
     if answer['outcome'] != 'succeeded':
@@ -319,7 +322,7 @@ def speech_transcribe(request):
             allowance.release(member.organization_id, math.ceil(seconds))
         audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'failed', 'failure': answer['failure']},
                                             composer))
-        return _refused(FAILURE_TEXT[answer['failure']], 502)
+        return _refused(FAILURE_TEXT[answer['failure']], PROVIDER_FAILED)
     text = answer['text']
     audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'succeeded', 'text_chars': len(text)},
                                         composer))

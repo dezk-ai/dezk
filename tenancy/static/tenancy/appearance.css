@@ -2310,15 +2310,18 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .read-aloud-row { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 12px; align-items: center; margin: 10px 0; }
 .read-aloud-row select { max-width: 100%; min-height: 40px; }
 .read-aloud-auto { grid-template-columns: auto minmax(0, 1fr); }
-.voice-settings { margin-top: 24px; }
-.voice-settings-choices { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
-.voice-settings-choices legend { font-weight: 600; margin-bottom: 6px; }
-.voice-settings-choice { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; }
+/* ADR 0305: the Voice rows of Admin › Models follow the company key rows above them. */
+.voice-settings { margin-top: 4px; }
+.voice-settings fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.voice-settings-form { display: flex; flex-direction: column; gap: 6px; }
+.voice-settings-form .muted.small { margin: 0; }
+.voice-settings-choices { display: flex; flex-direction: column; gap: 10px; }
+.voice-settings-choices legend { margin-bottom: 8px; padding: 0; }
+.voice-settings label.check { display: flex; align-items: flex-start; gap: 8px; line-height: 1.5; }
+.voice-settings label.check input[type=radio] { width: auto; flex: 0 0 auto; margin: 3px 0 0; }
 .composer-mic.recording { background: var(--danger, #b5482a); border-color: var(--danger, #b5482a); color: #fff; }
 .composer-mic { touch-action: none; user-select: none; -webkit-user-select: none; }
-.composer-dictation { flex-basis: 100%; order: -1; }
-.voice-settings-dictation { border: 0; padding: 0; margin: 0 0 18px; display: grid; gap: 8px; }
-.voice-settings-dictation legend { font-weight: 600; margin-bottom: 6px; }
-.voice-settings-field { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 12px; align-items: center; }
-.voice-settings-field input, .voice-settings-field select { min-height: 40px; max-width: 32rem; }
-.voice-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* A dictation notice takes its own line above the message box; the row wraps only while one shows. */
+.composer:has(.composer-dictation:not([hidden])) { flex-wrap: wrap; }
+.composer .composer-dictation { order: -1; flex: 1 0 100%; }
+.voice-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
