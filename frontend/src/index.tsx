@@ -10,6 +10,7 @@ import {TurnView, running, type ChatTurn, type TurnActions} from './turn';
 import {useApprovals} from './approvals';
 import {useServiceUnavailable} from './service-health';
 import {publishTurns} from './panes';
+import {followTurns} from './read-aloud';
 import {turnsAt, useMoment} from './moment';
 import {dayLabel, timeOfDay} from './time';
 import {Said, YOU} from './speaker';
@@ -193,6 +194,8 @@ export function mount(container: HTMLElement, options: Options) {
       root.render(<Conversation key={conversation} state={{conversation, turns, hasOlder, botNames, botName}} options={options}/>);
       // ADR 0178: the panes beside the chat follow the same turns.
       publishTurns(conversation, turns);
+      // ADR 0305: Auto-read follows every turn of the open conversation, mounted or not.
+      followTurns(conversation, turns as ChatTurn[]);
     },
     clear() { clearLocalNotices(); root.render(null); publishTurns('', []); },
   };
@@ -225,6 +228,8 @@ export {setAgentLookup} from './agent-directory';
 export {startApp} from './app';
 // ADR 0224: the shell's answer on interactive pages; app.tsx sets it at start.
 export {setPagesAllowed} from './page-preview';
+// ADR 0305: the shell's company browser voice setting; app.tsx sets it at start.
+export {setReadAloudCompany} from './read-aloud';
 export {mountAlertCenter} from './alert-center';
 export {mountAlertSettings} from './alert-settings';
 export {mountSharedFile} from './shared-file';

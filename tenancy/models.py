@@ -2631,6 +2631,28 @@ class WebSearchKey(models.Model):
         return f"{self.provider} web search key v{self.key_version} for {self.organization}"
 
 
+class SpeechSetting(models.Model):
+    """ADR 0305: a company's voice settings.
+
+    One row for each company. A company with no row has the defaults.
+    `browser_voices` says which browser voices the chat page offers for read-aloud: local and online voices, local
+    voices only, or none. An online voice sends the reply text to the browser vendor (ADR 0305 section 4a).
+    The setting is an application guard, not a boundary: a member can still use another reader on the page text.
+    """
+
+    class BrowserVoices(models.TextChoices):
+        LOCAL_AND_ONLINE = "local_and_online", "Local and online"
+        LOCAL_ONLY = "local_only", "Local only"
+        OFF = "off", "Off"
+
+    organization = models.OneToOneField(Organization, on_delete=models.PROTECT, primary_key=True,
+                                        related_name="speech_setting")
+    browser_voices = models.CharField(max_length=16, choices=BrowserVoices,
+                                      default=BrowserVoices.LOCAL_AND_ONLINE)
+    updated_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="speech_settings")
+    updated_at = models.DateTimeField(auto_now=True)
+
+
 class PlatformSkill(models.Model):
     """A public skill revision under ADR 0124. Files and provenance are immutable.
     This catalog carries no tenant identity or tenant-private files.

@@ -1,0 +1,240 @@
+# ADR 0305: Voice Dictation on the Host and Read-Aloud in the Browser
+
+- Status: Proposed; the owner answered its open decisions on 2026-12-05 (section "Owner decisions")
+- Date: 2026-12-05
+- Decision owners: Product owner, model and agent lane, control plane lane
+- Issue: An internal issue
+- Builds on: [ADR 0259](0259-host-runs-web-tools.md), [ADR 0243](0243-agentic-loop-on-the-host.md)
+- Related: ADR 0200 (not in this repository), ADR 0147 (not in this repository), ADR 0148 (not in this repository), ADR 0229 (not in this repository), ADR 0261 (not in this repository), ADR 0303 (not in this repository)
+
+## Scope
+
+This record adds voice to the chat.
+A member can speak a message to an agent instead of typing it.
+A member can hear an agent reply read aloud.
+The first slice is push-to-talk dictation and read-aloud.
+It is not a conversation mode: the member still sends each message.
+This record does not cover a realtime voice conversation, voice calls, voice in rooms, voice notes from connectors, or voice output that an agent makes as a file.
+It does not change the model, the guest, or the pinned Hermes runtime.
+
+## Context
+
+The roadmap row "Vision, image, video, and speech" waits until "a product workflow and supported model route are selected" (`docs/roadmap.md`).
+Members ask to talk to their agents, mostly on phones and when their hands are busy.
+
+Pinned Hermes 0.22.5 has full voice support, which Dezk does not use:
+
+- Speech to text is a function of the gateways, the CLI and the desktop app (`tools/transcription_tools.py`, `transcribe_audio`), not a model tool.
+  Its providers are local faster-whisper, OpenAI, Groq, Mistral, xAI, ElevenLabs and DeepInfra.
+- Text to speech is the model tool `text_to_speech` in the `tts` toolset (`tools/tts_tool.py`).
+  Its default provider, edge, sends the text to a Microsoft service with no key.
+- The messaging gateways transcribe incoming voice notes and can speak replies (`/voice on`).
+- The desktop app has audio routes and a realtime mode.
+  Its default `voice.client_direct=true` gives provider keys to the client (`tools/voice_client_config.py`).
+- A missing voice package is installed at first use (`pm/extras.py`), which in a guest is a network install.
+- The API server that Dezk drives reports `audio_api: False` and `realtime_voice: False` (`gateway/platforms/api_server.py`).
+
+Dezk blocks the `tts` toolset (`guest/hermes/bootstrap.py`, `PROHIBITED_TOOLSETS`).
+The guest has no speech packages, and its environment has no provider keys.
+The chat UI plays audio files but has no microphone or speech code.
+
+The Hermes voice paths do not fit the Dezk rules:
+
+- Company model keys stay on the host (bring-your-own keys, ADR 0200); the guest never holds them.
+- Guest networking passes through the host egress policy; a first-use package install or a direct provider call from the guest is new egress.
+- Client-direct voice gives a key to the browser.
+- A voice turn that starts the member's computer only to transcribe a clip wastes a boot.
+
+ADR 0259 moved web search to the host for the same reasons.
+
+## Decision
+
+### 1. Dictation runs on the host
+
+The browser records a clip and sends it to a new authenticated chat route.
+A host speech service turns the clip into text with the company's own key and returns the text.
+The text goes into the composer, and the member reads, edits and sends it as an ordinary message.
+The model receives text only.
+No guest code and no Hermes code take part, and a dictation does not start the computer.
+
+### 2. Endpoint from the company's registered keys
+
+A company administrator turns dictation on and chooses its endpoint from the company's registered model keys.
+Dictation is off by default.
+The first slice accepts an `openai-api` key and an OpenAI-compatible endpoint that serves `/v1/audio/transcriptions`, which covers OpenAI, Groq and a self-hosted whisper server.
+The endpoint, the model name and the key handle are settings; the key bytes stay in the model-provider key store.
+No platform-held key or platform model is added, because ADR 0200 removed platform models.
+
+### 3. The route
+
+The route takes one clip of at most 120 seconds and at most 4 MiB, in a WebM/Opus or MP4/AAC container.
+It refuses a clip from a member whose company has dictation off, before any audio is read.
+For each clip it does these steps in order:
+
+1. Authorize the member and the conversation as a chat submit does.
+2. Reserve audit capacity, then check the company's speech allowance (section 5).
+3. Call the provider with a deadline of 30 seconds.
+4. Record the exact outcome: member, company, endpoint, model, clip seconds, result size, and success or the failure class.
+5. Discard the audio.
+
+The audit record holds no audio and no transcript.
+The transcript reaches the conversation record only if the member sends it.
+
+### 4. Read-aloud in the browser
+
+Each agent reply gets a "Listen" control.
+The first slice uses the browser's own speech synthesis (`speechSynthesis`) with no network call from Dezk.
+The browser itself can send the text to its vendor (section 4a).
+Provider speech output on the host, with the same key, audit and allowance rules, is slice 2.
+
+A member can turn on "Auto-read replies" (owner, 2026-12-05).
+Then the browser reads each new agent reply aloud when the reply is complete, with the same `speechSynthesis` voice.
+The member still speaks with the push-to-talk button and still sends each message.
+
+- The setting is a browser preference of the member on that device, kept under the member's local storage key, with no server setting and no host code.
+- The browser reads only a reply that completes while the conversation is open: not the history, a reply in another conversation, or a room message from another member.
+- The speech text comes from the reply's markdown with the rules of the Hermes desktop app (`apps/desktop/src/lib/speech-text.ts`, `sanitizeTextForSpeech`): code blocks, URLs, file paths, identifiers and emoji are silent, a link becomes its text, a table becomes a short summary, and a colon at the end of a line becomes a stop.
+  Silence, not an English placeholder word, keeps the speech right for a voice in another language.
+- The text is spoken in sentence parts of about 200 characters, because some browsers stop a long utterance.
+- Speech stops when the member presses the microphone button, types in the composer, switches conversation, presses "Stop reading", or leaves the page, so a reply is not recorded into a dictation.
+- The browser starts speech only after a click by the member on that page; turning the setting on is that click.
+- On a phone the browser speaks only after a tap on that page, also for a reply that arrives later.
+  Turning the setting on and each tap on "Send" start an empty utterance, so the next reply can be spoken.
+  The provider voice of slice 2 plays its audio under the same rule.
+- iOS stops browser speech when the screen locks or the member opens another app; the next reply is spoken when the page is in front again.
+- Where the browser has no `speechSynthesis`, the setting is not shown.
+
+### 4a. Local and online browser voices
+
+A browser voice is local or online (`SpeechSynthesisVoice.localService`).
+A local voice speaks on the device.
+An online voice sends the reply text to the browser vendor, with no company contract, no key and no Dezk audit.
+A prototype on 2026-12-05 found these voices:
+
+| Browser | Local voices | Online voices |
+| --- | --- | --- |
+| Chrome on Linux | none | all 19 voices (Google) |
+| Chrome on macOS and Windows | the operating system voices | Google voices |
+| Edge on Windows | Microsoft voices of low quality | Microsoft "Natural" voices of high quality |
+| Safari on macOS and iOS | Apple voices; "Enhanced" and "Premium" voices after a download | none |
+| Chrome on Android | the voices of the speech engine of the phone, after a download | some engine voices |
+| Firefox | the operating system voices | none |
+
+Only the Chrome on Linux row was measured; the other rows come from the browser documentation and are not measured.
+
+Dezk does these things:
+
+- The default voice is a local voice in the language of the member's browser.
+  If there is no local voice in that language, the default is the browser default voice.
+- The voice list marks each online voice "online", with a short text that the reply text goes to the browser vendor.
+- A company administrator sets "Browser voices" for the company: "Local and online" (the default), "Local only", or "Off".
+  With "Local only", the page does not offer an online voice; if the device has no local voice, "Listen" and "Auto-read replies" are not shown.
+  With "Off", the page shows neither.
+- A company that needs good voices with no browser vendor uses the provider voice of slice 2, with the company's key, audit and allowance.
+
+"Browser voices" is a company setting in the shared core, as the dictation switch is.
+An install policy that forces it for each company is part of the Enterprise extension (section 7).
+The setting is an application guard: a member can still use a reader of the operating system or another browser on the page text.
+
+### 5. Allowance and cost
+
+Each company has a daily allowance of dictated seconds, set by an administrator.
+The service refuses a clip that would pass the allowance, before the provider call.
+The provider bills the company's own key, as for model turns.
+Dictated minutes appear in the company usage report.
+They do not count against the spend caps of ADR 0148 until a price table for audio exists (owner, 2026-12-05).
+
+### 6. Microphone permission
+
+The app pages send `Permissions-Policy: microphone=(self)`.
+The browser asks the member for the microphone at the first press of the button.
+A refusal shows a plain message and keeps typing available.
+
+### 7. Editions
+
+The owner confirmed this split on 2026-12-05.
+Speech itself is open; the governance around it is commercial.
+
+The shared core, in Community and Enterprise:
+
+- browser read-aloud, "Listen" and "Auto-read replies";
+- dictation: the microphone button, the host route and the speech service;
+- provider speech output on the host for talk-back (slice 2) and Slack voice notes (slice 3), with the company's own key.
+
+The Enterprise extension:
+
+- the daily allowance of dictated and spoken seconds for each company;
+- the dictated and spoken minutes in the usage report, and the spend caps when a price table for audio exists;
+- an install policy for each company, for example voice off, or only one self-hosted endpoint.
+
+The core has one extension point that checks the allowance and records the usage, as web search does (ADR 0259); in Community it has no effect.
+A realtime conversation mode (slice 4) is decided in its own record, which also decides its edition.
+
+### 8. Host code, not a skill
+
+The owner rule is to add a feature as a skill where a skill can do it.
+A skill cannot use the member's microphone or a host-held company key, so dictation is host code.
+Guidance on how an agent answers a dictated message can be a skill later.
+
+## Control classification
+
+- The member and conversation check of the route is an application guard.
+- The key separation is the existing model-provider key store boundary; the browser and the guest never receive a key.
+- The audit reservation before the provider call follows the non-negotiable audit rule.
+- The allowance is an application guard, not a boundary.
+- Browser read-aloud is a client convenience with no Dezk network effect.
+  An online browser voice sends the reply text to the browser vendor; "Local only" is an application guard against that, not a boundary.
+- This record does not claim that a provider keeps or deletes audio; that depends on the company's provider contract.
+
+## Consequences
+
+- Members can dictate on phones and desktops without a new model route.
+- Dictation works when the computer is asleep.
+- Each company needs a key that serves speech to text; an Anthropic-only company has no dictation until it adds one.
+- A dictated message is an ordinary text message in the conversation, audit and retention (ADR 0229).
+- The `tts` toolset stays blocked in the guest.
+
+## Slices
+
+1. Dictation: company setting and endpoint choice, the composer microphone button, the host route and service with audit and allowance, browser read-aloud with "Auto-read replies" and the "Browser voices" setting, the microphone permission header.
+2. Provider speech output on the host for "Listen", with the same rules.
+3. Voice notes from Slack (ADR 0261) through the same service.
+4. A realtime conversation mode, only after a separate decision record.
+
+## Rejected defaults
+
+- Hermes speech in the guest: it needs keys or new egress in the guest and starts the computer.
+- Hermes client-direct voice: it gives a provider key to the browser.
+- The browser Web Speech recognition API: Chrome sends the audio to Google with no company key, no audit and no allowance, and Firefox does not have it.
+- The edge text-to-speech default: it sends reply text to a Microsoft service with no company contract.
+- Model-native audio input or a WebRTC realtime session in the first slice: it ties voice to one or two providers, is priced per minute outside the token ledger, and in the WebRTC form the audio goes from the browser to the provider outside host audit.
+
+## Owner decisions
+
+The owner answered the open decisions on 2026-12-05:
+
+1. The first slice is dictation with browser read-aloud; provider speech output stays slice 2.
+2. Dictation reuses the `openai-api` and OpenAI-compatible key kinds; no speech provider kind is added.
+3. Dezk offers no shared local whisper endpoint; ADR 0200 stays as it is. The dev environment uses a company key, and an administrator can choose a self-hosted whisper server as an OpenAI-compatible endpoint.
+4. A sent dictated message is ordinary text, with no dictated mark; the audit record of the transcription call stays.
+5. The transcript always goes into the composer for review; there is no option to send it at once.
+6. A daily allowance of dictated seconds limits each company, and the usage report shows the minutes; they do not count against the ADR 0148 spend caps in slice 1.
+7. A realtime conversation mode stays on the roadmap as slice 4, after its own decision record and after dictation is in use.
+8. Slice 1 includes "Auto-read replies": the browser reads each completed agent reply aloud with its own voice. A hands-free mode that sends without review is not part of it.
+9. Speech is open and its governance is commercial (decision 7): read-aloud, dictation and provider speech output are in the core; allowances, usage reporting, spend caps and the per-company install policy are in the Enterprise extension.
+10. The owner judged the quality of dictation and voices in the prototype as good (2026-12-06), and accepted section 4a: a local voice first, online voices marked, the company "Browser voices" setting, and the first-tap rule for phones.
+
+## Required behavioral tests
+
+- A clip from a member of a company with dictation off is refused before the provider is called, and no audit record of a provider call exists.
+- A clip that passes the daily allowance is refused before the provider is called.
+- A successful clip returns the provider text, records one audit outcome with no audio and no transcript, and keeps no audio file on the host.
+- A provider timeout or error records the failure class and returns a plain message; the composer keeps any text the member typed.
+- A member of company A cannot use company B's endpoint or key, and a request that names another conversation is refused as not found.
+- A clip over 120 seconds or 4 MiB, or in another container, is refused before the provider is called.
+- The model request of a sent dictated message contains text only.
+- The app pages send `Permissions-Policy: microphone=(self)`.
+- "Listen" on a reply makes no request from the page to Dezk or a provider.
+- The default voice is a local voice in the browser language when one exists, and the voice list marks each online voice.
+- With "Browser voices" set to "Local only", the page offers no online voice; with "Off", it shows no "Listen" and no "Auto-read replies".
+- With "Auto-read replies" on, a reply that completes in the open conversation is spoken in parts with its code blocks and URLs silent, a reply in the history or another conversation is not spoken, and pressing the microphone button stops the speech before recording starts.

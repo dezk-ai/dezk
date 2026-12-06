@@ -6,6 +6,7 @@ import {flushSync} from 'react-dom';
 import {useServiceUnavailable} from './service-health';
 import type {StartNote} from './typing-start';
 import {getMoment, setMoment} from './moment';
+import {primeSpeech, stopReading} from './read-aloud';
 import {PastNote} from './timeline';
 import {commands, CommandRefused, type CommandAction, type CommandAnswer, attachSkill, done, parseCommand, runCommand, setCommandHandler, skillCommands, skillMark, skillMessage,
   subscribeSkillCommands, suggestions, type CommandSpec} from './chat-commands';
@@ -183,6 +184,8 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   async function send() {
     const value = draft.current;
     if (disabled || offline || pending.current || commandRunning.current || !value.trim()) return;
+    // ADR 0305: the tap on Send lets a phone speak the reply that arrives later.
+    primeSpeech();
     // A refused start is shown once; the next send takes it away.
     if (startNote?.refused) setStartNote(null);
     recall.current = null;
@@ -288,7 +291,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       // ADR 0202: a multi-line field keeps the textbox role; the list is announced through these and the status.
       aria-autocomplete="list" aria-controls={listOpen ? 'chat-commands' : undefined}
       aria-activedescendant={highlighted ? 'chat-command-' + highlighted.name : undefined} aria-describedby="chat-command-status"
-      onChange={e => {change(e.target.value); recall.current = null; setDismissed(false); setActive(0); if (notice && notice.tone !== 'success') setNotice(null);
+      onChange={e => {stopReading(); change(e.target.value); recall.current = null; setDismissed(false); setActive(0); if (notice && notice.tone !== 'success') setNotice(null);
         if (accepting && e.target.value.trim()) actions.warmup?.();}}
       onPaste={e => {
         // Files on the clipboard attach; any text on it still pastes as text.

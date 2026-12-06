@@ -2305,3 +2305,12 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 /* The owner (2026-11-17): Stop is in the alert colour. */
 .composer #stop-chat { background: var(--fail); border-color: var(--fail); color: #fff; }
 .composer #stop-chat.secondary { background: transparent; color: var(--fail); }
+/* ADR 0305: read-aloud and the company voice card. */
+.chat-listen[aria-pressed="true"] { color: var(--accent); }
+.read-aloud-row { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 12px; align-items: center; margin: 10px 0; }
+.read-aloud-row select { max-width: 100%; min-height: 40px; }
+.read-aloud-auto { grid-template-columns: auto minmax(0, 1fr); }
+.voice-settings { margin-top: 24px; }
+.voice-settings-choices { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
+.voice-settings-choices legend { font-weight: 600; margin-bottom: 6px; }
+.voice-settings-choice { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; }
