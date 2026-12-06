@@ -107,7 +107,7 @@ test.beforeEach(async ({context}) => {
 });
 // docs/editions.md: three of these tabs are unknown names, so the open edition has no such tab, even when the shell
 // lists it.
-const ALL_TABS = ['overview', 'reports', 'planner', 'models', 'connectors', 'skills', 'network', 'people', 'groups', 'activity', 'security', 'archive'];
+const ALL_TABS = ['overview', 'reports', 'planner', 'models', 'voice', 'connectors', 'skills', 'network', 'people', 'groups', 'activity', 'security', 'archive'];
 const SHOWN_TABS: string[] = [...TABS];
 test('every allowed Admin tab activates its rendered panel and server-supplied label', async ({page}) => {
   const data = bootstrap();
@@ -127,7 +127,7 @@ test('every allowed Admin tab activates its rendered panel and server-supplied l
     // docs/editions.md (amendment of 2026-11-26): the extension renders the panels of its own tabs (slot settings.tab), and the
     // open edition, whose server never lists those tabs, has only the panels of its own tabs.
     const panel = page.locator(`#settings-${name}-tab`),
-      rendered = ['overview', 'models', 'connectors', 'skills', 'network', 'people', 'groups', 'activity', 'security'].includes(name);
+      rendered = ['overview', 'models', 'voice', 'connectors', 'skills', 'network', 'people', 'groups', 'activity', 'security'].includes(name);
     await expect(panel).toHaveCount(rendered ? 1 : 0);
     if (rendered) await expect(panel).toHaveJSProperty('hidden', false);
   }

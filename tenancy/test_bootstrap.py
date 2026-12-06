@@ -388,9 +388,9 @@ class BootstrapTests(TestCase):
             records.clear()
             answers.append(lambda request: {'outcome': 'failed', 'failure': 'key-refused'})
             response = send()
-            self.assertEqual((response.status_code, 'company key' in response.json()['error']), (502, True))
+            self.assertEqual((response.status_code, 'company key' in response.json()['error']), (424, True))
             answers.append(lambda request: (_ for _ in ()).throw(OSError('down')))
-            self.assertEqual(send().status_code, 502)
+            self.assertEqual(send().status_code, 424)
             self.assertEqual([(record['outcome'], record.get('failure')) for record in records],
                              [('reserved', None), ('failed', 'key-refused'), ('reserved', None), ('unknown', None)])
             # Each record of a clip names the same fields, so an edition's composer reads one shape.
@@ -422,7 +422,7 @@ class BootstrapTests(TestCase):
             part = Allowance(True)
             answers.append(lambda request: {'outcome': 'failed', 'failure': 'busy'})
             with only(part):
-                self.assertEqual(send().status_code, 502)
+                self.assertEqual(send().status_code, 424)
             self.assertEqual(part.calls, [('reserve', 4), ('release', 4)])
             # An audit sink that refuses the reservation stops the clip before the registry.
             calls = called.call_count

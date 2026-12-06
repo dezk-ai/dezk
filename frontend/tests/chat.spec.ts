@@ -1306,6 +1306,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     };
   });
   await shell(page);
+  await page.addStyleTag({content: script('appearance.css')});
   const posts: {type: string; seconds: number; body: number[]}[] = [];
   const answers: {status: number; body: unknown; gate?: Promise<void>}[] = [];
   await page.route('**/api/speech/transcribe', async route => {
@@ -1355,13 +1356,16 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(input).toHaveValue('Note: book the room for Friday ');
   expect(posts).toHaveLength(1);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  answers.push({status: 502, body: {error: 'The speech service refused the company key. Ask your company administrator to check the dictation key.'}});
+  answers.push({status: 424, body: {error: 'The speech service refused the company key. Ask your company administrator to check the dictation key.'}});
   await page.keyboard.down('Space');
   await expect(mic).toHaveAttribute('aria-pressed', 'true');
   await page.waitForTimeout(450);
   await page.keyboard.up('Space');
   await expect(status).toHaveText(/refused the company key/);
   await expect(input).toHaveValue('Note: book the room for Friday ');
+  // The notice takes its own line above the message box, which keeps its width.
+  const [notice, field] = [(await status.boundingBox())!, (await input.boundingBox())!];
+  expect([notice.y + notice.height <= field.y, field.width > 200]).toEqual([true, true]);
   // A tap too short to hold speech, and a blocked microphone, send nothing and say what to do.
   await mic.click();
   await expect(status).toHaveText('Hold the microphone button while you speak.');
@@ -1412,6 +1416,43 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   expect(await page.evaluate(() => [(window as any).opened, (window as any).tracksStopped]))
     .toEqual(await page.evaluate(() => [(window as any).opened, (window as any).opened]));
   expect(posts).toHaveLength(3);
+  // The administrator's Voice rows: choosing a key fills the suggested model as a value, and a radio sits by its label.
+  const saves: unknown[] = [];
+  await page.route('**/company/voice-settings', async route => {
+    const change = route.request().postDataJSON(); saves.push(change);
+    await route.fulfill({json: {...snapshot, ...change, dictation: true, working: true}});
+  });
+  const snapshot = {browser_voices: 'local_and_online', dictation: false, key: '', base_url: '', model: '', working: false,
+    browser_voice_choices: [{value: 'local_and_online', label: 'Local and online', help: 'Any voice of the browser.'},
+      {value: 'local_only', label: 'Local only', help: 'Only voices on the device.'}, {value: 'off', label: 'Off', help: 'No Listen button.'}],
+    keys: [{id: 'k1', name: 'OPENAI 2', provider: 'openai-api', kind: 'OpenAI API'}, {id: 'k2', name: 'spark02', provider: 'openai', kind: 'OpenAI-compatible'}],
+    openai_api_base: 'https://api.openai.com',
+    suggested_models: {'openai-api': 'gpt-4o-mini-transcribe', openai: 'whisper-1'}};
+  await page.evaluate(data => { const root = document.createElement('div'); root.id = 'voice-settings-view'; document.body.append(root);
+    (window as any).PlatformChatView.mountVoiceSettings(root, data, 'csrf'); }, snapshot);
+  const dictationRow = page.locator('#voice-dictation');
+  await expect(dictationRow.locator('.connector-status')).toHaveText('Off');
+  await dictationRow.locator('summary').click();
+  const model = page.getByLabel('Transcription model');
+  expect(await model.getAttribute('placeholder')).toBeNull();
+  // The filled model follows the key's provider until the administrator edits it.
+  const keyField = page.getByLabel('Key', {exact: true});
+  await keyField.selectOption('k1');
+  await expect(model).toHaveValue('gpt-4o-mini-transcribe');
+  await keyField.selectOption('k2');
+  await expect(model).toHaveValue('whisper-1');
+  await model.fill('large-v3');
+  await keyField.selectOption('k1');
+  await expect(model).toHaveValue('large-v3');
+  await model.fill('');
+  await keyField.selectOption('k2'); await keyField.selectOption('k1');
+  await expect(model).toHaveValue('gpt-4o-mini-transcribe');
+  await page.getByRole('button', {name: 'Turn dictation on'}).click();
+  await expect(dictationRow.locator('.connector-status')).toHaveText('On · OPENAI 2 · gpt-4o-mini-transcribe');
+  expect(saves).toEqual([{dictation: true, key: 'k1', base_url: '', model: 'gpt-4o-mini-transcribe'}]);
+  await page.locator('#voice-read-aloud summary').click();
+  const [radio, words] = [(await page.getByRole('radio', {name: /Local only/}).boundingBox())!, (await page.getByText('Local only', {exact: true}).boundingBox())!];
+  expect([Math.abs(radio.y + radio.height / 2 - (words.y + words.height / 2)) < 12, radio.x + radio.width <= words.x]).toEqual([true, true]);
 });
 
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {
