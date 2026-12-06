@@ -134,6 +134,14 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         self.assertEqual((await asyncio.to_thread(probe, target, credential=SECRET))['outcome'], 'unreachable')
         self.chat_error, self.chat_status = None, 400
         self.assertEqual((await self.events())[-1]['type'], 'response.completed')
+        # Large /models catalogs (e.g. OpenRouter ~900 KiB) exceed FRAME_LIMIT (64 KiB)
+        # and are bounded by PROBE_LIMIT (2 MiB) to match probe().
+        self.status = 200
+        self.models = {'data': [{'id': ENDPOINT['model'], 'pad': 'x' * 80_000}]}
+        self.assertEqual((await self.events())[-1]['type'], 'response.completed')
+        self.models = {'data': [{'id': ENDPOINT['model'], 'pad': 'x' * (2 * 1024 * 1024)}]}
+        with self.assertRaises(ProviderDenied):
+            await self.events()
 
     async def test_fragmented_tool_calls_feed_a_followup_round(self):
         self.context['tools'] = [TOOL]

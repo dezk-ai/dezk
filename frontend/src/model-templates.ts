@@ -74,7 +74,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     models: [
       {id: 'anthropic/claude-sonnet-4.5', label: 'OpenRouter: Claude Sonnet 4.5', context: 1_000_000, output: 64_000},
       {id: 'openai/gpt-5', label: 'OpenRouter: GPT-5', context: 400_000, output: 128_000},
-      {id: 'deepseek/deepseek-r1', label: 'OpenRouter: DeepSeek R1', context: 163_840},
+      {id: 'deepseek/deepseek-v4-pro', label: 'OpenRouter: DeepSeek V4 Pro', context: 1_048_576},
     ]},
   {id: 'gemini', label: 'Google Gemini', kind: 'openai', url: 'https://generativelanguage.googleapis.com/v1beta/openai',
     help: 'Google AI Studio OpenAI-compatible endpoint. Use a Gemini API key and a current Gemini model ID.',

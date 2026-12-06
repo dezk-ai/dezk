@@ -23,11 +23,11 @@ from dataclasses import replace
 from .anthropic_model import AnthropicCredentialResolver, _credential, tool_aliases
 from .denials import DiagnosticDenied
 from .firecracker import ProviderDenied
-from .model_endpoint import OPENAI_API_BASE, endpoint_checked, endpoint_key_provider, listed_model, openai_relative_path
+from .model_endpoint import OPENAI_API_BASE, PROBE_LIMIT, endpoint_checked, endpoint_key_provider, listed_model, openai_relative_path
 from .model_family import admin_efforts, with_sampling, with_turn_limits
 from .model_performance_timing import decoded_output, unobserved_output
 from .model_protocol import MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_TOOL_CALLS
-from .remote_llama import FRAME_LIMIT, STREAM_LIMIT, RemoteLlamaProfileV2, RemoteLlamaTransport, SSEDecoder, metadata_refusal
+from .remote_llama import STREAM_LIMIT, RemoteLlamaProfileV2, RemoteLlamaTransport, SSEDecoder, metadata_refusal
 
 # A Responses frame repeats a whole output item, and its terminal frame the whole
 # response, so a frame holds up to the answer and argument bounds.
@@ -347,11 +347,15 @@ class OpenAITransport(RemoteLlamaTransport):
                 return
             if response.status != 200:
                 raise metadata_refusal(response.status)
-            if (response.content_length or 0) > FRAME_LIMIT:
+            if (response.content_length or 0) > PROBE_LIMIT:
                 raise ProviderDenied('Remote model metadata oversized.')
-            body = await response.read()
-            if len(body) > FRAME_LIMIT:
-                raise ProviderDenied('Remote model metadata oversized.')
+            chunks, total = [], 0
+            async for chunk in response.content.iter_chunked(65536):
+                total += len(chunk)
+                if total > PROBE_LIMIT:
+                    raise ProviderDenied('Remote model metadata oversized.')
+                chunks.append(chunk)
+            body = b''.join(chunks)
         if not listed_model(json.loads(body), self.profile.model):
             raise DiagnosticDenied('model-not-served')
 
