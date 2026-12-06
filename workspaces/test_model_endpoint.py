@@ -641,6 +641,18 @@ class RegistryTestActionTests(TestCase):
                 if status == 'hang':
                     time.sleep(0.6)
                     return
+                if status == 'trickle':
+                    # A provider that keeps sending, a byte at a time: each read is quick, the whole is not.
+                    self.send_response(200)
+                    self.send_header('Content-Length', '100')
+                    self.end_headers()
+                    for _ in range(100):
+                        try:
+                            self.wfile.write(b' '); self.wfile.flush()
+                        except OSError:
+                            return
+                        time.sleep(0.03)
+                    return
                 self.send_response(status)
                 self.send_header('Content-Length', str(len(data)))
                 self.end_headers()
@@ -679,6 +691,17 @@ class RegistryTestActionTests(TestCase):
         Speech.answers.append(('hang', b''))
         self.assertEqual(transcribe(endpoint, clip, 'webm', None, 'sk-speech-company', deadline=0.2),
                          {'outcome': 'failed', 'failure': 'timeout'})
+        # One deadline covers the whole exchange, also when the provider keeps sending.
+        Speech.answers.append(('trickle', b''))
+        began = time.monotonic()
+        self.assertEqual(transcribe(endpoint, clip, 'webm', None, 'sk-speech-company', deadline=0.3),
+                         {'outcome': 'failed', 'failure': 'timeout'})
+        self.assertLess(time.monotonic() - began, 1.5)
+        # An OpenAI-compatible server with a path prefix (Groq: https://api.groq.com/openai/v1) keeps it.
+        prefixed = {**request, 'endpoint': {**endpoint, 'base_url': endpoint['base_url'] + '/openai/v1'}}
+        Speech.answers.append((200, b'{"text": "ok"}'))
+        self.assertEqual(core.handle(prefixed, 1001), {'outcome': 'succeeded', 'text': 'ok'})
+        self.assertEqual(Speech.posts[-1][0], '/openai/v1/audio/transcriptions')
         self.assertEqual(transcribe({**endpoint, 'base_url': 'http://127.0.0.1:9'}, clip, 'webm', None, 'k'),
                          {'outcome': 'failed', 'failure': 'unreachable'})
         posts = len(Speech.posts)

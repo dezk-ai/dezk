@@ -193,9 +193,12 @@ They do not change the decisions above, except where a note says so.
 - The clip length is the length that the browser states.
   It is an application guard; the host checks the byte size and the container signature itself.
 - An `openai-api` key goes only to the OpenAI API origin, and an OpenAI-compatible key needs its server URL.
+  That URL can keep a path prefix, such as Groq's `https://api.groq.com/openai/v1`, and the clip goes to `audio/transcriptions` under it.
   The company's allowed model origins also apply to the dictation endpoint.
 - In the open edition there is no allowance.
   An edition extension can give a `speech_records` part that reserves and records each clip's seconds.
+- While the microphone records, read-aloud holds its queue; a transcript that returns after a switch of conversation is dropped.
+- The provider deadline covers the whole exchange, and at most two clips run in the registry at once.
 - Auto-read keeps a queue of the replies that complete in the open conversation and speaks them in order.
 
 ## Control classification

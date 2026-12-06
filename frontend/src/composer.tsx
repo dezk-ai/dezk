@@ -50,6 +50,8 @@ function rememberSent(value: string) {
 const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCreate: boolean; running?: RunningTurn}>(({actions, disabled, canCreate, running = null}, ref) => {
   const offline = useServiceUnavailable();
   const [text, setText] = useState(''), [busy, setBusy] = useState(false), [creating, setCreating] = useState(false);
+  // ADR 0305: counts the drafts that the page swaps in (`show`), so a dictation stays with its own draft.
+  const [shown, setShown] = useState(0);
   const [stopping, setStopping] = useState(false);
   const [files, setFiles] = useState<File[]>([]), [dropping, setDropping] = useState(false);
   const current = useRef<File[]>([]);
@@ -239,7 +241,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     input.current?.focus();
   }
   // Attached files belong to the draft, so an emptied draft does not carry them to the next conversation.
-  useImperativeHandle(ref, () => ({draft: value => {change(value); if (!value) setFiles([]);}, show: value => change(value, true), clearFiles: () => setFiles([]), focus: () => input.current?.focus(), submit: value => {if (value !== undefined) change(value); return submit(value);},
+  useImperativeHandle(ref, () => ({draft: value => {change(value); if (!value) setFiles([]);}, show: value => { change(value, true); setShown(count => count + 1); }, clearFiles: () => setFiles([]), focus: () => input.current?.focus(), submit: value => {if (value !== undefined) change(value); return submit(value);},
     start: setStartNote}));
   return <><PastNote/><form id="chat-form" className={'composer' + (dropping ? ' dropping' : '')} onSubmit={event => {event.preventDefault(); void send();}}>
     <ConfirmButton id="reset-bot-context" className="icon composer-attach" label={<><span aria-hidden="true">↻</span><span className="composer-attach-word">New chat</span></>} title="New conversation (reset context)" ariaLabel="New conversation (reset context)"
@@ -336,7 +338,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         finally { setStopping(false); }
       }}>{running === 'canceling' || stopping ? 'Stopping…' : 'Stop'}</button>}
     {/* ADR 0305: the transcript joins the draft for review; it is never sent by itself. */}
-    <MicButton disabled={disabled || busy || offline} onText={spoken => {
+    <MicButton disabled={disabled || busy || offline} draft={shown} onText={spoken => {
       const before = draft.current.trimEnd();
       change(before ? before + ' ' + spoken : spoken); input.current?.focus();
     }}/>

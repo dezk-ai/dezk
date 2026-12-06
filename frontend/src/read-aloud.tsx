@@ -188,12 +188,23 @@ function play(reply: Reply, auto: boolean) {
 /* The member's Listen: this reply now, in place of any automatic reading. */
 export function speak(markdown: string, key: string) {
   queue = [];
+  if (held) return;
   play({text: markdown, key}, false);
 }
 
-/* The next automatic reply, when nothing is spoken and the page is in front (iOS stops speech while it is hidden). */
+/* While the microphone records, no reply is spoken, so none is recorded into a dictation; the queue waits. */
+let held = false;
+export function holdReading(on: boolean) {
+  if (held === on) return;
+  held = on;
+  if (on) { const cut = automatic; cancelSpeech(); if (cut) queue.unshift(cut); }
+  else nextReply();
+}
+
+/* The next automatic reply, when nothing is spoken, the microphone is off and the page is in front (iOS stops speech
+ * while it is hidden). */
 function nextReply() {
-  if (speaking !== null || (typeof document !== 'undefined' && document.hidden)) return;
+  if (held || speaking !== null || (typeof document !== 'undefined' && document.hidden)) return;
   if (!autoRead()) { queue = []; return; }
   const reply = queue.shift();
   if (reply) play(reply, true);

@@ -8,7 +8,7 @@
  * The button stops read-aloud before it records, so a spoken reply is never recorded into a dictation. */
 import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {pageCsrf} from './client';
-import {stopReading} from './read-aloud';
+import {holdReading, stopReading} from './read-aloud';
 
 export const MAX_SECONDS = 120;
 const MIN_SECONDS = 0.4;
@@ -42,40 +42,52 @@ async function transcribe(blob: Blob, seconds: number): Promise<string> {
   return body.text;
 }
 
-/* The microphone button beside Send. `onText` adds the transcript to the composer. */
-export function MicButton({disabled, onText}: {disabled: boolean; onText: (text: string) => void}) {
+/* The microphone button beside Send. `onText` adds the transcript to the composer. `draft` names the draft that
+ * the composer shows: when it changes (another conversation), a recording stops and its text is dropped. */
+export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: number; onText: (text: string) => void}) {
   useSyncExternalStore(subscribe, () => version);
   const [state, setState] = useState<State>({phase: 'idle'});
   const recorder = useRef<MediaRecorder | null>(null), started = useRef(0), timer = useRef(0), held = useRef(false);
+  const shown = useRef(draft), origin = useRef(draft);
+  shown.current = draft;
   const available = enabled && dictationSupported();
 
   async function start() {
     if (recorder.current || disabled || state.phase === 'sending') return;
     held.current = true;
+    origin.current = shown.current;
     stopReading();
+    holdReading(true);
     let stream: MediaStream;
     try { stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}}); }
     catch {
+      holdReading(false);
       setState({phase: 'notice', error: true, text: 'The microphone is blocked. Allow it in your browser settings, or type your message.'});
       return;
     }
     // A short tap ended before the microphone opened.
-    if (!held.current) { stream.getTracks().forEach(track => track.stop()); return; }
+    if (!held.current) { stream.getTracks().forEach(track => track.stop()); holdReading(false); return; }
     const type = TYPES.find(item => MediaRecorder.isTypeSupported(item))!;
     const parts: Blob[] = [], media = new MediaRecorder(stream, {mimeType: type});
     media.ondataavailable = event => { if (event.data.size) parts.push(event.data); };
     media.onstop = () => {
       stream.getTracks().forEach(track => track.stop());
+      holdReading(false);
       const seconds = (Date.now() - started.current) / 1000;
       recorder.current = null;
+      // The member moved to another draft while recording: nothing is sent.
+      if (origin.current !== shown.current) { setState({phase: 'idle'}); return; }
       if (seconds < MIN_SECONDS) { setState({phase: 'notice', error: false, text: 'Hold the microphone button while you speak.'}); return; }
       setState({phase: 'sending'});
       transcribe(new Blob(parts, {type: media.mimeType || type}), Math.min(seconds, MAX_SECONDS))
         .then(text => {
-          if (text.trim()) { onText(text.trim()); setState({phase: 'idle'}); }
+          // A transcript belongs to the draft it was spoken in; after a switch it is dropped.
+          if (origin.current !== shown.current) setState({phase: 'idle'});
+          else if (text.trim()) { onText(text.trim()); setState({phase: 'idle'}); }
           else setState({phase: 'notice', error: false, text: 'No speech was heard. Try again closer to the microphone.'});
         })
-        .catch(error => setState({phase: 'notice', error: true, text: error instanceof Error ? error.message : String(error)}));
+        .catch(error => setState(origin.current !== shown.current ? {phase: 'idle'}
+          : {phase: 'notice', error: true, text: error instanceof Error ? error.message : String(error)}));
     };
     recorder.current = media;
     media.start();
@@ -107,7 +119,9 @@ export function MicButton({disabled, onText}: {disabled: boolean; onText: (text:
     return () => { document.removeEventListener('keydown', down); document.removeEventListener('keyup', up);
       document.removeEventListener('visibilitychange', hide); };
   });
-  useEffect(() => () => stop(), []);
+  // Another draft is shown: a recording stops, and a notice of the old draft goes.
+  useEffect(() => { stop(); setState(current => current.phase === 'notice' ? {phase: 'idle'} : current); }, [draft]);
+  useEffect(() => () => { stop(); holdReading(false); }, []);
   if (!available) return null;
   const recording = state.phase === 'recording';
   return <>

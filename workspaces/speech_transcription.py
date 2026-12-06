@@ -14,12 +14,13 @@ import http.client
 import json
 import socket
 import ssl
+import threading
 import time
 import uuid
 from urllib.parse import urlsplit
 
 from .firecracker import ProviderDenied
-from .model_endpoint import EndpointInvalid, key_reference_checked, normalized_base_url
+from .model_endpoint import EndpointInvalid, key_reference_checked, normalized_base_url, openai_api_path
 
 MAX_CLIP_BYTES = 4 * 1024 * 1024
 MAX_CLIP_SECONDS = 120
@@ -27,7 +28,8 @@ DEADLINE_SECONDS = 30
 # One transcript of 120 s of speech is a few KiB; a larger answer is not a transcript.
 MAX_ANSWER_BYTES = 256 * 1024
 MAX_TEXT_CHARS = 16384
-PATH = '/v1/audio/transcriptions'
+# Under the endpoint's path prefix, as for its models: /v1/audio/transcriptions, or /openai/v1/... for Groq.
+SUFFIX = 'audio/transcriptions'
 # The recorder containers that the browser sends, with the file name the provider reads the format from.
 CONTAINERS = {'webm': ('audio/webm', 'clip.webm'), 'mp4': ('audio/mp4', 'clip.mp4')}
 PROVIDERS = ('openai-api', 'openai')
@@ -61,7 +63,7 @@ def endpoint_checked(value):
     if type(value) is not dict or set(value) != ENDPOINT_FIELDS or value['provider'] not in PROVIDERS:
         raise ProviderDenied('Invalid speech endpoint.')
     try:
-        base_url = normalized_base_url(value['base_url'])
+        base_url = normalized_base_url(value['base_url'], allow_path=value['provider'] == 'openai')
     except EndpointInvalid:
         raise ProviderDenied('Invalid speech endpoint.') from None
     if base_url != value['base_url']:
@@ -125,22 +127,39 @@ def transcribe(endpoint, clip, container, language, credential, *, deadline=DEAD
         connection = (http.client.HTTPSConnection(parts.hostname, port, context=ssl.create_default_context(),
                                                   timeout=remaining()) if https
                       else http.client.HTTPConnection(parts.hostname, port, timeout=remaining()))
+    # One deadline for the whole exchange: at its end the socket is shut, so a slow provider that keeps sending
+    # never holds the registry's worker past it.
+    expired = threading.Event()
+
+    def expire():
+        expired.set()
+        sock = getattr(connection, 'sock', None)
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+    watchdog = threading.Timer(deadline, expire)
+    watchdog.daemon = True
+    watchdog.start()
     try:
-        connection.request('POST', PATH, body, {'Authorization': 'Bearer ' + credential, 'Content-Type': kind,
-                                                'Accept': 'application/json'})
+        connection.request('POST', openai_api_path(endpoint['base_url'], SUFFIX), body,
+                           {'Authorization': 'Bearer ' + credential, 'Content-Type': kind,
+                            'Accept': 'application/json'})
         if connection.sock is not None:
             connection.sock.settimeout(remaining())
         response = connection.getresponse()
         data = response.read(MAX_ANSWER_BYTES + 1)
-        if time.monotonic() > ends:
+        if expired.is_set() or time.monotonic() > ends:
             return failure('timeout')
     except ssl.SSLError:
-        return failure('tls-refused')
+        return failure('timeout' if expired.is_set() else 'tls-refused')
     except (TimeoutError, socket.timeout):
         return failure('timeout')
     except (OSError, http.client.HTTPException):
-        return failure('unreachable')
+        return failure('timeout' if expired.is_set() else 'unreachable')
     finally:
+        watchdog.cancel()
         connection.close()
         del credential
     if response.status in (401, 403):

@@ -1280,8 +1280,11 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const w = window as any;
     w.micDenied = false; w.tracksStopped = 0; w.cancels = 0;
     // A reply that is spoken now: the microphone stops it before it records.
-    Object.defineProperty(window, 'speechSynthesis', {value: {speaking: true, pending: false, getVoices: () => [],
-      addEventListener() {}, speak() {}, cancel() { w.cancels++; }}});
+    w.spoken = [];
+    const voices = [{name: 'Local GB', lang: 'en-GB', localService: true, default: true, voiceURI: 'local'}];
+    Object.defineProperty(window, 'speechSynthesis', {value: {speaking: true, pending: false, getVoices: () => voices,
+      addEventListener() {}, speak(u: any) { if (u.text) w.spoken.push(u.text); }, cancel() { w.cancels++; }}});
+    w.SpeechSynthesisUtterance = class { text: string; voice = null; lang = ''; rate = 1; onend = null; onerror = null; constructor(text: string) { this.text = text; } };
     Object.defineProperty(navigator, 'mediaDevices', {value: {getUserMedia: async () => {
       if (w.micDenied) throw new DOMException('denied', 'NotAllowedError');
       return {getTracks: () => [{stop() { w.tracksStopped++; }}]};
@@ -1300,12 +1303,13 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   });
   await shell(page);
   const posts: {type: string; seconds: number; body: number[]}[] = [];
-  const answers: {status: number; body: unknown}[] = [];
+  const answers: {status: number; body: unknown; gate?: Promise<void>}[] = [];
   await page.route('**/api/speech/transcribe', async route => {
     const request = route.request();
     posts.push({type: request.headers()['content-type'], seconds: Number(request.headers()['x-clip-seconds']),
       body: [...(request.postDataBuffer() || [])].slice(0, 4)});
     const answer = answers.shift()!;
+    await answer.gate;
     await route.fulfill({status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body)});
   });
   await page.evaluate(() => {
@@ -1362,6 +1366,36 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(status).toHaveText(/The microphone is blocked/);
   expect(posts).toHaveLength(2);
   expect(await page.evaluate(() => (window as any).sent)).toEqual([]);
+  await page.evaluate(() => { (window as any).micDenied = false; });
+  // A reply that completes while the microphone records is not spoken into the recording; it follows the release.
+  await page.evaluate(running => {
+    const w = window as any;
+    localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true}));
+    w.PlatformChatView.setReadAloudCompany('local_and_online', 'member-1');
+    w.view = w.PlatformChatView.mount(document.querySelector('#chat-history'), {
+      actions: {retry: () => {}, queue: async () => {}, cancel: async () => {}, feedback: async () => {}}, loadOlder: async () => {}});
+    w.view.update('one', [running], false);
+  }, {...turn(2), state: 'admitted', outcome: 'incomplete', chunks: ['Working.']});
+  let release = () => {};
+  answers.push({status: 200, body: {text: 'late words'}, gate: new Promise<void>(resolve => { release = resolve; })});
+  const box = (await mic.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(done => (window as any).view.update('one', [done], false),
+    {...turn(2), state: 'completed', outcome: 'completed', chunks: ['Reply done.']});
+  expect(await page.evaluate(() => (window as any).spoken)).toEqual([]);
+  await page.waitForTimeout(450);
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => (window as any).spoken)).toEqual(['Reply done.']);
+  // The member moves to another conversation before the text comes back: it stays out of the other draft.
+  await expect(status).toHaveText('Turning speech into text…');
+  await page.evaluate(() => (window as any).composer.showDraft('Another draft'));
+  release();
+  await expect.poll(() => posts.length).toBe(3);
+  await page.waitForTimeout(100);
+  await expect(input).toHaveValue('Another draft');
+  await expect(status).toBeHidden();
 });
 
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {

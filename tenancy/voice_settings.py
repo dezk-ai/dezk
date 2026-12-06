@@ -169,7 +169,7 @@ def set_dictation(actor, enabled, key, base_url, model):
         base_url = OPENAI_API_BASE
     elif base_url not in (None, ''):
         try:
-            base_url = normalized_base_url(base_url)
+            base_url = normalized_base_url(base_url, allow_path=True)
         except EndpointInvalid as exc:
             raise ValidationError(str(exc)) from None
         if base_url == OPENAI_API_BASE:
@@ -223,9 +223,14 @@ def company_voice_settings(request):
 
 
 def _allowance() -> SpeechAllowance | None:
-    """The edition's speech allowance part (:class:`SpeechAllowance`), or None in the open edition."""
+    """The edition's speech allowance part (:class:`SpeechAllowance`), or None in the open edition. A part without
+    both operations refuses (``EditionRefused``) before anything is reserved."""
+    from workspaces.edition import EditionRefused
     from workspaces.extensions import provided
-    return provided('speech_records')
+    part = provided('speech_records')
+    if part is not None and not all(callable(getattr(part, name, None)) for name in ('reserve', 'release')):
+        raise EditionRefused('The speech_records part is malformed.')
+    return part
 
 
 def _registry(request):
@@ -279,6 +284,13 @@ def speech_transcribe(request):
     if len(clip) != size or container_of(clip) != container:
         return _refused('The recording was not understood.', 400)
     composer = audit_sink.records()
+    # The edition's part is checked before anything is reserved; the open edition has none.
+    from workspaces.edition import EditionRefused
+    try:
+        allowance = _allowance()
+    except EditionRefused:
+        logger.warning('Dictation refused: the edition gives a malformed speech_records part.')
+        return _refused('Dictation is not available right now. Try again, or type your message.', 503)
     fields = {'tenant': str(member.organization_id), 'member': str(member.pk), 'endpoint': endpoint['base_url'],
               'model': endpoint['model'], 'key_version': endpoint['key']['key_version'],
               'clip_seconds': math.ceil(seconds), 'clip_bytes': size, 'request': base64.b32encode(os.urandom(10)).decode()}
@@ -286,8 +298,8 @@ def speech_transcribe(request):
         audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'reserved'}, composer), required=True)
     except audit_sink.AuditUnavailable:
         return _refused('Dictation is not available right now. Try again, or type your message.', 503)
-    allowance = _allowance()
-    if allowance is not None and not allowance.reserve(member.organization_id, math.ceil(seconds)):
+    # Only a literal True admits the clip: any other answer of the part refuses it.
+    if allowance is not None and allowance.reserve(member.organization_id, math.ceil(seconds)) is not True:
         audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'refused', 'failure': 'allowance'},
                                             composer))
         return _refused("Your company has used today's dictation allowance. Type your message instead.", 429)

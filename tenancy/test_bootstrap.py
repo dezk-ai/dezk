@@ -343,6 +343,9 @@ class BootstrapTests(TestCase):
             self.assertEqual(plain.post(reverse('company-voice-settings'), json.dumps(
                 {'dictation': True, 'key': str(keys['openai-api'].pk), 'base_url': '', 'model': 'm'}),
                 content_type='application/json').status_code, 404)
+            # An OpenAI-compatible server keeps its path prefix, as Groq's documented URL needs.
+            response = dictation(True, str(keys['openai'].pk), 'https://api.groq.com/openai/v1', 'whisper-large-v3')
+            self.assertEqual((response.status_code, response.json()['base_url']), (200, 'https://api.groq.com/openai/v1'))
             response = dictation(True, str(keys['openai-api'].pk), 'https://ignored.example.com', 'gpt-4o-mini-transcribe')
             self.assertEqual((response.status_code, response.json()['base_url'], response.json()['working']),
                              (200, OPENAI_API_BASE, True))
@@ -381,6 +384,34 @@ class BootstrapTests(TestCase):
             self.assertEqual(send().status_code, 502)
             self.assertEqual([(record['outcome'], record.get('failure')) for record in records],
                              [('reserved', None), ('failed', 'key-refused'), ('reserved', None), ('unknown', None)])
+            # An edition's allowance part: a malformed part refuses before any reservation; only a literal True admits
+            # the clip; a clip that reached no provider gives its seconds back.
+            class Allowance:
+                def __init__(self, answer):
+                    self.answer, self.calls = answer, []
+                def reserve(self, organization_id, seconds):
+                    self.calls.append(('reserve', seconds)); return self.answer
+                def release(self, organization_id, seconds):
+                    self.calls.append(('release', seconds))
+            from workspaces import extensions
+            original = extensions.provided
+            only = lambda value: mock.patch('workspaces.extensions.provided', side_effect=lambda name, *args, **options:
+                                            value if name == 'speech_records' else original(name, *args, **options))
+            records.clear()
+            with only(object()):
+                self.assertEqual(send().status_code, 503)
+            self.assertEqual(records, [])
+            for answer in ('yes', False):
+                part = Allowance(answer)
+                with self.subTest(answer=answer), only(part):
+                    self.assertEqual(send().status_code, 429)
+            self.assertEqual([(record['outcome'], record.get('failure')) for record in records],
+                             [('reserved', None), ('refused', 'allowance')] * 2)
+            part = Allowance(True)
+            answers.append(lambda request: {'outcome': 'failed', 'failure': 'busy'})
+            with only(part):
+                self.assertEqual(send().status_code, 502)
+            self.assertEqual(part.calls, [('reserve', 4), ('release', 4)])
             # An audit sink that refuses the reservation stops the clip before the registry.
             calls = called.call_count
             with mock.patch('tenancy.audit_sink.emit', side_effect=__import__('tenancy.audit_sink', fromlist=['x']).AuditUnavailable):
