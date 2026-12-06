@@ -8,6 +8,7 @@ import {rememberConversationAgent} from './share-agent';
 import {slotText, useSlot} from './slots';
 import {mount} from './index';
 import {mountComposer, type RunningTurn} from './composer';
+import {forgetRunningReplies, stopReading} from './read-aloud';
 import {mountRoutines} from './routines';
 import {ACTIVITY_EVENT, turnActivity} from './status-pills';
 import {failed, paused, running, turnState, type ChatTurn} from './turn';
@@ -1121,6 +1122,8 @@ export function startChat(page: ChatPage) {
   }
   async function open(id: string) {
     const attempt = ++epoch; stream?.abort(); leaveSubmission();
+    // ADR 0305: a reply of the conversation the member leaves is not read on.
+    if (conversation !== id) { stopReading(); forgetRunningReplies(); }
     // A file stays with the conversation it was attached in, also when the member moves to another agent.
     if (conversation && conversation !== id) composer.clearFiles();
     conversationBotAvailable = false; conversationBotMissing = false;

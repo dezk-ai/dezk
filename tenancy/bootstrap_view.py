@@ -25,6 +25,7 @@ from .company_control_guards import interactive_pages
 from .published_pages import file_permits, permits as published_pages_permit
 from .member_hooks import shell_fields as hook_fields
 from .edition_features import snapshot as feature_snapshot
+from .voice_settings import shell as voice_shell
 
 SNAPSHOTS = (
     ('connections', 'connections_snapshot'), ('company', 'company_snapshot'),
@@ -32,7 +33,7 @@ SNAPSHOTS = (
     ('connector_catalog', 'connector_catalog_snapshot'),
     ('company_plugins', 'company_plugins_snapshot'), ('network', 'network_snapshot'),
     ('groups', 'groups_snapshot'), ('activity', 'activity_snapshot'), ('security', 'security_snapshot'),
-    ('rooms', 'rooms_snapshot'),
+    ('rooms', 'rooms_snapshot'), ('voice', 'voice_snapshot'),
 )
 
 
@@ -222,6 +223,8 @@ def _shell(context):
         'file_sharing': bool(member is not None and file_permits(member)),
         # docs/editions.md: the member entries that the hooks of an extension add (tenancy/member_hooks.py).
         **hook_fields(member),
+        # ADR 0305: the browser voices that read-aloud may use; display data only.
+        'voice': voice_shell(member),
         # ADR 0155: the administrative assistant's rail entry.
         'admin_assistant': bool(context.get('admin_assistant')),
         # ADR 0209 phase 2: the page relays the assistant bots' answered calls.

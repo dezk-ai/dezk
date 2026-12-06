@@ -26,7 +26,7 @@ from tenancy import assistant_bot_views
 from tenancy import mcp_write_approvals, inbound_apps, sign_in, computer_sizes, rooms
 
 from tenancy import published_pages
-from tenancy import model_access_views, activity_settings, activity_view
+from tenancy import model_access_views, activity_settings, activity_view, voice_settings
 
 
 from tenancy import password_recovery
@@ -115,6 +115,7 @@ urlpatterns = [
     path('company/people/computer-reset', vm_recovery.people_reset_computer, name='people-computer-reset'),
     path('company/computer-size', computer_sizes.company_computer_size, name='company-computer-size'),
     path('company/activity-settings', activity_settings.company_activity_settings, name='company-activity-settings'),
+    path('company/voice-settings', voice_settings.company_voice_settings, name='company-voice-settings'),
     path('company/activity-view/people', activity_view.company_activity_people, name='company-activity-people'),
     path('company/people/status', views.people_status, name='people-status'),
     # ADR 0133: tenant bot rooms.

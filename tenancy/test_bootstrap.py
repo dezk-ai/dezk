@@ -205,6 +205,7 @@ class BootstrapTests(TestCase):
                 self.assertNotContains(shell, 'tenancy/home.js')
                 self.assertNotContains(shell, 'Fixture Company')
                 self.assertEqual(shell['Content-Security-Policy'], policy())
+                self.assertEqual(shell['Permissions-Policy'], 'microphone=(self)')
                 # A form reaches the sources of FORM_ACTION_SOURCES ('self' in the open settings); an extension
                 # may add sources.
                 from django.conf import settings
@@ -272,6 +273,26 @@ class BootstrapTests(TestCase):
         self.assertFalse(valid_controls({**DEFAULTS, 'earlier_control': 'on'}))
         Organization.objects.filter(pk=self.company.pk).update(workspace_profile=Organization.WorkspaceProfile.LOCKDOWN)
         self.assertFalse(pages())
+        # ADR 0305: the browser voices of read-aloud. A company with no row offers local and online voices; only an
+        # administrator with the Models capability changes it, and the change stays in that company.
+        voice = lambda: self.bootstrap()[1]['shell']['voice']
+        save = lambda value, client=self.client: client.post(
+            reverse('company-voice-settings'), json.dumps({'browser_voices': value}), content_type='application/json')
+        self.assertEqual(voice(), {'browser_voices': 'local_and_online'})
+        plain = Client()
+        plain.force_login(Membership.objects.create(user=User.objects.create_user(username='bob'),
+                                                    organization=self.company).user)
+        self.assertEqual(save('off', plain).status_code, 404)
+        self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice'], {'browser_voices': 'local_and_online'})
+        self.assertIn('voice', self.bootstrap()[1]['snapshots'])
+        self.assertEqual(save('everything').status_code, 400)
+        for value in ('local_only', 'off', 'local_and_online', 'off'):
+            with self.subTest(browser_voices=value):
+                response = save(value)
+                self.assertEqual((response.status_code, response.json()['browser_voices']), (200, value))
+                self.assertEqual(voice(), {'browser_voices': value})
+        from .voice_settings import browser_voices
+        self.assertEqual(browser_voices(self.stranger.organization_id), 'local_and_online')
 
     def test_the_page_frame_holds_only_public_code_under_its_policy(self):
         """ADR 0224 test 5: the fixed frame document, its import map allowed by hash, and no conversation content."""

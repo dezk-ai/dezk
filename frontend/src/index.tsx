@@ -225,6 +225,8 @@ export {setAgentLookup} from './agent-directory';
 export {startApp} from './app';
 // ADR 0224: the shell's answer on interactive pages; app.tsx sets it at start.
 export {setPagesAllowed} from './page-preview';
+// ADR 0305: the shell's company browser voice setting; app.tsx sets it at start.
+export {setReadAloudCompany} from './read-aloud';
 export {mountAlertCenter} from './alert-center';
 export {mountAlertSettings} from './alert-settings';
 export {mountSharedFile} from './shared-file';

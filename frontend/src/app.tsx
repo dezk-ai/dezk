@@ -56,6 +56,8 @@ import {AgentApps, SharedApps} from './bots';
 import {ModelPill, NO_WORKING_MODEL, OPEN_MODEL_PICKER} from './model-pill';
 import {CommandRefused, setCommandHandler} from './chat-commands';
 import {ActivityNoticeSection, mountActivitySettings, type ActivityNotice} from './activity-settings';
+import {ReadAloudSettings, readAloudSupported, setReadAloudCompany, type BrowserVoices} from './read-aloud';
+import {mountVoiceSettings} from './voice-settings';
 import {mountActivityView} from './activity-view';
 import {RunStrip} from './run-strip';
 import {applyInterfaceMode, interfaceMode, useSimpleMode, type InterfaceMode} from './interface-mode';
@@ -163,6 +165,8 @@ export type Bootstrap = {
     activity_notice?: ActivityNotice | null;
     // ADR 0178: the member holds the Activity viewer role.
     activity?: boolean;
+    // ADR 0305: the browser voices that read-aloud may use; absent from an older server.
+    voice?: {browser_voices: BrowserVoices};
   };
   // docs/editions.md (amendment of 2026-11-26): a web extension adds its own entries to the account, shell and notices parts
   // (tenancy.bootstrap_view.extended); only its modules read them.
@@ -264,8 +268,9 @@ function DrawerFrame({id, title, open, wide, page, onClose, label, crumbs, child
  * control or Escape returns to the list. The route's `section` names the open page, so a link
  * to an old section opens the page that now holds it. */
 // An extension's pages (slot account.page) follow Notifications.
-type AccountPage = 'appearance' | 'notifications' | 'privacy' | 'help' | (string & {});
+type AccountPage = 'appearance' | 'notifications' | 'read-aloud' | 'privacy' | 'help' | (string & {});
 const accountPages = (): [AccountPage, string][] => [['appearance', 'Appearance'], ['notifications', 'Notifications'],
+  ['read-aloud', 'Read aloud'],
   ...extensionPages().map(page => [page.id, page.name] as [AccountPage, string]),
   ['privacy', 'Privacy'], ['help', 'Help and about']];
 // The old section names and element ids, each mapped to the page that holds its item now. An `account.help` entry
@@ -305,11 +310,12 @@ function Account({data, csrf, page, setPage}: {data: Bootstrap; csrf: string; pa
   const version = data.about?.build?.version;
   const pages = extensionPages(), pageNames = accountPages();
   const shown: Record<string, boolean> = {appearance: Boolean(member), notifications: Boolean(data.shell.alerts && member),
+    'read-aloud': Boolean(member && readAloudSupported() && data.shell.voice && data.shell.voice.browser_voices !== 'off'),
     ...Object.fromEntries(pages.map(page => [page.id, Boolean(member && page.shown(data.shell) && page.name)])),
     privacy: Boolean(member), help: true};
   const values: Record<string, ReactNode> = {
     appearance: look && `${THEMES.find(([key]) => key === look.theme)?.[1] || 'Graphite'} · ${TEXT_SIZE_WORDS[look.text_size]}`,
-    notifications: null, privacy: null, help: version && `Version ${version}`};
+    notifications: null, 'read-aloud': null, privacy: null, help: version && `Version ${version}`};
   // An extension's row value of a page (slot account.page).
   for (const entry of useSlot('account.page')) {
     const row = (entry.data as AccountPageEntry);
@@ -361,6 +367,7 @@ function Account({data, csrf, page, setPage}: {data: Bootstrap; csrf: string; pa
       {member && <Appearance appearance={member.appearance} csrf={csrf} onSaved={saved => setLook({theme: saved.theme, text_size: saved.text_size})}/>}
     </>)}
     {pageFrame('notifications', data.shell.alerts && member && <AlertSettings csrf={csrf}/>)}
+    {pageFrame('read-aloud', member && <ReadAloudSettings/>)}
     {pages.map(page => <Fragment key={page.id}>{pageFrame(page.id, page.keep === 'opened' ? opened.includes(page.id) && page.render?.({csrf, open: current === page.id})
       : member && (page.keep === 'always' || current === page.id) && page.render?.({csrf, open: current === page.id}))}</Fragment>)}
     {pageFrame('privacy', member && <>
@@ -515,6 +522,9 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const {shell, member, snapshots, notices} = data;
   useEffect(() => setPagesAllowed(Boolean(shell.pages), Boolean(shell.page_publishing), shell, Boolean(shell.file_sharing)),
     [shell.pages, shell.page_publishing, shell, shell.file_sharing]);
+  // ADR 0305: read-aloud follows the company's browser voice setting and keeps this member's choices apart.
+  const voiceOwner = data.account.memberships.find(item => item.selected)?.id || '';
+  useEffect(() => setReadAloudCompany(shell.voice?.browser_voices, voiceOwner), [shell.voice?.browser_voices, voiceOwner]);
   const csrf = options.csrf;
   const initial = parseRoute(location.hash);
   // ADR 0178: the panes beside the chat, carried in the route.
@@ -796,6 +806,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
       ['groups', 'company-groups-view', mountGroups as any],
       ['security', 'company-security-view', mountSecurity as any],
       ['activity', 'activity-settings-view', mountActivitySettings as any],
+      ['voice', 'voice-settings-view', mountVoiceSettings as any],
     ];
     for (const [name, id, mountIsland] of islands)
       if (snapshots[name] && byId(id)) views.push(mountIsland(byId(id)!, snapshots[name], csrf));
@@ -1230,6 +1241,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
               {shell.company_tabs.includes('groups') && <button type="button" className="secondary small-button" onClick={() => setTab('groups')}>Set group model choices</button>}
             </div>
             <div id="model-setup-view"></div>
+            <div id="voice-settings-view"></div>
           </section>}
           {shell.company_tabs.includes('connectors') && <section id="settings-connectors-tab" className="tab-panel" hidden={tab !== 'connectors'}><div id="connector-catalog-view"></div></section>}
           {shell.company_tabs.includes('skills') && <section id="settings-skills-tab" className="tab-panel" hidden={tab !== 'skills'}><p><a href="/skills/?scope=company&manage=1" target="_blank" rel="noopener noreferrer">Manage company skills</a></p><div id="company-plugins-view"></div></section>}

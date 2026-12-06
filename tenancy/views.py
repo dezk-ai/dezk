@@ -513,6 +513,9 @@ def home_context(request):
         context['groups_snapshot'] = None
     from .activity_settings import snapshot as activity_snapshot
     context['activity_snapshot'] = activity_snapshot(member) if 'activity' in company_tabs else None
+    # ADR 0305: the voice card of the Models tab.
+    from .voice_settings import snapshot as voice_snapshot
+    context['voice_snapshot'] = voice_snapshot(member) if 'models' in company_tabs and member.has_capability(C.MODELS) else None
     # The Security tab reads and writes through the Security page's own API.
     context['security_snapshot'] = ({'api': reverse('security-api')}
                                     if 'security' in company_tabs else None)

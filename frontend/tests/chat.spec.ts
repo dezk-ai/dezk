@@ -45,6 +45,71 @@ test('a live answer reveals new words gradually and a finished one appears at on
   await expect(page.locator('.chat-answer')).toHaveText(('Done ' + 'and dusted '.repeat(30)).trim());
 });
 
+test('Listen and Auto-read speak a reply with a local browser voice, silent code and no request (ADR 0305)', async ({page}) => {
+  // A fake speech engine: one local voice and one online voice that is the browser default.
+  await page.addInitScript(() => {
+    const w = window as any;
+    const voices = [{name: 'Cloud US', lang: 'en-US', localService: false, default: true, voiceURI: 'cloud'},
+      {name: 'Local GB', lang: 'en-GB', localService: true, default: false, voiceURI: 'local'}];
+    w.spoken = []; w.cancels = 0;
+    const engine = {speaking: false, pending: false, getVoices: () => voices, addEventListener() {},
+      cancel() { w.cancels++; w.spoken.push('|'); },
+      speak(u: SpeechSynthesisUtterance) { w.spoken.push(u.text ? `${(u.voice as any)?.voiceURI}:${u.text}` : '(prime)'); }};
+    Object.defineProperty(window, 'speechSynthesis', {value: engine});
+    // The browser's utterance accepts only its own voice objects.
+    w.SpeechSynthesisUtterance = class { text: string; voice = null; lang = ''; rate = 1; onend = null; onerror = null; constructor(text: string) { this.text = text; } };
+  });
+  await shell(page);
+  const reply = 'Your **Q3 invoice run** finished:\n\n```python\ntotal += Decimal(row["amount"])\n```\n\n'
+    + '| Region | Orders |\n|---|---|\n| North | 1,204 |\n\nSaved as `reports/q3_v2.csv`, log at https://example.com/logs/7f3a9c 📞. '
+    + 'The deploy hash was 4e1c9b2a7d. ' + 'This sentence is long enough to need its own part of the speech. '.repeat(5);
+  const history = {...turn(1), chunks: [reply]};
+  await page.evaluate(turns => {
+    const w = window as any;
+    w.PlatformChatView.setReadAloudCompany('local_and_online', 'member-1');
+    w.view = w.PlatformChatView.mount(document.querySelector('#chat-history'), {
+      actions: {retry: () => {}, queue: async () => {}, cancel: async () => {}, feedback: async () => {}}, loadOlder: async () => {},
+    });
+    w.view.update('one', turns, false);
+  }, [history]);
+  const requests: string[] = [];
+  // The page's own background polls go on; Listen adds no request to Dezk or anywhere else.
+  page.on('request', request => { if (!/\/(approvals|api\/service-health)$/.test(request.url())) requests.push(request.url()); });
+  const listen = page.locator('.chat-listen');
+  await expect(listen).toHaveText('Listen');
+  // A reply that was complete when it opened is not read by itself.
+  expect(await page.evaluate(() => (window as any).spoken)).toEqual([]);
+  await listen.click();
+  await expect(listen).toHaveText('Stop reading');
+  const parts: string[] = (await page.evaluate(() => (window as any).spoken)).filter((part: string) => part.includes(':'));
+  expect(parts.length).toBeGreaterThan(2);
+  for (const part of parts) {
+    expect(part.startsWith('local:')).toBe(true);
+    expect(part.length - 'local:'.length).toBeLessThanOrEqual(200);
+    for (const silent of ['Decimal', 'https', 'example.com', 'q3_v2', '4e1c9b2a7d', '📞', '```', '**', '|'])
+      expect(part).not.toContain(silent);
+  }
+  expect(parts[0].startsWith('local:Your Q3 invoice run finished. Region, Orders. Saved as, log at. The deploy hash was.')).toBe(true);
+  expect(requests).toEqual([]);
+  await listen.click();
+  await expect(listen).toHaveText('Listen');
+  // With Auto-read on, a reply that completes on the page is spoken; the policy limits the voices.
+  await page.evaluate(() => {
+    localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true}));
+    (window as any).spoken = [];
+  });
+  const live = {...turn(2), state: 'admitted', outcome: 'incomplete', chunks: ['Working.']};
+  const short = {...turn(1), chunks: ['Earlier answer.']};
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [short, live]);
+  await expect(page.getByText('Working.', {exact: true})).toBeVisible();
+  expect(await page.evaluate(() => (window as any).spoken)).toEqual([]);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [short, {...live, state: 'completed', outcome: 'completed', chunks: ['All done.']}]);
+  await expect.poll(() => page.evaluate(() => (window as any).spoken)).toContain('local:All done.');
+  await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('off', 'member-1'));
+  await expect(page.locator('.chat-listen')).toHaveCount(0);
+  expect(requests).toEqual([]);
+});
+
 test('reduced motion shows a live answer without the reveal', async ({page}) => {
   await page.emulateMedia({reducedMotion: 'reduce'});
   await shell(page);

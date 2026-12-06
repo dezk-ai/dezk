@@ -6,6 +6,8 @@ Styles allow inline text because templates and browser libraries use it.
 Form actions allow this site only (``settings.FORM_ACTION_SOURCES``): a form and the redirect after it stay on
 this site. An extension's settings may add the sources that its own forms or their redirects reach.
 Frames allow any HTTPS target because a published app can have its own hostname.
+The Permissions-Policy lets only this site use the microphone, for chat dictation (ADR 0305); a frame of another
+origin does not get it. The browser still asks the member before the first recording.
 """
 from django.conf import settings
 
@@ -34,6 +36,10 @@ def policy():
     ))
 
 
+# ADR 0305 section 6.
+PERMISSIONS_POLICY = 'microphone=(self)'
+
+
 class ContentSecurityMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -43,4 +49,5 @@ class ContentSecurityMiddleware:
         response = self.get_response(request)
         if response.get('Content-Type', '').startswith('text/html'):
             response.headers.setdefault('Content-Security-Policy', self.policy)
+            response.headers.setdefault('Permissions-Policy', PERMISSIONS_POLICY)
         return response

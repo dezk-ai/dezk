@@ -1,0 +1,234 @@
+/* ADR 0305 section 4 and 4a: read-aloud with the browser's own speech synthesis.
+ *
+ * "Listen" on an agent reply and "Auto-read replies" speak the reply with a browser voice. Dezk makes no network call
+ * for it. A local voice speaks on the device; an online voice sends the reply text to the browser vendor, so the voice
+ * list marks it. The company setting "Browser voices" (local and online, local only, or off) limits the list; it is an
+ * application guard, not a boundary.
+ *
+ * The member's voice, speed and Auto-read choice are a preference of this browser, kept under the member's own
+ * local storage key; the server keeps none of them.
+ * Speech stops when the member records, types, switches conversation, presses Stop reading, or leaves the page.
+ * A browser speaks only after a tap on the page, so turning Auto-read on and each Send start an empty utterance. */
+import {useEffect, useSyncExternalStore} from 'react';
+
+export type BrowserVoices = 'local_and_online' | 'local_only' | 'off';
+type Preferences = {voice?: string; rate?: number; auto?: boolean};
+
+const synth: SpeechSynthesis | null = typeof window !== 'undefined' && 'speechSynthesis' in window
+  && typeof SpeechSynthesisUtterance !== 'undefined' ? window.speechSynthesis : null;
+// Some browsers stop a long utterance, so the text is spoken in sentence parts of about this many characters.
+export const PART_CHARS = 200;
+export const RATES = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
+
+let policy: BrowserVoices = 'off', owner = '', generation = 0, speaking: string | null = null;
+let waiting: {text: string; key: string} | null = null;
+let version = 0;
+const listeners = new Set<() => void>();
+function changed() { version++; listeners.forEach(listener => listener()); }
+function subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
+
+/* The speech text of a reply's markdown, after the rules of the Hermes desktop app (sanitizeTextForSpeech).
+ * Code blocks, URLs, file paths, identifiers, hashes and emoji are silent; a link reads as its text; a table reads as
+ * its header cells; a colon at the end of a line becomes a stop. Silence, not an English placeholder word, keeps the
+ * speech right for a voice in another language. */
+export function speechText(markdown: string): string {
+  return markdown
+    .replace(/```[\s\S]*?(?:```|$)/g, '\n')
+    .replace(/^\|.*\|[ \t]*$(?:\n^\|.*\|[ \t]*$)*/gm, block => {
+      const head = block.split('\n')[0].split('|').map(cell => cell.trim()).filter(Boolean);
+      return '\n' + head.join(', ') + '.\n';
+    })
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/`([^`\n]+)`/g, (_, code: string) => /[/\\._:=()<>{}\[\]]|\d{3,}/.test(code) ? ' ' : code)
+    .replace(/\b(?:https?|ftp|file):\/\/\S+|\bwww\.\S+/gi, ' ')
+    .replace(/(?:^|\s)(?:~|\.{1,2})?\/[\w.-]+(?:\/[\w.-]+)+/g, ' ')
+    .replace(/\b[\w-]+(?:\/[\w.-]+)+\.\w{1,5}\b/g, ' ')
+    .replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b/gi, ' ')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, ' ')
+    .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}]/gu, ' ')
+    .replace(/<[^>\n]+>/g, ' ')
+    .replace(/:[ \t]*$/gm, '.')
+    .replace(/^[ \t]*(\d+)[.)][ \t]+/gm, '$1, ')
+    .replace(/^[ \t]*(?:[-*+]|>+|#{1,6})[ \t]+/gm, '')
+    .replace(/^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/gm, '')
+    .replace(/(\*\*|__|\*|_|~~)(?=\S)([^\n]*?\S)\1/g, '$2')
+    .replace(/[ \t]+$/gm, '')
+    .replace(/([^.!?,;:\n])\n/g, '$1.\n')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([.,!?;])/g, '$1')
+    .replace(/([.!?])(?:\s*[.,])+/g, '$1')
+    .replace(/^[\s.,;]+/, '')
+    .trim();
+}
+
+/* The text in sentence parts of at most about PART_CHARS characters; a longer sentence is cut at a space. */
+export function speechParts(text: string, size = PART_CHARS): string[] {
+  const sentences = text.match(/[^.!?]+(?:[.!?]+|$)\s*/g) || [], parts: string[] = [];
+  let current = '';
+  const push = (value: string) => { if (value.trim()) parts.push(value.trim()); };
+  for (let sentence of sentences) {
+    if (current && (current + sentence).length > size) { push(current); current = ''; }
+    while (sentence.length > size) {
+      const cut = sentence.lastIndexOf(' ', size);
+      push(current + sentence.slice(0, cut > 0 ? cut : size)); current = '';
+      sentence = sentence.slice(cut > 0 ? cut + 1 : size);
+    }
+    current += sentence;
+  }
+  push(current);
+  return parts;
+}
+
+function storageKey() { return 'dezk.read-aloud.' + (owner || 'member'); }
+function preferences(): Preferences {
+  try {
+    const value = JSON.parse(localStorage.getItem(storageKey()) || '{}');
+    return value && typeof value === 'object' ? value : {};
+  } catch { return {}; }
+}
+function savePreferences(change: Preferences) {
+  try { localStorage.setItem(storageKey(), JSON.stringify({...preferences(), ...change})); } catch { /* this page only */ }
+  changed();
+}
+
+/* The voices that the company setting lets this page offer, in the browser's order. */
+export function offeredVoices(): SpeechSynthesisVoice[] {
+  if (!synth || policy === 'off') return [];
+  const all = synth.getVoices();
+  return policy === 'local_only' ? all.filter(voice => voice.localService) : all;
+}
+
+/* The default voice: a local voice in the browser language; else the browser default voice; else a voice in that
+ * language; else the first voice offered. */
+export function defaultVoice(voices: SpeechSynthesisVoice[], language = typeof navigator !== 'undefined' ? navigator.language : 'en') {
+  const lang = (language || 'en').toLowerCase(), primary = lang.split('-')[0];
+  const speaks = (voice: SpeechSynthesisVoice, exact: boolean) => {
+    const tag = voice.lang.toLowerCase().replace('_', '-');
+    return exact ? tag === lang : tag.split('-')[0] === primary;
+  };
+  return voices.find(voice => voice.localService && speaks(voice, true))
+    || voices.find(voice => voice.localService && speaks(voice, false))
+    || voices.find(voice => voice.default)
+    || voices.find(voice => speaks(voice, false))
+    || voices[0] || null;
+}
+
+export function chosenVoice(): SpeechSynthesisVoice | null {
+  const voices = offeredVoices(), saved = preferences().voice;
+  return voices.find(voice => voice.voiceURI === saved) || defaultVoice(voices);
+}
+
+export function setReadAloudCompany(value: BrowserVoices | undefined, member: string) {
+  const next = value === 'local_only' || value === 'local_and_online' ? value : 'off';
+  if (next === policy && member === owner) return;
+  policy = next; owner = member;
+  if (policy === 'off') stopReading();
+  changed();
+}
+
+/* Whether this page offers read-aloud: the browser has speech synthesis, the company allows browser voices, and at
+ * least one allowed voice exists. */
+/* Whether this browser has speech synthesis at all. */
+export function readAloudSupported() { return synth !== null; }
+export function readAloudOffered() { return offeredVoices().length > 0; }
+export function autoRead() { return readAloudOffered() && preferences().auto === true; }
+
+export function stopReading() {
+  waiting = null;
+  if (!synth) return;
+  generation++;
+  if (speaking !== null || synth.speaking || synth.pending) synth.cancel();
+  if (speaking !== null) { speaking = null; changed(); }
+}
+
+export function speak(markdown: string, key: string) {
+  stopReading();
+  const voice = chosenVoice(), parts = speechParts(speechText(markdown));
+  if (!synth || !voice || !parts.length) return;
+  const mine = ++generation, rate = preferences().rate || 1;
+  speaking = key; changed();
+  parts.forEach((part, index) => {
+    const utterance = new SpeechSynthesisUtterance(part);
+    utterance.voice = voice; utterance.lang = voice.lang; utterance.rate = rate;
+    if (index === parts.length - 1)
+      utterance.onend = utterance.onerror = () => { if (generation === mine) { speaking = null; changed(); } };
+    synth.speak(utterance);
+  });
+}
+
+/* A phone speaks only after a tap on the page, also for a reply that arrives later: an empty utterance in the tap
+ * lets the next reply be spoken. */
+export function primeSpeech() {
+  if (synth && autoRead() && speaking === null && !synth.speaking) synth.speak(new SpeechSynthesisUtterance(''));
+}
+
+/* A reply that completed in the open conversation; with Auto-read on, it is spoken now, or when the page is in front
+ * again (iOS stops speech while the page is hidden). */
+export function readCompleted(markdown: string, key: string) {
+  if (!autoRead()) return;
+  if (typeof document !== 'undefined' && document.hidden) { waiting = {text: markdown, key}; return; }
+  speak(markdown, key);
+}
+
+if (synth) {
+  synth.addEventListener?.('voiceschanged', changed);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { const kept = waiting; stopReading(); waiting = kept; return; }
+    const next = waiting; waiting = null;
+    if (next && autoRead()) speak(next.text, next.key);
+  });
+  window.addEventListener('pagehide', () => stopReading());
+}
+
+function useReadAloud() {
+  useSyncExternalStore(subscribe, () => version);
+  return {offered: readAloudOffered(), speaking, auto: autoRead()};
+}
+
+/* "Listen" on an agent reply; while that reply is spoken it is "Stop reading". It makes no request. */
+export function ListenButton({text, message}: {text: string; message: string}) {
+  const {offered, speaking: current} = useReadAloud();
+  if (!offered || !speechText(text)) return null;
+  const mine = current === message;
+  return <button type="button" className="quiet small-button chat-listen" aria-pressed={mine}
+    onClick={() => mine ? stopReading() : speak(text, message)}>{mine ? 'Stop reading' : 'Listen'}</button>;
+}
+
+/* The replies seen running in the open conversation. The list of turns can mount a row again, so this is kept for
+ * the page, and a switch of conversation clears it (forgetRunningReplies). */
+const running = new Set<string>();
+export function forgetRunningReplies() { running.clear(); }
+
+/* Speaks a reply once when it completes while its conversation is open: not a reply that was already complete when
+ * the conversation opened. */
+export function useReadWhenComplete(text: string, message: string, active: boolean, complete: boolean) {
+  useEffect(() => {
+    if (active) { running.add(message); return; }
+    if (complete && text && running.delete(message)) readCompleted(text, message);
+  }, [active, complete, text, message]);
+}
+
+/* The Account page of the member's read-aloud choices on this device. */
+export function ReadAloudSettings() {
+  const {offered, auto} = useReadAloud();
+  if (!synth) return <p className="muted">This browser cannot read replies aloud.</p>;
+  if (!offered) return <p className="muted">{policy === 'local_only'
+    ? 'Your company allows only voices that speak on this device, and this device has none. Your device settings can add a voice.'
+    : 'This browser has no voice to read replies aloud.'}</p>;
+  const voices = offeredVoices(), voice = chosenVoice(), rate = preferences().rate || 1;
+  return <section className="account-section read-aloud-settings" aria-label="Read aloud">
+    <p className="muted small">Your browser reads replies with its own voice. These choices stay on this device.</p>
+    <label className="read-aloud-row"><span>Voice</span>
+      <select id="read-aloud-voice" value={voice?.voiceURI || ''} onChange={event => savePreferences({voice: event.target.value})}>
+        {voices.map(item => <option key={item.voiceURI} value={item.voiceURI}>
+          {item.name} ({item.lang}){item.localService ? '' : ' · online'}</option>)}</select></label>
+    {voice && !voice.localService && <p className="muted small" id="read-aloud-online">This is an online voice: your browser sends the reply text to the company that makes the browser. Choose a voice without “online” to keep the text on this device.</p>}
+    <label className="read-aloud-row"><span>Speed</span>
+      <select id="read-aloud-rate" value={String(rate)} onChange={event => savePreferences({rate: Number(event.target.value)})}>
+        {RATES.map(value => <option key={value} value={String(value)}>{value === 1 ? 'Normal' : `${value}×`}</option>)}</select></label>
+    <label className="read-aloud-row read-aloud-auto"><input type="checkbox" id="read-aloud-auto" checked={auto}
+      onChange={event => { savePreferences({auto: event.target.checked}); if (event.target.checked) primeSpeech(); else stopReading(); }}/>
+      <span>Auto-read replies<small className="muted"> · reads each new reply in the open conversation when it is complete</small></span></label>
+  </section>;
+}

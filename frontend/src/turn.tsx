@@ -1,6 +1,7 @@
 import {Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactElement} from 'react';
 import {useSimpleMode} from './interface-mode';
 import {markdown} from './markdown';
+import {ListenButton, useReadWhenComplete} from './read-aloud';
 import {drawDiagrams} from './markdown-document';
 import {citationMarkup, CitationWarnings, SourceRecord, sourceId, sourceLabel, sourceNames, webHost, type CitationDetails} from './citation-evidence';
 import {openCitation, registerSources, type SourceDetail} from './source-card';
@@ -681,6 +682,10 @@ export function TurnView({turn, conversation, actions, offline = false, approval
     && !['canceled-by-member', 'stopped-by-administrator'].includes(turn.failure.code) ? turn.failure.code : '';
   // Text the bot wrote before the host asked it to use its tools is kept apart.
   const setAside = !active && turn.set_aside && turn.set_aside < turn.chunks.length ? turn.set_aside : 0;
+  // ADR 0305: the reply's text for Listen, and Auto-read when it completes while it is on the page.
+  const replyText = turn.chunks.slice(setAside).join('');
+  const spoken = ['completed', 'unverified'].includes(turn.outcome || '') && uuid(turn.message) ? replyText : '';
+  useReadWhenComplete(spoken, turn.message, active || ['queued', 'admitted', 'canceling'].includes(turn.state || ''), !!spoken);
   const actionRows = turn.actions && <StepTable steps={turn.actions} current={active ? turn.actions.length - 1 : -1}
     foot={uuid(turn.message) && <button type="button" className="quiet small-button chat-action-beside" onClick={() => openBeside({kind: 'steps', message: turn.message})}>Open the steps beside</button>}/>;
   const fromPlatform = turn.actions ? platformLoaded(turn.actions) : () => false;
@@ -799,6 +804,7 @@ export function TurnView({turn, conversation, actions, offline = false, approval
       <p className={'muted chat-turn-status' + (turn.outcome === 'unverified' || turnState(turn) === 'check' ? ' warning' : '') + (turnStatus(turn) === 'Completed' ? ' plain' : '')} data-state={turnState(turn)}><span className={'state-mark ' + turnState(turn)} aria-hidden="true"></span>{pausedAtExtensionLimit(turn) ? turnCards({turn, running: running(turn), place: 'status'}) : turnStatus(turn)}</p>
       {failed(turn) && ['provider-authentication', 'model-credential-unavailable'].includes(turn.failure?.code || '') && actions.openModelKeys
         && <button type="button" className="secondary small-button" onClick={actions.openModelKeys}>Check model keys</button>}
+      {spoken && <ListenButton text={spoken} message={turn.message}/>}
       {paused(turn) ? <RetryButton turn={turn} offline={offline} run={() => actions.retry(CONTINUE_TEXT)}>Continue</RetryButton>
         : failed(turn) && turn.text && <RetryButton turn={turn} offline={offline} run={() => actions.retry(turn.text, (turn.attachments || []).flatMap(item => item.id || []))}>{contextLimited(turn) || modelConfiguration(turn) ? 'Retry after changes' : 'Retry'}</RetryButton>}
       {/* The owner (2026-11-16): the steps are the part of this line with value; the rating, the time and the
