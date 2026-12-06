@@ -66,7 +66,8 @@ import time
 REPOSITORY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY / 'scripts'))
 from upgrade_steps import (ConfigurationGuard, Journal, StepRefused, apply_service_schemas,  # noqa: E402
-                           configuration_rule, keep_selection_markers, restore_fresh, restore_selection_markers)
+                           capture_databases, configuration_rule, require_capture_space, restore_databases,
+                           restore_run_state, stop_service)
 from dezk_open import DIRECT_PROFILES, installed_connector_databases  # noqa: E402  (dezk_open puts the repository first)
 
 CONFIG = Path('/etc/dezk/community.env')
@@ -394,18 +395,9 @@ class Upgrade:
         """B11: before the stop, the capture and a rollback copy of the databases must fit with the volume reserve
         (``workspaces.volume_space``). Each is at most the size of the databases."""
         sys.path.insert(0, str(REPOSITORY))
-        from workspaces.volume_space import SpaceRefused, require
-        space = self.space or require
         size = sum(int(self.psql(name, f"SELECT pg_database_size('{name}')").strip()) for name in self.databases)
-        try:
-            data = Path(self.psql('postgres', 'SHOW data_directory').strip())
-            if data.stat().st_dev == self.upgrades.stat().st_dev:
-                space(self.upgrades, 2 * size, 'The database capture and rollback copy')
-            else:
-                space(self.upgrades, size, 'The database capture')
-                space(data, size, 'The rollback copy of the databases')
-        except SpaceRefused as error:
-            raise UpgradeFailed(str(error)) from None
+        require_capture_space(capture=self.upgrades, data=self.psql('postgres', 'SHOW data_directory').strip(),
+                              size=size, require=self.space, refuse=UpgradeFailed)
 
     def check_staged(self):
         """S7: each release checks its own staged tree against its release manifest before the stop, so a damaged
@@ -424,33 +416,22 @@ class Upgrade:
 
     def stop(self):
         self.done.append('stop')
-        self.unit('stop')
-        self.command(['systemctl', 'reset-failed', UNIT], check=False)
-        if self.unit_state()[0] in ('active', 'activating', 'deactivating'):
-            raise UpgradeFailed('The service did not stop.')
+        stop_service(UNIT, run=lambda argv, timeout: self.command(argv, timeout=timeout, check=False),
+                     active=lambda: self.unit_state()[0] in ('active', 'activating', 'deactivating'),
+                     refuse=UpgradeFailed)
         self.journal.record('stop', 'succeeded')
 
+    def dumps(self):
+        return {database: self.root / f'{database}.dump' for database in self.databases}
+
     def capture(self):
-        dumps = {}
-        for database in self.databases:
-            path = self.root / f'{database}.dump'
-            with path.open('wb') as stream:
-                path.chmod(0o600)
-                result = self.client('pg_dump', '-Fc', database, stdout=stream)
-                if result.returncode != 0:
-                    raise UpgradeFailed('The database capture failed: ' + result.stderr.decode('utf-8', 'replace')[-300:])
-                stream.flush()
-                os.fsync(stream.fileno())
-            dumps[database] = path.stat().st_size
-        record = self.state / 'pins/run.json'
-        if record.exists():
-            shutil.copy2(record, self.root / 'run.json')
-        markers = keep_selection_markers(self.state, self.root / 'markers')
-        shutil.copy2(self.config_path, self.root / 'community.env')
-        # All capture files and their directory entries are in this new operation folder on one filesystem.
-        self.command(['/usr/bin/sync', '--file-system', str(self.root)], timeout=3600)
+        captured = capture_databases(
+            root=self.root, dumps=self.dumps(), dump=lambda database, stream: self.client('pg_dump', '-Fc', database, stdout=stream),
+            state=self.state, run=lambda argv, timeout: self.command(argv, timeout=timeout, check=False),
+            run_record=self.root / 'run.json', markers=self.root / 'markers',
+            copies=[(self.config_path, self.root / 'community.env')], refuse=UpgradeFailed)
         self.done.append('capture')
-        self.journal.record('capture', 'succeeded', bytes=dumps, markers=len(markers))
+        self.journal.record('capture', 'succeeded', **captured)
 
     def operator_target(self, database):
         """Public facts only (no password) for demo_root_operator.py; the postgres account reads it."""
@@ -621,16 +602,12 @@ class Upgrade:
         restored = []
         if 'migrate' in self.done:
             stamp = self.root.name.split('-')[0]
-            for database in self.databases:
-                # B6: a scratch name of this operation; restore_fresh refuses one that exists.
-                kept = restore_fresh(database=database, scratch=f'{database}_restore_{stamp}',
-                                     kept=f'{database}_failed_{stamp}', client=self.client,
-                                     dump_path=self.root / f'{database}.dump', refuse=UpgradeFailed)
-                restored.append(kept)
+            # B6: scratch names of this operation; restore_fresh refuses one that exists.
+            restored = restore_databases(dumps=self.dumps(), scratch=f'restore_{stamp}', kept=f'failed_{stamp}',
+                                         client=self.client, refuse=UpgradeFailed)
         if 'capture' in self.done:
-            if (self.root / 'run.json').exists():
-                shutil.copy2(self.root / 'run.json', self.state / 'pins/run.json')
-            restore_selection_markers(self.state, self.root / 'markers', refuse=UpgradeFailed)
+            restore_run_state(self.state, run_record=self.root / 'run.json', markers=self.root / 'markers',
+                              refuse=UpgradeFailed)
             staged = self.config_path.with_name(self.config_path.name + '.new')
             shutil.copy2(self.root / 'community.env', staged)
             with staged.open('rb') as stream:

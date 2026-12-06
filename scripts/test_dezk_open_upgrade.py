@@ -308,7 +308,7 @@ class CommunityUpgradeTests(SimpleTestCase):
                     patch.object(community, 'sync_directory', directory_sync), \
                     patch.object(community, 'ConfigurationGuard', return_value=guard), \
                     patch.object(community.Journal, 'record', journal), \
-                    patch.object(community, 'restore_fresh', side_effect=lambda **kw: steps.append('restore') or kw['kept']), \
+                    patch.object(sys.modules[community.restore_databases.__module__], 'restore_fresh', side_effect=lambda **kw: steps.append('restore') or kw['kept']), \
                     contextlib.redirect_stderr(warning), contextlib.redirect_stdout(console or io.StringIO()):
                 status = item.execute()
             rows = [(row['step'], row['outcome']) for row in community.Journal(item.root / 'journal.jsonl').rows()]
@@ -349,6 +349,9 @@ class CommunityUpgradeTests(SimpleTestCase):
                     self.assertIn(f'DEZK_RELEASE={root}/{"b" * 40}/source', config.read_text())
                     # B7: only the databases of the selected profiles; S4: the ready line names this start's run root.
                     self.assertEqual(community.Journal(item.root / 'journal.jsonl').rows()[0]['databases'], ['dezk_community'])
+                    # The capture row gives the digest of each capture file, as the install upgrade does.
+                    capture = next(row for row in community.Journal(item.root / 'journal.jsonl').rows() if row['step'] == 'capture')
+                    self.assertEqual(capture['sha256'], {'dezk_community': hashlib.sha256(b'captured database').hexdigest()})
                     self.assertEqual(sorted(path.name for path in host.iterdir()), ['expiry.timer', 'start'])
                     continue
                 self.assertEqual(config.read_text(), before)
@@ -540,7 +543,7 @@ class CommunityUpgradeTests(SimpleTestCase):
         # operator marks that upgrade as resolved; then it runs.
         with patch.object(community, 'ConfigurationGuard', return_value=guard), patch('os.geteuid', return_value=0), \
                 patch('shutil.chown'), \
-                patch.object(community, 'restore_fresh', side_effect=community.UpgradeFailed('The restore failed.')), \
+                patch.object(sys.modules[community.restore_databases.__module__], 'restore_fresh', side_effect=community.UpgradeFailed('The restore failed.')), \
                 contextlib.redirect_stderr(io.StringIO()) as warning, contextlib.redirect_stdout(io.StringIO()):
             config.write_text(before); steps.clear(); broken.clear(); broken.add(' migrate --noinput')
             failed = upgrade('rerun')
