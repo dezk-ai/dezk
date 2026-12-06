@@ -2657,8 +2657,28 @@ class SpeechSetting(models.Model):
     key = models.ForeignKey("ModelKey", null=True, blank=True, on_delete=models.PROTECT, related_name="speech_settings")
     base_url = models.CharField(max_length=256, blank=True, default="", db_default="")
     model = models.CharField(max_length=128, blank=True, default="", db_default="")
+    # Shared schema (docs/editions.md decision 1): the company's daily dictation allowance in minutes, which an
+    # edition's ``speech_records`` part enforces (ADR 0305 section 5). The open edition has no allowance and does not
+    # read it. The owner chose 60 minutes as a new company's default (2026-12-06).
+    DAILY_MINUTES_DEFAULT = 60
+    daily_minutes = models.PositiveIntegerField(default=DAILY_MINUTES_DEFAULT, db_default=DAILY_MINUTES_DEFAULT)
     updated_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="speech_settings")
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class SpeechUsage(models.Model):
+    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty.
+
+    The dictation seconds of one company on one UTC day, which an edition's ``speech_records`` part adds and gives
+    back (ADR 0305 section 5). The company is named by its id, as the web search usage is, so it holds no reference
+    that a company deletion must follow."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    day = models.DateField()
+    tenant = models.UUIDField()
+    seconds = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=("day", "tenant"), name="one_speech_usage_per_company_day")]
 
 
 class PlatformSkill(models.Model):

@@ -2293,6 +2293,10 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                 # A shared file streams with its size as an attachment; an answer without it is refused.
                 return web.Response(body=b'x' * (3 * 1024 * 1024), headers={} if 'NoDisposition' in request.path
                                     or request.path.startswith('/big/') else {'Content-Disposition': 'attachment'})
+            if request.method == 'POST' and await request.read() == b'slow':
+                # An answer that comes after the ordinary proxy timeout, as a transcription can.
+                await asyncio.sleep(1.2)
+                return web.Response(text='late')
             received.append((request.path, len(await request.read())))
             names.append(request.headers.get('X-File-Name'))
             clips.append((request.headers.get('X-Clip-Seconds'), request.headers.get('X-Clip-Language')))
@@ -2306,7 +2310,9 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         edge = web.Application(client_max_size=65536)
         mount_shell(edge, str(server.make_url('/')), self.directory.name)
         client = TestClient(TestServer(edge))
-        await client.start_server()
+        # The ordinary proxy timeout, shortened so that the test waits a second, not ten.
+        with patch('scripts.desktop_edge.PROXY_TIMEOUT', 1), patch('scripts.desktop_edge.SPEECH_TIMEOUT', 4):
+            await client.start_server()
         self.addAsyncCleanup(client.close)
         logo = b'x' * (256 * 1024)
         for route in ('/company/security/api/logo/', '/company/security/'):
@@ -2330,6 +2336,15 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertEqual(clips[-2:], [('31.5', 'en'), (None, None)])
         self.assertEqual((await client.post('/api/speech/transcribe',
                                             data=b'x' * (UPLOAD_LIMITS['/api/speech/transcribe'] + 1))).status, 413)
+        # A transcription can answer after the ordinary timeout; only the dictation route waits for it. The edge's
+        # wait outlasts the web application's wait for the speech service.
+        with patch('scripts.desktop_edge.SPEECH_TIMEOUT', 4):
+            answers = [await client.post('/api/speech/transcribe', data=b'slow'),
+                       await client.post('/pages/published/api/publish', data=b'slow')]
+        self.assertEqual([answer.status for answer in answers], [200, 504])
+        from scripts.desktop_edge import SPEECH_TIMEOUT
+        from tenancy.voice_settings import TRANSCRIBE_WAIT
+        self.assertGreater(SPEECH_TIMEOUT, TRANSCRIBE_WAIT)
         # A 4.7 MiB shared file answered 502; its bytes pass up to the share's own bound.
         self.assertEqual([(await client.get(route)).status for route in
                           ('/p/UlIljkVWqj73r6m3QXB1Lw/file', '/p/UlIljkVWqj73r6m3QXB1Lw/slides', '/big/page', '/p/x/y/file',

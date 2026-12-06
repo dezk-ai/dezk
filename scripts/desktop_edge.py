@@ -49,6 +49,10 @@ UPLOAD_LIMITS = {
 }
 # ADR 0305: a dictation clip's stated length and language travel beside its bytes, on its route alone.
 SPEECH_PATH = '/api/speech/transcribe'
+# Its answer waits for the speech service (tenancy.voice_settings.TRANSCRIBE_WAIT, 40 s, which covers the provider's
+# 30 s deadline) and the clip's upload; a test keeps this longer. Every other proxied request keeps PROXY_TIMEOUT.
+SPEECH_TIMEOUT = 50
+PROXY_TIMEOUT = 10
 SHARE_FILE_PATH = '/pages/published/api/publish-file'
 # ADR 0155: one assistant message runs up to eight model rounds, and a
 # confirmation may save a network policy; both outlast the ordinary bound.
@@ -135,7 +139,7 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
         # One pooled session for every proxied request. It keeps no cookies:
         # each request carries only its own caller's Cookie header, and a
         # Set-Cookie reply is passed back, never stored for the next caller.
-        shared['client'] = ClientSession(timeout=ClientTimeout(total=10), cookie_jar=DummyCookieJar())
+        shared['client'] = ClientSession(timeout=ClientTimeout(total=PROXY_TIMEOUT), cookie_jar=DummyCookieJar())
         try:
             yield
         finally:
@@ -185,6 +189,8 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
         if request.method == 'POST' and request.path in routes.slow_actions:
             request_options = {'timeout': ClientTimeout(total=routes.slow_timeout, sock_connect=10,
                                                         sock_read=routes.slow_timeout)}
+        if request.method == 'POST' and request.path == SPEECH_PATH:
+            request_options = {'timeout': ClientTimeout(total=SPEECH_TIMEOUT, sock_connect=10, sock_read=SPEECH_TIMEOUT)}
         if request.method == 'POST' and request.path == '/workspace/recover':
             # Leave room for HTTP before a front proxy times out.
             request_options = {'timeout': ClientTimeout(total=95, sock_connect=10, sock_read=95)}
