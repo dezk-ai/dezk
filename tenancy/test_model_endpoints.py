@@ -940,6 +940,30 @@ class ModelEndpointTests(TestCase):
         with self.assertRaisesMessage(ValidationError, 'Only the person who entered this key'):
             register_model_endpoint(colleague, label='mine', base_url='https://mine.example.test', **fields)
         register_model_endpoint(self.admin, label='second-server', base_url='https://gpu.example.test', **fields)
+        # Keyed discovery through the Django view uses the same membership and key-to-server authorization.
+        seen_rpc = []
+        def fake_discover_rpc(socket_path, request, **kwargs):
+            seen_rpc.append(request)
+            return {'outcome': 'ok', 'models': [{'id': 'qwen', 'label': 'Qwen', 'context_tokens': 65536, 'max_output_tokens': 2048}]}
+        with self.settings(MODEL_SELECTION_REGISTRY_SOCKET='/tmp/test-registry.sock'), \
+                mock.patch('tenancy.model_endpoints.rpc', side_effect=fake_discover_rpc):
+            self.client.force_login(self.admin_user)
+            ok = self.client.post(reverse('model-endpoint-discover'),
+                                  {'kind': 'openai', 'base_url': 'https://new.example.test/v1', 'model_key': str(second.pk)})
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(ok.json()['models'][0]['id'], 'qwen')
+            self.assertEqual(len(seen_rpc), 1)
+            self.assertEqual(seen_rpc[0]['action'], 'list_models')
+            self.client.force_login(colleague.user)
+            refused = self.client.post(reverse('model-endpoint-discover'),
+                                       {'kind': 'openai', 'base_url': 'https://mine.example.test/v1', 'model_key': str(second.pk)})
+            self.assertEqual(refused.status_code, 400)
+            self.assertIn('Only the person who entered this key', refused.json()['message'])
+            self.assertEqual(len(seen_rpc), 1)
+            allowed_existing = self.client.post(reverse('model-endpoint-discover'),
+                                                {'kind': 'openai', 'base_url': 'https://vllm.example.test/v1', 'model_key': str(second.pk)})
+            self.assertEqual(allowed_existing.status_code, 200)
+            self.assertEqual(len(seen_rpc), 2)
 
     def test_every_key_type_has_an_article_for_its_refusal(self):
         self.assertEqual(set(KEY_ARTICLES), set(ModelProviderKey.Provider))

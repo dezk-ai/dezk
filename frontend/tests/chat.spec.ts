@@ -4192,6 +4192,10 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await expect(page.getByLabel('Name shown to members')).toHaveValue('DeepSeek V4 Pro');
   await expect(page.getByLabel('Context window (tokens)')).toHaveValue('262144');
   await expect(page.getByLabel('Maximum response (tokens)')).toHaveValue('4096');
+  // Changing the API address invalidates and clears the loaded model list.
+  await page.getByLabel('API address',{exact:true}).fill('https://other.example.test/v1');
+  await expect(page.getByLabel('Filter loaded models')).toHaveCount(0);
+  await page.getByLabel('API address',{exact:true}).fill('https://openrouter.ai/api/v1');
   await page.evaluate(()=>{delete (window as any).postReply;});
   await page.getByLabel('Provider').selectOption('openai');
   await expect(page.getByLabel('OpenAI (GPT) key')).toHaveValue('key-gpt');

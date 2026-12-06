@@ -824,23 +824,15 @@ def discover_provider_models(member, *, kind, base_url, model_key_id=''):
     if not origin_allowed(member.organization, url):
         raise ValidationError('This company does not allow models at that address.')
     target = {'kind': checked, 'base_url': url}
+    key_id = (model_key_id or '').strip()
+    if key_id == 'new':
+        key_id = ''
     provider = endpoint_key_provider(checked, url)
-    if provider is not None:
-        key_id = (model_key_id or '').strip()
-        if key_id and key_id != 'new':
-            named = named_key_checked(member.organization, key_id, provider)
-            version = current_version(named)
-            if version is None:
-                raise ValidationError('The selected company key is retired.')
-        elif checked == ModelEndpoint.Kind.ANTHROPIC or provider == 'openai-api':
-            version = current_key(member.organization, provider)
-            if version is None:
-                raise ValidationError('Add or select a company key for this provider first.')
-        else:
-            version = None
-        if version is not None:
-            target['key'] = {'handle': str(version.handle), 'provider_workspace': version.provider_workspace,
-                             'key_id': version.key_id, 'key_version': version.key_version}
+    use_key = bool(key_id) or checked == ModelEndpoint.Kind.ANTHROPIC or provider == 'openai-api'
+    version = _binding_key(member, checked, url, use_key, key_id or None)
+    if version is not None:
+        target['key'] = {'handle': str(version.handle), 'provider_workspace': version.provider_workspace,
+                         'key_id': version.key_id, 'key_version': version.key_version}
     if not settings.MODEL_SELECTION_REGISTRY_SOCKET:
         raise ValidationError('Model discovery is not available in this deployment.')
     peer_uid = settings.MODEL_SELECTION_REGISTRY_UID

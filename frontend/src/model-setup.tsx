@@ -123,6 +123,10 @@ function Registration({data,csrf,openKey,editing,draft,cancel}: {data: SetupSnap
   const [discoverNote,setDiscoverNote]=useState<{text:string;error:boolean}|null>(null);
   const [discoverFilter,setDiscoverFilter]=useState('');
   const discoverSeq=useRef(0);
+  useEffect(()=>{
+    discoverSeq.current++;
+    setDiscovered(null);setDiscoverNote(null);setDiscoverFilter('');setDiscovering(false);
+  },[kind,url,keyChoice]);
   const query=discoverFilter.trim().toLowerCase();
   const filteredModels=(discovered||[]).filter(item=>!query||item.id.toLowerCase().includes(query)||item.label.toLowerCase().includes(query));
   async function loadModels(){
@@ -189,7 +193,7 @@ function Registration({data,csrf,openKey,editing,draft,cancel}: {data: SetupSnap
         {providers.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
       </select><p className="muted small">{provider.help}</p>
       {server ? <><label htmlFor="model-endpoint-server">Server software</label>
-        <select id="model-endpoint-server" value={kind} onChange={event=>{setKind(event.target.value);setUrl('');setDiscovered(null);setDiscoverNote(null);setDiscoverFilter('');}}>
+        <select id="model-endpoint-server" value={kind} onChange={event=>{setKind(event.target.value);setUrl('');}}>
           {server.filter(item=>offered.has(item.kind)).map(item=><option key={item.kind} value={item.kind}>{item.label}</option>)}
         </select></>
       : provider.models.length>0 && <><label htmlFor="model-endpoint-template">Model</label>
@@ -218,7 +222,7 @@ function Registration({data,csrf,openKey,editing,draft,cancel}: {data: SetupSnap
       <details className="model-connection" open={details} onToggle={event=>setDetails((event.target as HTMLDetailsElement).open)}>
         <summary>Connection details{template && !details ? ` · ${model}` : ''}</summary>
         <label htmlFor="model-endpoint-url">API address</label><input id="model-endpoint-url" name="base_url" type="url" required maxLength={253}
-          value={url} onChange={event=>{setUrl(event.target.value);setDiscovered(null);setDiscoverNote(null);setDiscoverFilter('');}} placeholder={kind==='openai' ? 'https://models.example.com/v1' : 'https://models.example.com'}/>
+          value={url} onChange={event=>setUrl(event.target.value)} placeholder={kind==='openai' ? 'https://models.example.com/v1' : 'https://models.example.com'}/>
         {kind==='openai' && <p className="muted small">An origin or a URL ending in /v1. Plain HTTP is available only for private IP addresses.</p>}
         <label htmlFor="model-endpoint-model">{kind==='llama-server' ? 'Model path' : 'Model ID'}</label>
         <input id="model-endpoint-model" name="model" required maxLength={512} value={model}
