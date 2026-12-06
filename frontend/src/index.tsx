@@ -10,6 +10,7 @@ import {TurnView, running, type ChatTurn, type TurnActions} from './turn';
 import {useApprovals} from './approvals';
 import {useServiceUnavailable} from './service-health';
 import {publishTurns} from './panes';
+import {followTurns} from './read-aloud';
 import {turnsAt, useMoment} from './moment';
 import {dayLabel, timeOfDay} from './time';
 import {Said, YOU} from './speaker';
@@ -193,6 +194,8 @@ export function mount(container: HTMLElement, options: Options) {
       root.render(<Conversation key={conversation} state={{conversation, turns, hasOlder, botNames, botName}} options={options}/>);
       // ADR 0178: the panes beside the chat follow the same turns.
       publishTurns(conversation, turns);
+      // ADR 0305: Auto-read follows every turn of the open conversation, mounted or not.
+      followTurns(conversation, turns as ChatTurn[]);
     },
     clear() { clearLocalNotices(); root.render(null); publishTurns('', []); },
   };

@@ -9,7 +9,8 @@
  * local storage key; the server keeps none of them.
  * Speech stops when the member records, types, switches conversation, presses Stop reading, or leaves the page.
  * A browser speaks only after a tap on the page, so turning Auto-read on and each Send start an empty utterance. */
-import {useEffect, useSyncExternalStore} from 'react';
+import {useSyncExternalStore} from 'react';
+import {FENCE_OPEN, fenceCloses} from './markdown';
 
 export type BrowserVoices = 'local_and_online' | 'local_only' | 'off';
 type Preferences = {voice?: string; rate?: number; auto?: boolean};
@@ -32,8 +33,7 @@ function subscribe(listener: () => void) { listeners.add(listener); return () =>
  * its header cells; a colon at the end of a line becomes a stop. Silence, not an English placeholder word, keeps the
  * speech right for a voice in another language. */
 export function speechText(markdown: string): string {
-  return markdown
-    .replace(/```[\s\S]*?(?:```|$)/g, '\n')
+  return withoutCode(markdown)
     .replace(/^\|.*\|[ \t]*$(?:\n^\|.*\|[ \t]*$)*/gm, block => {
       const head = block.split('\n')[0].split('|').map(cell => cell.trim()).filter(Boolean);
       return '\n' + head.join(', ') + '.\n';
@@ -60,6 +60,20 @@ export function speechText(markdown: string): string {
     .replace(/([.!?])(?:\s*[.,])+/g, '$1')
     .replace(/^[\s.,;]+/, '')
     .trim();
+}
+
+/* The text without its fenced code blocks, by the rules of the chat's own renderer (markdown.js): backtick and tilde
+ * fences, closed by at least as many of the same mark, or open to the end of the reply. */
+function withoutCode(markdown: string) {
+  const kept: string[] = [];
+  let fence: string | null = null;
+  for (const line of markdown.split('\n')) {
+    if (fence !== null) { if (fenceCloses(line, fence)) fence = null; continue; }
+    const open = FENCE_OPEN.exec(line);
+    if (open) { fence = open[2]; kept.push(''); continue; }
+    kept.push(line);
+  }
+  return kept.join('\n');
 }
 
 /* The text in sentence parts of at most about PART_CHARS characters; a longer sentence is cut at a space. */
@@ -190,23 +204,43 @@ function useReadAloud() {
 export function ListenButton({text, message}: {text: string; message: string}) {
   const {offered, speaking: current} = useReadAloud();
   if (!offered || !speechText(text)) return null;
-  const mine = current === message;
-  return <button type="button" className="quiet small-button chat-listen" aria-pressed={mine}
-    onClick={() => mine ? stopReading() : speak(text, message)}>{mine ? 'Stop reading' : 'Listen'}</button>;
+  const mine = current === message, online = chosenVoice()?.localService === false;
+  return <><button type="button" className="quiet small-button chat-listen" aria-pressed={mine}
+    aria-label={online && !mine ? 'Listen with an online voice' : undefined}
+    onClick={() => mine ? stopReading() : speak(text, message)}>{mine ? 'Stop reading' : 'Listen'}</button>
+    {/* An online voice sends the text to the browser vendor; the member sees that at the control that starts it. */}
+    {online && <small className="muted chat-listen-online" title="Your browser sends the reply text to the company that makes the browser. Account › Read aloud offers other voices.">
+      online voice</small>}</>;
 }
 
-/* The replies seen running in the open conversation. The list of turns can mount a row again, so this is kept for
- * the page, and a switch of conversation clears it (forgetRunningReplies). */
-const running = new Set<string>();
-export function forgetRunningReplies() { running.clear(); }
+/* The fields of a turn that read-aloud uses. */
+export type SpokenTurn = {message: string; state?: string; outcome?: string; chunks: string[]; set_aside?: number};
+const RUNNING_STATES = ['queued', 'admitted', 'canceling'];
 
-/* Speaks a reply once when it completes while its conversation is open: not a reply that was already complete when
- * the conversation opened. */
-export function useReadWhenComplete(text: string, message: string, active: boolean, complete: boolean) {
-  useEffect(() => {
-    if (active) { running.add(message); return; }
-    if (complete && text && running.delete(message)) readCompleted(text, message);
-  }, [active, complete, text, message]);
+/* The text that Listen and Auto-read speak: the answer without a draft that the agent set aside, and only for a
+ * completed or unverified reply. */
+export function replyText(turn: SpokenTurn) {
+  if (!['completed', 'unverified'].includes(turn.outcome || '')) return '';
+  const aside = turn.set_aside && turn.set_aside < turn.chunks.length ? turn.set_aside : 0;
+  return turn.chunks.slice(aside).join('');
+}
+
+/* The replies seen running in the open conversation. The chat view gives every update of the whole conversation
+ * (followTurns), so a reply whose row the list has not mounted is followed too. */
+const running = new Set<string>();
+let followed = '';
+export function forgetRunningReplies() { running.clear(); followed = ''; }
+
+/* Speaks each reply once when it completes while its conversation is open: not a reply that was already complete
+ * when the conversation opened. */
+export function followTurns(conversation: string, turns: SpokenTurn[]) {
+  if (conversation !== followed) { running.clear(); followed = conversation; }
+  for (const turn of turns) {
+    if (RUNNING_STATES.includes(turn.state || '') && turn.outcome === 'incomplete') { running.add(turn.message); continue; }
+    if (!running.delete(turn.message)) continue;
+    const text = replyText(turn);
+    if (text) readCompleted(text, turn.message);
+  }
 }
 
 /* The Account page of the member's read-aloud choices on this device. */

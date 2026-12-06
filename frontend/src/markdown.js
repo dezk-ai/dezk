@@ -1,4 +1,13 @@
 import {MAX_DIAGRAMS, MAX_DIAGRAM_SOURCE, otherHost} from './markdown-document';
+// A fenced code block opens with three or more backticks or tildes and closes with at least as many of the same
+// mark. Read-aloud (read-aloud.tsx) keeps such a block silent with the same rules.
+export const FENCE_OPEN = /^(\s*)(`{3,}|~{3,})([^`]*)$/;
+export const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
+export const fenceCloses = (line, mark) => {
+    const close = FENCE_CLOSE.exec(line);
+    return !!close && close[1][0] === mark[0] && close[1].length >= mark.length;
+};
+
 export function markdown(text, sourceLinks = new Map()) {
         // The answer as the page shows it: headings, bullets and bold from the
         // bot's plain text, built as nodes (never model-provided HTML).
@@ -94,13 +103,12 @@ export function markdown(text, sourceLinks = new Map()) {
             // A fenced code block: its lines are text, with their indentation,
             // up to the closing fence or the end of the answer.
             if (fence) {
-                const close = /^\s*(`{3,}|~{3,})\s*$/.exec(raw);
-                if (close && close[1][0] === fence.mark[0] && close[1].length >= fence.mark.length) { fence = null; continue; }
+                if (fenceCloses(raw, fence.mark)) { fence = null; continue; }
                 const strip = raw.slice(0, fence.indent).trim() ? 0 : fence.indent;
                 fence.code.append((fence.code.firstChild ? '\n' : '') + raw.slice(strip));
                 continue;
             }
-            const open = /^(\s*)(`{3,}|~{3,})([^`]*)$/.exec(raw);
+            const open = FENCE_OPEN.exec(raw);
             if (open) {
                 const pre = document.createElement('pre'), code = document.createElement('code');
                 const language = open[3].trim().split(/\s+/)[0];

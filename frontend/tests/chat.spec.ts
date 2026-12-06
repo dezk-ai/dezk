@@ -60,7 +60,7 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
     w.SpeechSynthesisUtterance = class { text: string; voice = null; lang = ''; rate = 1; onend = null; onerror = null; constructor(text: string) { this.text = text; } };
   });
   await shell(page);
-  const reply = 'Your **Q3 invoice run** finished:\n\n```python\ntotal += Decimal(row["amount"])\n```\n\n'
+  const reply = 'Your **Q3 invoice run** finished:\n\n```python\ntotal += Decimal(row["amount"])\n```\n\n~~~sh\nrm -rf build_dir\n~~~\n\n'
     + '| Region | Orders |\n|---|---|\n| North | 1,204 |\n\nSaved as `reports/q3_v2.csv`, log at https://example.com/logs/7f3a9c 📞. '
     + 'The deploy hash was 4e1c9b2a7d. ' + 'This sentence is long enough to need its own part of the speech. '.repeat(5);
   const history = {...turn(1), chunks: [reply]};
@@ -86,25 +86,34 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   for (const part of parts) {
     expect(part.startsWith('local:')).toBe(true);
     expect(part.length - 'local:'.length).toBeLessThanOrEqual(200);
-    for (const silent of ['Decimal', 'https', 'example.com', 'q3_v2', '4e1c9b2a7d', '📞', '```', '**', '|'])
+    for (const silent of ['Decimal', 'build_dir', '~', 'https', 'example.com', 'q3_v2', '4e1c9b2a7d', '📞', '```', '**', '|'])
       expect(part).not.toContain(silent);
   }
   expect(parts[0].startsWith('local:Your Q3 invoice run finished. Region, Orders. Saved as, log at. The deploy hash was.')).toBe(true);
   expect(requests).toEqual([]);
+  // The local voice needs no notice; an online voice is named at the control that starts it.
+  await expect(page.locator('.chat-listen-online')).toHaveCount(0);
   await listen.click();
   await expect(listen).toHaveText('Listen');
-  // With Auto-read on, a reply that completes on the page is spoken; the policy limits the voices.
+  // With Auto-read on, a reply that completes in the open conversation is spoken, also when the list has not
+  // mounted its row; the policy limits the voices.
   await page.evaluate(() => {
     localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true}));
     (window as any).spoken = [];
   });
   const live = {...turn(2), state: 'admitted', outcome: 'incomplete', chunks: ['Working.']};
-  const short = {...turn(1), chunks: ['Earlier answer.']};
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [short, live]);
-  await expect(page.getByText('Working.', {exact: true})).toBeVisible();
+  const older = Array.from({length: 30}, (_, index) => ({...turn(100 + index), cursor: index - 40, chunks: [reply]}));
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, live]);
+  await page.locator('.history-scroll').evaluate(element => { element.scrollTop = 0; });
   expect(await page.evaluate(() => (window as any).spoken)).toEqual([]);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [short, {...live, state: 'completed', outcome: 'completed', chunks: ['All done.']}]);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, {...live, state: 'completed', outcome: 'completed', chunks: ['All done.']}]);
   await expect.poll(() => page.evaluate(() => (window as any).spoken)).toContain('local:All done.');
+  expect((await page.evaluate(() => (window as any).spoken)).filter((part: string) => part.includes(':'))).toEqual(['local:All done.']);
+  await page.evaluate(() => localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: false, voice: 'cloud'})));
+  await page.locator('.history-scroll').evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-2'));
+  await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-1'));
+  await expect(page.locator('.chat-listen-online').first()).toHaveText('online voice');
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('off', 'member-1'));
   await expect(page.locator('.chat-listen')).toHaveCount(0);
   expect(requests).toEqual([]);
