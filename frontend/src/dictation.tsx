@@ -40,7 +40,7 @@ export function setVoiceMode(on: boolean, why = '') {
 setCommandHandler('voice', async () => {
   if (mode) { setVoiceMode(false); return 'Voice mode is off.'; }
   if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
-  if (!dictationSupported()) throw new CommandRefused('This browser cannot record from the microphone.');
+  if (!voiceModeSupported()) throw new CommandRefused('This browser cannot listen for a pause. Hold Talk to dictate instead.');
   setVoiceMode(true);
   // A phone speaks only after a tap; the command's Enter is one.
   primeSpeech();
@@ -53,11 +53,14 @@ export function dictationSupported() {
     && TYPES.some(type => MediaRecorder.isTypeSupported(type));
 }
 
+/* Whether this browser can also measure the microphone level, which voice mode needs to hear a pause. */
+export function voiceModeSupported() { return dictationSupported() && typeof window.AudioContext !== 'undefined'; }
+
 /* The company's switch from the shell; the route checks it again. */
 export function setDictation(on: boolean | undefined) {
   if (enabled === !!on) return;
   enabled = !!on;
-  offerCommand('voice', enabled && dictationSupported());
+  offerCommand('voice', enabled && voiceModeSupported());
   if (!enabled) setVoiceMode(false);
   notify();
 }
@@ -106,11 +109,27 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
       if (auto) setVoiceMode(false);
       return;
     }
-    // A newer press took over, or this press ended before the microphone opened: its stream closes at once.
-    if (press.current !== mine || !held.current || recorder.current) {
+    // A newer press took over, or this press ended before the microphone opened, or voice mode ended or the page went
+    // to the background while the browser asked: its stream closes at once.
+    if (press.current !== mine || !held.current || recorder.current || (auto && (!mode || document.hidden))) {
       stream.getTracks().forEach(track => track.stop());
       if (press.current === mine && !recorder.current) holdReading(false);
       return;
+    }
+    // Voice mode measures the level before it records; without a meter it closes the microphone and ends.
+    let context: AudioContext | null = null, analyser: AnalyserNode | null = null;
+    if (auto) {
+      try {
+        context = new AudioContext(); analyser = context.createAnalyser();
+        context.createMediaStreamSource(stream).connect(analyser);
+      } catch {
+        stream.getTracks().forEach(track => track.stop());
+        void context?.close().catch(() => {});
+        if (press.current === mine) holdReading(false);
+        held.current = false; listening.current = false;
+        setVoiceMode(false, 'Voice mode is off: this browser could not measure the microphone. Hold Talk to dictate.');
+        return;
+      }
     }
     const type = TYPES.find(item => MediaRecorder.isTypeSupported(item))!;
     const parts: Blob[] = [], media = new MediaRecorder(stream, {mimeType: type});
@@ -151,13 +170,12 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
     media.start();
     started.current = Date.now();
     setState({phase: 'recording', seconds: 0});
-    if (auto) {
+    if (context && analyser) {
       // The recording ends after a pause that follows speech, or after the wait for speech.
-      const context = new AudioContext(), analyser = context.createAnalyser(), samples = new Float32Array(analyser.fftSize);
-      context.createMediaStreamSource(stream).connect(analyser);
+      const level = analyser, samples = new Float32Array(level.fftSize);
       let loud = 0;
       meter.current = {context, poll: window.setInterval(() => {
-        analyser.getFloatTimeDomainData(samples);
+        level.getFloatTimeDomainData(samples);
         let sum = 0;
         for (const value of samples) sum += value * value;
         const now = Date.now();
@@ -192,7 +210,13 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
       event.preventDefault(); void start();
     };
     const up = (event: KeyboardEvent) => { if (event.code === 'Space' && held.current) { event.preventDefault(); stop(); } };
-    const hide = () => { if (document.hidden) stop(); };
+    // A hidden page ends a recording; voice mode ends too and drops its recording, so a background tab never listens.
+    const hide = () => {
+      if (!document.hidden) return;
+      if (listening.current) drop.current = true;
+      stop();
+      if (mode) setVoiceMode(false, 'Voice mode is off: Dezk went to the background. Type /voice to start it again.');
+    };
     document.addEventListener('keydown', down); document.addEventListener('keyup', up);
     document.addEventListener('visibilitychange', hide);
     return () => { document.removeEventListener('keydown', down); document.removeEventListener('keyup', up);
@@ -209,7 +233,8 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
     if (!mode && listening.current) { drop.current = true; stop(); }
   }, [mode]);
   useEffect(() => {
-    if (!mode || !available || !armed.current || disabled || state.phase === 'sending' || state.phase === 'recording' || recorder.current) return;
+    if (!mode || !available || !armed.current || document.hidden || disabled || state.phase === 'sending' || state.phase === 'recording'
+      || recorder.current) return;
     armed.current = false;
     void start(true);
   });

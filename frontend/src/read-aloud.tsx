@@ -174,9 +174,11 @@ function cancelSpeech() {
 }
 
 /* Stop: the reply that is spoken now and every automatic reply that waits. */
-export function stopReading() {
+export function stopReading(byMember = false) {
   queue = [];
   cancelSpeech();
+  // The member's Stop reading in voice mode: the microphone listens now, instead of after a reading that ended.
+  if (byMember && modeReads) replyRead();
 }
 
 function play(reply: Reply, auto: boolean) {
@@ -261,7 +263,7 @@ export function ListenButton({text, message}: {text: string; message: string}) {
   const mine = current === message, online = chosenVoice()?.localService === false;
   return <><button type="button" className="quiet small-button chat-listen" aria-pressed={mine}
     aria-label={online && !mine ? 'Listen with an online voice' : undefined}
-    onClick={() => mine ? stopReading() : speak(text, message)}>{mine ? 'Stop reading' : 'Listen'}</button>
+    onClick={() => mine ? stopReading(true) : speak(text, message)}>{mine ? 'Stop reading' : 'Listen'}</button>
     {/* An online voice sends the text to the browser vendor; the member sees that at the control that starts it. */}
     {online && <small className="muted chat-listen-online" title="Your browser sends the reply text to the company that makes the browser. Account › Read aloud offers other voices.">
       online voice</small>}</>;

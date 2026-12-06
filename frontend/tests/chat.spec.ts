@@ -1285,9 +1285,10 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     Object.defineProperty(window, 'speechSynthesis', {value: {speaking: true, pending: false, getVoices: () => voices,
       addEventListener() {}, speak(u: any) { if (u.text) { w.spoken.push(u.text); w.utterances.push(u); } }, cancel() { w.cancels++; }}});
     // Voice mode's level meter: `level` is what the microphone hears now.
-    w.utterances = []; w.level = 0; w.contexts = 0;
+    w.utterances = []; w.level = 0; w.contexts = 0; w.meterFails = false; w.hiddenPage = false;
+    Object.defineProperty(document, 'hidden', {configurable: true, get: () => w.hiddenPage});
     w.AudioContext = class {
-      constructor() { w.contexts++; }
+      constructor() { if (w.meterFails) throw new Error('no audio'); w.contexts++; }
       createAnalyser() { return {fftSize: 32, getFloatTimeDomainData(samples: Float32Array) { samples.fill(w.level); }}; }
       createMediaStreamSource() { return {connect() {}}; }
       close() { w.contexts--; return Promise.resolve(); }
@@ -1513,6 +1514,42 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(page.locator('#voice-mode-off')).toHaveCount(0);
   await page.clock.runFor(3000);
   expect(posts).toHaveLength(4);
+  // Stop reading in voice mode: the microphone listens at once instead of waiting for a reading that never ends.
+  const listenAgain = async (said: string, reply: number) => {
+    answers.push({status: 200, body: {text: said}});
+    await page.evaluate(() => { (window as any).level = 0.2; });
+    await page.clock.runFor(600);
+    await page.evaluate(() => { (window as any).level = 0; });
+    await page.clock.runFor(1600);
+    await expect(input).toHaveValue(new RegExp(said + '$'));
+    await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+      [{...turn(reply), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(reply), state: 'completed', outcome: 'completed', chunks: [`Reply ${reply}.`]}]);
+    await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe(`Reply ${reply}.`);
+  };
+  await input.fill('/voice'); await input.press('Enter');
+  await expect(status).toContainText('Listening');
+  await listenAgain('read me the news', 4);
+  let before = await page.evaluate(() => (window as any).opened);
+  await page.getByRole('button', {name: 'Stop reading'}).click();
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(before + 1);
+  await expect(status).toContainText('Listening');
+  // A page in the background ends voice mode and drops its recording; a reply that completes there opens no microphone.
+  await page.evaluate(() => { (window as any).level = 0.2; (window as any).hiddenPage = true; document.dispatchEvent(new Event('visibilitychange')); });
+  await expect(status).toHaveText('Voice mode is off: Dezk went to the background. Type /voice to start it again.');
+  before = await page.evaluate(() => (window as any).opened);
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(5), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(5), state: 'completed', outcome: 'completed', chunks: ['Reply 5.']}]);
+  await page.clock.runFor(3000);
+  expect(await page.evaluate(() => [(window as any).opened, (window as any).tracksStopped, (window as any).contexts]))
+    .toEqual([before, before, 0]);
+  expect(posts).toHaveLength(5);
+  // A browser that cannot measure the microphone closes it at once and ends voice mode; Talk still records.
+  await page.evaluate(() => { Object.assign(window as any, {hiddenPage: false, level: 0, meterFails: true}); });
+  await input.fill('/voice'); await input.press('Enter');
+  await expect(status).toHaveText('Voice mode is off: this browser could not measure the microphone. Hold Talk to dictate.');
+  expect(await page.evaluate(() => [(window as any).opened, (window as any).tracksStopped])).toEqual([before + 1, before + 1]);
+  await page.clock.runFor(130_000);
+  expect(posts).toHaveLength(5);
 });
 
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {
