@@ -946,7 +946,7 @@ class ModelEndpointTests(TestCase):
             seen_rpc.append(request)
             return {'outcome': 'ok', 'models': [{'id': 'qwen', 'label': 'Qwen', 'context_tokens': 65536, 'max_output_tokens': 2048}]}
         with self.settings(MODEL_SELECTION_REGISTRY_SOCKET='/tmp/test-registry.sock'), \
-                mock.patch('tenancy.model_endpoints.rpc', side_effect=fake_discover_rpc):
+                patch('tenancy.model_endpoints.rpc', side_effect=fake_discover_rpc):
             self.client.force_login(self.admin_user)
             ok = self.client.post(reverse('model-endpoint-discover'),
                                   {'kind': 'openai', 'base_url': 'https://new.example.test/v1', 'model_key': str(second.pk)})
