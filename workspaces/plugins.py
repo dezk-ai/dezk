@@ -4,6 +4,8 @@ The commercial package declares entry points in groups named ``dezk.<point>`` (f
 open code asks for a point by name and never names the commercial package (``scripts/check_open_imports.py``).
 The open edition loads no plugin, even where the commercial package is installed beside it, as in the single
 repository of plan phase 3. Entry points load in name order, once per process.
+Two declarations of one group and name, installed or in the checkout's ``pyproject.toml``, must give one target;
+different targets refuse (``EditionRefused``), so stale metadata or a second distribution cannot hide a declaration.
 A lookup without an environment loads the plugins of the tree's edition (``workspaces.edition.own_edition``), never
 of ``DEZK_EDITION``: a tree that declares a commercial plugin loads it also when ``DEZK_EDITION=open`` is set
 by hand, and an open tree loads none. A caller that names an edition (``{'DEZK_EDITION': ...}``) gets its plugins.
@@ -51,9 +53,13 @@ def _loaded(point, edition, name=None):
     if edition != COMMERCIAL:
         return ()
     group = PREFIX + point
-    declared = {entry.name: entry for entry in entry_points(group=group)}
-    for entry, value in _declared(group).items():
-        declared.setdefault(entry, EntryPoint(entry, value, group))
+    declared = {}
+    checkout = (EntryPoint(entry, value, group) for entry, value in _declared(group).items())
+    for entry in (*entry_points(group=group), *checkout):
+        # Two declarations of one name with different targets refuse; one name never quietly selects one of them.
+        if declared.setdefault(entry.name, entry).value != entry.value:
+            raise EditionRefused(f'Two {group} declarations named {entry.name!r} give different targets '
+                                 f'({declared[entry.name].value!r} and {entry.value!r}); install the project again.')
     return tuple(declared[entry].load() for entry in sorted(declared) if name is None or entry == name)
 
 
