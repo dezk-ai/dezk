@@ -1611,6 +1611,16 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => (window as any).PlatformChatView.setDictation(true));
   await page.locator('#chat-attach').setInputFiles({name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('x')});
   await stopsTheSend('fourth words', () => page.getByRole('button', {name: 'Remove note.txt'}).click());
+  // A new recording during the wait stops the send; the new words join the old ones and wait for Send.
+  await stopsTheSend('fifth words', async () => {
+    answers.push({status: 200, body: {text: 'and more'}});
+    await mic.focus(); await page.keyboard.down('Enter');
+    await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  });
+  await page.keyboard.up('Enter');
+  await expect(input).toHaveValue('fifth words and more');
+  await page.clock.runFor(3000);
+  expect((await sent()).length).toBe(already + 1);
   // Words that read as a command wait for Send: the host reads /compact in an ordinary message too.
   await input.fill(''); await dictate('/compact');
   await expect(input).toHaveValue('/compact');

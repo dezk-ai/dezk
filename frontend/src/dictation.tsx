@@ -109,6 +109,8 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
 
   async function start(auto = false) {
     if (recorder.current || disabled || state.phase === 'sending') return;
+    // A new recording stops a send that waits: its words stay in the box, and the new words join them for Send.
+    stopWaiting();
     const mine = ++press.current;
     held.current = true;
     listening.current = auto; drop.current = false; ended = '';
