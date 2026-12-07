@@ -1306,7 +1306,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
       static isTypeSupported(type: string) { return type === 'audio/webm;codecs=opus'; }
       state = 'inactive'; mimeType: string; ondataavailable: any = null; onstop: any = null;
       constructor(_stream: unknown, options: {mimeType: string}) { this.mimeType = options.mimeType; }
-      start() { this.state = 'recording'; }
+      start() { if (w.recorderFails) throw new DOMException('busy', 'NotSupportedError'); this.state = 'recording'; }
       stop() {
         this.state = 'inactive';
         this.ondataavailable?.({data: new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3])], {type: this.mimeType})});
@@ -1549,6 +1549,20 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(status).toHaveText('Voice mode is off: this browser could not measure the microphone. Hold Talk to dictate.');
   expect(await page.evaluate(() => [(window as any).opened, (window as any).tracksStopped])).toEqual([before + 1, before + 1]);
   await page.clock.runFor(130_000);
+  expect(posts).toHaveLength(5);
+  // A recorder that cannot start closes the microphone and its meter and says so, for Talk and for voice mode.
+  await page.evaluate(() => { Object.assign(window as any, {meterFails: false, recorderFails: true}); });
+  // Held with Enter: the panels mounted above cover the button for the mouse.
+  await mic.focus();
+  await page.keyboard.down('Enter');
+  await expect(status).toHaveText('The microphone could not start recording. Try again, or type your message.');
+  await page.keyboard.up('Enter');
+  await input.fill('/voice'); await input.press('Enter');
+  await expect(status).toHaveText('Voice mode is off: the microphone could not start recording. Try again, or type your message.');
+  await page.clock.runFor(130_000);
+  expect(await page.evaluate(() => [(window as any).opened - (window as any).tracksStopped, (window as any).contexts, (window as any).opened]))
+    .toEqual([0, 0, before + 3]);
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
   expect(posts).toHaveLength(5);
 });
 

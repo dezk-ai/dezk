@@ -131,8 +131,21 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
         return;
       }
     }
+    // A recorder that cannot be made or started closes the microphone and its meter, and says so.
+    const failed = () => {
+      stream.getTracks().forEach(track => track.stop());
+      void context?.close().catch(() => {});
+      recorder.current = null; held.current = false; listening.current = false;
+      if (press.current === mine) holdReading(false);
+      const text = 'The microphone could not start recording. Try again, or type your message.';
+      if (auto) setVoiceMode(false, 'Voice mode is off: ' + text.charAt(0).toLowerCase() + text.slice(1));
+      else setState({phase: 'notice', error: true, text});
+    };
     const type = TYPES.find(item => MediaRecorder.isTypeSupported(item))!;
-    const parts: Blob[] = [], media = new MediaRecorder(stream, {mimeType: type});
+    let media: MediaRecorder;
+    try { media = new MediaRecorder(stream, {mimeType: type}); }
+    catch { failed(); return; }
+    const parts: Blob[] = [];
     media.ondataavailable = event => { if (event.data.size) parts.push(event.data); };
     let heard = !auto;
     media.onstop = () => {
@@ -166,8 +179,9 @@ export function MicButton({disabled, draft, onText}: {disabled: boolean; draft: 
         .catch(error => setState(origin.current !== shown.current ? {phase: 'idle'}
           : {phase: 'notice', error: true, text: error instanceof Error ? error.message : String(error)}));
     };
+    try { media.start(); }
+    catch { failed(); return; }
     recorder.current = media;
-    media.start();
     started.current = Date.now();
     setState({phase: 'recording', seconds: 0});
     if (context && analyser) {
