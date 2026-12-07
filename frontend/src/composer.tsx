@@ -337,10 +337,16 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         catch (error) { actions.error(error instanceof Error && error.message ? error.message : 'The turn could not be stopped.'); }
         finally { setStopping(false); }
       }}>{running === 'canceling' || stopping ? 'Stopping…' : 'Stop'}</button>}
-    {/* ADR 0305: the transcript joins the draft for review; it is never sent by itself. */}
-    <MicButton disabled={disabled || busy || offline} draft={shown} onText={spoken => {
+    {/* ADR 0305: the transcript joins the draft for review. With the member's send on release it is sent after a
+        wait. A transcript that reads as a command waits for Send (ADR 0202). */}
+    <MicButton disabled={disabled || busy || offline} draft={shown} text={text} attached={files} onText={spoken => {
       const before = draft.current.trimEnd();
       change(before ? before + ' ' + spoken : spoken); input.current?.focus();
+    }} onSend={() => {
+      const value = draft.current;
+      if (commandRunning.current || !value.trim()) return;
+      primeSpeech(); setNotice(null); recall.current = null;
+      void submit(value).then(sent => { if (sent) rememberSent(value); });
     }}/>
     {(!running || !actions.stop || !!text.trim()) && <button id="send-chat" type="submit" title="Send"
       aria-label="Send" disabled={disabled || busy || offline || !text.trim()}>Send</button>}
