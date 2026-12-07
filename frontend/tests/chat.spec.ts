@@ -3567,7 +3567,7 @@ test('Catalog Select all ticks every offerable tool and Clear unticks them', asy
   await expect(card.locator('input[value="unsafe"]')).not.toBeChecked();
   await card.getByRole('button', {name: 'Clear'}).click();
   await expect(card.locator('input[name="operations"]:checked')).toHaveCount(0);
-  await expect(card.locator('li', {has: page.locator('input[value="search"]')}).locator('.tool-access')).toHaveText('Server says read-only');
+  await expect(card.locator('li', {has: page.locator('input[value="search"]')}).locator('.tool-access')).toHaveText('Server says read-only (not checked)');
   await expect(card.locator('li', {has: page.locator('input[value="changed"]')}).locator('.tool-access')).toHaveText('Server does not say read-only');
   await card.getByRole('button', {name: 'Select all'}).click();
   await card.getByRole('button', {name: 'Save enabled tools'}).click();

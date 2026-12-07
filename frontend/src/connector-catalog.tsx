@@ -264,7 +264,7 @@ function ConnectorCard({row, list, open, data, csrf, edit, submit, busy, complet
         </div>
         <ul id={`connector-tools-${row.label}`} className="catalog-tool-list">{row.tools.map(tool => <li key={tool.name} hidden={!shown(tool)}>
           <div className="tool-row"><label className="check"><input type="checkbox" name="operations" value={tool.name} defaultChecked={tool.enabled} disabled={!tool.offerable}/> {tool.tool}</label>
-            <span className={'tool-access ' + (tool.read_only ? 'read-only' : 'may-write')}>{tool.read_only ? 'Server says read-only' : 'Server does not say read-only'}</span>
+            <span className={'tool-access ' + (tool.read_only ? 'read-only' : 'may-write')}>{tool.read_only ? 'Server says read-only (not checked)' : 'Server does not say read-only'}</span>
             {tool.offerable && <ToolEffect tool={tool}/>}
             {tool.offerable && tool.name_hint && <span className="muted small tool-name-hint">{tool.name_hint}</span>}
             {tool.changed_to_write && tool.enabled && <span className="tool-access changed-to-write">Changed to Write on {day(tool.changed_to_write)}</span>}
