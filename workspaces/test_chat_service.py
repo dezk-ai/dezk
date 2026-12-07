@@ -234,7 +234,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             if previous:
                 return previous['message']
             turn = {'message': str(uuid4()), 'request': request['request'], 'text': request['text'], 'chunks': [], 'outcome': 'incomplete'}
-            self.submitted_attachments = request.get('attachments')
+            self.submitted_attachments, self.submitted_spoken = request.get('attachments'), request.get('spoken')
             self.messages.append(turn)
             self.requests[request['request']] = turn
             return turn['message']
@@ -503,11 +503,15 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             **headers, 'X-Attachment-Name': 'a.txt'})).status, 404)
         submitted = await client.post('/chat/api/submit', json={
             'conversation': self.conversation, 'request': str(uuid4()), 'text': 'Read the plan.',
-            'attachments': [record['id']]}, headers=headers)
+            'attachments': [record['id']], 'spoken': True}, headers=headers)
         self.assertEqual(submitted.status, 200)
         turn = self.messages[-1]
         self.assertEqual(turn['text'], 'Read the plan.')
-        self.assertEqual(self.submitted_attachments, [record])
+        self.assertEqual((self.submitted_attachments, self.submitted_spoken), ([record], True))
+        # ADR 0305: the page marks a dictated message spoken, and only with true.
+        self.assertEqual((await client.post('/chat/api/submit', json={
+            'conversation': self.conversation, 'request': str(uuid4()), 'text': 'x', 'spoken': 'yes'},
+            headers=headers)).status, 404)
         # The spool holds ciphertext under a key the content service keeps, and
         # the sent file now lives with its turn (ADR 0141).
         sealed = (spool.root / self.owner['subject'] / record['id']).read_bytes()

@@ -85,7 +85,7 @@ export type ChatPage = {
   conversationLink: (id: string) => void;
 };
 
-type Pending = {conversation: string; request: string; text: string; attachments?: string[]};
+type Pending = {conversation: string; request: string; text: string; attachments?: string[]; spoken?: true};
 
 const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
@@ -1198,7 +1198,7 @@ export function startChat(page: ChatPage) {
     catch (exc) { failure((exc as Error).message); composer.setAvailability({disabled: !conversationBotAvailable}); }
     finally { composer.setAvailability({canCreate: !stopped}); }
   }
-  async function submitText(text: string, files: File[] = []): Promise<boolean> {
+  async function submitText(text: string, files: File[] = [], spoken = false): Promise<boolean> {
     if (stopped || !conversation || !conversationBotAvailable) return false;
     await templateSkillsReady();
     if (stopped || !conversation || !conversationBotAvailable) return false;
@@ -1238,7 +1238,8 @@ export function startChat(page: ChatPage) {
       }
     }
     if (!pending || pending.text !== text || pending.conversation !== conversation)
-      pending = {conversation, request: crypto.randomUUID(), text, ...(attachments?.length ? {attachments} : {})};
+      pending = {conversation, request: crypto.randomUUID(), text, ...(attachments?.length ? {attachments} : {}),
+        ...(spoken ? {spoken: true as const} : {})};
     const submission = pending, attempt = epoch;
     try {
       // Queue cancellation can precede closure of encrypted history.

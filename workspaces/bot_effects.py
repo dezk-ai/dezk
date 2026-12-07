@@ -31,6 +31,13 @@ from .model_protocol import LEGACY_ANSWER_BYTES, MAX_FRAME_BYTES, MAX_ROUNDS
 from .model_runtime_clock import clock_rules, host_clock_checked
 from .room_store import MEMORY_SOURCE, POST_LIMIT
 
+# ADR 0305: the page turns the member's speech into text and can read the answer aloud.
+# Without this note a model answered a spoken message that it cannot hear or speak (dev, 2026-12-07).
+SPOKEN_NOTE = ('\n\n[The member spoke this message. The page wrote it from speech, so some words can be wrong: '
+               'read it for its meaning. The page can read your answer aloud, so you do not need to hear or speak. '
+               'Answer in short spoken sentences, without tables, code blocks or long lists, unless the member '
+               'asks for them.]')
+
 # Turns whose first clock reading is kept; the oldest is forgotten first.
 TURN_CLOCK_LIMIT = 1024
 # The content service serves turns on many threads, so the per-turn values share one lock.
@@ -2532,6 +2539,8 @@ class BotEffectsService:
                             # ADR 0141: the files are named, never quoted; the bot fetches them.
                             from .chat_attachments import attachment_note
                             text += attachment_note(turn['attachments'])
+                        if turn.get('spoken'):
+                            text += SPOKEN_NOTE
                         note = proposal_outcome_note(outcomes.get(turn['message'], ()))
                         messages.append({'role': 'user', 'content': note + '\n\n' + text if note else text})
                         if turn['message'] == message:

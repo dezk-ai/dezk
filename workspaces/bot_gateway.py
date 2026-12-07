@@ -214,8 +214,10 @@ class BotGateway:
         identifier(conversation)
         return self.content({'action': 'turn_bot', 'cookie': cookie, 'conversation': conversation})
 
-    def submit(self, cookie, conversation, request, text, attachments=None):
+    def submit(self, cookie, conversation, request, text, attachments=None, spoken=False):
         _session(cookie)
+        if type(spoken) is not bool:
+            raise ProviderDenied('Invalid spoken mark.')
         identifier(conversation)
         identifier(request)
         bounded_text(text, 16384)
@@ -233,7 +235,8 @@ class BotGateway:
             identifier(answer['bot_version'])
         message = self.content({'action': 'submit', 'cookie': cookie, 'conversation': conversation,
                                 'request': request, 'text': text,
-                                **({'attachments': attachments} if attachments else {})})
+                                **({'attachments': attachments} if attachments else {}),
+                                **({'spoken': True} if spoken else {})})
         claim = self.dispatch(cookie, conversation, message, bot_version=answer['bot_version'])
         if not isinstance(claim, dict) or set(claim) != {'run', 'generation', 'message'}:
             raise ProviderDenied('Bot dispatch admission unavailable.')

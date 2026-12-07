@@ -1337,9 +1337,9 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     await route.fulfill({status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body)});
   });
   await page.evaluate(() => {
-    const w = window as any; w.sent = [];
+    const w = window as any; w.sent = []; w.spoken = [];
     w.composer = w.PlatformChatView.mountComposer(document.querySelector('#chat-form'), {
-      submit: async (text: string) => { w.sent.push(text); return true; }, create: async () => {}, error: () => {},
+      submit: async (text: string, files?: File[], spoken?: boolean) => { w.sent.push(text); w.spoken.push(spoken === true); return true; }, create: async () => {}, error: () => {},
     });
     w.composer.setAvailability({disabled: false, canCreate: true});
   });
@@ -1684,6 +1684,10 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect.poll(async () => (await sent()).slice(already + 1)).toEqual(['what is the weather']);
   await expect(input).toHaveValue('');
   await input.fill('/voice'); await input.press('Enter');
+  // The host tells the model that a dictated message was spoken; a typed one is not (dev, 2026-12-07).
+  await input.fill('typed words'); await input.press('Enter');
+  await expect.poll(async () => (await sent()).slice(already)).toEqual(['book the meeting room', 'what is the weather', 'typed words']);
+  expect(await page.evaluate(() => (window as any).spoken.slice(-3))).toEqual([true, true, false]);
 });
 
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {

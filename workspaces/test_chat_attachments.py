@@ -298,6 +298,14 @@ class AttachmentRecordStoreTests(ContentServiceFixture, TestCase):
         self.assertNotIn('attachments', next(item for item in f.store.history(f.subject, conversation) if item['message'] == plain))
         with self.assertRaises(ProviderDenied):
             f.store.submit(f.subject, conversation, str(uuid4()), 'Wake', origin='schedule', attachments=[record])
+        # ADR 0305: a member's message can be spoken; a wake or another value is not.
+        spoken = f.store.submit(f.subject, conversation, str(uuid4()), 'Read it to me.', spoken=True)
+        self.assertIs(next(item for item in f.store.history(f.subject, conversation)
+                           if item['message'] == spoken)['spoken'], True)
+        self.assertNotIn('spoken', next(item for item in f.store.history(f.subject, conversation) if item['message'] == plain))
+        for origin, value in (('schedule', True), (None, 1)):
+            with self.subTest(origin=origin, value=value), self.assertRaises(ProviderDenied):
+                f.store.submit(f.subject, conversation, str(uuid4()), 'Wake', origin=origin, spoken=value)
         with self.assertRaises(ProviderDenied):
             f.store.submit(f.subject, conversation, str(uuid4()), 'Bad', attachments=[{'id': 'x'}])
 

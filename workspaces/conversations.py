@@ -1988,7 +1988,7 @@ class ConversationStore:
         return None if row is None else (row[0], row[1])
 
     def submit(self, subject, conversation, request, text, origin=None, *, preload_tools=None, attachments=None,
-               routine=None, agent=None, hop=None):
+               routine=None, agent=None, hop=None, spoken=False):
         identifier(request)
         bounded_text(text, MESSAGE_LIMIT)
         if origin not in (None, 'schedule', 'room', *READ_ONLY_ORIGINS):
@@ -2023,6 +2023,11 @@ class ConversationStore:
             if origin is not None:
                 raise ProviderDenied('Only a member\'s own message carries attachments.')
             record['attachments'] = attachment_records(attachments)
+        if spoken is not False:
+            # ADR 0305: the member spoke this message; speech recognition wrote the text.
+            if spoken is not True or origin is not None:
+                raise ProviderDenied('Only a member\'s own message is spoken.')
+            record['spoken'] = True
         if preload_tools is not None:
             from .tool_preload import checked_names
             if origin != 'schedule':
@@ -3599,6 +3604,8 @@ class ConversationStore:
             # The identifier opens the member's own preview (ADR 0145) at the edge.
             turn['attachments'] = [{'id': item['id'], 'name': item['name'], 'size': item['size']}
                                    for item in user['attachments']]
+        if user.get('spoken') is True:
+            turn['spoken'] = True
         if include_requests:
             turn['request'] = user['request']
         return turn
