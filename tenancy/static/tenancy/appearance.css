@@ -2309,6 +2309,8 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .chat-listen[aria-pressed="true"] { color: var(--accent); }
 .read-aloud-row { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 12px; align-items: center; margin: 10px 0; }
 .read-aloud-row select { max-width: 100%; min-height: 40px; }
+.account-page h4 { margin: 14px 0 4px; font-size: 0.9rem; }
+.dictation-settings label.check,
 .read-aloud-settings label.check { display: flex; align-items: flex-start; gap: 8px; margin: 14px 0 10px; line-height: 1.5; }
 /* ADR 0305: the rows of Admin › Voice look like the company key rows of Admin › Models. */
 .voice-settings { margin-top: 4px; }

@@ -58,7 +58,7 @@ import {CommandRefused, setCommandHandler} from './chat-commands';
 import {ActivityNoticeSection, mountActivitySettings, type ActivityNotice} from './activity-settings';
 import {ReadAloudSettings, readAloudSupported, setReadAloudCompany, type BrowserVoices} from './read-aloud';
 import {mountVoiceSettings} from './voice-settings';
-import {setDictation} from './dictation';
+import {DictationSettings, dictationSupported, setDictation} from './dictation';
 import {mountActivityView} from './activity-view';
 import {RunStrip} from './run-strip';
 import {applyInterfaceMode, interfaceMode, useSimpleMode, type InterfaceMode} from './interface-mode';
@@ -271,7 +271,8 @@ function DrawerFrame({id, title, open, wide, page, onClose, label, crumbs, child
 // An extension's pages (slot account.page) follow Notifications.
 type AccountPage = 'appearance' | 'notifications' | 'read-aloud' | 'privacy' | 'help' | (string & {});
 const accountPages = (): [AccountPage, string][] => [['appearance', 'Appearance'], ['notifications', 'Notifications'],
-  ['read-aloud', 'Read aloud'],
+  // ADR 0305: dictation and read-aloud choices; the page id stays read-aloud for old links.
+  ['read-aloud', 'Voice'],
   ...extensionPages().map(page => [page.id, page.name] as [AccountPage, string]),
   ['privacy', 'Privacy'], ['help', 'Help and about']];
 // The old section names and element ids, each mapped to the page that holds its item now. An `account.help` entry
@@ -310,8 +311,10 @@ function Account({data, csrf, page, setPage}: {data: Bootstrap; csrf: string; pa
   const sameName = name.trim().toLocaleLowerCase() === account.email.trim().toLocaleLowerCase();
   const version = data.about?.build?.version;
   const pages = extensionPages(), pageNames = accountPages();
+  const reads = Boolean(member && readAloudSupported() && data.shell.voice && data.shell.voice.browser_voices !== 'off');
+  const dictates = Boolean(member && data.shell.voice?.dictation && dictationSupported());
   const shown: Record<string, boolean> = {appearance: Boolean(member), notifications: Boolean(data.shell.alerts && member),
-    'read-aloud': Boolean(member && readAloudSupported() && data.shell.voice && data.shell.voice.browser_voices !== 'off'),
+    'read-aloud': Boolean(reads || dictates),
     ...Object.fromEntries(pages.map(page => [page.id, Boolean(member && page.shown(data.shell) && page.name)])),
     privacy: Boolean(member), help: true};
   const values: Record<string, ReactNode> = {
@@ -368,7 +371,8 @@ function Account({data, csrf, page, setPage}: {data: Bootstrap; csrf: string; pa
       {member && <Appearance appearance={member.appearance} csrf={csrf} onSaved={saved => setLook({theme: saved.theme, text_size: saved.text_size})}/>}
     </>)}
     {pageFrame('notifications', data.shell.alerts && member && <AlertSettings csrf={csrf}/>)}
-    {pageFrame('read-aloud', member && <ReadAloudSettings/>)}
+    {pageFrame('read-aloud', member && <>{dictates && <DictationSettings/>}
+      {reads && <>{dictates && <h4 id="read-aloud-settings-title">Read aloud</h4>}<ReadAloudSettings/></>}</>)}
     {pages.map(page => <Fragment key={page.id}>{pageFrame(page.id, page.keep === 'opened' ? opened.includes(page.id) && page.render?.({csrf, open: current === page.id})
       : member && (page.keep === 'always' || current === page.id) && page.render?.({csrf, open: current === page.id}))}</Fragment>)}
     {pageFrame('privacy', member && <>

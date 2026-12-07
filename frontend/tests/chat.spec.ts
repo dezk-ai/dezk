@@ -1564,6 +1564,40 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     .toEqual([0, 0, before + 3]);
   await expect(mic).toHaveAttribute('aria-pressed', 'false');
   expect(posts).toHaveLength(5);
+  // Send on release, the member's choice on the Account Voice page: words that go into an empty box send after 2 s.
+  await page.evaluate(() => { const root = document.createElement('div'); document.querySelector('#account')!.append(root);
+    (window as any).PlatformChatView.mountDictationSettings(root); (window as any).recorderFails = false; });
+  await page.getByRole('checkbox', {name: /Send dictation when I release/}).check();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).send)).toBe(true);
+  const dictate = async (said: string) => {
+    answers.push({status: 200, body: {text: said}});
+    await mic.focus(); await page.keyboard.down('Enter');
+    await expect(mic).toHaveAttribute('aria-pressed', 'true');
+    await page.clock.runFor(1000); await page.keyboard.up('Enter');
+  };
+  const sent = () => page.evaluate(() => (window as any).sent as string[]);
+  const already = (await sent()).length;
+  await input.fill('');
+  await dictate('book the meeting room');
+  await expect(status).toContainText('Sending in 2 s');
+  await page.clock.runFor(2100);
+  await expect.poll(sent).toEqual([...(await sent()).slice(0, already), 'book the meeting room']);
+  await expect(input).toHaveValue('');
+  // Edit, typing, or typed text before the words stop the send: the words wait for Send.
+  await dictate('call the bank');
+  await expect(status).toContainText('Sending in');
+  await page.locator('#dictation-edit').click();
+  await dictate('and');
+  await expect(input).toHaveValue('call the bank and');
+  await page.clock.runFor(3000);
+  expect((await sent()).length).toBe(already + 1);
+  await input.fill(''); await dictate('first words');
+  await expect(status).toContainText('Sending in');
+  await input.press('End'); await input.pressSequentially('!');
+  await page.clock.runFor(3000);
+  await expect(input).toHaveValue('first words!');
+  await expect(status).not.toContainText('Sending in');
+  expect((await sent()).length).toBe(already + 1);
 });
 
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {

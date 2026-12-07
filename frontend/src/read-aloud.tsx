@@ -14,7 +14,7 @@ import {useSyncExternalStore} from 'react';
 import {FENCE_OPEN, fenceCloses} from './markdown';
 
 export type BrowserVoices = 'local_and_online' | 'local_only' | 'off';
-type Preferences = {voice?: string; rate?: number; auto?: boolean};
+type Preferences = {voice?: string; rate?: number; auto?: boolean; send?: boolean};
 
 const synth: SpeechSynthesis | null = typeof window !== 'undefined' && 'speechSynthesis' in window
   && typeof SpeechSynthesisUtterance !== 'undefined' ? window.speechSynthesis : null;
@@ -109,6 +109,11 @@ function savePreferences(change: Preferences) {
   try { localStorage.setItem(storageKey(), JSON.stringify({...preferences(), ...change})); } catch { /* this page only */ }
   changed();
 }
+
+/* Whether this member's dictation sends itself when the microphone is released (owner 2026-12-06). It is kept with
+ * the read-aloud choices, per member on this device, and is off until the member turns it on. */
+export function sendsDictation() { return preferences().send === true; }
+export function setSendsDictation(on: boolean) { savePreferences({send: on}); }
 
 /* The voices that the company setting lets this page offer, in the browser's order. */
 export function offeredVoices(): SpeechSynthesisVoice[] {
