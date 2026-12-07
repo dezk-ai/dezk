@@ -15,7 +15,7 @@ import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
 import {CommandRefused, offerCommand, setCommandHandler} from './chat-commands';
 import {pageCsrf} from './client';
-import {holdReading, onReplyRead, primeSpeech, sendsDictation, setModeReading, setSendsDictation, stopReading} from './read-aloud';
+import {holdReading, onReplyRead, primeSpeech, sendsDictation, setModeReading, setSendsDictation, stopReading, useSendsDictation} from './read-aloud';
 
 export const MAX_SECONDS = 120;
 const MIN_SECONDS = 0.4;
@@ -82,10 +82,11 @@ async function transcribe(blob: Blob, seconds: number): Promise<string> {
 
 /* The microphone button beside Send. `onText` adds the transcript to the composer. `draft` names the draft that
  * the composer shows: when it changes (another conversation), a recording stops and its text is dropped. `text` is
- * the message box text, and `onSend` sends it: with send on release, words that went into an empty box are sent
- * after SEND_DELAY_MS, unless the member edits them or selects Edit first. */
-export function MicButton({disabled, draft, onText, text, onSend}: {disabled: boolean; draft: number;
-  onText: (text: string) => void; text: string; onSend: () => void}) {
+ * the message box text, `attached` its files, and `onSend` sends it: with send on release, words that went into an
+ * empty box are sent after SEND_DELAY_MS, unless the member changes the text or the files, selects Edit, turns the
+ * choice off, or dictation goes away first. */
+export function MicButton({disabled, draft, onText, text, attached, onSend}: {disabled: boolean; draft: number;
+  onText: (text: string) => void; text: string; attached: unknown; onSend: () => void}) {
   useSyncExternalStore(subscribe, () => version);
   const [state, setState] = useState<State>({phase: 'idle'});
   const recorder = useRef<MediaRecorder | null>(null), started = useRef(0), timer = useRef(0), held = useRef(false);
@@ -99,6 +100,10 @@ export function MicButton({disabled, draft, onText, text, onSend}: {disabled: bo
   // The send on release that waits: its timer, and the box text now.
   const waiting = useRef(0), box = useRef(text);
   box.current = text;
+  const sends = useSendsDictation();
+  // The newest render's send and box: the wait sends what the composer holds at its end, never an older copy.
+  const latest = useRef({onSend, disabled});
+  latest.current = {onSend, disabled};
   shown.current = draft;
   const available = enabled && dictationSupported();
 
@@ -183,7 +188,8 @@ export function MicButton({disabled, draft, onText, text, onSend}: {disabled: bo
             const empty = !box.current.trim();
             onText(text.trim());
             // Only words that went into an empty box send themselves; added to typed text, they wait for Send.
-            if (empty && sendsDictation()) wait(text.trim()); else setState({phase: 'idle'});
+            // Words that read as a command wait for Send: the host reads a command in an ordinary message too.
+            if (empty && sendsDictation() && !commandShaped(text)) wait(text.trim()); else setState({phase: 'idle'});
           }
           else {
             setState({phase: 'notice', error: false, text: 'No speech was heard. Try again closer to the microphone.'});
@@ -226,7 +232,9 @@ export function MicButton({disabled, draft, onText, text, onSend}: {disabled: bo
       if (left > 0) { setState(current => current.phase === 'pending' ? {...current, seconds: Math.ceil(left / 1000)} : current); return; }
       clearInterval(waiting.current); waiting.current = 0;
       setState({phase: 'idle'});
-      onSend();
+      // The same checks again at the end, synchronously: the words unchanged, the choice on, dictation available.
+      if (box.current !== words || latest.current.disabled || !sendsDictation() || !enabled || !dictationSupported()) return;
+      latest.current.onSend();
     }, 100);
   }
   function stopWaiting() {
@@ -270,8 +278,9 @@ export function MicButton({disabled, draft, onText, text, onSend}: {disabled: bo
   });
   // Another draft is shown: a recording stops, a notice of the old draft goes, and voice mode ends.
   // A change to the words or a disabled box stops the send that waits; another conversation does below.
-  useEffect(() => { if (state.phase === 'pending' && text.trim() !== state.text) stopWaiting(); }, [text]);
-  useEffect(() => { if (disabled) stopWaiting(); }, [disabled]);
+  useEffect(() => { if (state.phase === 'pending' && text !== state.text) stopWaiting(); }, [text]);
+  useEffect(() => { stopWaiting(); }, [attached]);
+  useEffect(() => { if (disabled || !sends || !available) stopWaiting(); }, [disabled, sends, available]);
   useEffect(() => () => clearInterval(waiting.current), []);
   useEffect(() => { stop(); stopWaiting(); setVoiceMode(false); setState(current => current.phase === 'notice' ? {phase: 'idle'} : current); }, [draft]);
   useEffect(() => () => { stop(); setVoiceMode(false); holdReading(false); }, []);
@@ -311,6 +320,9 @@ export function MicButton({disabled, draft, onText, text, onSend}: {disabled: bo
         onClick={stopWaiting}>Edit</button></>}{mode && state.phase !== 'pending' && <> <button type="button" id="voice-mode-off" className="secondary small-button" onClick={() => setVoiceMode(false)}>Turn off voice mode</button></>}</p>
   </>;
 }
+
+/* Text that the host could read as a command: it starts with a slash. */
+function commandShaped(text: string) { return text.trimStart().startsWith('/'); }
 
 /* The Account page choice of dictation, for a member whose company has dictation on. */
 export function DictationSettings() {

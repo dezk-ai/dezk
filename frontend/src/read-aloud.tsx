@@ -114,6 +114,7 @@ function savePreferences(change: Preferences) {
  * the read-aloud choices, per member on this device, and is off until the member turns it on. */
 export function sendsDictation() { return preferences().send === true; }
 export function setSendsDictation(on: boolean) { savePreferences({send: on}); }
+export function useSendsDictation() { useSyncExternalStore(subscribe, () => version); return sendsDictation(); }
 
 /* The voices that the company setting lets this page offer, in the browser's order. */
 export function offeredVoices(): SpeechSynthesisVoice[] {

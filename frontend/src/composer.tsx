@@ -338,8 +338,8 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         finally { setStopping(false); }
       }}>{running === 'canceling' || stopping ? 'Stopping…' : 'Stop'}</button>}
     {/* ADR 0305: the transcript joins the draft for review. With the member's send on release it is sent after a
-        wait, as text: a dictated message never runs a command (ADR 0202). */}
-    <MicButton disabled={disabled || busy || offline} draft={shown} text={text} onText={spoken => {
+        wait. A transcript that reads as a command waits for Send (ADR 0202). */}
+    <MicButton disabled={disabled || busy || offline} draft={shown} text={text} attached={files} onText={spoken => {
       const before = draft.current.trimEnd();
       change(before ? before + ' ' + spoken : spoken); input.current?.focus();
     }} onSend={() => {

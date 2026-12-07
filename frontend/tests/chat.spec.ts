@@ -1591,13 +1591,45 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(input).toHaveValue('call the bank and');
   await page.clock.runFor(3000);
   expect((await sent()).length).toBe(already + 1);
-  await input.fill(''); await dictate('first words');
-  await expect(status).toContainText('Sending in');
-  await input.press('End'); await input.pressSequentially('!');
+  // Any change during the wait stops the send, and the end of the wait checks again: a space typed, the choice
+  // turned off, dictation turned off, or a file removed. The words stay in the box.
+  const stopsTheSend = async (said: string, act: () => Promise<unknown>) => {
+    await input.fill(''); await dictate(said);
+    await expect(status).toContainText('Sending in');
+    await act();
+    await page.clock.runFor(3000);
+    expect((await sent()).length).toBe(already + 1);
+  };
+  await stopsTheSend('first words', async () => { await input.press('End'); await input.pressSequentially(' '); });
+  await expect(input).toHaveValue('first words ');
+  await expect(status).not.toContainText('Sending in');
+  const choice = page.getByRole('checkbox', {name: /Send dictation when I release/});
+  await stopsTheSend('second words', () => choice.uncheck());
+  await choice.check();
+  await stopsTheSend('third words', () => page.evaluate(() => (window as any).PlatformChatView.setDictation(false)));
+  await expect(input).toHaveValue('third words');
+  await page.evaluate(() => (window as any).PlatformChatView.setDictation(true));
+  await page.locator('#chat-attach').setInputFiles({name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('x')});
+  await stopsTheSend('fourth words', () => page.getByRole('button', {name: 'Remove note.txt'}).click());
+  // Words that read as a command wait for Send: the host reads /compact in an ordinary message too.
+  await input.fill(''); await dictate('/compact');
+  await expect(input).toHaveValue('/compact');
   await page.clock.runFor(3000);
-  await expect(input).toHaveValue('first words!');
   await expect(status).not.toContainText('Sending in');
   expect((await sent()).length).toBe(already + 1);
+  // Voice mode uses the same choice: the pause after speech ends the recording, and the words send after the wait.
+  await input.fill('/voice'); await input.press('Enter');
+  await expect(status).toContainText('Listening');
+  answers.push({status: 200, body: {text: 'what is the weather'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(1600);
+  await expect(status).toContainText('Sending in');
+  await page.clock.runFor(2100);
+  await expect.poll(async () => (await sent()).slice(already + 1)).toEqual(['what is the weather']);
+  await expect(input).toHaveValue('');
+  await input.fill('/voice'); await input.press('Enter');
 });
 
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {
