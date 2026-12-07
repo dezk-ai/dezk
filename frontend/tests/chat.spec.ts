@@ -3513,12 +3513,13 @@ test('Catalog lets an administrator mark each tool Read or Write and says the Re
   await catalogShell(page);
   const card = page.locator('#connector-endpoint-docs');
   await card.locator('summary').filter({hasText: 'Tools ·'}).click();
-  // A tool the server calls read-only starts as Read; any other starts as Write.
+  // The page shows each tool's saved class: search was saved as Read, changed as Write.
   await expect(card.getByLabel('connector.docs.search: read or write')).toHaveValue('read');
   await expect(card.getByLabel('connector.docs.changed: read or write')).toHaveValue('write');
   await expect(card.locator('select[name="effect:unsafe"]')).toHaveCount(0);
   await expect(card.locator('.tool-effect-help')).toContainText('The platform cannot check what a tool does');
-  await expect(card.locator('.tool-effect-help')).toContainText('it runs only after they approve it');
+  await expect(card.locator('.tool-effect-help')).toContainText('Each new tool starts as Write, even when the server calls it read-only');
+  await expect(card.locator('.tool-effect-help')).toContainText('a saved approval they made earlier covers it');
   await expect(card.locator('.tool-effect-help')).not.toContainText('effect class');
   await card.getByLabel('connector.docs.search: read or write').selectOption('write');
   await card.getByRole('button', {name: 'Save enabled tools'}).click();
@@ -3567,7 +3568,7 @@ test('Catalog Select all ticks every offerable tool and Clear unticks them', asy
   await expect(card.locator('input[value="unsafe"]')).not.toBeChecked();
   await card.getByRole('button', {name: 'Clear'}).click();
   await expect(card.locator('input[name="operations"]:checked')).toHaveCount(0);
-  await expect(card.locator('li', {has: page.locator('input[value="search"]')}).locator('.tool-access')).toHaveText('Server says read-only');
+  await expect(card.locator('li', {has: page.locator('input[value="search"]')}).locator('.tool-access')).toHaveText('Server says read-only (not checked)');
   await expect(card.locator('li', {has: page.locator('input[value="changed"]')}).locator('.tool-access')).toHaveText('Server does not say read-only');
   await card.getByRole('button', {name: 'Select all'}).click();
   await card.getByRole('button', {name: 'Save enabled tools'}).click();
@@ -3583,7 +3584,7 @@ test('Catalog Select Read tools only ticks the Read tools and clears the Write o
   await card.getByRole('button', {name: 'Select all'}).click();
   await expect(card.locator('input[value="changed"]')).toBeChecked();
   await card.getByRole('button', {name: 'Select Read tools only'}).click();
-  // The server marks search read-only, so it starts as Read; changed starts as Write.
+  // search was saved as Read; changed is Write.
   await expect(card.locator('input[value="search"]')).toBeChecked();
   await expect(card.locator('input[value="changed"]')).not.toBeChecked();
   await expect(card.locator('input[value="unsafe"]')).not.toBeChecked();

@@ -43,8 +43,9 @@ class MCPToolClassTests(ConnectorCatalogFixture):
         self.client.force_login(self.admin_user)
         rows = self.client.get(reverse('settings-panel-data', args=['connectors'])).json()['rows']
         tools = {tool['name']: tool for tool in next(row for row in rows if row['label'] == 'docs')['tools']}
-        # read_page is not marked read-only; a read-like name is only a hint, so it starts as Write.
-        self.assertEqual((tools['search']['effect'], tools['read_page']['effect']), ('read', 'write'))
+        # The server's readOnlyHint (search) and a read-like name (read_page) are only hints: both start as Write.
+        self.assertEqual((tools['search']['effect'], tools['search']['read_only'], tools['read_page']['effect']),
+                         ('write', True, 'write'))
         self.assertEqual(self.client.post(reverse('connector-operations', args=['docs']), {
             'operations': ['search', 'read_page'], 'effect:search': 'write', 'effect:read_page': 'write'}).status_code, 302)
         response = self.client.get(reverse('api-bootstrap'))
@@ -89,7 +90,8 @@ class MCPToolClassTests(ConnectorCatalogFixture):
         return current['operations'], current['effects']
 
     def test_lockdown_and_a_regulated_profile_with_writes_off_serve_no_write_tool(self):
-        record = set_connector_operations(self.admin, self.discovered(), ['search', 'read_page'], {'read_page': 'write'})
+        record = set_connector_operations(self.admin, self.discovered(), ['search', 'read_page'],
+                                          {'search': 'read', 'read_page': 'write'})
         self.assertEqual(self.served_operations(), (['search', 'read_page'], {'search': 'read', 'read_page': 'write'}))
         self.company.workspace_profile = Organization.WorkspaceProfile.LOCKDOWN
         self.company.save(update_fields=['workspace_profile'])
@@ -201,7 +203,7 @@ class ChangedToWriteTests(ConnectorCatalogFixture):
         record, _ = _record_discovery(member, self.docs() if member == self.admin else register_connector(
             member, label='docs', kind='mcp', origin='https://mcp.example.test', credential_mode='none'),
             tools, '2025-11-25', {})
-        return set_connector_operations(member, record, ['search', 'read_page'], {'read_page': 'write'})
+        return set_connector_operations(member, record, ['search', 'read_page'], {'search': 'read', 'read_page': 'write'})
 
     def mark(self, applied):
         import_module('tenancy.migrations.0116_mcp_changed_to_write').mark_changed(apps, applied)

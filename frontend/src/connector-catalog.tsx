@@ -252,7 +252,7 @@ function ConnectorCard({row, list, open, data, csrf, edit, submit, busy, complet
         {/* The save names the revision it shows, so it cannot undo a newer one. */}
         {row.revision !== null && <input type="hidden" name="revision" value={row.revision}/>}
         <input type="hidden" name="name_rules" value="1"/>
-        <p className="muted small tool-effect-help">For each tool, choose Read or Write. Read: agents use the tool without asking. Write: each use shows the member the exact request, and it runs only after they approve it. The platform cannot check what a tool does, so a tool marked Read that changes data would change it without asking. Mark a tool Read only if you trust it only reads. Discovery turns on each new tool. Tools the server calls read-only start as Read; all others start as Write, even when their names look read-only. Turn off the tools agents must not use. Saving the list records your choice for every tool turned on.</p>
+        <p className="muted small tool-effect-help">For each tool, choose Read or Write. Read: agents use the tool without asking. Write: each use needs a member’s approval. The member approves the exact request, or a saved approval they made earlier covers it. The platform cannot check what a tool does, so a tool marked Read that changes data would change it without asking. Mark a tool Read only if you trust it only reads. Discovery turns on each new tool. Each new tool starts as Write, even when the server calls it read-only or its name looks read-only. A tool turned on before this rule keeps the class saved for it then, so check the tools marked Read. Turn off the tools agents must not use. Saving the list records your choice for every tool turned on.</p>
         {routeOf(row.route)?.toolsNote}
         {reviewing && <p className="tool-review-filter" role="status">Showing the {changed.length === 1 ? 'tool' : `${changed.length} tools`} changed to Write. <button type="button" className="link" onClick={() => setReviewing(false)}>Show all tools</button></p>}
         <div className="catalog-actions catalog-tool-toolbar">
@@ -264,7 +264,7 @@ function ConnectorCard({row, list, open, data, csrf, edit, submit, busy, complet
         </div>
         <ul id={`connector-tools-${row.label}`} className="catalog-tool-list">{row.tools.map(tool => <li key={tool.name} hidden={!shown(tool)}>
           <div className="tool-row"><label className="check"><input type="checkbox" name="operations" value={tool.name} defaultChecked={tool.enabled} disabled={!tool.offerable}/> {tool.tool}</label>
-            <span className={'tool-access ' + (tool.read_only ? 'read-only' : 'may-write')}>{tool.read_only ? 'Server says read-only' : 'Server does not say read-only'}</span>
+            <span className={'tool-access ' + (tool.read_only ? 'read-only' : 'may-write')}>{tool.read_only ? 'Server says read-only (not checked)' : 'Server does not say read-only'}</span>
             {tool.offerable && <ToolEffect tool={tool}/>}
             {tool.offerable && tool.name_hint && <span className="muted small tool-name-hint">{tool.name_hint}</span>}
             {tool.changed_to_write && tool.enabled && <span className="tool-access changed-to-write">Changed to Write on {day(tool.changed_to_write)}</span>}

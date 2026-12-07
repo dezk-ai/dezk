@@ -43,13 +43,12 @@ READ_NAME_PREFIXES = ("get_", "list_", "search_", "read_")
 
 def default_effect(record):
     """The class a tool gets when it is turned on without an administrator's
-    choice: `read` only for a tool the server marks read-only, else `write`.
-    Every tool is on by default (owner 2026-10-31). A read-like name is only
-    a hint on the page: a misnamed tool that writes must not run without
-    approval. The class is an application guard, and the administrator can change it."""
-    if not isinstance(record, dict):
-        return "write"
-    return "read" if record.get("read_only") is True else "write"
+    choice: always `write`, so the member approves each use. Every tool is on
+    by default (owner 2026-10-31). The server's readOnlyHint (`read_only`) and a
+    read-like name are only hints on the page: a server can mark a writing tool
+    read-only, so neither skips approval (owner 2026-12-07). The administrator
+    marks a tool Read. The class is an application guard."""
+    return "write"
 TOOL_FIELDS = {"name", "description", "input_schema", "fingerprint", "offerable", "reason"}
 # ADR 0127: the server's own readOnlyHint, kept as an untrusted hint; records
 # discovered before it have no such field.

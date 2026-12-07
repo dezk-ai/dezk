@@ -226,8 +226,8 @@ def _row(organization, record, label, launch):
                      'operations': operations}}
 
 
-# The hint for an unmarked tool whose name reads like a read. Since an internal change such a
-# tool starts as Read (`default_effect`); the administrator can still choose Write.
+# The hint for an unmarked tool whose name reads like a read. Each tool starts as Write
+# (`default_effect`); the administrator can choose Read.
 READ_NAME_HINT = 'Looks read-only (name starts with get_/list_/search_/read_)'
 
 
