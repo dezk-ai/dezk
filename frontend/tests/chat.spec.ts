@@ -1441,24 +1441,43 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     (window as any).PlatformChatView.mountVoiceSettings(root, data, 'csrf'); }, snapshot);
   const dictationRow = page.locator('#voice-dictation');
   await expect(dictationRow.locator('.connector-status')).toHaveText('Off');
-  await dictationRow.locator('summary').click();
-  const model = page.getByLabel('Transcription model');
-  expect(await model.getAttribute('placeholder')).toBeNull();
-  // The filled model follows the key's provider until the administrator edits it.
+  await dictationRow.locator('> details > summary').click();
+  const providerField = page.getByLabel('Speech provider');
+  const presetField = page.getByLabel('Model', {exact: true});
   const keyField = page.getByLabel('Key', {exact: true});
-  await keyField.selectOption('k1');
-  await expect(model).toHaveValue('gpt-4o-mini-transcribe');
-  await keyField.selectOption('k2');
-  await expect(model).toHaveValue('whisper-1');
+  const model = page.getByLabel('Transcription model');
+  // Starts on OpenAI with preset model filled, Connection details collapsed, and Key filtered to OpenAI API keys.
+  await expect(providerField).toHaveValue('openai');
+  await expect(presetField).toHaveValue('gpt-4o-mini-transcribe');
+  await expect(keyField.locator('option')).toHaveText(['Choose a key', 'OPENAI 2 (OpenAI API)']);
+  // Switching to Groq fills its URL and default Whisper model and filters keys to OpenAI-compatible keys.
+  await providerField.selectOption('groq');
+  await expect(presetField).toHaveValue('whisper-large-v3-turbo');
+  await expect(keyField.locator('option')).toHaveText(['Choose a key', 'Team speech server (OpenAI-compatible)']);
+  await dictationRow.locator('.model-connection summary').click();
+  expect(await model.getAttribute('placeholder')).toBeNull();
+  await expect(page.getByLabel('Server URL')).toHaveValue('https://api.groq.com/openai/v1');
+  await expect(model).toHaveValue('whisper-large-v3-turbo');
+  // A custom model edited by the administrator survives a provider switch, and clearing refills on the next switch.
   await model.fill('large-v3');
-  await keyField.selectOption('k1');
+  await providerField.selectOption('openai');
   await expect(model).toHaveValue('large-v3');
   await model.fill('');
-  await keyField.selectOption('k2'); await keyField.selectOption('k1');
-  await expect(model).toHaveValue('gpt-4o-mini-transcribe');
+  await providerField.selectOption('own');
+  await expect(model).toHaveValue('whisper-1');
+  await expect(page.getByLabel('Server URL')).toHaveValue('');
+  await providerField.selectOption('groq');
+  await keyField.selectOption('k2');
   await page.getByRole('button', {name: 'Turn dictation on'}).click();
+  await expect(dictationRow.locator('.connector-status')).toHaveText('On · Team speech server · whisper-large-v3-turbo');
+  expect(saves).toEqual([{dictation: true, key: 'k2', base_url: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo'}]);
+  // Switching to OpenAI clears the Groq key selection and saves cleanly with the OpenAI API key.
+  await providerField.selectOption('openai');
+  await expect(keyField).toHaveValue('');
+  await keyField.selectOption('k1');
+  await page.getByRole('button', {name: 'Save changes'}).click();
   await expect(dictationRow.locator('.connector-status')).toHaveText('On · OPENAI 2 · gpt-4o-mini-transcribe');
-  expect(saves).toEqual([{dictation: true, key: 'k1', base_url: '', model: 'gpt-4o-mini-transcribe'}]);
+  expect(saves[1]).toEqual({dictation: true, key: 'k1', base_url: '', model: 'gpt-4o-mini-transcribe'});
   await page.locator('#voice-read-aloud summary').click();
   const [radio, words] = [(await page.getByRole('radio', {name: /Local only/}).boundingBox())!, (await page.getByText('Local only', {exact: true}).boundingBox())!];
   expect([Math.abs(radio.y + radio.height / 2 - (words.y + words.height / 2)) < 12, radio.x + radio.width <= words.x]).toEqual([true, true]);
