@@ -1,0 +1,58 @@
+name: Bug
+description: Something in Dezk Community Edition does not work as it should.
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report.
+        Do not put a password, a key, a token or other private data in this issue.
+        Report a security problem privately, as [SECURITY.md](https://github.com/dezk-ai/dezk/blob/main/SECURITY.md) says.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release or the commit that you run. The Admin page and the install output show it.
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      description: The operating system and its version, and the CPU type.
+      placeholder: Ubuntu 24.04, x86_64
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: The steps that show the problem, from a known start.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: What happened. Add the error text and the related log lines. Remove private data first.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched the open and closed issues, and this problem is not in them.
+          required: true
+        - label: This is not a security problem.
+          required: true

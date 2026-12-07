@@ -53,3 +53,15 @@ A maintainer approves GitHub Actions runs from outside contributors.
 A maintainer reviews the exact commit before it merges.
 After the review, a maintainer can also run the checks of the commercial edition on the change.
 The maintainer tells you what failed.
+
+## How we triage
+
+A maintainer reads each new issue and pull request.
+We aim to give a first answer within 5 business days.
+
+- A new issue gets the label `needs-triage`. The maintainer removes it when the issue has a type and an area.
+- `needs-info` means that we need more data from you. We close an issue that waits for data for 30 days; you can open it again with the data.
+- `area/install`, `area/models`, `area/agents` and `area/admin` name the part of Dezk that the issue is about.
+- `good first issue` marks a small, clear change for a new contributor. `help wanted` marks a change that we would accept and do not plan to make soon.
+- `duplicate`, `invalid` and `wontfix` close an issue, with a comment that gives the reason.
+- A security problem that arrives as a public issue: the maintainer hides its details and moves it to the private process of [SECURITY.md](SECURITY.md).
