@@ -51,7 +51,7 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
     const w = window as any;
     const voices = [{name: 'Cloud US', lang: 'en-US', localService: false, default: true, voiceURI: 'cloud'},
       {name: 'Local GB', lang: 'en-GB', localService: true, default: false, voiceURI: 'local'}];
-    w.spoken = []; w.cancels = 0; w.utterances = [];
+    w.spoken = []; w.cancels = 0; w.utterances = []; w.voices = voices;
     const engine = {speaking: false, pending: false, getVoices: () => voices, addEventListener() {},
       cancel() { w.cancels++; w.spoken.push('|'); w.utterances = []; },
       speak(u: SpeechSynthesisUtterance) { w.utterances.push(u); w.spoken.push(u.text ? `${(u.voice as any)?.voiceURI}:${u.text}` : '(prime)'); }};
@@ -143,6 +143,15 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-2'));
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-1'));
   await expect(page.locator('.chat-listen-online').first()).toHaveText('online voice');
+  // Chrome on Linux lists Google Deutsch first. The Account list puts the browser language (en-US) first, then
+  // English of other regions, then the rest in the browser's order.
+  await page.evaluate(() => { const w = window as any;
+    w.voices.splice(0, w.voices.length, ...[['Google Deutsch', 'de-DE'], ['Google US English', 'en-US'], ['Google UK English Male', 'en-GB'],
+      ['Google español', 'es-ES'], ['Local US', 'en-US']].map(([name, lang]) => ({name, lang, localService: name.startsWith('Local'),
+      default: name === 'Google Deutsch', voiceURI: name})));
+    const root = document.createElement('div'); document.body.append(root); w.PlatformChatView.mountReadAloudSettings(root); });
+  expect(await page.locator('#read-aloud-voice option').allTextContents()).toEqual(['Google US English (en-US) · online',
+    'Local US (en-US)', 'Google UK English Male (en-GB) · online', 'Google Deutsch (de-DE) · online', 'Google español (es-ES) · online']);
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('off', 'member-1'));
   await expect(page.locator('.chat-listen')).toHaveCount(0);
   expect(requests).toEqual([]);
