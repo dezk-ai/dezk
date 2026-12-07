@@ -123,6 +123,18 @@ export function offeredVoices(): SpeechSynthesisVoice[] {
   return policy === 'local_only' ? all.filter(voice => voice.localService) : all;
 }
 
+/* The voices in the order of the Account list: those of the browser language first, then those of the same language
+ * in another region, then the rest; each group keeps the browser's order. */
+export function listedVoices(voices: SpeechSynthesisVoice[], language = typeof navigator !== 'undefined' ? navigator.language : 'en') {
+  const lang = (language || 'en').toLowerCase(), primary = lang.split('-')[0];
+  const rank = (voice: SpeechSynthesisVoice) => {
+    const tag = voice.lang.toLowerCase().replace('_', '-');
+    return tag === lang ? 0 : tag.split('-')[0] === primary ? 1 : 2;
+  };
+  return voices.map((voice, index) => ({voice, index})).sort((a, b) => rank(a.voice) - rank(b.voice) || a.index - b.index)
+    .map(item => item.voice);
+}
+
 /* The default voice: a local voice in the browser language; else the browser default voice; else a voice in that
  * language; else the first voice offered. */
 export function defaultVoice(voices: SpeechSynthesisVoice[], language = typeof navigator !== 'undefined' ? navigator.language : 'en') {
@@ -319,7 +331,7 @@ export function ReadAloudSettings() {
   if (!offered) return <p className="muted">{policy === 'local_only'
     ? 'Your company allows only voices that speak on this device, and this device has none. Your device settings can add a voice.'
     : 'This browser has no voice to read replies aloud.'}</p>;
-  const voices = offeredVoices(), voice = chosenVoice(), rate = preferences().rate || 1;
+  const voices = listedVoices(offeredVoices()), voice = chosenVoice(), rate = preferences().rate || 1;
   return <section className="account-section read-aloud-settings" aria-label="Read aloud">
     <p className="muted small">Your browser reads replies with its own voice. These choices stay on this device.</p>
     <label className="read-aloud-row"><span>Voice</span>
