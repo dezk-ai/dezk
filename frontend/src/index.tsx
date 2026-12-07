@@ -229,7 +229,7 @@ export {startApp} from './app';
 // ADR 0224: the shell's answer on interactive pages; app.tsx sets it at start.
 export {setPagesAllowed} from './page-preview';
 // ADR 0305: the shell's company browser voice setting; app.tsx sets it at start.
-export {setReadAloudCompany} from './read-aloud';
+export {setReadAloudCompany, mountReadAloudSettings} from './read-aloud';
 export {setDictation} from './dictation';
 export {mountVoiceSettings} from './voice-settings';
 export {mountAlertCenter} from './alert-center';

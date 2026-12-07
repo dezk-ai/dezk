@@ -2309,7 +2309,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .chat-listen[aria-pressed="true"] { color: var(--accent); }
 .read-aloud-row { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 12px; align-items: center; margin: 10px 0; }
 .read-aloud-row select { max-width: 100%; min-height: 40px; }
-.read-aloud-auto { grid-template-columns: auto minmax(0, 1fr); }
+.read-aloud-settings label.check { display: flex; align-items: flex-start; gap: 8px; margin: 14px 0 10px; line-height: 1.5; }
 /* ADR 0305: the rows of Admin › Voice look like the company key rows of Admin › Models. */
 .voice-settings { margin-top: 4px; }
 .voice-settings fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
@@ -2324,4 +2324,5 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 /* A dictation notice takes its own line above the message box; the row wraps only while one shows. */
 .composer:has(.composer-dictation:not([hidden])) { flex-wrap: wrap; }
 .composer .composer-dictation { order: -1; flex: 1 0 100%; }
+.composer .composer-dictation .small-button { margin-left: 8px; padding: 2px 10px; font-size: 0.75rem; height: auto; }
 .voice-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
