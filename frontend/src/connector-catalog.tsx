@@ -60,7 +60,7 @@ function ToolEffect({tool}: {tool: Tool}) {
   return <select className="tool-effect" name={`effect:${tool.name}`} value={effect} onChange={e => setEffect(e.currentTarget.value)}
     aria-label={`${tool.tool}: read or write`}>
     <option value="read">Read: no approval</option>
-    <option value="write">Write: ask each time</option></select>;
+    <option value="write">Write: approval required</option></select>;
 }
 // ADR 0127 amendment of 2026-11-20: an optional rule that shows a readable name for an
 // identifier on this Write tool's approval card, from a Read tool of the same server.
