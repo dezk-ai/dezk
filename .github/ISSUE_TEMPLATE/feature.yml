@@ -1,0 +1,35 @@
+name: Feature or change
+description: Propose a new feature or a change of behaviour.
+labels: [enhancement, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Open the issue before you write code, so that we can agree on the design first.
+        [CONTRIBUTING.md](https://github.com/dezk-ai/dezk/blob/main/CONTRIBUTING.md) says what a change must have.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you need to do, and why you cannot do it now.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The change that you propose. Say which parts of Dezk it changes, if you know.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Other ways
+      description: Other ways to solve the problem, and why you did not choose them.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched the open and closed issues, and this proposal is not in them.
+          required: true
