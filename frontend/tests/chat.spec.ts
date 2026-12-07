@@ -1701,6 +1701,11 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await input.press('ControlOrMeta+a'); await input.pressSequentially('typed instead');
   expect(await page.evaluate(() => (window as any).typed)).toEqual(['typed instead', false]);
   await input.press('Enter');
+  await dictate('call the bank');
+  await expect(input).toHaveValue('call the bank');
+  await input.press('ControlOrMeta+a'); await page.keyboard.insertText('call the dentist');
+  expect(await page.evaluate(() => (window as any).typed)).toEqual(['call the dentist', false]);
+  await input.fill('');
   await page.evaluate(() => (window as any).composer.showDraft('kept words', true)); await input.press('Enter');
   await page.evaluate(() => (window as any).composer.showDraft('typed draft')); await input.press('Enter');
   await expect.poll(async () => (await sent()).slice(-4)).toEqual(['fix the heater now', 'typed instead', 'kept words', 'typed draft']);

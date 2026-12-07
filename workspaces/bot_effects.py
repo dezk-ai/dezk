@@ -20,7 +20,7 @@ from .conversation_service import (
     PUBLISHER_ACTIONS, ConversationService, former_retention_request, publisher_request, request_part)
 from .conversation_custody import ConversationKeys
 from .agent_message_tools import message_prompt
-from .connector_completion import SPOKEN_NOTE
+from .connector_completion import PROPOSAL_OUTCOME_NOTES, SPOKEN_NOTE
 from .conversations import (AGENT_RECORD_LIMIT, CONTEXT_PERCENT_LIMIT, KEY_PAIR, READ_ONLY_ORIGINS, AgentMessageBusy, AgentMessageLimit, ConversationStore, alignment_checked, citations_checked,
                             plugin_loads_checked, plugins_checked,
                             bounded_text, published_answer, source_checked)
@@ -223,14 +223,6 @@ def search_snippet(text, needle, before=160, after=320):
                 last = index + 1
                 break
     return text[max(0, first - before):min(len(text), last + after)]
-
-
-PROPOSAL_OUTCOME_NOTES = {
-    'approved': ('[Host note: since your last reply, the user applied your proposed change to your '
-                 'instructions. Your instructions above already include it; it is no longer pending.]'),
-    'declined': ('[Host note: since your last reply, the user declined your proposed change to your '
-                 'instructions. Your instructions are unchanged; do not propose it again unless the user asks.]'),
-}
 
 
 def proposal_outcome_note(states):

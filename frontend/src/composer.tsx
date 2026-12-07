@@ -26,7 +26,8 @@ type ComposerDropListener = (target: ComposerDropTarget) => (() => void) | void;
 let dropListener: ComposerDropListener | null = null;
 export function watchComposerDrop(listener: ComposerDropListener) { dropListener = listener; }
 // ADR 0305: an edit that keeps fewer than three characters of the old draft replaced it, so typed words are not
-// marked spoken. Typing, deleting or correcting a word keeps the rest.
+// marked spoken. Typing, deleting or correcting a word keeps the rest. Where the browser tells the selection before
+// the input, a replacement of the whole field is typed too, also when it starts with the same words.
 function replaced(before: string, after: string) {
   let start = 0;
   while (start < before.length && start < after.length && before[start] === after[start]) start++;
@@ -68,6 +69,15 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   current.current = files;
   // ADR 0305: whether dictation wrote any of the draft; the host tells the model that the message was spoken.
   const dictated = useRef(false);
+  // Whether the input that follows replaces the whole field: a selection of all of it, read before the input.
+  const whole = useRef(false);
+  useEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    const before = () => { whole.current = !!field.value && field.selectionStart === 0 && field.selectionEnd === field.value.length; };
+    field.addEventListener('beforeinput', before);
+    return () => field.removeEventListener('beforeinput', before);
+  }, []);
   const draft = useRef(''), pending = useRef(false), newPending = useRef(false), input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   // The sent message shown by Up, and the draft that Down past the newest one gives back.
@@ -306,7 +316,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       // ADR 0202: a multi-line field keeps the textbox role; the list is announced through these and the status.
       aria-autocomplete="list" aria-controls={listOpen ? 'chat-commands' : undefined}
       aria-activedescendant={highlighted ? 'chat-command-' + highlighted.name : undefined} aria-describedby="chat-command-status"
-      onChange={e => {stopReading(); if (replaced(draft.current, e.target.value)) dictated.current = false; change(e.target.value); recall.current = null; setDismissed(false); setActive(0); if (notice && notice.tone !== 'success') setNotice(null);
+      onChange={e => {stopReading(); if (whole.current || replaced(draft.current, e.target.value)) dictated.current = false; whole.current = false; change(e.target.value); recall.current = null; setDismissed(false); setActive(0); if (notice && notice.tone !== 'success') setNotice(null);
         if (accepting && e.target.value.trim()) actions.warmup?.();}}
       onPaste={e => {
         // Files on the clipboard attach; any text on it still pastes as text.

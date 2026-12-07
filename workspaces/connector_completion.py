@@ -28,10 +28,23 @@ SPOKEN_NOTE = ('\n\n[The member spoke this message. The page wrote it from speec
                'asks for them.]')
 
 
+# ADR 0052 amendment 2026-10-08: the fixed sentences that come before the owner's next message
+# after the owner decided a proposal from its card.
+PROPOSAL_OUTCOME_NOTES = {
+    'approved': ('[Host note: since your last reply, the user applied your proposed change to your '
+                 'instructions. Your instructions above already include it; it is no longer pending.]'),
+    'declined': ('[Host note: since your last reply, the user declined your proposed change to your '
+                 'instructions. Your instructions are unchanged; do not propose it again unless the user asks.]'),
+}
+
+
 def member_request(text):
-    """The member's own text of a user message, without the host's spoken and attachment notes:
+    """The member's own text of a user message, without the host's proposal, spoken and attachment notes:
     a command such as /compact and the skill keywords are read from it."""
     text = text or ''
+    head, gap, rest = text.partition('\n\n')
+    if gap and all(line in PROPOSAL_OUTCOME_NOTES.values() for line in head.split('\n')):
+        text = rest
     if text.endswith(SPOKEN_NOTE):
         text = text[:-len(SPOKEN_NOTE)]
     return ATTACHMENT_NOTE.sub('', text)
