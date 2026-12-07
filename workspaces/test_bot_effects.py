@@ -3296,6 +3296,9 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         # ADR 0305: the content service keeps the page's spoken mark with the member's message.
         self.assertEqual([turn.get('spoken') for turn in self.user('history', conversation=self.context['conversation'])],
                          [None, True])
+        for value in (False, None):
+            with self.assertRaises(ProviderDenied):
+                self.user('submit', conversation=self.context['conversation'], request=str(uuid4()), text='x', spoken=value)
         grant = self.model.authorize(self.model)
         # One agent context reads the turn's records once and the notes flag once.
         from unittest.mock import patch as watch

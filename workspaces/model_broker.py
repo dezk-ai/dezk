@@ -4855,8 +4855,9 @@ class ModelBroker:
             if not self._room_turn:
                 self._skill_index = [*self._skill_index, *computer_rows(self._saved_context(grant, 'skills_list'),
                                                                         self._skill_index)]
-            self._skill_request = next((item.get('content', '') for item in reversed(context['prefix']['messages'])
-                                        if item.get('role') == 'user'), '')
+            from .connector_completion import member_request
+            self._skill_request = member_request(next((item.get('content', '') for item in reversed(
+                context['prefix']['messages']) if item.get('role') == 'user'), ''))
             # One bounded read for each turn, and none without a connection row or connection state.
             from .connector_manifest import turn_answers
             answers = turn_answers()

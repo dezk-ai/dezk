@@ -277,6 +277,8 @@ The owner answered the open decisions on 2026-12-05:
     The host adds a note to the spoken message in the model context.
     The note says that the text came from speech and can hold wrong words, that the page can read the answer aloud, and that short spoken sentences without tables or code blocks are best.
     The note is guidance to the model, not a control.
+    The host reads a command such as `/compact` and the skill keywords from the member's text without the note.
+    The page keeps the mark with each saved draft. An edit that keeps fewer than three characters of the draft replaces it, and the replacement is typed text.
     The history shows the mark to the member's own page only; the page shows no change.
 
 ## Owner decisions of 2026-12-06

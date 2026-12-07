@@ -23,6 +23,10 @@ class PrivateContent(Protocol):
     def __call__(self, request: dict): ...
 
 
+# A key that the request leaves out, as distinct from a value that it sends.
+_ABSENT = object()
+
+
 class BotGateway:
     def __init__(self, *, content: PrivateContent, dispatch, history, cancel=None, activity=None, run_usage=None,
                  activity_stop=None):
@@ -214,10 +218,10 @@ class BotGateway:
         identifier(conversation)
         return self.content({'action': 'turn_bot', 'cookie': cookie, 'conversation': conversation})
 
-    def submit(self, cookie, conversation, request, text, attachments=None, spoken=False):
+    def submit(self, cookie, conversation, request, text, attachments=None, spoken=_ABSENT):
         _session(cookie)
-        if type(spoken) is not bool:
-            raise ProviderDenied('Invalid spoken mark.')
+        if spoken is not _ABSENT and spoken is not True:
+            raise ProviderDenied('Invalid spoken mark.')  # ADR 0305: true or absent
         identifier(conversation)
         identifier(request)
         bounded_text(text, 16384)
@@ -236,7 +240,7 @@ class BotGateway:
         message = self.content({'action': 'submit', 'cookie': cookie, 'conversation': conversation,
                                 'request': request, 'text': text,
                                 **({'attachments': attachments} if attachments else {}),
-                                **({'spoken': True} if spoken else {})})
+                                **({'spoken': True} if spoken is True else {})})
         claim = self.dispatch(cookie, conversation, message, bot_version=answer['bot_version'])
         if not isinstance(claim, dict) or set(claim) != {'run', 'generation', 'message'}:
             raise ProviderDenied('Bot dispatch admission unavailable.')

@@ -509,9 +509,10 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertEqual(turn['text'], 'Read the plan.')
         self.assertEqual((self.submitted_attachments, self.submitted_spoken), ([record], True))
         # ADR 0305: the page marks a dictated message spoken, and only with true.
-        self.assertEqual((await client.post('/chat/api/submit', json={
-            'conversation': self.conversation, 'request': str(uuid4()), 'text': 'x', 'spoken': 'yes'},
-            headers=headers)).status, 404)
+        for value in ('yes', False, None):
+            self.assertEqual((await client.post('/chat/api/submit', json={
+                'conversation': self.conversation, 'request': str(uuid4()), 'text': 'x', 'spoken': value},
+                headers=headers)).status, 404, value)
         # The spool holds ciphertext under a key the content service keeps, and
         # the sent file now lives with its turn (ADR 0141).
         sealed = (spool.root / self.owner['subject'] / record['id']).read_bytes()

@@ -109,9 +109,10 @@ function chatFailure(status?: number) {
 
 export function startChat(page: ChatPage) {
   // The unsent text of each conversation of this page, so a member who moves to another conversation finds it on return.
-  const drafts = new Map<string, string>();
+  // ADR 0305: each draft keeps whether dictation wrote it, so the mark returns with the text.
+  const drafts = new Map<string, {text: string; spoken: boolean}>();
   const composer = mountComposer(page.composer, {submit: submitText, create: newConversation, error: failure, warmup, stop: stopRunning,
-    typed: text => { if (!conversation) return; if (text) drafts.set(conversation, text); else drafts.delete(conversation); }});
+    typed: (text, spoken) => { if (!conversation) return; if (text) drafts.set(conversation, {text, spoken}); else drafts.delete(conversation); }});
   const {history, status: setStatus} = page;
   const status = (text: string) => setStatus(text);
   let selectedBot = '';
@@ -1128,7 +1129,7 @@ export function startChat(page: ChatPage) {
     if (conversation && conversation !== id) composer.clearFiles();
     conversationBotAvailable = false; conversationBotMissing = false;
     conversation = id; resumeToken = '';
-    composer.showDraft(drafts.get(id) || '');
+    composer.showDraft(drafts.get(id)?.text || '', drafts.get(id)?.spoken);
     computerStart.reset();
     showTitle();
     lastStreamByteAt = Date.now(); lastHistoryAt = Date.now();

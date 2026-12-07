@@ -232,6 +232,15 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
         self.assertEqual(broker.hidden_context, {})
         # The finish says how full the compacted history is, under the threshold again.
         self.assertTrue(0 < self.content_flags[-1]['context'] < 100, self.content_flags[-1])
+        # The host's notes on a message are not the member's words: a spoken /compact with a file is still the command.
+        from .chat_attachments import attachment_note
+        from .connector_completion import SPOKEN_NOTE
+        from .model_broker import COMPACT_COMMAND
+        spoken = self.compacting(BatchTransport([]))
+        self.prefix['messages'][-1] = {'role': 'user', 'content': '/compact launch date' + attachment_note(
+            [{'name': 'plan.md', 'size': 10}]) + SPOKEN_NOTE}
+        spoken.turn('trusted')
+        self.assertEqual(COMPACT_COMMAND.fullmatch(spoken._skill_request).group(1), 'launch date')
 
     async def test_a_failed_or_unstored_summary_keeps_the_history_and_answers(self):
         for writer, first in ((SummaryWriter(), completed(tool_event(str(uuid4())))),

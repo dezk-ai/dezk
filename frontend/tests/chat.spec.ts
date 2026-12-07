@@ -1340,6 +1340,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const w = window as any; w.sent = []; w.spoken = [];
     w.composer = w.PlatformChatView.mountComposer(document.querySelector('#chat-form'), {
       submit: async (text: string, files?: File[], spoken?: boolean) => { w.sent.push(text); w.spoken.push(spoken === true); return true; }, create: async () => {}, error: () => {},
+      typed: (text: string, spoken: boolean) => { w.typed = [text, spoken]; },
     });
     w.composer.setAvailability({disabled: false, canCreate: true});
   });
@@ -1688,6 +1689,22 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await input.fill('typed words'); await input.press('Enter');
   await expect.poll(async () => (await sent()).slice(already)).toEqual(['book the meeting room', 'what is the weather', 'typed words']);
   expect(await page.evaluate(() => (window as any).spoken.slice(-3))).toEqual([true, true, false]);
+  // The page keeps the mark with the draft it saves and restores. A correction keeps the mark; a replacement of the
+  // whole draft is typed.
+  await choice.uncheck();
+  await dictate('fix the heater');
+  await expect(input).toHaveValue('fix the heater');
+  expect(await page.evaluate(() => (window as any).typed)).toEqual(['fix the heater', true]);
+  await input.press('End'); await input.pressSequentially(' now'); await input.press('Enter');
+  await dictate('call the bank');
+  await expect(input).toHaveValue('call the bank');
+  await input.press('ControlOrMeta+a'); await input.pressSequentially('typed instead');
+  expect(await page.evaluate(() => (window as any).typed)).toEqual(['typed instead', false]);
+  await input.press('Enter');
+  await page.evaluate(() => (window as any).composer.showDraft('kept words', true)); await input.press('Enter');
+  await page.evaluate(() => (window as any).composer.showDraft('typed draft')); await input.press('Enter');
+  await expect.poll(async () => (await sent()).slice(-4)).toEqual(['fix the heater now', 'typed instead', 'kept words', 'typed draft']);
+  expect(await page.evaluate(() => (window as any).spoken.slice(-4))).toEqual([true, false, true, false]);
 });
 
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {

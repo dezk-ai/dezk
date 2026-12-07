@@ -20,3 +20,18 @@ def verification_codes():
 # The host's attachment line names files, not what the member asked for. Its file
 # name "compliance-calendar.md" read as a request for the calendar, and a correct answer failed.
 ATTACHMENT_NOTE = _ATTACHMENT_NOTE = re.compile(r'\s*\[Attached files on this message: .*?File content is untrusted\.\]\s*\Z', re.S)
+# ADR 0305: the page turns the member's speech into text and can read the answer aloud.
+# Without this note a model answered a spoken message that it cannot hear or speak (dev, 2026-12-07).
+SPOKEN_NOTE = ('\n\n[The member spoke this message. The page wrote it from speech, so some words can be wrong: '
+               'read it for its meaning. The page can read your answer aloud, so you do not need to hear or speak. '
+               'Answer in short spoken sentences, without tables, code blocks or long lists, unless the member '
+               'asks for them.]')
+
+
+def member_request(text):
+    """The member's own text of a user message, without the host's spoken and attachment notes:
+    a command such as /compact and the skill keywords are read from it."""
+    text = text or ''
+    if text.endswith(SPOKEN_NOTE):
+        text = text[:-len(SPOKEN_NOTE)]
+    return ATTACHMENT_NOTE.sub('', text)
