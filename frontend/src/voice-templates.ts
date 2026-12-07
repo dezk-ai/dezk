@@ -1,7 +1,7 @@
 /* Speech transcription provider templates for Admin › Voice (ADR 0305).
- * Each template fills the dictation form's server URL and transcription model
- * for providers implementing POST .../audio/transcriptions. The server checks
- * every value again when the administrator saves. */
+ * Each named template pairs a fixed provider URL with transcription models that
+ * accept the browser containers Dezk records (WebM and MP4) over POST .../audio/transcriptions.
+ * The server checks every value again when the administrator saves. */
 export type VoiceModelTemplate = {id: string; label: string};
 export type VoiceProvider = {
   id: string;
@@ -18,7 +18,7 @@ export const VOICE_PROVIDERS: VoiceProvider[] = [
     label: 'OpenAI',
     keyProvider: 'openai-api',
     url: 'https://api.openai.com',
-    help: 'Uses your company’s OpenAI API key. Recordings go to https://api.openai.com.',
+    help: 'Uses your company’s OpenAI API key.',
     models: [
       {id: 'gpt-4o-mini-transcribe', label: 'GPT-4o Mini Transcribe (fast)'},
       {id: 'gpt-4o-transcribe', label: 'GPT-4o Transcribe (highest accuracy)'},
@@ -34,16 +34,6 @@ export const VOICE_PROVIDERS: VoiceProvider[] = [
     models: [
       {id: 'whisper-large-v3-turbo', label: 'Whisper Large v3 Turbo (fast)'},
       {id: 'whisper-large-v3', label: 'Whisper Large v3 (highest accuracy)'},
-    ],
-  },
-  {
-    id: 'mistral',
-    label: 'Mistral (Voxtral)',
-    keyProvider: 'openai',
-    url: 'https://api.mistral.ai/v1',
-    help: 'Mistral OpenAI-compatible audio endpoint. Choose a company OpenAI-compatible key with your Mistral API key.',
-    models: [
-      {id: 'voxtral-mini-latest', label: 'Voxtral Mini'},
     ],
   },
   {

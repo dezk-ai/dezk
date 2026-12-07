@@ -25,7 +25,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   const initialDefaultModel = initial.model || initialProvider.models[0]?.id || initial.suggested_models[initialProvider.keyProvider] || '';
   const [providerId, setProviderId] = useState(initialProvider.id);
   const [key, setKey] = useState(initial.key);
-  const [baseUrl, setBaseUrl] = useState(initial.base_url || (initialProvider.keyProvider === 'openai' ? initialProvider.url : ''));
+  const [baseUrl, setBaseUrl] = useState(initialProvider.url ? '' : initial.base_url);
   const [model, setModel] = useState(initialDefaultModel);
   const [details, setDetails] = useState(
     !initialProvider.models.length || (Boolean(initialDefaultModel) && !initialProvider.models.some(item => item.id === initialDefaultModel))
@@ -34,6 +34,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   // Tracks an auto-filled preset/suggested model so switching providers refreshes it until the administrator edits it.
   const filled = useRef(initial.model ? '' : initialDefaultModel);
   const provider = VOICE_PROVIDERS.find(item => item.id === providerId) || VOICE_PROVIDERS[VOICE_PROVIDERS.length - 1];
+  const destination = provider.keyProvider === 'openai-api' ? data.openai_api_base : (provider.url || baseUrl.trim());
   const matchingKeys = data.keys.filter(item => item.provider === provider.keyProvider);
   const chosen = matchingKeys.find(item => item.id === key);
   const saved = data.keys.find(item => item.id === data.key);
@@ -44,7 +45,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
     if (next.id === providerId) return;
     setProviderId(next.id);
     setKey('');
-    setBaseUrl(next.keyProvider === 'openai' ? next.url : '');
+    setBaseUrl('');
     let nextModel = model;
     if (!model.trim() || model === filled.current || provider.models.some(item => item.id === model)) {
       nextModel = next.models[0]?.id || data.suggested_models[next.keyProvider] || '';
@@ -52,6 +53,11 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
       setModel(nextModel);
     }
     setDetails(!next.models.length || !next.models.some(item => item.id === nextModel));
+  }
+
+  function changeBaseUrl(nextUrl: string) {
+    setBaseUrl(nextUrl);
+    setKey('');
   }
 
   function choosePreset(nextModel: string) {
@@ -81,7 +87,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
         const nextProv = VOICE_PROVIDERS.find(item => item.id === nextPid) || provider;
         setProviderId(nextProv.id);
         setKey(body.key || '');
-        setBaseUrl(body.base_url || (nextProv.keyProvider === 'openai' ? nextProv.url : ''));
+        setBaseUrl(nextProv.url ? '' : (body.base_url || ''));
         setModel(body.model || '');
         filled.current = '';
       }
@@ -92,10 +98,10 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   }
 
   const dictation = (enabled: boolean) => save(enabled
-    ? {dictation: true, key: key || null, base_url: provider.keyProvider === 'openai' ? baseUrl.trim() : '', model: model.trim()}
+    ? {dictation: true, key: key || null, base_url: provider.keyProvider === 'openai' ? destination : '', model: model.trim()}
     : {dictation: false, key: data.key || null, base_url: data.base_url, model: data.model},
     enabled ? 'Saved. Members see the microphone the next time they open or reload Dezk.' : 'Saved. Dictation is off.', 'dictation');
-  const canEnable = Boolean(chosen && model.trim() && (provider.keyProvider === 'openai-api' || baseUrl.trim()));
+  const canEnable = Boolean(chosen && model.trim() && destination);
   const dictationStatus: Status = !data.dictation ? {text: 'Off', tone: 'off'}
     : data.working ? {text: `On · ${saved?.name ?? 'key'} · ${data.model}`, tone: 'ok'} : {text: 'On, but cannot work now', tone: 'warn'};
   const voice = data.browser_voice_choices.find(choice => choice.value === data.browser_voices);
@@ -112,6 +118,11 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
           {VOICE_PROVIDERS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
         <p className="muted small">{provider.help}</p>
+        {!provider.url && <>
+          <label htmlFor="voice-base-url">Server URL</label>
+          <input id="voice-base-url" type="url" value={baseUrl} placeholder="https://speech.example.com/v1"
+            onChange={event => changeBaseUrl(event.target.value)}/>
+        </>}
         {provider.models.length > 0 && <>
           <label htmlFor="voice-model-preset">Model</label>
           <select id="voice-model-preset" value={preset ? model : ''} onChange={event => choosePreset(event.target.value)}>
@@ -131,10 +142,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
         </p>}
         <details className="model-connection" open={details} onToggle={event => setDetails((event.target as HTMLDetailsElement).open)}>
           <summary>Connection details{preset && !details ? ` · ${model}` : ''}</summary>
-          {provider.keyProvider === 'openai'
-            ? <><label htmlFor="voice-base-url">Server URL</label>
-              <input id="voice-base-url" type="url" value={baseUrl} placeholder="https://speech.example.com/v1" onChange={event => setBaseUrl(event.target.value)}/></>
-            : <p className="muted small">Recordings go to {data.openai_api_base}.</p>}
+          {provider.url && <p className="muted small">To use a different server URL, choose Self-hosted or other OpenAI-compatible server.</p>}
           <label htmlFor="voice-model">Transcription model</label>
           <input id="voice-model" value={model} spellCheck={false} aria-describedby="voice-model-help" onChange={event => {
             filled.current = '';
@@ -142,6 +150,11 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
           }}/>
           <p className="muted small" id="voice-model-help">The model that the endpoint serves, for example {provider.models[0]?.id || data.suggested_models[provider.keyProvider]}.</p>
         </details>
+        <p className="muted small" id="voice-destination">
+          {destination
+            ? <>Recordings go to <code>{destination}</code>.</>
+            : 'Enter a server URL to choose where recordings go.'}
+        </p>
         <div className="voice-settings-actions">
           {data.dictation
             ? <><button type="button" disabled={!canEnable} onClick={() => dictation(true)}>Save changes</button>

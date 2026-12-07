@@ -1445,27 +1445,42 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   const providerField = page.getByLabel('Speech provider');
   const presetField = page.getByLabel('Model', {exact: true});
   const keyField = page.getByLabel('Key', {exact: true});
+  const destination = dictationRow.locator('#voice-destination');
   const model = page.getByLabel('Transcription model');
-  // Starts on OpenAI with preset model filled, Connection details collapsed, and Key filtered to OpenAI API keys.
+  // Starts on OpenAI with preset model filled, fixed destination visible before Save, and Key filtered to OpenAI API keys.
   await expect(providerField).toHaveValue('openai');
   await expect(presetField).toHaveValue('gpt-4o-mini-transcribe');
   await expect(keyField.locator('option')).toHaveText(['Choose a key', 'OPENAI 2 (OpenAI API)']);
-  // Switching to Groq fills its URL and default Whisper model and filters keys to OpenAI-compatible keys.
+  await expect(destination).toHaveText('Recordings go to https://api.openai.com.');
+  await expect(page.getByLabel('Server URL')).toHaveCount(0);
+  // Switching to Groq keeps its URL fixed (no Server URL input), shows its destination, and filters keys to OpenAI-compatible keys.
   await providerField.selectOption('groq');
   await expect(presetField).toHaveValue('whisper-large-v3-turbo');
   await expect(keyField.locator('option')).toHaveText(['Choose a key', 'Team speech server (OpenAI-compatible)']);
+  await expect(destination).toHaveText('Recordings go to https://api.groq.com/openai/v1.');
+  await expect(page.getByLabel('Server URL')).toHaveCount(0);
   await dictationRow.locator('.model-connection summary').click();
   expect(await model.getAttribute('placeholder')).toBeNull();
-  await expect(page.getByLabel('Server URL')).toHaveValue('https://api.groq.com/openai/v1');
   await expect(model).toHaveValue('whisper-large-v3-turbo');
   // A custom model edited by the administrator survives a provider switch, and clearing refills on the next switch.
   await model.fill('large-v3');
   await providerField.selectOption('openai');
   await expect(model).toHaveValue('large-v3');
   await model.fill('');
+  // Self-hosted/other shows Server URL; changing the destination clears the chosen key and disables Save.
   await providerField.selectOption('own');
   await expect(model).toHaveValue('whisper-1');
-  await expect(page.getByLabel('Server URL')).toHaveValue('');
+  const serverUrl = page.getByLabel('Server URL');
+  await expect(serverUrl).toHaveValue('');
+  await expect(destination).toHaveText('Enter a server URL to choose where recordings go.');
+  await serverUrl.fill('https://speech-a.example.com/v1');
+  await expect(destination).toHaveText('Recordings go to https://speech-a.example.com/v1.');
+  await keyField.selectOption('k2');
+  await expect(page.getByRole('button', {name: 'Turn dictation on'})).toBeEnabled();
+  await serverUrl.fill('https://speech-b.example.com/v1');
+  await expect(keyField).toHaveValue('');
+  await expect(page.getByRole('button', {name: 'Turn dictation on'})).toBeDisabled();
+  await expect(destination).toHaveText('Recordings go to https://speech-b.example.com/v1.');
   await providerField.selectOption('groq');
   await keyField.selectOption('k2');
   await page.getByRole('button', {name: 'Turn dictation on'}).click();
