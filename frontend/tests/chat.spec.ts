@@ -150,7 +150,8 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
       ['Google español', 'es-ES'], ['Local US', 'en-US']].map(([name, lang]) => ({name, lang, localService: name.startsWith('Local'),
       default: name === 'Google Deutsch', voiceURI: name})));
     const root = document.createElement('div'); document.body.append(root); w.PlatformChatView.mountReadAloudSettings(root); });
-  expect(await page.locator('#read-aloud-voice option').allTextContents()).toEqual(['Google US English (en-US) · online',
+  // React renders the settings after mountReadAloudSettings returns, so the check waits for the options.
+  await expect(page.locator('#read-aloud-voice option')).toHaveText(['Google US English (en-US) · online',
     'Local US (en-US)', 'Google UK English Male (en-GB) · online', 'Google Deutsch (de-DE) · online', 'Google español (es-ES) · online']);
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('off', 'member-1'));
   await expect(page.locator('.chat-listen')).toHaveCount(0);
