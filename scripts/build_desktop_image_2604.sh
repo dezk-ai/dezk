@@ -14,23 +14,23 @@ hermes_inputs="${HERMES_INPUT_ROOT:?set HERMES_INPUT_ROOT to a prepared Hermes 0
 stack="${DESKTOP_STACK_ROOT:?set DESKTOP_STACK_ROOT to a completed scripts/build_desktop_stack_2604.sh root}"
 package_inputs="${DESKTOP_PACKAGE_INPUT_ROOT:?set DESKTOP_PACKAGE_INPUT_ROOT to the scripts/fetch_desktop_image_inputs.sh directory}"
 # docs/editions.md amendment of 2026-11-25: Dezk Community Edition boots the image of this build. Its snapshot and kernel are
-# the ones of the commercial image that it follows (package refresh, guest kernel 6.18.62). Its browser is
+# the ones of the commercial image that it follows (package refresh, guest kernel 6.18.65). Its browser is
 # Chromium. A guest overlay can install another browser in its place (scripts/package_guest_overlays.py).
 snapshot=20261118T000000Z
 base_sha256=8ac42362fee815a73b0b26fe267e9aa823d3262c9bedd6508f83a7ef92112dfd
-# The kernel file keeps its historical name vmlinux-6.18.44; scripts/build_guest_kernel.py builds 6.18.62.
-kernel_sha256=414a5207f700886d2be65989714eb7ac5ebd70763685254cfac13485a5b28c38
-kernel_version=6.18.62
+# The kernel file keeps its historical name vmlinux-6.18.44; scripts/build_guest_kernel.py builds 6.18.65.
+kernel_sha256=58c32295819cb0e1525762917741c34d345559ab23905e5f26096293fe700ae9
+kernel_version=6.18.65
 # Dezk Community Edition ships Chromium, which may be redistributed, and not Chrome. Ubuntu 26.04
 # has Chromium only as a snap, which a squashfs guest cannot run, so these are the Debian 13 security packages
-# (snapshot.debian.org, debian-security 20261127T221451Z) and the libjpeg62-turbo library that they need (debian
+# (snapshot.debian.org, debian-security 20261204T015000Z) and the libjpeg62-turbo library that they need (debian
 # 20261127T000000Z). Each digest is the SHA-256 from Debian's package index. The build checks only these digests, not
 # the signature of the index; docs/desktop-image-derivations.md records the one signature check of the pins.
-chromium_version=156.0.8078.114
+chromium_version=156.0.8078.129
 chromium_debs=(
- "chromium_156.0.8078.114-1~deb13u1_amd64.deb 7f6e1ac57ef83faa5f5cf3bcff9179467f996ba3720ce09d96eb431e7ce20722"
- "chromium-common_156.0.8078.114-1~deb13u1_amd64.deb 12c4a7681a13b57996a89565b00a2decd686e66fc4131f40fd248d5d914dbde9"
- "chromium-sandbox_156.0.8078.114-1~deb13u1_amd64.deb 4b43b8119cb8530c858b3e81e5493053fd065915cd0f326f7540c04b81262615"
+ "chromium_156.0.8078.129-1~deb13u1_amd64.deb 768bbed221cd6ae24879eb1cae3a131be216e14f66413db97bb15bf77e73adc5"
+ "chromium-common_156.0.8078.129-1~deb13u1_amd64.deb e6f04d70c96c6ed5c7addf57322cb336b4051ca917137658d3f0c27257cabc3c"
+ "chromium-sandbox_156.0.8078.129-1~deb13u1_amd64.deb 3ff2564e8ed17ae7650dad7ac6cb5305280bf12969c5f5ded061654584010961"
  "libjpeg62-turbo_2.1.5-4_amd64.deb 5504299ad0e3c0a9ca9f962a68a650a040db52f9f416a109e74df48d55601d3f"
 )
 uv_archive=uv-x86_64-unknown-linux-gnu.tar.gz

@@ -198,13 +198,13 @@ class DesktopBackend(BrowserBackend):
     # Member sizing creates and grows disks to the size's own bytes instead; a
     # disk only grows, offline at a cold boot, with a record reservation.
     DISK_BYTES = 1024 * 1024 * 1024
-    # Linux 6.18.62 of the Amazon microVM source, with the configuration of the 6.18.44 kernel that it
+    # Linux 6.18.65 of the Amazon microVM source, with the configuration of the 6.18.44 kernel that it
     # replaces (scripts/build_guest_kernel.py). The file keeps its historical name vmlinux-6.18.44.
-    KERNEL_SHA = '414a5207f700886d2be65989714eb7ac5ebd70763685254cfac13485a5b28c38'
+    KERNEL_SHA = '58c32295819cb0e1525762917741c34d345559ab23905e5f26096293fe700ae9'
     # docs/editions.md: the root image of the open edition. scripts/build_desktop_image_2604.sh builds it from a dezk
     # export, so it has no guest overlay. An extension gives the root image of its own edition, with the history of
     # its pins (the providers part image_roots); edition_root selects the root of the process's edition.
-    COMMUNITY_ROOT_SHA = '108517854dec90f2bdc517d591eab8f36a5f5fcbcdf2c63d22f9a7d1203ec052'
+    COMMUNITY_ROOT_SHA = 'a9bd3d8e160bc04c19a1ad7c88c11f32a00400aa2b30396ff8498df7046c3004'
     # ADR 0231: the computer image runs Ubuntu 26.04 with Python 3.14 and Hermes 0.22.5.
     # A stopped 24.04 workspace moves through Repair system before its next cold boot.
     BASE_SERIES = 'ubuntu-26.04'
