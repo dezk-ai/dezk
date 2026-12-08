@@ -1313,6 +1313,8 @@ def run(args):
             if model.model_ledger_launcher is None:
                 # ADR 0198: a model turn has no SQLite ledger to fall back to.
                 raise ProviderDenied('Model ledger PostgreSQL profile required; the model service does not start without it.')
+            # The ledger launcher's hourly sweep also retires closed browser namespaces.
+            model.model_ledger_launcher.browser_database=browser_database
             model.host_gate_launcher=configured_host_gate_launcher(experiment.state,service_uid=model.account.pw_uid,
                 service_gid=model.account.pw_gid,supplementary_groups=(model.account.pw_gid,experiment.custody_uid))
             model.reviewer_database_launcher=configured_reviewer_database_launcher(experiment.state,runtime=runtime,python=python)

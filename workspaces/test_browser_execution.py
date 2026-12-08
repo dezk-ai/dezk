@@ -546,6 +546,40 @@ class CurrentPostgreSQLBrowserTests(BrowserBehavior,unittest.TestCase):
             thread.join(10)
         self.assertFalse(thread.is_alive())
         self.assertEqual(outcomes,['closed'])
+        # The hourly sweep's cursor passes a held namespace, so a namespace closed later still retires,
+        # with one namespace in each sweep; when the hold goes, the held namespace retires on a later turn.
+        from .browser_namespace_cleanup import BrowserNamespaceSweep
+        from .browser_execution_records import PostgreSQLBrowserBackend
+        from .run_namespace_cleanup import OnlineRetention
+        later = BrowserExecutionRecords(self.fixture.backend(),BrowserNamespace(dict(self.owner,tenant=str(uuid4())),str(uuid4()),3,scope.statement))
+        self.addCleanup(later.close)
+        later.enroll()
+        later.close_namespace()
+        held, sweep, now = {scope.owner['tenant']}, BrowserNamespaceSweep(limit=1), time.time()+RETENTION_SECONDS+10
+        aged = lambda backend: float(backend._execute('SELECT EXTRACT(EPOCH FROM clock_timestamp())').fetchone()[0])+RETENTION_SECONDS+10
+        with patch.object(PostgreSQLBrowserBackend,'current_time',aged):
+            with self.evidence.operation():
+                waiting = self.evidence._execute('SELECT count(*) FROM browser_execution.namespaces WHERE retired_at IS NULL AND closed_at IS NOT NULL').fetchone()[0]
+            for expected in (('closed','retired'),('retired','retired')):
+                for _ in range(waiting+1):
+                    sweep.run(self.fixture.backend,OnlineRetention(lambda tenant: tenant in held),now=now)
+                self.assertEqual((self.evidence.status()['state'],later.status()['state']),expected)
+                held.clear()
+        # A refused open of one namespace in a short batch does not stop the batch: the next namespace retires.
+        for _ in range(2):
+            closing = BrowserExecutionRecords(self.fixture.backend(),BrowserNamespace(self.owner,str(uuid4()),3,scope.statement))
+            self.addCleanup(closing.close)
+            closing.enroll()
+            closing.close_namespace()
+        opened = []
+        def refuse_first_row():
+            opened.append(None)
+            if len(opened)==2:
+                raise ProviderDenied('Refused open')
+            return self.fixture.backend()
+        with patch.object(PostgreSQLBrowserBackend,'current_time',aged):
+            BrowserNamespaceSweep().run(refuse_first_row,OnlineRetention(lambda tenant: False),now=time.time()+RETENTION_SECONDS+10)
+            self.assertEqual(closing.status()['state'],'retired')
 
     def test_admitted_writer_drains_before_close(self):
         started, proceed, closed = threading.Event(), threading.Event(), threading.Event()
@@ -659,6 +693,25 @@ class CurrentRootBrowserProfileTests(unittest.TestCase):
                                 failed_records.close()
                             self.assertEqual(launcher.runs,{})
                             self.assertEqual(launcher.namespaces,{})
+                        # The hourly sweep retires the closed namespaces once their retention age has passed,
+                        # and the open one (an uncertain launch) stays. Before that age nothing is retired.
+                        from .browser_namespace_cleanup import BrowserNamespaceSweep
+                        from .browser_execution_records import PostgreSQLBrowserBackend
+                        self.assertEqual(BrowserNamespaceSweep().run_capability(capability,RetentionAuthority(),now=time.time()),0)
+                        later = lambda backend: float(backend._execute('SELECT EXTRACT(EPOCH FROM clock_timestamp())').fetchone()[0])+RETENTION_SECONDS+10
+                        with patch.object(PostgreSQLBrowserBackend,'current_time',later):
+                            held = RetentionAuthority()
+                            held.held = True
+                            self.assertEqual(BrowserNamespaceSweep().run_capability(capability,held,now=time.time()+RETENTION_SECONDS+10),0)
+                            self.assertEqual(BrowserNamespaceSweep().run_capability(capability,RetentionAuthority(),now=time.time()+RETENTION_SECONDS+10),3)
+                        records = launcher.database_factory.open_namespace(BrowserNamespace(owner,run,3,statement))
+                        try:
+                            self.assertEqual(records.status()['state'],'retired')
+                            with records.operation():
+                                states = dict(records._execute('SELECT run,retired_at IS NOT NULL FROM browser_execution.namespaces').fetchall())
+                            self.assertEqual(sorted(states.values()),[False,True,True,True])
+                        finally:
+                            records.close()
                         private = root/'b'/run/'private'
                         self.assertFalse((private/'reviews.sqlite3').exists())
                         self.assertFalse((private/'policy.sqlite3').exists())
