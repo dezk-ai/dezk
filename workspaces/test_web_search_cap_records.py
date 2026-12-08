@@ -103,7 +103,7 @@ class PostgreSQLWebSearchCapTests(ProviderDatabaseFixture, TestCase):
             run_schema('connector-call-log', 'django', 'migrate', 'connector_calls', '0008',
                        '--noinput', environment=self.environment)
         self.assertEqual(records.used('2026-10-26', 'company-a'), 1)
-        # #1712: migration 0011 revokes the provider operation writes of this member, which only the MCP member does.
+        # Migration 0011 revokes the provider operation writes of this member, which only the MCP member does.
         from psycopg import sql
         table = self.fixture_schema + '.provider_operations'
         held = (f"SELECT has_table_privilege(%s,'{table}','INSERT'),has_table_privilege(%s,'{table}','DELETE'),"
