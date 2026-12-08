@@ -4,6 +4,8 @@ The commercial package declares entry points in groups named ``dezk.<point>`` (f
 open code asks for a point by name and never names the commercial package (``scripts/check_open_imports.py``).
 The open edition loads no plugin, even where the commercial package is installed beside it, as in the single
 repository of plan phase 3. Entry points load in name order, once per process.
+Two declarations of one group and name, installed or in the checkout's ``pyproject.toml``, must give one target;
+different targets refuse (``EditionRefused``), so stale metadata or a second distribution cannot hide a declaration.
 A lookup without an environment loads the plugins of the tree's edition (``workspaces.edition.own_edition``), never
 of ``DEZK_EDITION``: a tree that declares a commercial plugin loads it also when ``DEZK_EDITION=open`` is set
 by hand, and an open tree loads none. A caller that names an edition (``{'DEZK_EDITION': ...}``) gets its plugins.
@@ -19,7 +21,7 @@ read each kind, and a process of another scope refuses the kind. A process that 
 import functools
 import os
 import threading
-from importlib.metadata import EntryPoint, entry_points
+from importlib.metadata import EntryPoint, distributions
 from pathlib import Path
 
 from .edition import COMMERCIAL, EDITION_ENVIRONMENT, EditionRefused, project_groups, selected_edition
@@ -46,14 +48,34 @@ def _declared(group):
     return dict(project_groups(PROJECT).get(group, {}))
 
 
+def _declarations(group):
+    """Each declaration of ``group``: of every installed distribution, then of the checkout. ``entry_points()``
+    keeps one distribution of each name, so two installed copies of one distribution are read here one by one."""
+    for distribution in distributions():
+        yield from distribution.entry_points.select(group=group)
+    for entry, value in _declared(group).items():
+        yield EntryPoint(entry, value, group)
+
+
+def _target(entry):
+    """The module and attribute that ``entry`` names; spaces around the colon do not change the target."""
+    found = EntryPoint.pattern.match(entry.value)
+    if found is None:
+        raise EditionRefused(f'The {entry.group} declaration {entry.name!r} names no module ({entry.value!r}).')
+    return found.group('module'), found.group('attr')
+
+
 @functools.cache
 def _loaded(point, edition, name=None):
     if edition != COMMERCIAL:
         return ()
     group = PREFIX + point
-    declared = {entry.name: entry for entry in entry_points(group=group)}
-    for entry, value in _declared(group).items():
-        declared.setdefault(entry, EntryPoint(entry, value, group))
+    declared = {}
+    for entry in _declarations(group):
+        # Two declarations of one name with different targets refuse; one name never quietly selects one of them.
+        if _target(declared.setdefault(entry.name, entry)) != _target(entry):
+            raise EditionRefused(f'Two {group} declarations named {entry.name!r} give different targets '
+                                 f'({declared[entry.name].value!r} and {entry.value!r}); install the project again.')
     return tuple(declared[entry].load() for entry in sorted(declared) if name is None or entry == name)
 
 
