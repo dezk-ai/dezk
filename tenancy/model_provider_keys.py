@@ -207,7 +207,8 @@ def register_key(member, secret, *, provider_workspace, key_id, provider=ModelPr
                 key_version=version, registered_by=member,
                 state=ModelProviderKey.State.RETIRING)
     except IntegrityError as exc:
-        del secret
+        # Drop the reference; del here would leave the name unbound for the code below (ruff F821).
+        secret = None
         raise ValidationError("Another key registration is in progress. Try again.") from exc
     try:
         custody({"action": "create", "handle": str(record.handle), "binding": key_binding(record),
