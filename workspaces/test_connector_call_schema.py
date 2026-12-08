@@ -95,21 +95,29 @@ class CurrentPostgreSQLCallTests(ConnectorRecordsFixture, ConnectorCallLogContra
         from types import SimpleNamespace
         from scripts.demo_root_service_schemas import grant
         from testing.service_bootstrap_test_support import run_schema
+        # #1712: migration 0011 also revokes the web search usage writes, which only the web search member does.
         former = sql.SQL('GRANT INSERT,SELECT,UPDATE(active) ON connector_calls.google_approval_rules TO {0};'
-            'GRANT UPDATE(review) ON connector_calls.provider_operations TO {0}').format(sql.Identifier(self.role))
+            'GRANT UPDATE(review) ON connector_calls.provider_operations TO {0};'
+            'GRANT INSERT,DELETE,UPDATE(units) ON connector_calls.web_search_usage TO {0}').format(sql.Identifier(self.role))
         held = ("SELECT has_table_privilege(%s,'connector_calls.google_approval_rules','SELECT'),"
-                "has_column_privilege(%s,'connector_calls.provider_operations','review','UPDATE')")
+                "has_column_privilege(%s,'connector_calls.provider_operations','review','UPDATE'),"
+                "has_table_privilege(%s,'connector_calls.web_search_usage','INSERT'),"
+                "has_table_privilege(%s,'connector_calls.web_search_usage','DELETE'),"
+                "has_column_privilege(%s,'connector_calls.web_search_usage','units','UPDATE'),"
+                "has_table_privilege(%s,'connector_calls.web_search_usage','SELECT')")
         run_schema('connector-call-log','django','migrate','connector_calls','0009','--noinput',environment=self.environment)
         self.operator.execute(former)
         run_schema('connector-call-log','django','migrate','--noinput',environment=self.environment)
-        self.assertEqual(self.operator.execute(held,(self.role,)*2).fetchone(),(False,False))
+        self.assertEqual(self.operator.execute(held,(self.role,)*6).fetchone(),(False,False,False,False,False,True))
         self.operator.execute(former)
         grant(SimpleNamespace(connection=self.operator),'connector-mcp','connector-call-log','connector_calls',self.role)
         for statement in ("UPDATE connector_calls.calls SET arguments='{}'", 'DELETE FROM connector_calls.configuration',
                           'UPDATE connector_calls.configuration SET epoch=2', 'CREATE TABLE connector_calls.forbidden(i int)',
                           'SELECT * FROM connector_calls.django_migrations', 'SELECT * FROM connector_calls.google_approval_rules',
                           'UPDATE connector_calls.google_approval_rules SET active=false',
-                          'UPDATE connector_calls.provider_operations SET review=NULL'):
+                          'UPDATE connector_calls.provider_operations SET review=NULL',
+                          "INSERT INTO connector_calls.web_search_usage VALUES ('2026-12-07','t',1)",
+                          'UPDATE connector_calls.web_search_usage SET units=0', 'DELETE FROM connector_calls.web_search_usage'):
             with self.subTest(statement=statement), self.connect() as db:
                 with self.assertRaises(psycopg.errors.InsufficientPrivilege):db.execute(statement)
 

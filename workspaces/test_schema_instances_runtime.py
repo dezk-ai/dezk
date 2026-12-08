@@ -19,9 +19,11 @@ from .firecracker import ProviderDenied
 
 
 def artifact(schema,canonical,version=2):
-    # Explicit component double; actual generated artifacts and pins are operator-owned.
+    # Explicit component double; actual generated artifacts and pins are operator-owned. Its rights are those of the
+    # canonical contract, not of the canonical runtime policy (#1712: runtime_rights narrows them per instance).
+    contract=import_module('workspaces.'+canonical.schema+'_schema_generated')
     return SimpleNamespace(SCHEMA_NAME=schema,SCHEMA_VERSION=version,COLUMNS=canonical.columns,
-        TABLE_PRIVILEGES=canonical.table_privileges,UPDATES=canonical.updates,
+        TABLE_PRIVILEGES=contract.TABLE_PRIVILEGES,UPDATES=contract.UPDATES,
         CATALOG_QUERIES={key:'SELECT explicit_component_double' for key in canonical.queries},TRIGGERS=canonical.triggers)
 
 
@@ -47,6 +49,14 @@ class RuntimeInstanceBindingTests(TestCase):
             # docs/editions.md: an extension adds the call-log members of its providers (its call_members).
             for provider,target in [('mcp','connector_calls'),('web-search','connector_calls_web_search')]:
                 self.assertEqual(connector_schema_policy(connector_member(provider)).schema,target)
+            # #1712: each member's role keeps only its own writes; both keep SELECT.
+            mcp,web=(connector_schema_policy(connector_member(provider)) for provider in ('mcp','web-search'))
+            self.assertEqual((mcp.table_privileges['web_search_usage'],mcp.updates['web_search_usage'],
+                              mcp.table_privileges['provider_operations'],mcp.updates['provider_operations']),
+                             ({'SELECT'},set(),{'SELECT','INSERT'},{'state','decision','outcome'}))
+            self.assertEqual((web.table_privileges['provider_operations'],web.updates['provider_operations'],
+                              web.table_privileges['web_search_usage'],web.updates['web_search_usage']),
+                             ({'SELECT'},set(),{'SELECT','INSERT','DELETE'},{'units'}))
         for value in ('unknown',None,'connector_calls_google'):
             with self.assertRaises(ProviderDenied):connector_schema_policy(value)
         # Note: the fixed instance names are the open ones and those of the topology part of an extension; the

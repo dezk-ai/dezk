@@ -160,4 +160,8 @@ CREATE TABLE "web_search_usage" ("day" text NOT NULL, "tenant" text NOT NULL, "u
 -- Raw Python operation
 --
 -- THIS OPERATION CANNOT BE WRITTEN AS SQL
+--
+-- Raw Python operation
+--
+-- THIS OPERATION CANNOT BE WRITTEN AS SQL
 COMMIT;

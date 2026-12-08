@@ -32,6 +32,24 @@ class ServiceSchemaPolicy:
 ADDED_TABLE_RIGHTS = frozenset({'SELECT', 'INSERT', 'DELETE'})
 
 
+# #1712: the members of the connector call log share one contract, and each instance keeps only the writes that its
+# member does (runtime_rights). Only the web search member writes its daily usage (web_search_cap_store), so each
+# other instance loses the writes of `web_search_usage`. The web search member writes no approval (the MCP member and
+# an extension's members do), so its instance loses the writes of `provider_operations`. SELECT stays. An extension
+# can still add rights to its own instances. Migration connector_calls 0011 revokes these rights in an existing
+# instance.
+WRITE_RIGHTS = frozenset({'INSERT', 'DELETE'})
+ONE_WRITER_TABLES = MappingProxyType({'web_search_usage': 'connector_calls_web_search'})
+NOT_WRITTEN = MappingProxyType({'connector_calls_web_search': frozenset({'provider_operations'})})
+
+
+def member_writes_removed(schema, tables):
+    """The tables of the contract with ``tables`` whose writes the runtime role of instance ``schema`` does not get
+    (#1712)."""
+    return frozenset(table for table in tables
+                     if ONE_WRITER_TABLES.get(table, schema) != schema or table in NOT_WRITTEN.get(schema, ()))
+
+
 # The canonical schemas to which an extension may add runtime rights, and the most that it may add to each: by table,
 # the table rights and the updatable columns. Each entry is exactly the rights that the core runtime role held before
 # the core stopped using them; the rows stay shared schema. An addition outside this ceiling refuses.
@@ -81,6 +99,8 @@ def extensible_schemas():
 def runtime_rights(manifest):
     """The runtime role's table rights and updatable columns of the generated contract ``manifest``.
 
+    A connector call log instance first loses the writes that its member does not do (:func:`member_writes_removed`).
+
     docs/editions.md: these are the rights of the contract, and the rights that an
     extension adds to the runtime role of its schema (the ``added_schema_rights`` part: by schema name, by table, a
     pair of table rights and updatable columns).
@@ -97,6 +117,9 @@ def runtime_rights(manifest):
     from .edition import COMMERCIAL, EditionRefused, open_tree
     rights = {table: frozenset(value) for table, value in manifest.TABLE_PRIVILEGES.items()}
     updates = {table: frozenset(value) for table, value in manifest.UPDATES.items()}
+    for table in member_writes_removed(manifest.SCHEMA_NAME, rights):
+        rights[table] -= WRITE_RIGHTS
+        updates[table] = frozenset()
     if open_tree():
         return rights, updates
     from .extensions import provided
