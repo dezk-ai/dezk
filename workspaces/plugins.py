@@ -21,7 +21,7 @@ read each kind, and a process of another scope refuses the kind. A process that 
 import functools
 import os
 import threading
-from importlib.metadata import EntryPoint, entry_points
+from importlib.metadata import EntryPoint, distributions
 from pathlib import Path
 
 from .edition import COMMERCIAL, EDITION_ENVIRONMENT, EditionRefused, project_groups, selected_edition
@@ -48,16 +48,32 @@ def _declared(group):
     return dict(project_groups(PROJECT).get(group, {}))
 
 
+def _declarations(group):
+    """Each declaration of ``group``: of every installed distribution, then of the checkout. ``entry_points()``
+    keeps one distribution of each name, so two installed copies of one distribution are read here one by one."""
+    for distribution in distributions():
+        yield from distribution.entry_points.select(group=group)
+    for entry, value in _declared(group).items():
+        yield EntryPoint(entry, value, group)
+
+
+def _target(entry):
+    """The module and attribute that ``entry`` names; spaces around the colon do not change the target."""
+    found = EntryPoint.pattern.match(entry.value.strip())
+    if found is None:
+        raise EditionRefused(f'The {entry.group} declaration {entry.name!r} names no module ({entry.value!r}).')
+    return found.group('module'), found.group('attr')
+
+
 @functools.cache
 def _loaded(point, edition, name=None):
     if edition != COMMERCIAL:
         return ()
     group = PREFIX + point
     declared = {}
-    checkout = (EntryPoint(entry, value, group) for entry, value in _declared(group).items())
-    for entry in (*entry_points(group=group), *checkout):
+    for entry in _declarations(group):
         # Two declarations of one name with different targets refuse; one name never quietly selects one of them.
-        if declared.setdefault(entry.name, entry).value != entry.value:
+        if _target(declared.setdefault(entry.name, entry)) != _target(entry):
             raise EditionRefused(f'Two {group} declarations named {entry.name!r} give different targets '
                                  f'({declared[entry.name].value!r} and {entry.value!r}); install the project again.')
     return tuple(declared[entry].load() for entry in sorted(declared) if name is None or entry == name)
