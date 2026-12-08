@@ -26,6 +26,8 @@ KERNEL_SERIES = {
     "9cf4a83eca98b5ce807cd350a07334f58d32177969069b2875bb134a84572fec": "6.18",
     # vmlinux-6.18.62 with that configuration (scripts/build_guest_kernel.py)
     "414a5207f700886d2be65989714eb7ac5ebd70763685254cfac13485a5b28c38": "6.18",
+    # vmlinux-6.18.65 with that configuration (the weekly refresh of 2026-12-08)
+    "58c32295819cb0e1525762917741c34d345559ab23905e5f26096293fe700ae9": "6.18",
 }
 
 

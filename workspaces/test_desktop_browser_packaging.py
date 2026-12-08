@@ -93,7 +93,7 @@ class DesktopBrowserPackagingTests(TestCase):
                 chosen['refresh'](Path(empty), Path(empty) / 'package.deb', '', '', Path(empty))
         else:
             self.assertEqual((chosen, browser_inputs(REPOSITORY)), (None, []))
-        self.assertIn('chromium_version=156.0.8078.114', source)
+        self.assertIn('chromium_version=156.0.8078.129', source)
         import re
         pins = re.findall(r'^ "(\S+\.deb) ([0-9a-f]{64})"$', source, re.M)
         self.assertEqual([name.split('_')[0] for name, _ in pins],
@@ -113,7 +113,7 @@ class DesktopBrowserPackagingTests(TestCase):
         self.assertIn("raise SystemExit('An image with the browser of a guest overlay must not have Chromium.')", source)
         from guest.browser import relay as open_relay
         self.assertEqual(open_relay.CHROME, '/usr/lib/chromium/chromium')
-        self.assertIn('kernel_sha256=414a5207f700886d2be65989714eb7ac5ebd70763685254cfac13485a5b28c38', source)
+        self.assertIn('kernel_sha256=58c32295819cb0e1525762917741c34d345559ab23905e5f26096293fe700ae9', source)
         self.assertIn('for program in /usr/sbin/sshd /usr/lib/systemd/system/ssh.service ', source)
         # A second build of the same inputs gives the same root: no file keeps the build time.
         self.assertIn('SOURCE_DATE_EPOCH="$source_date_epoch"', source)

@@ -79,6 +79,8 @@ COMMUNITY_ROOTS = {
     'ae6337f0c2cf0e29': ('2beeb6b91f38aad5', ()),
     # The round 26 guest files: no Chrome window rule, image skills without a flag; the weekly refresh.
     '108517854dec90f2': ('ae6337f0c2cf0e29', ()),
+    # Chromium 156.0.8078.129 and kernel 6.18.65 from a full build, then the weekly refresh of 2026-12-08.
+    'a9bd3d8e160bc04c': ('108517854dec90f2', ()),
 }
 
 
