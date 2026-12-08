@@ -102,12 +102,13 @@ class CurrentPostgreSQLCallTests(ConnectorRecordsFixture, ConnectorCallLogContra
         held = ("SELECT has_table_privilege(%s,'connector_calls.google_approval_rules','SELECT'),"
                 "has_column_privilege(%s,'connector_calls.provider_operations','review','UPDATE'),"
                 "has_table_privilege(%s,'connector_calls.web_search_usage','INSERT'),"
+                "has_table_privilege(%s,'connector_calls.web_search_usage','DELETE'),"
                 "has_column_privilege(%s,'connector_calls.web_search_usage','units','UPDATE'),"
                 "has_table_privilege(%s,'connector_calls.web_search_usage','SELECT')")
         run_schema('connector-call-log','django','migrate','connector_calls','0009','--noinput',environment=self.environment)
         self.operator.execute(former)
         run_schema('connector-call-log','django','migrate','--noinput',environment=self.environment)
-        self.assertEqual(self.operator.execute(held,(self.role,)*5).fetchone(),(False,False,False,False,True))
+        self.assertEqual(self.operator.execute(held,(self.role,)*6).fetchone(),(False,False,False,False,False,True))
         self.operator.execute(former)
         grant(SimpleNamespace(connection=self.operator),'connector-mcp','connector-call-log','connector_calls',self.role)
         for statement in ("UPDATE connector_calls.calls SET arguments='{}'", 'DELETE FROM connector_calls.configuration',
