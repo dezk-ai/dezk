@@ -659,6 +659,25 @@ class CurrentRootBrowserProfileTests(unittest.TestCase):
                                 failed_records.close()
                             self.assertEqual(launcher.runs,{})
                             self.assertEqual(launcher.namespaces,{})
+                        # The hourly sweep retires the closed namespaces once their retention age has passed,
+                        # and the open one (an uncertain launch) stays. Before that age nothing is retired.
+                        from . import browser_namespace_cleanup
+                        from .browser_execution_records import PostgreSQLBrowserBackend
+                        self.assertEqual(browser_namespace_cleanup.sweep(capability,RetentionAuthority(),now=time.time()),0)
+                        later = lambda backend: float(backend._execute('SELECT EXTRACT(EPOCH FROM clock_timestamp())').fetchone()[0])+RETENTION_SECONDS+10
+                        with patch.object(PostgreSQLBrowserBackend,'current_time',later):
+                            held = RetentionAuthority()
+                            held.held = True
+                            self.assertEqual(browser_namespace_cleanup.sweep(capability,held,now=time.time()+RETENTION_SECONDS+10),0)
+                            self.assertEqual(browser_namespace_cleanup.sweep(capability,RetentionAuthority(),now=time.time()+RETENTION_SECONDS+10),3)
+                        records = launcher.database_factory.open_namespace(BrowserNamespace(owner,run,3,statement))
+                        try:
+                            self.assertEqual(records.status()['state'],'retired')
+                            with records.operation():
+                                states = dict(records._execute('SELECT run,retired_at IS NOT NULL FROM browser_execution.namespaces').fetchall())
+                            self.assertEqual(sorted(states.values()),[False,True,True,True])
+                        finally:
+                            records.close()
                         private = root/'b'/run/'private'
                         self.assertFalse((private/'reviews.sqlite3').exists())
                         self.assertFalse((private/'policy.sqlite3').exists())

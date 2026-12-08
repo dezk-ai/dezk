@@ -27,6 +27,8 @@ class ModelLedgerLauncher:
         self.uid,self.gid,self.groups=service_ca_identity(service_uid,service_gid,supplementary_groups)
         # ADR 0229: the host runtime hold journal; without one no namespace is cleaned.
         self.hold_root=None if hold_root is None else absolute_syntax(str(hold_root))
+        # The browser execution capability of this runtime; its closed namespaces are swept after the ledger's.
+        self.browser_database=None
         # The first sweep waits one interval, so a short-lived launcher never starts one.
         self._sweep_lock=threading.Lock();self._swept_at=time.time();self._sweeping=False
         # The sweep also runs on its own hourly clock. Ending turns alone did not start one on
@@ -73,6 +75,12 @@ class ModelLedgerLauncher:
             print(f"{time.strftime('%H:%M:%S')} model namespace sweep failed: {type(exc).__name__}",file=sys.stderr,flush=True)
         finally:
             try:
+                if self.browser_database is not None:
+                    from workspaces import browser_namespace_cleanup
+                    try:
+                        browser_namespace_cleanup.sweep(self.browser_database,OnlineRetention(held),now=now)
+                    except Exception as exc:  # noqa: BLE001 - a sweep that cannot run leaves every namespace as it was
+                        print(f"{time.strftime('%H:%M:%S')} browser namespace sweep failed: {type(exc).__name__}",file=sys.stderr,flush=True)
                 if factory is not None:factory.close()
             finally:
                 if descriptor is not None:os.close(descriptor)
