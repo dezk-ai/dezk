@@ -565,6 +565,21 @@ class CurrentPostgreSQLBrowserTests(BrowserBehavior,unittest.TestCase):
                     sweep.run(self.fixture.backend,OnlineRetention(lambda tenant: tenant in held),now=now)
                 self.assertEqual((self.evidence.status()['state'],later.status()['state']),expected)
                 held.clear()
+        # A refused open of one namespace in a short batch does not stop the batch: the next namespace retires.
+        for _ in range(2):
+            closing = BrowserExecutionRecords(self.fixture.backend(),BrowserNamespace(self.owner,str(uuid4()),3,scope.statement))
+            self.addCleanup(closing.close)
+            closing.enroll()
+            closing.close_namespace()
+        opened = []
+        def refuse_first_row():
+            opened.append(None)
+            if len(opened)==2:
+                raise ProviderDenied('Refused open')
+            return self.fixture.backend()
+        with patch.object(PostgreSQLBrowserBackend,'current_time',aged):
+            BrowserNamespaceSweep().run(refuse_first_row,OnlineRetention(lambda tenant: False),now=time.time()+RETENTION_SECONDS+10)
+            self.assertEqual(closing.status()['state'],'retired')
 
     def test_admitted_writer_drains_before_close(self):
         started, proceed, closed = threading.Event(), threading.Event(), threading.Event()

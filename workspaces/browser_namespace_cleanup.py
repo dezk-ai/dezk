@@ -71,18 +71,22 @@ class BrowserNamespaceSweep:
             backend.close()
         retired = 0
         for _, _, tenant, subject, workspace, run, generation, statement, reviews, policies, page, acknowledged in rows:
+            # A refusal or an unreadable row, also while the backend and the records open, leaves this namespace as
+            # it is and goes on to the next row, so that one namespace cannot stop the rest of the batch.
+            backend = records = None
             try:
                 binding = BrowserNamespace(dict(tenant=tenant, subject=subject, workspace=workspace), run, generation,
                                            json.loads(statement), reviews, policies)
-            except (TypeError, ValueError):
-                continue
-            records = BrowserExecutionRecords(new_backend(), binding)
-            try:
+                backend = new_backend()
+                records = BrowserExecutionRecords(backend, binding)
                 retired += retire(records, authority, page + (1 if acknowledged else 0))
-            except ProviderDenied:
+            except (ProviderDenied, TypeError, ValueError, KeyError):
                 pass
             finally:
-                records.close()
+                if records is not None:
+                    records.close()
+                elif backend is not None:
+                    backend.close()
         return retired
 
     def run_capability(self, capability, authority, *, now):
