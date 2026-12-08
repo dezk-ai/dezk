@@ -29,6 +29,7 @@ class ModelLedgerLauncher:
         self.hold_root=None if hold_root is None else absolute_syntax(str(hold_root))
         # The browser execution capability of this runtime; its closed namespaces are swept after the ledger's.
         self.browser_database=None
+        self.browser_sweep=None  # Its cursor carries over from one hourly sweep to the next.
         # The first sweep waits one interval, so a short-lived launcher never starts one.
         self._sweep_lock=threading.Lock();self._swept_at=time.time();self._sweeping=False
         # The sweep also runs on its own hourly clock. Ending turns alone did not start one on
@@ -76,9 +77,14 @@ class ModelLedgerLauncher:
         finally:
             try:
                 if self.browser_database is not None:
-                    from workspaces import browser_namespace_cleanup
+                    from workspaces.browser_namespace_cleanup import BrowserNamespaceSweep
+                    # Read the hold again on each browser page: a hold placed after the ledger sweep read the tenant
+                    # must stop the browser cleanup, so the browser sweep does not use the cached answers of ``held``.
+                    def held_now(tenant):
+                        return retention is not None and bool(retention.holds(self.hold_root,tenant,owner_uid=0))
+                    if self.browser_sweep is None:self.browser_sweep=BrowserNamespaceSweep()
                     try:
-                        browser_namespace_cleanup.sweep(self.browser_database,OnlineRetention(held),now=now)
+                        self.browser_sweep.run_capability(self.browser_database,OnlineRetention(held_now),now=now)
                     except Exception as exc:  # noqa: BLE001 - a sweep that cannot run leaves every namespace as it was
                         print(f"{time.strftime('%H:%M:%S')} browser namespace sweep failed: {type(exc).__name__}",file=sys.stderr,flush=True)
                 if factory is not None:factory.close()

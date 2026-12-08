@@ -72,6 +72,26 @@ class RetainedModelLauncherTests(TestCase):
             self.instance._sweeping = True
             self.instance._sweep(0)
         self.assertEqual(seen, [self.swept()])
+        # The browser sweep reads the hold again on each page, not the answer the ledger sweep cached;
+        # here the hold is placed after the ledger sweep read the tenant.
+        answers, pages = iter((False, True)), []
+
+        def browser_sweep(instance, capability, policy, now):
+            try:
+                with policy.maintenance(SimpleNamespace(tenant='tenant-a')):
+                    pages.append('swept')
+            except ProviderDenied:
+                pages.append('held')
+        retention = SimpleNamespace(holds=lambda root, tenant, owner_uid: next(answers))
+        self.instance.hold_root, self.instance.browser_database = '/synthetic/holds', object()
+        with patch('workspaces.extensions.provider', return_value=retention), \
+                patch.object(launcher, 'model_ledger_descriptor_for_service', side_effect=self.descriptor), \
+                patch('workspaces.model_ledger_database.ModelLedgerConnectionFactory'), \
+                patch('workspaces.run_namespace_cleanup.sweep', sweep), \
+                patch('workspaces.browser_namespace_cleanup.BrowserNamespaceSweep.run_capability', browser_sweep):
+            self.instance._sweeping = True
+            self.instance._sweep(0)
+        self.assertEqual((seen[1:], pages), (['swept'], ['held']))
         with patch.object(launcher.os, 'geteuid', return_value=0), \
                 patch.object(launcher, 'model_ledger_descriptor_for_service', side_effect=self.descriptor) as opened, \
                 patch.object(launcher, 'CheckedRetainedModelAllocation') as checker, \
