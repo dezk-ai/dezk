@@ -95,7 +95,7 @@ class CurrentPostgreSQLCallTests(ConnectorRecordsFixture, ConnectorCallLogContra
         from types import SimpleNamespace
         from scripts.demo_root_service_schemas import grant
         from testing.service_bootstrap_test_support import run_schema
-        # #1712: migration 0011 also revokes the web search usage writes, which only the web search member does.
+        # Migration 0011 also revokes the web search usage writes, which only the web search member does.
         former = sql.SQL('GRANT INSERT,SELECT,UPDATE(active) ON connector_calls.google_approval_rules TO {0};'
             'GRANT UPDATE(review) ON connector_calls.provider_operations TO {0};'
             'GRANT INSERT,DELETE,UPDATE(units) ON connector_calls.web_search_usage TO {0}').format(sql.Identifier(self.role))

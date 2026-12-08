@@ -1,4 +1,4 @@
-"""#1712: each instance of the connector call schema keeps only the writes that its member does.
+"""Each instance of the connector call schema keeps only the writes that its member does.
 
 Only the web search member writes `web_search_usage`, and the web search member writes no `provider_operations`
 (workspaces.runtime_postgresql_schema.member_writes_removed). The migration revokes INSERT, DELETE and UPDATE on the

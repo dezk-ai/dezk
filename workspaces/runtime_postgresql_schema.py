@@ -32,7 +32,7 @@ class ServiceSchemaPolicy:
 ADDED_TABLE_RIGHTS = frozenset({'SELECT', 'INSERT', 'DELETE'})
 
 
-# #1712: the members of the connector call log share one contract, and each instance keeps only the writes that its
+# The members of the connector call log share one contract, and each instance keeps only the writes that its
 # member does (runtime_rights). Only the web search member writes its daily usage (web_search_cap_store), so each
 # other instance loses the writes of `web_search_usage`. The web search member writes no approval (the MCP member and
 # an extension's members do), so its instance loses the writes of `provider_operations`. SELECT stays. An extension
@@ -44,8 +44,7 @@ NOT_WRITTEN = MappingProxyType({'connector_calls_web_search': frozenset({'provid
 
 
 def member_writes_removed(schema, tables):
-    """The tables of the contract with ``tables`` whose writes the runtime role of instance ``schema`` does not get
-    (#1712)."""
+    """The tables of ``tables`` whose writes the runtime role of instance ``schema`` does not get."""
     return frozenset(table for table in tables
                      if ONE_WRITER_TABLES.get(table, schema) != schema or table in NOT_WRITTEN.get(schema, ()))
 
