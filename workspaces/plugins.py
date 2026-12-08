@@ -59,7 +59,7 @@ def _declarations(group):
 
 def _target(entry):
     """The module and attribute that ``entry`` names; spaces around the colon do not change the target."""
-    found = EntryPoint.pattern.match(entry.value.strip())
+    found = EntryPoint.pattern.match(entry.value)
     if found is None:
         raise EditionRefused(f'The {entry.group} declaration {entry.name!r} names no module ({entry.value!r}).')
     return found.group('module'), found.group('attr')
