@@ -3516,6 +3516,7 @@ test('Catalog lets an administrator mark each tool Read or Write and says the Re
   // The page shows each tool's saved class: search was saved as Read, changed as Write.
   await expect(card.getByLabel('connector.docs.search: read or write')).toHaveValue('read');
   await expect(card.getByLabel('connector.docs.changed: read or write')).toHaveValue('write');
+  await expect(card.getByLabel('connector.docs.changed: read or write').locator('option:checked')).toHaveText('Write: approval required');
   await expect(card.locator('select[name="effect:unsafe"]')).toHaveCount(0);
   await expect(card.locator('.tool-effect-help')).toContainText('The platform cannot check what a tool does');
   await expect(card.locator('.tool-effect-help')).toContainText('Each new tool starts as Write, even when the server calls it read-only');
