@@ -156,12 +156,22 @@ class _SerializedTransport:
 
 
 def _child_transport(transport):
-    """Give a delegated child independent transport state, or serialize single-stream adapters."""
+    """Give a delegated child independent transport state, track it on the parent transport
+    for worker settlement/shutdown, and serialize shared single-operation gates or streams."""
     if transport is None:
         return None
     for_child = getattr(transport, 'for_child', None)
     if callable(for_child):
-        return for_child()
+        child = for_child()
+        if child is not transport:
+            transport.__dict__.setdefault('_child_transports', []).append(child)
+        gate = getattr(child, 'gate', None)
+        # Loopback Ollama transports share one single-operation host gate (AsyncSelectedHostGate
+        # rejects overlapping operations), whereas remote endpoints use NoGate (locked=False).
+        if gate is not None and getattr(gate, 'locked', True) is not False:
+            lock = transport.__dict__.setdefault('_child_stream_lock', asyncio.Lock())
+            return _SerializedTransport(child, lock)
+        return child
     if type(getattr(transport, '_active', None)) is bool:
         lock = transport.__dict__.setdefault('_child_stream_lock', asyncio.Lock())
         return _SerializedTransport(transport, lock)

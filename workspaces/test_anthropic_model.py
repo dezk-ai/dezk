@@ -1039,6 +1039,28 @@ class AnthropicConnectionTests(IsolatedAsyncioTestCase):
         self.assertIn('connection_reused', [r['stage'] for r in transport.timings if r['request'] == 2])
         for private in ('PRIVATE', 'new-secret', CREDENTIAL['api_key'], self.endpoint, 'provider-cookie'):
             self.assertNotIn(private, json.dumps(transport.timings))
+        # Tracked child transports are included in parent settle() and stop_readers() so live child
+        # readers and connectors cannot outlive worker shutdown.
+        from .model_delegation import _child_transport
+        child = _child_transport(transport)
+        self.assertIsNot(child, transport)
+        await self.consume(child)
+        child_connector = child._connector
+        self.assertFalse(child_connector.closed)
+        gate_event = asyncio.Event()
+        live_reader = asyncio.create_task(gate_event.wait())
+        child._readers.add(live_reader)
+        try:
+            self.assertFalse(await transport.settle(timeout=0.05))
+            self.assertFalse(live_reader.done())
+            await transport.stop_readers()
+            self.assertTrue(live_reader.done())
+            self.assertTrue(child_connector.closed)
+            self.assertTrue(await transport.settle(timeout=0.05))
+        finally:
+            if not live_reader.done():
+                live_reader.cancel()
+                await asyncio.gather(live_reader, return_exceptions=True)
 
     async def test_separate_transports_do_not_share_connections(self):
         first, second = self.transport(), self.transport()

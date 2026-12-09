@@ -1388,6 +1388,28 @@ class AnthropicTransport:
             credential.clear()
             await queue.put(_STREAM_END)
 
+    async def stop_readers(self):
+        """Stop live readers and close connectors on this transport and any child transports."""
+        cancellation = None
+        pending = tuple(task for task in self._readers if not task.done())
+        if pending:
+            for task in pending:
+                task.cancel()
+            from .async_host_gate import _drain
+            _, cancellation = await _drain(asyncio.gather(*pending, return_exceptions=True))
+        if self._connector is not None:
+            await self._connector.close()
+            self._connector = None
+        for child in list(getattr(self, '_child_transports', ())):
+            stop = getattr(child, 'stop_readers', None)
+            if callable(stop):
+                try:
+                    await stop()
+                except asyncio.CancelledError as exc:
+                    cancellation = cancellation or exc
+        if cancellation is not None:
+            raise cancellation
+
     async def settle(self, timeout=600):
         pending = set(self._readers)
         if pending:
@@ -1396,4 +1418,9 @@ class AnthropicTransport:
         if settled and self._connector is not None:
             await self._connector.close()
             self._connector = None
+        for child in list(getattr(self, '_child_transports', ())):
+            child_settle = getattr(child, 'settle', None)
+            if callable(child_settle):
+                if not await child_settle(timeout=timeout):
+                    settled = False
         return settled

@@ -290,6 +290,33 @@ class EndpointTransportTests(IsolatedAsyncioTestCase):
         self.assertEqual(OllamaDecoder('some:model').model, 'some:model')
         self.assertEqual(EndpointOllamaTransport(endpoint()).base_url, endpoint()['base_url'])
         self.assertFalse(hasattr(OllamaTransport, 'base_url'))
+        # Delegated children clone EndpointOllamaTransport using its validated endpoint; remote
+        # endpoints stay unserialized (NoGate), while loopback endpoints serialize on the shared gate.
+        from .model_delegation import _SerializedTransport, _child_transport
+        remote_parent = EndpointOllamaTransport(endpoint())
+        remote_child = _child_transport(remote_parent)
+        self.assertIsInstance(remote_child, EndpointOllamaTransport)
+        self.assertIsNot(remote_child, remote_parent)
+        self.assertEqual(remote_child.endpoint, remote_parent.endpoint)
+        self.assertIn(remote_child, remote_parent._child_transports)
+        class SingleOpGate:
+            def __init__(self):
+                self.in_use = False
+            def acquire(self): pass
+            def attempted(self): pass
+            def terminal(self): pass
+            def release(self): pass
+            def idle(self): return True
+            def close(self): pass
+        loopback_parent = EndpointOllamaTransport(endpoint(base_url='http://127.0.0.1:11434'), gate=SingleOpGate())
+        loopback_a = _child_transport(loopback_parent)
+        loopback_b = _child_transport(loopback_parent)
+        self.assertIsInstance(loopback_a, _SerializedTransport)
+        self.assertIsInstance(loopback_b, _SerializedTransport)
+        self.assertIs(loopback_a._lock, loopback_b._lock)
+        self.assertIsInstance(loopback_a._transport, EndpointOllamaTransport)
+        self.assertIs(loopback_a._transport.gate, loopback_parent.gate)
+        self.assertEqual(len(loopback_parent._child_transports), 2)
 
     async def test_the_llama_preflight_checks_the_model_path_without_a_pinned_build(self):
         from .model_endpoint_transport import llama_transport

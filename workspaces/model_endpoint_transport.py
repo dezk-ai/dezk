@@ -106,6 +106,14 @@ class EndpointOllamaTransport(OllamaTransport):
                          text_batch_seconds=text_batch_seconds)
         self._profiles = (EndpointOllamaProfileV2(self.endpoint), EndpointOllamaProfileV2(self.endpoint))
 
+    def for_child(self):
+        """An independent transport for a delegated child using the validated endpoint."""
+        clone = type(self)(self.endpoint, gate=self.gate if endpoint_is_loopback(self.endpoint) else None,
+                           sock_read_timeout=self.sock_read_timeout,
+                           text_batch_seconds=self.text_batch_seconds)
+        clone.stream_observer = self.stream_observer
+        return clone
+
     async def preflight(self, session):
         version = await self.metadata(session, '/api/version')
         tags = await self.metadata(session, '/api/tags')
