@@ -226,7 +226,9 @@ def refresh_packages(root, snapshot, run=subprocess.run):
         shutil.copyfile('/etc/resolv.conf', resolver)
         policy.write_text('#!/bin/sh\nexit 101\n')
         policy.chmod(0o755)
-        apt = ['chroot', str(root), 'env', 'DEBIAN_FRONTEND=noninteractive', 'apt-get', '--snapshot', snapshot]
+        # The snapshot service answers some requests with a 5xx; one failed index fails `apt-get update`.
+        apt = ['chroot', str(root), 'env', 'DEBIAN_FRONTEND=noninteractive', 'apt-get', '--snapshot', snapshot,
+               '-o', 'Acquire::Retries=8']
         run([*apt, 'update'], check=True, capture_output=True)
         run([*apt, '-o', 'Dpkg::Options::=--force-confold', '-y', '--no-install-recommends',
              '--with-new-pkgs', 'upgrade'], check=True, capture_output=True)

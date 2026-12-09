@@ -81,6 +81,8 @@ COMMUNITY_ROOTS = {
     '108517854dec90f2': ('ae6337f0c2cf0e29', ()),
     # Chromium 156.0.8078.129 and kernel 6.18.65 from a full build, then the weekly refresh of 2026-12-08.
     'a9bd3d8e160bc04c': ('108517854dec90f2', ()),
+    # The Hermes runtime with oauthlib 4.0.1, opentelemetry-api 1.45.2 and pyasn1 0.6.5, then the 2026-12-09 snapshot.
+    '137f900eb28f9a9b': ('a9bd3d8e160bc04c', ()),
 }
 
 
