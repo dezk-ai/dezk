@@ -1968,14 +1968,16 @@ class BotEffectsService:
             if 'severity' in request:
                 alert_severity = checked_alert_severity(request['severity'])
             request = {k: v for k, v in request.items() if k not in ('text', 'markdown', 'severity')}
-        problem_cat = problem_sum = problem_tl = None
+        problem_cat = problem_sum = problem_tl = problem_cid = None
         if action == 'routine.problem':
-            from .routine_problem_tools import problem_category, problem_summary, problem_tool
+            from .routine_problem_tools import problem_call_id, problem_category, problem_summary, problem_tool
             problem_cat = problem_category(request.get('category'))
             problem_sum = problem_summary(request.get('summary'))
             if 'tool' in request:
                 problem_tl = problem_tool(request['tool'])
-            request = {k: v for k, v in request.items() if k not in ('category', 'summary', 'tool')}
+            if 'call_id' in request:
+                problem_cid = problem_call_id(request['call_id'])
+            request = {k: v for k, v in request.items() if k not in ('category', 'summary', 'tool', 'call_id')}
         # ADR 0178: a shown file may name its workspace path, which groups its versions.
         shown_path = shown_of = None
         if action == 'file.begin' and 'path' in request:
@@ -2362,22 +2364,13 @@ class BotEffectsService:
                     if not isinstance(turn_row, dict) or turn_row.get('origin') != 'schedule':
                         result = {'reported': False, 'reason': 'not-scheduled'}
                     else:
-                        key = (owner['subject'], conversation, message)
-                        with _TURN_VALUES_LOCK:
-                            counts = self.__dict__.setdefault('_routine_problem_counts', {})
-                            count = counts.get(key, 0)
-                            if count >= MAX_REPORTS_PER_TURN:
-                                result = {'reported': False, 'reason': 'limit-reached'}
-                            else:
-                                count += 1
-                                counts[key] = count
-                                if len(counts) > 256:
-                                    counts.pop(next(iter(counts)))
-                                # Closed, content-free operator telemetry; never logs tenant summary text.
-                                print(f'routine-problem: category={problem_cat} '
-                                      f'tool={problem_tl or "none"} count={count}',
-                                      file=sys.stderr, flush=True)
-                                result = {'reported': True, 'category': problem_cat, 'count': count}
+                        result, newly_recorded = store.record_routine_problem(
+                            owner['subject'], conversation, message, problem_cat,
+                            call_id=problem_cid, limit=MAX_REPORTS_PER_TURN)
+                        if newly_recorded:
+                            # Closed, content-free operator telemetry; never logs tenant summary or tool text.
+                            print(f'routine-problem: category={problem_cat} count={result["count"]}',
+                                  file=sys.stderr, flush=True)
                 elif action == 'personal_skill.draft':
                     # ADR 0202 /learn: an inactive draft bound to this run's owner, bot, and
                     # conversation from the grant. It writes nothing on the computer; only the

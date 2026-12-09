@@ -16,7 +16,9 @@ CATEGORIES = ('missing_input', 'credential_or_permission', 'tool_failure', 'envi
 MAX_REPORTS_PER_TURN = 5
 SUMMARY_LIMIT = 512
 TOOL_LIMIT = 64
+CALL_ID_LIMIT = 128
 _TOOL_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$')
+_CALL_ID_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$')
 
 DECLARATION = {'type': 'function', 'function': {
     'name': TOOL_NAME,
@@ -46,6 +48,12 @@ def problem_category(value):
 def problem_tool(value):
     if type(value) is not str or len(value) > TOOL_LIMIT or not _TOOL_PATTERN.fullmatch(value):
         raise ProviderDenied('Invalid routine problem tool name.')
+    return value
+
+
+def problem_call_id(value):
+    if type(value) is not str or len(value) > CALL_ID_LIMIT or not _CALL_ID_PATTERN.fullmatch(value):
+        raise ProviderDenied('Invalid routine problem call identifier.')
     return value
 
 
@@ -87,6 +95,8 @@ class RoutineProblemToolExecutor:
         values = {'category': category, 'summary': summary}
         if tool is not None:
             values['tool'] = tool
+        if 'id' in call and call['id'] is not None:
+            values['call_id'] = problem_call_id(call['id'])
         result = self.content(grant, 'routine.problem', **values)
         if not isinstance(result, dict):
             raise ProviderDenied('Invalid routine problem result.')

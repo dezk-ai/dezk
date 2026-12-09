@@ -44,9 +44,9 @@ Malformed arguments return a structured refusal (`{"reported":false,"reason":"in
 
 `BotEffectsService` handles the `routine.problem` content effect using only the admitted run's `grant` (`owner`, `conversation`, `message`, `run`), never model-supplied identity.
 It verifies from the conversation store that the turn's origin is `schedule`, refusing any other turn fail-closed (`{"reported":false,"reason":"not-scheduled"}`).
-It caps reports at 5 per turn (`MAX_REPORTS_PER_TURN`), returning `{"reported":false,"reason":"limit-reached"}` after the fifth call.
-Each accepted call logs one closed, content-free line to operator stderr (`routine-problem: category=<category> tool=<tool_or_none> count=<n>`), carrying no tenant summary text and no secrets.
-The structured tool call and result stay inside the turn's encrypted conversation transcript for the routine owner.
+It caps reports at 5 per turn (`MAX_REPORTS_PER_TURN`) by recording each accepted report atomically in the turn's `tenant_activity` rows (`operation='routine.problem'`, keyed by `call_id` for idempotent replay), returning `{"reported":false,"reason":"limit-reached"}` after the fifth call.
+Each newly recorded call logs one closed, content-free line to operator stderr (`routine-problem: category=<category> count=<n>`), carrying no tenant summary text, no model-supplied tool identifier, and no secrets.
+The structured tool call (including any optional `tool` name and `summary`) and result stay inside the turn's encrypted conversation transcript for the routine owner.
 
 ### 4. Reviewer scope guidance for frontier models
 
@@ -80,6 +80,6 @@ Administrators configuring required `ActionReviewer` checks should target high-s
 - `routine.report_problem` is absent from declared host tools on a non-scheduled turn and present on a turn with `scheduled_turn: true`.
 - A direct `routine.problem` content effect on a non-scheduled turn returns `not-scheduled` fail-closed.
 - Invalid categories, control characters, oversized summaries, or foreign fields return `invalid-arguments` without recording a report.
-- Calls past `MAX_REPORTS_PER_TURN` (5) return `limit-reached`.
-- Operator stderr logs record only closed `category`, `tool`, and `count` fields and never include `summary` text.
+- Calls past `MAX_REPORTS_PER_TURN` (5) return `limit-reached`, including after clearing transient service state, while replaying an existing `call_id` with the same category returns its original count idempotently.
+- Operator stderr logs record only closed `category` and `count` fields and never include `summary` or model-supplied `tool` text.
 - Delegated children never receive `routine.report_problem`.

@@ -386,7 +386,7 @@ class WorkerAssemblyTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Tes
         self.assertTrue(all(tools[name]['action_class'] == 'automation'
                             and tools[name]['execution'] == 'guest-called' for name in tools))
         both = self.assemble(host_egress_tools=True, host_schedule_tools=True).broker.host_tools
-        self.assertEqual(set(both), {'egress.propose', 'egress.list', 'cronjob_manage', 'message_agent'})
+        self.assertEqual(set(both), {'egress.propose', 'egress.list', 'cronjob_manage', 'routine.report_problem', 'message_agent'})
         # ADR 0230: the chat host's flag for an image that runs delegate_task;
         # a room turn never delegates.
         self.assertIs(self.assemble().broker.delegation, False)
