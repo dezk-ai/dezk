@@ -2261,12 +2261,23 @@ test('a routine says its runs have not started because its computer did not star
       {id: 'news', prompt: 'Summarize the news', due: '2027-03-15T14:00:00Z'},
       // A routine whose computer does not start says so and still shows its next, later run.
       {id: 'time', prompt: 'Current UTC time', due: '2027-03-15T15:00:00Z', every_seconds: 300,
-       stopped: {reason: 'computer-not-started', at: '2027-03-15T11:43:00Z'}}]);
+       stopped: {reason: 'computer-not-started', at: '2027-03-15T11:43:00Z'}},
+      // ADR 0306: a routine whose last run reported problems shows closed category labels.
+      {id: 'inbox', prompt: 'Check daily inbox', due: '2027-03-15T16:00:00Z', every_seconds: 3600,
+       problem: {count: 2, categories: ['missing_input', 'tool_failure'], at: '2027-03-15T12:00:00Z'}},
+      {id: 'unknown', prompt: 'Check unknown', due: '2027-03-15T17:00:00Z', every_seconds: 3600,
+       problem: {count: 1, categories: ['raw-untrusted-string'], at: '2027-03-15T12:05:00Z'}}]);
   });
   const notes = page.locator('.routine-stopped');
   await expect(notes).toHaveCount(1);
   await expect(notes).toContainText('because your computer did not start');
   await expect(notes).toContainText('open Manage computer and reset the computer');
+  const problems = page.locator('.routine-problem');
+  await expect(problems).toHaveCount(2);
+  await expect(problems.nth(0)).toContainText('Last run reported 2 problems (missing input, tool failure)');
+  await expect(problems.nth(0)).toContainText('Open the conversation for details.');
+  await expect(problems.nth(1)).toContainText('Last run reported a problem (reported issue)');
+  await expect(problems.nth(1)).not.toContainText('raw-untrusted-string');
   await expect(page.locator('#chat-schedule-list')).toContainText('Next run:');
 });
 

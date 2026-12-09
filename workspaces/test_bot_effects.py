@@ -1996,6 +1996,30 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.user('schedule_limits', conversation=self.context['conversation'], schedule=proposed['id'],
                       continuations=2, continuation_seconds=600)
         self.assertNotIn('continuations', self.user('schedules', conversation=self.context['conversation'])[0])
+        # ADR 0306: schedules listing surfaces closed problem categories from the routine's latest run
+        # (never summary text) and clears the badge once a subsequent run finishes without problems.
+        repeating, woken = self.wake({'due': 600, 'every': 3600, 'prompt': 'Check daily inbox'})
+        model, grant = self.woken_session(woken)
+        model.agent_context(grant)
+        model.content(grant, 'routine.problem', category='missing_input', summary='Private missing file.', call_id='c1')
+        model.content(grant, 'routine.problem', category='tool_failure', summary='Private tool error.', call_id='c2')
+        model.content(grant, 'routine.problem', category='missing_input', summary='Second missing file.', call_id='c3')
+        listed = {item['id']: item for item in self.user('schedules', conversation=self.context['conversation'])}
+        problem = listed[repeating['id']]['problem']
+        self.assertEqual((problem['count'], problem['categories']), (3, ['missing_input', 'tool_failure']))
+        self.assertNotIn('summary', problem)
+        self.assertNotIn('problem', listed[proposed['id']])
+        model.append(grant, 0, 'Checked.')
+        model.finish(grant, 'completed')
+        self.run.retire()
+        # A subsequent clean wake replaces fired_message, clearing the badge automatically.
+        content = self.services['content']
+        self.now += 3600
+        content.content.wall = lambda: self.now
+        self.authority_session(hashlib.sha256(b'schedule-authority:synthetic-token').hexdigest(), revision=3)
+        content.handle({'action': 'schedule.wake', 'schedule': repeating['id'], 'request': str(uuid4())}, 300)
+        listed_clean = {item['id']: item for item in self.user('schedules', conversation=self.context['conversation'])}
+        self.assertNotIn('problem', listed_clean[repeating['id']])
 
     def test_only_the_owner_pauses_a_routine_from_its_page_and_a_paused_one_never_wakes(self):
         """ADR 0042, 2026-10-12: a paused routine is not offered as due, a wake

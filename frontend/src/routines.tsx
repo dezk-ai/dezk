@@ -13,6 +13,8 @@ export type Routine = {id: string; prompt: string; due: string; every_seconds?: 
   room?: RoutineRoom;
   // Why the runs stopped: the computer did not start, or a reason of an extension.
   stopped?: {reason: string; at: string};
+  // ADR 0306: closed problem categories reported by the routine's latest scheduled run.
+  problem?: {count: number; categories: string[]; at: string};
   // ADR 0042, 2026-10-12: when the owner paused this repeating routine.
   paused?: string;
   // The owner's edit count, and when a repeating routine ends.
@@ -143,6 +145,24 @@ export function RoutineRoomCard({conversation, schedule, request}: {conversation
 // ADR 0131, amendment (2026-10-24): a run that stops at its limits is not
 // continued by itself; the owner gets one alert and can press Continue.
 const PAUSED_RUN_NOTE = 'If a run stops at its time or step limit, you get an alert. Open the conversation and press Continue to finish it.';
+const PROBLEM_LABEL: Record<string, string> = {
+  missing_input: 'missing input',
+  credential_or_permission: 'credential or permission',
+  tool_failure: 'tool failure',
+  environment: 'environment',
+  ambiguous_task: 'ambiguous task',
+};
+function problemText(problem: NonNullable<Routine['problem']>) {
+  const count = Math.max(1, Math.floor(problem.count || 1));
+  const labels = Array.from(new Set(
+    (Array.isArray(problem.categories) ? problem.categories : [])
+      .map(category => PROBLEM_LABEL[category] || 'reported issue')
+  ));
+  const detail = labels.length ? ` (${labels.join(', ')})` : '';
+  const what = count === 1 ? 'a problem' : `${count} problems`;
+  const when = problem.at ? ` on ${shortTime(problem.at)}` : '';
+  return `Last run reported ${what}${detail}${when}. Open the conversation for details.`;
+}
 const shortTime = (value: string) => new Date(value).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
 /** The next run in the zone the schedule line names, so both lines read the same clock (ADR 0071). */
 function nextRunText(item: Routine) {
@@ -170,6 +190,7 @@ function RoutineRow({item, cancel, room, pause, edit, others = []}: {item: Routi
     {item.stopped?.reason === 'computer-not-started' && <p className="routine-stopped" role="status">Its runs have not started since {
       new Date(item.stopped.at).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})
     } because your computer did not start. It waits longer before each new try, up to an hour. If this continues, open Manage computer and reset the computer.</p>}
+    {item.problem && item.problem.count > 0 && <p className="routine-problem" role="status">{problemText(item.problem)}</p>}
     {item.paused && <p className="routine-paused" role="status">You paused it on {shortTime(item.paused)}. It does not run until you resume it; times it missed are skipped.</p>}</>}
     // Pausing is undone by Resume, so it asks nothing; missed times are skipped, not run later.
     pause={item.every_seconds ? paused => pause(item.id, paused) : undefined}

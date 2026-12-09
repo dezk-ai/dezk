@@ -421,6 +421,14 @@ class ScheduleStore:
         return [self.view(row) for row in rows]
 
     @stored(readonly=True)
+    def latest_messages(self, owner, conversation):
+        """Map each pending schedule id in this conversation to its latest fired message id."""
+        owner = self._owner(owner)
+        _uuid(conversation, 'conversation')
+        rows = self.records.execute(ScheduleOperation.LIST_SELECT, (owner['tenant'], owner['subject'], conversation)).fetchall()
+        return {row['id']: row['fired_message'] for row in rows if row['fired_message'] is not None}
+
+    @stored(readonly=True)
     def recall(self, owner, conversation, now=None):
         """The model's list: the pending schedules, then those that ended in
         the last `RECALL_SECONDS`, newest first, each with how it ended."""
