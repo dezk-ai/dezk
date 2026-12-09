@@ -21,7 +21,7 @@ from .models import CohortInvitation
 from .password_identity import factor_memberships, factor_required
 from .audit_sink import AuditUnavailable
 from .session_limits import AUTH_LIMITS
-from .sign_in import address_throttled, client_address, method_of, record_failure, set_method, username_throttled
+from .sign_in import address_throttled, client_address, code_throttled, method_of, record_failure, set_method, username_throttled
 
 METHOD = 'password_totp'
 
@@ -77,7 +77,7 @@ def second_factor(request):
     if method_of(request) != 'password' or not factor_required(user):
         return redirect('home')
     address = client_address(request)
-    if address_throttled(address) or username_throttled(user.get_username()):
+    if address_throttled(address) or username_throttled(user.get_username()) or code_throttled(user.get_username()):
         return _page(request, 'limited', status=429)
     code = request.POST.get('code', '').strip()
     try:

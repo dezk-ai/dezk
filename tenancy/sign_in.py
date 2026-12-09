@@ -4,7 +4,8 @@ Every login stamps its session with the time it signed in, the time of the
 member's last activity and the method that authenticated it, and fixes the
 session's expiry at the absolute limit. The middleware ends a session that is
 past its idle or absolute limit, as sign-out would. A live session needs no
-recent sign-in for a company change (ADR 0098 amendment, 2026-10-30).
+recent sign-in for a company change (ADR 0098 amendment, 2026-10-30), except
+the changes that ``tenancy.recent_sign_in`` names (amendment of 2026-12-09).
 Signing in again as the same user keeps the session and restarts its sign-in
 time (ADR 0098 amendment, 2026-10-07). In a tree with extensions, a named part
 (:func:`extension_marks`) keeps its own marks of each sign-in and adds them to
@@ -77,6 +78,8 @@ def is_sign_in_path(path):
 
 SEEN_WRITE_SECONDS = 30
 USERNAME_FAILURES = 10
+# CASA 1.1.1: refused authenticator and recovery codes have their own lower limit in the same window.
+CODE_FAILURES = 5
 ADDRESS_FAILURES = 50
 FAILURE_WINDOW = timedelta(minutes=15)
 
@@ -266,7 +269,7 @@ def _wants_json(request):
 # The sign-in page says why a session ended.
 ENDED_REASONS = {'idle': 'You were signed out because you were inactive.',
                  'maximum': 'You were signed out because your session reached its maximum length.',
-                 'admin': None}
+                 'admin': None, 'signed-out': 'You are signed out.'}
 
 
 def ended_text(reason):
@@ -421,6 +424,13 @@ def username_throttled(username, now=None):
     since = (now or timezone.now()) - FAILURE_WINDOW
     return SignInFailure.objects.filter(created_at__gte=since, username_digest=username_digest(username)
                                         ).count() >= USERNAME_FAILURES
+
+
+def code_throttled(username, now=None):
+    """Whether the code step of this username refused ``CODE_FAILURES`` codes in the window. An application guard."""
+    since = (now or timezone.now()) - FAILURE_WINDOW
+    return SignInFailure.objects.filter(created_at__gte=since, username_digest=username_digest(username),
+                                        method='password_totp').count() >= CODE_FAILURES
 
 
 def address_throttled(address, now=None):

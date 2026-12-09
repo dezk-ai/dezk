@@ -1,7 +1,7 @@
 import {DezkBrand} from './brand';
 import {createRoot} from 'react-dom/client';
 import {useState, type ReactNode} from 'react';
-import {forgetSignIn, lastSignIn, type LastSignIn} from './last-sign-in';
+import {forgetSignIn, lastSignIn, rememberSignIn, type LastSignIn} from './last-sign-in';
 // docs/editions.md (amendment of 2026-11-26): an extension adds ways to sign in (`sign-in.option` entries) and the ends of the
 // refusals that name them (`text` entries). The server offers the entries in the page state.
 import {offerSlots, Slot, slotText, useSlot, type Offered} from './slots';
@@ -16,6 +16,8 @@ type LoginState = {
   passwordResetUrl?: string;
   // Why the last session ended (inactivity or its maximum length).
   ended?: string;
+  // CASA 6.6.1: the session ended (sign-out, inactivity, its maximum length or an administrator), so its stored items go.
+  clearStorage?: boolean;
   // A company administrator cannot sign in with a password alone; an extension names the other sign-in.
   adminRequired?: boolean;
   // The slot entries that the server offers on this page; absent from an older server.
@@ -142,10 +144,17 @@ function AuthShell({state}: {state: AuthShellState}) {
 }
 
 export function mountAuthShell(container: HTMLElement, state: AuthShellState) {
-  // A chat preview holds message text, so it does not stay after the session ends.
+  // A chat preview holds message text, so it does not stay after the session ends. When the server says the session
+  // ended (CASA 6.6.1), every stored item of this site goes, except the last sign-in method and name.
+  const ended = state.mode === 'login' && state.clearStorage === true;
   try {
+    const kept = lastSignIn();
     for (const key of Object.keys(localStorage))
-      if (/^ap\.(?:[0-9a-f]{24}\.)?preview\./.test(key)) localStorage.removeItem(key);
+      if (ended || /^ap\.(?:[0-9a-f]{24}\.)?preview\./.test(key)) localStorage.removeItem(key);
+    if (ended) {
+      sessionStorage.clear();
+      if (kept) rememberSignIn(kept.method, kept.name);
+    }
   } catch (_) { /* Storage may be off. */ }
   if (state.mode === 'login') offerSlots(state.extensions?.offered);
   const root = createRoot(container);
