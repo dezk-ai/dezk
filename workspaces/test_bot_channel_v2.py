@@ -855,6 +855,46 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         self.assertEqual((outcome, attached), ('completed', [True]))
         self.assertEqual([json.loads(line)['operation'] for line in bytes(writer.data).splitlines()],
                          ['turn', 'tool.run', 'tool.read.result', 'turn.close'])
+        # Concurrent callers entering ensure_guest before attach/handshake completes share one attach
+        # task and neither proceeds until open_guest and guest_catalog finish.
+        race_events = []
+        race_attached = []
+        race_reader, race_writer = asyncio.StreamReader(), Writer()
+        race_broker = Driven(race_reader)
+        race_broker.deferred_catalog = table
+        attach_returned = asyncio.Event()
+
+        async def race_attach():
+            race_attached.append(True)
+            race_events.append('attach-start')
+            await asyncio.sleep(0.02)
+            def feed_handshake():
+                race_events.append('handshake-fed')
+                race_reader.feed_data(encoded(acknowledgement(descriptor)) + encoded(table))
+            asyncio.get_running_loop().call_later(.02, feed_handshake)
+            race_events.append('attach-done')
+            attach_returned.set()
+            return race_reader, race_writer
+
+        async def concurrent_ensure(channel, request, *, deliver):
+            async def caller(label, *, wait_attach=False):
+                if wait_attach:
+                    await attach_returned.wait()
+                race_events.append(f'{label}-enter')
+                await race_broker.ensure_guest()
+                race_events.append(f'{label}-ready')
+            await asyncio.gather(caller('a'), caller('b'), caller('c', wait_attach=True))
+            await deliver(build_text_event(request['request'], 1, 'ok'))
+            return build_terminal_event(request['request'], 1, 'completed')
+
+        race_broker.respond_v2 = concurrent_ensure
+        race_outcome = await serve_turn_v2(None, None, race_broker, 'host-bound', turn_seconds=2, attach=race_attach)
+        self.assertEqual((race_outcome, race_attached), ('completed', [True]))
+        self.assertIn('handshake-fed', race_events)
+        for label in ('a', 'b', 'c'):
+            self.assertLess(race_events.index('handshake-fed'), race_events.index(f'{label}-ready'))
+        self.assertEqual([json.loads(line)['operation'] for line in bytes(race_writer.data).splitlines()],
+                         ['turn', 'turn.close'])
         outcome, attached, writer = await deferred(plain=True)
         self.assertEqual((outcome, attached, bytes(writer.data)), ('completed', [], b''))
         outcome, attached, writer = await deferred(plain=True, room=True)

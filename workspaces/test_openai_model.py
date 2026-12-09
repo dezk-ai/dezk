@@ -205,6 +205,47 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+        # Concurrent delegated children get independent OpenAITransport instances via _child_transport
+        # so overlapping sibling rounds do not trip the single-active-stream guard.
+        from .model_delegation import _child_transport
+        child_a = _child_transport(self.transport)
+        child_b = _child_transport(self.transport)
+        self.assertIsNot(child_a, self.transport)
+        self.assertIsNot(child_a, child_b)
+        before_count = len([row for row in self.seen if row[0] == '/v1/chat/completions'])
+        self.pause = True
+        self.release.clear()
+        task_a = asyncio.create_task(self.events(transport=child_a))
+        task_b = asyncio.create_task(self.events(transport=child_b))
+        try:
+            async with asyncio.timeout(2):
+                while len([row for row in self.seen if row[0] == '/v1/chat/completions']) < before_count + 2:
+                    await asyncio.sleep(.005)
+            self.release.set()
+            res_a, res_b = await asyncio.gather(task_a, task_b)
+            self.assertEqual((res_a[-1]['type'], res_b[-1]['type']), ('response.completed', 'response.completed'))
+        finally:
+            self.release.set()
+            for task in (task_a, task_b):
+                task.cancel()
+            await asyncio.gather(task_a, task_b, return_exceptions=True)
+        # A custom single-active-stream transport without for_child() is serialized by _child_transport.
+        class SingleStreamTransport:
+            def __init__(self):
+                self._active = False
+            async def events(self, payload, credential):
+                if self._active:
+                    raise ProviderDenied('A model round is already active on this transport.')
+                self._active = True
+                try:
+                    await asyncio.sleep(0.02)
+                    yield {'type': 'response.completed'}
+                finally:
+                    self._active = False
+        raw = SingleStreamTransport()
+        sa, sb = _child_transport(raw), _child_transport(raw)
+        got = await asyncio.gather(self.events(transport=sa), self.events(transport=sb))
+        self.assertEqual([item[-1]['type'] for item in got], ['response.completed', 'response.completed'])
 
 
 class OpenAICredentialTests(TestCase):

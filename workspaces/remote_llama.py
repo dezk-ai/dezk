@@ -709,6 +709,14 @@ class RemoteLlamaTransport:
         self._last_stream_end = None
         self.timings = []
 
+    def for_child(self):
+        """An independent transport for a delegated child so concurrent siblings keep separate
+        stream reader sets and stream diagnostics."""
+        clone = type(self)(self.config, sock_read_timeout=self.sock_read_timeout,
+                           text_batch_seconds=self.text_batch_seconds, profile=self.profile)
+        clone.stream_observer = self.stream_observer
+        return clone
+
     def _mark(self, stage):
         # Fixed stage names and clocks only; no prompts, responses, or credentials.
         self.timings.append({'stage': stage, 'at': time.time()})

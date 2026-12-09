@@ -17,6 +17,7 @@ child model call stays inside the model broker boundary of a parent round.
 """
 
 from copy import deepcopy
+import asyncio
 import hashlib
 import sys
 from uuid import UUID, uuid5
@@ -138,11 +139,41 @@ class _ChildTranscript:
                     ConversationStore.agent_record_bytes(wrapper)).hexdigest()}
 
 
+class _SerializedTransport:
+    """Serialize overlapping streams on a single-active-stream transport that lacks ``for_child``."""
+
+    def __init__(self, transport, lock):
+        self._transport = transport
+        self._lock = lock
+
+    def __getattr__(self, name):
+        return getattr(self._transport, name)
+
+    async def events(self, payload, credential):
+        async with self._lock:
+            async for event in self._transport.events(payload, credential):
+                yield event
+
+
+def _child_transport(transport):
+    """Give a delegated child independent transport state, or serialize single-stream adapters."""
+    if transport is None:
+        return None
+    for_child = getattr(transport, 'for_child', None)
+    if callable(for_child):
+        return for_child()
+    if type(getattr(transport, '_active', None)) is bool:
+        lock = transport.__dict__.setdefault('_child_stream_lock', asyncio.Lock())
+        return _SerializedTransport(transport, lock)
+    return transport
+
+
 def _child_broker(parent, channel, grant, key, task, base):
     """A broker for one child that shares the parent's collaborators and authority."""
     from .model_broker import ModelBroker
     child = ModelBroker.__new__(ModelBroker)
     child.__dict__.update(parent.__dict__)
+    child.transport = _child_transport(parent.transport)
     for name in _REPORT_LISTS:
         setattr(child, name, [])
     # A child counts its own corrections.

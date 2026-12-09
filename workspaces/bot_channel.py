@@ -494,11 +494,11 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
         # The broker checks this table each round, as it checks a guest's request.
         tools = catalog['tools']
 
-        async def ensure_guest():
-            """Start the deferred computer once. Its table must match the host's copy."""
-            nonlocal reader, writer
-            if writer is not None:
-                return
+        attach_task = None
+        guest_ready = writer is not None
+
+        async def _attach_guest():
+            nonlocal reader, writer, guest_ready
             reader, writer = await attach()
             broker.guest_absent = False
             await open_guest(turn)
@@ -513,6 +513,17 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             # A tool only this computer has, such as a local MCP tool, joins the later rounds.
             known = {tool['function']['name'] for tool in tools}
             tools.extend(tool for tool in guest['tools'] if tool['function']['name'] not in known)
+            guest_ready = True
+
+        async def ensure_guest():
+            """Start the deferred computer once. Concurrent callers share one attach task and
+            wait until open_guest and guest_catalog finish before running any tool."""
+            nonlocal attach_task
+            if guest_ready:
+                return
+            if attach_task is None:
+                attach_task = asyncio.create_task(_attach_guest())
+            await asyncio.shield(attach_task)
 
         broker.ensure_guest = ensure_guest
 
@@ -530,7 +541,7 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
         async def respond(request, deliver):
             if context_stale:
                 await save_context()
-            elif writer is not None and asyncio.get_running_loop().time() - channel_active > GUEST_KEEPALIVE_SECONDS:
+            elif guest_ready and asyncio.get_running_loop().time() - channel_active > GUEST_KEEPALIVE_SECONDS:
                 await keep_alive()
             declared = round_declared(request['tools'], broker)
             calls, resolved = [], []
@@ -697,7 +708,7 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             # ADR 0243 section 6: a running computer answers for its own files. A skill that the host
             # holds is not a file on the computer: with the computer on, its skill_view answered "not
             # found" and Haiku 5.5 built the chart without the skill (live run, 2026-11-13).
-            if (writer is not None and call['name'] != 'skill_view') or not callable(getattr(broker, 'context_call', None)):
+            if (guest_ready and call['name'] != 'skill_view') or not callable(getattr(broker, 'context_call', None)):
                 return None
             return broker.context_call(channel, call)
 
@@ -715,18 +726,26 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             tools = [*tools, DELEGATE_TASK_HOST_TOOLS_DECLARATION]
         if callable(getattr(broker, 'room_note_tools', None)):
             tools = broker.room_note_tools(tools)
-        outcome = await TurnLoop(turn, tools, round_limit=broker.round_limit, respond=respond, run_guest_tool=run_guest_tool,
-                                 correction_limit=getattr(broker, 'correction_limit', None),
-                                 final_continuation=(
-                                     (lambda round_number: broker.is_correction_limit_final(channel, round_number))
-                                     if callable(getattr(broker, 'is_correction_limit_final', None)) else None),
-                                 run_host_tool=run_host_tool, respond_child=respond_child,
-                                 run_child_host_tool=run_child_host_tool,
-                                 run_todo_tool=broker.todo_call if getattr(broker, 'todo_call', None) else None,
-                                 run_note_tool=run_note_tool if getattr(broker, 'host_notes', False) else None,
-                                 host_called=host_called,
-                                 run_context_tool=run_context_tool).run()
-        if writer is None:
+        try:
+            outcome = await TurnLoop(turn, tools, round_limit=broker.round_limit, respond=respond, run_guest_tool=run_guest_tool,
+                                     correction_limit=getattr(broker, 'correction_limit', None),
+                                     final_continuation=(
+                                         (lambda round_number: broker.is_correction_limit_final(channel, round_number))
+                                         if callable(getattr(broker, 'is_correction_limit_final', None)) else None),
+                                     run_host_tool=run_host_tool, respond_child=respond_child,
+                                     run_child_host_tool=run_child_host_tool,
+                                     run_todo_tool=broker.todo_call if getattr(broker, 'todo_call', None) else None,
+                                     run_note_tool=run_note_tool if getattr(broker, 'host_notes', False) else None,
+                                     host_called=host_called,
+                                     run_context_tool=run_context_tool).run()
+        finally:
+            if attach_task is not None and not attach_task.done():
+                attach_task.cancel()
+                try:
+                    await attach_task
+                except BaseException:
+                    pass
+        if not guest_ready:
             return outcome  # No computer started, so nothing observed this turn.
         await send(TURN_CLOSE)
         if observation_binding is not None:

@@ -608,6 +608,15 @@ class OllamaTransport:
         self.text_batch_seconds = text_batch_seconds
         self._readers = set()
 
+    def for_child(self):
+        """An independent transport sharing the host gate while keeping its own reader set."""
+        clone = type(self)(self.gate, base_url=self.base_url, model=self.model,
+                           context_length=self.context_length,
+                           sock_read_timeout=self.sock_read_timeout,
+                           text_batch_seconds=self.text_batch_seconds)
+        clone.stream_observer = self.stream_observer
+        return clone
+
     async def metadata(self, session, route, payload=None):
         method = session.get if payload is None else session.post
         args = {} if payload is None else {'json': payload}

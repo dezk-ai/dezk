@@ -1204,6 +1204,15 @@ class AnthropicTransport:
         self._last_stream_end = None
         self.timings = []
 
+    def for_child(self):
+        """An independent transport for a delegated child so concurrent siblings do not share
+        reader sets or close one another's connector on completion."""
+        clone = type(self)(sock_read_timeout=self.sock_read_timeout,
+                           text_batch_seconds=self.text_batch_seconds,
+                           endpoint=self.endpoint, profile=self.profile)
+        clone.stream_observer = self.stream_observer
+        return clone
+
     def _mark(self, stage, request, began):
         # Host-selected labels and clocks only; never provider or credential data.
         self.timings.append({"stage": stage, "request": request, "at": time.time(),
