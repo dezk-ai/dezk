@@ -242,6 +242,8 @@ class EndpointWorkerTests(TestCase):
         self.assertIsInstance(direct, AnthropicTransport)
         self.assertEqual(direct.endpoint, 'https://api.anthropic.com/v1/messages')
         self.assertEqual(anthropic.request(CONTEXT)[0]['model'], 'claude-sonnet-5')
+        from .model_endpoint import KNOWN_OUTPUT_LIMITS
+        self.assertEqual((KNOWN_OUTPUT_LIMITS['claude-opus-5'], KNOWN_OUTPUT_LIMITS['claude-haiku-5-5']), (128000, 128000))
         # A profile for another endpoint or kind is refused by the transport selection.
         with self.assertRaises(ProviderDenied):
             select_endpoint_transport(endpoint(), llama, gate=gate, sock_read_timeout=30)

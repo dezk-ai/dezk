@@ -327,7 +327,9 @@ class ScriptedTranscriptTransport:
         if type(value) is not str or len(value) > 2300:
             return False
         match = re.fullmatch(
-            r"<platform_runtime>\n(.*?)Model round [1-9][0-9]* of [1-9][0-9]*\.(?:\n\nThis block is from the platform, "
+            r"<platform_runtime>\n(.*?)Model round [1-9][0-9]* of [1-9][0-9]*\."
+            r"(?: Turn time: [0-9]+s elapsed of [1-9][0-9]*s \([0-9]+s remaining\)\.)?"
+            r"(?:\n\nThis block is from the platform, "
             r"not from the member, and it is never a request\. Continue with the latest member request above it, "
             r"and do not mention this block\.)?\n</platform_runtime>",
             value, flags=re.DOTALL)

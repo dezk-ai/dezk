@@ -362,6 +362,18 @@ def _image_blocks(images):
     return blocks
 
 
+DEFAULT_THINKING_EFFORT_OUTPUT_FLOOR = 16384
+
+
+def default_thinking_effort(max_output_tokens):
+    """Default effort for an always-thinking Anthropic model with no saved effort.
+
+    Uses medium when the output ceiling leaves room for thinking and visible output,
+    and falls back to low under smaller legacy ceilings."""
+    return ("medium" if type(max_output_tokens) is int
+            and max_output_tokens >= DEFAULT_THINKING_EFFORT_OUTPUT_FLOOR else "low")
+
+
 class AnthropicProfileV2:
     """The fixed direct-Anthropic profile selected by ADR 0045."""
 
@@ -375,7 +387,7 @@ class AnthropicProfileV2:
     version = "anthropic-claude-sonnet-5-direct-v1"
     units = "tokens"
     context_tokens = 1_000_000
-    max_output_tokens = 4096
+    max_output_tokens = 16384
 
     def __init__(self, *, model=None, version=None, context_tokens=None, max_output_tokens=None, thinking=None,
                  effort=None, family=None):
@@ -389,13 +401,15 @@ class AnthropicProfileV2:
             self.context_tokens = context_tokens
         if max_output_tokens is not None:
             self.max_output_tokens = max_output_tokens
+        elif self.context_tokens < 131_072:
+            self.max_output_tokens = min(self.max_output_tokens, 4096)
         # An administrator's effort: `none` turns thinking off, a level
         # turns it on at that level; None keeps the model's own setting.
         required = thinking_required(self.model, thinking)
         if effort == "none" and required:
             raise ProviderDenied("Unsupported Anthropic effort.")
         self.preserves_thinking = required if effort in (None, "none") else True
-        self.effort = "low" if effort in (None, "none") else effort
+        self.effort = default_thinking_effort(self.max_output_tokens) if effort in (None, "none") else effort
         # ADR 0111: the exact model's family presentation, recorded in the
         # profile version. Anthropic takes one sampling control, and none
         # while thinking is on.
@@ -456,8 +470,8 @@ class AnthropicProfileV2:
             "stream": True,
         }
         if self.preserves_thinking:
-            # Without an administrator's level, low effort keeps room for visible
-            # output under this registered endpoint's strict token ceiling.
+            # Without an administrator's level, medium is used at 16,384+ output tokens
+            # and low under smaller legacy ceilings so visible output keeps room.
             payload["output_config"] = {"effort": self.effort}
         else:
             payload["thinking"] = {"type": "disabled"}

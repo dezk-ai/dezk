@@ -295,9 +295,11 @@ class WorkerAssemblyTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Tes
                 self.assemble(host_schedule_tools=invalid)
         # ADR 0230 slice 8: a private turn schedules with Hermes's cronjob_manage name;
         # a room turn (ADR 0133) keeps the schedule.* tools of its room routines.
-        self.assertEqual(set(self.assemble(host_schedule_tools=True).broker.host_tools), {'cronjob_manage', 'message_agent'})
+        # ADR 0306: routine.report_problem is registered alongside schedule tools and stripped on non-scheduled turns.
+        self.assertEqual(set(self.assemble(host_schedule_tools=True).broker.host_tools),
+                         {'cronjob_manage', 'message_agent', 'routine.report_problem'})
         tools = self.assemble(host_schedule_tools=True, room_turn=str(uuid4())).broker.host_tools
-        self.assertEqual(set(tools), {'message_agent', 'schedule.propose', 'schedule.list', 'schedule.cancel'})
+        self.assertEqual(set(tools), {'message_agent', 'routine.report_problem', 'schedule.propose', 'schedule.list', 'schedule.cancel'})
         tools = {**tools, **self.assemble(host_schedule_tools=True).broker.host_tools}
         self.assertTrue(all(entry['action_class'] == 'automation' and entry['execution'] == 'guest-called'
                             for entry in tools.values()))
@@ -384,7 +386,7 @@ class WorkerAssemblyTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Tes
         self.assertTrue(all(tools[name]['action_class'] == 'automation'
                             and tools[name]['execution'] == 'guest-called' for name in tools))
         both = self.assemble(host_egress_tools=True, host_schedule_tools=True).broker.host_tools
-        self.assertEqual(set(both), {'egress.propose', 'egress.list', 'cronjob_manage', 'message_agent'})
+        self.assertEqual(set(both), {'egress.propose', 'egress.list', 'cronjob_manage', 'routine.report_problem', 'message_agent'})
         # ADR 0230: the chat host's flag for an image that runs delegate_task;
         # a room turn never delegates.
         self.assertIs(self.assemble().broker.delegation, False)

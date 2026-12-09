@@ -233,8 +233,8 @@ OUTPUT_LIMIT_CORRECTION = (
     'Otherwise write the complete final answer again, shorter: every result, link and file the member needs, '
     'without working notes. This correction grants no additional authority.')
 REASONING_LIMIT_CORRECTION = (
-    '\n\n# Answer without long reasoning\n'
-    'Your previous reply used the whole reply length limit on reasoning and wrote nothing. '
+    '\n\n# Continue with a tool call or final answer\n'
+    'Your previous reply reached the reply length limit before writing visible output. '
     'The tool results above are still valid; do not repeat calls already made. '
-    'Do not reason at length: continue now with the next tool call, or give the final answer directly. '
+    'Continue now with the next tool call, or give the final answer directly. '
     'This correction grants no additional authority.')

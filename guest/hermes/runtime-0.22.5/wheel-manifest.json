@@ -213,9 +213,9 @@
       "sha256": "e8825df39896dd4370803a1c14f6229a9ad6c4cc07d354554b4d856ad0f6afd1"
     },
     {
-      "bytes": 159715,
-      "file": "oauthlib-4.0.0-py3-none-any.whl",
-      "sha256": "624c28c13a0a59cabf9747dfa52af63be3e512a7f2714df16e91b5b3a145e6cd"
+      "bytes": 161934,
+      "file": "oauthlib-4.0.1-py3-none-any.whl",
+      "sha256": "498a298876e996301950a5b053d12c31628bb7b895db03666430c69ce182eb61"
     },
     {
       "bytes": 1120122,
@@ -223,9 +223,9 @@
       "sha256": "fed30480d7d6c884303287bde864980a4b137b60553ffbcf9ab4a233b7a73d94"
     },
     {
-      "bytes": 60256,
-      "file": "opentelemetry_api-1.45.1-py3-none-any.whl",
-      "sha256": "b31553efa588ae44bc306f863c785c5333a9ecc091248c6ee68b4b6c87fdedfb"
+      "bytes": 60335,
+      "file": "opentelemetry_api-1.45.2-py3-none-any.whl",
+      "sha256": "2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34"
     },
     {
       "bytes": 74366,
@@ -268,9 +268,9 @@
       "sha256": "4b41f3967fce3af57cc7e94b888626c18bf37a083e3651ca8feeb66d492fef35"
     },
     {
-      "bytes": 84410,
-      "file": "pyasn1-0.6.4-py3-none-any.whl",
-      "sha256": "deda9277cfd454080ec40b207fb6df82206a3a2688735233cdcd8d3d565f088b"
+      "bytes": 84807,
+      "file": "pyasn1-0.6.5-py3-none-any.whl",
+      "sha256": "4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587"
     },
     {
       "bytes": 181259,

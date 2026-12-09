@@ -206,4 +206,8 @@ FOR target IN SELECT DISTINCT r.rolname FROM pg_class c JOIN pg_namespace n ON n
   EXECUTE format('REVOKE UPDATE (next_outbox_position) ON model_ledger.configuration FROM %I', target);
 END LOOP;
 END $$;
+--
+-- Add field time_sample to rounds
+--
+ALTER TABLE "rounds" ADD COLUMN "time_sample" text NULL;
 COMMIT;

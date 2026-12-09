@@ -132,6 +132,7 @@ class Rounds(models.Model):
     performance_deployment = models.TextField(null=True)
     terminal_diagnostic = models.TextField(null=True)
     timings = models.TextField(null=True)
+    time_sample = models.TextField(null=True)
     kind = models.TextField(null=True)
     position = models.BigIntegerField()
 

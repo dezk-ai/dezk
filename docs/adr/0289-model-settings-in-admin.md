@@ -101,6 +101,9 @@ The GPT-5.5, Qwen and neutral presentations declare no level, so this record add
 A level that is not measured can fail at the provider, and the platform has no evidence for one.
 An administrator can choose Behaves like to give an unlisted model the levels of a measured family.
 
+Amendment (2026-12-09, product owner): `AnthropicProfileV2.max_output_tokens` defaults to 16,384, and `KNOWN_OUTPUT_LIMITS` includes `claude-opus-5` (128,000) and `claude-haiku-5-5` (128,000), clamped by `OUTPUT_TOKENS` in the Admin Models form.
+When an Anthropic model requires thinking and no effort is saved, the runtime and the picker default to `medium` at `max_output_tokens >= 16384` and keep `low` below that ceiling so smaller legacy limits leave room for visible output.
+
 `ModelEndpoint.sampling` holds the sampling of a self-hosted model: any of temperature, top-p, top-k, min-p and presence penalty.
 An empty value, the default, keeps the sampling of the family presentation.
 Only a llama-server model or an OpenAI-compatible server that is not the OpenAI API takes it, because the OpenAI API refuses most of these fields.
@@ -120,6 +123,10 @@ The registry answer carries `strict_tools: false` only when the setting is off.
 The broker then removes the two blocks from the instructions of that model's turn.
 The product owner refused to choose the blocks by a list of model names in code (2026-11-15), so the setting decides.
 A change needs no new Test, like caching.
+
+Amendment (2026-12-09, product owner): existing model revisions keep their saved setting unchanged.
+When an administrator registers a new thinking Anthropic model (`claude-thinking` or thinking required) or a new OpenAI Responses API model without specifying `strict_tool_rules`, `register_model_endpoint` initializes `strict_tool_rules` to `False` so those models do not pay 6 KB of Qwen-targeted enforcement and verification instructions by default.
+Self-hosted, Ollama, Haiku, and OpenAI Chat Completions models still start with `strict_tool_rules` on, and an administrator can toggle the setting on any model at any time.
 
 ### 7. Skill list (done)
 

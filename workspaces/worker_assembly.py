@@ -455,10 +455,12 @@ def schedule_tools(config, *, session, mode):
         raise ProviderDenied('Invalid schedule tool configuration.')
     if mode.protocol_version != 2:
         raise ProviderDenied('Schedule tools require model protocol version 2.')
+    from .routine_problem_tools import RoutineProblemToolExecutor, routine_problem_host_tools
     from .schedule_tools import CronjobToolExecutor, ScheduleToolExecutor, cronjob_host_tools, schedule_host_tools
+    problem = routine_problem_host_tools(RoutineProblemToolExecutor(session.content))
     if config.get('room_turn') is None:
-        return cronjob_host_tools(CronjobToolExecutor(session.content))
-    return schedule_host_tools(ScheduleToolExecutor(session.content))
+        return {**cronjob_host_tools(CronjobToolExecutor(session.content)), **problem}
+    return {**schedule_host_tools(ScheduleToolExecutor(session.content)), **problem}
 
 
 def agent_message_tools(config, *, session, mode):

@@ -62,7 +62,8 @@ class FinalAnswerRoundTests(ModelBrokerV2Fixture):
         self.assertNotIn('model round 3 of', contexts[2]['instructions'])
         self.assertEqual(contexts[2]['messages'][-1],
                          {'role': 'user', 'content': '<platform_runtime>\n'
-                          f'Model round 3 of {DEFAULT_ROUNDS}.\n\n'
+                          f'Model round 3 of {DEFAULT_ROUNDS}. '
+                          'Turn time: 0s elapsed of 120s (120s remaining).\n\n'
                           f'[Host notice: this is model round 3 of {DEFAULT_ROUNDS}.]\n\n{RUNTIME_NOT_A_REQUEST}\n</platform_runtime>'})
         # Each round's request begins with the whole request before it, earlier runtime blocks
         # included, so a server that resumes only from the end of a cached prompt (Gemma on llama.cpp) reuses

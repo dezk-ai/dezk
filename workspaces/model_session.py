@@ -185,7 +185,7 @@ class ModelSession:
             {'base_cursor', 'prefix'} if whole else set())
         optional = {'bot', 'plugins', 'preload_tools', 'preload_hint_issues', 'attachments', 'host_clock',
                     'sovereignty', 'guest_hub_skills', 'skill_index', 'host_notes', 'agent_roster',
-                    'agent_roster_more'} | ({'earlier_tools', 'compaction', 'carried'} if whole else set())
+                    'agent_roster_more', 'scheduled_turn'} | ({'earlier_tools', 'compaction', 'carried'} if whole else set())
         added = set(value) - optional - fields if isinstance(value, dict) else set()
         answers = None
         if added:
@@ -212,6 +212,7 @@ class ModelSession:
                 or 'compaction' in value and not _compaction_checked(value['compaction'], value['prefix'])
                 or 'guest_hub_skills' in value and value['guest_hub_skills'] is not True
                 or 'host_notes' in value and value['host_notes'] is not True
+                or 'scheduled_turn' in value and value['scheduled_turn'] is not True
                 or whole and (type(value['base_cursor']) is not int
                               or not 1 <= value['base_cursor'] < 2 ** 63)
                 or type(value['generation']) is not int

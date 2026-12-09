@@ -1448,7 +1448,9 @@ def model_endpoint_update(request):
             record = revise_model_endpoint(member, previous,
                 display_name=request.POST.get('label', previous.name), probed=probed, **values)
         else:
-            record = register_model_endpoint(member, label=request.POST.get('label', ''), probed=probed, **values)
+            record = register_model_endpoint(
+                member, label=request.POST.get('label', ''), probed=probed,
+                probed_thinking=result.get('thinking') if isinstance(result, dict) else None, **values)
         if result is not None and record != previous:
             record_test(member, record, result)
     except ValidationError as exc:

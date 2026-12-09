@@ -565,11 +565,11 @@
       "license_classifiers": [],
       "license_expression": null,
       "license_files": [
-        "oauthlib-4.0.0.dist-info/licenses/LICENSE"
+        "oauthlib-4.0.1.dist-info/licenses/LICENSE"
       ],
       "name": "oauthlib",
-      "version": "4.0.0",
-      "wheel": "oauthlib-4.0.0-py3-none-any.whl"
+      "version": "4.0.1",
+      "wheel": "oauthlib-4.0.1-py3-none-any.whl"
     },
     {
       "declared_license": "Apache-2.0",
@@ -591,11 +591,11 @@
       "license_classifiers": [],
       "license_expression": "Apache-2.0",
       "license_files": [
-        "opentelemetry_api-1.45.1.dist-info/licenses/LICENSE"
+        "opentelemetry_api-1.45.2.dist-info/licenses/LICENSE"
       ],
       "name": "opentelemetry-api",
-      "version": "1.45.1",
-      "wheel": "opentelemetry_api-1.45.1-py3-none-any.whl"
+      "version": "1.45.2",
+      "wheel": "opentelemetry_api-1.45.2-py3-none-any.whl"
     },
     {
       "declared_license": "Apache-2.0 OR BSD-2-Clause",
@@ -711,11 +711,11 @@
       "license_classifiers": [],
       "license_expression": null,
       "license_files": [
-        "pyasn1-0.6.4.dist-info/licenses/LICENSE.rst"
+        "pyasn1-0.6.5.dist-info/licenses/LICENSE.rst"
       ],
       "name": "pyasn1",
-      "version": "0.6.4",
-      "wheel": "pyasn1-0.6.4-py3-none-any.whl"
+      "version": "0.6.5",
+      "wheel": "pyasn1-0.6.5-py3-none-any.whl"
     },
     {
       "declared_license": "BSD",

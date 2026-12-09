@@ -389,6 +389,59 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                           if entry['operation'] == 'conversation.bot-alert'], ['confirmed'])
         with self.assertRaises(ProviderDenied):
             self.model.content(grant, 'desktop.alert', subject=str(uuid4()))
+        # ADR 0306: routine.problem fails closed on a non-scheduled member turn, atomically records up to
+        # MAX_REPORTS_PER_TURN in durable turn activity (idempotent by call_id and surviving transient
+        # service state resets), and logs only closed category/count to stderr (never summary or tool text).
+        self.assertEqual(self.model.content(grant, 'routine.problem', category='missing_input', summary='No file.'),
+                         {'reported': False, 'reason': 'not-scheduled'})
+        import io
+        from contextlib import redirect_stderr
+        from .routine_problem_tools import MAX_REPORTS_PER_TURN
+        secret_summary = 'Missing /data/secret-client-report-999.csv'
+        tenant_tool = 'client_acme_secret_tool'
+        buf = io.StringIO()
+        with patch('workspaces.bot_effects.stored_turn', return_value={'origin': 'schedule'}), redirect_stderr(buf):
+            for step in range(1, MAX_REPORTS_PER_TURN + 1):
+                self.assertEqual(
+                    self.model.content(grant, 'routine.problem', category='missing_input',
+                                       tool=tenant_tool, summary=secret_summary, call_id=f'call-{step}'),
+                    {'reported': True, 'category': 'missing_input', 'count': step})
+            # Exact replay by call_id is idempotent and does not consume another slot or duplicate stderr.
+            self.assertEqual(
+                self.model.content(grant, 'routine.problem', category='missing_input',
+                                   tool=tenant_tool, summary=secret_summary, call_id='call-1'),
+                {'reported': True, 'category': 'missing_input', 'count': 1})
+            with self.assertRaisesRegex(ProviderDenied, 'Conflicting routine problem call'):
+                self.model.content(grant, 'routine.problem', category='environment',
+                                   tool=tenant_tool, summary=secret_summary, call_id='call-1')
+            self.assertEqual(
+                self.model.content(grant, 'routine.problem', category='missing_input',
+                                   summary=secret_summary, call_id='call-over'),
+                {'reported': False, 'reason': 'limit-reached'})
+            # A brand-new BotEffectsService over the same content store (zero transient state)
+            # still enforces the durable per-turn cap and idempotent call_id replay.
+            fresh_service = BotEffectsService(self.authorities['content'], {
+                'caller_uid': 300, 'broker_uid': 400, 'content_root': str(self.root),
+                'content_database': self.serve_content_database(shared_factory=True),
+                'bot_version': self.context['bot_version'], 'instructions': 'Answer in plain text.',
+                'prompt_parts': ['Follow the host guidance.', 'Answer in plain text.']},
+                keys=dict(self.services['content'].keys), initialize=False,
+                delivery_broker=self.delivery_broker)
+            self.addCleanup(fresh_service.content.close)
+            self.services['content'] = fresh_service
+            self.assertEqual(
+                self.model.content(grant, 'routine.problem', category='missing_input',
+                                   summary=secret_summary, call_id='call-after-reset'),
+                {'reported': False, 'reason': 'limit-reached'})
+            self.assertEqual(
+                self.model.content(grant, 'routine.problem', category='missing_input',
+                                   tool=tenant_tool, summary=secret_summary, call_id='call-2'),
+                {'reported': True, 'category': 'missing_input', 'count': 2})
+        logged = buf.getvalue()
+        self.assertEqual(logged.count('routine-problem: category=missing_input count=1'), 1)
+        self.assertEqual(logged.count('routine-problem: category=missing_input count=2'), 1)
+        self.assertNotIn('secret-client-report-999', logged)
+        self.assertNotIn(tenant_tool, logged)
 
     def test_bot_desktop_alert_needs_audit_capacity_and_current_run(self):
         grant = self.model.authorize(self.model)
