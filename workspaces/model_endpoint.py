@@ -64,7 +64,8 @@ OUTPUT_TOKENS = (128, 32768)
 # _ANTHROPIC_OUTPUT_LIMITS). The Models form suggests the limit within OUTPUT_TOKENS and the context
 # window; the administrator can change it. An unknown model gets no suggestion.
 KNOWN_OUTPUT_LIMITS = {
-    'claude-fable': 128000, 'claude-sonnet-5': 128000, 'claude-opus-4-8': 128000,
+    'claude-fable': 128000, 'claude-opus-5': 128000, 'claude-sonnet-5': 128000, 'claude-haiku-5': 64000,
+    'claude-opus-4-8': 128000,
     'claude-opus-4-7': 128000, 'claude-opus-4-6': 128000, 'claude-sonnet-4-6': 64000,
     'claude-opus-4-5': 64000, 'claude-sonnet-4-5': 64000, 'claude-haiku-4-5': 64000,
     'claude-opus-4': 32000, 'claude-sonnet-4': 64000, 'claude-3-7-sonnet': 128000,

@@ -167,7 +167,7 @@ class AnthropicProfileTests(TestCase):
         }
         payload, bound, reserve = AnthropicProfileV2().request(context)
         self.assertEqual(payload["model"], MODEL)
-        self.assertEqual(payload["max_tokens"], 4096)
+        self.assertEqual(payload["max_tokens"], 16384)
         self.assertEqual(payload["service_tier"], "standard_only")
         self.assertEqual(payload["thinking"], {"type": "disabled"})
         self.assertEqual(AnthropicProfileV2.context_tokens, 1_000_000)
@@ -185,7 +185,7 @@ class AnthropicProfileTests(TestCase):
         self.assertEqual([block["type"] for block in assistant], ["text", "tool_use"])
         self.assertEqual(assistant[1]["name"], TOOL_ALIAS)
         self.assertEqual(payload["messages"][2]["content"][0]["type"], "tool_result")
-        self.assertEqual(reserve, bound + 4096)
+        self.assertEqual(reserve, bound + 16384)
         self.assertGreaterEqual(bound, 8192)
         # Three 50 KB page reads fit a 131K window at half the bytes; each byte as a token refused them.
         reads = []
@@ -197,7 +197,7 @@ class AnthropicProfileTests(TestCase):
                        "content": "p" * 50_000}]
         page = {**context, "messages": context["messages"] + reads}
         _payload, bound, _reserve = AnthropicProfileV2(context_tokens=131_072).request(page)
-        self.assertLess(bound, 131_072 - 4096)
+        self.assertLess(bound, 131_072 - 16384)
         from .denials import DiagnosticDenied
         with self.assertRaises(DiagnosticDenied):
             AnthropicProfileV2(context_tokens=65_536).request(page)
@@ -712,11 +712,17 @@ class AnthropicDecoderTests(TestCase):
         first, _, _ = profile.request({"instructions": "fixed", "messages": [
             {"role": "user", "content": "Search."}], "tools": [TOOL]})
         self.assertNotIn("thinking", first)
-        self.assertEqual(first["output_config"], {"effort": "low"})
+        self.assertEqual(first["max_tokens"], 16384)
+        self.assertEqual(first["output_config"], {"effort": "medium"})
+        # Smaller legacy ceilings keep low effort so visible output retains room.
+        small, _, _ = AnthropicProfileV2(model=OPUS_THINKING_MODEL, version="opus-small-test",
+                                         max_output_tokens=4096).request(
+            {"instructions": "fixed", "messages": [{"role": "user", "content": "Search."}], "tools": [TOOL]})
+        self.assertEqual((small["max_tokens"], small["output_config"]), (4096, {"effort": "low"}))
         # Sonnet 5.5 refuses thinking disabled too.
         sonnet, _, _ = AnthropicProfileV2(model="claude-sonnet-5-5", version="sonnet-thinking-test").request(
             {"instructions": "fixed", "messages": [{"role": "user", "content": "Search."}], "tools": [TOOL]})
-        self.assertEqual((sonnet.get("thinking"), sonnet["output_config"]), (None, {"effort": "low"}))
+        self.assertEqual((sonnet.get("thinking"), sonnet["output_config"]), (None, {"effort": "medium"}))
         # A recorded capability decides, not the model list.
         for model, recorded, expected in (("claude-new-model", "required", True), (OPUS_THINKING_MODEL, "optional", False)):
             self.assertEqual(AnthropicProfileV2(model=model, version="t", thinking=recorded).preserves_thinking, expected)

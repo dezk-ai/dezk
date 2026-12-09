@@ -131,13 +131,15 @@ def turn_effort(record):
 def default_effort(record):
     """The level a turn on this model runs at without an agent's own effort: the saved
     level, else the adapter's own choice (the owner, 2026-11-10: the picker names it).
-    An Anthropic model thinks at low effort when it cannot turn thinking off, and does
-    not think otherwise; an OpenAI model takes its family's level. '' when unknown."""
+    An Anthropic model that cannot turn thinking off thinks at medium effort when its
+    output ceiling is at least 16,384 tokens (low below that), and does not think
+    otherwise; an OpenAI model takes its family's level. '' when unknown."""
     if saved := turn_effort(record):
         return saved
     if record.kind == ModelEndpoint.Kind.ANTHROPIC:
-        from workspaces.anthropic_model import thinking_required
-        return 'low' if thinking_required(record.model, recorded_thinking(record)) else 'none'
+        from workspaces.anthropic_model import default_thinking_effort, thinking_required
+        return (default_thinking_effort(record.max_output_tokens)
+                if thinking_required(record.model, recorded_thinking(record)) else 'none')
     if record.kind == ModelEndpoint.Kind.OPENAI:
         from workspaces.model_family import resolve
         dialect = 'openai-api' if record.base_url == OPENAI_API_BASE else 'openai-chat'
