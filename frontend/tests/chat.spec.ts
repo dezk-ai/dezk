@@ -4944,7 +4944,7 @@ test('React invitation and ended-session recovery remain usable at phone width',
   await expect(page.getByRole('button', {name: 'Copy invitation link'})).toBeVisible();
   // CASA 6.6.1: when the page finds that the session ended, stored items go, except the last sign-in hint.
   await page.evaluate(() => { localStorage.setItem('dezk.read-aloud.member-1', '{}');
-    localStorage.setItem('dezk-last-sign-in', '{"method":"google","name":"alice@example.com"}');
+    localStorage.setItem('dezk-last-sign-in', '{"method":"provider","name":"alice@example.com"}');
     sessionStorage.setItem('draft', 'private text'); });
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform-signed-out', {detail: {reason: 'idle'}})));
   expect(await page.evaluate(() => [Object.keys(localStorage), sessionStorage.length]))
