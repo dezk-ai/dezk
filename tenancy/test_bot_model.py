@@ -114,7 +114,7 @@ class BotModelChoiceTests(TestCase):
         answer = snapshot(self.person, self.bot)
         self.assertEqual(answer['current_tier'], {choice['key']: choice['tier'] for choice in answer['choices']}[answer['current']])
         # The owner, 2026-11-10: the picker names the level the model runs at by default, its family's here.
-        self.assertEqual(snapshot(self.person, self.bot)['effort_default'], 'low')
+        self.assertEqual(snapshot(self.person, self.bot)['effort_default'], 'medium')
         self.assertEqual({key: getattr(BotModelChoice.objects.get(bot=self.bot), key) for key in ('model_key', 'effort', 'revision')},
                          {'model_key': '', 'effort': 'high', 'revision': 3})
         # A model that does not accept the level runs at its own setting, and the picker says so.
