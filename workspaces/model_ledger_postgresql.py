@@ -125,6 +125,10 @@ class PostgreSQLModelLedgerRecords:
         with self._operation(write=False) as db:
             return db.execute('SELECT round_number,timings FROM rounds WHERE store=%s AND subject=%s AND message=%s AND binding=%s ORDER BY round_number', (self.store, *values)).fetchall()
 
+    def turn_time_budget(self, values):
+        with self._operation(write=False) as db:
+            return db.execute("SELECT time_sample FROM rounds WHERE store=%s AND subject=%s AND message=%s AND time_sample IS NOT NULL AND time_sample != 'none' ORDER BY round_number LIMIT 1", (self.store, *values)).fetchone()
+
     def debit_budget(self, values):
         with self._operation(write=True) as db:
             db.execute('UPDATE budget SET available=available-%s,remaining=remaining-1 WHERE store=%s', (*values[:1], self.store, *values[1:]))
@@ -140,7 +144,7 @@ class PostgreSQLModelLedgerRecords:
     def insert_round(self, values):
         with self._operation(write=True) as db:
             position = db.execute('UPDATE configuration SET next_round_position=next_round_position+1 WHERE store=%s RETURNING next_round_position',(self.store,)).fetchone()[0]
-            db.execute("INSERT INTO rounds (store, subject,message,round_number,binding,request,request_digest,profile, payload_digest,reserved,state,audit_event,usage,charged, base_cursor,transcript_start,transcript_end,declarations,declarations_digest, observed_calls,observed_call_count,input_receipts, observation_start,observation_end, observation_receipts,receipt_digests,performance_deployment,position) VALUES (%s, %s,%s,%s,%s,%s,%s,%s,%s,%s,'reserved',%s,NULL,NULL,%s,%s,%s,%s,%s,NULL,NULL,%s,NULL,NULL,NULL,NULL,%s,%s)",(self.store,*values,position))
+            db.execute("INSERT INTO rounds (store, subject,message,round_number,binding,request,request_digest,profile, payload_digest,reserved,state,audit_event,usage,charged, base_cursor,transcript_start,transcript_end,declarations,declarations_digest, observed_calls,observed_call_count,input_receipts, observation_start,observation_end, observation_receipts,receipt_digests,performance_deployment,time_sample,position) VALUES (%s, %s,%s,%s,%s,%s,%s,%s,%s,%s,'reserved',%s,NULL,NULL,%s,%s,%s,%s,%s,NULL,NULL,%s,NULL,NULL,NULL,NULL,%s,%s,%s)",(self.store,*values,position))
 
     def insert_preloaded_turn(self, values):
         with self._operation(write=True) as db:
@@ -201,7 +205,7 @@ class PostgreSQLModelLedgerRecords:
 
     def round(self, values):
         with self._operation(write=False) as db:
-            return db.execute('SELECT subject,message,round_number,binding,request,request_digest,profile,payload_digest,reserved,state,audit_event,usage,charged,base_cursor,transcript_start,transcript_end,declarations,declarations_digest,observed_calls,observed_call_count,input_receipts,observation_start,observation_end,observation_receipts,receipt_digests,performance_schema,performance_deployment,terminal_diagnostic,timings,kind FROM rounds WHERE store=%s AND subject=%s AND message=%s AND round_number=%s', (self.store, *values)).fetchone()
+            return db.execute('SELECT subject,message,round_number,binding,request,request_digest,profile,payload_digest,reserved,state,audit_event,usage,charged,base_cursor,transcript_start,transcript_end,declarations,declarations_digest,observed_calls,observed_call_count,input_receipts,observation_start,observation_end,observation_receipts,receipt_digests,performance_schema,performance_deployment,terminal_diagnostic,timings,time_sample,kind FROM rounds WHERE store=%s AND subject=%s AND message=%s AND round_number=%s', (self.store, *values)).fetchone()
 
     def attempt_round(self, values):
         with self._operation(write=True) as db:
@@ -249,7 +253,7 @@ class PostgreSQLModelLedgerRecords:
 
     def preload_round(self, values):
         with self._operation(write=False) as db:
-            return db.execute('SELECT subject,message,round_number,binding,request,request_digest,profile,payload_digest,reserved,state,audit_event,usage,charged,base_cursor,transcript_start,transcript_end,declarations,declarations_digest,observed_calls,observed_call_count,input_receipts,observation_start,observation_end,observation_receipts,receipt_digests,performance_schema,performance_deployment,terminal_diagnostic,timings,kind FROM rounds WHERE store=%s AND subject=%s AND message=%s AND round_number=1', (self.store, *values)).fetchone()
+            return db.execute('SELECT subject,message,round_number,binding,request,request_digest,profile,payload_digest,reserved,state,audit_event,usage,charged,base_cursor,transcript_start,transcript_end,declarations,declarations_digest,observed_calls,observed_call_count,input_receipts,observation_start,observation_end,observation_receipts,receipt_digests,performance_schema,performance_deployment,terminal_diagnostic,timings,time_sample,kind FROM rounds WHERE store=%s AND subject=%s AND message=%s AND round_number=1', (self.store, *values)).fetchone()
 
     def round_request_state(self, values):
         with self._operation(write=False) as db:
@@ -343,7 +347,7 @@ class PostgreSQLModelLedgerRecords:
 
     def input_rounds(self, values):
         with self._operation(write=False) as db:
-            return db.execute('SELECT subject,message,round_number,binding,request,request_digest,profile,payload_digest,reserved,state,audit_event,usage,charged,base_cursor,transcript_start,transcript_end,declarations,declarations_digest,observed_calls,observed_call_count,input_receipts,observation_start,observation_end,observation_receipts,receipt_digests,performance_schema,performance_deployment,terminal_diagnostic,timings,kind FROM rounds WHERE store=%s AND subject=%s AND message=%s AND round_number<=%s ORDER BY round_number',(self.store,*values)).fetchall()
+            return db.execute('SELECT subject,message,round_number,binding,request,request_digest,profile,payload_digest,reserved,state,audit_event,usage,charged,base_cursor,transcript_start,transcript_end,declarations,declarations_digest,observed_calls,observed_call_count,input_receipts,observation_start,observation_end,observation_receipts,receipt_digests,performance_schema,performance_deployment,terminal_diagnostic,timings,time_sample,kind FROM rounds WHERE store=%s AND subject=%s AND message=%s AND round_number<=%s ORDER BY round_number',(self.store,*values)).fetchall()
 
     def round_count(self):
         with self._operation(write=False) as db:

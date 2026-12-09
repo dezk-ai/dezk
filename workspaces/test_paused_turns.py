@@ -61,9 +61,13 @@ class PausedTurnTests(ModelBrokerV2Fixture):
         timed_broker = self.broker(timed_transport, host_tools=tools, profile=timed_profile,
                                    wall=lambda: wall['now'])
         await timed_broker.respond_v2('trusted', self.request(1), deliver=self.deliver)
-        # 20s first round + 250s tool wait before round 2: round 2 sees 30s remaining immediately,
-        # and total reflects the actual 300s grant cap rather than presentation.run_limit (600s).
+        # 20s first round + 250s tool wait before round 2, even across a reopened ledger: round 2
+        # recovers the turn's 300s baseline from round 1's durable time_sample and sees 30s remaining.
+        self.ledger.close()
+        self.ledger = self.reopen_ledger()
         wall['now'] = 1270.0
+        timed_broker = self.broker(timed_transport, host_tools=tools, profile=timed_profile,
+                                   wall=lambda: wall['now'])
         await timed_broker.respond_v2('trusted', self.request(2), deliver=self.deliver)
         timed_texts = [last_message(call) for call in timed_transport.calls]
         self.assertIn('Turn time: 0s elapsed of 300s (300s remaining).', timed_texts[0])

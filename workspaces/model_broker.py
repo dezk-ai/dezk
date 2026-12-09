@@ -1292,6 +1292,38 @@ def result_file_content(content, result_file, saved):
     return fit_result(shaped, MAX_RECORD_BYTES)
 
 
+_TIME_SAMPLE_UNSET = object()
+
+
+def _encode_time_sample(sample):
+    """Canonical durable JSON encoding for a round's bound turn-time sample, 'none' when
+    unavailable, or None (SQL NULL) when omitted."""
+    if sample is _TIME_SAMPLE_UNSET:
+        return None
+    if sample is None:
+        return 'none'
+    if (type(sample) is not tuple or len(sample) != 3
+            or any(type(value) is not int or value < 0 for value in sample)):
+        raise ProviderDenied('Invalid model round time sample.')
+    elapsed_s, total_s, remaining_s = sample
+    return json.dumps({'elapsed': elapsed_s, 'remaining': remaining_s, 'total': total_s},
+                      sort_keys=True, separators=(',', ':'))
+
+
+def _decode_time_sample(raw):
+    """Decode a durable round time_sample column back to (elapsed_s, total_s, remaining_s) or None."""
+    if raw is None or raw == 'none':
+        return None
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if (type(data) is not dict or set(data) != {'elapsed', 'remaining', 'total'}
+            or any(type(data[key]) is not int or data[key] < 0 for key in ('elapsed', 'remaining', 'total'))):
+        return None
+    return (data['elapsed'], data['total'], data['remaining'])
+
+
 class ModelTurnAuthorityDenied(ProviderDenied):
     """A stored turn belongs to a different authority or profile."""
 
@@ -1327,21 +1359,31 @@ class ModelLedger:
 
     def bind_round_time_sample(self, grant, round_number, request_id, *, parent_message=None, sample):
         """Bind one round's sampled turn-time tuple (elapsed_s, total_s, remaining_s) or None
-        before building the provider payload, so any replay of the same round reuses the exact
-        same sample (including its absence) and preserves payload_digest."""
+        before building the provider payload, reading any durable sample already stored on the
+        PostgreSQL round row so replay after reopening the ledger preserves payload_digest."""
         binding = self.binding(grant)
+        subject, message = grant['owner']['subject'], grant['message']
+        existing = self.records.round((subject, message, round_number))
+        if existing is not None and existing['binding'] == binding and existing['request'] == request_id:
+            return _decode_time_sample(existing['time_sample'])
         samples = self.__dict__.setdefault('_round_time_samples', {})
         budgets = self.__dict__.setdefault('_turn_time_budgets', {})
-        round_key = (grant['owner']['subject'], grant['message'], binding, round_number, request_id)
+        round_key = (subject, message, binding, round_number, request_id)
         if round_key in samples:
             return samples[round_key]
         remaining_s = sample()
         if remaining_s is None:
             bound = None
         else:
-            turn_key = (grant['owner']['subject'], parent_message or grant['message'],
-                        grant['run'], grant['generation'], grant.get('run_deadline'))
-            total_s = budgets.setdefault(turn_key, remaining_s)
+            turn_message = parent_message or message
+            turn_key = (subject, turn_message, grant['run'], grant['generation'], grant.get('run_deadline'))
+            total_s = budgets.get(turn_key)
+            if total_s is None:
+                budget_reader = getattr(self.records, 'turn_time_budget', None)
+                row = budget_reader((subject, turn_message)) if callable(budget_reader) else None
+                earlier = _decode_time_sample(row['time_sample']) if row is not None else None
+                total_s = earlier[1] if earlier is not None else remaining_s
+                budgets[turn_key] = total_s
             if remaining_s > total_s:
                 total_s = budgets[turn_key] = remaining_s
             if len(budgets) > 256:
@@ -1507,7 +1549,7 @@ class ModelLedger:
                       base_cursor, transcript_start, transcript_end, round_limit,
                       outstanding_calls=(), input_receipts=(), declarations=None,
                       host_resolved=(), correction_limit=1, call_deployment=None,
-                      skipped_rounds=0, first_round=1):
+                      skipped_rounds=0, first_round=1, time_sample=_TIME_SAMPLE_UNSET):
         """Reserve one exact v2 round or return its durable replay status.
 
         ``round_limit`` is the turn's limit as the host admitted it. The first
@@ -1572,6 +1614,7 @@ class ModelLedger:
         input_receipts_text = json.dumps(
             input_receipt_values, sort_keys=True, separators=(',', ':'))
         payload_digest = hashlib.sha256(encode_context(payload)).hexdigest()
+        time_sample_text = _encode_time_sample(time_sample)
         subject, message = grant['owner']['subject'], grant['message']
         with self.transaction():
             turn = self.records.turn((subject, message))
@@ -1582,6 +1625,7 @@ class ModelLedger:
                         or old['payload_digest'] != payload_digest or old['reserved'] != amount
                         or old['audit_event'] != str(audit_event)
                         or old['performance_deployment'] != call_binding
+                        or old['time_sample'] != time_sample_text
                         or old['base_cursor'] != base_cursor
                         or old['transcript_start'] != transcript_start
                         or old['transcript_end'] != transcript_end
@@ -1653,7 +1697,7 @@ class ModelLedger:
             if skipped_rounds:
                 # The numbers between belong to other sequences of this turn (slice 9).
                 self.records.advance_turn((round_number, 'active', subject, message))
-            self.records.insert_round((subject, message, round_number, binding, request_id, request_digest, profile, payload_digest, amount, str(audit_event), base_cursor, transcript_start, transcript_end, declarations_text, declarations_digest, input_receipts_text, call_binding))
+            self.records.insert_round((subject, message, round_number, binding, request_id, request_digest, profile, payload_digest, amount, str(audit_event), base_cursor, transcript_start, transcript_end, declarations_text, declarations_digest, input_receipts_text, call_binding, time_sample_text))
             row = self.records.round((subject, message, round_number))
             return self._round_status(row, turn, True)
 
@@ -2608,10 +2652,11 @@ class ModelBroker:
         """Sample remaining turn time from the actual grant deadline and bind it for replay.
 
         Model guidance only: reflects the real grant cap and any tool wait before this round,
-        and retains the sampled tuple (or its absence) so replay preserves payload_digest."""
+        and retains the sampled tuple (or its absence) durably on the round row so replay
+        after reopening the ledger preserves payload_digest."""
         deadline = grant.get('run_deadline') if isinstance(grant, dict) else None
         if type(deadline) not in (int, float) or not math.isfinite(deadline) or type(round_number) is not int or round_number < 1:
-            return ''
+            return '', _TIME_SAMPLE_UNSET
 
         def sample():
             try:
@@ -2645,11 +2690,11 @@ class ModelBroker:
                     bound = (max(0, total_s - remaining_s), total_s, remaining_s)
                 local[round_key] = bound
         if bound is None:
-            return ''
+            return '', None
         elapsed_s, total_s, remaining_s = bound
         if total_s <= 0:
-            return ''
-        return f' Turn time: {elapsed_s}s elapsed of {total_s}s ({remaining_s}s remaining).'
+            return '', bound
+        return f' Turn time: {elapsed_s}s elapsed of {total_s}s ({remaining_s}s remaining).', bound
 
     def _record_reply_observation(self, round_number, decoded_bytes, text):
         try:
@@ -5991,9 +6036,10 @@ class ModelBroker:
         # guidance. Never append it to a tool result or infer provenance from
         # matching text supplied by a member. The fixed protocol in the host
         # instructions keeps cached prefixes and signed thinking unchanged.
+        turn_time_text, round_time_sample = self._turn_time_line(grant, round_number, request['request'])
         runtime = ((host_clock + '\n\n' if host_clock else '')
                    + f'Model round {round_number} of {round_limit}.'
-                   + self._turn_time_line(grant, round_number, request['request']))
+                   + turn_time_text)
         if notice:
             runtime += '\n\n' + notice
         # Haiku 5.5 took this last block for the member's message and left a request
@@ -6219,7 +6265,8 @@ class ModelBroker:
                 transcript_end=boundary, round_limit=round_limit, outstanding_calls=outstanding,
                 input_receipts=receipts, declarations=event_tools,
                 host_resolved=host_resolved, correction_limit=self.correction_limit,
-                call_deployment=round_calls.ledger_deployment() if round_calls is not None else None)
+                call_deployment=round_calls.ledger_deployment() if round_calls is not None else None,
+                time_sample=round_time_sample)
             self._mark('round_ledger_reserved')
             ledger_checked = True
             accepted = status['accepted']
