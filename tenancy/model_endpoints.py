@@ -400,7 +400,7 @@ def _binding_key(member, kind, base_url, use_key, model_key):
     return key
 
 
-def default_strict_tool_rules(kind, base_url, model, *, family=None):
+def default_strict_tool_rules(kind, base_url, model, *, family=None, thinking=None):
     """Default strict_tool_rules for a newly registered model endpoint (ADR 0289 section 6 amendment).
 
     Frontier thinking Anthropic models and OpenAI Responses API models start with strict tool rules
@@ -408,7 +408,7 @@ def default_strict_tool_rules(kind, base_url, model, *, family=None):
     models keep them on unless an administrator turns them off; existing endpoints are unchanged."""
     if kind == ModelEndpoint.Kind.ANTHROPIC:
         from workspaces.anthropic_model import thinking_required
-        return not (thinking_required(model) or family == 'claude-thinking')
+        return not (thinking_required(model, thinking) or family == 'claude-thinking')
     if kind == ModelEndpoint.Kind.OPENAI and _registered_base_url(kind, base_url) == OPENAI_API_BASE:
         from workspaces.model_family import resolve
         return resolve('openai-api', model, family or None).chat_completions
@@ -420,7 +420,7 @@ def register_model_endpoint(member, *, label, kind, base_url, model, context_tok
                             use_key=False, enabled=True, display_name="", model_key=None, effort="", probed=False,
                             prompt_cache=True, family="", reads_images=False, round_limit=0, run_seconds=0,
                             sampling=None, strict_tool_rules=None, skill_list="described", compact_at=0,
-                            cache_warmup=False, check_ending=False, correction_limit=0):
+                            cache_warmup=False, check_ending=False, correction_limit=0, probed_thinking=None):
     """Record a new immutable revision of one of the tenant's model endpoints.
 
     ADR 0199: `model_key` names the company key to bind, by id; its current
@@ -457,15 +457,13 @@ def register_model_endpoint(member, *, label, kind, base_url, model, context_tok
     round_limit, run_seconds = checked_turn_limits(round_limit or 0, run_seconds or 0)
     sampling = checked_sampling(sampling or {}) if sampling_kind(kind, _registered_base_url(kind, base_url)) else {}
     current = organization.model_endpoints.order_by('-revision').first()
-    resolved_strict = (default_strict_tool_rules(kind, base_url, model, family=family)
-                       if strict_tool_rules is None else (strict_tool_rules is not False))
     record = ModelEndpoint(
         organization=organization, revision=1 if current is None else current.revision + 1,
         label=label, display_name=display_name, kind=kind, base_url=base_url, model=model, context_tokens=context_tokens,
         max_output_tokens=max_output_tokens, key=key, enabled=enabled is True, effort=effort or "",
         prompt_cache=prompt_cache is not False, family=family or "", reads_images=reads_images is True,
         round_limit=round_limit, run_seconds=run_seconds, sampling=sampling,
-        strict_tool_rules=resolved_strict, skill_list=_skill_list(skill_list or "described"),
+        strict_tool_rules=strict_tool_rules is not False, skill_list=_skill_list(skill_list or "described"),
         compact_at=_compact_at(compact_at or 0), cache_warmup=cache_warmup is True,
         check_ending=check_ending is True, correction_limit=_correction_limit(correction_limit or 0),
         created_by=member)
@@ -477,6 +475,9 @@ def register_model_endpoint(member, *, label, kind, base_url, model, context_tok
         record.family = ""
     elif record.family and record.family not in {key for key, _ in BEHAVES_LIKE.get(dialect, ())}:
         raise ValidationError('Choose one of the listed models for Behaves like, or Default.')
+    if strict_tool_rules is None:
+        record.strict_tool_rules = default_strict_tool_rules(
+            record.kind, record.base_url, record.model, family=record.family, thinking=probed_thinking)
     if record.family:
         # A choice the model cannot run with, such as a family that forbids thinking for a model that
         # must think, is refused now rather than at its first turn.
