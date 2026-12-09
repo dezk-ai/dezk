@@ -23,7 +23,7 @@ type Snapshot = {hidden_cards?: string[]; extensions?: {offered: Offered}; secur
   logo_url: string | null;
   history: {when: string; who: string; what: string}[]};
 type OneTime = {kind: string; value: string} & Record<string, unknown>;
-type Reply = {security_preview?: SecurityPreview; snapshot?: Snapshot; notice?: string; error?: string; preview?: Record<string, unknown>;
+type Reply = {sign_in_again?: string; security_preview?: SecurityPreview; snapshot?: Snapshot; notice?: string; error?: string; preview?: Record<string, unknown>;
   one_time?: OneTime; redirect?: string; refused?: string[]} & Record<string, unknown>;
 type Form = (action: string, children: ReactNode, className?: string) => ReactNode;
 
@@ -416,6 +416,9 @@ function Security({api,csrf,initialNotice,initialError,onReady,embedded=false}: 
       if (response.ok && result.snapshot) setReviews({});
       if (response.ok && result.security_preview) setSecurityPreview(result.security_preview);
       if (response.ok && result.snapshot) setSecurityPreview(null);
+      // CASA 2.4.1: a sign-in policy change needs a recent sign-in; the page signs in again, then the change is repeated.
+      const again=result.sign_in_again;
+      if (!response.ok && typeof again==='string' && again.startsWith('/') && !again.startsWith('//')) {window.location.assign(again); return;}
       if (!response.ok) throw new Error(result.error||'The change was refused.');
       if (result.redirect) {window.location.assign(result.redirect); return;}
       if (result.snapshot) setData(result.snapshot);

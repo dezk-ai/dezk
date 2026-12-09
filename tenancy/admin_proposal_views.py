@@ -23,6 +23,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from . import recent_sign_in
 from .admin_command_service import MembershipPrincipal, TypedConfirmationRefused, confirm, discard, execute
 from .admin_commands import _ACTION_CODE, Action, AdminCommandError, Failure, _added, _added_map, _kinds, message as failure_message
 from .views import selected
@@ -292,6 +293,9 @@ def proposal(request, token):
     if set(request.POST) - {'csrfmiddlewaretoken', *(('typed_confirmation',) if typed_required else ())}:
         return _page(request, receipt, status=400, message=failure_message(Failure.INVALID_ARGUMENTS))
     typed = request.POST.get('typed_confirmation') if typed_required else None
+    if receipt['action'] == Action.SET_MEMBER_ROLES.value and not recent_sign_in.is_recent(request):
+        # CASA 2.4.1: a role change needs a recent sign-in, as on the People page; nothing is applied.
+        return recent_sign_in.refusal(request, request.path)
     try:
         stepped = receipt['action'] in CONFIRM_LOGINS
         with transaction.atomic() if stepped else nullcontext():

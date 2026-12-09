@@ -97,6 +97,7 @@ from .company_control_guards import denies as control_denies
 from .mcp_write_approvals import configured as mcp_write_approvals_configured
 from .hostname_policy import served_modes
 from .audit_sink import AuditUnavailable
+from . import recent_sign_in
 from .sign_in import ADMIN_SIGN_IN, PasswordSignInForm, available_memberships, method_reaches, sign_in_again
 from .company_logo import current as current_logo
 from .people import display_name
@@ -127,6 +128,9 @@ class PlatformLoginView(LoginView):
             from .activity import record_login
             record_login(self.request, 'login.started', 'password')
             auth_metric_outcome(self.request,'success')
+            # The code step returns to the page that asked for this sign-in (a sign-in again before a change).
+            from .sign_in_step import keep_next
+            keep_next(self.request, self.get_redirect_url())
             return redirect('second-factor')
         if current.is_authenticated and current.pk == user.pk:
             member = selected(self.request)
@@ -187,8 +191,12 @@ class PlatformLoginView(LoginView):
         from .sign_in import ENDED_REASONS, ended_text
         ended = self.request.GET.get('reason')
         if ended in ENDED_REASONS and not self.request.user.is_authenticated:
-            # The sign-in page says why the session ended.
+            # The sign-in page says why the session ended, and clears the session's stored items (CASA 6.6.1).
             context['auth_snapshot']['ended'] = ended_text(ended)
+            context['auth_snapshot']['clearStorage'] = True
+        elif ended == recent_sign_in.REASON and self.request.user.is_authenticated:
+            # CASA 2.4.1: a sensitive change sent this signed-in member here to sign in again.
+            context['auth_snapshot']['ended'] = recent_sign_in.MESSAGE
         return context
 
 
@@ -1781,7 +1789,11 @@ def sign_out(request):
         return render(request, 'tenancy/signed_out.html', {
             'auth_snapshot': {'mode': 'signed-out', 'loginUrl': reverse('login')},
         }, status=503)
-    return redirect('login')
+    # CASA 6.6.1: the sign-in page clears this browser's stored items of the session (``clearStorage``), and the
+    # browser drops its cached pages. A browser guard, not a security boundary.
+    response = redirect(reverse('login') + '?reason=signed-out')
+    response['Clear-Site-Data'] = '"cache"'
+    return response
 
 
 def _enrollment_denied_page(request):
@@ -2090,6 +2102,8 @@ def people_invitation_revoke(request):
 def people_roles(request):
     from .role_authoring import set_roles
     actor = _people_editor(request, C.ROLES)
+    if not recent_sign_in.is_recent(request):
+        return recent_sign_in.refusal(request, reverse('home'))
     try:
         if set(request.POST)-{'csrfmiddlewaretoken','membership','expected_role_revision','roles','acknowledged'} or any(len(request.POST.getlist(k))!=1 for k in request.POST):
             raise ValidationError('Invalid role-set fields.')
@@ -2109,6 +2123,8 @@ def people_roles(request):
 def people_ownership(request):
     from .role_authoring import set_roles
     actor = _people_editor(request, C.ROLES)
+    if not recent_sign_in.is_recent(request):
+        return recent_sign_in.refusal(request, reverse('home'))
     try:
         if set(request.POST)-{'csrfmiddlewaretoken','membership','expected_role_revision','enabled','acknowledged'} or any(len(request.POST.getlist(k))!=1 for k in request.POST):
             raise ValidationError('Invalid ownership fields.')
@@ -2181,6 +2197,8 @@ def _people_factor_reset(request):
                                        ).select_related('user').first()
     if target is None:
         raise Http404
+    if not recent_sign_in.is_recent(request):
+        return recent_sign_in.refusal(request, reverse('home'))
     try:
         sign_in_factor.reset(actor, target)
     except ValidationError as exc:

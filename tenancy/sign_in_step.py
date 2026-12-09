@@ -11,6 +11,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 
@@ -21,9 +22,26 @@ from .models import CohortInvitation
 from .password_identity import factor_memberships, factor_required
 from .audit_sink import AuditUnavailable
 from .session_limits import AUTH_LIMITS
-from .sign_in import address_throttled, client_address, method_of, record_failure, set_method, username_throttled
+from .sign_in import AUTH_AT, AUTH_SEEN, _now, address_throttled, client_address, code_throttled, method_of, record_failure, set_method, username_throttled
 
 METHOD = 'password_totp'
+# The page to return to after the code step: a local path that the sign-in page validated.
+NEXT = 'second_factor_next'
+
+
+def keep_next(request, target):
+    """Keep the validated return path of the password step for the code step; an empty one keeps nothing."""
+    request.session.pop(NEXT, None)
+    if target:
+        request.session[NEXT] = target
+
+
+def _next(request):
+    target = request.session.pop(NEXT, None)
+    if type(target) is str and url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()},
+                                                               require_https=request.is_secure()):
+        return target
+    return reverse('home')
 
 
 @sensitive_variables('uri', 'buffer')
@@ -62,6 +80,10 @@ def _finish(request):
     # request binds them to the company, which also lets a reset find this session.
     request.session.pop(AUTH_LIMITS, None)
     set_method(request, METHOD)
+    # The sign-in ends at this step, so its time counts from here (a sign-in again before a change, CASA 2.4.1).
+    now = _now()
+    request.session[AUTH_AT] = now
+    request.session[AUTH_SEEN] = now
     record_login(request, 'login.started', METHOD)
 
 
@@ -77,7 +99,7 @@ def second_factor(request):
     if method_of(request) != 'password' or not factor_required(user):
         return redirect('home')
     address = client_address(request)
-    if address_throttled(address) or username_throttled(user.get_username()):
+    if address_throttled(address) or username_throttled(user.get_username()) or code_throttled(user.get_username()):
         return _page(request, 'limited', status=429)
     code = request.POST.get('code', '').strip()
     try:
@@ -88,7 +110,7 @@ def second_factor(request):
                         else factor.use_recovery_code(user, code))
             if accepted:
                 _finish(request)
-                return redirect('home')
+                return redirect(_next(request))
             _refused(request)
             return _page(request, 'code', error='That code was not accepted.')
         if request.method != 'POST':
