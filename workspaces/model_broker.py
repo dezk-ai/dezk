@@ -2778,8 +2778,8 @@ class ModelBroker:
         for name, entry in host_tools.items():
             if (not isinstance(entry, dict)
                     or set(entry) - {'declaration', 'execute', 'action_class', 'observation_class',
-                                     'execution', 'programmatic_read', 'review', 'recover_invalid_arguments',
-                                     'result_file'}
+                                     'execution', 'programmatic_read', 'concurrent_read', 'review',
+                                     'recover_invalid_arguments', 'result_file'}
                     or not {'declaration', 'execute'} <= set(entry)
                     or not callable(entry['execute'])
                     or 'result_file' in entry and not callable(entry['result_file'])
@@ -2787,6 +2787,11 @@ class ModelBroker:
                     or entry.get('observation_class', 'host-read') not in OBSERVATION_CLASSES
                     or entry.get('execution', 'in-round') not in TABLE_EXECUTION_MODES
                     or type(entry.get('programmatic_read', False)) is not bool
+                    or type(entry.get('concurrent_read', False)) is not bool
+                    or entry.get('concurrent_read', False) and (
+                        entry.get('execution') != 'guest-called'
+                        or entry.get('review', 'broker') == 'executor'
+                        or 'result_file' in entry)
                     or type(entry.get('recover_invalid_arguments', False)) is not bool
                     or entry.get('recover_invalid_arguments', False) and (
                         entry.get('action_class') != 'connector'
@@ -2827,6 +2832,7 @@ class ModelBroker:
                        'execution': entry.get('execution', 'in-round'),
                        'review': entry.get('review', 'broker'),
                        **({'programmatic_read': True} if entry.get('programmatic_read') else {}),
+                       **({'concurrent_read': True} if entry.get('concurrent_read') else {}),
                        **({'recover_invalid_arguments': True}
                           if entry.get('recover_invalid_arguments') else {}),
                        # ADR 0129: dropping this lost every live result file
@@ -4637,7 +4643,8 @@ class ModelBroker:
             if tool['label'] in self.host_mcp_labels and name not in (self.host_tools or {}):
                 tools[name] = {'declaration': deepcopy(tool['declaration']), 'execute': execute(tool),
                                'action_class': 'connector', 'observation_class': 'host-read',
-                               'execution': 'guest-called', 'review': 'broker'}
+                               'execution': 'guest-called', 'review': 'broker',
+                               **({'concurrent_read': True} if tool.get('read') is True else {})}
         self._add_host_tools(tools)
 
     def _add_host_tools(self, tools):
@@ -5151,12 +5158,12 @@ class ModelBroker:
         return result
 
     def is_concurrent_read_host_tool(self, name):
-        """Whether a guest-called host tool is a pure read whose RPC may overlap sibling
-        read-only host tools in the same round before committing durably in call order."""
+        """Whether a guest-called host tool explicitly opted in as a pure, side-effect-free,
+        thread-safe read whose RPC may overlap sibling reads before committing in call order."""
         entry = (self.host_tools or {}).get(name)
         if entry is None or entry['execution'] != 'guest-called':
             return False
-        if entry.get('programmatic_read') is not True:
+        if entry.get('concurrent_read') is not True:
             return False
         if name in BROWSER_TOOL_NAMES or name == AGENT_MESSAGE_TOOL:
             return False
@@ -5221,7 +5228,6 @@ class ModelBroker:
             return {'cancelled': True}
         entry = prepared['entry']
         coerced = prepared['coerced_call']
-        invalid_arguments = False
         try:
             content = entry['execute'](
                 prepared['effect_grant'],
@@ -5231,8 +5237,9 @@ class ModelBroker:
             from .connector_tools import ConnectorArgumentsDenied
             if not entry.get('recover_invalid_arguments') or not isinstance(exc, ConnectorArgumentsDenied):
                 raise
-            content = self._argument_correction(prepared['execution_call']['name'], exc)
-            invalid_arguments = True
+            # Return the refusal error without mutating self.argument_refusals in the worker thread;
+            # commit_prepared_tool_call records it serially in call order only if the batch commits.
+            return {'argument_error': exc}
         except Exception as exc:
             raise ProviderDenied('Host tool execution unavailable.') from exc
         if cancelled is not None and cancelled.is_set():
@@ -5252,7 +5259,7 @@ class ModelBroker:
             content = validate_text(content, MAX_RECORD_BYTES)
         except ProviderDenied as exc:
             raise ProviderDenied('Host tool result invalid.') from exc
-        return {'content': content, 'invalid_arguments': invalid_arguments}
+        return {'content': content, 'invalid_arguments': False}
 
     def commit_prepared_tool_call(self, channel, request, prepared, executed):
         """Record one executed read-only host tool durably on the event loop in exact call order."""
@@ -5265,11 +5272,15 @@ class ModelBroker:
                     for wire in (self._bridge_call(item['record']),)]
         resolved = [item['record']['tool_call_id'] for item in records
                     if item.get('round') == round_number and item['record']['type'] == 'tool_result']
-        content = executed['content']
-        invalid_arguments = executed['invalid_arguments']
-        if not invalid_arguments:
-            self._note_refused_result(prepared['coerced_call']['name'], content)
-            content = repeat_skill_view(records, self._semantic_call(prepared['execution_call']), content)
+        if 'argument_error' in executed:
+            content = self._argument_correction(prepared['execution_call']['name'], executed['argument_error'])
+            invalid_arguments = True
+        else:
+            content = executed['content']
+            invalid_arguments = executed['invalid_arguments']
+            if not invalid_arguments:
+                self._note_refused_result(prepared['coerced_call']['name'], content)
+                content = repeat_skill_view(records, self._semantic_call(prepared['execution_call']), content)
         staged = {'type': 'staged', 'grant': grant, 'call': prepared['call'], 'wire_call': prepared['wire_call'],
                   'entry': prepared['entry'], 'execution_call': prepared['execution_call'], 'content': content,
                   'invalid_arguments': invalid_arguments, 'observed': observed, 'resolved': resolved,

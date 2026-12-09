@@ -88,7 +88,8 @@ def room_file_host_tools(executor):
     if not isinstance(executor, RoomFileToolExecutor):
         raise ProviderDenied('Room file tool executor unavailable.')
     return {name: {'declaration': _declaration(name, spec), 'execute': executor.execute,
-                   'action_class': 'automation', 'execution': 'guest-called'}
+                   'action_class': 'automation', 'execution': 'guest-called',
+                   **({'concurrent_read': True} if name in ('room.files.list', 'room.files.read') else {})}
             for name, spec in DECLARATIONS.items()}
 
 

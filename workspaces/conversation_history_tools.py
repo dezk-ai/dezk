@@ -75,4 +75,5 @@ def conversation_history_host_tools(executor):
         'action_class': 'connector',
         'execution': 'guest-called',
         'programmatic_read': True,
+        'concurrent_read': True,
     }}

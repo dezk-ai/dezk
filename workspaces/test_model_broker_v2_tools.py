@@ -681,10 +681,14 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         _o, read_tools = self.host_tools(execute=read_exec, name='connector.gmail.read')
         read_tools['connector.gmail.read']['execution'] = 'guest-called'
         read_tools['connector.gmail.read']['programmatic_read'] = True
+        read_tools['connector.gmail.read']['concurrent_read'] = True
         read_tools['connector.gmail.read']['declaration']['function']['parameters']['properties'] = {
             'tag': {'type': 'string', 'description': 'tag'}}
         read_tools['connector.gmail.read']['declaration']['function']['parameters']['required'] = ['tag']
-        all_tools = {**tools, **read_tools}
+        _o2, non_opt_in = self.host_tools(execute=read_exec, name='connector.gmail.serial_read')
+        non_opt_in['connector.gmail.serial_read']['execution'] = 'guest-called'
+        non_opt_in['connector.gmail.serial_read']['programmatic_read'] = True
+        all_tools = {**tools, **read_tools, **non_opt_in}
         wrapper = {'name': 'connector.gmail.write',
                    'arguments': {'operation': 'send', 'to': 'someone@example.invalid', 'labels': '["a", "b"]',
                                  'count': '2', 'draft': 'true', 'note': 'not a list'}}
@@ -712,13 +716,29 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         }])
         # The record still keeps the exact wrapper the provider saw.
         self.assertEqual(self.records[0]['record']['bridge_name'], 'tool_call')
-        # Non-read and result_file host tools stay serial; programmatic_read host tools prepare serially,
-        # execute concurrently, and commit durably in exact call order.
+        # Explicit concurrent_read=True opt-in is required: programmatic_read alone stays serial,
+        # and invalid concurrent_read entries (result_file or in-round) are refused at table check.
         self.assertFalse(broker.is_concurrent_read_host_tool('connector.gmail.write'))
+        self.assertFalse(broker.is_concurrent_read_host_tool('connector.gmail.serial_read'))
         self.assertTrue(broker.is_concurrent_read_host_tool('connector.gmail.read'))
-        broker.host_tools['connector.gmail.read']['result_file'] = lambda _cid: None
-        self.assertFalse(broker.is_concurrent_read_host_tool('connector.gmail.read'))
-        del broker.host_tools['connector.gmail.read']['result_file']
+        with self.assertRaises(ProviderDenied):
+            broker._host_tools_checked({
+                'bad': {**read_tools['connector.gmail.read'],
+                        'declaration': self.declaration('bad'), 'result_file': lambda _cid: None}})
+        with self.assertRaises(ProviderDenied):
+            broker._host_tools_checked({
+                'bad': {**read_tools['connector.gmail.read'],
+                        'declaration': self.declaration('bad'), 'execution': 'in-round'}})
+        # _host_mcp_tools marks only read=True remote MCP tools with concurrent_read=True.
+        broker.host_mcp_call = lambda *_a, **_k: '{}'
+        broker.host_mcp_labels = frozenset({'docs'})
+        broker.native_mcp_tools = {
+            'mcp__docs__get': {'label': 'docs', 'read': True, 'declaration': self.declaration('mcp__docs__get')},
+            'mcp__docs__put': {'label': 'docs', 'read': False, 'declaration': self.declaration('mcp__docs__put')},
+        }
+        broker._host_mcp_tools('trusted')
+        self.assertTrue(broker.is_concurrent_read_host_tool('mcp__docs__get'))
+        self.assertFalse(broker.is_concurrent_read_host_tool('mcp__docs__put'))
         req2 = self.request(round_number=2, segment=[], tools=request['tools'])
         term2 = await broker.respond_v2('trusted', req2, deliver=self.deliver)
         self.assertEqual(term2['outcome'], 'tool_results_required')
@@ -728,6 +748,18 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
               'call_id': c1, 'name': 'tool_call', 'arguments': w1}
         p0 = broker.prepare_tool_call('trusted', f0)
         p1 = broker.prepare_tool_call('trusted', f1)
+        # Phase 2 returns ConnectorArgumentsDenied without mutating broker.argument_refusals;
+        # Phase 3 records the refusal only when committing in call order.
+        from .connector_tools import ConnectorArgumentsDenied
+        bad_prepared = {
+            **p0,
+            'entry': {**p0['entry'], 'recover_invalid_arguments': True,
+                      'execute': lambda *_a: (_ for _ in ()).throw(ConnectorArgumentsDenied('bad arg'))},
+        }
+        refusals_before = list(broker.argument_refusals)
+        bad_exec = broker.execute_prepared_tool_call(bad_prepared)
+        self.assertIn('argument_error', bad_exec)
+        self.assertEqual(broker.argument_refusals, refusals_before)
         with ThreadPoolExecutor(max_workers=2) as pool:
             e0, e1 = list(pool.map(broker.execute_prepared_tool_call, (p0, p1)))
         ev0 = broker.commit_prepared_tool_call('trusted', f0, p0, e0)
