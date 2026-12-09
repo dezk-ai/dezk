@@ -1968,13 +1968,14 @@ class BotEffectsService:
             if 'severity' in request:
                 alert_severity = checked_alert_severity(request['severity'])
             request = {k: v for k, v in request.items() if k not in ('text', 'markdown', 'severity')}
-        problem_cat = problem_sum = problem_tl = problem_cid = None
+        problem_cat = problem_cid = None
         if action == 'routine.problem':
             from .routine_problem_tools import problem_call_id, problem_category, problem_summary, problem_tool
             problem_cat = problem_category(request.get('category'))
-            problem_sum = problem_summary(request.get('summary'))
+            # The summary and the tool are checked here; the record keeps only the category and the call.
+            problem_summary(request.get('summary'))
             if 'tool' in request:
-                problem_tl = problem_tool(request['tool'])
+                problem_tool(request['tool'])
             if 'call_id' in request:
                 problem_cid = problem_call_id(request['call_id'])
             request = {k: v for k, v in request.items() if k not in ('category', 'summary', 'tool', 'call_id')}
