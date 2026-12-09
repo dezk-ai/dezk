@@ -63,7 +63,9 @@ class AlertViewTests(TestCase):
     def test_sign_out_ends_this_sessions_devices_even_when_the_notifier_is_down(self, rpc, revoke):
         digest = hashlib.sha256(self.client.session.session_key.encode()).hexdigest()
         response = self.client.post(reverse('logout'))
-        self.assertEqual(response.status_code, 302)
+        # CASA 6.6.1: the browser drops cached pages, and the sign-in page clears the session's stored items.
+        self.assertEqual((response['Location'], response['Clear-Site-Data']), (reverse('login') + '?reason=signed-out', '"cache"'))
+        self.assertTrue(self.client.get(response['Location']).context['auth_snapshot']['clearStorage'])
         self.assertEqual(rpc.call_args.args[1], {'action': 'alerts.end', 'owner': self.owner, 'session': digest})
 
     @patch('tenancy.alert_views.rpc', return_value={'ended': 2})

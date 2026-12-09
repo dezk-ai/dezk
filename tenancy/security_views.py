@@ -19,6 +19,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from . import company_logo
+from . import recent_sign_in
 from . import security_setup as setup
 from .browser_automation import newest_profile
 from .computer_features import (apps_enabled as inbound_apps_enabled, disable_inbound_apps, enable_inbound_apps,
@@ -34,6 +35,8 @@ from workspaces.firecracker import ProviderDenied
 # docs/editions.md amendment of 2026-11-26: the open Security page actions. Any other action exists only where
 # an offered feature group lists it (tenancy.edition_features), and the named part ``security_page`` of the providers
 # registry does it; an action that is neither answers 404.
+# CASA 2.4.1 (owner 2026-12-09): the sign-in policy actions of this page; an extension checks its own.
+SIGN_IN_AGAIN_ACTIONS = frozenset({'authenticator-on', 'authenticator-off'})
 OPEN_ACTIONS = frozenset({'operations-policy-initialize', 'security-settings-preview', 'security-profile-apply', 'logo',
                           'logo-remove', 'invite', 'authenticator-on', 'authenticator-off', 'inbound-apps-enable',
                           'inbound-apps-disable', 'inbound-app-stop', 'mcp-read-only-attest'})
@@ -180,6 +183,9 @@ def security(request):
     # docs/editions.md: an action that is not open and that no offered feature group lists does not exist.
     if action not in OPEN_ACTIONS:
         require_page_action(action)
+    if action in SIGN_IN_AGAIN_ACTIONS and not recent_sign_in.is_recent(request):
+        # CASA 2.4.1: a sign-in policy change needs a recent sign-in; nothing is changed.
+        return recent_sign_in.refusal(request, reverse('security'), json=api)
     try:
         if action not in OPEN_ACTIONS:
             outcome = _extension_action(request, member, action, post, api)

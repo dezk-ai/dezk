@@ -1295,7 +1295,7 @@ export function startApp(container: HTMLElement, options: Options) {
     catch (_) { return failed(); }
     if (response.status === 401) {
       const body = await response.json().catch(() => ({}));
-      location.assign(typeof body.login_url === 'string' && body.login_url.startsWith('/') ? body.login_url : options.loginUrl);
+      location.assign(typeof body.login_url === 'string' && /^\/(?![/\\])/.test(body.login_url) ? body.login_url : options.loginUrl);
       return;
     }
     if (!response.ok) return failed();
