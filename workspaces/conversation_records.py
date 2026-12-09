@@ -143,6 +143,10 @@ class ConversationOperation(Enum):
     ROUTINE_PROBLEM_SELECT = (
         'SELECT id, outcome, target FROM tenant_activity WHERE tenant_activity.tenant=%(tenant)s AND '
         "subject=%(p0)s AND conversation=%(p1)s AND message=%(p2)s AND operation='routine.problem' ORDER BY id")
+    ROUTINE_PROBLEMS_FOR_MESSAGES = (
+        'SELECT message, outcome, recorded_at FROM tenant_activity WHERE tenant_activity.tenant=%(tenant)s AND '
+        "subject=%(p0)s AND conversation=%(p1)s AND operation='routine.problem' AND message IN (SELECT value "
+        'FROM json_array_elements_text(CAST(%(p2)s AS json)) AS items(value)) ORDER BY id')
     RECORD_PAUSED_ALERT_SELECT = (
         'SELECT 1 FROM tenant_activity WHERE tenant_activity.tenant=%(tenant)s AND subject=%(p0)s AND '
         "conversation=%(p1)s AND message=%(p2)s AND operation='turn.paused' AND outcome IN (SELECT value "

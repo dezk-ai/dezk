@@ -2372,6 +2372,7 @@ class BotEffectsService:
                             # Closed, content-free operator telemetry; never logs tenant summary or tool text.
                             print(f'routine-problem: category={problem_cat} count={result["count"]}',
                                   file=sys.stderr, flush=True)
+                            self.content.changed(owner, conversation)
                 elif action == 'personal_skill.draft':
                     # ADR 0202 /learn: an inactive draft bound to this run's owner, bot, and
                     # conversation from the grant. It writes nothing on the computer; only the

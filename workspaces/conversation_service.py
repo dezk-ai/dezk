@@ -1869,15 +1869,25 @@ class ConversationService:
                 if not store.active(owner['subject'], request['conversation'], default_bot=default):
                     raise ProviderDenied('Content access denied.')
                 self.reconcile_schedules(owner, store)
+                if action == 'schedules':
+                    result = self.schedules.list(owner, request['conversation'])
+                    fired = self.schedules.latest_messages(owner, request['conversation'])
+                    if fired:
+                        problems = store.routine_problems(owner['subject'], request['conversation'],
+                                                          list(fired.values()))
+                        for item in result:
+                            message = fired.get(item['id'])
+                            if message is not None and message in problems:
+                                item['problem'] = problems[message]
+                    if self.rooms is not None:
+                        # ADR 0133, 2026-10-11: where a routine posts, and whether its owner approved it.
+                        for item in result:
+                            if (room := self.rooms.relay_view(owner['tenant'], owner['subject'], item['id'])) is not None:
+                                item['room'] = room
             finally:
                 store.close()
             if action == 'schedules':
-                result = self.schedules.list(owner, request['conversation'])
-                if self.rooms is not None:
-                    # ADR 0133, 2026-10-11: where a routine posts, and whether its owner approved it.
-                    for item in result:
-                        if (room := self.rooms.relay_view(owner['tenant'], owner['subject'], item['id'])) is not None:
-                            item['room'] = room
+                pass
             elif action == 'schedule_room':
                 result = self.schedule_room(owner, request)
             elif action in ('schedule_preview', 'schedule_edit'):

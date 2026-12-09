@@ -1046,6 +1046,30 @@ class ConversationStore:
             self.record_activity(subject, 'routine.problem', category, conversation, message, target=call_id)
             return {'reported': True, 'category': category, 'count': len(existing) + 1}, True
 
+    def routine_problems(self, subject, conversation, messages):
+        """ADR 0306: closed problem counts and categories recorded in tenant_activity for each
+        given message of this owner's conversation. Metadata only; needs no conversation key."""
+        from .routine_problem_tools import CATEGORIES
+        from .schedule_store import rfc3339
+        subject, conversation = identifier(subject), identifier(conversation)
+        unique = list(dict.fromkeys(identifier(item) for item in messages))
+        if not unique:
+            return {}
+        rows = self.records.execute(
+            Op.ROUTINE_PROBLEMS_FOR_MESSAGES, (subject, conversation, json.dumps(unique))).fetchall()
+        grouped = {}
+        for message, category, recorded_at in rows:
+            if category not in CATEGORIES:
+                continue
+            entry = grouped.setdefault(message, {'count': 0, 'categories': [], 'latest': recorded_at})
+            entry['count'] += 1
+            if category not in entry['categories']:
+                entry['categories'].append(category)
+            if recorded_at > entry['latest']:
+                entry['latest'] = recorded_at
+        return {message: {'count': item['count'], 'categories': item['categories'], 'at': rfc3339(item['latest'])}
+                for message, item in grouped.items()}
+
     # ADR 0131: the outcome of a paused scheduled turn's alert row, for each cause, and the
     # outcomes of the earlier alerts of the turn that suppress it.
     # docs/editions.md: an extension's stop of a scheduled run adds its own cause
