@@ -140,7 +140,13 @@ class _ChildTranscript:
 
 
 class _SerializedTransport:
-    """Serialize overlapping streams on a single-active-stream transport that lacks ``for_child``."""
+    """Serialize overlapping streams on a single-active-stream transport or shared host gate.
+
+    The lock stays held through stream close, background reader drain/settlement, and gate
+    release (including on output validation errors, early consumer close, and cancellation),
+    so the next sibling never calls a shared single-operation gate while the previous reader's
+    terminal or release operation is still in flight.
+    """
 
     def __init__(self, transport, lock):
         self._transport = transport
@@ -151,8 +157,26 @@ class _SerializedTransport:
 
     async def events(self, payload, credential):
         async with self._lock:
-            async for event in self._transport.events(payload, credential):
-                yield event
+            stream = self._transport.events(payload, credential)
+            try:
+                async for event in stream:
+                    yield event
+            finally:
+                try:
+                    await stream.aclose()
+                finally:
+                    settle = getattr(self._transport, 'settle', None)
+                    stop = getattr(self._transport, 'stop_readers', None)
+                    if callable(settle):
+                        try:
+                            if not await settle() and callable(stop):
+                                await stop()
+                        except asyncio.CancelledError:
+                            if callable(stop):
+                                await stop()
+                            raise
+                    elif callable(stop):
+                        await stop()
 
 
 def _child_transport(transport):

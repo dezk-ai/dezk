@@ -299,16 +299,38 @@ class EndpointTransportTests(IsolatedAsyncioTestCase):
         self.assertIsNot(remote_child, remote_parent)
         self.assertEqual(remote_child.endpoint, remote_parent.endpoint)
         self.assertIn(remote_child, remote_parent._child_transports)
-        class SingleOpGate:
+        import asyncio
+        from .async_host_gate import AsyncHostGate, GateCompletion
+        class SingleOpGate(AsyncHostGate):
             def __init__(self):
-                self.in_use = False
-            def acquire(self): pass
-            def attempted(self): pass
-            def terminal(self): pass
-            def release(self): pass
-            def idle(self): return True
-            def close(self): pass
-        loopback_parent = EndpointOllamaTransport(endpoint(base_url='http://127.0.0.1:11434'), gate=SingleOpGate())
+                self.in_op = False
+                self.held = False
+                self.order = []
+            async def _run(self, name, delay=0.0):
+                if self.in_op:
+                    raise ProviderDenied('Local model admission unavailable.')
+                self.in_op = True
+                try:
+                    if delay:
+                        await asyncio.sleep(delay)
+                    if name == 'acquire':
+                        if self.held:
+                            raise ProviderDenied('Local model admission unavailable.')
+                        self.held = True
+                    elif name == 'release':
+                        self.held = False
+                    self.order.append(name)
+                    return GateCompletion(name, len(self.order))
+                finally:
+                    self.in_op = False
+            async def acquire(self): return await self._run('acquire')
+            async def attempted(self): return await self._run('attempted')
+            async def terminal(self): return await self._run('terminal', delay=0.01)
+            async def release(self): return await self._run('release', delay=0.01)
+            async def idle(self): return not self.held
+            async def close(self): pass
+        shared_gate = SingleOpGate()
+        loopback_parent = EndpointOllamaTransport(endpoint(base_url='http://127.0.0.1:11434'), gate=shared_gate)
         loopback_a = _child_transport(loopback_parent)
         loopback_b = _child_transport(loopback_parent)
         self.assertIsInstance(loopback_a, _SerializedTransport)
@@ -317,6 +339,67 @@ class EndpointTransportTests(IsolatedAsyncioTestCase):
         self.assertIsInstance(loopback_a._transport, EndpointOllamaTransport)
         self.assertIs(loopback_a._transport.gate, loopback_parent.gate)
         self.assertEqual(len(loopback_parent._child_transports), 2)
+        # Error-before-release and early-close must both hold the serialization lock until the
+        # background reader finishes draining and releases the shared single-operation host gate.
+        def fake_events(child_transport, *, mode):
+            async def _events(_payload, _credential):
+                await child_transport._gate.acquire()
+                await child_transport._gate.attempted()
+                q = asyncio.Queue()
+                async def _reader():
+                    try:
+                        if mode == 'error':
+                            await q.put(ProviderDenied('Synthetic output error.'))
+                            await asyncio.sleep(0.02)
+                        elif mode == 'early':
+                            await q.put({'type': 'response.output_text.delta', 'delta': 'part'})
+                            await asyncio.sleep(0.02)
+                        else:
+                            await q.put({'type': 'response.completed'})
+                        await child_transport._gate.terminal()
+                    finally:
+                        await child_transport._gate.release()
+                        q.put_nowait(None)
+                task = asyncio.create_task(_reader())
+                child_transport._readers.add(task)
+                task.add_done_callback(child_transport._readers.discard)
+                while True:
+                    item = await q.get()
+                    if item is None:
+                        return
+                    if isinstance(item, BaseException):
+                        raise item
+                    yield item
+            return _events
+        loopback_a._transport.events = fake_events(loopback_a._transport, mode='error')
+        loopback_b._transport.events = fake_events(loopback_b._transport, mode='ok')
+        async def consume_error():
+            with self.assertRaisesRegex(ProviderDenied, 'Synthetic output error'):
+                async for _ in loopback_a.events({}, None):
+                    pass
+        async def consume_ok():
+            return [ev async for ev in loopback_b.events({}, None)]
+        _, got_b = await asyncio.gather(consume_error(), consume_ok())
+        self.assertEqual(got_b, [{'type': 'response.completed'}])
+        self.assertEqual(shared_gate.order,
+                         ['acquire', 'attempted', 'terminal', 'release',
+                          'acquire', 'attempted', 'terminal', 'release'])
+        # Early consumer close on child A also waits for reader cleanup and gate release before child B acquires.
+        shared_gate.order.clear()
+        loopback_a._transport.events = fake_events(loopback_a._transport, mode='early')
+        loopback_b._transport.events = fake_events(loopback_b._transport, mode='ok')
+        async def consume_early():
+            stream = loopback_a.events({}, None)
+            try:
+                first = await anext(stream)
+                self.assertEqual(first['type'], 'response.output_text.delta')
+            finally:
+                await stream.aclose()
+        _, got_b2 = await asyncio.gather(consume_early(), consume_ok())
+        self.assertEqual(got_b2, [{'type': 'response.completed'}])
+        self.assertEqual(shared_gate.order,
+                         ['acquire', 'attempted', 'terminal', 'release',
+                          'acquire', 'attempted', 'terminal', 'release'])
 
     async def test_the_llama_preflight_checks_the_model_path_without_a_pinned_build(self):
         from .model_endpoint_transport import llama_transport
