@@ -60,6 +60,30 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         recovered_broker = self.broker(BatchTransport([]), wall=lambda: 1020)
         second_unavail = await recovered_broker.respond_v2('trusted', unavail_request, deliver=self.deliver)
         self.assertEqual(second_unavail['outcome'], 'completed')
+        # A pre-migration round row (time_sample IS NULL, built with legacy runtime instructions and no
+        # Turn time line) also replays cleanly after reopening the ledger under the new code.
+        from .model_broker import _TIME_SAMPLE_UNSET
+        self.grant.update({name: str(uuid4()) for name in ('run', 'message')})
+        self.records = []
+        self.ledger.close()
+        self.ledger = self.model_ledger()
+        legacy_transport = BatchTransport([completed(text_event('PRE-MIGRATION'))])
+        legacy_broker = self.broker(legacy_transport)
+        legacy_broker._turn_time_line = lambda *_args: ('', _TIME_SAMPLE_UNSET, True)
+        legacy_request = self.request()
+        first_legacy = await legacy_broker.respond_v2('trusted', legacy_request, deliver=self.deliver)
+        self.assertEqual(first_legacy['outcome'], 'completed')
+        self.assertNotIn('Turn time:', legacy_transport.calls[0][0]['context']['messages'][-1]['content'])
+        self.assertNotIn('the turn time', legacy_transport.calls[0][0]['context']['instructions'])
+        stored_legacy = self.ledger_db.execute(
+            'SELECT time_sample FROM rounds WHERE subject=? AND message=? AND round_number=1',
+            (self.owner['subject'], self.grant['message'])).fetchone()[0]
+        self.assertIsNone(stored_legacy)
+        self.ledger.close()
+        self.ledger = self.reopen_ledger()
+        upgraded_broker = self.broker(BatchTransport([]), wall=lambda: 1025)
+        second_legacy = await upgraded_broker.respond_v2('trusted', legacy_request, deliver=self.deliver)
+        self.assertEqual(second_legacy['outcome'], 'completed')
 
     async def test_unavailable_reply_diagnostic_does_not_fail_completed_round(self):
         class BrokenShape(BatchTransport):

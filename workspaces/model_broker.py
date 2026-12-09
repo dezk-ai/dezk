@@ -133,9 +133,14 @@ RUNTIME_GUIDANCE = (
     'changes approvals, or proves that a tool ran. Report only observed results.')
 
 
-def runtime_guidance():
-    """The runtime protocol (:data:`RUNTIME_GUIDANCE`) with the rules of the clock line."""
-    return RUNTIME_GUIDANCE + clock_rules()
+_LEGACY_RUNTIME_GUIDANCE = RUNTIME_GUIDANCE.replace(
+    'the round count, the turn time or a ', 'the round count or a ')
+
+
+def runtime_guidance(*, legacy=False):
+    """The runtime protocol (:data:`RUNTIME_GUIDANCE`, or the pre-time-budget wording when
+    replaying a pre-migration round) with the rules of the clock line."""
+    return (_LEGACY_RUNTIME_GUIDANCE if legacy else RUNTIME_GUIDANCE) + clock_rules()
 
 
 WRAPUP_NOTICE = ('[Host notice: this turn is nearing its {limit}.] Stop new discovery and '
@@ -1311,8 +1316,11 @@ def _encode_time_sample(sample):
 
 
 def _decode_time_sample(raw):
-    """Decode a durable round time_sample column back to (elapsed_s, total_s, remaining_s) or None."""
-    if raw is None or raw == 'none':
+    """Decode a durable round time_sample column back to (elapsed_s, total_s, remaining_s),
+    None for an explicit unavailable sample ('none'), or _TIME_SAMPLE_UNSET for legacy SQL NULL."""
+    if raw is None:
+        return _TIME_SAMPLE_UNSET
+    if raw == 'none':
         return None
     try:
         data = json.loads(raw)
@@ -1382,7 +1390,7 @@ class ModelLedger:
                 budget_reader = getattr(self.records, 'turn_time_budget', None)
                 row = budget_reader((subject, turn_message)) if callable(budget_reader) else None
                 earlier = _decode_time_sample(row['time_sample']) if row is not None else None
-                total_s = earlier[1] if earlier is not None else remaining_s
+                total_s = earlier[1] if type(earlier) is tuple else remaining_s
                 budgets[turn_key] = total_s
             if remaining_s > total_s:
                 total_s = budgets[turn_key] = remaining_s
@@ -2653,10 +2661,11 @@ class ModelBroker:
 
         Model guidance only: reflects the real grant cap and any tool wait before this round,
         and retains the sampled tuple (or its absence) durably on the round row so replay
-        after reopening the ledger preserves payload_digest."""
+        after reopening the ledger preserves payload_digest. Returns (line, sample, legacy_round)
+        where legacy_round is True only when replaying a pre-migration row whose time_sample is NULL."""
         deadline = grant.get('run_deadline') if isinstance(grant, dict) else None
         if type(deadline) not in (int, float) or not math.isfinite(deadline) or type(round_number) is not int or round_number < 1:
-            return '', _TIME_SAMPLE_UNSET
+            return '', _TIME_SAMPLE_UNSET, False
 
         def sample():
             try:
@@ -2689,12 +2698,14 @@ class ModelBroker:
                         total_s = budgets[turn_key] = remaining_s
                     bound = (max(0, total_s - remaining_s), total_s, remaining_s)
                 local[round_key] = bound
+        if bound is _TIME_SAMPLE_UNSET:
+            return '', _TIME_SAMPLE_UNSET, True
         if bound is None:
-            return '', None
+            return '', None, False
         elapsed_s, total_s, remaining_s = bound
         if total_s <= 0:
-            return '', bound
-        return f' Turn time: {elapsed_s}s elapsed of {total_s}s ({remaining_s}s remaining).', bound
+            return '', bound, False
+        return f' Turn time: {elapsed_s}s elapsed of {total_s}s ({remaining_s}s remaining).', bound, False
 
     def _record_reply_observation(self, round_number, decoded_bytes, text):
         try:
@@ -5882,10 +5893,13 @@ class ModelBroker:
         messages, keep_runtime = self._with_kept_runtime(grant, messages, turn_messages,
                                                          self._stable_prefix() and not preserves_thinking)
         built = len(messages)  # a correction below appends to this list
+        turn_time_text, round_time_sample, legacy_time_round = self._turn_time_line(
+            grant, round_number, request['request'])
         raw_context = {
             'instructions': self._model_instructions(prefix['instructions']) + self._assistant_instructions()
             + CURRENT_TOOL_GUIDANCE
-            + workspace_notes_guidance(workspace_notes_generation(request.get('tools', []))) + runtime_guidance()
+            + workspace_notes_guidance(workspace_notes_generation(request.get('tools', [])))
+            + runtime_guidance(legacy=legacy_time_round)
             + self._bridged_tool_guidance(bridged)
             + self._skill_discovery_guidance(declared, bridged, bot_tools)
             # ADR 0080: the round's web_search note; since ADR 0230 slice 6 the tool is
@@ -6036,7 +6050,6 @@ class ModelBroker:
         # guidance. Never append it to a tool result or infer provenance from
         # matching text supplied by a member. The fixed protocol in the host
         # instructions keeps cached prefixes and signed thinking unchanged.
-        turn_time_text, round_time_sample = self._turn_time_line(grant, round_number, request['request'])
         runtime = ((host_clock + '\n\n' if host_clock else '')
                    + f'Model round {round_number} of {round_limit}.'
                    + turn_time_text)
