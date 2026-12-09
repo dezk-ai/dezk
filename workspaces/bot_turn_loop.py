@@ -91,11 +91,15 @@ class TurnLoop:
 
     def __init__(self, turn, tools, *, round_limit, respond, run_guest_tool, run_host_tool, respond_child=None,
                  run_child_host_tool=None, run_note_tool=None, run_todo_tool=None, host_called=None,
-                 run_context_tool=None, correction_limit=None, final_continuation=None):
+                 run_context_tool=None, correction_limit=None, final_continuation=None,
+                 run_host_tool_batch=None, run_child_host_tool_batch=None, host_read_batchable=None):
         self.turn, self.tools = turn, tools
         self.round_limit = round_limit  # The broker's bound limit; the turn event names none.
         self.respond, self.run_guest_tool, self.run_host_tool = respond, run_guest_tool, run_host_tool
         self.respond_child, self.run_child_host_tool = respond_child, run_child_host_tool
+        self.run_host_tool_batch = run_host_tool_batch
+        self.run_child_host_tool_batch = run_child_host_tool_batch
+        self.host_read_batchable = host_read_batchable
         self.run_note_tool = run_note_tool
         self.run_todo_tool = run_todo_tool
         self.run_context_tool = run_context_tool
@@ -165,15 +169,23 @@ class TurnLoop:
             segment = await self._run_round_calls(
                 calls, host_results,
                 host_tool=lambda child_call: self.run_child_host_tool(call['id'], index, child_call, request),
+                host_tool_batch=(
+                    (lambda batch: self.run_child_host_tool_batch(call['id'], index, batch, request))
+                    if self.run_child_host_tool_batch is not None else None),
+                host_batchable=(
+                    (lambda child_call: self.host_read_batchable(child_call, delegation=(call['id'], index)))
+                    if self.host_read_batchable is not None else None),
                 round_number=child_round, task_id=f'child-{index}', delegation=(call['id'], index),
             )
         return {**entry, 'api_calls': api_calls, 'duration_seconds': round(time.monotonic() - started, 2)}
 
-    async def _run_round_calls(self, calls, host_results, *, host_tool, allow_delegate=False, **guest_options):
+    async def _run_round_calls(self, calls, host_results, *, host_tool, host_tool_batch=None, host_batchable=None,
+                               allow_delegate=False, **guest_options):
         """Run one round's tool calls, overlapping contiguous read-only calls while preserving
         exact call order and keeping every non-read-only call as a serial barrier."""
         segment = []
         read_batch = []
+        host_read_batch = []
 
         async def run_read_one(original, target):
             content = await self.guest_or_note(target, **guest_options)
@@ -203,11 +215,23 @@ class TurnLoop:
                         pass
                 raise
 
+        async def flush_host_reads():
+            if not host_read_batch:
+                return
+            batch = list(host_read_batch)
+            host_read_batch.clear()
+            if len(batch) == 1 or host_tool_batch is None:
+                for item in batch:
+                    await host_tool(item)
+                return
+            await host_tool_batch(batch)
+
         for item in calls:
             if item['id'] in host_results:
                 continue
             inner = local_call(item)
             if inner is not None:
+                await flush_host_reads()
                 if inner['name'] in CONCURRENT_READ_ONLY_TOOLS:
                     read_batch.append((item, inner))
                     continue
@@ -216,21 +240,28 @@ class TurnLoop:
                 continue
             if item['name'] in BRIDGE_BY_NAME or self.host_called(item['name']):
                 await flush_reads()
+                if host_tool_batch is not None and host_batchable is not None and host_batchable(item):
+                    host_read_batch.append(item)
+                    continue
+                await flush_host_reads()
                 await host_tool(item)
                 continue
             if allow_delegate and item['name'] == DELEGATE_TASK:
                 await flush_reads()
+                await flush_host_reads()
                 # The children take rounds, so the parent's next round comes after them.
                 content = await self.run_delegation(item)
                 segment.append({'role': 'tool', 'tool_call_id': item['id'], 'name': item['name'],
                                 'content': recorded(content, item['name'])})
                 continue
+            await flush_host_reads()
             if item['name'] in CONCURRENT_READ_ONLY_TOOLS:
                 read_batch.append((item, item))
                 continue
             await flush_reads()
             segment.append(await run_read_one(item, item))
         await flush_reads()
+        await flush_host_reads()
         return segment
 
     async def run_delegation(self, call):
@@ -294,6 +325,10 @@ class TurnLoop:
             segment = await self._run_round_calls(
                 calls, host_results,
                 host_tool=lambda item: self.run_host_tool(item, request),
+                host_tool_batch=(
+                    (lambda batch: self.run_host_tool_batch(batch, request))
+                    if self.run_host_tool_batch is not None else None),
+                host_batchable=self.host_read_batchable,
                 allow_delegate=True,
             )
             self.round += 1

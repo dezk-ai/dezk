@@ -657,11 +657,46 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
             for name, kind in (
                 ('operation', 'string'), ('to', 'string'), ('labels', 'array'), ('count', 'integer'),
                 ('draft', 'boolean'), ('note', 'array'))}
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        ready, release = threading.Event(), threading.Event()
+        entered = []
+        entered_lock = threading.Lock()
+
+        def read_exec(_grant, _req, call):
+            tag = call['arguments']['tag']
+            with entered_lock:
+                entered.append(tag)
+                if len(entered) == 2:
+                    ready.set()
+            if not ready.wait(2.0):
+                raise AssertionError('concurrent host reads did not overlap')
+            if tag == 'first':
+                if not release.wait(2.0):
+                    raise AssertionError('concurrent host read release timed out')
+            else:
+                release.set()
+            return f'read:{tag}'
+
+        _o, read_tools = self.host_tools(execute=read_exec, name='connector.gmail.read')
+        read_tools['connector.gmail.read']['execution'] = 'guest-called'
+        read_tools['connector.gmail.read']['programmatic_read'] = True
+        read_tools['connector.gmail.read']['declaration']['function']['parameters']['properties'] = {
+            'tag': {'type': 'string', 'description': 'tag'}}
+        read_tools['connector.gmail.read']['declaration']['function']['parameters']['required'] = ['tag']
+        all_tools = {**tools, **read_tools}
         wrapper = {'name': 'connector.gmail.write',
                    'arguments': {'operation': 'send', 'to': 'someone@example.invalid', 'labels': '["a", "b"]',
                                  'count': '2', 'draft': 'true', 'note': 'not a list'}}
-        transport = BatchTransport([completed(tool_event(call_id, 'tool_call', wrapper))])
-        broker = self.broker(transport, host_tools=tools)
+        c0, c1 = str(uuid4()), str(uuid4())
+        w0 = {'name': 'connector.gmail.read', 'arguments': {'tag': 'first'}}
+        w1 = {'name': 'connector.gmail.read', 'arguments': {'tag': 'second'}}
+        transport = BatchTransport([
+            completed(tool_event(call_id, 'tool_call', wrapper)),
+            completed(tool_event(c0, 'tool_call', w0, sequence=0), tool_event(c1, 'tool_call', w1, sequence=1)),
+            completed({'type': 'response.output_text.delta', 'sequence_number': 0, 'delta': 'all read'}),
+        ])
+        broker = self.broker(transport, host_tools=all_tools)
         request = self.request(tools=[self.declaration(name) for name in (
             'tool_search', 'tool_describe', 'tool_call')])
         terminal = await broker.respond_v2('trusted', request, deliver=self.deliver)
@@ -677,6 +712,30 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         }])
         # The record still keeps the exact wrapper the provider saw.
         self.assertEqual(self.records[0]['record']['bridge_name'], 'tool_call')
+        # Non-read and result_file host tools stay serial; programmatic_read host tools prepare serially,
+        # execute concurrently, and commit durably in exact call order.
+        self.assertFalse(broker.is_concurrent_read_host_tool('connector.gmail.write'))
+        self.assertTrue(broker.is_concurrent_read_host_tool('connector.gmail.read'))
+        broker.host_tools['connector.gmail.read']['result_file'] = lambda _cid: None
+        self.assertFalse(broker.is_concurrent_read_host_tool('connector.gmail.read'))
+        del broker.host_tools['connector.gmail.read']['result_file']
+        req2 = self.request(round_number=2, segment=[], tools=request['tools'])
+        term2 = await broker.respond_v2('trusted', req2, deliver=self.deliver)
+        self.assertEqual(term2['outcome'], 'tool_results_required')
+        f0 = {'operation': 'tool.call', 'schema': 1, 'request': req2['request'], 'round': 2,
+              'call_id': c0, 'name': 'tool_call', 'arguments': w0}
+        f1 = {'operation': 'tool.call', 'schema': 1, 'request': req2['request'], 'round': 2,
+              'call_id': c1, 'name': 'tool_call', 'arguments': w1}
+        p0 = broker.prepare_tool_call('trusted', f0)
+        p1 = broker.prepare_tool_call('trusted', f1)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            e0, e1 = list(pool.map(broker.execute_prepared_tool_call, (p0, p1)))
+        ev0 = broker.commit_prepared_tool_call('trusted', f0, p0, e0)
+        ev1 = broker.commit_prepared_tool_call('trusted', f1, p1, e1)
+        self.assertEqual((ev0['result']['content'], ev1['result']['content']), ('read:first', 'read:second'))
+        term3 = await broker.respond_v2('trusted', self.request(round_number=3, segment=[], tools=request['tools']),
+                                        deliver=self.deliver)
+        self.assertEqual(term3['outcome'], 'completed')
 
     async def test_tool_search_wrapper_returns_correction_for_direct_guest_tool(self):
         call_id = str(uuid4())

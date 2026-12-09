@@ -5150,6 +5150,132 @@ class ModelBroker:
         self.check(channel, grant)
         return result
 
+    def is_concurrent_read_host_tool(self, name):
+        """Whether a guest-called host tool is a pure read whose RPC may overlap sibling
+        read-only host tools in the same round before committing durably in call order."""
+        entry = (self.host_tools or {}).get(name)
+        if entry is None or entry['execution'] != 'guest-called':
+            return False
+        if entry.get('programmatic_read') is not True:
+            return False
+        if name in BROWSER_TOOL_NAMES or name == AGENT_MESSAGE_TOOL:
+            return False
+        if callable(entry.get('result_file')):
+            return False
+        return True
+
+    def prepare_tool_call(self, channel, request):
+        """Validate and admit one guest-called host tool on the event loop before threaded execution."""
+        if not callable(self.agent_context) or not callable(self.agent_append):
+            raise ProviderDenied('Model v2 content path unavailable.')
+        validate_tool_call(request)
+        grant = self.check(channel)
+        if request['round'] >= self.turn_round_limit(grant):
+            from .denials import NoEffectDiagnosticDenied
+            raise NoEffectDiagnosticDenied('tool-round-limit')
+        from .denials import NoEffectDiagnosticDenied
+        context = self._turn_context(grant)
+        records = context['records']
+        round_number = request['round']
+        rounds = [wrapper.get('round') for wrapper in records]
+        if not rounds or rounds[-1] != round_number:
+            raise NoEffectDiagnosticDenied('tool-call-unavailable')
+        replayed = self._replayed_tool_result(records, request)
+        if replayed is not None:
+            return replayed
+        outstanding_calls = self._outstanding(records)
+        if not any(call['id'] == request['call_id'] for call in outstanding_calls):
+            raise NoEffectDiagnosticDenied('tool-call-unavailable')
+        outstanding = [(wire['id'], wire['name'], wire['arguments'])
+                       for call in outstanding_calls
+                       for wire in (self._bridge_call(call),)]
+        validate_tool_call(request, outstanding=outstanding)
+        call = next(item for item in outstanding_calls if item['id'] == request['call_id'])
+        wire_call = self._bridge_call(call)
+        execution_call = call
+        entry = (self.host_tools or {}).get(execution_call['name'])
+        bot = self._bot_record(context)
+        bot_tools = _bot_tools(bot)
+        if entry is None or entry['execution'] != 'guest-called':
+            raise NoEffectDiagnosticDenied('tool-not-admitted')
+        if ('bridge_name' in call and bot_tools is not None
+                and execution_call['name'] not in set(bot_tools)):
+            raise NoEffectDiagnosticDenied('tool-not-admitted')
+        self.ledger.host_result_admissible(grant, request, call['id'])
+        semantic = self._semantic_call(execution_call)
+        from .model_protocol import coerced_arguments
+        declared = ((entry.get('declaration') or {}).get('function') or {}).get('parameters')
+        coerced = {**semantic, 'arguments': coerced_arguments(semantic.get('arguments'), declared)}
+        if (getattr(self, '_read_only_turn', False) and entry.get('programmatic_read') is not True
+                and not (coerced['name'] == AGENT_MESSAGE_TOOL and getattr(self, '_read_only_messages', False))):
+            raise NoEffectDiagnosticDenied('tool-not-admitted')
+        if self.observations is not None:
+            self.observations.require(grant['generation'], entry['observation_class'])
+        return {'type': 'prepared', 'grant': grant, 'effect_grant': self._effect_grant(grant),
+                'call': call, 'wire_call': wire_call, 'entry': entry, 'execution_call': execution_call,
+                'coerced_call': coerced, 'round': round_number, 'request': request['request']}
+
+    def execute_prepared_tool_call(self, prepared, *, cancelled=None):
+        """Execute a prepared read-only host tool RPC in a worker thread with no broker mutation."""
+        if cancelled is not None and cancelled.is_set():
+            return {'cancelled': True}
+        entry = prepared['entry']
+        coerced = prepared['coerced_call']
+        invalid_arguments = False
+        try:
+            content = entry['execute'](
+                prepared['effect_grant'],
+                {'request': prepared['request'], 'round': prepared['round']},
+                deepcopy(coerced))
+        except ProviderDenied as exc:
+            from .connector_tools import ConnectorArgumentsDenied
+            if not entry.get('recover_invalid_arguments') or not isinstance(exc, ConnectorArgumentsDenied):
+                raise
+            content = self._argument_correction(prepared['execution_call']['name'], exc)
+            invalid_arguments = True
+        except Exception as exc:
+            raise ProviderDenied('Host tool execution unavailable.') from exc
+        if cancelled is not None and cancelled.is_set():
+            return {'cancelled': True}
+        try:
+            oversize = isinstance(content, str) and len(content.encode('utf-8')) > MAX_RECORD_BYTES
+        except UnicodeError:
+            oversize = False
+        if oversize:
+            from .browser_console import browser_refusal
+            content = browser_refusal(
+                f'The {coerced["name"]} call ran, but its result was larger than '
+                f'{MAX_RECORD_BYTES // 1024} KiB, so it was not kept. If the call changed something, '
+                'check that before you do it again. Ask for less: a smaller max, a shorter period or '
+                'one part of the page.', ran=True)
+        try:
+            content = validate_text(content, MAX_RECORD_BYTES)
+        except ProviderDenied as exc:
+            raise ProviderDenied('Host tool result invalid.') from exc
+        return {'content': content, 'invalid_arguments': invalid_arguments}
+
+    def commit_prepared_tool_call(self, channel, request, prepared, executed):
+        """Record one executed read-only host tool durably on the event loop in exact call order."""
+        grant = prepared['grant']
+        self.check(channel, grant)
+        round_number = prepared['round']
+        records = self._turn_context(grant)['records']
+        observed = [(wire['id'], wire['name']) for item in records
+                    if item.get('round') == round_number and item['record']['type'] == 'tool_call'
+                    for wire in (self._bridge_call(item['record']),)]
+        resolved = [item['record']['tool_call_id'] for item in records
+                    if item.get('round') == round_number and item['record']['type'] == 'tool_result']
+        content = executed['content']
+        invalid_arguments = executed['invalid_arguments']
+        if not invalid_arguments:
+            self._note_refused_result(prepared['coerced_call']['name'], content)
+            content = repeat_skill_view(records, self._semantic_call(prepared['execution_call']), content)
+        staged = {'type': 'staged', 'grant': grant, 'call': prepared['call'], 'wire_call': prepared['wire_call'],
+                  'entry': prepared['entry'], 'execution_call': prepared['execution_call'], 'content': content,
+                  'invalid_arguments': invalid_arguments, 'observed': observed, 'resolved': resolved,
+                  'records': records, 'round': round_number, 'result_file': None}
+        return self.finish_tool_call(channel, request, staged)
+
     def call_tool(self, channel, request):
         """Serve one guest-called host tool; a whole-result file is not offered."""
         staged = self.stage_tool_call(channel, request)
