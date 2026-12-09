@@ -1018,6 +1018,34 @@ class ConversationStore:
                     (self._last_activity_id, text, markdown, severity))
         return {'queued': True}
 
+    def record_routine_problem(self, subject, conversation, message, category, *, call_id=None, limit=None):
+        """ADR 0306: atomically record one scheduled-turn problem report in tenant_activity,
+        enforcing the per-turn cap and idempotency by call_id."""
+        from .routine_problem_tools import MAX_REPORTS_PER_TURN, problem_call_id, problem_category
+        category = problem_category(category)
+        if call_id is not None:
+            call_id = problem_call_id(call_id)
+        if limit is None:
+            limit = MAX_REPORTS_PER_TURN
+        if type(limit) is not int or not 1 <= limit <= MAX_REPORTS_PER_TURN:
+            raise ProviderDenied('Invalid routine problem limit.')
+        with self.transaction(conversation=conversation):
+            if self.terminal_exists(subject, conversation, message):
+                raise ProviderDenied('Finished turn cannot report a problem.')
+            if not self.records.execute(Op.REQUEST_BOT_ALERT_SELECT, (subject, conversation, message)).fetchone():
+                raise ProviderDenied('Routine turn not found.')
+            existing = self.records.execute(Op.ROUTINE_PROBLEM_SELECT, (subject, conversation, message)).fetchall()
+            if call_id is not None:
+                for index, row in enumerate(existing, 1):
+                    if row[2] == call_id:
+                        if row[1] != category:
+                            raise ProviderDenied('Conflicting routine problem call.')
+                        return {'reported': True, 'category': category, 'count': index}, False
+            if len(existing) >= limit:
+                return {'reported': False, 'reason': 'limit-reached'}, False
+            self.record_activity(subject, 'routine.problem', category, conversation, message, target=call_id)
+            return {'reported': True, 'category': category, 'count': len(existing) + 1}, True
+
     # ADR 0131: the outcome of a paused scheduled turn's alert row, for each cause, and the
     # outcomes of the earlier alerts of the turn that suppress it.
     # docs/editions.md: an extension's stop of a scheduled run adds its own cause
@@ -1409,7 +1437,7 @@ class ConversationStore:
     # of the conversation. A row of another operation is not a turn's own event: the expiry keeps it and the pages
     # do not read it.
     TURN_OPERATIONS = ('turn.submitted', 'turn.started', 'turn.finished', 'turn.clarification', 'turn.paused',
-                       'bot.alert')
+                       'bot.alert', 'routine.problem')
 
     def _turn_times(self, subject, conversation, messages, operation='turn.finished'):
         """When each turn finished, from its turn.finished record; None while it

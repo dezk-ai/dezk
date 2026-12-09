@@ -264,6 +264,8 @@ DELEGATE_TASK_HOST_TOOLS_DECLARATION = json.loads(json.dumps(DELEGATE_TASK_DECLA
 CHILD_BLOCKED_HOST_TOOLS = DELEGATE_BLOCKED_TOOLS | frozenset({
     # They address the member directly.
     "desktop.alert", "file.show",
+    # ADR 0306: unattended routine problem reporting belongs to the main scheduled turn only.
+    "routine.report_problem",
     # They change the bot's persistent configuration, as memory does.
     "bot.propose_instructions", "personal_skills.draft",
 })

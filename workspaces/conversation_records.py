@@ -140,6 +140,9 @@ class ConversationOperation(Enum):
     REQUEST_BOT_ALERT_INSERT = (
         'UPDATE tenant_activity SET alert_text=%(p1)s,alert_markdown=%(p2)s,alert_severity=%(p3)s WHERE '
         'tenant=%(tenant)s AND id=%(p0)s')
+    ROUTINE_PROBLEM_SELECT = (
+        'SELECT id, outcome, target FROM tenant_activity WHERE tenant_activity.tenant=%(tenant)s AND '
+        "subject=%(p0)s AND conversation=%(p1)s AND message=%(p2)s AND operation='routine.problem' ORDER BY id")
     RECORD_PAUSED_ALERT_SELECT = (
         'SELECT 1 FROM tenant_activity WHERE tenant_activity.tenant=%(tenant)s AND subject=%(p0)s AND '
         "conversation=%(p1)s AND message=%(p2)s AND operation='turn.paused' AND outcome IN (SELECT value "
