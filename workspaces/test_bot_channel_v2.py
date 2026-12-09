@@ -1492,6 +1492,155 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         self.assertTrue(turn_web_exited.is_set())
         self.assertEqual(turn_cancel_sources, [])
 
+        # Contiguous read-only host tools (connector/remote MCP reads) overlap their threaded RPCs
+        # and commit durable results in exact call order, with mutating host tools as serial barriers.
+        hr_b1_ready, hr_b1_release = threading.Event(), threading.Event()
+        hr_b2_ready, hr_b2_release = threading.Event(), threading.Event()
+        hr_b1_started, hr_b2_started, hr_commits = [], [], []
+        hr_lock = threading.Lock()
+        mcp_read_decl = {'type': 'function', 'function': {'name': 'mcp_read', 'parameters': {'type': 'object'}}}
+        mcp_write_decl = {'type': 'function', 'function': {'name': 'mcp_write', 'parameters': {'type': 'object'}}}
+
+        class ParallelHostReadBroker(Driven):
+            host_tools = {'mcp_read': {}, 'mcp_write': {}}
+
+            def __init__(self, reader):
+                super().__init__(reader)
+                self.ids = [str(uuid4()) for _ in range(5)]
+
+            def host_mcp_tool(self, name):
+                return name in ('mcp_read', 'mcp_write')
+
+            def is_concurrent_read_host_tool(self, name):
+                return name == 'mcp_read'
+
+            def prepare_tool_call(self, channel, frame):
+                return {'type': 'prepared', 'frame': frame}
+
+            def execute_prepared_tool_call(self, prepared, *, cancelled=None):
+                tag = prepared['frame']['arguments']['tag']
+                if tag in ('r0', 'r1'):
+                    with hr_lock:
+                        hr_b1_started.append(tag)
+                        if len(hr_b1_started) == 2:
+                            hr_b1_ready.set()
+                    if not hr_b1_ready.wait(2.0):
+                        raise AssertionError('host read batch 1 did not overlap')
+                    if tag == 'r0' and not hr_b1_release.wait(2.0):
+                        raise AssertionError('host read batch 1 release timed out')
+                    if tag == 'r1':
+                        hr_b1_release.set()
+                else:
+                    with hr_lock:
+                        hr_b2_started.append(tag)
+                        if len(hr_b2_started) == 2:
+                            hr_b2_ready.set()
+                    if not hr_b2_ready.wait(2.0):
+                        raise AssertionError('host read batch 2 did not overlap')
+                    if tag == 'r2' and not hr_b2_release.wait(2.0):
+                        raise AssertionError('host read batch 2 release timed out')
+                    if tag == 'r3':
+                        hr_b2_release.set()
+                return {'content': f'host:{tag}', 'invalid_arguments': False}
+
+            def commit_prepared_tool_call(self, channel, frame, prepared, executed):
+                hr_commits.append(frame['arguments']['tag'])
+                return build_tool_result_event(frame['request'], frame['round'], frame['call_id'], frame['name'],
+                                               executed['content'], observed_calls=[(frame['call_id'], frame['name'])])
+
+            def call_tool(self, channel, frame):
+                hr_commits.append(frame['arguments']['tag'])
+                return build_tool_result_event(frame['request'], frame['round'], frame['call_id'], frame['name'],
+                                               f"host:{frame['arguments']['tag']}",
+                                               observed_calls=[(frame['call_id'], frame['name'])])
+
+            async def respond_v2(self, channel, request, *, deliver):
+                self.calls.append(request)
+                if request['round'] == 1:
+                    seen_ids = []
+                    for cid, name, tag in (
+                        (self.ids[0], 'mcp_read', 'r0'),
+                        (self.ids[1], 'mcp_read', 'r1'),
+                        (self.ids[2], 'mcp_write', 'w'),
+                        (self.ids[3], 'mcp_read', 'r2'),
+                        (self.ids[4], 'mcp_read', 'r3'),
+                    ):
+                        await deliver(build_tool_call_event(
+                            request['request'], 1, cid, name, {'tag': tag},
+                            declared_tools=[mcp_read_decl, mcp_write_decl], observed_call_ids=list(seen_ids)))
+                        seen_ids.append(cid)
+                    return build_terminal_event(request['request'], 1, 'tool_results_required')
+                await deliver(build_text_event(request['request'], 2, 'done'))
+                return build_terminal_event(request['request'], 2, 'completed')
+
+        hr_reader, hr_writer = asyncio.StreamReader(), Writer()
+        hr_reader.feed_data(encoded(acknowledgement(descriptor))
+                            + encoded(build_tool_catalog([*LOCAL_TOOL_DECLARATIONS, *BRIDGE_DECLARATIONS])))
+        self.assertEqual(
+            await serve_turn_v2(hr_reader, hr_writer, ParallelHostReadBroker(hr_reader), 'host-bound', turn_seconds=3),
+            'completed')
+        self.assertTrue(hr_b1_ready.is_set())
+        self.assertTrue(hr_b2_ready.is_set())
+        self.assertEqual(hr_commits, ['r0', 'r1', 'w', 'r2', 'r3'])
+
+        # Turn cancellation during a concurrent read-only host batch keeps worker ownership until exit
+        # and commits zero partial results.
+        hc_entered, hc_release, hc_exited = threading.Event(), threading.Event(), threading.Event()
+        hc_in_flight, hc_commits = [], []
+        hc_cancelled_seen = asyncio.Event()
+
+        class HostCancelBroker(ParallelHostReadBroker):
+            def execute_prepared_tool_call(self, prepared, *, cancelled=None):
+                tag = prepared['frame']['arguments']['tag']
+                try:
+                    with hr_lock:
+                        hc_in_flight.append(tag)
+                        if len(hc_in_flight) == 2:
+                            hc_entered.set()
+                    if cancelled is None or not cancelled.wait(2.0):
+                        raise AssertionError('host read batch cancellation not signaled')
+                    loop_ref.call_soon_threadsafe(hc_cancelled_seen.set)
+                    if not hc_release.wait(2.0):
+                        raise AssertionError('host read cancel release timed out')
+                    return {'cancelled': True}
+                finally:
+                    with hr_lock:
+                        if tag in hc_in_flight:
+                            hc_in_flight.remove(tag)
+                        if not hc_in_flight:
+                            hc_exited.set()
+
+            def commit_prepared_tool_call(self, channel, frame, prepared, executed):
+                hc_commits.append(frame['call_id'])
+                return super().commit_prepared_tool_call(channel, frame, prepared, executed)
+
+            async def respond_v2(self, channel, request, *, deliver):
+                c0, c1 = str(uuid4()), str(uuid4())
+                await deliver(build_tool_call_event(
+                    request['request'], 1, c0, 'mcp_read', {'tag': 'c0'}, declared_tools=[mcp_read_decl]))
+                await deliver(build_tool_call_event(
+                    request['request'], 1, c1, 'mcp_read', {'tag': 'c1'},
+                    declared_tools=[mcp_read_decl], observed_call_ids=[c0]))
+                return build_terminal_event(request['request'], 1, 'tool_results_required')
+
+        hc_reader, hc_writer = asyncio.StreamReader(), Writer()
+        hc_reader.feed_data(encoded(acknowledgement(descriptor))
+                            + encoded(build_tool_catalog([*LOCAL_TOOL_DECLARATIONS, *BRIDGE_DECLARATIONS])))
+        hc_task = asyncio.create_task(serve_turn_v2(
+            hc_reader, hc_writer, HostCancelBroker(hc_reader), 'host-bound', turn_seconds=3))
+        self.assertTrue(await asyncio.to_thread(hc_entered.wait, 2.0))
+        hc_task.cancel()
+        await asyncio.wait_for(hc_cancelled_seen.wait(), 2.0)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        self.assertFalse(hc_task.done())
+        self.assertFalse(hc_exited.is_set())
+        hc_release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await hc_task
+        self.assertTrue(hc_exited.is_set())
+        self.assertEqual(hc_commits, [])
+
     async def test_round_limit_terminal_is_checked_against_the_turns_bound_limit(self):
         # The relay checks each terminal against the broker's bound limit; the turn event names none.
         for limit, final, allowed in ((2, 'round_limit', True), (8, 'round_limit', False),

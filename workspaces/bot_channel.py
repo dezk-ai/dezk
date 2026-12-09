@@ -443,6 +443,49 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
         resolved_call_ids.append(event['result']['tool_call_id'])
         await (emit or send)(event)
 
+    async def serve_host_read_batch(target, frames, declared_tools, observed_call_ids, observed_calls,
+                                    resolved_call_ids, emit=None):
+        """Prepare a batch of read-only host tools serially, execute their RPCs concurrently with
+        shielded thread ownership on cancellation/error, and commit durable results in call order."""
+        prepared = [(frame, target.prepare_tool_call(channel, frame)) for frame in frames]
+        cancelled = threading.Event()
+        works = []
+        work_indices = []
+        for idx, (_frame, item) in enumerate(prepared):
+            if item.get('type') == 'prepared':
+                works.append(asyncio.ensure_future(
+                    asyncio.to_thread(target.execute_prepared_tool_call, item, cancelled=cancelled)))
+                work_indices.append(idx)
+        executed_by_index = {}
+        if works:
+            try:
+                results = await asyncio.gather(*[asyncio.shield(work) for work in works])
+            except BaseException:
+                cancelled.set()
+                while any(not work.done() for work in works):
+                    try:
+                        await asyncio.gather(*[asyncio.shield(work) for work in works if not work.done()],
+                                             return_exceptions=True)
+                    except BaseException:
+                        pass
+                raise
+            for idx, outcome in zip(work_indices, results):
+                executed_by_index[idx] = outcome
+        for idx, (frame, item) in enumerate(prepared):
+            request_id, round_number = frame['request'], frame['round']
+            if item.get('type') == 'tool_result':
+                event = item
+            else:
+                event = target.commit_prepared_tool_call(channel, frame, item, executed_by_index[idx])
+            validate_host_event(
+                event, declared_tools=declared_tools, observed_call_ids=observed_call_ids,
+                observed_calls=observed_calls, resolved_call_ids=resolved_call_ids)
+            if (event.get('type') != 'tool_result' or event.get('request') != request_id
+                    or event.get('round') != round_number):
+                raise ProviderDenied('Tool result conflicts with guest round.')
+            resolved_call_ids.append(event['result']['tool_call_id'])
+            await (emit or send)(event)
+
     async def receive_request():
         """Consume identity-free guest observations before the next request."""
         nonlocal last_observation_sequence
@@ -676,6 +719,26 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
         # ADR 0263: a tool that the host runs itself needs no computer, and a running one stays out of it.
         host_called = getattr(broker, 'host_mcp_tool', None)
 
+        def _batchable_host_read(target, call, *, child=False):
+            if target is None or not all(callable(getattr(target, name, None)) for name in (
+                    'is_concurrent_read_host_tool', 'prepare_tool_call',
+                    'execute_prepared_tool_call', 'commit_prepared_tool_call')):
+                return False
+            called = _called_tool(call)
+            if not called or copy_tool(called, copies) or needs_guest(called):
+                return False
+            if not child:
+                hosted = callable(host_called) and host_called(called)
+                if not hosted and getattr(broker, 'runner_host_calls', False) and writer is not None:
+                    return False
+            return bool(target.is_concurrent_read_host_tool(called))
+
+        def host_read_batchable(call, *, delegation=None):
+            if delegation is None:
+                return _batchable_host_read(broker, call)
+            child_entry = (getattr(broker, '_delegations', None) or {}).get(delegation) or {}
+            return _batchable_host_read(child_entry.get('broker'), call, child=True)
+
         async def run_host_tool(call, request):
             # A runner that passes host calls on lets a copy tool stream its file and a whole
             # result reach the workspace; the host records the result either way.
@@ -694,6 +757,12 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             await serve_tool_call(broker, frame, round_state['declared'],
                                   [item[0] for item in round_state['calls']], round_state['calls'],
                                   round_state['resolved'], emit=ignore_event)
+
+        async def run_host_tool_batch(calls, request):
+            frames = [build_tool_call(request['request'], request['round'], call) for call in calls]
+            await serve_host_read_batch(broker, frames, round_state['declared'],
+                                        [item[0] for item in round_state['calls']], round_state['calls'],
+                                        round_state['resolved'], emit=ignore_event)
 
         async def ignore_event(_event):
             return None
@@ -724,6 +793,25 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             if copy_tool(_called_tool(frame['call']), copies):
                 raise ProviderDenied('This host-driven turn asks for a feature that is not built yet.')
             await serve_delegated_tool(frame, emit=ignore_event)
+
+        async def run_child_host_tool_batch(call_id, index, calls, request):
+            delegate_frames = [
+                build_delegate_tool_frame(call_id, index, build_tool_call(request['request'], request['round'], call))
+                for call in calls
+            ]
+            targets = [broker.delegated_tool_broker(channel, item) for item in delegate_frames]
+            target = targets[0]
+            if any(item is not target for item in targets):
+                raise ProviderDenied('Tool call conflicts with delegated round.')
+            lane = child_lanes.get((call_id, index))
+            inner_frames = [item['call'] for item in delegate_frames]
+            if lane is None or any(
+                    inner['request'] != lane['request'] or inner['round'] != lane['round']
+                    for inner in inner_frames):
+                raise ProviderDenied('Tool call conflicts with delegated round.')
+            await serve_host_read_batch(target, inner_frames, lane['tools'],
+                                        [item[0] for item in lane['calls']], lane['calls'],
+                                        lane['resolved'], emit=ignore_event)
 
         async def run_note_tool(call):
             return broker.note_call(channel, call['name'], call['arguments'])
@@ -758,6 +846,9 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
                                          if callable(getattr(broker, 'is_correction_limit_final', None)) else None),
                                      run_host_tool=run_host_tool, respond_child=respond_child,
                                      run_child_host_tool=run_child_host_tool,
+                                     run_host_tool_batch=run_host_tool_batch,
+                                     run_child_host_tool_batch=run_child_host_tool_batch,
+                                     host_read_batchable=host_read_batchable,
                                      run_todo_tool=broker.todo_call if getattr(broker, 'todo_call', None) else None,
                                      run_note_tool=run_note_tool if getattr(broker, 'host_notes', False) else None,
                                      host_called=host_called,

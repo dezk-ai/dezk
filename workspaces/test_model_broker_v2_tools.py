@@ -657,11 +657,50 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
             for name, kind in (
                 ('operation', 'string'), ('to', 'string'), ('labels', 'array'), ('count', 'integer'),
                 ('draft', 'boolean'), ('note', 'array'))}
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        ready, release = threading.Event(), threading.Event()
+        entered = []
+        entered_lock = threading.Lock()
+
+        def read_exec(_grant, _req, call):
+            tag = call['arguments']['tag']
+            with entered_lock:
+                entered.append(tag)
+                if len(entered) == 2:
+                    ready.set()
+            if not ready.wait(2.0):
+                raise AssertionError('concurrent host reads did not overlap')
+            if tag == 'first':
+                if not release.wait(2.0):
+                    raise AssertionError('concurrent host read release timed out')
+            else:
+                release.set()
+            return f'read:{tag}'
+
+        _o, read_tools = self.host_tools(execute=read_exec, name='connector.gmail.read')
+        read_tools['connector.gmail.read']['execution'] = 'guest-called'
+        read_tools['connector.gmail.read']['programmatic_read'] = True
+        read_tools['connector.gmail.read']['concurrent_read'] = True
+        read_tools['connector.gmail.read']['declaration']['function']['parameters']['properties'] = {
+            'tag': {'type': 'string', 'description': 'tag'}}
+        read_tools['connector.gmail.read']['declaration']['function']['parameters']['required'] = ['tag']
+        _o2, non_opt_in = self.host_tools(execute=read_exec, name='connector.gmail.serial_read')
+        non_opt_in['connector.gmail.serial_read']['execution'] = 'guest-called'
+        non_opt_in['connector.gmail.serial_read']['programmatic_read'] = True
+        all_tools = {**tools, **read_tools, **non_opt_in}
         wrapper = {'name': 'connector.gmail.write',
                    'arguments': {'operation': 'send', 'to': 'someone@example.invalid', 'labels': '["a", "b"]',
                                  'count': '2', 'draft': 'true', 'note': 'not a list'}}
-        transport = BatchTransport([completed(tool_event(call_id, 'tool_call', wrapper))])
-        broker = self.broker(transport, host_tools=tools)
+        c0, c1 = str(uuid4()), str(uuid4())
+        w0 = {'name': 'connector.gmail.read', 'arguments': {'tag': 'first'}}
+        w1 = {'name': 'connector.gmail.read', 'arguments': {'tag': 'second'}}
+        transport = BatchTransport([
+            completed(tool_event(call_id, 'tool_call', wrapper)),
+            completed(tool_event(c0, 'tool_call', w0, sequence=0), tool_event(c1, 'tool_call', w1, sequence=1)),
+            completed({'type': 'response.output_text.delta', 'sequence_number': 0, 'delta': 'all read'}),
+        ])
+        broker = self.broker(transport, host_tools=all_tools)
         request = self.request(tools=[self.declaration(name) for name in (
             'tool_search', 'tool_describe', 'tool_call')])
         terminal = await broker.respond_v2('trusted', request, deliver=self.deliver)
@@ -677,6 +716,58 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         }])
         # The record still keeps the exact wrapper the provider saw.
         self.assertEqual(self.records[0]['record']['bridge_name'], 'tool_call')
+        # Explicit concurrent_read=True opt-in is required: programmatic_read alone stays serial,
+        # and invalid concurrent_read entries (result_file or in-round) are refused at table check.
+        self.assertFalse(broker.is_concurrent_read_host_tool('connector.gmail.write'))
+        self.assertFalse(broker.is_concurrent_read_host_tool('connector.gmail.serial_read'))
+        self.assertTrue(broker.is_concurrent_read_host_tool('connector.gmail.read'))
+        with self.assertRaises(ProviderDenied):
+            broker._host_tools_checked({
+                'bad': {**read_tools['connector.gmail.read'],
+                        'declaration': self.declaration('bad'), 'result_file': lambda _cid: None}})
+        with self.assertRaises(ProviderDenied):
+            broker._host_tools_checked({
+                'bad': {**read_tools['connector.gmail.read'],
+                        'declaration': self.declaration('bad'), 'execution': 'in-round'}})
+        # _host_mcp_tools marks only read=True remote MCP tools with concurrent_read=True.
+        broker.host_mcp_call = lambda *_a, **_k: '{}'
+        broker.host_mcp_labels = frozenset({'docs'})
+        broker.native_mcp_tools = {
+            'mcp__docs__get': {'label': 'docs', 'read': True, 'declaration': self.declaration('mcp__docs__get')},
+            'mcp__docs__put': {'label': 'docs', 'read': False, 'declaration': self.declaration('mcp__docs__put')},
+        }
+        broker._host_mcp_tools('trusted')
+        self.assertTrue(broker.is_concurrent_read_host_tool('mcp__docs__get'))
+        self.assertFalse(broker.is_concurrent_read_host_tool('mcp__docs__put'))
+        req2 = self.request(round_number=2, segment=[], tools=request['tools'])
+        term2 = await broker.respond_v2('trusted', req2, deliver=self.deliver)
+        self.assertEqual(term2['outcome'], 'tool_results_required')
+        f0 = {'operation': 'tool.call', 'schema': 1, 'request': req2['request'], 'round': 2,
+              'call_id': c0, 'name': 'tool_call', 'arguments': w0}
+        f1 = {'operation': 'tool.call', 'schema': 1, 'request': req2['request'], 'round': 2,
+              'call_id': c1, 'name': 'tool_call', 'arguments': w1}
+        p0 = broker.prepare_tool_call('trusted', f0)
+        p1 = broker.prepare_tool_call('trusted', f1)
+        # Phase 2 returns ConnectorArgumentsDenied without mutating broker.argument_refusals;
+        # Phase 3 records the refusal only when committing in call order.
+        from .connector_tools import ConnectorArgumentsDenied
+        bad_prepared = {
+            **p0,
+            'entry': {**p0['entry'], 'recover_invalid_arguments': True,
+                      'execute': lambda *_a: (_ for _ in ()).throw(ConnectorArgumentsDenied('bad arg'))},
+        }
+        refusals_before = list(broker.argument_refusals)
+        bad_exec = broker.execute_prepared_tool_call(bad_prepared)
+        self.assertIn('argument_error', bad_exec)
+        self.assertEqual(broker.argument_refusals, refusals_before)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            e0, e1 = list(pool.map(broker.execute_prepared_tool_call, (p0, p1)))
+        ev0 = broker.commit_prepared_tool_call('trusted', f0, p0, e0)
+        ev1 = broker.commit_prepared_tool_call('trusted', f1, p1, e1)
+        self.assertEqual((ev0['result']['content'], ev1['result']['content']), ('read:first', 'read:second'))
+        term3 = await broker.respond_v2('trusted', self.request(round_number=3, segment=[], tools=request['tools']),
+                                        deliver=self.deliver)
+        self.assertEqual(term3['outcome'], 'completed')
 
     async def test_tool_search_wrapper_returns_correction_for_direct_guest_tool(self):
         call_id = str(uuid4())

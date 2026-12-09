@@ -195,6 +195,6 @@ def attached_skill_host_tools(executor):
     if not isinstance(executor, AttachedSkillToolExecutor):
         raise ProviderDenied('Attached skill tool executor unavailable.')
     return {name: {'declaration': declaration, 'execute': executor.execute, 'action_class': 'connector',
-                   'execution': 'guest-called', 'programmatic_read': True,
+                   'execution': 'guest-called', 'programmatic_read': True, 'concurrent_read': True,
                    'recover_invalid_arguments': True}
             for name, declaration in {**DECLARATIONS, **CATALOG_DECLARATIONS}.items()}
