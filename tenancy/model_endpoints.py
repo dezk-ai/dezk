@@ -128,18 +128,44 @@ def turn_effort(record):
     return clamp_effort(record.effort, effort_choices(record)) if record.effort else None
 
 
+def _clamped_anthropic_default(record):
+    """The default thinking effort for an Anthropic model that cannot turn thinking off,
+    clamped to the provider's recorded supported levels when known, else None."""
+    if record.kind != ModelEndpoint.Kind.ANTHROPIC:
+        return None
+    from workspaces.anthropic_model import default_thinking_effort, thinking_required
+    if not thinking_required(record.model, recorded_thinking(record)):
+        return None
+    computed = default_thinking_effort(record.max_output_tokens)
+    choices = effort_choices(record)
+    return clamp_effort(computed, choices) or computed if choices else computed
+
+
+def _answer_effort(record):
+    """The effort carried in an endpoint answer: the saved level clamped to what the
+    model accepts, else the clamped default when a connection test narrowed an
+    Anthropic thinking model's supported levels away from the adapter's default."""
+    if saved := turn_effort(record):
+        return saved
+    if record.kind == ModelEndpoint.Kind.ANTHROPIC:
+        from workspaces.anthropic_model import default_thinking_effort
+        effective = _clamped_anthropic_default(record)
+        if effective and effective != default_thinking_effort(record.max_output_tokens):
+            return effective
+    return None
+
+
 def default_effort(record):
     """The level a turn on this model runs at without an agent's own effort: the saved
     level, else the adapter's own choice (the owner, 2026-11-10: the picker names it).
     An Anthropic model that cannot turn thinking off thinks at medium effort when its
-    output ceiling is at least 16,384 tokens (low below that), and does not think
-    otherwise; an OpenAI model takes its family's level. '' when unknown."""
+    output ceiling is at least 16,384 tokens (low below that), clamped to what its
+    connection test read when known, and does not think otherwise; an OpenAI model
+    takes its family's level. '' when unknown."""
     if saved := turn_effort(record):
         return saved
     if record.kind == ModelEndpoint.Kind.ANTHROPIC:
-        from workspaces.anthropic_model import default_thinking_effort, thinking_required
-        return (default_thinking_effort(record.max_output_tokens)
-                if thinking_required(record.model, recorded_thinking(record)) else 'none')
+        return _clamped_anthropic_default(record) or 'none'
     if record.kind == ModelEndpoint.Kind.OPENAI:
         from workspaces.model_family import resolve
         dialect = 'openai-api' if record.base_url == OPENAI_API_BASE else 'openai-chat'
@@ -239,7 +265,7 @@ def endpoint_answer(record):
             'digest': (recorded_digest(record) or None) if record.kind == ModelEndpoint.Kind.OLLAMA else None,
             'key': key_reference(record),
             **({'thinking': thinking} if (thinking := recorded_thinking(record)) else {}),
-            **({'effort': effort} if (effort := turn_effort(record)) else {}),
+            **({'effort': effort} if (effort := _answer_effort(record)) else {}),
             # ADR 0289: an Anthropic model's prompt caching; other kinds cache by themselves.
             **({'prompt_cache': True} if record.kind == ModelEndpoint.Kind.ANTHROPIC and record.prompt_cache else {}),
             **({'family': record.family} if record.family else {}),
