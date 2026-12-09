@@ -611,11 +611,12 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
                     return await asyncio.shield(work)
                 except BaseException:
                     cancelled.set()
-                    if not work.done():
+                    while not work.done():
                         try:
-                            await work
+                            await asyncio.shield(work)
                         except BaseException:
-                            pass
+                            if work.done():
+                                break
                     raise
             async with guest_lock:
                 await ensure_guest()

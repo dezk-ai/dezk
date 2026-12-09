@@ -195,7 +195,12 @@ class TurnLoop:
                 for task in running:
                     if not task.done():
                         task.cancel()
-                await asyncio.gather(*running, return_exceptions=True)
+                while any(not task.done() for task in running):
+                    try:
+                        await asyncio.gather(*[asyncio.shield(task) for task in running if not task.done()],
+                                             return_exceptions=True)
+                    except asyncio.CancelledError:
+                        pass
                 raise
 
         for item in calls:

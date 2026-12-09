@@ -1425,6 +1425,73 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
             (ctx_broker.ctx_ids[2], 'guest:skills_list'),
         ])
 
+        # Turn cancellation while both a threaded web worker and a guest read are in flight:
+        # even after the guest read exits promptly and TurnLoop re-cancels siblings during cleanup,
+        # the turn stays alive until the submitted web worker actually exits, and records no sources.
+        turn_web_in_rpc, turn_web_release, turn_web_exited = (
+            threading.Event(), threading.Event(), threading.Event())
+        turn_web_cancelled_seen, guest_read_sent = asyncio.Event(), asyncio.Event()
+        turn_cancel_sources = []
+        loop_ref = asyncio.get_running_loop()
+
+        class ObservingWriter(Writer):
+            def write(self, data):
+                super().write(data)
+                frame = json.loads(data.decode('utf-8'))
+                if frame.get('operation') == 'tool.run' and frame.get('name') == 'read_file':
+                    guest_read_sent.set()
+
+        class TurnCancelBroker(Driven):
+            def turn_web_tools(self):
+                return {'web_search': web_decl}
+
+            def host_web_tool(self, channel, call, *, cancelled=None):
+                def call_service(_req):
+                    turn_web_in_rpc.set()
+                    if cancelled is None or not cancelled.wait(2.0):
+                        raise AssertionError('turn cancellation did not signal web worker')
+                    loop_ref.call_soon_threadsafe(turn_web_cancelled_seen.set)
+                    if not turn_web_release.wait(2.0):
+                        raise AssertionError('web worker release timed out')
+                    return {'outcome': 'read', 'result': {'data': {'web': [
+                        {'title': 'Late', 'url': 'https://turn-cancel.example.com/', 'description': 'd', 'position': 1},
+                    ]}}}
+                tools = HostWebTools(call_service, lambda _grant, src: turn_cancel_sources.append(src))
+                try:
+                    return tools.run(web_grant, 'web_search', call['arguments'], cancelled=cancelled)
+                finally:
+                    turn_web_exited.set()
+
+            async def respond_v2(self, channel, request, *, deliver):
+                cid_web, cid_read = str(uuid4()), str(uuid4())
+                await deliver(build_tool_call_event(
+                    request['request'], 1, cid_web, 'web_search', {'query': 'slow'},
+                    declared_tools=[web_decl, read_decl]))
+                await deliver(build_tool_call_event(
+                    request['request'], 1, cid_read, 'read_file', {'path': 'a.txt'},
+                    declared_tools=[web_decl, read_decl], observed_call_ids=[cid_web]))
+                return build_terminal_event(request['request'], 1, 'tool_results_required')
+
+        tc_reader, tc_writer = asyncio.StreamReader(), ObservingWriter()
+        tc_reader.feed_data(encoded(acknowledgement(descriptor))
+                            + encoded(build_tool_catalog([*LOCAL_TOOL_DECLARATIONS, *BRIDGE_DECLARATIONS])))
+        turn_task = asyncio.create_task(serve_turn_v2(
+            tc_reader, tc_writer, TurnCancelBroker(tc_reader), 'host-bound', turn_seconds=3))
+        await asyncio.wait_for(guest_read_sent.wait(), 2.0)
+        self.assertTrue(await asyncio.to_thread(turn_web_in_rpc.wait, 2.0))
+        turn_task.cancel()
+        await asyncio.wait_for(turn_web_cancelled_seen.wait(), 2.0)
+        # Repeated event-loop ticks must not abandon the still-running web worker thread.
+        for _ in range(5):
+            await asyncio.sleep(0)
+        self.assertFalse(turn_task.done())
+        self.assertFalse(turn_web_exited.is_set())
+        turn_web_release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await turn_task
+        self.assertTrue(turn_web_exited.is_set())
+        self.assertEqual(turn_cancel_sources, [])
+
     async def test_round_limit_terminal_is_checked_against_the_turns_bound_limit(self):
         # The relay checks each terminal against the broker's bound limit; the turn event names none.
         for limit, final, allowed in ((2, 'round_limit', True), (8, 'round_limit', False),
