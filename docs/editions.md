@@ -100,8 +100,8 @@ A pin tool of that repository writes the copy and fails when a file of the copy 
 `dezk-enterprise` copies `dezk` code without a change, and it does not patch or fork it.
 It adds its features as plugins (decision 3).
 
-A change that crosses the boundary uses two merge requests: first the `dezk` contract, then the `dezk-enterprise` implementation.
-A maintainer of `dezk` can run the `dezk-enterprise` suite against a reviewed commit of a `dezk` merge request.
+A change that crosses the boundary uses two reviews: first a `dezk` pull request for the contract, then a `dezk-enterprise` merge request for the implementation.
+A maintainer of `dezk` can run the `dezk-enterprise` suite against a reviewed commit of a `dezk` pull request.
 A decision record about open code is written in `dezk`.
 Community has no service tiers.
 
@@ -141,7 +141,9 @@ The image release gives checksums, the notices and a source offer for its GPL an
   There is no contributor licence agreement.
 - The open edition is Dezk Community Edition, and the commercial edition is Dezk Enterprise.
   The name Dezk alone means the product and the `dezk` core that both editions install.
-- The `dezk` repository is a public GitLab project with a read-only mirror on GitHub.
+- The `dezk` repository is a public GitHub project, `github.com/dezk-ai/dezk`.
+  Issues, pull requests and CI for Community are on GitHub.
+  The owner chose GitHub as the source on 2026-12-02 ([2026-12-02](#amendments-2026-12-02)), and the former GitLab copies are archived.
 - The footer of the public pages of Community is a software credit.
 - Some paths and names in the guest images and on the disk of a host keep a former internal name of the project.
   They are internal paths, not product names.
@@ -477,6 +479,12 @@ This list gives the subject of each one and the decision above that holds its re
 - The owner decisions of 2026-11-28: Community runs on one host: decision 1 and decision 2c.
 - The commercial behavior leaves the open files: each part moves behind a registry, and Community refuses it or offers nothing: [The registry seam](#the-registry-seam).
 - The launcher options and the `compose` phase of the launch services: [Launch services](#launch-services).
+
+<a id="amendments-2026-12-02"></a>
+
+### 2026-12-02
+
+- GitHub is the source repository of `dezk`, and the former GitLab copies are archived: decision 2a.
 
 ## Control classification
 

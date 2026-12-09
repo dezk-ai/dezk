@@ -1,6 +1,7 @@
 # ADR 0305: Voice Dictation on the Host and Read-Aloud in the Browser
 
-- Status: Proposed; the owner answered its open decisions on 2026-12-05 (section "Owner decisions")
+- Status: Accepted on 2026-12-09 by the product owner; the owner answered its open decisions on 2026-12-05 (section "Owner decisions"), and amended by the owner decisions of 2026-12-06 (section "Owner decisions of 2026-12-06")
+- Implementation: slice 1 is merged; slices 2 to 4 are not built (section "Slices")
 - Date: 2026-12-05
 - Decision owners: Product owner, model and agent lane, control plane lane
 - Issue: An internal issue
@@ -12,8 +13,10 @@
 This record adds voice to the chat.
 A member can speak a message to an agent instead of typing it.
 A member can hear an agent reply read aloud.
-The first slice is push-to-talk dictation and read-aloud.
-It is not a conversation mode: the member still sends each message.
+The first slice is dictation and read-aloud.
+The member dictates with push-to-talk, or with the hands-free voice mode `/voice` (owner, 2026-12-06).
+By default the member still sends each message; a member can choose to send dictation on release, after a delay to stop it (owner, 2026-12-06).
+It is not a realtime conversation mode.
 This record does not cover a realtime voice conversation, voice calls, voice in rooms, voice notes from connectors, or voice output that an agent makes as a file.
 It does not change the model, the guest, or the pinned Hermes runtime.
 
@@ -90,6 +93,7 @@ Provider speech output on the host, with the same key, audit and allowance rules
 A member can turn on "Auto-read replies" (owner, 2026-12-05).
 Then the browser reads each new agent reply aloud when the reply is complete, with the same `speechSynthesis` voice.
 The member still speaks with the push-to-talk button and still sends each message.
+The owner decisions of 2026-12-06 add voice mode and send on release; section "Owner decisions of 2026-12-06" gives them.
 
 - The setting is a browser preference of the member on that device, kept under the member's local storage key, with no server setting and no host code.
 - The browser reads only a reply that completes while the conversation is open: not the history, a reply in another conversation, or a room message from another member.
@@ -203,6 +207,20 @@ They do not change the decisions above, except where a note says so.
 - While the microphone records, read-aloud holds its queue; a transcript that returns after a switch of conversation is dropped.
 - The provider deadline covers the whole exchange, and at most two clips run in the registry at once.
 - Auto-read keeps a queue of the replies that complete in the open conversation and speaks them in order.
+- Voice mode (`/voice`, owner 2026-12-06) is a browser command with no model turn.
+  The microphone listens without a press, a level meter marks speech, and a pause of 1.5 seconds after speech ends the recording.
+  The transcript goes into the message box; it is sent only by Send, or by send on release when the member chose it.
+  Each reply is read aloud, also with Auto-read off, and the microphone listens again after the reading ends.
+  A recording with no speech is not transcribed and uses no allowance; 30 seconds with no speech end voice mode and close the microphone.
+  A switch of conversation, the company turning dictation off, or `/voice` again end it at once.
+  `/voice` is offered only while the company's dictation is on.
+- "Send dictation when I release" (owner 2026-12-06) is a member choice on that device, off by default, on the Account "Voice" page.
+  With it on, dictated words that go into an empty message box are sent after 2 seconds, and the status line offers "Edit".
+  Edit, a change to the text, a switch of conversation or a disabled box stop the send.
+  Words added to text the member typed are never sent by themselves.
+  The send is ordinary text, so a dictated message never runs a command.
+- Admin "Voice" offers speech provider and model templates, as Admin "Models" does: OpenAI, Groq, and a self-hosted or other OpenAI-compatible server.
+  A named template keeps its endpoint fixed, and the page shows the exact destination before Save.
 
 ## Control classification
 
@@ -245,12 +263,23 @@ The owner answered the open decisions on 2026-12-05:
 2. Dictation reuses the `openai-api` and OpenAI-compatible key kinds; no speech provider kind is added.
 3. Dezk offers no shared local whisper endpoint; ADR 0200 stays as it is. The dev environment uses a company key, and an administrator can choose a self-hosted whisper server as an OpenAI-compatible endpoint.
 4. A sent dictated message is ordinary text, with no dictated mark; the audit record of the transcription call stays.
-5. The transcript always goes into the composer for review; there is no option to send it at once.
+5. The transcript always goes into the composer for review; there is no option to send it at once. (Changed on 2026-12-06: decision B below.)
 6. A daily allowance of dictated seconds limits each company, and the usage report shows the minutes; they do not count against the ADR 0148 spend caps in slice 1.
 7. A realtime conversation mode stays on the roadmap as slice 4, after its own decision record and after dictation is in use.
-8. Slice 1 includes "Auto-read replies": the browser reads each completed agent reply aloud with its own voice. A hands-free mode that sends without review is not part of it.
+8. Slice 1 includes "Auto-read replies": the browser reads each completed agent reply aloud with its own voice. A hands-free mode that sends without review is not part of it. (Changed on 2026-12-06: decisions A and B below.)
 9. Speech is open and its governance is commercial (decision 7): read-aloud, dictation and provider speech output are in the core; allowances, usage reporting, spend caps and the per-company install policy are in the Enterprise extension.
 10. The owner judged the quality of dictation and voices in the prototype as good (2026-12-06), and accepted section 4a: a local voice first, online voices marked, the company "Browser voices" setting, and the first-tap rule for phones.
+
+## Owner decisions of 2026-12-06
+
+These decisions change decisions 5 and 8 above for slice 1.
+
+A. Slice 1 has a hands-free voice mode, `/voice`: the microphone listens after each reply is read, and a pause ends each recording.
+   The member still sends each message, unless decision B applies.
+B. A member can choose "Send dictation when I release": dictated words in an empty message box are sent after 2 seconds, unless the member stops it.
+   The choice is off by default, and a dictated message is still ordinary text.
+
+A realtime conversation mode stays slice 4, after its own decision record.
 
 ## Required behavioral tests
 
