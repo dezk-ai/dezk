@@ -331,7 +331,7 @@ function StrictToolRules({endpoint,drafted}:{endpoint:Endpoint;drafted?:string})
     <select id="model-endpoint-strict-tools" name="strict_tool_rules" defaultValue={saved} aria-describedby="model-strict-tools-help">
       <option value="on">On</option><option value="off">Off</option>
     </select>
-    <p id="model-strict-tools-help" className="muted small">Extra instructions that make a model use its tools instead of describing what it would do, and check its work before it answers. They add about 6 KB to every request. Turn them off for a model that already works well without them; a small self-hosted model then answers sooner. Changing this needs no new test.</p></>;
+    <p id="model-strict-tools-help" className="muted small">Extra instructions that make a model use its tools instead of describing what it would do, and check its work before it answers. They add about 6 KB to every request. New thinking Claude and OpenAI Responses models start with them off; keep them on only for models that stop early or skip tools. Changing this needs no new test.</p></>;
 }
 
 // ADR 0289: how a model sees the skills it may read.

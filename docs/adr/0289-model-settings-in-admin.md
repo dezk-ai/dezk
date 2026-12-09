@@ -124,6 +124,10 @@ The broker then removes the two blocks from the instructions of that model's tur
 The product owner refused to choose the blocks by a list of model names in code (2026-11-15), so the setting decides.
 A change needs no new Test, like caching.
 
+Amendment (2026-12-09, product owner): existing model revisions keep their saved setting unchanged.
+When an administrator registers a new thinking Anthropic model (`claude-thinking` or thinking required) or a new OpenAI Responses API model without specifying `strict_tool_rules`, `register_model_endpoint` initializes `strict_tool_rules` to `False` so those models do not pay 6 KB of Qwen-targeted enforcement and verification instructions by default.
+Self-hosted, Ollama, Haiku, and OpenAI Chat Completions models still start with `strict_tool_rules` on, and an administrator can toggle the setting on any model at any time.
+
 ### 7. Skill list (done)
 
 The instructions list each skill that a turn may read, with a description of up to 200 characters, in about 8 KB.
