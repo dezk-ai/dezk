@@ -469,7 +469,7 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
                     except BaseException:
                         pass
                 raise
-            for idx, outcome in zip(work_indices, results):
+            for idx, outcome in zip(work_indices, results, strict=True):
                 executed_by_index[idx] = outcome
         for idx, (frame, item) in enumerate(prepared):
             request_id, round_number = frame['request'], frame['round']

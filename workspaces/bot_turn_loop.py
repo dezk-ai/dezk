@@ -168,9 +168,10 @@ class TurnLoop:
                 break
             segment = await self._run_round_calls(
                 calls, host_results,
-                host_tool=lambda child_call: self.run_child_host_tool(call['id'], index, child_call, request),
+                host_tool=lambda child_call, request=request: self.run_child_host_tool(
+                    call['id'], index, child_call, request),
                 host_tool_batch=(
-                    (lambda batch: self.run_child_host_tool_batch(call['id'], index, batch, request))
+                    (lambda batch, request=request: self.run_child_host_tool_batch(call['id'], index, batch, request))
                     if self.run_child_host_tool_batch is not None else None),
                 host_batchable=(
                     (lambda child_call: self.host_read_batchable(child_call, delegation=(call['id'], index)))
@@ -324,9 +325,9 @@ class TurnLoop:
             self.seen_calls.update(call['id'] for call in calls)
             segment = await self._run_round_calls(
                 calls, host_results,
-                host_tool=lambda item: self.run_host_tool(item, request),
+                host_tool=lambda item, request=request: self.run_host_tool(item, request),
                 host_tool_batch=(
-                    (lambda batch: self.run_host_tool_batch(batch, request))
+                    (lambda batch, request=request: self.run_host_tool_batch(batch, request))
                     if self.run_host_tool_batch is not None else None),
                 host_batchable=self.host_read_batchable,
                 allow_delegate=True,

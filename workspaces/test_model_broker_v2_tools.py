@@ -678,23 +678,23 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
                 release.set()
             return f'read:{tag}'
 
-        _o, read_tools = self.host_tools(execute=read_exec, name='connector.gmail.read')
-        read_tools['connector.gmail.read']['execution'] = 'guest-called'
-        read_tools['connector.gmail.read']['programmatic_read'] = True
-        read_tools['connector.gmail.read']['concurrent_read'] = True
-        read_tools['connector.gmail.read']['declaration']['function']['parameters']['properties'] = {
+        _o, read_tools = self.host_tools(execute=read_exec, name='connector.sample.read')
+        read_tools['connector.sample.read']['execution'] = 'guest-called'
+        read_tools['connector.sample.read']['programmatic_read'] = True
+        read_tools['connector.sample.read']['concurrent_read'] = True
+        read_tools['connector.sample.read']['declaration']['function']['parameters']['properties'] = {
             'tag': {'type': 'string', 'description': 'tag'}}
-        read_tools['connector.gmail.read']['declaration']['function']['parameters']['required'] = ['tag']
-        _o2, non_opt_in = self.host_tools(execute=read_exec, name='connector.gmail.serial_read')
-        non_opt_in['connector.gmail.serial_read']['execution'] = 'guest-called'
-        non_opt_in['connector.gmail.serial_read']['programmatic_read'] = True
+        read_tools['connector.sample.read']['declaration']['function']['parameters']['required'] = ['tag']
+        _o2, non_opt_in = self.host_tools(execute=read_exec, name='connector.sample.serial_read')
+        non_opt_in['connector.sample.serial_read']['execution'] = 'guest-called'
+        non_opt_in['connector.sample.serial_read']['programmatic_read'] = True
         all_tools = {**tools, **read_tools, **non_opt_in}
         wrapper = {'name': 'connector.gmail.write',
                    'arguments': {'operation': 'send', 'to': 'someone@example.invalid', 'labels': '["a", "b"]',
                                  'count': '2', 'draft': 'true', 'note': 'not a list'}}
         c0, c1 = str(uuid4()), str(uuid4())
-        w0 = {'name': 'connector.gmail.read', 'arguments': {'tag': 'first'}}
-        w1 = {'name': 'connector.gmail.read', 'arguments': {'tag': 'second'}}
+        w0 = {'name': 'connector.sample.read', 'arguments': {'tag': 'first'}}
+        w1 = {'name': 'connector.sample.read', 'arguments': {'tag': 'second'}}
         transport = BatchTransport([
             completed(tool_event(call_id, 'tool_call', wrapper)),
             completed(tool_event(c0, 'tool_call', w0, sequence=0), tool_event(c1, 'tool_call', w1, sequence=1)),
@@ -718,16 +718,16 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         self.assertEqual(self.records[0]['record']['bridge_name'], 'tool_call')
         # Explicit concurrent_read=True opt-in is required: programmatic_read alone stays serial,
         # and invalid concurrent_read entries (result_file or in-round) are refused at table check.
-        self.assertFalse(broker.is_concurrent_read_host_tool('connector.gmail.write'))
-        self.assertFalse(broker.is_concurrent_read_host_tool('connector.gmail.serial_read'))
-        self.assertTrue(broker.is_concurrent_read_host_tool('connector.gmail.read'))
+        self.assertFalse(broker.is_concurrent_read_host_tool(wrapper['name']))
+        self.assertFalse(broker.is_concurrent_read_host_tool('connector.sample.serial_read'))
+        self.assertTrue(broker.is_concurrent_read_host_tool('connector.sample.read'))
         with self.assertRaises(ProviderDenied):
             broker._host_tools_checked({
-                'bad': {**read_tools['connector.gmail.read'],
+                'bad': {**read_tools['connector.sample.read'],
                         'declaration': self.declaration('bad'), 'result_file': lambda _cid: None}})
         with self.assertRaises(ProviderDenied):
             broker._host_tools_checked({
-                'bad': {**read_tools['connector.gmail.read'],
+                'bad': {**read_tools['connector.sample.read'],
                         'declaration': self.declaration('bad'), 'execution': 'in-round'}})
         # _host_mcp_tools marks only read=True remote MCP tools with concurrent_read=True.
         broker.host_mcp_call = lambda *_a, **_k: '{}'
