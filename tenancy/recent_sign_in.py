@@ -29,14 +29,13 @@ def is_recent(request, now=None):
 
 
 def _proved(request):
-    """The sign-in time alone counts only in an open tree. A tree with extensions needs a ``sign_in_proved`` check
-    that answers True or False; a missing part or check, or another answer, refuses (``EditionRefused``)."""
-    from workspaces.edition import EditionRefused, open_tree
+    """No sign-in marks part (the open edition; ``provided`` refuses a tree with extensions without one): the time alone
+    counts. A part needs a ``sign_in_proved`` check that answers True or False; another part or answer refuses
+    (``EditionRefused``)."""
+    from workspaces.edition import EditionRefused
     marks = extension_marks()
     if marks is None:
-        if open_tree():
-            return True
-        raise EditionRefused('A tree with extensions checks a sign-in again with its sign-in marks part.')
+        return True
     proved = getattr(marks, 'sign_in_proved', None)
     if not callable(proved):
         raise EditionRefused('The sign-in marks part has no sign_in_proved check.')
