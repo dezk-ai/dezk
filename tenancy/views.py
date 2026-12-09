@@ -128,6 +128,9 @@ class PlatformLoginView(LoginView):
             from .activity import record_login
             record_login(self.request, 'login.started', 'password')
             auth_metric_outcome(self.request,'success')
+            # The code step returns to the page that asked for this sign-in (a sign-in again before a change).
+            from .sign_in_step import keep_next
+            keep_next(self.request, self.get_redirect_url())
             return redirect('second-factor')
         if current.is_authenticated and current.pk == user.pk:
             member = selected(self.request)

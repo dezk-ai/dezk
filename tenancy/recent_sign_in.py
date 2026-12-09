@@ -25,8 +25,25 @@ def is_recent(request, now=None):
     now = _now() if now is None else now
     if type(signed_in_at) not in (int, float) or not 0 <= now - signed_in_at <= RECENT_SECONDS:
         return False
-    proved = getattr(extension_marks(), 'sign_in_proved', None)
-    return proved is None or proved(request)
+    return _proved(request)
+
+
+def _proved(request):
+    """The sign-in time alone counts only in an open tree. A tree with extensions needs a ``sign_in_proved`` check
+    that answers True or False; a missing part or check, or another answer, refuses (``EditionRefused``)."""
+    from workspaces.edition import EditionRefused, open_tree
+    marks = extension_marks()
+    if marks is None:
+        if open_tree():
+            return True
+        raise EditionRefused('A tree with extensions checks a sign-in again with its sign-in marks part.')
+    proved = getattr(marks, 'sign_in_proved', None)
+    if not callable(proved):
+        raise EditionRefused('The sign-in marks part has no sign_in_proved check.')
+    result = proved(request)
+    if type(result) is not bool:
+        raise EditionRefused('The sign_in_proved check answers True or False only.')
+    return result
 
 
 def sign_in_again_url(back):

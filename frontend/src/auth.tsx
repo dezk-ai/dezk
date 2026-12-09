@@ -143,10 +143,9 @@ function AuthShell({state}: {state: AuthShellState}) {
   return <Notice state={state}/>;
 }
 
-export function mountAuthShell(container: HTMLElement, state: AuthShellState) {
-  // A chat preview holds message text, so it does not stay after the session ends. When the server says the session
-  // ended (CASA 6.6.1), every stored item of this site goes, except the last sign-in method and name.
-  const ended = state.mode === 'login' && state.clearStorage === true;
+// A chat preview holds message text, so it does not stay after the session ends. When the session ended (CASA 6.6.1),
+// every stored item of this site goes, except the last sign-in method and name.
+function clearStoredItems(ended: boolean) {
   try {
     const kept = lastSignIn();
     for (const key of Object.keys(localStorage))
@@ -156,6 +155,11 @@ export function mountAuthShell(container: HTMLElement, state: AuthShellState) {
       if (kept) rememberSignIn(kept.method, kept.name);
     }
   } catch (_) { /* Storage may be off. */ }
+}
+
+export function mountAuthShell(container: HTMLElement, state: AuthShellState) {
+  // The server says that the session ended (sign-out, or an ended session sent back to sign in).
+  clearStoredItems(state.mode === 'login' && state.clearStorage === true);
   if (state.mode === 'login') offerSlots(state.extensions?.offered);
   const root = createRoot(container);
   root.render(<AuthShell state={state}/>);
@@ -179,6 +183,8 @@ export function mountSessionRecovery(container: HTMLElement, loginUrl: string) {
   const end = (event?: Event) => {
     if (ended) return;
     ended = true;
+    // The page found that the session ended (expiry, or a sign-out in another tab): clear stored items now.
+    clearStoredItems(true);
     reason = String((event as CustomEvent | undefined)?.detail?.reason || '');
     render();
   };
