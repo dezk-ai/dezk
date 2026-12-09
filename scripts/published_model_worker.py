@@ -426,6 +426,7 @@ async def run(config, guest_fd):
         cleanup_cancellation = body_error if isinstance(body_error, asyncio.CancelledError) else None
         try:
             settle = getattr(getattr(assembly, 'transport', None), 'settle', None)
+            children = list(getattr(getattr(assembly, 'transport', None), '_child_transports', ()) or ())
             if settle is not None:
                 # A round the host stopped consuming still drains to the provider's
                 # end here, so the shared gate reflects a finished computation.
@@ -433,6 +434,19 @@ async def run(config, guest_fd):
                     readers_stopped = await settle()
                     report['stream_settled'] = (readers_stopped if activity is None
                                                 else activity.settled(readers_stopped, assembly.transport))
+                except asyncio.CancelledError as exc:
+                    cleanup_cancellation = cleanup_cancellation or exc
+                    report['stream_settled'] = False
+                except Exception:
+                    report['stream_settled'] = False
+            elif children:
+                try:
+                    settled_all = True
+                    for child in children:
+                        child_settle = getattr(child, 'settle', None)
+                        if callable(child_settle) and not await child_settle():
+                            settled_all = False
+                    report['stream_settled'] = settled_all
                 except asyncio.CancelledError as exc:
                     cleanup_cancellation = cleanup_cancellation or exc
                     report['stream_settled'] = False
@@ -465,6 +479,14 @@ async def run(config, guest_fd):
                     except asyncio.CancelledError as exc:
                         cleanup_cancellation = cleanup_cancellation or exc
                         report['stream_settled'] = False
+                else:
+                    for child in list(getattr(transport, '_child_transports', ()) or ()):
+                        if callable(getattr(type(child), 'stop_readers', None)):
+                            try:
+                                await child.stop_readers()
+                            except asyncio.CancelledError as exc:
+                                cleanup_cancellation = cleanup_cancellation or exc
+                                report['stream_settled'] = False
             finally:
                 try:
                     if gate is not None:

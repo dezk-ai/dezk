@@ -467,6 +467,9 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
 
         nonlocal reader, writer
         round_state = {}
+        # Concurrent delegated subtasks overlap provider and host tool I/O, while serializing
+        # frames over the single guest vsock stream.
+        guest_lock = asyncio.Lock()
 
         async def guest_catalog():
             try:
@@ -491,11 +494,11 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
         # The broker checks this table each round, as it checks a guest's request.
         tools = catalog['tools']
 
-        async def ensure_guest():
-            """Start the deferred computer once. Its table must match the host's copy."""
-            nonlocal reader, writer
-            if writer is not None:
-                return
+        attach_task = None
+        guest_ready = writer is not None
+
+        async def _attach_guest():
+            nonlocal reader, writer, guest_ready
             reader, writer = await attach()
             broker.guest_absent = False
             await open_guest(turn)
@@ -510,6 +513,17 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             # A tool only this computer has, such as a local MCP tool, joins the later rounds.
             known = {tool['function']['name'] for tool in tools}
             tools.extend(tool for tool in guest['tools'] if tool['function']['name'] not in known)
+            guest_ready = True
+
+        async def ensure_guest():
+            """Start the deferred computer once. Concurrent callers share one attach task and
+            wait until open_guest and guest_catalog finish before running any tool."""
+            nonlocal attach_task
+            if guest_ready:
+                return
+            if attach_task is None:
+                attach_task = asyncio.create_task(_attach_guest())
+            await asyncio.shield(attach_task)
 
         broker.ensure_guest = ensure_guest
 
@@ -527,7 +541,7 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
         async def respond(request, deliver):
             if context_stale:
                 await save_context()
-            elif writer is not None and asyncio.get_running_loop().time() - channel_active > GUEST_KEEPALIVE_SECONDS:
+            elif guest_ready and asyncio.get_running_loop().time() - channel_active > GUEST_KEEPALIVE_SECONDS:
                 await keep_alive()
             declared = round_declared(request['tools'], broker)
             calls, resolved = [], []
@@ -580,20 +594,21 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             # ADR 0259: the host runs the web tools, so a search starts no computer.
             if call['name'] in turn_web_tools(broker):
                 return await asyncio.to_thread(broker.host_web_tool, channel, call)
-            await ensure_guest()
-            context_stale = getattr(broker, 'runner_context', False)
-            await send(build_tool_run(call['id'], call['name'], call['arguments'], round_number=round_number,
-                                      task_id=task_id))
-            try:
-                return await tool_outcome(call, round_number, delegation)
-            except ProviderDenied:
-                # The turn deadline, a stop, or a lost authority: stop the call, then fail the turn.
-                # The turn ends either way, so a failed send changes nothing.
+            async with guest_lock:
+                await ensure_guest()
+                context_stale = getattr(broker, 'runner_context', False)
+                await send(build_tool_run(call['id'], call['name'], call['arguments'], round_number=round_number,
+                                          task_id=task_id))
                 try:
-                    await send(build_tool_cancel(call['id']))
-                except (ProviderDenied, OSError, TimeoutError):
-                    pass
-                raise
+                    return await tool_outcome(call, round_number, delegation)
+                except ProviderDenied:
+                    # The turn deadline, a stop, or a lost authority: stop the call, then fail the turn.
+                    # The turn ends either way, so a failed send changes nothing.
+                    try:
+                        await send(build_tool_cancel(call['id']))
+                    except (ProviderDenied, OSError, TimeoutError):
+                        pass
+                    raise
 
         def reader_of(delegation):
             """The broker that serves a code cell's reads: the turn's, or the delegated child's own (ADR 0230
@@ -620,7 +635,10 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
                     answer = guest_request_handler(operation)
                     if answer is None:
                         raise ProviderDenied('Unexpected frame during a tool call.')
-                if frame.get('request') != round_state['request'] or frame.get('round') != round_number:
+                expected_request = (child_lanes[delegation]['request']
+                                    if delegation is not None and delegation in child_lanes
+                                    else round_state['request'])
+                if frame.get('request') != expected_request or frame.get('round') != round_number:
                     raise ProviderDenied('Tool frame conflicts with its round.')
                 if answer is not None:
                     await send(answer(broker, channel, frame))
@@ -663,7 +681,6 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
                 events.append(event)
 
             await serve_delegated(frame, emit=collect)
-            round_state['request'] = frame['respond']['request']
             child = (getattr(broker, '_delegations', None) or {}).get((frame['call_id'], frame['task'])) or {}
             failure = getattr(child.get('broker'), 'last_failure', None)
             if failure:
@@ -677,7 +694,8 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
 
         async def run_child_host_tool(call_id, index, call, request):
             if attach is not None and needs_guest(call['name']):
-                await ensure_guest()
+                async with guest_lock:
+                    await ensure_guest()
             frame = build_delegate_tool_frame(call_id, index, build_tool_call(request['request'], request['round'], call))
             if copy_tool(_called_tool(frame['call']), copies):
                 raise ProviderDenied('This host-driven turn asks for a feature that is not built yet.')
@@ -690,7 +708,7 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             # ADR 0243 section 6: a running computer answers for its own files. A skill that the host
             # holds is not a file on the computer: with the computer on, its skill_view answered "not
             # found" and Haiku 5.5 built the chart without the skill (live run, 2026-11-13).
-            if (writer is not None and call['name'] != 'skill_view') or not callable(getattr(broker, 'context_call', None)):
+            if (guest_ready and call['name'] != 'skill_view') or not callable(getattr(broker, 'context_call', None)):
                 return None
             return broker.context_call(channel, call)
 
@@ -708,18 +726,26 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             tools = [*tools, DELEGATE_TASK_HOST_TOOLS_DECLARATION]
         if callable(getattr(broker, 'room_note_tools', None)):
             tools = broker.room_note_tools(tools)
-        outcome = await TurnLoop(turn, tools, round_limit=broker.round_limit, respond=respond, run_guest_tool=run_guest_tool,
-                                 correction_limit=getattr(broker, 'correction_limit', None),
-                                 final_continuation=(
-                                     (lambda round_number: broker.is_correction_limit_final(channel, round_number))
-                                     if callable(getattr(broker, 'is_correction_limit_final', None)) else None),
-                                 run_host_tool=run_host_tool, respond_child=respond_child,
-                                 run_child_host_tool=run_child_host_tool,
-                                 run_todo_tool=broker.todo_call if getattr(broker, 'todo_call', None) else None,
-                                 run_note_tool=run_note_tool if getattr(broker, 'host_notes', False) else None,
-                                 host_called=host_called,
-                                 run_context_tool=run_context_tool).run()
-        if writer is None:
+        try:
+            outcome = await TurnLoop(turn, tools, round_limit=broker.round_limit, respond=respond, run_guest_tool=run_guest_tool,
+                                     correction_limit=getattr(broker, 'correction_limit', None),
+                                     final_continuation=(
+                                         (lambda round_number: broker.is_correction_limit_final(channel, round_number))
+                                         if callable(getattr(broker, 'is_correction_limit_final', None)) else None),
+                                     run_host_tool=run_host_tool, respond_child=respond_child,
+                                     run_child_host_tool=run_child_host_tool,
+                                     run_todo_tool=broker.todo_call if getattr(broker, 'todo_call', None) else None,
+                                     run_note_tool=run_note_tool if getattr(broker, 'host_notes', False) else None,
+                                     host_called=host_called,
+                                     run_context_tool=run_context_tool).run()
+        finally:
+            if attach_task is not None and not attach_task.done():
+                attach_task.cancel()
+                try:
+                    await attach_task
+                except BaseException:
+                    pass
+        if not guest_ready:
             return outcome  # No computer started, so nothing observed this turn.
         await send(TURN_CLOSE)
         if observation_binding is not None:

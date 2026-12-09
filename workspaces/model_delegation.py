@@ -17,6 +17,7 @@ child model call stays inside the model broker boundary of a parent round.
 """
 
 from copy import deepcopy
+import asyncio
 import hashlib
 import sys
 from uuid import UUID, uuid5
@@ -138,11 +139,75 @@ class _ChildTranscript:
                     ConversationStore.agent_record_bytes(wrapper)).hexdigest()}
 
 
+class _SerializedTransport:
+    """Serialize overlapping streams on a single-active-stream transport or shared host gate.
+
+    The lock stays held through stream close, background reader drain/settlement, and gate
+    release (including on output validation errors, early consumer close, and cancellation),
+    so the next sibling never calls a shared single-operation gate while the previous reader's
+    terminal or release operation is still in flight.
+    """
+
+    def __init__(self, transport, lock):
+        self._transport = transport
+        self._lock = lock
+
+    def __getattr__(self, name):
+        return getattr(self._transport, name)
+
+    async def events(self, payload, credential):
+        async with self._lock:
+            stream = self._transport.events(payload, credential)
+            try:
+                async for event in stream:
+                    yield event
+            finally:
+                try:
+                    await stream.aclose()
+                finally:
+                    settle = getattr(self._transport, 'settle', None)
+                    stop = getattr(self._transport, 'stop_readers', None)
+                    if callable(settle):
+                        try:
+                            if not await settle() and callable(stop):
+                                await stop()
+                        except asyncio.CancelledError:
+                            if callable(stop):
+                                await stop()
+                            raise
+                    elif callable(stop):
+                        await stop()
+
+
+def _child_transport(transport):
+    """Give a delegated child independent transport state, track it on the parent transport
+    for worker settlement/shutdown, and serialize shared single-operation gates or streams."""
+    if transport is None:
+        return None
+    for_child = getattr(transport, 'for_child', None)
+    if callable(for_child):
+        child = for_child()
+        if child is not transport:
+            transport.__dict__.setdefault('_child_transports', []).append(child)
+        gate = getattr(child, 'gate', None)
+        # Loopback Ollama transports share one single-operation host gate (AsyncSelectedHostGate
+        # rejects overlapping operations), whereas remote endpoints use NoGate (locked=False).
+        if gate is not None and getattr(gate, 'locked', True) is not False:
+            lock = transport.__dict__.setdefault('_child_stream_lock', asyncio.Lock())
+            return _SerializedTransport(child, lock)
+        return child
+    if type(getattr(transport, '_active', None)) is bool:
+        lock = transport.__dict__.setdefault('_child_stream_lock', asyncio.Lock())
+        return _SerializedTransport(transport, lock)
+    return transport
+
+
 def _child_broker(parent, channel, grant, key, task, base):
     """A broker for one child that shares the parent's collaborators and authority."""
     from .model_broker import ModelBroker
     child = ModelBroker.__new__(ModelBroker)
     child.__dict__.update(parent.__dict__)
+    child.transport = _child_transport(parent.transport)
     for name in _REPORT_LISTS:
         setattr(child, name, [])
     # A child counts its own corrections.

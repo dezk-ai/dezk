@@ -709,6 +709,14 @@ class RemoteLlamaTransport:
         self._last_stream_end = None
         self.timings = []
 
+    def for_child(self):
+        """An independent transport for a delegated child so concurrent siblings keep separate
+        stream reader sets and stream diagnostics."""
+        clone = type(self)(self.config, sock_read_timeout=self.sock_read_timeout,
+                           text_batch_seconds=self.text_batch_seconds, profile=self.profile)
+        clone.stream_observer = self.stream_observer
+        return clone
+
     def _mark(self, stage):
         # Fixed stage names and clocks only; no prompts, responses, or credentials.
         self.timings.append({'stage': stage, 'at': time.time()})
@@ -880,8 +888,33 @@ class RemoteLlamaTransport:
                 timing.finished()
             await queue.put(_STREAM_END)
 
+    async def stop_readers(self):
+        """Stop live readers on this transport and any delegated child transports."""
+        cancellation = None
+        pending = tuple(task for task in self._readers if not task.done())
+        if pending:
+            for task in pending:
+                task.cancel()
+            from .async_host_gate import _drain
+            _, cancellation = await _drain(asyncio.gather(*pending, return_exceptions=True))
+        for child in list(getattr(self, '_child_transports', ())):
+            stop = getattr(child, 'stop_readers', None)
+            if callable(stop):
+                try:
+                    await stop()
+                except asyncio.CancelledError as exc:
+                    cancellation = cancellation or exc
+        if cancellation is not None:
+            raise cancellation
+
     async def settle(self, timeout=600):
         pending = set(self._readers)
         if pending:
             await asyncio.wait(pending, timeout=timeout)
-        return not any(task for task in self._readers if not task.done())
+        settled = not any(task for task in self._readers if not task.done())
+        for child in list(getattr(self, '_child_transports', ())):
+            child_settle = getattr(child, 'settle', None)
+            if callable(child_settle):
+                if not await child_settle(timeout=timeout):
+                    settled = False
+        return settled

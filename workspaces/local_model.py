@@ -608,6 +608,15 @@ class OllamaTransport:
         self.text_batch_seconds = text_batch_seconds
         self._readers = set()
 
+    def for_child(self):
+        """An independent transport sharing the host gate while keeping its own reader set."""
+        clone = type(self)(self.gate, base_url=self.base_url, model=self.model,
+                           context_length=self.context_length,
+                           sock_read_timeout=self.sock_read_timeout,
+                           text_batch_seconds=self.text_batch_seconds)
+        clone.stream_observer = self.stream_observer
+        return clone
+
     async def metadata(self, session, route, payload=None):
         method = session.get if payload is None else session.post
         args = {} if payload is None else {'json': payload}
@@ -784,13 +793,20 @@ class OllamaTransport:
 
     async def stop_readers(self):
         """Stop local readers before gate close; server computation can be unknown."""
+        cancellation = None
         pending = tuple(task for task in self._readers if not task.done())
-        if not pending:
-            return
-        for task in pending:
-            task.cancel()
-        from .async_host_gate import _drain
-        _, cancellation = await _drain(asyncio.gather(*pending, return_exceptions=True))
+        if pending:
+            for task in pending:
+                task.cancel()
+            from .async_host_gate import _drain
+            _, cancellation = await _drain(asyncio.gather(*pending, return_exceptions=True))
+        for child in list(getattr(self, '_child_transports', ())):
+            stop = getattr(child, 'stop_readers', None)
+            if callable(stop):
+                try:
+                    await stop()
+                except asyncio.CancelledError as exc:
+                    cancellation = cancellation or exc
         if cancellation is not None:
             raise cancellation
 
@@ -799,4 +815,10 @@ class OllamaTransport:
         pending = set(self._readers)
         if pending:
             await asyncio.wait(pending, timeout=timeout)
-        return not any(task for task in self._readers if not task.done())
+        settled = not any(task for task in self._readers if not task.done())
+        for child in list(getattr(self, '_child_transports', ())):
+            child_settle = getattr(child, 'settle', None)
+            if callable(child_settle):
+                if not await child_settle(timeout=timeout):
+                    settled = False
+        return settled

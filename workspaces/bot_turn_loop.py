@@ -8,6 +8,7 @@ The loop chooses only what runs next.
 These are application guards. The broker boundary is the host model gateway, and the
 operating-system boundary is the per-user microVM.
 """
+import asyncio
 import json
 import sys
 import time
@@ -101,9 +102,10 @@ class TurnLoop:
         self.round = 1
         self.seen_calls = set()
 
-    def request(self, segment, tools=None):
+    def request(self, segment, tools=None, *, round_number=None):
+        number = self.round if round_number is None else round_number
         return {'operation': 'model.respond', 'schema': 2,
-                'request': round_request_id(self.turn['cache_label'], self.round), 'round': self.round,
+                'request': round_request_id(self.turn['cache_label'], number), 'round': number,
                 'segment': segment, 'tools': list(self.tools if tools is None else tools),
                 'argument_bytes': MAX_ARGUMENT_BYTES, 'answer_bytes': MAX_ANSWER_BYTES}
 
@@ -111,7 +113,7 @@ class TurnLoop:
         """A delegated child's table: the turn's, without the tools that a child never has."""
         return [item for item in self.tools if item['function']['name'] not in DELEGATE_BLOCKED_TOOLS]
 
-    async def guest_or_note(self, call, **options):
+    async def guest_or_note(self, call, *, round_number=None, **options):
         """ADR 0243 section 5: with the notes on the host, a note call needs no computer."""
         if self.run_note_tool is not None and call['name'] in NOTE_TOOLS:
             return await self.run_note_tool(call)
@@ -121,7 +123,7 @@ class TurnLoop:
             content = await self.run_context_tool(call)
             if content is not None:
                 return content
-        return await self.run_guest_tool(call, self.round, **options)
+        return await self.run_guest_tool(call, self.round if round_number is None else round_number, **options)
 
     async def run_task(self, call, index):
         """ADR 0243 section 7: one delegated task, on the turn's one round sequence.
@@ -134,7 +136,8 @@ class TurnLoop:
                 entry['error'] = 'No round remains for this delegated task.'
                 break
             self.round += 1
-            request = self.request(segment, self.child_tools())
+            child_round = self.round
+            request = self.request(segment, self.child_tools(), round_number=child_round)
             outcome, calls, host_results, text = await self.respond_child(
                 build_delegate_frame(call['id'], index, request))
             api_calls += 1
@@ -145,7 +148,7 @@ class TurnLoop:
                 entry.update(status='completed' if outcome == 'completed' else 'failed', summary=text,
                              exit_reason=outcome)
                 # One closed operator line; it carries no task or provider text.
-                print(f'delegation-ended: round={self.round} task={index} outcome={outcome} '
+                print(f'delegation-ended: round={child_round} task={index} outcome={outcome} '
                       f'text_bytes={len(text.encode())}', file=sys.stderr, flush=True)
                 break
             segment = []
@@ -154,7 +157,8 @@ class TurnLoop:
                     continue
                 inner = local_call(child_call)
                 if inner is not None:
-                    content = await self.guest_or_note(inner, task_id=f'child-{index}', delegation=(call['id'], index))
+                    content = await self.guest_or_note(inner, round_number=child_round,
+                                                       task_id=f'child-{index}', delegation=(call['id'], index))
                     segment.append({'role': 'tool', 'tool_call_id': child_call['id'], 'name': child_call['name'],
                                     'content': recorded(content, child_call['name'])})
                     continue
@@ -163,17 +167,26 @@ class TurnLoop:
                     continue
                 # The child's own broker serves the reads of its code cells (live run, 2026-11-20: they reached the
                 # parent's and ended the turn with "no active execute_code parent").
-                content = await self.guest_or_note(child_call, task_id=f'child-{index}', delegation=(call['id'], index))
+                content = await self.guest_or_note(child_call, round_number=child_round,
+                                                   task_id=f'child-{index}', delegation=(call['id'], index))
                 segment.append({'role': 'tool', 'tool_call_id': child_call['id'], 'name': child_call['name'],
                                 'content': recorded(content, child_call['name'])})
         return {**entry, 'api_calls': api_calls, 'duration_seconds': round(time.monotonic() - started, 2)}
 
     async def run_delegation(self, call):
-        """One after the other: the runner runs one call at a time."""
+        """Run independent delegated subtasks concurrently; return results ordered by task_index."""
         started, tasks = time.monotonic(), delegated_tasks(call['arguments'])
         if tasks is None:
             return json.dumps({'error': 'Invalid delegate_task arguments.'})
-        results = [await self.run_task(call, index) for index in range(len(tasks))]
+        running = [asyncio.create_task(self.run_task(call, index)) for index in range(len(tasks))]
+        try:
+            results = list(await asyncio.gather(*running))
+        except BaseException:
+            for item in running:
+                if not item.done():
+                    item.cancel()
+            await asyncio.gather(*running, return_exceptions=True)
+            raise
         return json.dumps({'results': results, 'total_duration_seconds': round(time.monotonic() - started, 2)},
                           ensure_ascii=False)
 

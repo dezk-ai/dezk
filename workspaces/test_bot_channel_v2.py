@@ -855,6 +855,46 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         self.assertEqual((outcome, attached), ('completed', [True]))
         self.assertEqual([json.loads(line)['operation'] for line in bytes(writer.data).splitlines()],
                          ['turn', 'tool.run', 'tool.read.result', 'turn.close'])
+        # Concurrent callers entering ensure_guest before attach/handshake completes share one attach
+        # task and neither proceeds until open_guest and guest_catalog finish.
+        race_events = []
+        race_attached = []
+        race_reader, race_writer = asyncio.StreamReader(), Writer()
+        race_broker = Driven(race_reader)
+        race_broker.deferred_catalog = table
+        attach_returned = asyncio.Event()
+
+        async def race_attach():
+            race_attached.append(True)
+            race_events.append('attach-start')
+            await asyncio.sleep(0.02)
+            def feed_handshake():
+                race_events.append('handshake-fed')
+                race_reader.feed_data(encoded(acknowledgement(descriptor)) + encoded(table))
+            asyncio.get_running_loop().call_later(.02, feed_handshake)
+            race_events.append('attach-done')
+            attach_returned.set()
+            return race_reader, race_writer
+
+        async def concurrent_ensure(channel, request, *, deliver):
+            async def caller(label, *, wait_attach=False):
+                if wait_attach:
+                    await attach_returned.wait()
+                race_events.append(f'{label}-enter')
+                await race_broker.ensure_guest()
+                race_events.append(f'{label}-ready')
+            await asyncio.gather(caller('a'), caller('b'), caller('c', wait_attach=True))
+            await deliver(build_text_event(request['request'], 1, 'ok'))
+            return build_terminal_event(request['request'], 1, 'completed')
+
+        race_broker.respond_v2 = concurrent_ensure
+        race_outcome = await serve_turn_v2(None, None, race_broker, 'host-bound', turn_seconds=2, attach=race_attach)
+        self.assertEqual((race_outcome, race_attached), ('completed', [True]))
+        self.assertIn('handshake-fed', race_events)
+        for label in ('a', 'b', 'c'):
+            self.assertLess(race_events.index('handshake-fed'), race_events.index(f'{label}-ready'))
+        self.assertEqual([json.loads(line)['operation'] for line in bytes(race_writer.data).splitlines()],
+                         ['turn', 'turn.close'])
         outcome, attached, writer = await deferred(plain=True)
         self.assertEqual((outcome, attached, bytes(writer.data)), ('completed', [], b''))
         outcome, attached, writer = await deferred(plain=True, room=True)
@@ -1097,6 +1137,45 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         self.assertEqual([frame['name'] for frame in broker.child_reader.reads], ['host.read'])
         result = json.loads(broker.calls[1]['segment'][0]['content'])
         self.assertEqual((result['results'][0]['status'], result['results'][0]['summary']), ('completed', 'child answer'))
+        # Independent delegated subtasks run concurrently and return results ordered by task_index.
+        both_started, finish_zero = asyncio.Event(), asyncio.Event()
+        in_flight = set()
+
+        class ParallelDelegating(Delegating):
+            async def respond_v2(self, channel, request, *, deliver):
+                self.calls.append(request)
+                if request['round'] == 1:
+                    self.call_id = str(uuid4())
+                    await deliver(build_tool_call_event(
+                        request['request'], 1, self.call_id, DELEGATE_TASK,
+                        {'tasks': [{'goal': 'first'}, {'goal': 'second'}]},
+                        declared_tools=[DELEGATE_TASK_HOST_TOOLS_DECLARATION]))
+                    return build_terminal_event(request['request'], 1, 'tool_results_required')
+                await deliver(build_text_event(request['request'], request['round'], 'parent done'))
+                return build_terminal_event(request['request'], request['round'], 'completed')
+
+            async def respond_delegated(self, channel, frame, *, deliver):
+                inner, task = frame['respond'], frame['task']
+                in_flight.add(task)
+                if len(in_flight) == 2:
+                    both_started.set()
+                await asyncio.wait_for(both_started.wait(), 1.0)
+                if task == 0:
+                    await asyncio.wait_for(finish_zero.wait(), 1.0)
+                await deliver(build_text_event(inner['request'], inner['round'], f'child {task}'))
+                if task == 1:
+                    finish_zero.set()
+                return build_terminal_event(inner['request'], inner['round'], 'completed')
+
+        reader, writer = asyncio.StreamReader(), Writer()
+        reader.feed_data(encoded(acknowledgement(descriptor))
+                         + encoded(build_tool_catalog([*LOCAL_TOOL_DECLARATIONS, *BRIDGE_DECLARATIONS])))
+        broker = ParallelDelegating(reader)
+        self.assertEqual(await serve_turn_v2(reader, writer, broker, 'host-bound', turn_seconds=2), 'completed')
+        self.assertTrue(both_started.is_set())
+        parallel = json.loads(broker.calls[1]['segment'][0]['content'])['results']
+        self.assertEqual([(item['task_index'], item['status'], item['summary']) for item in parallel],
+                         [(0, 'completed', 'child 0'), (1, 'completed', 'child 1')])
 
     async def test_round_limit_terminal_is_checked_against_the_turns_bound_limit(self):
         # The relay checks each terminal against the broker's bound limit; the turn event names none.

@@ -238,6 +238,13 @@ class OpenAITransport(RemoteLlamaTransport):
         self._secret = None
         self._active = False
 
+    def for_child(self):
+        """An independent transport for a delegated child so concurrent siblings do not share
+        single-stream ``_active``, ``_secret``, ``_readers``, or ``_last_decoder`` state."""
+        clone = type(self)(self.endpoint, self.profile, sock_read_timeout=self.sock_read_timeout)
+        clone.stream_observer = self.stream_observer
+        return clone
+
     def _headers(self):
         key = self._secret
         return {'Accept': 'text/event-stream', **({'Authorization': 'Bearer ' + key} if key else {})}
