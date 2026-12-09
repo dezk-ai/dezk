@@ -20,6 +20,7 @@ import logging
 import re
 import math
 from pathlib import Path
+import threading
 import time
 import traceback
 from uuid import UUID, uuid4, uuid5
@@ -2543,6 +2544,7 @@ class ModelBroker:
         # docs/editions.md: the turn's route, an extension's; the worker assembly sets it, and None is no route. The
         # route reads the state below from the turn's context and checks the turn's payloads and calls.
         self.turn_route = None
+        self._host_web_tools_lock = threading.Lock()
         self._turn_route_state = 'unknown'
         self._initial_grant = None
         self._initial_context = None
@@ -3383,15 +3385,24 @@ class ModelBroker:
         return {'type': 'tool_call', 'id': call['id'], 'name': 'tool_call',
                 'arguments': {'calls': [entry]} if array else entry}
 
-    def host_web_tool(self, channel, call):
+    def host_web_tool(self, channel, call, *, cancelled=None):
         """ADR 0259: one web tool of a host-loop turn, with no computer. The reply is the tool result."""
+        if cancelled is not None and cancelled.is_set():
+            return ''
         grant = self.check(channel)
         if self.host_web_tools_factory is None:
             raise ProviderDenied('Web search is not available in this turn.')
-        tools = self._host_web_tools
-        if tools is None:
-            tools = self._host_web_tools = self.host_web_tools_factory()
-        return tools.run(grant, call['name'], call['arguments'])
+        lock = getattr(self, '_host_web_tools_lock', None)
+        if lock is None:
+            tools = self._host_web_tools
+            if tools is None:
+                tools = self._host_web_tools = self.host_web_tools_factory()
+        else:
+            with lock:
+                tools = self._host_web_tools
+                if tools is None:
+                    tools = self._host_web_tools = self.host_web_tools_factory()
+        return tools.run(grant, call['name'], call['arguments'], cancelled=cancelled)
 
     def _web_search_offered(self, declared):
         """ADR 0080: whether this round offers web_search, declared or through the catalog."""

@@ -28,6 +28,17 @@ NOTE_TOOLS = ('memory', 'workspace_notes')
 CONTEXT_TOOLS = ('project_context', 'skills_list', 'skill_view')
 # ADR 0243: the plan of a turn lives on the host, so a plan needs no computer.
 HOST_STATE_TOOLS = ('todo_list',)
+# Closed allowlist of pure read-only non-host tools that may run concurrently within one round.
+# Mutating tools, todo_list, memory, guest-dependent context reads (project_context, skills_list),
+# host tools, and delegate_task remain strict serial barriers.
+CONCURRENT_READ_ONLY_TOOLS = frozenset({
+    'web_search',
+    'web_extract',
+    'read_file',
+    'search_files',
+    'skill_view',
+    'workspace_notes',
+})
 
 
 def recorded(content, name):
@@ -151,27 +162,76 @@ class TurnLoop:
                 print(f'delegation-ended: round={child_round} task={index} outcome={outcome} '
                       f'text_bytes={len(text.encode())}', file=sys.stderr, flush=True)
                 break
-            segment = []
-            for child_call in calls:
-                if child_call['id'] in host_results:
-                    continue
-                inner = local_call(child_call)
-                if inner is not None:
-                    content = await self.guest_or_note(inner, round_number=child_round,
-                                                       task_id=f'child-{index}', delegation=(call['id'], index))
-                    segment.append({'role': 'tool', 'tool_call_id': child_call['id'], 'name': child_call['name'],
-                                    'content': recorded(content, child_call['name'])})
-                    continue
-                if child_call['name'] in BRIDGE_BY_NAME or self.host_called(child_call['name']):
-                    await self.run_child_host_tool(call['id'], index, child_call, request)
-                    continue
-                # The child's own broker serves the reads of its code cells (live run, 2026-11-20: they reached the
-                # parent's and ended the turn with "no active execute_code parent").
-                content = await self.guest_or_note(child_call, round_number=child_round,
-                                                   task_id=f'child-{index}', delegation=(call['id'], index))
-                segment.append({'role': 'tool', 'tool_call_id': child_call['id'], 'name': child_call['name'],
-                                'content': recorded(content, child_call['name'])})
+            segment = await self._run_round_calls(
+                calls, host_results,
+                host_tool=lambda child_call: self.run_child_host_tool(call['id'], index, child_call, request),
+                round_number=child_round, task_id=f'child-{index}', delegation=(call['id'], index),
+            )
         return {**entry, 'api_calls': api_calls, 'duration_seconds': round(time.monotonic() - started, 2)}
+
+    async def _run_round_calls(self, calls, host_results, *, host_tool, allow_delegate=False, **guest_options):
+        """Run one round's tool calls, overlapping contiguous read-only calls while preserving
+        exact call order and keeping every non-read-only call as a serial barrier."""
+        segment = []
+        read_batch = []
+
+        async def run_read_one(original, target):
+            content = await self.guest_or_note(target, **guest_options)
+            return {'role': 'tool', 'tool_call_id': original['id'], 'name': original['name'],
+                    'content': recorded(content, original['name'])}
+
+        async def flush_reads():
+            if not read_batch:
+                return
+            batch = list(read_batch)
+            read_batch.clear()
+            if len(batch) == 1:
+                segment.append(await run_read_one(*batch[0]))
+                return
+            running = [asyncio.create_task(run_read_one(original, target)) for original, target in batch]
+            try:
+                segment.extend(await asyncio.gather(*running))
+            except BaseException:
+                for task in running:
+                    if not task.done():
+                        task.cancel()
+                while any(not task.done() for task in running):
+                    try:
+                        await asyncio.gather(*[asyncio.shield(task) for task in running if not task.done()],
+                                             return_exceptions=True)
+                    except asyncio.CancelledError:
+                        pass
+                raise
+
+        for item in calls:
+            if item['id'] in host_results:
+                continue
+            inner = local_call(item)
+            if inner is not None:
+                if inner['name'] in CONCURRENT_READ_ONLY_TOOLS:
+                    read_batch.append((item, inner))
+                    continue
+                await flush_reads()
+                segment.append(await run_read_one(item, inner))
+                continue
+            if item['name'] in BRIDGE_BY_NAME or self.host_called(item['name']):
+                await flush_reads()
+                await host_tool(item)
+                continue
+            if allow_delegate and item['name'] == DELEGATE_TASK:
+                await flush_reads()
+                # The children take rounds, so the parent's next round comes after them.
+                content = await self.run_delegation(item)
+                segment.append({'role': 'tool', 'tool_call_id': item['id'], 'name': item['name'],
+                                'content': recorded(content, item['name'])})
+                continue
+            if item['name'] in CONCURRENT_READ_ONLY_TOOLS:
+                read_batch.append((item, item))
+                continue
+            await flush_reads()
+            segment.append(await run_read_one(item, item))
+        await flush_reads()
+        return segment
 
     async def run_delegation(self, call):
         """Run independent delegated subtasks concurrently; return results ordered by task_index."""
@@ -231,27 +291,9 @@ class TurnLoop:
             if outcome != 'tool_results_required':
                 return outcome
             self.seen_calls.update(call['id'] for call in calls)
-            segment = []
-            # One call at a time, in the model's order, as the guest does today.
-            for call in calls:
-                if call['id'] in host_results:
-                    continue
-                inner = local_call(call)
-                if inner is not None:
-                    content = await self.guest_or_note(inner)
-                    segment.append({'role': 'tool', 'tool_call_id': call['id'], 'name': call['name'],
-                                    'content': recorded(content, call['name'])})
-                    continue
-                if call['name'] in BRIDGE_BY_NAME or self.host_called(call['name']):
-                    await self.run_host_tool(call, request)
-                    continue
-                if call['name'] == DELEGATE_TASK:
-                    # The children take rounds, so the parent's next round comes after them.
-                    content = await self.run_delegation(call)
-                    segment.append({'role': 'tool', 'tool_call_id': call['id'], 'name': call['name'],
-                                'content': recorded(content, call['name'])})
-                    continue
-                content = await self.guest_or_note(call)
-                segment.append({'role': 'tool', 'tool_call_id': call['id'], 'name': call['name'],
-                                'content': recorded(content, call['name'])})
+            segment = await self._run_round_calls(
+                calls, host_results,
+                host_tool=lambda item: self.run_host_tool(item, request),
+                allow_delegate=True,
+            )
             self.round += 1

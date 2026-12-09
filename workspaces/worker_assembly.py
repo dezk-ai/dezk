@@ -11,6 +11,7 @@ trusted live object supplied by the launcher; nothing here reads guest fields.
 from .image_features import image_features
 from dataclasses import dataclass
 import json
+import threading
 import time
 from uuid import UUID
 
@@ -261,8 +262,9 @@ def turn_source_recorders(session, wall):
     not recorded as a source and stays in the transcript."""
     numbers = iter(range(1, SOURCE_LIMIT + 1))
     web = {'count': 0, 'seen': set()}
+    lock = threading.Lock()
 
-    def record(grant, source):
+    def _record_unlocked(grant, source):
         number = next(numbers, None)
         if number is None:
             return
@@ -271,12 +273,17 @@ def turn_source_recorders(session, wall):
         entry['read_at'] = wall()
         session.record_source(grant, number, entry)
 
+    def record(grant, source):
+        with lock:
+            _record_unlocked(grant, source)
+
     def record_web(grant, source):
-        if source['citation'] in web['seen'] or web['count'] >= WEB_SOURCE_CAP:
-            return
-        web['seen'].add(source['citation'])
-        web['count'] += 1
-        record(grant, source)
+        with lock:
+            if source['citation'] in web['seen'] or web['count'] >= WEB_SOURCE_CAP:
+                return
+            web['seen'].add(source['citation'])
+            web['count'] += 1
+            _record_unlocked(grant, source)
     return record, record_web
 
 

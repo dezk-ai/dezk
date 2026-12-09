@@ -6,10 +6,12 @@ channel. A Unix pathname or guest CID by itself is not dispatch authority.
 import asyncio
 import base64
 import hashlib
+import inspect
 import json
 import os
 import socket
 import sys
+import threading
 from uuid import uuid4
 
 from guest.hermes.protocol import single_tool_search_call
@@ -589,11 +591,33 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             except (FrameDenied, ProviderDenied, TimeoutError) as exc:
                 print(f'context-copy-lost: {type(exc).__name__}: {str(exc)[:120]}', file=sys.stderr, flush=True)
 
+        def _invoke_host_web_tool(call, cancelled):
+            if cancelled.is_set():
+                return ''
+            fn = broker.host_web_tool
+            if 'cancelled' in inspect.signature(fn).parameters:
+                return fn(channel, call, cancelled=cancelled)
+            return fn(channel, call)
+
         async def run_guest_tool(call, round_number, task_id=PARENT_TASK, delegation=None):
             nonlocal context_stale
             # ADR 0259: the host runs the web tools, so a search starts no computer.
+            # Retain ownership of any submitted worker thread through completion on failure or
+            # cancellation so no RPC or source publication outlives a failed concurrent batch.
             if call['name'] in turn_web_tools(broker):
-                return await asyncio.to_thread(broker.host_web_tool, channel, call)
+                cancelled = threading.Event()
+                work = asyncio.ensure_future(asyncio.to_thread(_invoke_host_web_tool, call, cancelled))
+                try:
+                    return await asyncio.shield(work)
+                except BaseException:
+                    cancelled.set()
+                    while not work.done():
+                        try:
+                            await asyncio.shield(work)
+                        except BaseException:
+                            if work.done():
+                                break
+                    raise
             async with guest_lock:
                 await ensure_guest()
                 context_stale = getattr(broker, 'runner_context', False)
