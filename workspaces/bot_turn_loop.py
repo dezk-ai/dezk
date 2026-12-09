@@ -29,15 +29,14 @@ CONTEXT_TOOLS = ('project_context', 'skills_list', 'skill_view')
 # ADR 0243: the plan of a turn lives on the host, so a plan needs no computer.
 HOST_STATE_TOOLS = ('todo_list',)
 # Closed allowlist of pure read-only non-host tools that may run concurrently within one round.
-# Mutating tools, todo_list, memory, host tools, and delegate_task remain strict serial barriers.
+# Mutating tools, todo_list, memory, guest-dependent context reads (project_context, skills_list),
+# host tools, and delegate_task remain strict serial barriers.
 CONCURRENT_READ_ONLY_TOOLS = frozenset({
     'web_search',
     'web_extract',
     'read_file',
     'search_files',
-    'skills_list',
     'skill_view',
-    'project_context',
     'workspace_notes',
 })
 

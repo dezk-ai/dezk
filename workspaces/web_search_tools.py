@@ -41,8 +41,10 @@ class HostWebTools:
         self.call_service, self.record_source, self.calls, self.reads = call_service, record_source, 0, 0
         self._lock = threading.Lock()
 
-    def run(self, grant, name, arguments):
+    def run(self, grant, name, arguments, *, cancelled=None):
         """The tool result text. A malformed call runs nothing, so the model can repair it."""
+        if cancelled is not None and cancelled.is_set():
+            return _failed('Cancelled.')
         operation, checked = OPERATIONS[name]
         try:
             first, second = checked(arguments)
@@ -51,6 +53,8 @@ class HostWebTools:
         # Searches and page reads count against separate turn budgets; reserve atomically so
         # concurrent web tool calls in one round or across delegated children cannot overshoot.
         with self._lock:
+            if cancelled is not None and cancelled.is_set():
+                return _failed('Cancelled.')
             if name == EXTRACT_TOOL_NAME:
                 if self.reads >= EXTRACT_TURN_LIMIT:
                     return _failed(EXTRACT_LIMIT_ERROR)
@@ -63,11 +67,15 @@ class HostWebTools:
             'action': 'call', 'owner': dict(grant['owner']), 'dispatch': grant['run'], 'operation': operation,
             'arguments': {'urls': first, 'char_limit': second} if name == EXTRACT_TOOL_NAME
             else {'query': first, 'limit': second}})
+        if cancelled is not None and cancelled.is_set():
+            return _failed('Cancelled.')
         outcome = reply.get('outcome') if isinstance(reply, dict) else None
         if outcome not in ('read', 'empty'):
             return _failed(ERRORS.get(outcome, ERRORS['unknown']))
         data = reply['result']['data']
         for item in data.get('web', data.get('results')):
+            if cancelled is not None and cancelled.is_set():
+                return _failed('Cancelled.')
             if len(item['url']) <= CITATION_LIMIT and not item.get('error') and valid_url(item['url']):
                 self.record_source(grant, {'citation': item['url'], 'provider': 'web-search',
                                            'operation': OPERATION, 'dispatch': grant['run'], **_source_text(item)})

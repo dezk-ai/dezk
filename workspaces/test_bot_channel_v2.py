@@ -1311,6 +1311,120 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
             await cancel_loop.run()
         self.assertTrue(sibling_cancelled.is_set())
 
+        # Threaded web batch failure: serve_turn_v2 retains ownership of any already-started worker
+        # thread until it exits, signals cancellation before source publication, and records no sources.
+        from .web_search_tools import HostWebTools
+        slow_in_rpc, slow_exited = threading.Event(), threading.Event()
+        recorded_sources = []
+        web_grant = {'owner': {'tenant': 't', 'subject': 's', 'workspace': 'w'}, 'run': 'r'}
+
+        class ThreadedCancelBroker(Driven):
+            def turn_web_tools(self):
+                return {'web_search': web_decl}
+
+            def host_web_tool(self, channel, call, *, cancelled=None):
+                q = call['arguments']['query']
+                if q == 'fail':
+                    if not slow_in_rpc.wait(2.0):
+                        raise AssertionError('slow sibling did not enter threaded RPC')
+                    raise ProviderDenied('Authority expired.')
+                def call_service(_req):
+                    slow_in_rpc.set()
+                    if cancelled is None or not cancelled.wait(2.0):
+                        raise AssertionError('cancellation was not signaled to threaded web worker')
+                    return {'outcome': 'read', 'result': {'data': {'web': [
+                        {'title': 'Late', 'url': 'https://late.example.com/', 'description': 'd', 'position': 1},
+                    ]}}}
+                tools = HostWebTools(call_service, lambda _grant, src: recorded_sources.append(src))
+                try:
+                    return tools.run(web_grant, 'web_search', call['arguments'], cancelled=cancelled)
+                finally:
+                    slow_exited.set()
+
+            async def respond_v2(self, channel, request, *, deliver):
+                cid_fail, cid_slow = str(uuid4()), str(uuid4())
+                await deliver(build_tool_call_event(
+                    request['request'], 1, cid_fail, 'web_search', {'query': 'fail'},
+                    declared_tools=[web_decl]))
+                await deliver(build_tool_call_event(
+                    request['request'], 1, cid_slow, 'web_search', {'query': 'slow'},
+                    declared_tools=[web_decl], observed_call_ids=[cid_fail]))
+                return build_terminal_event(request['request'], 1, 'tool_results_required')
+
+        cancel_reader, cancel_writer = asyncio.StreamReader(), Writer()
+        cancel_reader.feed_data(encoded(acknowledgement(descriptor))
+                                + encoded(build_tool_catalog([*LOCAL_TOOL_DECLARATIONS, *BRIDGE_DECLARATIONS])))
+        with self.assertRaisesRegex(ProviderDenied, 'Authority expired'):
+            await serve_turn_v2(cancel_reader, cancel_writer, ThreadedCancelBroker(cancel_reader),
+                                'host-bound', turn_seconds=3)
+        self.assertTrue(slow_exited.is_set())
+        self.assertEqual(recorded_sources, [])
+
+        # Deferred attach + guest-dependent context reads: read_file followed by project_context and
+        # skills_list must finish attaching the guest first so later context reads route to the live
+        # guest rather than resolving against the host's saved copy while attach is in flight.
+        ctx_reader = asyncio.StreamReader()
+        ctx_attached, host_context_calls = [], []
+
+        class FeedingWriter(Writer):
+            def write(self, data):
+                super().write(data)
+                frame = json.loads(data.decode('utf-8'))
+                if frame.get('operation') == 'tool.run':
+                    ctx_reader.feed_data(encoded(build_tool_result(
+                        frame['call_id'], f"guest:{frame['name']}")))
+
+        ctx_writer = FeedingWriter()
+        read_decl = next(item for item in LOCAL_TOOL_DECLARATIONS if item['function']['name'] == 'read_file')
+        proj_decl = next(item for item in LOCAL_TOOL_DECLARATIONS if item['function']['name'] == 'project_context')
+        skills_decl = next(item for item in LOCAL_TOOL_DECLARATIONS if item['function']['name'] == 'skills_list')
+
+        class DeferredContextBroker(Driven):
+            def __init__(self, reader):
+                super().__init__(reader)
+                self.deferred_catalog = table
+                self.ctx_ids = [str(uuid4()) for _ in range(3)]
+
+            def context_call(self, channel, call):
+                host_context_calls.append(call['name'])
+                return f"host-saved:{call['name']}"
+
+            async def respond_v2(self, channel, request, *, deliver):
+                self.calls.append(request)
+                if request['round'] == 1:
+                    seen_ids = []
+                    for cid, name, args in (
+                        (self.ctx_ids[0], 'read_file', {'path': 'a.txt'}),
+                        (self.ctx_ids[1], 'project_context', {}),
+                        (self.ctx_ids[2], 'skills_list', {}),
+                    ):
+                        await deliver(build_tool_call_event(
+                            request['request'], 1, cid, name, args,
+                            declared_tools=[read_decl, proj_decl, skills_decl],
+                            observed_call_ids=list(seen_ids)))
+                        seen_ids.append(cid)
+                    return build_terminal_event(request['request'], 1, 'tool_results_required')
+                await deliver(build_text_event(request['request'], 2, 'done'))
+                return build_terminal_event(request['request'], 2, 'completed')
+
+        async def slow_ctx_attach():
+            ctx_attached.append(True)
+            await asyncio.sleep(0.02)
+            ctx_reader.feed_data(encoded(acknowledgement(descriptor)) + encoded(table))
+            return ctx_reader, ctx_writer
+
+        ctx_broker = DeferredContextBroker(ctx_reader)
+        self.assertEqual(
+            await serve_turn_v2(None, None, ctx_broker, 'host-bound', turn_seconds=3, attach=slow_ctx_attach),
+            'completed')
+        self.assertEqual(ctx_attached, [True])
+        self.assertEqual(host_context_calls, [])
+        self.assertEqual([(item['tool_call_id'], item['content']) for item in ctx_broker.calls[1]['segment']], [
+            (ctx_broker.ctx_ids[0], 'guest:read_file'),
+            (ctx_broker.ctx_ids[1], 'guest:project_context'),
+            (ctx_broker.ctx_ids[2], 'guest:skills_list'),
+        ])
+
     async def test_round_limit_terminal_is_checked_against_the_turns_bound_limit(self):
         # The relay checks each terminal against the broker's bound limit; the turn event names none.
         for limit, final, allowed in ((2, 'round_limit', True), (8, 'round_limit', False),

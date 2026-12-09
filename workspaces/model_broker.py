@@ -3385,8 +3385,10 @@ class ModelBroker:
         return {'type': 'tool_call', 'id': call['id'], 'name': 'tool_call',
                 'arguments': {'calls': [entry]} if array else entry}
 
-    def host_web_tool(self, channel, call):
+    def host_web_tool(self, channel, call, *, cancelled=None):
         """ADR 0259: one web tool of a host-loop turn, with no computer. The reply is the tool result."""
+        if cancelled is not None and cancelled.is_set():
+            return ''
         grant = self.check(channel)
         if self.host_web_tools_factory is None:
             raise ProviderDenied('Web search is not available in this turn.')
@@ -3400,7 +3402,7 @@ class ModelBroker:
                 tools = self._host_web_tools
                 if tools is None:
                     tools = self._host_web_tools = self.host_web_tools_factory()
-        return tools.run(grant, call['name'], call['arguments'])
+        return tools.run(grant, call['name'], call['arguments'], cancelled=cancelled)
 
     def _web_search_offered(self, declared):
         """ADR 0080: whether this round offers web_search, declared or through the catalog."""
