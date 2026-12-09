@@ -414,6 +414,19 @@ class ModelEndpointTests(TestCase):
                                        context_tokens=200000, max_output_tokens=8192, use_key=True, family='claude-haiku-5')
         self.assertEqual((select_endpoint_profile(endpoint_answer(fable)).presentation.family, listed.family),
                          ('claude-thinking', ''))
+        from .model_endpoints import default_effort
+        self.assertEqual(default_effort(fable), 'low')
+        fable_16k = revise_model_endpoint(self.admin, fable, kind='anthropic', base_url=record.base_url,
+                                          model='claude-fable-5-1', context_tokens=200000, max_output_tokens=16384,
+                                          use_key=True, family='claude-thinking')
+        self.assertEqual(default_effort(fable_16k), 'medium')
+        self.assertEqual(select_endpoint_profile(endpoint_answer(fable_16k)).effort, 'medium')
+        # When a connection test records a subset of efforts without `medium` (e.g. `low,max`),
+        # both the picker default and the worker endpoint answer clamp to the nearest weaker supported level (`low`).
+        self.record_test(fable_16k, digest='', thinking='required', efforts='low,max')
+        self.assertEqual(default_effort(fable_16k), 'low')
+        self.assertEqual(endpoint_checked(endpoint_answer(fable_16k))['effort'], 'low')
+        self.assertEqual(select_endpoint_profile(endpoint_answer(fable_16k)).effort, 'low')
         # Fable must think, and the Haiku 5.5 settings forbid thinking: refused at the save, not at a turn.
         for wrong in ('qwen-flash', 'claude-haiku-5'):
             with self.subTest(family=wrong), self.assertRaises(ValidationError):

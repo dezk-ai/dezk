@@ -101,6 +101,9 @@ The GPT-5.5, Qwen and neutral presentations declare no level, so this record add
 A level that is not measured can fail at the provider, and the platform has no evidence for one.
 An administrator can choose Behaves like to give an unlisted model the levels of a measured family.
 
+Amendment (2026-12-09, product owner): `AnthropicProfileV2.max_output_tokens` defaults to 16,384, and `KNOWN_OUTPUT_LIMITS` includes `claude-opus-5` (128,000) and `claude-haiku-5-5` (128,000), clamped by `OUTPUT_TOKENS` in the Admin Models form.
+When an Anthropic model requires thinking and no effort is saved, the runtime and the picker default to `medium` at `max_output_tokens >= 16384` and keep `low` below that ceiling so smaller legacy limits leave room for visible output.
+
 `ModelEndpoint.sampling` holds the sampling of a self-hosted model: any of temperature, top-p, top-k, min-p and presence penalty.
 An empty value, the default, keeps the sampling of the family presentation.
 Only a llama-server model or an OpenAI-compatible server that is not the OpenAI API takes it, because the OpenAI API refuses most of these fields.
