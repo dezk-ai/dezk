@@ -3,7 +3,7 @@
     "requirements": {
       "bytes": 109271,
       "file": "hermes-py314-requirements.txt",
-      "sha256": "1a7d11dbc4ff107ce440f500a4563fd92e46d044dc6ee9781ff6923679dc2f7b"
+      "sha256": "efdcd09ca347ebe4ee020a67dbffc87ac9e4e99e2f378bb3b79dfcacb35accc4"
     },
     "source_archive": {
       "bytes": 86789737,
@@ -33,7 +33,7 @@
     "architecture": "x86_64",
     "os": "ubuntu-26.04",
     "python": "CPython 3.14",
-    "wheel_bytes": 57873224,
+    "wheel_bytes": 57875919,
     "wheel_count": 92
   },
   "upstream": {
@@ -516,15 +516,15 @@
       "version": "0.10.0"
     },
     {
-      "bytes": 159715,
+      "bytes": 161934,
       "declared_license": "BSD-3-Clause",
-      "file": "oauthlib-4.0.0-py3-none-any.whl",
+      "file": "oauthlib-4.0.1-py3-none-any.whl",
       "license_files": [
-        "oauthlib-4.0.0.dist-info/licenses/LICENSE"
+        "oauthlib-4.0.1.dist-info/licenses/LICENSE"
       ],
       "name": "oauthlib",
-      "sha256": "624c28c13a0a59cabf9747dfa52af63be3e512a7f2714df16e91b5b3a145e6cd",
-      "version": "4.0.0"
+      "sha256": "498a298876e996301950a5b053d12c31628bb7b895db03666430c69ce182eb61",
+      "version": "4.0.1"
     },
     {
       "bytes": 1120122,
@@ -538,15 +538,15 @@
       "version": "2.24.0"
     },
     {
-      "bytes": 60256,
+      "bytes": 60335,
       "declared_license": "Apache-2.0",
-      "file": "opentelemetry_api-1.45.1-py3-none-any.whl",
+      "file": "opentelemetry_api-1.45.2-py3-none-any.whl",
       "license_files": [
-        "opentelemetry_api-1.45.1.dist-info/licenses/LICENSE"
+        "opentelemetry_api-1.45.2.dist-info/licenses/LICENSE"
       ],
       "name": "opentelemetry-api",
-      "sha256": "b31553efa588ae44bc306f863c785c5333a9ecc091248c6ee68b4b6c87fdedfb",
-      "version": "1.45.1"
+      "sha256": "2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34",
+      "version": "1.45.2"
     },
     {
       "bytes": 74366,
@@ -641,15 +641,15 @@
       "version": "0.7.0"
     },
     {
-      "bytes": 84410,
+      "bytes": 84807,
       "declared_license": "BSD-2-Clause",
-      "file": "pyasn1-0.6.4-py3-none-any.whl",
+      "file": "pyasn1-0.6.5-py3-none-any.whl",
       "license_files": [
-        "pyasn1-0.6.4.dist-info/licenses/LICENSE.rst"
+        "pyasn1-0.6.5.dist-info/licenses/LICENSE.rst"
       ],
       "name": "pyasn1",
-      "sha256": "deda9277cfd454080ec40b207fb6df82206a3a2688735233cdcd8d3d565f088b",
-      "version": "0.6.4"
+      "sha256": "4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587",
+      "version": "0.6.5"
     },
     {
       "bytes": 181259,

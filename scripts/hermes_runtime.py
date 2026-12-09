@@ -28,15 +28,15 @@ PINS = {
         "source_archive": "hermes-agent-bf0203a7.tar.gz",
         "source_sha256": "67f6846ce1cbfbdb8982c0ddf6ea51980712dc645a178e2a1e917aa78abec332",
         "metadata_sha256": {
-            "offline-inputs.json": "0bc3530c4f68c4d1b972bde4a820ef2f170203b71f1b5a826a96bf94bafa11b5",
-            "requirements.txt": "1a7d11dbc4ff107ce440f500a4563fd92e46d044dc6ee9781ff6923679dc2f7b",
-            "wheel-manifest.json": "d109adfaafdb78eb9772de5bf4506841f31c838dccf241d225d8bbea1e830174",
-            "licenses.json": "98cc06005694621a0fb71d16b9c1dd68ec0c27e5c7b4dc9b9c8017c984ef1f10",
+            "offline-inputs.json": "76f77fc00553a05f92c3d52aee98586ddd86df8cf3d289a807fc7f205bedd44b",
+            "requirements.txt": "efdcd09ca347ebe4ee020a67dbffc87ac9e4e99e2f378bb3b79dfcacb35accc4",
+            "wheel-manifest.json": "ea686e050a4bb947336df9ed13af524ef649e4230f34d301ddc7ccdeced5e537",
+            "licenses.json": "cf39946cbf09791991c0b467c72bd1f6fdc5f0c0970748e667b6c57cea8977b9",
         },
         # 0.22.5 carries the git filter hardening itself, so no patch remains.
         "patches": (),
         "target": {"architecture": "x86_64", "os": "ubuntu-26.04", "python": "CPython 3.14",
-                   "wheel_bytes": 57873224, "wheel_count": 92},
+                   "wheel_bytes": 57875919, "wheel_count": 92},
         "python_tag": "cp314",
     },
 }
