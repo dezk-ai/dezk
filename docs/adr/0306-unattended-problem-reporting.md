@@ -62,7 +62,7 @@ Administrators configuring required `ActionReviewer` checks should target high-s
 ## Consequences
 
 - Unattended routine runs have an explicit, structured way to flag environment, credential, and task failures.
-- Operators observe closed category/tool counts without seeing tenant prose or secrets.
+- Operators observe closed category and count fields without seeing tenant prose, tool names, or secrets.
 - Interactive turns and delegated children see no extra tool in their declarations.
 
 ## Rejected defaults
