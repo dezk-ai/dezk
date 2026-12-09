@@ -29,7 +29,7 @@ def is_recent(request, now=None):
 
 
 def _proved(request):
-    """No sign-in marks part (the open edition; ``provided`` refuses a tree with extensions without one): the time alone
+    """No proof part (the open edition; ``provided`` refuses a tree with extensions without one): the time alone
     counts. A part needs a ``sign_in_proved`` check that answers True or False; another part or answer refuses
     (``EditionRefused``)."""
     from workspaces.edition import EditionRefused
@@ -38,7 +38,7 @@ def _proved(request):
         return True
     proved = getattr(marks, 'sign_in_proved', None)
     if not callable(proved):
-        raise EditionRefused('The sign-in marks part has no sign_in_proved check.')
+        raise EditionRefused('The proof part has no sign_in_proved check.')
     result = proved(request)
     if type(result) is not bool:
         raise EditionRefused('The sign_in_proved check answers True or False only.')
