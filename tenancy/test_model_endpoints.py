@@ -461,6 +461,15 @@ class ModelEndpointTests(TestCase):
                                          context_tokens=131072, max_output_tokens=2048)
         self.assertEqual(['strict_tools' in endpoint_answer(own), endpoint_checked(endpoint_answer(kept_off))['strict_tools']],
                          [False, False])
+        # 2026-12-09 amendment: newly registered frontier thinking Anthropic and OpenAI Responses models
+        # start with strict_tool_rules off, while other models keep them on unless toggled.
+        self.assertEqual([record.strict_tool_rules, own.strict_tool_rules, fable.strict_tool_rules, gpt.strict_tool_rules],
+                         [True, True, False, False])
+        self.assertEqual([endpoint_checked(endpoint_answer(item))['strict_tools'] for item in (fable, gpt)], [False, False])
+        fable_on = register_model_endpoint(self.admin, label='fable-strict', kind='anthropic', base_url=record.base_url,
+                                           model='claude-fable-5-1', context_tokens=200000, max_output_tokens=16384,
+                                           use_key=True, family='claude-thinking', strict_tool_rules=True)
+        self.assertIs(fable_on.strict_tool_rules, True)
         # ADR 0289: the skill list is "described" by default and in no answer; "matches" reaches the answer, a form
         # without the field keeps it, and another value is refused.
         matches = revise_model_endpoint(self.admin, kept_off, kind='llama-server', base_url=own.base_url,
