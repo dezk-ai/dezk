@@ -141,7 +141,10 @@ The image release gives checksums, the notices and a source offer for its GPL an
   There is no contributor licence agreement.
 - The open edition is Dezk Community Edition, and the commercial edition is Dezk Enterprise.
   The name Dezk alone means the product and the `dezk` core that both editions install.
-- The `dezk` repository is a public GitLab project with a read-only mirror on GitHub.
+- The `dezk` repository is a public GitHub project, `github.com/dezk-ai/dezk`.
+  Issues, pull requests and CI for Community are on GitHub.
+  The owner chose GitHub as the source on 2026-12-02, and an amendment of ADR 0303 (not in this repository) records it.
+  The former GitLab copies are archived.
 - The footer of the public pages of Community is a software credit.
 - Some paths and names in the guest images and on the disk of a host keep a former internal name of the project.
   They are internal paths, not product names.

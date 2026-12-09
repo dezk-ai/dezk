@@ -1,6 +1,7 @@
 # ADR 0305: Voice Dictation on the Host and Read-Aloud in the Browser
 
-- Status: Proposed; the owner answered its open decisions on 2026-12-05 (section "Owner decisions")
+- Status: Accepted on 2026-12-09 by the product owner; the owner answered its open decisions on 2026-12-05 (section "Owner decisions")
+- Implementation: slice 1 is merged; slices 2 to 4 are not built (section "Slices")
 - Date: 2026-12-05
 - Decision owners: Product owner, model and agent lane, control plane lane
 - Issue: An internal issue
