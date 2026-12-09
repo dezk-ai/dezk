@@ -40,9 +40,13 @@ class PausedTurnTests(ModelBrokerV2Fixture):
         # From the notice's round on, a stop that names the limit is not corrected; before it, it is.
         self.assertEqual([broker._pacing_noticed(self.grant, n, DEFAULT_ROUNDS, '', False) for n in (1, 2, 3)],
                          [False, True, True])
-        # Each round's <platform_runtime> shows deterministic elapsed/remaining time against the turn's bound run limit.
-        mono = {'now': 10.0}
+        # Each round's <platform_runtime> samples remaining time directly from the actual grant deadline,
+        # reflecting tool wait immediately before the current round and any grant cap below presentation.run_limit.
+        wall = {'now': 1000.0}
         self.grant.update({name: str(uuid4()) for name in ('run', 'message')})
+        self.grant['run_deadline'] = 1300
+        self.grant['expires_at'] = 1299
+        self.policy_expires_at = self.policy_reevaluate_at = 1299.0
         self.records = []
         self.ledger = self.model_ledger()
         from .model_family import Presentation
@@ -50,29 +54,20 @@ class PausedTurnTests(ModelBrokerV2Fixture):
         timed_profile = ToolProfile()
         timed_profile.presentation = Presentation('f', 1, max_rounds=DEFAULT_ROUNDS, run_seconds=600)
 
-        class TimedTransport(BatchTransport):
-            async def events(self, payload, credential):
-                async for event in super().events(payload, credential):
-                    mono['now'] += 15.0
-                    yield event
-
         _, tools = self.host_tools(name='connector.mail.read')
-        timed_transport = TimedTransport([
+        timed_transport = BatchTransport([
             completed(tool_event(str(uuid4()), 'connector.mail.read', {'message_id': 't1'})),
-            completed(tool_event(str(uuid4()), 'connector.mail.read', {'message_id': 't2'})),
             completed(text_event('Finished within budget.'))])
         timed_broker = self.broker(timed_transport, host_tools=tools, profile=timed_profile,
-                                   wall=lambda: 1000, monotonic=lambda: mono['now'])
+                                   wall=lambda: wall['now'])
         await timed_broker.respond_v2('trusted', self.request(1), deliver=self.deliver)
-        # Simulate 40s of tool execution between round 1 and round 2; round 2 records it in tools_before_seconds
-        # and round 3 sees both round durations and the tool wait.
-        mono['now'] += 40.0
+        # 20s first round + 250s tool wait before round 2: round 2 sees 30s remaining immediately,
+        # and total reflects the actual 300s grant cap rather than presentation.run_limit (600s).
+        wall['now'] = 1270.0
         await timed_broker.respond_v2('trusted', self.request(2), deliver=self.deliver)
-        await timed_broker.respond_v2('trusted', self.request(3), deliver=self.deliver)
         timed_texts = [last_message(call) for call in timed_transport.calls]
-        self.assertIn('Turn time: 0s elapsed of 600s (600s remaining).', timed_texts[0])
-        self.assertIn('Turn time: 30s elapsed of 600s (570s remaining).', timed_texts[1])
-        self.assertIn('Turn time: 100s elapsed of 600s (500s remaining).', timed_texts[2])
+        self.assertIn('Turn time: 0s elapsed of 300s (300s remaining).', timed_texts[0])
+        self.assertIn('Turn time: 270s elapsed of 300s (30s remaining).', timed_texts[1])
 
 
     async def test_three_rounds_of_empty_reads_bring_the_empty_reads_notice(self):

@@ -1321,7 +1321,36 @@ class ModelLedger:
         # edition has none.
         observer = call_observer()
         result.call_observer = observer.ledger_observer(result) if observer is not None else None
+        result._turn_time_budgets = {}
+        result._round_time_samples = {}
         return result
+
+    def bind_round_time_sample(self, grant, round_number, request_id, *, parent_message=None, sample):
+        """Bind one round's sampled turn-time tuple (elapsed_s, total_s, remaining_s) or None
+        before building the provider payload, so any replay of the same round reuses the exact
+        same sample (including its absence) and preserves payload_digest."""
+        binding = self.binding(grant)
+        samples = self.__dict__.setdefault('_round_time_samples', {})
+        budgets = self.__dict__.setdefault('_turn_time_budgets', {})
+        round_key = (grant['owner']['subject'], grant['message'], binding, round_number, request_id)
+        if round_key in samples:
+            return samples[round_key]
+        remaining_s = sample()
+        if remaining_s is None:
+            bound = None
+        else:
+            turn_key = (grant['owner']['subject'], parent_message or grant['message'],
+                        grant['run'], grant['generation'], grant.get('run_deadline'))
+            total_s = budgets.setdefault(turn_key, remaining_s)
+            if remaining_s > total_s:
+                total_s = budgets[turn_key] = remaining_s
+            if len(budgets) > 256:
+                budgets.pop(next(iter(budgets)))
+            bound = (max(0, total_s - remaining_s), total_s, remaining_s)
+        samples[round_key] = bound
+        if len(samples) > 1024:
+            samples.pop(next(iter(samples)))
+        return bound
 
     def close(self):
         self.records.close()
@@ -2575,32 +2604,51 @@ class ModelBroker:
             return WRAPUP_NOTICE.format(limit='round limit'), False
         return '', False
 
-    def _turn_time_line(self, grant, round_number):
-        """Deterministic turn time budget from durable prior round timings; model guidance only.
+    def _turn_time_line(self, grant, round_number, request_id):
+        """Sample remaining turn time from the actual grant deadline and bind it for replay.
 
-        Uses only the turn's bound run limit and write-once timings of rounds before ``round_number``
-        so round replay reproduces the exact same payload digest."""
+        Model guidance only: reflects the real grant cap and any tool wait before this round,
+        and retains the sampled tuple (or its absence) so replay preserves payload_digest."""
         deadline = grant.get('run_deadline') if isinstance(grant, dict) else None
-        if type(deadline) not in (int, float) or type(round_number) is not int or round_number < 1:
+        if type(deadline) not in (int, float) or not math.isfinite(deadline) or type(round_number) is not int or round_number < 1:
             return ''
-        presentation = getattr(self.profile, 'presentation', None)
-        run_limit = getattr(presentation, 'run_limit', None)
-        if callable(run_limit):
-            run_limit = run_limit()
-        total_s = int(run_limit) if type(run_limit) is int and run_limit > 0 else DEFAULT_RUN_SECONDS
-        elapsed = 0.0
-        if round_number > 1 and getattr(self.ledger, 'round_timings', None) is not None:
+
+        def sample():
             try:
-                timings = dict(self.pacing_timings(grant))
-                if self.delegated_child is not None:
-                    timings.update(self.ledger.round_timings(grant))
-            except ProviderDenied:
-                timings = {}
-            for prior_round, values in timings.items():
-                if type(prior_round) is int and prior_round < round_number:
-                    elapsed += sum(values[key] for key in ROUND_TIMING_KEYS) + values.get('tools_before_seconds', 0.0)
-        elapsed_s = min(total_s, max(0, int(elapsed)))
-        remaining_s = max(0, total_s - elapsed_s)
+                now = self.wall()
+            except Exception:
+                return None
+            if type(now) not in (int, float) or not math.isfinite(now):
+                return None
+            return max(0, int(deadline - now))
+
+        parent_message = (self.delegated_child['parent_message']
+                          if getattr(self, 'delegated_child', None) is not None else grant.get('message'))
+        bind = getattr(self.ledger, 'bind_round_time_sample', None)
+        if callable(bind):
+            bound = bind(grant, round_number, request_id, parent_message=parent_message, sample=sample)
+        else:
+            local = self.__dict__.setdefault('_round_time_samples', {})
+            budgets = self.__dict__.setdefault('_turn_time_budgets', {})
+            round_key = (grant.get('run'), grant.get('message'), round_number, request_id)
+            if round_key in local:
+                bound = local[round_key]
+            else:
+                remaining_s = sample()
+                if remaining_s is None:
+                    bound = None
+                else:
+                    turn_key = (grant.get('run'), parent_message, deadline)
+                    total_s = budgets.setdefault(turn_key, remaining_s)
+                    if remaining_s > total_s:
+                        total_s = budgets[turn_key] = remaining_s
+                    bound = (max(0, total_s - remaining_s), total_s, remaining_s)
+                local[round_key] = bound
+        if bound is None:
+            return ''
+        elapsed_s, total_s, remaining_s = bound
+        if total_s <= 0:
+            return ''
         return f' Turn time: {elapsed_s}s elapsed of {total_s}s ({remaining_s}s remaining).'
 
     def _record_reply_observation(self, round_number, decoded_bytes, text):
@@ -5945,7 +5993,7 @@ class ModelBroker:
         # instructions keeps cached prefixes and signed thinking unchanged.
         runtime = ((host_clock + '\n\n' if host_clock else '')
                    + f'Model round {round_number} of {round_limit}.'
-                   + self._turn_time_line(grant, round_number))
+                   + self._turn_time_line(grant, round_number, request['request']))
         if notice:
             runtime += '\n\n' + notice
         # Haiku 5.5 took this last block for the member's message and left a request

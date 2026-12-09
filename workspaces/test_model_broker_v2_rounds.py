@@ -25,8 +25,35 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         self.assertEqual(broker.reply_observations, [{'round': 1, 'provider_text_bytes': 9,
             'decoded_text_bytes': 9, 'broker_text_bytes': 9, 'finish_reason': 'stop'}])
         before = list(broker.reply_observations)
-        await broker.respond_v2('trusted', request, deliver=self.deliver)
+        # Replaying the round after wall time advances (even via a fresh broker on the same ledger)
+        # reuses the exact bound sample so payload_digest still matches.
+        fresh_broker = self.broker(BatchTransport([]), wall=lambda: 1025)
+        fresh_broker.turn('trusted')
+        replayed = await fresh_broker.respond_v2('trusted', request, deliver=self.deliver)
+        self.assertEqual(replayed['outcome'], 'completed')
         self.assertEqual(broker.reply_observations, before)
+        # Binding an unavailable time sample (None) also replays cleanly once the clock recovers.
+        self.grant.update({name: str(uuid4()) for name in ('run', 'message')})
+        self.records = []
+        self.ledger = self.model_ledger()
+        unavail_transport = BatchTransport([completed(text_event('RECOVERED'))])
+        unavail_broker = self.broker(unavail_transport)
+        # Make only the timing sample read fail (simulating an unavailable clock/timing read) while
+        # grant validity checks still see wall=1000.
+        orig_wall = unavail_broker.wall
+        def fail_once_in_sample():
+            import traceback
+            if any(frame.name == 'sample' for frame in traceback.extract_stack(limit=6)):
+                raise RuntimeError('clock unavailable')
+            return orig_wall()
+        unavail_broker.wall = fail_once_in_sample
+        unavail_request = self.request()
+        first_unavail = await unavail_broker.respond_v2('trusted', unavail_request, deliver=self.deliver)
+        self.assertEqual(first_unavail['outcome'], 'completed')
+        self.assertNotIn('Turn time:', unavail_transport.calls[0][0]['context']['messages'][-1]['content'])
+        recovered_broker = self.broker(BatchTransport([]), wall=lambda: 1020)
+        second_unavail = await recovered_broker.respond_v2('trusted', unavail_request, deliver=self.deliver)
+        self.assertEqual(second_unavail['outcome'], 'completed')
 
     async def test_unavailable_reply_diagnostic_does_not_fail_completed_round(self):
         class BrokenShape(BatchTransport):

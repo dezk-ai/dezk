@@ -8,7 +8,7 @@ from .denials import NoEffectDiagnosticDenied
 from .firecracker import ProviderDenied
 from testing.model_broker_v2_fixture import ModelBrokerV2Fixture, BatchTransport, ToolProfile, completed, tool_event, text_event
 from .model_family import Presentation
-from .model_protocol import DEFAULT_ROUNDS, DEFAULT_RUN_SECONDS
+from .model_protocol import DEFAULT_ROUNDS
 
 
 from .model_broker import RUNTIME_NOT_A_REQUEST
@@ -63,7 +63,7 @@ class FinalAnswerRoundTests(ModelBrokerV2Fixture):
         self.assertEqual(contexts[2]['messages'][-1],
                          {'role': 'user', 'content': '<platform_runtime>\n'
                           f'Model round 3 of {DEFAULT_ROUNDS}. '
-                          f'Turn time: 0s elapsed of {DEFAULT_RUN_SECONDS}s ({DEFAULT_RUN_SECONDS}s remaining).\n\n'
+                          'Turn time: 0s elapsed of 120s (120s remaining).\n\n'
                           f'[Host notice: this is model round 3 of {DEFAULT_ROUNDS}.]\n\n{RUNTIME_NOT_A_REQUEST}\n</platform_runtime>'})
         # Each round's request begins with the whole request before it, earlier runtime blocks
         # included, so a server that resumes only from the end of a cached prompt (Gemma on llama.cpp) reuses
