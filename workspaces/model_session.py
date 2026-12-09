@@ -110,9 +110,10 @@ class ModelSession:
         # read; every content effect asks for a fresh pass, so a retirement is
         # observed before the next effect.
         now = time.monotonic()
-        if (not fresh and self._authorized is not None
-                and now - self._authorized[0] < AUTHORITY_CACHE_SECONDS):
-            return json_copy(self._authorized[1])
+        cached = self._authorized
+        if (not fresh and cached is not None
+                and now - cached[0] < AUTHORITY_CACHE_SECONDS):
+            return json_copy(cached[1])
         try:
             latest = self._authorize_once()
         except ProviderDenied:

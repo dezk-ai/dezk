@@ -5,6 +5,7 @@ This module is an application guard. The web search service, custody and the
 connector authority each deny on their own.
 """
 import json
+import threading
 
 from .web_search_contract import (DESCRIPTION_BYTES, ERRORS, EXTRACT_OPERATION, EXTRACT_TOOL_NAME, OPERATION,
                                   EXTRACT_LIMIT_ERROR, EXTRACT_TURN_LIMIT, SEARCH_LIMIT, TITLE_BYTES, TOOL_NAME, TURN_LIMIT, SearchArgumentsDenied, clean_text,
@@ -38,6 +39,7 @@ class HostWebTools:
 
     def __init__(self, call_service, record_source):
         self.call_service, self.record_source, self.calls, self.reads = call_service, record_source, 0, 0
+        self._lock = threading.Lock()
 
     def run(self, grant, name, arguments):
         """The tool result text. A malformed call runs nothing, so the model can repair it."""
@@ -46,15 +48,17 @@ class HostWebTools:
             first, second = checked(arguments)
         except SearchArgumentsDenied as exc:
             return _failed(f'Nothing ran. {exc}')
-        # Searches and page reads count against separate turn budgets.
-        if name == EXTRACT_TOOL_NAME:
-            if self.reads >= EXTRACT_TURN_LIMIT:
-                return _failed(EXTRACT_LIMIT_ERROR)
-            self.reads += 1
-        else:
-            if self.calls >= TURN_LIMIT:
-                return _failed(failure_result(SEARCH_LIMIT)['error'])
-            self.calls += 1
+        # Searches and page reads count against separate turn budgets; reserve atomically so
+        # concurrent web tool calls in one round or across delegated children cannot overshoot.
+        with self._lock:
+            if name == EXTRACT_TOOL_NAME:
+                if self.reads >= EXTRACT_TURN_LIMIT:
+                    return _failed(EXTRACT_LIMIT_ERROR)
+                self.reads += 1
+            else:
+                if self.calls >= TURN_LIMIT:
+                    return _failed(failure_result(SEARCH_LIMIT)['error'])
+                self.calls += 1
         reply = self.call_service({
             'action': 'call', 'owner': dict(grant['owner']), 'dispatch': grant['run'], 'operation': operation,
             'arguments': {'urls': first, 'char_limit': second} if name == EXTRACT_TOOL_NAME

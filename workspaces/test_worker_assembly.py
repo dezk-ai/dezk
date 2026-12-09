@@ -551,6 +551,25 @@ class HostCatalogFitTests(TestCase):
         with mock.patch.object(worker_assembly, 'rpc') as asked:
             self.assertIn('16 web_extract calls', tools.run(grant, 'web_extract', {'urls': [page['url']]}))
             asked.assert_not_called()
+        # Concurrent web tool calls enforce the turn budget atomically without overshooting.
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        tools.calls = 14
+        barrier = threading.Barrier(8)
+
+        def slow_rpc(_sock, _req, **_kw):
+            return {'outcome': 'read', 'result': {'data': {'web': [found]}}}
+
+        def run_search(_idx):
+            barrier.wait(timeout=2)
+            return json.loads(tools.run(grant, 'web_search', {'query': 'concurrent'}))
+
+        with mock.patch.object(worker_assembly, 'rpc', side_effect=slow_rpc) as asked:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                outcomes = list(pool.map(run_search, range(8)))
+            self.assertEqual(sum(1 for item in outcomes if item.get('success') is True), 2)
+            self.assertEqual(sum(1 for item in outcomes if item.get('success') is False), 6)
+            self.assertEqual((asked.call_count, tools.calls), (2, 16))
         for declaration in declarations:
             with self.subTest(declaration['function']['name']):
                 validate_registry([declaration])
@@ -605,3 +624,15 @@ class SourceRangeTests(TestCase):
         self.assertEqual(providers.count('web-search'), WEB_SOURCE_CAP)
         self.assertEqual(providers.count('example'), SOURCE_LIMIT - WEB_SOURCE_CAP)
         self.assertEqual([number for number, _ in session.numbers], list(range(1, SOURCE_LIMIT + 1)))
+        # Concurrent web source writes assign strictly monotonic unique numbers up to WEB_SOURCE_CAP.
+        from concurrent.futures import ThreadPoolExecutor
+        concurrent_session = Session()
+        concurrent_session.records = []
+        _conn, concurrent_web = turn_source_recorders(concurrent_session, lambda: 1.0)
+        urls = [f'https://concurrent.example.org/{i % 40}' for i in range(120)]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(lambda url: concurrent_web({}, source('web-search', url)), urls))
+        self.assertEqual([number for number, _ in concurrent_session.numbers],
+                         list(range(1, len(concurrent_session.numbers) + 1)))
+        self.assertEqual(len(concurrent_session.numbers), min(40, WEB_SOURCE_CAP))
+        self.assertEqual(len({r['citation'] for r in concurrent_session.records}), len(concurrent_session.numbers))

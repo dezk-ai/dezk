@@ -1177,6 +1177,140 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         self.assertEqual([(item['task_index'], item['status'], item['summary']) for item in parallel],
                          [(0, 'completed', 'child 0'), (1, 'completed', 'child 1')])
 
+        # Contiguous read-only calls in a single round overlap concurrently and return results in
+        # original call order, while mutating tools (terminal, todo_list) act as strict serial barriers.
+        import threading
+        batch1_ready, batch1_release = threading.Event(), threading.Event()
+        batch2_ready, batch2_release = threading.Event(), threading.Event()
+        batch1_started, batch2_started, timeline = [], [], []
+        timeline_lock = threading.Lock()
+        web_decl = {'type': 'function', 'function': {'name': 'web_search', 'parameters': {'type': 'object'}}}
+
+        class ParallelReadOnly(Driven):
+            def __init__(self, reader):
+                super().__init__(reader)
+                self.call_ids = [str(uuid4()) for _ in range(5)]
+
+            def turn_web_tools(self):
+                return {'web_search': web_decl}
+
+            def host_web_tool(self, channel, call):
+                q = call['arguments']['query']
+                with timeline_lock:
+                    timeline.append(f'start:{q}')
+                if q in ('b1-0', 'b1-1'):
+                    with timeline_lock:
+                        batch1_started.append(q)
+                        if len(batch1_started) == 2:
+                            batch1_ready.set()
+                    if not batch1_ready.wait(2.0):
+                        raise AssertionError('batch 1 read-only web calls did not overlap')
+                    if q == 'b1-0' and not batch1_release.wait(2.0):
+                        raise AssertionError('batch 1 release timed out')
+                else:
+                    with timeline_lock:
+                        batch2_started.append(q)
+                        if len(batch2_started) == 2:
+                            batch2_ready.set()
+                    if not batch2_ready.wait(2.0):
+                        raise AssertionError('batch 2 read-only web calls did not overlap')
+                    if q == 'b2-0' and not batch2_release.wait(2.0):
+                        raise AssertionError('batch 2 release timed out')
+                with timeline_lock:
+                    timeline.append(f'end:{q}')
+                if q == 'b1-1':
+                    batch1_release.set()
+                elif q == 'b2-1':
+                    batch2_release.set()
+                return f'result:{q}'
+
+            async def respond_v2(self, channel, request, *, deliver):
+                self.calls.append(request)
+                if request['round'] == 1:
+                    seen_ids = []
+                    for cid, name, args in (
+                        (self.call_ids[0], 'web_search', {'query': 'b1-0'}),
+                        (self.call_ids[1], 'web_search', {'query': 'b1-1'}),
+                        (self.call_ids[2], 'terminal', {'command': 'pwd'}),
+                        (self.call_ids[3], 'web_search', {'query': 'b2-0'}),
+                        (self.call_ids[4], 'web_search', {'query': 'b2-1'}),
+                    ):
+                        await deliver(build_tool_call_event(
+                            request['request'], 1, cid, name, args,
+                            declared_tools=[terminal, web_decl], observed_call_ids=list(seen_ids)))
+                        seen_ids.append(cid)
+                    self.reader.feed_data(encoded(build_tool_result(self.call_ids[2], 'barrier:pwd')))
+                    return build_terminal_event(request['request'], 1, 'tool_results_required')
+                await deliver(build_text_event(request['request'], 2, 'done'))
+                return build_terminal_event(request['request'], 2, 'completed')
+
+        reader, writer = asyncio.StreamReader(), Writer()
+        reader.feed_data(encoded(acknowledgement(descriptor))
+                         + encoded(build_tool_catalog([*LOCAL_TOOL_DECLARATIONS, *BRIDGE_DECLARATIONS])))
+        broker = ParallelReadOnly(reader)
+        self.assertEqual(await serve_turn_v2(reader, writer, broker, 'host-bound', turn_seconds=3), 'completed')
+        self.assertTrue(batch1_ready.is_set())
+        self.assertTrue(batch2_ready.is_set())
+        # Results stay in exact call order even though b1-1 finished before b1-0 and b2-1 before b2-0.
+        self.assertEqual([(item['tool_call_id'], item['content']) for item in broker.calls[1]['segment']], [
+            (broker.call_ids[0], 'result:b1-0'),
+            (broker.call_ids[1], 'result:b1-1'),
+            (broker.call_ids[2], 'barrier:pwd'),
+            (broker.call_ids[3], 'result:b2-0'),
+            (broker.call_ids[4], 'result:b2-1'),
+        ])
+        # Batch 1 completely finished before Batch 2 started across the terminal barrier.
+        self.assertLess(max(timeline.index('end:b1-0'), timeline.index('end:b1-1')),
+                        min(timeline.index('start:b2-0'), timeline.index('start:b2-1')))
+
+        # todo_list mutates turn plan state and stays a serial barrier; a failing read-only sibling cancels others.
+        from .bot_turn_loop import TurnLoop
+        todo_events, sibling_cancelled = [], asyncio.Event()
+
+        async def respond_todo_barrier(request, deliver):
+            if request['round'] == 1:
+                for cid, name in (('r1', 'read_file'), ('t1', 'todo_list'), ('r2', 'read_file')):
+                    await deliver({'type': 'tool_call', 'call': {'id': cid, 'name': name, 'arguments': {}}})
+                return {'outcome': 'tool_results_required'}
+            return {'outcome': 'completed'}
+
+        async def guest_todo_barrier(call, _round, **_opts):
+            todo_events.append(f"start:{call['id']}")
+            await asyncio.sleep(0)
+            todo_events.append(f"end:{call['id']}")
+            return call['id']
+
+        def run_todo_barrier(call):
+            todo_events.append(f"todo:{call['id']}")
+            return 'ok'
+
+        loop = TurnLoop({'cache_label': 'barrier'}, [], round_limit=4, respond=respond_todo_barrier,
+                        run_guest_tool=guest_todo_barrier, run_host_tool=lambda *_a: None,
+                        run_todo_tool=run_todo_barrier)
+        self.assertEqual(await loop.run(), 'completed')
+        self.assertEqual(todo_events, ['start:r1', 'end:r1', 'todo:t1', 'start:r2', 'end:r2'])
+
+        async def respond_cancel(request, deliver):
+            await deliver({'type': 'tool_call', 'call': {'id': 'fail', 'name': 'web_search', 'arguments': {}}})
+            await deliver({'type': 'tool_call', 'call': {'id': 'hang', 'name': 'read_file', 'arguments': {}}})
+            return {'outcome': 'tool_results_required'}
+
+        async def guest_cancel(call, _round, **_opts):
+            if call['id'] == 'fail':
+                await asyncio.sleep(0)
+                raise ProviderDenied('Authority expired.')
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                sibling_cancelled.set()
+                raise
+
+        cancel_loop = TurnLoop({'cache_label': 'cancel'}, [], round_limit=4, respond=respond_cancel,
+                               run_guest_tool=guest_cancel, run_host_tool=lambda *_a: None)
+        with self.assertRaises(ProviderDenied):
+            await cancel_loop.run()
+        self.assertTrue(sibling_cancelled.is_set())
+
     async def test_round_limit_terminal_is_checked_against_the_turns_bound_limit(self):
         # The relay checks each terminal against the broker's bound limit; the turn event names none.
         for limit, final, allowed in ((2, 'round_limit', True), (8, 'round_limit', False),
