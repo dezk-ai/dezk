@@ -511,10 +511,10 @@ class OpenAIAPIPresentationTests(TestCase):
         with patch.dict(MEMBERS['openai-api'], {'gpt-synthetic-1': 'gpt-synthetic'}), patch.dict(
                 FAMILIES, {('openai-api', 'gpt-synthetic'): Presentation('gpt-synthetic', 1, direct_host_tools=True)}):
             self.assertEqual(OpenAIProfile(api).version, 'endpoint-r1-openai-api-v1+gpt-synthetic-r1')
-        # GPT-6.1 takes the Responses API from its family, with the platform round limit.
+        # GPT-6.1 takes the Responses API from its family, with medium reasoning effort and the platform round limit.
         sol = OpenAIProfile({**api, 'model': 'gpt-6.1-sol'})
-        self.assertEqual((sol.responses, sol.presentation.round_limit, sol.version),
-                         (True, 100, 'endpoint-r1-openai-api-v1+gpt-responses-r2'))
+        self.assertEqual((sol.responses, sol.presentation.round_limit, sol.presentation.reasoning_effort, sol.version),
+                         (True, 100, 'medium', 'endpoint-r1-openai-api-v1+gpt-responses-r3'))
         self.assertFalse(OpenAIProfile({**api, 'model': 'gpt-6-sol'}).responses)
         self.assertTrue(OpenAIProfile({**api, 'model': 'gpt-6-astra'}).responses)
         self.assertTrue(OpenAIProfile({**api, 'model': 'gpt-6.2-astra'}).responses)

@@ -304,7 +304,8 @@ FAMILIES = {
             + BATCH_READS)),
     # GPT-6.1 calls tools only on the Responses API, at any effort.
     # Revision 1: the platform round limit and 600-second turns, as claude-thinking.
-    ('openai-api', 'gpt-responses'): Presentation('gpt-responses', 2, reasoning_effort='low', max_rounds=100,
+    # Revision 3: default reasoning effort raised from low to medium (ADR 0289 section 5).
+    ('openai-api', 'gpt-responses'): Presentation('gpt-responses', 3, reasoning_effort='medium', max_rounds=100,
                                                   run_seconds=600),
     # Eight rounds ended a GitLab review on its answer round after two refused
     # argument guesses (iteration 539, 2026-10-03); the platform maximum

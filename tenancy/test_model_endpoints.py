@@ -439,6 +439,17 @@ class ModelEndpointTests(TestCase):
         gpt = register_model_endpoint(self.admin, label='gpt', kind='openai', base_url='https://api.openai.com',
                                       model='gpt-7-synthetic', context_tokens=200000, max_output_tokens=4096, use_key=True)
         self.assertNotIn('api', endpoint_answer(gpt))
+        # GPT-6.1 Responses API models (and unlisted models using Behaves like gpt-responses) default to medium effort.
+        sol = register_model_endpoint(self.admin, label='gpt-sol', kind='openai', base_url='https://api.openai.com',
+                                      model='gpt-6.1-sol', context_tokens=200000, max_output_tokens=16384, use_key=True)
+        gpt_behaves = register_model_endpoint(self.admin, label='gpt-behaves', kind='openai', base_url='https://api.openai.com',
+                                              model='gpt-7-synthetic', context_tokens=200000, max_output_tokens=16384,
+                                              use_key=True, family='gpt-responses')
+        self.assertEqual((default_effort(sol), select_endpoint_profile(endpoint_answer(sol)).presentation.reasoning_effort),
+                         ('medium', 'medium'))
+        self.assertEqual((default_effort(gpt_behaves),
+                          select_endpoint_profile(endpoint_answer(gpt_behaves)).presentation.reasoning_effort),
+                         ('medium', 'medium'))
         # ADR 0289: Reads images reaches the answer of an OpenAI or self-hosted model only, and a form without it keeps it.
         seeing = revise_model_endpoint(self.admin, gpt, kind='openai', base_url='https://api.openai.com',
                                        model='gpt-7-synthetic', context_tokens=200000, max_output_tokens=4096,

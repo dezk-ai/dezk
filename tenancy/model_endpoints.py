@@ -169,7 +169,7 @@ def default_effort(record):
     if record.kind == ModelEndpoint.Kind.OPENAI:
         from workspaces.model_family import resolve
         dialect = 'openai-api' if record.base_url == OPENAI_API_BASE else 'openai-chat'
-        return resolve(dialect, record.model).reasoning_effort or ''
+        return resolve(dialect, record.model, record.family or None).reasoning_effort or ''
     return ''
 
 
