@@ -2049,3 +2049,42 @@ class GuestToolClassificationTests(SimpleTestCase):
         self.assertEqual(unclassified, set(), 'classify these guest tools for action review')
         # A tool is one or the other, never both.
         self.assertEqual(set(GUEST_TOOL_ACTION_CLASSES) & set(NON_REVIEWED_GUEST_TOOLS), set())
+        # ADR 0306: routine.report_problem is offered only on scheduled turns, blocked for delegated
+        # children, and rejects invalid arguments cleanly without executing a content effect.
+        from guest.hermes.protocol import CHILD_BLOCKED_HOST_TOOLS
+        from .routine_problem_tools import (MAX_REPORTS_PER_TURN, TOOL_NAME, RoutineProblemToolExecutor,
+                                            routine_problem_host_tools)
+        self.assertIn(TOOL_NAME, CHILD_BLOCKED_HOST_TOOLS)
+        calls = []
+
+        def fake_content(grant, action, **values):
+            calls.append((action, values))
+            if len(calls) > MAX_REPORTS_PER_TURN:
+                return {'reported': False, 'reason': 'limit-reached'}
+            return {'reported': True, 'category': values['category'], 'count': len(calls)}
+
+        executor = RoutineProblemToolExecutor(fake_content)
+        table = routine_problem_host_tools(executor)
+        self.assertEqual(table[TOOL_NAME]['action_class'], 'automation')
+        bad = json.loads(executor.execute({}, {}, {'name': TOOL_NAME, 'arguments': {'category': 'other', 'summary': 'x'}}))
+        self.assertEqual((bad['reported'], bad['reason'], calls), (False, 'invalid-arguments', []))
+        bad_extra = json.loads(executor.execute({}, {}, {'name': TOOL_NAME, 'arguments': {
+            'category': 'tool_failure', 'summary': 'ok', 'extra': 1}}))
+        self.assertEqual((bad_extra['reported'], bad_extra['reason'], calls), (False, 'invalid-arguments', []))
+        bad_tool = json.loads(executor.execute({}, {}, {'name': TOOL_NAME, 'arguments': {
+            'category': 'tool_failure', 'tool': 'bad tool!', 'summary': 'ok'}}))
+        self.assertEqual((bad_tool['reported'], bad_tool['reason'], calls), (False, 'invalid-arguments', []))
+        for step in range(1, MAX_REPORTS_PER_TURN + 1):
+            ok = json.loads(executor.execute({}, {}, {'name': TOOL_NAME, 'arguments': {
+                'category': 'missing_input', 'tool': 'read_file', 'summary': f'missing #{step}'}}))
+            self.assertEqual(ok, {'reported': True, 'category': 'missing_input', 'count': step})
+        capped = json.loads(executor.execute({}, {}, {'name': TOOL_NAME, 'arguments': {
+            'category': 'missing_input', 'summary': 'sixth'}}))
+        self.assertEqual(capped, {'reported': False, 'reason': 'limit-reached'})
+        from .model_broker import ModelBroker
+        broker = ModelBroker.__new__(ModelBroker)
+        broker.host_tools, broker._host_tools_all, broker._proxy_view = table, None, None
+        broker._turn_host_tools({})
+        self.assertEqual(broker.host_tools, {})
+        broker._turn_host_tools({'scheduled_turn': True})
+        self.assertIn(TOOL_NAME, broker.host_tools)

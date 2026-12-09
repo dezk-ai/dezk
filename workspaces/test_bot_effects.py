@@ -389,6 +389,27 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                           if entry['operation'] == 'conversation.bot-alert'], ['confirmed'])
         with self.assertRaises(ProviderDenied):
             self.model.content(grant, 'desktop.alert', subject=str(uuid4()))
+        # ADR 0306: routine.problem fails closed on a non-scheduled member turn, accepts up to
+        # MAX_REPORTS_PER_TURN on a scheduled turn, and logs only closed category/tool/count to stderr.
+        self.assertEqual(self.model.content(grant, 'routine.problem', category='missing_input', summary='No file.'),
+                         {'reported': False, 'reason': 'not-scheduled'})
+        import io
+        from contextlib import redirect_stderr
+        from .routine_problem_tools import MAX_REPORTS_PER_TURN
+        secret_summary = 'Missing /data/secret-client-report-999.csv'
+        buf = io.StringIO()
+        with patch('workspaces.bot_effects.stored_turn', return_value={'origin': 'schedule'}), redirect_stderr(buf):
+            for step in range(1, MAX_REPORTS_PER_TURN + 1):
+                self.assertEqual(
+                    self.model.content(grant, 'routine.problem', category='missing_input',
+                                       tool='read_file', summary=secret_summary),
+                    {'reported': True, 'category': 'missing_input', 'count': step})
+            self.assertEqual(
+                self.model.content(grant, 'routine.problem', category='missing_input', summary=secret_summary),
+                {'reported': False, 'reason': 'limit-reached'})
+        logged = buf.getvalue()
+        self.assertIn('routine-problem: category=missing_input tool=read_file count=1', logged)
+        self.assertNotIn('secret-client-report-999', logged)
 
     def test_bot_desktop_alert_needs_audit_capacity_and_current_run(self):
         grant = self.model.authorize(self.model)

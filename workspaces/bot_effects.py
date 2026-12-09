@@ -10,6 +10,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 from uuid import UUID, uuid4, uuid5
@@ -755,7 +756,7 @@ class BotEffectsService:
                     'agent.note.read', 'agent.note.write', 'agent.note.import', 'agent.message', 'agent.summary',
                     'alignment', 'source', 'citations', 'plugins', 'plugin_loads', 'schedule.propose', 'schedule.list', 'schedule.cancel',
                     'room.files.list', 'room.files.read', 'room.files.write', 'room.files.stage', 'room.skill.helper',
-                    'desktop.alert', 'egress.propose', 'egress.list', 'app.propose', 'app.run', 'app.list',
+                    'desktop.alert', 'routine.problem', 'egress.propose', 'egress.list', 'app.propose', 'app.run', 'app.list',
                     'bot.propose_instructions', 'personal_skill.draft',
                     'conversation.search', 'skill.list', 'skill.view', 'skill.catalog.search', 'skill.catalog.view', 'skill.catalog.read', 'agent.plugin', 'attachment.list', 'attachment.key',
                     'file.begin', 'file.chunk', 'file.finish',
@@ -1334,6 +1335,8 @@ class BotEffectsService:
             **(self._roster_context(owner, bot) if may_message(turn) else {}),
             # ADR 0243 section 5: the member's notes are on the host.
             **({'host_notes': True} if notes_imported else {}),
+            # ADR 0306: structured problem reporting is offered only on scheduled turns.
+            **({'scheduled_turn': True} if turn.get('origin') == 'schedule' else {}),
             # The turn context fields of the answers of a connector kind; none in the open edition.
             **self._answer_context(answers, turn, bot),
             # Every skill this turn may read, as metadata for the broker.
@@ -1832,6 +1835,7 @@ class BotEffectsService:
                   'room.skill.helper': {'action', 'run', 'skill', 'helper'},
                   'room.files.stage': {'action', 'run', 'name', 'content', 'append', 'base'},
                   'desktop.alert': {'action', 'run'},
+                  'routine.problem': {'action', 'run'},
                   'egress.propose': {'action', 'run', 'destination', 'reason'},
                   'egress.list': {'action', 'run'},
                   'app.propose': {'action', 'run', 'name', 'port', 'command', 'cwd'},
@@ -1964,6 +1968,14 @@ class BotEffectsService:
             if 'severity' in request:
                 alert_severity = checked_alert_severity(request['severity'])
             request = {k: v for k, v in request.items() if k not in ('text', 'markdown', 'severity')}
+        problem_cat = problem_sum = problem_tl = None
+        if action == 'routine.problem':
+            from .routine_problem_tools import problem_category, problem_summary, problem_tool
+            problem_cat = problem_category(request.get('category'))
+            problem_sum = problem_summary(request.get('summary'))
+            if 'tool' in request:
+                problem_tl = problem_tool(request['tool'])
+            request = {k: v for k, v in request.items() if k not in ('category', 'summary', 'tool')}
         # ADR 0178: a shown file may name its workspace path, which groups its versions.
         shown_path = shown_of = None
         if action == 'file.begin' and 'path' in request:
@@ -2344,6 +2356,28 @@ class BotEffectsService:
                         grant, 'conversation.bot-alert', 1, 0, digest,
                         ledger=store, effect=lambda: store.request_bot_alert(owner['subject'], conversation, message,
                                                                alert_text, alert_markdown, alert_severity))
+                elif action == 'routine.problem':
+                    from .routine_problem_tools import MAX_REPORTS_PER_TURN
+                    turn_row = stored_turn(store, owner, conversation, message)
+                    if not isinstance(turn_row, dict) or turn_row.get('origin') != 'schedule':
+                        result = {'reported': False, 'reason': 'not-scheduled'}
+                    else:
+                        key = (owner['subject'], conversation, message)
+                        with _TURN_VALUES_LOCK:
+                            counts = self.__dict__.setdefault('_routine_problem_counts', {})
+                            count = counts.get(key, 0)
+                            if count >= MAX_REPORTS_PER_TURN:
+                                result = {'reported': False, 'reason': 'limit-reached'}
+                            else:
+                                count += 1
+                                counts[key] = count
+                                if len(counts) > 256:
+                                    counts.pop(next(iter(counts)))
+                                # Closed, content-free operator telemetry; never logs tenant summary text.
+                                print(f'routine-problem: category={problem_cat} '
+                                      f'tool={problem_tl or "none"} count={count}',
+                                      file=sys.stderr, flush=True)
+                                result = {'reported': True, 'category': problem_cat, 'count': count}
                 elif action == 'personal_skill.draft':
                     # ADR 0202 /learn: an inactive draft bound to this run's owner, bot, and
                     # conversation from the grant. It writes nothing on the computer; only the

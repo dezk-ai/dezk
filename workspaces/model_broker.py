@@ -25,6 +25,7 @@ import traceback
 from uuid import UUID, uuid4, uuid5
 
 from .agent_message_tools import TOOL_NAME as AGENT_MESSAGE_TOOL, refused as refused_agent_message, roster_note
+from .routine_problem_tools import TOOL_NAME as ROUTINE_PROBLEM_TOOL
 from .model_delegation import (CHILD_REFUSED_TOOLS, PARENT as PARENT_LANE, claim_round, delegated_tool_broker,
                                respond_delegated, round_gap, turn_other_messages)
 
@@ -1149,7 +1150,7 @@ def room_profile_tools(host_tools, families, mcp_tools=None):
     return sorted(name for name in (host_tools or {})
                   if tool is not None and name == tool.NAME or name.startswith('connector.') and name.rsplit('.', 1)[1] in wanted
                   or name in reads
-                  or name in ('schedule.propose', 'schedule.list', 'schedule.cancel',
+                  or name in ('schedule.propose', 'schedule.list', 'schedule.cancel', ROUTINE_PROBLEM_TOOL,
                               'room.files.list', 'room.files.read', 'room.files.write',
                               'attached_skills.list', 'attached_skills.view', *helpers))
 
@@ -2707,6 +2708,8 @@ class ModelBroker:
         if full is None:
             return
         absent = set() if context.get('agent_roster') else {AGENT_MESSAGE_TOOL} & set(full)
+        if not context.get('scheduled_turn'):
+            absent |= {ROUTINE_PROBLEM_TOOL} & set(full)
         if absent:
             self.host_tools = self._proxy_view = {name: entry for name, entry in full.items() if name not in absent}
 
