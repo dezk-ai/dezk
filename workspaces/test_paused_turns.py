@@ -40,6 +40,38 @@ class PausedTurnTests(ModelBrokerV2Fixture):
         # From the notice's round on, a stop that names the limit is not corrected; before it, it is.
         self.assertEqual([broker._pacing_noticed(self.grant, n, DEFAULT_ROUNDS, '', False) for n in (1, 2, 3)],
                          [False, True, True])
+        # Each round's <platform_runtime> samples remaining time directly from the actual grant deadline,
+        # reflecting tool wait immediately before the current round and any grant cap below presentation.run_limit.
+        wall = {'now': 1000.0}
+        self.grant.update({name: str(uuid4()) for name in ('run', 'message')})
+        self.grant['run_deadline'] = 1300
+        self.grant['expires_at'] = 1299
+        self.policy_expires_at = self.policy_reevaluate_at = 1299.0
+        self.records = []
+        self.ledger = self.model_ledger()
+        from .model_family import Presentation
+        from testing.model_broker_v2_fixture import ToolProfile
+        timed_profile = ToolProfile()
+        timed_profile.presentation = Presentation('f', 1, max_rounds=DEFAULT_ROUNDS, run_seconds=600)
+
+        _, tools = self.host_tools(name='connector.mail.read')
+        timed_transport = BatchTransport([
+            completed(tool_event(str(uuid4()), 'connector.mail.read', {'message_id': 't1'})),
+            completed(text_event('Finished within budget.'))])
+        timed_broker = self.broker(timed_transport, host_tools=tools, profile=timed_profile,
+                                   wall=lambda: wall['now'])
+        await timed_broker.respond_v2('trusted', self.request(1), deliver=self.deliver)
+        # 20s first round + 250s tool wait before round 2, even across a reopened ledger: round 2
+        # recovers the turn's 300s baseline from round 1's durable time_sample and sees 30s remaining.
+        self.ledger.close()
+        self.ledger = self.reopen_ledger()
+        wall['now'] = 1270.0
+        timed_broker = self.broker(timed_transport, host_tools=tools, profile=timed_profile,
+                                   wall=lambda: wall['now'])
+        await timed_broker.respond_v2('trusted', self.request(2), deliver=self.deliver)
+        timed_texts = [last_message(call) for call in timed_transport.calls]
+        self.assertIn('Turn time: 0s elapsed of 300s (300s remaining).', timed_texts[0])
+        self.assertIn('Turn time: 270s elapsed of 300s (30s remaining).', timed_texts[1])
 
 
     async def test_three_rounds_of_empty_reads_bring_the_empty_reads_notice(self):
