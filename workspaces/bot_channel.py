@@ -467,6 +467,9 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
 
         nonlocal reader, writer
         round_state = {}
+        # Concurrent delegated subtasks overlap provider and host tool I/O, while serializing
+        # frames over the single guest vsock stream.
+        guest_lock = asyncio.Lock()
 
         async def guest_catalog():
             try:
@@ -580,20 +583,21 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             # ADR 0259: the host runs the web tools, so a search starts no computer.
             if call['name'] in turn_web_tools(broker):
                 return await asyncio.to_thread(broker.host_web_tool, channel, call)
-            await ensure_guest()
-            context_stale = getattr(broker, 'runner_context', False)
-            await send(build_tool_run(call['id'], call['name'], call['arguments'], round_number=round_number,
-                                      task_id=task_id))
-            try:
-                return await tool_outcome(call, round_number, delegation)
-            except ProviderDenied:
-                # The turn deadline, a stop, or a lost authority: stop the call, then fail the turn.
-                # The turn ends either way, so a failed send changes nothing.
+            async with guest_lock:
+                await ensure_guest()
+                context_stale = getattr(broker, 'runner_context', False)
+                await send(build_tool_run(call['id'], call['name'], call['arguments'], round_number=round_number,
+                                          task_id=task_id))
                 try:
-                    await send(build_tool_cancel(call['id']))
-                except (ProviderDenied, OSError, TimeoutError):
-                    pass
-                raise
+                    return await tool_outcome(call, round_number, delegation)
+                except ProviderDenied:
+                    # The turn deadline, a stop, or a lost authority: stop the call, then fail the turn.
+                    # The turn ends either way, so a failed send changes nothing.
+                    try:
+                        await send(build_tool_cancel(call['id']))
+                    except (ProviderDenied, OSError, TimeoutError):
+                        pass
+                    raise
 
         def reader_of(delegation):
             """The broker that serves a code cell's reads: the turn's, or the delegated child's own (ADR 0230
@@ -620,7 +624,10 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
                     answer = guest_request_handler(operation)
                     if answer is None:
                         raise ProviderDenied('Unexpected frame during a tool call.')
-                if frame.get('request') != round_state['request'] or frame.get('round') != round_number:
+                expected_request = (child_lanes[delegation]['request']
+                                    if delegation is not None and delegation in child_lanes
+                                    else round_state['request'])
+                if frame.get('request') != expected_request or frame.get('round') != round_number:
                     raise ProviderDenied('Tool frame conflicts with its round.')
                 if answer is not None:
                     await send(answer(broker, channel, frame))
@@ -663,7 +670,6 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
                 events.append(event)
 
             await serve_delegated(frame, emit=collect)
-            round_state['request'] = frame['respond']['request']
             child = (getattr(broker, '_delegations', None) or {}).get((frame['call_id'], frame['task'])) or {}
             failure = getattr(child.get('broker'), 'last_failure', None)
             if failure:
@@ -677,7 +683,8 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
 
         async def run_child_host_tool(call_id, index, call, request):
             if attach is not None and needs_guest(call['name']):
-                await ensure_guest()
+                async with guest_lock:
+                    await ensure_guest()
             frame = build_delegate_tool_frame(call_id, index, build_tool_call(request['request'], request['round'], call))
             if copy_tool(_called_tool(frame['call']), copies):
                 raise ProviderDenied('This host-driven turn asks for a feature that is not built yet.')
