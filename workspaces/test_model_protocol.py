@@ -6,7 +6,8 @@ from django.test import SimpleTestCase
 
 from .firecracker import ProviderDenied
 from .model_protocol import (
-    LEGACY_ANSWER_BYTES, MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_CONTEXT_BYTES, MAX_FRAME_BYTES, MAX_HOST_TOOLS, MAX_TOOLS,
+    LEGACY_ANSWER_BYTES, MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_CONTEXT_BYTES, MAX_FRAME_BYTES, MAX_HOST_TOOLS,
+    MAX_RECORD_BYTES, MAX_TOOLS,
     build_terminal_event,
     build_programmatic_read_result, build_text_event, build_tool_call_event,
     build_tool_result_event, build_turn_event, decode_v2, encode_context,
@@ -156,7 +157,7 @@ class ModelProtocolTests(SimpleTestCase):
             (event, [(call, "terminal.run")], ()),                       # wrong name
             (event, observed, [call]),                                   # duplicate result
             ({**event, "result": {**event["result"], "content": ""}}, observed, ()),
-            ({**event, "result": {**event["result"], "content": "x" * (16 * 1024 + 1)}}, observed, ()),
+            ({**event, "result": {**event["result"], "content": "x" * (MAX_RECORD_BYTES + 1)}}, observed, ()),
             ({**event, "result": {**event["result"], "extra": 1}}, observed, ()),
             ({**event, "result": {**event["result"], "tool_call_id": "call-1"}}, observed, ()),
             ({**event, "call": event["result"]}, observed, ()),

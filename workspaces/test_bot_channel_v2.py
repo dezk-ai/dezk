@@ -781,14 +781,19 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         frames = [json.loads(line) for line in bytes(writer.data).splitlines()]
         self.assertEqual([item['operation'] for item in frames],
                          ['turn', 'tool.run', 'tool.read.result', 'turn.close'])
-        # A guest result over the record bound reaches the next round cut, with a note, and the turn goes on.
+        # A guest result up to 32 KiB passes uncut; one over MAX_RECORD_BYTES reaches the next round cut,
+        # with a note, and the turn goes on.
         from .model_protocol import MAX_RECORD_BYTES, validate_text
-        _reader, _writer, large = turn(output='\u00e9' * 10000)
+        _reader, _writer, medium = turn(output='\u00e9' * 10000)
+        self.assertEqual(await serve_turn_v2(_reader, _writer, medium, 'host-bound', turn_seconds=2), 'completed')
+        self.assertEqual(medium.calls[1]['segment'][0]['content'], '\u00e9' * 10000)
+        oversize = '\u00e9' * (MAX_RECORD_BYTES // 2 + 2000)
+        _reader, _writer, large = turn(output=oversize)
         self.assertEqual(await serve_turn_v2(_reader, _writer, large, 'host-bound', turn_seconds=2), 'completed')
         content = large.calls[1]['segment'][0]['content']
         self.assertEqual(validate_text(content), content)
         self.assertTrue(content.startswith('\u00e9' * 100))
-        self.assertIn('[cut: the terminal result was 19 KiB', content)
+        self.assertIn(f'[cut: the terminal result was {len(oversize.encode()) // 1024} KiB', content)
         self.assertEqual(frames[0]['driver'], 'host')
         self.assertEqual((frames[1]['call_id'], frames[1]['arguments']), (broker.call_id, {'command': 'pwd'}))
         self.assertEqual(frames[-1], TURN_CLOSE)

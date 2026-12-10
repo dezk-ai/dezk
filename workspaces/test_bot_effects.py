@@ -752,10 +752,14 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         service.content.skill_catalog = publication.current
         service.content.skill_runtime_profile = 'desktop-v1'
         publisher = service.authority.publisher_uid
-        # Only the publisher may send the longer catalog line.
+        # Publisher admits the catalog line limit, model broker admits BROKER_REQUEST_BYTES,
+        # and the chat caller stays at the default 64 KiB line limit.
         from .skill_catalog_contract import CATALOG_REQUEST_BYTES
-        self.assertEqual((service.peer_request_limit(publisher), service.peer_request_limit(service.config['caller_uid'])),
-                         (CATALOG_REQUEST_BYTES, None))
+        self.assertEqual(
+            (service.peer_request_limit(publisher),
+             service.peer_request_limit(service.config['broker_uid']),
+             service.peer_request_limit(service.config['caller_uid'])),
+            (CATALOG_REQUEST_BYTES, service.BROKER_REQUEST_BYTES, None))
         record = PublishedSkillRevision(
             scope='platform', catalog_id=str(uuid4()), revision=1, name='published-plan',
             description='Published plan.', digest=bundle_digest({'SKILL.md': 'Use the plan.'}),
@@ -3485,6 +3489,37 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         with self.assertRaises(ProviderDenied):
             self.model.agent_answer(grant, 1, 2, 5, 'Wrong position')
         self.assertEqual([item['record'] for item in self.model.agent_context(grant)['records']], [record, text_record])
+        # A valid <= 32 KiB non-ASCII tool_result expands past the 64 KiB default RPC line limit
+        # under ensure_ascii=True, and succeeds over the real service_rpc socket from broker_uid
+        # while caller_uid remains capped at REQUEST_LINE_LIMIT.
+        from .service_rpc import REQUEST_LINE_LIMIT, canonical, rpc, serve
+        call_id = str(uuid4())
+        self.model.agent_append(grant, 1, 2, 'host-observed', {
+            'type': 'tool_call', 'id': call_id, 'name': 'read_file', 'arguments': {'path': 'big.txt'},
+        })
+        large_text = '\u00e9' * 16000  # 32,000 UTF-8 bytes -> >96 KiB ASCII JSON wire line
+        tool_record = {'type': 'tool_result', 'tool_call_id': call_id, 'name': 'read_file', 'content': large_text}
+        wire_request = {
+            'action': 'agent.append', 'schema': 1, 'run': self.claim['slot'], 'round': 1,
+            'sequence': 3, 'origin': 'guest-declared', 'record': tool_record,
+        }
+        self.assertGreater(len(canonical(wire_request).encode()), REQUEST_LINE_LIMIT)
+        sock_path = self.root / 'agent-append-large.sock'
+        server = serve(sock_path, self.services['content'], os.getgid())
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
+        thread.start()
+        try:
+            with patch.dict(self.services['content'].config, {'broker_uid': os.getuid()}):
+                receipt = rpc(sock_path, wire_request)
+            self.assertEqual(receipt['sequence'], 3)
+            self.assertEqual(self.model.agent_context(grant)['records'][-1]['record'], tool_record)
+            # Without broker_uid, the real socket peer stays at REQUEST_LINE_LIMIT (64 KiB) and refuses.
+            with self.assertRaises(ProviderDenied):
+                rpc(sock_path, wire_request)
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+            server.server_close()
         self.services['content'].delivery_broker = None
         for request in ({'action': 'agent.append', 'schema': 1, 'run': self.claim['slot'], 'round': 1,
                          'sequence': 1, 'origin': 'guest-declared', 'record': record},

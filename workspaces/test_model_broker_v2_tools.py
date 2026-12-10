@@ -1674,8 +1674,9 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         # One result over the record bound ended the turn ("Host tool result invalid"; a live run,
         # 2026-11-12). The result is not kept; the model reads that it was too large, and the turn goes on.
         from .browser_console import is_browser_refusal
+        from .model_protocol import MAX_RECORD_BYTES
         def oversized(grant, request, call):
-            return 'x' * (16 * 1024 + 1)
+            return 'x' * (MAX_RECORD_BYTES + 1)
         _outputs, tools = self.host_tools(execute=oversized)
         transport = BatchTransport([completed(tool_event(str(uuid4()), 'browser.read'))])
         terminal = await self.broker(transport, host_tools=tools).respond_v2(
@@ -1685,7 +1686,7 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         result = json.loads(self.records[-1]['record']['content'])
         # The call ran, so the model must not read the result as not done; still no page source.
         self.assertEqual(result['ran'], True)
-        self.assertIn('ran, but its result was larger than 16 KiB', result['refused'])
+        self.assertIn(f'ran, but its result was larger than {MAX_RECORD_BYTES // 1024} KiB', result['refused'])
         self.assertIn('check that before you do it again', result['refused'])
         self.assertNotIn('xxxx', self.records[-1]['record']['content'])
         self.assertTrue(is_browser_refusal(self.records[-1]['record']['content']))

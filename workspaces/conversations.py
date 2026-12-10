@@ -99,7 +99,7 @@ AGENT_RECORD_LIMIT = 8 * MAX_SEGMENT_RECORDS
 # ADR 0275: the delivery broker sets an entry here around one effect; the store writes it
 # in the first write transaction of that effect, on the same thread.
 DELIVERY_ENTRY = threading.local()
-AGENT_RECORD_BYTE_LIMIT = 64 * 1024
+AGENT_RECORD_BYTE_LIMIT = 128 * 1024
 AGENT_TOOL_VALUE_LIMIT = MAX_RECORD_BYTES
 ALIGNMENT_FIELDS = frozenset({
     'checker_version', 'statement_version', 'request_digest', 'decision', 'mode', 'reason'})

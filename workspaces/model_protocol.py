@@ -34,7 +34,10 @@ MAX_DEPTH = 16
 MAX_NODES = 8192
 MAX_STRING_BYTES = 64 * 1024
 MAX_SEGMENT_RECORDS = 128
-MAX_RECORD_BYTES = 16 * 1024
+# One tool result or segment text record. Raised from 16 KiB to 32 KiB so frontier models
+# read large files, command output, and web extracts in half as many slice rounds while staying
+# below MAX_STRING_BYTES (64 KiB) and AGENT_RECORD_BYTE_LIMIT (128 KiB).
+MAX_RECORD_BYTES = 32 * 1024
 MAX_TOOLS = 16
 MAX_TOOL_BYTES = 32 * 1024
 # One tool or parameter description; a longer one refuses the whole catalog.

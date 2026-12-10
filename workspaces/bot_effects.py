@@ -671,12 +671,21 @@ class BotEffectsService:
         return self.delivery_broker.close_expired(lambda tenant: self.content.open_conversation(
             tenant, authorize=lambda *args: False, resolve_key=lambda *args: None), now)
 
+    # Admit agent transcript/answer lines from the model broker: AGENT_RECORD_BYTE_LIMIT (128 KiB),
+    # 32 KiB non-ASCII tool_result (~99 KiB under ensure_ascii=True), or 64 KiB non-ASCII tool_call
+    # arguments (~197 KiB) plus JSON envelope.
+    BROKER_REQUEST_BYTES = 256 * 1024
+
     def peer_request_limit(self, uid):
-        """The content service admits a skill catalog revision in one line from the publisher only."""
+        """Admit larger JSON lines from trusted content peers: catalog revisions from the publisher,
+        and agent transcript/answer effects from the model broker."""
         from .skill_catalog_contract import CATALOG_REQUEST_BYTES
+        limit = None
         if uid == self.authority.publisher_uid and self.consumer.role == 'content' and self.catalog_publication is not None:
-            return CATALOG_REQUEST_BYTES
-        return None
+            limit = CATALOG_REQUEST_BYTES
+        if self.consumer.role == 'content' and uid == self.config.get('broker_uid'):
+            limit = max(limit or 0, self.BROKER_REQUEST_BYTES)
+        return limit
 
     def handle(self, request, uid):
         if type(uid) is not int or uid < 0 or not isinstance(request, dict):
