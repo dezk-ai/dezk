@@ -149,19 +149,19 @@ export function usePauseSeconds() { useSyncExternalStore(subscribe, () => versio
 export function noSpeechSeconds() { return numericChoice(preferences().noSpeech, NO_SPEECH_SECONDS, DEFAULT_NO_SPEECH); }
 export function setNoSpeechSeconds(seconds: number) { savePreferences({noSpeech: numericChoice(seconds, NO_SPEECH_SECONDS, DEFAULT_NO_SPEECH)}); }
 export function useNoSpeechSeconds() { useSyncExternalStore(subscribe, () => version); return noSpeechSeconds(); }
-export function autoReadPreference() { return preferences().auto === true; }
 export function setAutoRead(on: boolean) {
   savePreferences({auto: on});
   if (on) {
+    if (voiceOn && !modeReads) { modeReads = true; changed(); }
     primeSpeech();
   } else {
-    const wasMode = modeReads, wasSpeaking = speaking !== null;
+    const wasSpeaking = speaking !== null;
     if (modeReads) { modeReads = false; changed(); }
     stopReading(false);
-    if (wasMode && wasSpeaking) replyRead();
+    // Voice mode stays on with read-back off: the microphone listens now instead of after the cut reading.
+    if (voiceOn && wasSpeaking) replyRead();
   }
 }
-export function isSpeaking() { return speaking !== null; }
 
 /* The voices that the company setting lets this page offer, in the browser's order. */
 export function offeredVoices(): SpeechSynthesisVoice[] {
@@ -217,12 +217,13 @@ export function setReadAloudCompany(value: BrowserVoices | undefined, member: st
 export function readAloudSupported() { return synth !== null || provider; }
 export function readAloudOffered() { return provider || offeredVoices().length > 0; }
 export function providerVoice() { return provider; }
-/* Voice mode (dictation.tsx) reads each reply too, whatever the member's saved Auto-read choice. */
-let modeReads = false;
+/* Voice mode (dictation.tsx) reads each reply too, whatever the member's saved Auto-read choice, until the member
+ * turns read-back off in it. `voiceOn` is whether voice mode is on; `modeReads` is whether it reads the replies. */
+let voiceOn = false, modeReads = false;
 export function autoRead() { return readAloudOffered() && (modeReads || preferences().auto === true); }
 export function setModeReading(on: boolean) {
-  if (modeReads === on) return;
-  modeReads = on;
+  if (voiceOn === on && modeReads === on) return;
+  voiceOn = on; modeReads = on;
   if (!on && preferences().auto !== true) stopReading();
   changed();
 }
@@ -297,7 +298,7 @@ export function stopReading(byMember = false) {
   queue = [];
   cancelSpeech();
   // The member's Stop reading in voice mode: the microphone listens now, instead of after a reading that ended.
-  if (byMember && modeReads) replyRead();
+  if (byMember && voiceOn) replyRead();
 }
 
 function play(reply: Reply, auto: boolean) {
@@ -440,9 +441,9 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
   if (conversation !== followed) { running.clear(); queue = []; latestReply = null; followed = conversation; }
   let newest: Reply | null = null;
   for (const turn of turns) {
+    if (RUNNING_STATES.includes(turn.state || '') && turn.outcome === 'incomplete') { running.add(turn.message); continue; }
     const completedText = replyText(turn);
     if (completedText && speechText(completedText)) newest = {text: completedText, key: turn.message, conversation};
-    if (RUNNING_STATES.includes(turn.state || '') && turn.outcome === 'incomplete') { running.add(turn.message); continue; }
     if (!running.delete(turn.message)) continue;
     if (completedText) readCompleted(completedText, turn.message, conversation);
   }

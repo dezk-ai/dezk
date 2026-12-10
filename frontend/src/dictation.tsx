@@ -128,7 +128,8 @@ setCommandHandler('voice', async (argument = '') => {
     }
     const current = readRate();
     let next: number;
-    if (parts[1] === 'normal') next = 1;
+    if (parts.length > 2) next = Number.NaN;
+    else if (parts[1] === 'normal') next = 1;
     else if (parts[1] === 'faster') next = RATES[Math.min(RATES.length - 1, Math.max(0, RATES.indexOf(current)) + 1)];
     else if (parts[1] === 'slower') next = RATES[Math.max(0, RATES.indexOf(current) - 1)];
     else next = Number(parts[1].replace(/[x×]$/, ''));
@@ -139,7 +140,7 @@ setCommandHandler('voice', async (argument = '') => {
   if (sub === 'timeout' || sub === 'cancel' || sub === 'idle') {
     if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
     if (!parts[1]) return `Voice mode idle timeout is ${formatDuration(noSpeechSeconds())}. Choices: ${NO_SPEECH_SECONDS.join(', ')} seconds.`;
-    const next = parseDuration(parts[1]);
+    const next = parts.length > 2 ? Number.NaN : parseDuration(parts[1]);
     if (!NO_SPEECH_SECONDS.includes(next)) throw new CommandRefused(`Choose an idle timeout from ${NO_SPEECH_SECONDS.join(', ')} seconds.`);
     setNoSpeechSeconds(next);
     return done(`Voice mode idle timeout set to ${formatDuration(next)}.`);
@@ -147,7 +148,7 @@ setCommandHandler('voice', async (argument = '') => {
   if (sub === 'delay' || sub === 'send-delay') {
     if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
     if (!parts[1]) return `Auto-send delay is ${formatDuration(sendDelaySeconds())}. Choices: ${SEND_DELAYS.join(', ')} seconds.`;
-    const next = parseDuration(parts[1]);
+    const next = parts.length > 2 ? Number.NaN : parseDuration(parts[1]);
     if (!SEND_DELAYS.includes(next)) throw new CommandRefused(`Choose an auto-send delay from ${SEND_DELAYS.join(', ')} seconds.`);
     setSendDelaySeconds(next);
     return done(`Auto-send delay set to ${formatDuration(next)}.`);
@@ -155,7 +156,7 @@ setCommandHandler('voice', async (argument = '') => {
   if (sub === 'pause') {
     if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
     if (!parts[1]) return `End-of-speech pause is ${formatDuration(pauseSeconds())}. Choices: ${PAUSE_SECONDS.join(', ')} seconds.`;
-    const next = parseDuration(parts[1]);
+    const next = parts.length > 2 ? Number.NaN : parseDuration(parts[1]);
     if (!PAUSE_SECONDS.includes(next)) throw new CommandRefused(`Choose a pause from ${PAUSE_SECONDS.join(', ')} seconds.`);
     setPauseSeconds(next);
     return done(`End-of-speech pause set to ${formatDuration(next)}.`);
