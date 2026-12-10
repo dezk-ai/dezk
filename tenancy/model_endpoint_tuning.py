@@ -24,7 +24,7 @@ from workspaces.service_rpc import rpc
 # Hard ceilings for one tuning run (ADR 0310).
 TUNING_BUDGET_MICRO_USD = 1_000_000  # $1.00 cumulative reservation ceiling
 TUNING_MAX_ROUNDS = 6
-TUNING_TIME_SECONDS = 90
+TUNING_TIME_SECONDS = 45
 TUNING_NON_THINKING_OUTPUT_LIMIT = 1024
 TUNING_THINKING_OUTPUT_LIMIT = 4096
 THINKING_RECOMMENDED_OUTPUT_TOKENS = 16384
@@ -277,7 +277,7 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
             partial_reason = 'Reached the maximum number of tuning rounds.'
             return None, 0
         if clock() - started >= TUNING_TIME_SECONDS:
-            partial_reason = 'Reached the 90-second tuning time limit.'
+            partial_reason = f'Reached the {TUNING_TIME_SECONDS}-second tuning time limit.'
             return None, 0
         budget_remaining = TUNING_BUDGET_MICRO_USD - reserved_total
         if budget_remaining <= 0:

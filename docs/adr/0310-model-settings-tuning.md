@@ -25,7 +25,7 @@ It confirms that the model answers, but it cannot show whether the model needs s
    It starts no Firecracker microVM, runs no connector, and reads no tenant data.
 
 3. **Bounded cost, rounds, and wall time.**
-   One tuning run executes at most 6 model rounds, reserves at most `$1.00` (`1_000_000` micro-USD) across those rounds, and stops after 90 seconds of wall time.
+   One tuning run executes at most 6 model rounds, reserves at most `$1.00` (`1_000_000` micro-USD) across those rounds, and stops after 45 seconds of wall time.
    A loopback Ollama endpoint returns `not-run` because the administrative round service does not hold the host model gate (ADR 0076).
    The UI states before running that tuning sends up to 6 short test prompts, may use provider credits, and produces starting recommendations rather than proof of production quality.
 

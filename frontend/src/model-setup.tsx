@@ -720,7 +720,6 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
       const next:SetupSnapshot|undefined=fresh?.snapshots?.model_setup;
       if(fresh?.snapshots?.models)setModels(fresh.snapshots.models);
       if(next)setSetup(next);
-      setRefreshed(value=>value+1);
       const text=String((answer?answer.notice:fresh?.notices?.settings)||'');
       // Only the model form takes a draft: another form's answer (such as a refused key) keeps its own message.
       if(next?.draft&&box==='model-box-add'){
@@ -756,6 +755,8 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
       }
     }catch{
       setNotice({text:'The change could not be confirmed. Reload the page to see the current state.',box,error:true});
+    }finally{
+      setRefreshed(value=>value+1);
     }
   }
   return <BoxNoticeContext.Provider value={notice}><div className="connector-list model-boxes" onSubmitCapture={remember} onSubmit={event=>void inPlace(event)}>
