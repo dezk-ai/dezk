@@ -35,13 +35,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           # The first pull request run of the head names its pusher; a reopen or ready_for_review run names
-          # the person who clicked.
+          # the person who clicked. Claude reviews when the Gemini application pushed the head or opened the
+          # pull request, because GitHub refuses a review from the pull request's author.
           pusher=$(gh api "repos/$REPO/actions/runs?head_sha=$PR_HEAD&event=pull_request&per_page=100" \
             --jq '[.workflow_runs[]] | sort_by(.created_at, .id) | .[0].actor.login // ""')
           echo "The head was pushed by ${pusher:-an unknown account}."
-          if [ "$pusher" = 'dezk-gemini[bot]' ]; then echo 'run=1' >> "$GITHUB_OUTPUT"
+          if [ "$pusher" = 'dezk-gemini[bot]' ] || [ "$PR_AUTHOR" = 'dezk-gemini[bot]' ]; then echo 'run=1' >> "$GITHUB_OUTPUT"
           else echo 'Gemini reviews this head from the dispatcher host.'; fi
       - name: Install the reviewer
         if: steps.pusher.outputs.run
@@ -65,7 +67,8 @@ jobs:
             # The instructions come from the base branch, so the pull request cannot change them.
             git show "$PR_BASE:.github/agent-review/prompt.md"
             printf '\n## Title\n\n%s\n\n## Description\n\n%s\n\n## Diff\n\n' "$PR_TITLE" "${PR_BODY:0:20000}"
-            git diff --no-color --no-ext-diff "$PR_BASE...$PR_HEAD"
+            # Attributes from the base commit, so a .gitattributes of the pull request cannot hide its diff.
+            git --attr-source="$PR_BASE" diff --no-color --no-ext-diff "$PR_BASE...$PR_HEAD"
           } > "$input"
           size=$(stat -c %s "$input")
           echo "Review input: $size bytes."
@@ -105,7 +108,9 @@ jobs:
               reply = json.loads(text[start:end + 1]) if 0 <= start < end else {}
           except ValueError:
               reply = {}
-          open(sys.argv[1], 'w').write(json.dumps(reply))
+          text = json.dumps(reply)
+          # post.py takes the reply in one environment variable, which Linux bounds at 128 KiB.
+          open(sys.argv[1], 'w').write(text if len(text) <= 60000 else '{}')
           PY
           echo "result=$(base64 -w0 "$reply")" >> "$GITHUB_OUTPUT"
 

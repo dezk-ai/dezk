@@ -20,7 +20,7 @@ def call(method, path, token, payload=None):
     request = urllib.request.Request(
         API + path, method=method, data=None if payload is None else json.dumps(payload).encode(),
         headers={'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json',
-                 'X-GitHub-Api-Version': '2022-11-28'})
+                 'Content-Type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28'})
     with urllib.request.urlopen(request, timeout=30) as response:
         body = response.read()
     return json.loads(body) if body else None
@@ -60,7 +60,9 @@ def body(reviewer, head, verdict, summary, rows):
             lines += [f'- `{file}{f":{line}" if line else ""}`: {note}' for _, file, line, note in group]
     if not rows:
         lines += ['', 'No findings.']
-    return '\n'.join(lines)
+    text = '\n'.join(lines)
+    # GitHub refuses a review body over 65,536 characters.
+    return text if len(text) <= 60000 else text[:60000] + '\n\n(The review is cut at 60,000 characters.)'
 
 
 def main():
