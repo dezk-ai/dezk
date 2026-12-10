@@ -1226,7 +1226,6 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
 .files-trash-title { flex: 1; font-size: 0.8125rem; }
 .files-trash-confirm { margin: 0 8px 8px 12px; padding: 8px 10px; border: 1px solid var(--danger); border-radius: 6px; font-size: 0.8125rem; }
 .files-trash-confirm p { margin: 0; overflow-wrap: anywhere; }
-.files-trash-confirm .danger { color: var(--danger); }
 .files-trash-list { margin: 0; padding: 0; list-style: none; }
 .files-trash-entry { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: start; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 0.8125rem; }
 .files-trash-entry .files-trash-confirm { grid-column: 1 / -1; margin: 4px 0 0; }
