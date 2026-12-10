@@ -1646,6 +1646,140 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         self.assertTrue(hc_exited.is_set())
         self.assertEqual(hc_commits, [])
 
+        # Unified read-only batch: mixed [web_search, non-MCP concurrent_read host tool, web_search] overlap
+        # even when the guest is already attached with runner_host_calls=True, and concurrency is capped at
+        # MAX_CONCURRENT_READ_CALLS (6).
+        from workspaces.bot_turn_loop import MAX_CONCURRENT_READ_CALLS
+        mix_web_entered, mix_host_entered = threading.Event(), threading.Event()
+        mix_active, mix_peak = 0, 0
+        mix_commits, mix_guest_tools = [], []
+        mix_lock = threading.Lock()
+        web_decl = {'type': 'function', 'function': {'name': 'web_search', 'parameters': {'type': 'object'}}}
+
+        class MixedUnifiedReadBroker(Driven):
+            host_tools = {'conversation.search': {}}
+            runner_host_calls = True
+
+            def turn_web_tools(self):
+                return ('web_search',)
+
+            def __init__(self, reader):
+                super().__init__(reader)
+                self.ids = [str(uuid4()) for _ in range(8)]
+
+            def host_mcp_tool(self, name):
+                return False
+
+            def is_concurrent_read_host_tool(self, name):
+                return name == 'conversation.search'
+
+            def host_web_tool(self, channel, call):
+                tag = call['arguments']['query']
+                mix_web_entered.set()
+                if not mix_host_entered.wait(2.0):
+                    raise AssertionError('web_search did not overlap with concurrent_read host tool')
+                return f'web:{tag}'
+
+            def prepare_tool_call(self, channel, frame):
+                return {'type': 'prepared', 'frame': frame}
+
+            def execute_prepared_tool_call(self, prepared, *, cancelled=None):
+                nonlocal mix_active, mix_peak
+                tag = prepared['frame']['arguments']['arguments']['tag']
+                with mix_lock:
+                    mix_active += 1
+                    if mix_active > mix_peak:
+                        mix_peak = mix_active
+                try:
+                    if tag == 'h0':
+                        mix_host_entered.set()
+                        if not mix_web_entered.wait(2.0):
+                            raise AssertionError('host read did not overlap with sibling web_search')
+                    else:
+                        threading.Event().wait(0.03)
+                    return {'content': f'conv:{tag}', 'invalid_arguments': False}
+                finally:
+                    with mix_lock:
+                        mix_active -= 1
+
+            def commit_prepared_tool_call(self, channel, frame, prepared, executed):
+                tag = frame['arguments']['arguments']['tag']
+                mix_commits.append(tag)
+                return build_tool_result_event(frame['request'], frame['round'], frame['call_id'], frame['name'],
+                                               executed['content'], observed_calls=[(frame['call_id'], frame['name'])])
+
+            async def respond_v2(self, channel, request, *, deliver):
+                self.calls.append(request)
+                if request['round'] == 1:
+                    seen = []
+                    all_decls = [*LOCAL_TOOL_DECLARATIONS, *BRIDGE_DECLARATIONS, web_decl]
+                    for idx, (tool_name, args) in enumerate((
+                        ('web_search', {'query': 'w0'}),
+                        ('tool_call', {'name': 'conversation.search', 'arguments': {'tag': 'h0'}}),
+                        ('web_search', {'query': 'w1'}),
+                        *(('tool_call', {'name': 'conversation.search', 'arguments': {'tag': f'h{k}'}})
+                          for k in range(1, 6)),
+                    )):
+                        cid = self.ids[idx]
+                        kw = {'observed_call_ids': list(seen)} if seen else {}
+                        await deliver(build_tool_call_event(
+                            request['request'], 1, cid, tool_name, args, declared_tools=all_decls, **kw))
+                        seen.append(cid)
+                    return build_terminal_event(request['request'], 1, 'tool_results_required')
+                await deliver(build_text_event(request['request'], 2, 'unified-ok'))
+                return build_terminal_event(request['request'], 2, 'completed')
+
+        mix_reader, mix_writer = asyncio.StreamReader(), Writer()
+        mix_reader.feed_data(encoded(acknowledgement(descriptor))
+                             + encoded(build_tool_catalog([*LOCAL_TOOL_DECLARATIONS, *BRIDGE_DECLARATIONS, web_decl])))
+        mix_broker = MixedUnifiedReadBroker(mix_reader)
+        with patch('workspaces.bot_turn_loop.MAX_CONCURRENT_READ_CALLS', 3):
+            mix_result = await serve_turn_v2(mix_reader, mix_writer, mix_broker, 'host-bound', turn_seconds=5)
+        self.assertEqual(mix_result, 'completed')
+        self.assertEqual(mix_guest_tools, [])
+        self.assertEqual(mix_commits, [f'h{k}' for k in range(6)])
+        self.assertLessEqual(mix_peak, 3)
+        self.assertGreaterEqual(mix_peak, 2)
+        self.assertEqual(
+            [(item['tool_call_id'], item['content']) for item in mix_broker.calls[1]['segment']],
+            [(mix_broker.ids[0], 'web:w0'), (mix_broker.ids[2], 'web:w1')],
+        )
+
+        # Shielded double-cancel drain in TurnLoop.run_delegation waits for child teardown before raising.
+        from workspaces.bot_turn_loop import TurnLoop
+        child_started, child_caught = asyncio.Event(), asyncio.Event()
+        child_release, child_cleaned = asyncio.Event(), asyncio.Event()
+
+        class ShieldedDelegationLoop(TurnLoop):
+            async def run_task(self, call, index):
+                child_started.set()
+                try:
+                    await asyncio.sleep(10)
+                except asyncio.CancelledError:
+                    child_caught.set()
+                    await child_release.wait()
+                    child_cleaned.set()
+                    raise
+
+        d_loop = ShieldedDelegationLoop(
+            {'text': 'hi', 'cache_label': 'c'}, [], round_limit=4,
+            respond=None, run_guest_tool=None, run_host_tool=None,
+        )
+        d_call = {'id': str(uuid4()), 'name': 'delegate_task',
+                  'arguments': {'tasks': [{'goal': 'a'}, {'goal': 'b'}]}}
+        d_task = asyncio.create_task(d_loop.run_delegation(d_call))
+        await asyncio.wait_for(child_started.wait(), 2.0)
+        d_task.cancel()
+        await asyncio.wait_for(child_caught.wait(), 2.0)
+        await asyncio.sleep(0)
+        d_task.cancel()  # second cancel during teardown must not abandon child cleanup
+        await asyncio.sleep(0)
+        self.assertFalse(d_task.done())
+        child_release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await d_task
+        self.assertTrue(child_cleaned.is_set())
+
     async def test_round_limit_terminal_is_checked_against_the_turns_bound_limit(self):
         # The relay checks each terminal against the broker's bound limit; the turn event names none.
         for limit, final, allowed in ((2, 'round_limit', True), (8, 'round_limit', False),

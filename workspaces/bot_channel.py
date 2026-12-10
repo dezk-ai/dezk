@@ -447,14 +447,22 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
                                     resolved_call_ids, emit=None):
         """Prepare a batch of read-only host tools serially, execute their RPCs concurrently with
         shielded thread ownership on cancellation/error, and commit durable results in call order."""
+        from .bot_turn_loop import MAX_CONCURRENT_READ_CALLS
         prepared = [(frame, target.prepare_tool_call(channel, frame)) for frame in frames]
         cancelled = threading.Event()
+        limit = asyncio.Semaphore(MAX_CONCURRENT_READ_CALLS)
         works = []
         work_indices = []
+
+        async def run_prepared(item):
+            async with limit:
+                if cancelled.is_set():
+                    return None
+                return await asyncio.to_thread(target.execute_prepared_tool_call, item, cancelled=cancelled)
+
         for idx, (_frame, item) in enumerate(prepared):
             if item.get('type') == 'prepared':
-                works.append(asyncio.ensure_future(
-                    asyncio.to_thread(target.execute_prepared_tool_call, item, cancelled=cancelled)))
+                works.append(asyncio.ensure_future(run_prepared(item)))
                 work_indices.append(idx)
         executed_by_index = {}
         if works:
@@ -727,10 +735,6 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             called = _called_tool(call)
             if not called or copy_tool(called, copies) or needs_guest(called):
                 return False
-            if not child:
-                hosted = callable(host_called) and host_called(called)
-                if not hosted and getattr(broker, 'runner_host_calls', False) and writer is not None:
-                    return False
             return bool(target.is_concurrent_read_host_tool(called))
 
         def host_read_batchable(call, *, delegation=None):

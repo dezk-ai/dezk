@@ -39,6 +39,8 @@ CONCURRENT_READ_ONLY_TOOLS = frozenset({
     'skill_view',
     'workspace_notes',
 })
+# Bound concurrent read-only calls per round so one large fan-out cannot exhaust threads or upstream connections.
+MAX_CONCURRENT_READ_CALLS = 6
 
 
 def recorded(content, name):
@@ -182,8 +184,8 @@ class TurnLoop:
 
     async def _run_round_calls(self, calls, host_results, *, host_tool, host_tool_batch=None, host_batchable=None,
                                allow_delegate=False, **guest_options):
-        """Run one round's tool calls, overlapping contiguous read-only calls while preserving
-        exact call order and keeping every non-read-only call as a serial barrier."""
+        """Run one round's tool calls, overlapping contiguous read-only local/web and host calls
+        under MAX_CONCURRENT_READ_CALLS while preserving call order and keeping mutating calls serial."""
         segment = []
         read_batch = []
         host_read_batch = []
@@ -193,76 +195,103 @@ class TurnLoop:
             return {'role': 'tool', 'tool_call_id': original['id'], 'name': original['name'],
                     'content': recorded(content, original['name'])}
 
-        async def flush_reads():
-            if not read_batch:
-                return
-            batch = list(read_batch)
-            read_batch.clear()
-            if len(batch) == 1:
-                segment.append(await run_read_one(*batch[0]))
-                return
-            running = [asyncio.create_task(run_read_one(original, target)) for original, target in batch]
-            try:
-                segment.extend(await asyncio.gather(*running))
-            except BaseException:
-                for task in running:
-                    if not task.done():
-                        task.cancel()
-                while any(not task.done() for task in running):
-                    try:
-                        await asyncio.gather(*[asyncio.shield(task) for task in running if not task.done()],
-                                             return_exceptions=True)
-                    except asyncio.CancelledError:
-                        pass
-                raise
+        async def _drain_tasks(running):
+            for task in running:
+                if not task.done():
+                    task.cancel()
+            while any(not task.done() for task in running):
+                try:
+                    await asyncio.gather(*[asyncio.shield(task) for task in running if not task.done()],
+                                         return_exceptions=True)
+                except asyncio.CancelledError:
+                    pass
 
-        async def flush_host_reads():
-            if not host_read_batch:
+        async def flush_concurrent_reads():
+            if not read_batch and not host_read_batch:
                 return
-            batch = list(host_read_batch)
+            reads = list(read_batch)
+            hosts = list(host_read_batch)
+            read_batch.clear()
             host_read_batch.clear()
-            if len(batch) == 1 or host_tool_batch is None:
-                for item in batch:
-                    await host_tool(item)
+            if not hosts:
+                if len(reads) == 1:
+                    segment.append(await run_read_one(*reads[0]))
+                    return
+                limit = asyncio.Semaphore(MAX_CONCURRENT_READ_CALLS)
+
+                async def bounded_read(original, target):
+                    async with limit:
+                        return await run_read_one(original, target)
+
+                running = [asyncio.create_task(bounded_read(original, target)) for original, target in reads]
+                try:
+                    segment.extend(await asyncio.gather(*[asyncio.shield(task) for task in running]))
+                except BaseException:
+                    await _drain_tasks(running)
+                    raise
                 return
-            await host_tool_batch(batch)
+            if not reads:
+                if len(hosts) == 1 or host_tool_batch is None:
+                    for item in hosts:
+                        await host_tool(item)
+                    return
+                await host_tool_batch(hosts)
+                return
+            # Mixed contiguous read-only calls (e.g. web_search + concurrent_read host tool): overlap both.
+            limit = asyncio.Semaphore(MAX_CONCURRENT_READ_CALLS)
+
+            async def bounded_read(original, target):
+                async with limit:
+                    return await run_read_one(original, target)
+
+            async def run_hosts():
+                if host_tool_batch is None:
+                    for item in hosts:
+                        await host_tool(item)
+                    return
+                await host_tool_batch(hosts)
+
+            read_tasks = [asyncio.create_task(bounded_read(original, target)) for original, target in reads]
+            host_task = asyncio.create_task(run_hosts())
+            running = [*read_tasks, host_task]
+            try:
+                results = await asyncio.gather(*[asyncio.shield(task) for task in running])
+            except BaseException:
+                await _drain_tasks(running)
+                raise
+            segment.extend(results[:-1])
 
         for item in calls:
             if item['id'] in host_results:
                 continue
             inner = local_call(item)
             if inner is not None:
-                await flush_host_reads()
                 if inner['name'] in CONCURRENT_READ_ONLY_TOOLS:
                     read_batch.append((item, inner))
                     continue
-                await flush_reads()
+                await flush_concurrent_reads()
                 segment.append(await run_read_one(item, inner))
                 continue
             if item['name'] in BRIDGE_BY_NAME or self.host_called(item['name']):
-                await flush_reads()
                 if host_tool_batch is not None and host_batchable is not None and host_batchable(item):
                     host_read_batch.append(item)
                     continue
-                await flush_host_reads()
+                await flush_concurrent_reads()
                 await host_tool(item)
                 continue
             if allow_delegate and item['name'] == DELEGATE_TASK:
-                await flush_reads()
-                await flush_host_reads()
+                await flush_concurrent_reads()
                 # The children take rounds, so the parent's next round comes after them.
                 content = await self.run_delegation(item)
                 segment.append({'role': 'tool', 'tool_call_id': item['id'], 'name': item['name'],
                                 'content': recorded(content, item['name'])})
                 continue
-            await flush_host_reads()
             if item['name'] in CONCURRENT_READ_ONLY_TOOLS:
                 read_batch.append((item, item))
                 continue
-            await flush_reads()
+            await flush_concurrent_reads()
             segment.append(await run_read_one(item, item))
-        await flush_reads()
-        await flush_host_reads()
+        await flush_concurrent_reads()
         return segment
 
     async def run_delegation(self, call):
@@ -272,12 +301,17 @@ class TurnLoop:
             return json.dumps({'error': 'Invalid delegate_task arguments.'})
         running = [asyncio.create_task(self.run_task(call, index)) for index in range(len(tasks))]
         try:
-            results = list(await asyncio.gather(*running))
+            results = list(await asyncio.gather(*[asyncio.shield(item) for item in running]))
         except BaseException:
             for item in running:
                 if not item.done():
                     item.cancel()
-            await asyncio.gather(*running, return_exceptions=True)
+            while any(not item.done() for item in running):
+                try:
+                    await asyncio.gather(*[asyncio.shield(item) for item in running if not item.done()],
+                                         return_exceptions=True)
+                except asyncio.CancelledError:
+                    pass
             raise
         return json.dumps({'results': results, 'total_duration_seconds': round(time.monotonic() - started, 2)},
                           ensure_ascii=False)
