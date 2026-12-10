@@ -2642,6 +2642,10 @@ class SpeechSetting(models.Model):
     Dictation (section 2) is off by default. When it is on, the host sends each clip to `base_url` with the current
     version of the named key `key` and asks for `model`. The key is a company model key of the `openai-api` kind
     (the OpenAI API) or of the `openai` kind (an OpenAI-compatible server); this row never holds key bytes.
+
+    The provider voice (slice 2) is off by default. When it is on, "Listen" and "Auto-read replies" play audio that
+    the host makes from each reply with `voice_base_url`, the current version of `voice_key`, `voice_model` and
+    `voice_name`, in place of a browser voice. Its key follows the rules of the dictation key.
     """
 
     class BrowserVoices(models.TextChoices):
@@ -2662,6 +2666,12 @@ class SpeechSetting(models.Model):
     # read it. The owner chose 60 minutes as a new company's default (2026-12-06).
     DAILY_MINUTES_DEFAULT = 60
     daily_minutes = models.PositiveIntegerField(default=DAILY_MINUTES_DEFAULT, db_default=DAILY_MINUTES_DEFAULT)
+    provider_voice = models.BooleanField(default=False, db_default=False)
+    voice_key = models.ForeignKey("ModelKey", null=True, blank=True, on_delete=models.PROTECT,
+                                  related_name="speech_voice_settings")
+    voice_base_url = models.CharField(max_length=256, blank=True, default="", db_default="")
+    voice_model = models.CharField(max_length=128, blank=True, default="", db_default="")
+    voice_name = models.CharField(max_length=64, blank=True, default="", db_default="")
     updated_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="speech_settings")
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -2669,7 +2679,7 @@ class SpeechSetting(models.Model):
 class SpeechUsage(models.Model):
     """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty.
 
-    The dictation seconds of one company on one UTC day, which an edition's ``speech_records`` part adds and gives
+    The dictation seconds and the estimated seconds of provider speech output of one company on one UTC day, which an edition's ``speech_records`` part adds and gives
     back (ADR 0305 section 5). The company is named by its id, as the web search usage is, so it holds no reference
     that a company deletion must follow."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

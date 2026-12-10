@@ -802,7 +802,7 @@ export function TurnView({turn, conversation, actions, offline = false, approval
       <p className={'muted chat-turn-status' + (turn.outcome === 'unverified' || turnState(turn) === 'check' ? ' warning' : '') + (turnStatus(turn) === 'Completed' ? ' plain' : '')} data-state={turnState(turn)}><span className={'state-mark ' + turnState(turn)} aria-hidden="true"></span>{pausedAtExtensionLimit(turn) ? turnCards({turn, running: running(turn), place: 'status'}) : turnStatus(turn)}</p>
       {failed(turn) && ['provider-authentication', 'model-credential-unavailable'].includes(turn.failure?.code || '') && actions.openModelKeys
         && <button type="button" className="secondary small-button" onClick={actions.openModelKeys}>Check model keys</button>}
-      {spoken && <ListenButton text={spoken} message={turn.message}/>}
+      {spoken && <ListenButton text={spoken} message={turn.message} conversation={conversation}/>}
       {paused(turn) ? <RetryButton turn={turn} offline={offline} run={() => actions.retry(CONTINUE_TEXT)}>Continue</RetryButton>
         : failed(turn) && turn.text && <RetryButton turn={turn} offline={offline} run={() => actions.retry(turn.text, (turn.attachments || []).flatMap(item => item.id || []))}>{contextLimited(turn) || modelConfiguration(turn) ? 'Retry after changes' : 'Retry'}</RetryButton>}
       {/* The owner (2026-11-16): the steps are the part of this line with value; the rating, the time and the

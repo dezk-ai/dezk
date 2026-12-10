@@ -24,6 +24,10 @@ ADR 0305: the same identity sends `transcribe`, one member's dictation clip
 and the company's chosen speech endpoint. The registry resolves the key with
 the reason `speech.transcribe`, sends the clip (`speech_transcription`), and
 answers the text or a fixed failure class. It keeps no clip and no text.
+ADR 0305 slice 2: the same identity sends `speak`, one part of a reply's speech
+text, the voice and the company's chosen speech endpoint. The registry resolves
+the key with the reason `speech.speak`, sends the text (`speech_output`), and
+answers MP3 audio or a fixed failure class. It keeps no text and no audio.
 """
 import base64
 import binascii
@@ -31,7 +35,7 @@ import threading
 from uuid import UUID
 
 from .service_rpc import rpc
-from .key_protocol import MODEL_PROVIDERS, REGISTRY_KEY_REASONS, SPEECH_KEY_REASON
+from .key_protocol import MODEL_PROVIDERS, REGISTRY_KEY_REASONS, SPEECH_KEY_REASON, SPEECH_OUTPUT_KEY_REASON
 from .denials import DiagnosticDenied
 from .firecracker import ProviderDenied
 from .model_endpoint import (discover_models, discover_result_checked, discover_target_checked,
@@ -143,7 +147,7 @@ class ModelSelectionRegistry:
     `test` for the control plane's own identity by running the probe."""
 
     def __init__(self, current, *, allowed_uid, tester_uid=None, probe=probe, credential=None, transcribe=None,
-                 discover=discover_models):
+                 discover=discover_models, speak=None):
         if not callable(current) or type(allowed_uid) is not int or allowed_uid < 0:
             raise ProviderDenied('Invalid model-selection registry configuration.')
         if tester_uid is not None and (type(tester_uid) is not int or tester_uid < 0):
@@ -159,7 +163,10 @@ class ModelSelectionRegistry:
         self.credential = credential
         from .speech_transcription import CONCURRENT_CLIPS, transcribe as send_clip
         self.transcribe = transcribe or send_clip
-        # A clip holds a worker for up to the provider deadline; turns' lookups keep the rest of the pool.
+        from .speech_output import speak as send_text
+        self.speak = speak or send_text
+        # A clip or a part of speech output holds a worker for up to the provider deadline; both share this bound,
+        # so turns' lookups keep the rest of the pool.
         self.clips = threading.BoundedSemaphore(CONCURRENT_CLIPS)
 
     def peer_request_limit(self, uid):
@@ -171,13 +178,15 @@ class ModelSelectionRegistry:
         if type(request) is not dict:
             raise ProviderDenied('Model-selection registry caller denied.')
         action = request.get('action')
-        if action in ('test', 'transcribe', 'list_models'):
+        if action in ('test', 'transcribe', 'speak', 'list_models'):
             if self.tester_uid is None or uid != self.tester_uid:
                 raise ProviderDenied('Model-selection registry caller denied.')
             if action == 'test':
                 return self._test(request)
             if action == 'list_models':
                 return self._list_models(request)
+            if action == 'speak':
+                return self._speak(request)
             return self._transcribe(request)
         if uid != self.allowed_uid:
             raise ProviderDenied('Model-selection registry caller denied.')
@@ -207,6 +216,30 @@ class ModelSelectionRegistry:
                 return failure('key-unavailable')
             try:
                 return self.transcribe(endpoint, clip, container, language, secret)
+            finally:
+                del secret
+        finally:
+            self.clips.release()
+
+    def _speak(self, request):
+        """One part of speech output (ADR 0305 slice 2), with the rules of a dictation clip: resolve the company key
+        for this part only under `speech.speak`, send the text, and answer the audio or a failure class."""
+        from .speech_output import request_checked
+        from .speech_transcription import failure
+        tenant = _tenant(request.get('tenant'))
+        endpoint, text, voice = request_checked(request)
+        if self.credential is None:
+            return failure('key-unavailable')
+        if not self.clips.acquire(blocking=False):
+            return failure('busy')
+        try:
+            try:
+                secret = self.credential(tenant, endpoint['key'], provider=endpoint['provider'],
+                                         reason=SPEECH_OUTPUT_KEY_REASON)
+            except (ProviderDenied, OSError):
+                return failure('key-unavailable')
+            try:
+                return self.speak(endpoint, text, voice, secret)
             finally:
                 del secret
         finally:

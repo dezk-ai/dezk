@@ -114,10 +114,28 @@ def failure(kind):
 def transcribe(endpoint, clip, container, language, credential, *, deadline=DEADLINE_SECONDS, connection=None):
     """Send one clip and answer ``{'outcome': 'succeeded', 'text': ...}`` or ``{'outcome': 'failed', 'failure':
     <one of FAILURES>}``. Nothing the provider sent is carried out except the text."""
+    body, kind = form(endpoint['model'], clip, container, language)
+    answer = exchange(endpoint, SUFFIX, body, kind, 'application/json', credential, MAX_ANSWER_BYTES,
+                      deadline=deadline, connection=connection)
+    del credential
+    if 'failure' in answer:
+        return answer
+    try:
+        text = json.loads(answer['data']).get('text')
+    except (ValueError, AttributeError):
+        return failure('malformed')
+    if type(text) is not str or len(text) > MAX_TEXT_CHARS:
+        return failure('malformed')
+    return {'outcome': 'succeeded', 'text': text.strip()}
+
+
+def exchange(endpoint, suffix, body, kind, accept, credential, limit, *, deadline=DEADLINE_SECONDS, connection=None):
+    """One ``POST`` of ``body`` to ``suffix`` under the endpoint's path prefix, with one deadline for the whole
+    exchange. Answers ``{'data': <the 200 answer, at most limit bytes>}`` or a failure (:func:`failure`). The speech
+    output of ADR 0305 slice 2 (``speech_output``) sends its text through the same exchange."""
     if not isinstance(credential, str) or not credential or len(credential) > 4096 or any(
             ord(c) < 33 or ord(c) > 126 for c in credential):
         return failure('key-unavailable')
-    body, kind = form(endpoint['model'], clip, container, language)
     parts = urlsplit(endpoint['base_url'])
     https = parts.scheme == 'https'
     port = parts.port or (443 if https else 80)
@@ -146,14 +164,13 @@ def transcribe(endpoint, clip, container, language, credential, *, deadline=DEAD
     watchdog.daemon = True
     watchdog.start()
     try:
-        connection.request('POST', openai_api_path(endpoint['base_url'], SUFFIX), body,
-                           {'Authorization': 'Bearer ' + credential, 'Content-Type': kind,
-                            'Accept': 'application/json'})
+        connection.request('POST', openai_api_path(endpoint['base_url'], suffix), body,
+                           {'Authorization': 'Bearer ' + credential, 'Content-Type': kind, 'Accept': accept})
         owned['sock'] = connection.sock
         if connection.sock is not None:
             connection.sock.settimeout(remaining())
         response = connection.getresponse()
-        data = response.read(MAX_ANSWER_BYTES + 1)
+        data = response.read(limit + 1)
         if expired.is_set() or time.monotonic() > ends:
             return failure('timeout')
     except ssl.SSLError:
@@ -172,15 +189,9 @@ def transcribe(endpoint, clip, container, language, credential, *, deadline=DEAD
         return failure('refused')
     if response.status != 200:
         return failure('provider-error')
-    if len(data) > MAX_ANSWER_BYTES:
+    if len(data) > limit:
         return failure('malformed')
-    try:
-        text = json.loads(data).get('text')
-    except (ValueError, AttributeError):
-        return failure('malformed')
-    if type(text) is not str or len(text) > MAX_TEXT_CHARS:
-        return failure('malformed')
-    return {'outcome': 'succeeded', 'text': text.strip()}
+    return {'data': data}
 
 
 def answer_checked(value):

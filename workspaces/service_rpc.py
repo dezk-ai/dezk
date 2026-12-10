@@ -34,6 +34,9 @@ RPC_HISTORY_RESPONSE_LIMIT = 256 * 1024
 RPC_NODE_AUTHORITY_RESPONSE_LIMIT = 2 * MAX_DOCUMENT_BYTES + RPC_RESPONSE_ENVELOPE_OVERHEAD + 2
 # ADR 0296: a browser_vision reply holds one PNG of at most 1 MiB as base64 and its 16 KiB result.
 RPC_BROWSER_VISION_RESPONSE_LIMIT = 2 * 1024 * 1024
+# ADR 0305 slice 2: a `speak` reply of the model-selection registry holds the MP3 audio of one part of speech text,
+# at most 2 MiB (speech_output.MAX_AUDIO_BYTES), as base64.
+RPC_SPEECH_OUTPUT_RESPONSE_LIMIT = 3 * 1024 * 1024
 # The request line a host service reads, newline included. A caller whose
 # request can grow (the administrative round's context) budgets against it.
 REQUEST_LINE_LIMIT = 65536
@@ -55,7 +58,8 @@ def response_maximum(profile):
     if type(profile) is not str:
         raise ProviderDenied("Invalid host RPC response profile.")
     maximum = {"default": RPC_MAX_RESPONSE_LIMIT, "node-authority": RPC_NODE_AUTHORITY_RESPONSE_LIMIT,
-               "browser-vision": RPC_BROWSER_VISION_RESPONSE_LIMIT}.get(profile)
+               "browser-vision": RPC_BROWSER_VISION_RESPONSE_LIMIT,
+               "speech-output": RPC_SPEECH_OUTPUT_RESPONSE_LIMIT}.get(profile)
     if maximum is None:
         from .extensions import registry
         found = [kind['rpc_profiles'][profile] for kind in registry('tools').entries()

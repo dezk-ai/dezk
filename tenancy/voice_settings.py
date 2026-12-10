@@ -12,6 +12,13 @@ kind (the OpenAI API) or of the `openai` kind (an OpenAI-compatible server and i
 audit, asks the edition's allowance (none in the open edition), sends the clip with the endpoint to the
 model-selection registry, which resolves the key and calls the provider, records the exact outcome without audio or
 text, and answers the text. The clip exists only in memory.
+
+The provider voice (slice 2) is off by default. When an administrator turns it on, with a key, an endpoint, a speech
+model and a voice by the rules of the dictation key, "Listen" and "Auto-read replies" play audio that the host makes
+in place of a browser voice. The chat edge reads the reply from the member's own conversation, makes its speech text
+and sends one part of it to `speech_speak`, a route that only the edge reaches. That route has the order of a clip:
+the member and the company setting, the audit reservation, the edition's allowance (estimated spoken seconds), the
+registry call with its deadline, and the exact outcome without text or audio. It answers the MP3 audio.
 These are application guards, not boundaries. The key store is the boundary of the key: this process never reads it.
 """
 import base64
@@ -36,6 +43,10 @@ from .models import ModelKey, ModelProviderKey, SpeechSetting
 
 logger = logging.getLogger(__name__)
 SPEECH_ACTION = 'speech.transcribe'
+SPEAK_ACTION = 'speech.speak'
+# ADR 0305 slice 2: the chat edge sets this header on the one request it makes to `speech_speak`; the edge's proxy
+# refuses that path from a browser and passes no copy of the header (scripts/desktop_edge.py).
+EDGE_SPEECH_HEADER = 'X-Dezk-Speech-Edge'
 KEY_KINDS = (ModelProviderKey.Provider.OPENAI_API, ModelProviderKey.Provider.OPENAI)
 # Suggestions only; the administrator names the model that the endpoint serves.
 SUGGESTED_MODELS = {ModelProviderKey.Provider.OPENAI_API: 'gpt-4o-mini-transcribe',
@@ -60,6 +71,20 @@ FAILURE_TEXT = {
 PROVIDER_FAILED = 424
 # Failure classes after which no provider call took place: the edition's allowance gives the seconds back.
 NO_CALL = ('key-unavailable', 'busy')
+# ADR 0305 slice 2: one plain sentence for each failure class of the provider voice.
+SPEAK_FAILURE_TEXT = {
+    'timeout': 'The company voice took too long. Try again.',
+    'unreachable': 'The company voice did not answer. Try again.',
+    'tls-refused': 'The company voice could not be reached securely. Ask your company administrator to check the voice settings.',
+    'key-refused': 'The company voice refused the company key. Ask your company administrator to check the voice key.',
+    'key-unavailable': 'The voice key is not available. Ask your company administrator to check the voice key.',
+    'refused': 'The company voice could not read this reply. Ask your company administrator to check the voice and model.',
+    'provider-error': 'The company voice had a problem. Try again.',
+    'malformed': 'The company voice gave audio that Dezk cannot play. Ask your company administrator to check the voice settings.',
+    'busy': 'The company voice is busy. Try again in a moment.',
+}
+# The registry's answer to `speak` comes within the provider deadline, as for a clip.
+SPEAK_WAIT = TRANSCRIBE_WAIT
 
 
 class SpeechAllowance(Protocol):
@@ -69,6 +94,7 @@ class SpeechAllowance(Protocol):
     Both run before or after the registry call, never inside a transaction of this route."""
 
     def reserve(self, organization_id, seconds: int) -> bool: ...
+    # ADR 0305 slice 2: a part of provider speech output reserves its estimated spoken seconds the same way.
 
     def release(self, organization_id, seconds: int) -> None: ...
 
@@ -110,18 +136,37 @@ def dictation_endpoint(organization_id, row=None):
                     'key_id': version.key_id, 'key_version': version.key_version}}
 
 
+def voice_endpoint(organization_id, row=None):
+    """The endpoint and voice that a part of provider speech output of this company goes to, or None when the
+    provider voice is off or cannot work, by the rules of :func:`dictation_endpoint`."""
+    row = _row(organization_id) if row is None else row
+    if (row is None or not row.provider_voice or row.voice_key is None or row.voice_key.deleted_at is not None
+            or not row.voice_model or not row.voice_name):
+        return None
+    from .model_access import origin_allowed
+    from .model_provider_keys import current_version
+    version = current_version(row.voice_key)
+    if version is None or not origin_allowed(row.organization, row.voice_base_url):
+        return None
+    return {'provider': row.voice_key.provider, 'base_url': row.voice_base_url, 'model': row.voice_model,
+            'key': {'handle': str(version.handle), 'provider_workspace': version.provider_workspace,
+                    'key_id': version.key_id, 'key_version': version.key_version}, 'voice': row.voice_name}
+
+
 def shell(member):
     """What the chat page of this member may offer; display data only. The route checks again."""
     if member is None:
-        return {'browser_voices': BROWSER_VOICES.OFF, 'dictation': False}
+        return {'browser_voices': BROWSER_VOICES.OFF, 'dictation': False, 'provider_voice': False}
     row = _row(member.organization_id)
     return {'browser_voices': row.browser_voices if row else BROWSER_VOICES.LOCAL_AND_ONLINE,
-            'dictation': dictation_endpoint(member.organization_id, row) is not None}
+            'dictation': dictation_endpoint(member.organization_id, row) is not None,
+            'provider_voice': voice_endpoint(member.organization_id, row) is not None}
 
 
 def snapshot(member):
     """The Voice tab of Admin."""
     from workspaces.model_endpoint import OPENAI_API_BASE
+    from workspaces.speech_output import SUGGESTED_MODELS as VOICE_MODELS, SUGGESTED_VOICE
     row = _row(member.organization_id)
     keys = ModelKey.objects.filter(organization_id=member.organization_id, provider__in=KEY_KINDS).order_by('name')
     return {'browser_voices': row.browser_voices if row else BROWSER_VOICES.LOCAL_AND_ONLINE,
@@ -132,7 +177,14 @@ def snapshot(member):
             'working': dictation_endpoint(member.organization_id, row) is not None,
             'keys': [{'id': str(key.pk), 'name': key.name, 'provider': key.provider,
                       'kind': ModelProviderKey.Provider(key.provider).label} for key in keys],
-            'openai_api_base': OPENAI_API_BASE, 'suggested_models': dict(SUGGESTED_MODELS)}
+            'openai_api_base': OPENAI_API_BASE, 'suggested_models': dict(SUGGESTED_MODELS),
+            # ADR 0305 slice 2: the provider voice, off by default.
+            'provider_voice': bool(row and row.provider_voice),
+            'voice_key': str(row.voice_key_id) if row and row.voice_key_id else '',
+            'voice_base_url': row.voice_base_url if row else '', 'voice_model': row.voice_model if row else '',
+            'voice_name': row.voice_name if row else '',
+            'voice_working': voice_endpoint(member.organization_id, row) is not None,
+            'suggested_voice_models': dict(VOICE_MODELS), 'suggested_voice': SUGGESTED_VOICE}
 
 
 def set_browser_voices(actor, value):
@@ -153,16 +205,16 @@ def _locked_row(actor):
             or SpeechSetting(organization_id=actor.organization_id))
 
 
-def set_dictation(actor, enabled, key, base_url, model):
-    """Save the dictation switch and its endpoint. Turning dictation on needs a key of a matching kind, a permitted
-    base URL and a model; turning it off keeps the endpoint for later."""
+def _endpoint_checked(actor, enabled, key, base_url, model, use, suggested):
+    """The key, base URL and model of a speech endpoint (dictation or the provider voice), checked by one rule: a
+    key of a matching kind of the actor's company, a permitted base URL and a model. Turning it on needs all three;
+    turning it off keeps them for later."""
     from workspaces.model_endpoint import EndpointInvalid, OPENAI_API_BASE, normalized_base_url
     from workspaces.speech_transcription import model_checked
     from .model_access import origin_allowed
     from .model_provider_keys import named_key_checked
     if type(enabled) is not bool:
         raise ValidationError('Choose on or off.')
-    row = _locked_row(actor)
     named = None
     if key not in (None, ''):
         named = named_key_checked(actor, key)
@@ -187,14 +239,46 @@ def set_dictation(actor, enabled, key, base_url, model):
             raise ValidationError('Enter the model name without spaces, at most 128 characters.') from None
     if enabled:
         if named is None:
-            raise ValidationError('Choose the company key that dictation uses.')
+            raise ValidationError(f'Choose the company key that {use} uses.')
         if not base_url:
             raise ValidationError('Enter the URL of the OpenAI-compatible server.')
         if not model:
-            raise ValidationError('Enter the transcription model, such as ' + SUGGESTED_MODELS[named.provider] + '.')
+            raise ValidationError(f'Enter the {"transcription" if use == "dictation" else "speech"} model, such as '
+                                  + suggested[named.provider] + '.')
         if not origin_allowed(actor.organization, base_url):
             raise ValidationError('Company security restrictions do not permit this provider origin.')
+    return named, base_url, model
+
+
+def set_dictation(actor, enabled, key, base_url, model):
+    """Save the dictation switch and its endpoint. Turning dictation on needs a key of a matching kind, a permitted
+    base URL and a model; turning it off keeps the endpoint for later."""
+    if type(enabled) is not bool:
+        raise ValidationError('Choose on or off.')
+    row = _locked_row(actor)
+    named, base_url, model = _endpoint_checked(actor, enabled, key, base_url, model, 'dictation', SUGGESTED_MODELS)
     row.dictation, row.key, row.base_url, row.model, row.updated_by = enabled, named, base_url, model, actor
+    row.save()
+
+
+def set_provider_voice(actor, enabled, key, base_url, model, voice):
+    """ADR 0305 slice 2: save the provider voice switch, its endpoint and its voice, by the rules of the dictation
+    endpoint. Turning it on also needs a voice name; turning it off keeps them for later."""
+    from workspaces.speech_output import SUGGESTED_MODELS as VOICE_MODELS, voice_checked
+    if type(enabled) is not bool:
+        raise ValidationError('Choose on or off.')
+    row = _locked_row(actor)
+    named, base_url, model = _endpoint_checked(actor, enabled, key, base_url, model, 'the provider voice', VOICE_MODELS)
+    voice = voice.strip() if isinstance(voice, str) else ''
+    if voice:
+        try:
+            voice_checked(voice)
+        except ProviderDenied:
+            raise ValidationError('Enter the voice name in letters and digits, at most 64 characters.') from None
+    elif enabled:
+        raise ValidationError('Enter the voice, such as alloy.')
+    row.provider_voice, row.voice_key, row.voice_base_url = enabled, named, base_url
+    row.voice_model, row.voice_name, row.updated_by = model, voice, actor
     row.save()
 
 
@@ -210,8 +294,10 @@ def company_voice_settings(request):
     except ValueError:
         return JsonResponse({'error': 'The request was not understood.'}, status=400)
     dictation = {'dictation', 'key', 'base_url', 'model'}
-    if (not isinstance(body, dict) or not body or not body.keys() <= {'browser_voices', *dictation}
-            or (body.keys() & dictation and not dictation <= body.keys())):
+    provider_voice = {'provider_voice', 'voice_key', 'voice_base_url', 'voice_model', 'voice_name'}
+    if (not isinstance(body, dict) or not body or not body.keys() <= {'browser_voices', *dictation, *provider_voice}
+            or (body.keys() & dictation and not dictation <= body.keys())
+            or (body.keys() & provider_voice and not provider_voice <= body.keys())):
         return JsonResponse({'error': 'The request was not understood.'}, status=400)
     try:
         with transaction.atomic():
@@ -220,6 +306,9 @@ def company_voice_settings(request):
                 set_browser_voices(actor, body['browser_voices'])
             if 'dictation' in body:
                 set_dictation(actor, body['dictation'], body['key'], body['base_url'], body['model'])
+            if 'provider_voice' in body:
+                set_provider_voice(actor, body['provider_voice'], body['voice_key'], body['voice_base_url'],
+                                   body['voice_model'], body['voice_name'])
     except ValidationError as exc:
         return JsonResponse({'error': '; '.join(exc.messages)}, status=400)
     return JsonResponse(snapshot(actor))
@@ -237,13 +326,18 @@ def _allowance() -> SpeechAllowance | None:
 
 
 def _registry(request):
-    from workspaces.service_rpc import rpc
-    from workspaces.speech_transcription import answer_checked
+    from workspaces.service_rpc import RPC_SPEECH_OUTPUT_RESPONSE_LIMIT, rpc
     if not settings.MODEL_SELECTION_REGISTRY_SOCKET:
         raise ProviderDenied('The model registry is not configured.')
     peer_uid = settings.MODEL_SELECTION_REGISTRY_UID
     if peer_uid is None:
         peer_uid = os.getuid()
+    if request['action'] == 'speak':
+        # ADR 0305 slice 2: the answer holds the MP3 audio of one part as base64.
+        from workspaces.speech_output import answer_checked as spoken
+        return spoken(rpc(settings.MODEL_SELECTION_REGISTRY_SOCKET, request, expected_uid=peer_uid, wait=SPEAK_WAIT,
+                          response_limit=RPC_SPEECH_OUTPUT_RESPONSE_LIMIT, response_profile='speech-output'))
+    from workspaces.speech_transcription import answer_checked
     return answer_checked(rpc(settings.MODEL_SELECTION_REGISTRY_SOCKET, request, expected_uid=peer_uid,
                               wait=TRANSCRIBE_WAIT, response_limit=256 * 1024))
 
@@ -327,3 +421,89 @@ def speech_transcribe(request):
     audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'succeeded', 'text_chars': len(text)},
                                         composer))
     return JsonResponse({'text': text})
+
+
+@never_cache
+@require_POST
+def speech_speak(request):
+    """ADR 0305 slice 2: one part of the speech text of a reply in the member's own conversation, answered as MP3
+    audio of the company's provider voice.
+
+    Only the chat edge reaches this route: the edge authorizes the member and the conversation as a chat read does,
+    reads the reply, makes its speech text and parts, and sends one part here with the member's session. A
+    conversation of another member or company is not found at the edge. Here the order is the order of a clip: the
+    member and the company setting, the part's shape, the audit reservation, the edition's allowance of estimated
+    spoken seconds, the registry call with its deadline, and the exact outcome. The outcome names the conversation,
+    the message, the part, the endpoint, the model, the voice, the text size, the estimated seconds, the audio size
+    and the failure class, never the text or the audio."""
+    from django.http import Http404, HttpResponse
+    from workspaces.conversations import identifier
+    from workspaces.speech_output import PART_CHARS, spoken_seconds
+    from . import audit_sink
+    from .views import selected
+    if request.headers.get(EDGE_SPEECH_HEADER) != '1':
+        raise Http404
+    member = selected(request) if request.user.is_authenticated else None
+    if member is None:
+        return _refused('Sign in again to listen.', 401)
+    endpoint = voice_endpoint(member.organization_id)
+    if endpoint is None:
+        return _refused('The company voice is off for your company.', 404)
+    try:
+        body = json.loads(request.read(16 * 1024 + 1) or b'{}')
+    except ValueError:
+        body = None
+    try:
+        if not isinstance(body, dict) or set(body) != {'conversation', 'message', 'part', 'text'}:
+            raise ProviderDenied('Invalid speech part.')
+        identifier(body['conversation'])
+        identifier(body['message'])
+        if (type(body['part']) is not int or body['part'] < 0 or type(body['text']) is not str
+                or not 1 <= len(body['text']) <= PART_CHARS or not body['text'].strip()):
+            raise ProviderDenied('Invalid speech part.')
+    except ProviderDenied:
+        return _refused('The reply could not be read aloud.', 400)
+    text, seconds = body['text'], spoken_seconds(body['text'])
+    composer = audit_sink.records()
+    from workspaces.edition import EditionRefused
+    unavailable = 'The company voice is not available right now. Try again.'
+    try:
+        allowance = _allowance()
+    except EditionRefused:
+        logger.warning('Speech output refused: the edition gives a malformed allowance part.')
+        return _refused(unavailable, 503)
+    fields = {'tenant': str(member.organization_id), 'member': str(member.pk), 'endpoint': endpoint['base_url'],
+              'model': endpoint['model'], 'voice': endpoint['voice'], 'key_version': endpoint['key']['key_version'],
+              'conversation': body['conversation'], 'message': body['message'], 'part': body['part'],
+              'text_chars': len(text), 'spoken_seconds': seconds,
+              'request': base64.b32encode(os.urandom(10)).decode(),
+              # Every record of a part names the same fields; unused ones are None.
+              'failure': None, 'audio_bytes': None}
+    try:
+        audit_sink.emit(audit_sink.composed(SPEAK_ACTION, {**fields, 'outcome': 'reserved'}, composer), required=True)
+    except audit_sink.AuditUnavailable:
+        return _refused(unavailable, 503)
+    if allowance is not None and allowance.reserve(member.organization_id, seconds) is not True:
+        audit_sink.emit(audit_sink.composed(SPEAK_ACTION, {**fields, 'outcome': 'refused', 'failure': 'allowance'},
+                                            composer))
+        return _refused("Your company has used today's speech allowance. Read the reply instead.", 429)
+    request_fields = {key: value for key, value in endpoint.items() if key != 'voice'}
+    try:
+        answer = _registry({'action': 'speak', 'tenant': str(member.organization_id), 'endpoint': request_fields,
+                            'text': text, 'voice': endpoint['voice']})
+    except (ProviderDenied, OSError, ValueError) as exc:
+        logger.warning('Speech output registry call failed: %s', type(exc).__name__)
+        audit_sink.emit(audit_sink.composed(SPEAK_ACTION, {**fields, 'outcome': 'unknown'}, composer))
+        return _refused(SPEAK_FAILURE_TEXT['unreachable'], PROVIDER_FAILED)
+    finally:
+        del text
+    if answer['outcome'] != 'succeeded':
+        if allowance is not None and answer['failure'] in NO_CALL:
+            allowance.release(member.organization_id, seconds)
+        audit_sink.emit(audit_sink.composed(SPEAK_ACTION, {**fields, 'outcome': 'failed', 'failure': answer['failure']},
+                                            composer))
+        return _refused(SPEAK_FAILURE_TEXT[answer['failure']], PROVIDER_FAILED)
+    audio = answer['audio']
+    audit_sink.emit(audit_sink.composed(SPEAK_ACTION, {**fields, 'outcome': 'succeeded', 'audio_bytes': len(audio)},
+                                        composer))
+    return HttpResponse(audio, content_type='audio/mpeg')

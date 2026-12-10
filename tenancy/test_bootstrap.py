@@ -278,20 +278,20 @@ class BootstrapTests(TestCase):
         voice = lambda: self.bootstrap()[1]['shell']['voice']
         save = lambda value, client=self.client: client.post(
             reverse('company-voice-settings'), json.dumps({'browser_voices': value}), content_type='application/json')
-        self.assertEqual(voice(), {'browser_voices': 'local_and_online', 'dictation': False})
+        self.assertEqual(voice(), {'browser_voices': 'local_and_online', 'dictation': False, 'provider_voice': False})
         plain = Client()
         plain.force_login(Membership.objects.create(user=User.objects.create_user(username='bob'),
                                                     organization=self.company).user)
         self.assertEqual(save('off', plain).status_code, 404)
         self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice'],
-                         {'browser_voices': 'local_and_online', 'dictation': False})
+                         {'browser_voices': 'local_and_online', 'dictation': False, 'provider_voice': False})
         self.assertIn('voice', self.bootstrap()[1]['snapshots'])
         self.assertEqual(save('everything').status_code, 400)
         for value in ('local_only', 'off', 'local_and_online', 'off'):
             with self.subTest(browser_voices=value):
                 response = save(value)
                 self.assertEqual((response.status_code, response.json()['browser_voices']), (200, value))
-                self.assertEqual(voice(), {'browser_voices': value, 'dictation': False})
+                self.assertEqual(voice(), {'browser_voices': value, 'dictation': False, 'provider_voice': False})
         from .voice_settings import browser_voices
         self.assertEqual(browser_voices(self.stranger.organization_id), 'local_and_online')
         self.check_dictation(plain, voice)
@@ -446,6 +446,103 @@ class BootstrapTests(TestCase):
                              (200, False, 'gpt-4o-mini-transcribe'))
             self.assertEqual(send().status_code, 404)
             self.assertEqual(called.call_count, calls)
+            self.check_provider_voice(plain, voice, keys, foreign, called, answers, records, emitted, only, Allowance)
+
+    def check_provider_voice(self, plain, voice, keys, foreign, called, answers, records, emitted, only, Allowance):
+        """ADR 0305 slice 2: the company voice is off by default; an administrator turns it on with the rules of the
+        dictation key and a voice. Only the chat edge reaches the route: it refuses before anything when the voice is
+        off, bounds the part, reserves audit and the estimated spoken seconds before the registry call, and records the
+        outcome without text or audio."""
+        import uuid
+        from workspaces.model_endpoint import OPENAI_API_BASE
+        from .models import ModelProviderKey
+        from .voice_settings import voice_endpoint
+        settings_of = lambda **body: self.client.post(reverse('company-voice-settings'), json.dumps(body),
+                                                      content_type='application/json')
+        company_voice = lambda enabled, key, base_url='', model='tts-1', name='nova': settings_of(
+            provider_voice=enabled, voice_key=key, voice_base_url=base_url, voice_model=model, voice_name=name)
+        conversation, message = str(uuid.uuid4()), str(uuid.uuid4())
+        part = {'conversation': conversation, 'message': message, 'part': 0, 'text': 'The invoices are ready.'}
+        edge = {'HTTP_X_DEZK_SPEECH_EDGE': '1'}
+        speak = lambda client=self.client, body=part, headers=edge: client.post(
+            reverse('speech-speak'), json.dumps(body), content_type='application/json', **headers)
+        self.assertEqual(self.bootstrap()[1]['snapshots']['voice']['provider_voice'], False)
+        self.assertEqual(speak().status_code, 404)
+        for body, problem in (({'provider_voice': True, 'voice_key': str(keys['anthropic'].pk), 'voice_base_url': '',
+                                'voice_model': 'tts-1', 'voice_name': 'nova'}, 'kind'),
+                              ({'provider_voice': True, 'voice_key': str(foreign.pk), 'voice_base_url': '',
+                                'voice_model': 'tts-1', 'voice_name': 'nova'}, 'other company'),
+                              ({'provider_voice': True, 'voice_key': str(keys['openai-api'].pk), 'voice_base_url': '',
+                                'voice_model': 'tts-1', 'voice_name': ''}, 'no voice'),
+                              ({'provider_voice': True, 'voice_key': str(keys['openai-api'].pk), 'voice_base_url': '',
+                                'voice_model': 'tts-1', 'voice_name': 'a voice'}, 'voice name'),
+                              ({'provider_voice': True}, 'partial')):
+            with self.subTest(problem=problem):
+                self.assertEqual(settings_of(**body).status_code, 400)
+        self.assertEqual(plain.post(reverse('company-voice-settings'), json.dumps(
+            {'provider_voice': True, 'voice_key': str(keys['openai-api'].pk), 'voice_base_url': '', 'voice_model': 'tts-1',
+             'voice_name': 'nova'}), content_type='application/json').status_code, 404)
+        response = company_voice(True, str(keys['openai-api'].pk), 'https://ignored.example.com')
+        self.assertEqual((response.status_code, response.json()['voice_base_url'], response.json()['voice_working'],
+                          response.json()['voice_name']), (200, OPENAI_API_BASE, True, 'nova'))
+        self.assertEqual((voice()['provider_voice'], voice()['dictation']), (True, False))
+        self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice']['provider_voice'], True)
+        # Only the chat edge reaches the route; a part is bounded and names its reply, all before any record.
+        calls = called.call_count
+        for body, headers, status in ((part, {}, 404), ({**part, 'text': 'x' * 401}, edge, 400),
+                                      ({**part, 'text': ' '}, edge, 400), ({**part, 'conversation': 'x'}, edge, 400),
+                                      ({**part, 'part': -1}, edge, 400), ({**part, 'extra': 1}, edge, 400)):
+            with self.subTest(body=list(body), headers=headers):
+                self.assertEqual(speak(body=body, headers=headers).status_code, status)
+        records.clear()
+        self.assertEqual((records, called.call_count), ([], calls))
+        audio = b'ID3' + b'\x00' * 32
+        answers.append(lambda request: {'outcome': 'succeeded', 'audio': audio})
+        emitted.clear()
+        response = speak()
+        self.assertEqual((response.status_code, response['Content-Type'], response.content), (200, 'audio/mpeg', audio))
+        request = called.call_args.args[0]
+        version = ModelProviderKey.objects.get(named_key=keys['openai-api'])
+        self.assertEqual(request, {'action': 'speak', 'tenant': str(self.company.pk), 'text': 'The invoices are ready.',
+                                   'voice': 'nova', 'endpoint': {
+                                       'provider': 'openai-api', 'base_url': OPENAI_API_BASE, 'model': 'tts-1',
+                                       'key': {'handle': str(version.handle), 'provider_workspace': 'w',
+                                               'key_id': 'openai-api', 'key_version': 1}}})
+        self.assertEqual([(record['kind'], record['outcome']) for record in records],
+                         [('speech.speak', 'reserved'), ('speech.speak', 'succeeded')])
+        self.assertEqual([required for _, required, _ in emitted], [True, False])
+        self.assertEqual((records[1]['conversation'], records[1]['message'], records[1]['text_chars'],
+                          records[1]['spoken_seconds'], records[1]['audio_bytes'], records[1]['voice']),
+                         (conversation, message, 23, 2, len(audio), 'nova'))
+        self.assertNotIn('invoices', json.dumps(records))
+        self.assertEqual({frozenset(record) for record in records}, {frozenset(records[0])})
+        # A failure class answers a plain sentence; the allowance counts estimated spoken seconds and gives them back
+        # when no provider call took place.
+        records.clear()
+        answers.append(lambda request: {'outcome': 'failed', 'failure': 'key-refused'})
+        response = speak()
+        self.assertEqual((response.status_code, 'company key' in response.json()['error']), (424, True))
+        part_allowance = Allowance(False)
+        with only(part_allowance):
+            self.assertEqual(speak().status_code, 429)
+        allowed = Allowance(True)
+        answers.append(lambda request: {'outcome': 'failed', 'failure': 'busy'})
+        with only(allowed):
+            self.assertEqual(speak().status_code, 424)
+        self.assertEqual((part_allowance.calls, allowed.calls), ([('reserve', 2)], [('reserve', 2), ('release', 2)]))
+        self.assertEqual([(record['outcome'], record['failure']) for record in records],
+                         [('reserved', None), ('failed', 'key-refused'), ('reserved', None), ('refused', 'allowance'),
+                          ('reserved', None), ('failed', 'busy')])
+        # A member of another company has no company voice; turning it off keeps the endpoint and refuses at once.
+        stranger = Client()
+        stranger.force_login(self.stranger.user)
+        calls = called.call_count
+        self.assertEqual(speak(stranger).status_code, 404)
+        self.assertIsNone(voice_endpoint(self.stranger.organization_id))
+        response = company_voice(False, str(keys['openai-api'].pk))
+        self.assertEqual((response.status_code, response.json()['provider_voice'], response.json()['voice_model']),
+                         (200, False, 'tts-1'))
+        self.assertEqual((speak().status_code, called.call_count, voice()['provider_voice']), (404, calls, False))
 
     def test_the_page_frame_holds_only_public_code_under_its_policy(self):
         """ADR 0224 test 5: the fixed frame document, its import map allowed by hash, and no conversation content."""

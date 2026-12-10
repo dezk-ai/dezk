@@ -117,6 +117,8 @@ urlpatterns = [
     path('company/activity-settings', activity_settings.company_activity_settings, name='company-activity-settings'),
     path('company/voice-settings', voice_settings.company_voice_settings, name='company-voice-settings'),
     path('api/speech/transcribe', voice_settings.speech_transcribe, name='speech-transcribe'),
+    # ADR 0305 slice 2: only the chat edge reaches this route; scripts/desktop_edge.py refuses it from a browser.
+    path('api/speech/speak', voice_settings.speech_speak, name='speech-speak'),
     path('company/activity-view/people', activity_view.company_activity_people, name='company-activity-people'),
     path('company/people/status', views.people_status, name='people-status'),
     # ADR 0133: tenant bot rooms.

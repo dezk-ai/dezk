@@ -3,6 +3,7 @@
 The production edge is not qualified by this helper. It serves public noVNC
 modules and forwards shell HTTP only, never desktop WebSocket frames to Django.
 """
+import json
 import logging
 import os
 import re
@@ -52,6 +53,13 @@ SPEECH_PATH = '/api/speech/transcribe'
 # Its answer waits for the speech service (tenancy.voice_settings.TRANSCRIBE_WAIT, 40 s, which covers the provider's
 # 30 s deadline) and the clip's upload; a test keeps this longer. Every other proxied request keeps PROXY_TIMEOUT.
 SPEECH_TIMEOUT = 50
+# ADR 0305 slice 2: the provider voice route of the web application. Only the chat edge's `/chat/speech` sends to it
+# (speech_sender), with the reply text that the edge read; the proxy below refuses it from a browser.
+SPEAK_PATH = '/api/speech/speak'
+# tenancy.voice_settings.EDGE_SPEECH_HEADER: no browser copy passes the proxy's header allow list.
+SPEAK_HEADER = 'X-Dezk-Speech-Edge'
+# The MP3 audio of one part (workspaces.speech_output.MAX_AUDIO_BYTES) or a JSON refusal.
+SPEAK_RESPONSE_LIMIT = 2 * 1024 * 1024
 PROXY_TIMEOUT = 10
 SHARE_FILE_PATH = '/pages/published/api/publish-file'
 # ADR 0155: one assistant message runs up to eight model rounds, and a
@@ -118,10 +126,44 @@ async def bounded_body(request, upload_limits=UPLOAD_LIMITS):
     return bytes(body)
 
 
-def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, trusted_client_header=None):
+def _loopback(django_url):
     parsed = urlsplit(django_url)
     if parsed.scheme != 'http' or parsed.hostname not in ('127.0.0.1', 'localhost') or parsed.path not in ('', '/'):
         raise ValueError('The controlled shell backend must be loopback HTTP.')
+
+
+def speech_sender(django_url, *, trusted_client_header=None):
+    """ADR 0305 slice 2: the ``speech`` call of ``workspaces.chat_service.mount_chat``. It sends one part of a reply's
+    speech text, which the chat edge read from the member's own conversation, to the web application's provider
+    voice route with the member's session, CSRF token and origin, and answers ``(status, content type, body)``. The
+    body is bounded. This is an application guard, not a boundary."""
+    _loopback(django_url)
+    trusted_client_header = trusted_client_address_header(
+        dezk_env.get(CLIENT_ADDRESS_SETTING, '') if trusted_client_header is None else trusted_client_header)
+
+    async def send(request, payload):
+        headers = {key: request.headers[key] for key in ('Cookie', 'Origin', 'Referer', 'X-CSRFToken')
+                   if key in request.headers}
+        headers.update({'Host': request.host, 'X-Forwarded-Proto': 'https', 'Content-Type': 'application/json',
+                        'Accept': 'audio/mpeg', SPEAK_HEADER: '1'})
+        client = edge_client_address(request.remote or '', request.headers, trusted_client_header)
+        if client:
+            headers[CLIENT_ADDRESS_HEADER] = client
+        timeout = ClientTimeout(total=SPEECH_TIMEOUT, sock_connect=10, sock_read=SPEECH_TIMEOUT)
+        async with ClientSession(timeout=timeout, cookie_jar=DummyCookieJar()) as session:
+            async with session.post(django_url.rstrip('/') + SPEAK_PATH, headers=headers, data=json.dumps(payload),
+                                    allow_redirects=False) as upstream:
+                content = bytearray()
+                async for chunk in upstream.content.iter_chunked(65536):
+                    content.extend(chunk)
+                    if len(content) > SPEAK_RESPONSE_LIMIT:
+                        raise OSError('The speech answer passed its bound.')
+                return upstream.status, upstream.headers.get('Content-Type', '').split(';')[0].strip(), bytes(content)
+    return send
+
+
+def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, trusted_client_header=None):
+    _loopback(django_url)
     # The per-install front header, read once; an unknown value stops the edge.
     trusted_client_header = trusted_client_address_header(
         dezk_env.get(CLIENT_ADDRESS_SETTING, '') if trusted_client_header is None else trusted_client_header)
@@ -156,7 +198,7 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
 
     async def forward(request):
         if (request.path.startswith('/desktop/api/') or request.path.startswith('/chat/api')
-                or request.path == '/desktop/ws' or request.headers.get('Upgrade')):
+                or request.path == '/desktop/ws' or request.headers.get('Upgrade') or request.path == SPEAK_PATH):
             raise web.HTTPNotFound()
         body = await bounded_body(request, routes.upload_limits)
         allowed = ('Content-Type', 'Cookie', 'Origin', 'Referer', 'X-CSRFToken', 'Accept')

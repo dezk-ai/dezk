@@ -249,9 +249,10 @@ class TestResolveAndRegistrarTests(TestCase):
             self.core.handle(request, 100)
         self.answer = {"handle": str(uuid4()), "binding": self.registered}
         self.assertEqual(self.core.handle(request, 100), {"tenant": self.tenant, "profile": "registered"})
-        # ADR 0305: dictation reads the same current key under its own reason.
-        self.assertEqual(self.core.handle({**request, "reason": "speech.transcribe"}, 100),
-                         {"tenant": self.tenant, "profile": "registered"})
+        # ADR 0305: dictation and the provider voice (slice 2) read the same current key under their own reasons.
+        for reason in ("speech.transcribe", "speech.speak"):
+            self.assertEqual(self.core.handle({**request, "reason": reason}, 100),
+                             {"tenant": self.tenant, "profile": "registered"})
         older = {**self.registered, "key_version": 1}
         for bad in ({**request, "binding": older},
                     {**request, "dispatch": self.run},
@@ -274,10 +275,12 @@ class TestResolveAndRegistrarTests(TestCase):
         self.answer = {"handle": handle, "binding": self.registered}
         test = {"action": "resolve", "handle": handle, "binding": self.registered, "reason": "model.test"}
         speech = {**test, "reason": "speech.transcribe"}
+        spoken = {**test, "reason": "speech.speak"}
         self.assertEqual(custody.handle(test, 510002), secret)
         self.assertEqual(custody.handle(speech, 510002), secret)
-        # With a separate tester, the registrar (the web identity) reads no key, for a test or for dictation.
-        for request in (test, speech):
+        self.assertEqual(custody.handle(spoken, 510002), secret)
+        # With a separate tester, the registrar (the web identity) reads no key, for a test, dictation or speech output.
+        for request in (test, speech, spoken):
             with self.subTest(reason=request["reason"]), self.assertRaises(ProviderDenied):
                 custody.handle(request, 510001)
         for denied in (dict(action='create', handle=handle, binding=self.registered, secret=secret),
@@ -303,6 +306,7 @@ class TestResolveAndRegistrarTests(TestCase):
         rows = [row['metadata'] for row in custody.audit.records.event_page(0, 5000)]
         self.assertTrue(any("model.test" in row for row in rows))
         self.assertTrue(any("speech.transcribe" in row for row in rows))
+        self.assertTrue(any("speech.speak" in row for row in rows))
         self.assertFalse(any("registered-from-the-page" in row or secret in row for row in rows))
         # A registrar is a model-provider-key identity distinct from the resolver.
         for key_class, registrar in (("workspace-key", 510001), ("model-provider-key", 100), ("model-provider-key", "x")):

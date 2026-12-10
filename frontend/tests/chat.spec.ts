@@ -156,6 +156,41 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('off', 'member-1'));
   await expect(page.locator('.chat-listen')).toHaveCount(0);
   expect(requests).toEqual([]);
+  // ADR 0305 slice 2: with the company voice, Listen asks the chat edge for each part of the stored reply by its
+  // conversation, message and part, asks for the next part while one plays, and plays the audio in order. The page
+  // sends no text and uses no browser voice, also with browser voices off.
+  await page.evaluate(() => { const w = window as any;
+    w.reads = []; w.played = []; w.spoken = [];
+    w.platformSpeechRead = async (values: any) => { w.reads.push(values); if (w.speechFails) throw new Error(w.speechFails);
+      return {audio: new Blob(['ID3'], {type: 'audio/mpeg'}), parts: 2}; };
+    w.Audio = class { src = ''; playbackRate = 1; onended: any = null; onerror: any = null;
+      play() { w.played.push(this.src.startsWith('blob:') ? 'audio' : this.src.startsWith('data:') ? 'silence' : this.src); w.player = this; return Promise.resolve(); }
+      pause() { w.played.push('pause'); }
+      removeAttribute() { this.src = ''; } };
+    w.PlatformChatView.setReadAloudCompany('off', 'member-1', true); });
+  const company = page.locator('.chat-listen').last();
+  await expect(company).toHaveText('Listen');
+  await expect(page.locator('.chat-listen-online')).toHaveCount(0);
+  await company.click();
+  await expect(company).toHaveText('Stop reading');
+  await expect.poll(() => page.evaluate(() => (window as any).reads.map((read: any) => [read.conversation, read.part, 'text' in read])))
+    .toEqual([['one', 0, false], ['one', 1, false]]);
+  await expect.poll(() => page.evaluate(() => (window as any).played)).toEqual(['audio']);
+  await page.evaluate(() => (window as any).player.onended());
+  await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio').length)).toBe(2);
+  await page.evaluate(() => (window as any).player.onended());
+  await expect(company).toHaveText('Listen');
+  expect(await page.evaluate(() => (window as any).spoken)).toEqual([]);
+  // Stop reading stops the audio at once; a refusal of the edge shows its plain sentence by the control.
+  await company.click();
+  await expect(company).toHaveText('Stop reading');
+  await company.click();
+  await expect(company).toHaveText('Listen');
+  await page.evaluate(() => { (window as any).speechFails = 'The company voice is busy. Try again in a moment.'; });
+  await company.click();
+  await expect(page.locator('.chat-listen-problem')).toHaveText('The company voice is busy. Try again in a moment.');
+  await expect(company).toHaveText('Listen');
+  expect(requests).toEqual([]);
 });
 
 test('reduced motion shows a live answer without the reveal', async ({page}) => {
@@ -1440,9 +1475,11 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   const saves: unknown[] = [];
   await page.route('**/company/voice-settings', async route => {
     const change = route.request().postDataJSON(); saves.push(change);
-    await route.fulfill({json: {...snapshot, ...change, dictation: true, working: true}});
+    await route.fulfill({json: {...snapshot, ...change, dictation: true, working: true, voice_working: Boolean(change.provider_voice)}});
   });
   const snapshot = {browser_voices: 'local_and_online', dictation: false, key: '', base_url: '', model: '', working: false,
+    provider_voice: false, voice_key: '', voice_base_url: '', voice_model: '', voice_name: '', voice_working: false,
+    suggested_voice_models: {'openai-api': 'gpt-4o-mini-tts', openai: 'tts-1'}, suggested_voice: 'alloy',
     browser_voice_choices: [{value: 'local_and_online', label: 'Local and online', help: 'Any voice of the browser.'},
       {value: 'local_only', label: 'Local only', help: 'Only voices on the device.'}, {value: 'off', label: 'Off', help: 'No Listen button.'}],
     keys: [{id: 'k1', name: 'OPENAI 2', provider: 'openai-api', kind: 'OpenAI API'}, {id: 'k2', name: 'Team speech server', provider: 'openai', kind: 'OpenAI-compatible'}],
@@ -1504,6 +1541,23 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.getByRole('button', {name: 'Save changes'}).click();
   await expect(dictationRow.locator('.connector-status')).toHaveText('On · OPENAI 2 · gpt-4o-mini-transcribe');
   expect(saves[1]).toEqual({dictation: true, key: 'k1', base_url: '', model: 'gpt-4o-mini-transcribe'});
+  // ADR 0305 slice 2: the company voice is off by default; it starts on OpenAI with a suggested model and voice,
+  // offers only the keys of its kind, shows where reply text goes, and then says that browser voices are not used.
+  const companyVoice = page.locator('#voice-provider-voice');
+  await expect(companyVoice.locator('.connector-status')).toHaveText('Off · browser voices');
+  await companyVoice.locator('> details > summary').click();
+  await expect(page.getByLabel('Voice provider')).toHaveValue('openai');
+  await expect(page.getByLabel('Speech model')).toHaveValue('gpt-4o-mini-tts');
+  await expect(page.getByLabel('Voice name')).toHaveValue('alloy');
+  await expect(page.getByLabel('Voice key').locator('option')).toHaveText(['Choose a key', 'OPENAI 2 (OpenAI API)']);
+  await expect(companyVoice.locator('#voice-output-destination')).toHaveText('Reply text goes to https://api.openai.com.');
+  await expect(page.getByRole('button', {name: 'Use the company voice'})).toBeDisabled();
+  await page.getByLabel('Voice key').selectOption('k1');
+  await page.getByLabel('Voice name').fill('nova');
+  await page.getByRole('button', {name: 'Use the company voice'}).click();
+  await expect(companyVoice.locator('.connector-status')).toHaveText('On · OPENAI 2 · gpt-4o-mini-tts · nova');
+  expect(saves[2]).toEqual({provider_voice: true, voice_key: 'k1', voice_base_url: '', voice_model: 'gpt-4o-mini-tts', voice_name: 'nova'});
+  await expect(page.locator('#voice-browser-unused')).toHaveCount(1);
   await page.locator('#voice-read-aloud summary').click();
   const [radio, words] = [(await page.getByRole('radio', {name: /Local only/}).boundingBox())!, (await page.getByText('Local only', {exact: true}).boundingBox())!];
   expect([Math.abs(radio.y + radio.height / 2 - (words.y + words.height / 2)) < 12, radio.x + radio.width <= words.x]).toEqual([true, true]);
