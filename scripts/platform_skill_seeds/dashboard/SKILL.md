@@ -51,12 +51,8 @@ When the member asks for a page that stays current, is kept up to date or update
 
 Your instructions list your Pages folder, such as `/run/workspace/home/pages/contract-desk`.
 Make the folder `<Pages folder>/<slug>/` and its `data/` folder; a page folder is always inside your Pages folder, also when the member names the folder.
-Copy the helper files with `execute_code`; never retype them, and never save a file from a read result by hand.
-First set `names = ["page.py"]`, `target = "/run/workspace/home/pages"` and `save_as = {}`.
-Then set `names` to `["page.tsx"]` for a snapshot, or to `["dashboard.tsx"]` with `save_as = {"dashboard.tsx": "page.tsx"}` for a page that stays current, with `target = "<Pages folder>/<slug>"`, and run the cell again.
-Set them first, then run the code below unchanged in that cell.
-It copies a file only when its copy is missing or differs, and it copies all of them or none. When it cannot, it prints a line that starts with `Stop:`; then do not run it again.
-When you read this skill with `attached_skills.view`, set `tool = "attached_skills.view"` first in that cell.
+Copy the helpers with `execute_code`; never retype them.
+Set `names = ["page.py"]`, `target = "/run/workspace/home/pages"`, `save_as = {}` (then `names = ["page.tsx"]`, or `["dashboard.tsx"]` with `save_as = {"dashboard.tsx": "page.tsx"}` for a live page, with `target = "<Pages folder>/<slug>"`), and `tool = "attached_skills.view"` if read via that tool, then run this cell unchanged (if it prints `Stop:`, stop and do not substitute):
 
 ```python
 from hermes_tools import copy_skill_files, host_read
@@ -109,14 +105,8 @@ For a change, sharing, or a refresh of a page that stays current, follow `buildi
 
 ## Pitfalls
 
-- Writing a static HTML file instead of the interactive page.
-- Keeping values in your memory instead of the CSV files; a long turn loses them.
-- Planning again when `data/progress.csv` has `pending` rows.
-- Typing values into the data file instead of writing them from the CSV files.
-- Reading one page per call, or a PDF with the terminal over many steps.
-- Showing the starter page as it is when the member asked for a chart, a table or another part that it lacks.
-- Checking the page again after it showed, instead of answering.
-- Asking the member what to show when the request already says it.
+- Writing a static HTML file instead of the interactive page, or typing values into the data file instead of generating them from the CSV files.
+- Showing the starter page unchanged when the member asked for specific charts or tables, or re-checking the page after it already showed.
 - Promising that the page saves input, opens links or fetches new data: it cannot.
 
 This skill grants no file, connector, network, or schedule permission.

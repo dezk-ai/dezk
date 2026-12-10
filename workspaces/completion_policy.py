@@ -48,15 +48,12 @@ CORRECTION = (
 # copy as a new request and redid finished work. The text says that the member saw the answer and that the request is the same.
 STOPPED_EARLY_CORRECTION = (
     '\n\n# Finish the work or give the final answer\n'
-    'Your previous answer ended the turn, but rounds remain and it said that more work follows. '
-    'The member has already seen that answer, so do not repeat it. '
-    'This is the same turn, not a new one: the member\'s request is unchanged, the '
-    'tool results above are still valid and the turn\'s tool '
-    'limits still apply. Do not start the task again and do not repeat a call whose result you already have. '
-    'Settle a question yourself when the instructions and these results answer it. '
-    'If any part of the member\'s request is not done, continue it now with the next tool call, and keep going '
-    'until it is done; do not describe the next step instead of doing it. '
-    'If the request is done, give the complete final answer now: every result, link and file the member needs. '
+    'Your previous reply stopped while work may remain, and rounds are still available. '
+    'This is the same turn: the request is unchanged, the tool results above stay valid, and turn '
+    'limits still apply. Do not restart finished steps or repeat a call whose result you already have. '
+    'If work remains, run the next tool call now instead of describing it. '
+    'If the request is complete, give the final result, links, and files the member still needs '
+    'without re-stating progress already sent. '
     'This correction grants no additional authority.')
 # The user message that ends a corrective round, in place of a copy of the member's request.
 CONTINUE_SAME_REQUEST = ('[Host: continue the same request of this turn from the results above. '

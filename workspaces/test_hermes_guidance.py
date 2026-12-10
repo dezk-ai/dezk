@@ -61,15 +61,21 @@ class HermesGuidanceTests(unittest.TestCase):
         # ADR 0289: an administrator turns the strict tool rules off per model; no model name decides.
         from types import SimpleNamespace
         from .model_broker import ModelBroker
+        from .hermes_guidance import adapt_web_search_guidance
         published = qwen + '\n\n# This platform\nRules.'
-        turn = lambda endpoint: ModelBroker._model_instructions(SimpleNamespace(profile=SimpleNamespace(endpoint=endpoint)),
-                                                                published)
+        turn = lambda endpoint, web=False: ModelBroker._model_instructions(
+            SimpleNamespace(profile=SimpleNamespace(endpoint=endpoint)), published, has_web_search=web)
         relaxed = turn({'model': 'qwen3.8-flash-next', 'strict_tools': False})
         self.assertEqual([turn({'model': 'gemma'}), turn(None)], [published, published])
         self.assertEqual((relaxed, len(published) - len(relaxed) > 4000),
                          (without_strict_tool_rules(published), True))
         self.assertTrue(relaxed.endswith('# Parallel tool calls\n' + qwen.split('# Parallel tool calls\n')[1].split('\n\n#')[0]
                                          + '\n\n# This platform\nRules.'))
+        with_search = turn({'model': 'gemma'}, web=True)
+        self.assertEqual(with_search, adapt_web_search_guidance(published))
+        self.assertIn('Current facts (weather, news, versions) → use web_search', with_search)
+        self.assertNotIn('curl or Python over HTTPS', with_search)
+        self.assertEqual(turn({'model': 'qwen3.8-flash-next', 'strict_tools': False}, web=True), relaxed)
 
     def test_current_facts_keep_a_real_lookup_path_without_web_search(self):
         terminal = execution_guidance_text({'terminal'})

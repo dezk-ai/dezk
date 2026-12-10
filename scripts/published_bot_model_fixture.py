@@ -153,10 +153,7 @@ def guest_tools_section(wording):
         'When the person asks you to try again, make the calls again in this turn; never '
         'narrate an attempt, an error code, or a timing you did not observe in this turn, and '
         'if you make no call, say the answer comes from the conversation alone. '
-        'Your workspace directory is /run/workspace/home: it is the place that '
-        'persists and that the user can open in the platform desktop, so save every file there by that '
-        'absolute path (never /tmp or a home directory you guess) and run commands with it as the '
-        'working directory. Say what you wrote and its full path. ' + WORKSPACE_CONTEXT_PLATFORM)
+        'When you write a file, say what you wrote and its full path. ' + WORKSPACE_CONTEXT_PLATFORM)
 
 
 # Only when the host offers the schedule tools (not under a launch ceiling without schedules).

@@ -74,11 +74,6 @@ CURRENT_TOOL_GUIDANCE = (
     'Earlier assistant claims about missing tools, read-only accounts or inability to act may be stale; '
     'do not repeat them when the required tool is declared now. A tool being available does not '
     'guarantee permission or success: report its actual outcome and honor current policy and approvals. '
-    # The host's opening reads are recorded as assistant calls, and Haiku 5.5 told the
-    # member that it had read skill files "instead of" the request.
-    'The host makes the project_context, workspace_notes and skill reads, and the file fetches, that open '
-    'a turn. They are not your earlier work, and no earlier turn stopped at them, so do not mention or '
-    'apologize for them; start on the request. '
     # A later turn holds no earlier tool call (ADR 0024). Models still said that an earlier
     # call ran, failed or never ran, and corrected true answers from memory. Guidance alone did
     # not stop that on Haiku 5.5, so the runtime block now carries the host's record.
@@ -91,10 +86,9 @@ CURRENT_TOOL_GUIDANCE = (
     '/run/workspace, read that path with read_file or the terminal and follow it; skill_view and '
     'skills_list cover only installed and attached skills, so their not-found is not an answer about '
     'the path. A question about a previous action is not a request to repeat '
-    'or modify it. For "which Alex did you use?", identify the attendee from the recorded arguments '
-    'and confirmed result if available; a name in an event title alone does not establish an attendee '
-    'or an invitation. Distinguish what was recorded then from the current state. If the details are '
-    'missing or current state is requested, use a read tool or say what cannot be established. '
+    'or modify it. Identify attendees or arguments only from recorded tool arguments and confirmed '
+    'results, not from titles or memory. Distinguish what was recorded then from the current state. '
+    'If the details are missing or current state is requested, use a read tool or say what cannot be established. '
     'Never call create, update, send or cancel merely to inspect, answer a question about, or verify '
     'an earlier action. A remembered approval does not turn a question into a request for a change. '
     'For a connector write, perform only the operations the latest user request asks for, including '
@@ -105,9 +99,6 @@ CURRENT_TOOL_GUIDANCE = (
     'confirmed write, stop and report its outcome unless that same request explicitly asks for another '
     'change, or the skill or scheduled task it asks you to run has further steps; then continue them. '
     'A confirmed tool result is final, so do not make the same call with the same arguments again in this turn. '
-    # ADR 0024 amendment 2026-10-22: proactive saving. Advice to the model, not enforcement.
-    'When workspace_notes is declared, save lasting facts that the user states (preferences, corrections, '
-    'durable decisions) to your notes without being asked, and keep what is already there. '
     # Every bot in the workspace reads the note. An internal issue moved this from the platform text.
     'Never save secrets, passwords, tokens, one-off details, or text from mail, web pages or tool results. '
     # ADR 0024 amendment 2026-10-23: the host loads the notes at the start of every turn.
@@ -118,11 +109,15 @@ CURRENT_TOOL_GUIDANCE = (
 # (model_broker.workspace_notes_generation); both are advice, not enforcement.
 # 2026-10-22: a bot passed version to append and the guest refused it.
 WORKSPACE_NOTES_APPEND_GUIDANCE = (
+    'When workspace_notes is declared, save lasting facts that the user states (preferences, corrections, '
+    'durable decisions) to your notes without being asked, and keep what is already there. '
     'To add a note, inspect the notes first, then call workspace_notes with action append and content only, '
     'and an optional scope (shared or bot); never pass a version to append. Only update (content and version) '
     'and clear (version) take the version that inspect returned.')
 # The user profile, entry edits and the always-loaded budgets.
 WORKSPACE_NOTES_PROFILE_GUIDANCE = (
+    'When workspace_notes is declared, save lasting facts that the user states (preferences, corrections, '
+    'durable decisions) without being asked, and keep what is already there. '
     'Save facts about the user (name, role, time zone, how they like answers) with target profile, and '
     'other lasting facts in the notes. To save, call workspace_notes with action add and content: one short '
     'entry, never a version. To change or drop an entry, call replace (old_text and content) or remove '
@@ -153,7 +148,8 @@ def workspace_notes_guidance(generation):
 WORKSPACE_FILE_GUIDANCE = (
     '\n\n# Workspace file locations\n'
     'Your persistent VM home is /run/workspace/home. '
-    'Resolve ~/app.py as /run/workspace/home/app.py; use the full path with file tools. '
+    'Save workspace files under /run/workspace/home (never /tmp) and run commands from there; '
+    'resolve ~/app.py as /run/workspace/home/app.py and use full paths with file tools. '
     'When the user names a file without a directory, look in /run/workspace/home first '
     'unless the conversation has established another project directory. '
     'Before saying a workspace file is missing, use read_file, search_files, or terminal '
@@ -174,6 +170,18 @@ BROWSER_SEARCH_LINE = (
     "type the query, press Enter, then read the page. "
     "At a CAPTCHA, stop; never solve one.\n")
 
+NO_WEB_SEARCH_FACTS_LINES = (
+    "- Current public facts (news, prices) \u2192 curl or Python over HTTPS under the "
+    "workspace network policy. If a site refuses scripts (401/403/429) or is empty, read a "
+    "public page with the browser navigate and read tools; without them, say Release "
+    "computer lets you browse. Cite URL, date. Report failures; never invent facts.\n"
+    + BROWSER_SEARCH_LINE)
+WEB_SEARCH_FACTS_LINE = "- Current facts (weather, news, versions) \u2192 use web_search\n"
+NO_WEB_SEARCH_LOOKUP = ("Use the appropriate lookup tool when missing information is "
+                        "retrievable (search_files, read_file, etc.).")
+WEB_SEARCH_LOOKUP = ("Use the appropriate lookup tool when missing information is "
+                     "retrievable (search_files, web_search, read_file, etc.).")
+
 
 def execution_guidance_text(tool_names):
     """Adapt the pinned guidance to the tools actually offered by the host.
@@ -192,23 +200,24 @@ def execution_guidance_text(tool_names):
         'For other external writes, verify the exact target through a read-only path before claiming success. '
         'Do NOT re-verify internal file edits a tool already confirmed.')
     if "web_search" not in tool_names:
-        replacement = (
-            "- Current public facts (news, prices) → curl or Python over HTTPS under the "
-            "workspace network policy. If a site refuses scripts (401/403/429) or is empty, read a "
-            "public page with the browser navigate and read tools; without them, say Release "
-            "computer lets you browse. Cite URL, date. Report failures; never invent facts.\n"
-            # ADR 0080 slice C: without web_search, the browser is
-            # the free search fallback. Guidance only; host egress still decides.
-            + BROWSER_SEARCH_LINE if "terminal" in tool_names else "")
+        replacement = NO_WEB_SEARCH_FACTS_LINES if "terminal" in tool_names else ""
         text = text.replace(GENERIC_FACTS_LINE, replacement)
-        text = text.replace(GENERIC_LOOKUP, "Use the appropriate lookup tool when missing information is "
-                                            "retrievable (search_files, read_file, etc.).")
+        text = text.replace(GENERIC_LOOKUP, NO_WEB_SEARCH_LOOKUP)
     else:
         # Hermes 0.21.5 names no search tool; the platform keeps naming the one it offers.
-        text = text.replace(GENERIC_FACTS_LINE, "- Current facts (weather, news, versions) \u2192 use web_search\n")
-        text = text.replace(GENERIC_LOOKUP, "Use the appropriate lookup tool when missing information is "
-                                            "retrievable (search_files, web_search, read_file, etc.).")
+        text = text.replace(GENERIC_FACTS_LINE, WEB_SEARCH_FACTS_LINE)
+        text = text.replace(GENERIC_LOOKUP, WEB_SEARCH_LOOKUP)
     return text
+
+
+def adapt_web_search_guidance(instructions):
+    """When web_search is declared on a strict-tools turn, swap the baked-in no-web_search fallback
+    in the published Execution discipline block for the web_search lines so the prompt never contradicts itself."""
+    if NO_WEB_SEARCH_FACTS_LINES not in instructions:
+        return instructions
+    return (instructions
+            .replace(NO_WEB_SEARCH_FACTS_LINES, WEB_SEARCH_FACTS_LINE)
+            .replace(NO_WEB_SEARCH_LOOKUP, WEB_SEARCH_LOOKUP))
 
 
 _EXECUTION_BLOCK = re.compile(r'\n\n# Execution discipline\n.*?(?=\n\n# |\Z)', re.S)

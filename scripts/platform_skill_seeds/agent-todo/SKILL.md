@@ -42,12 +42,8 @@ If your note has none, run `todo.py new` with no path, and use `memory` with tar
 
 ## Prepare the helpers
 
-Do this before you run `todo.py` or the app. Never retype these files, because they are too long to copy by hand.
-
-Run the code below unchanged with `execute_code`.
-It copies a file only when its copy is missing or differs, and it copies all of them or none. When it cannot, it prints a line that starts with `Stop:`; then do not run it again.
-When you read this skill with `attached_skills.view`, set `tool = "attached_skills.view"` first in that cell.
-When you read it with `skill_view`, copy each file from the `directory` of that read result with `shutil.copy` instead.
+Copy the helpers with `execute_code` before running `todo.py` or the app (never retype them; if read via `skill_view`, copy from its `directory` with `shutil.copy`).
+Set `tool = "attached_skills.view"` if read via that tool, then run this cell unchanged (if it prints `Stop:`, stop that part of the work):
 
 ```python
 from hermes_tools import copy_skill_files, host_read
@@ -177,11 +173,7 @@ A page can reach other people if the member shares it, so ask before you put a w
 
 ## Give the member a live to-do dashboard
 
-The dashboard is a small app on the computer where the member alone ticks, adds and changes items.
-It shows the items as cards on a board with a column for each status: To do, In progress, Done, and Suggested.
-The member drags a card to another column, or uses its Move to menu, and adds a task in a column.
-The last entry of the Move to menu, Delete…, deletes the task and its follow-ups after the member confirms on the card.
-It shows changes that you make with the helper within a few seconds, so do not start it again after a change.
+The dashboard is a private board app (To do, In progress, Done, Suggested) where the member moves, adds, or deletes tasks; it reflects helper changes within seconds, so do not restart it after a change.
 Start it without asking after a turn that makes a list or adds items, and when the member asks to see the app, the dashboard or the list.
 Do not show `todo.md` instead, and do not start it in a routine.
 
@@ -190,7 +182,7 @@ Do not show `todo.md` instead, and do not start it in a routine.
 3. Call `app.run` with exactly those values as its arguments. If it is not offered, find it with tool_search. Do not call `app.publish`.
 4. The app opens beside the chat by itself. If it does not, tell the member to use the Open button under your reply.
 
-Do steps 2 and 3 before you write your answer. Never end an answer by saying that you will start the app.
+Run steps 2 and 3 in this turn rather than offering to start the app later.
 
 The computer must be on for the app to answer.
 To share it, the member uses Share in the app's pane: colleagues can view it or edit it, as the member chooses there.

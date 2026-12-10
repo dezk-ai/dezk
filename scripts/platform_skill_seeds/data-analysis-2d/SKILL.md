@@ -23,34 +23,19 @@ Do not overwrite an input or a previous result.
 ## Project environment
 
 Create a fresh project under the workspace home.
-Copy environment.py and the needed lock into the project with `execute_code`. Never retype these files, because they are too long to copy by hand.
-Set `project` to the project path and `names` to the files you need, such as `["environment.py", "core.lock"]`.
-Set `read_tool` to the tool that supplied this skill, `attached_skills.view` or `catalog_skills.view`, and `ref = {"name": "data-analysis-2d"}`.
-Set them first, then run the code below unchanged in that cell.
+Copy `environment.py` and the needed lock into the project with `execute_code`; never retype them.
+Set `project` to the project path, `names` to the files you need (such as `["environment.py", "core.lock"]`), and `tool = "attached_skills.view"` if read via that tool, then run this cell unchanged (if it prints `Stop:`, do not retry or substitute):
 
 ```python
-from pathlib import Path
-import hashlib
-from hermes_tools import host_read
-read_tool = globals().get("read_tool", "catalog_skills.view")
-ref = globals().get("ref", {"name": "data-analysis-2d"})
-
-target = Path(project)
-for name in names:
-    parts, offset = [], 0
-    while True:
-        page = host_read(read_tool, {**ref, "file_path": name, "offset": offset})
-        if "content" not in page or page["offset"] != offset:
-            raise RuntimeError("Skill file read refused")
-        parts.append(page["content"])
-        if page["next_offset"] is None:
-            break
-        offset = page["next_offset"]
-    blob = "".join(parts).encode("utf-8")
-    if hashlib.sha256(blob).hexdigest() != page["sha256"]:
-        raise RuntimeError("Incomplete copy or hash mismatch")
-    (target / name).write_bytes(blob)
-print("Copied", names)
+from hermes_tools import copy_skill_files, host_read
+skill, tool = "data-analysis-2d", globals().get("tool") or "catalog_skills.view"
+save_as = globals().get("save_as", {})
+try:
+    hashes = {name: host_read(tool, {"name": skill, "file_path": name})["sha256"] for name in names}
+    result = copy_skill_files(skill, str(project), hashes, save_as, tool)
+except Exception as error:
+    result = {"error": f"{type(error).__name__}: {error}"}
+print(f"Stop: {result['error']}" if result.get("error") else result)
 ```
 
 Start with core.lock and run `python3 environment.py --project . --group core` from the project.
@@ -80,7 +65,6 @@ State any sampling, seed, exclusions, and the full-data coverage that remains un
 Use descriptive statistics before a model.
 For regression or clustering, state the assumptions, preprocessing, seed, sample size, and limits.
 Use a held-out evaluation when predicting; do not report training fit as predictive accuracy.
-Check important totals or metrics independently before reporting them.
 Correlation does not show causation.
 
 ## CSV starter
@@ -108,7 +92,6 @@ Keep colour limits fixed across charts that the reader compares.
 Give missing or undefined cells their own neutral colour and legend label.
 For Plotly, put a neutral layer behind the data and set hoverongaps=False. For Matplotlib, use a masked array and colormap.set_bad with the same colour.
 Do not cluster or reorder rows silently. Bound the grid before allocation, and label any aggregation or sample.
-Check several cells with a separate calculation, including a missing cell and a measured zero when present.
 
 ## Meshes and volumes
 

@@ -33,12 +33,8 @@ Stop after a few failed reads and report the gap.
 
 ## Prepare the helpers
 
-Copy the helper files with `execute_code`. Never retype them, and never save a file from a read result by hand.
-Set `names` to the helpers that you need, `["news_links.py"]`, `["market.py"]` or both, `target = "/run/workspace/home/stock-quotes-news"`, and `save_as = {}`.
-Set them first, then run the code below unchanged in that cell, with `execute_code`.
-It copies a file only when its copy is missing or differs, and it copies all of them or none. When it cannot, it prints a line that starts with `Stop:`; then do not run it again.
-When you read this skill with `attached_skills.view`, set `tool = "attached_skills.view"` first in that cell.
-When you read it with `skill_view`, copy each file from the `directory` of that read result with `shutil.copy` instead.
+Copy the helpers with `execute_code` (never retype them; if read via `skill_view`, copy from its `directory` with `shutil.copy`).
+Set `names` (`["news_links.py"]`, `["market.py"]`, or both), `target = "/run/workspace/home/stock-quotes-news"`, `save_as = {}`, and `tool = "attached_skills.view"` if read via that tool, then run this cell unchanged (if it prints `Stop:`, stop and do not substitute):
 
 ```python
 from hermes_tools import copy_skill_files, host_read
@@ -88,7 +84,6 @@ Never make an article URL from a headline, and never pair a headline from one pa
 When a page shows a headline without its URL, use `browser.find` on the headline and `browser_click` (or `browser.click`), then read the destination.
 
 When general news cannot be confirmed, use the issuer's official blog, newsroom or investor-relations index.
-For NVIDIA, start at `https://blogs.nvidia.com/`.
 An index is for finding articles. It is not a citation.
 If the index text has no link URLs, run the bundled `news_links.py` with the terminal.
 Copy `news_links.py` as "Prepare the helpers" says.

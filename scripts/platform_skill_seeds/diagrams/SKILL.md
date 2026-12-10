@@ -33,11 +33,8 @@ A chat diagram cannot go into a Word file, a PDF or a deck. For those, use the h
 
 ## A diagram file
 
-Copy the helper files with `execute_code`. Never retype them, and never save a file from a read result by hand.
-Set `names = ["diagrams.py"]`, `target = "/run/workspace/home/diagrams"`, and `save_as = {}`.
-Set them first, then run the code below unchanged in that cell, with `execute_code`.
-It copies a file only when its copy is missing or differs, and it copies all of them or none. When it cannot, it prints a line that starts with `Stop:`; then do not run it again.
-When you read this skill with `attached_skills.view`, set `tool = "attached_skills.view"` first in that cell.
+Copy `diagrams.py` with `execute_code`; never retype it.
+Set `names = ["diagrams.py"]`, `target = "/run/workspace/home/diagrams"`, `save_as = {}`, and `tool = "attached_skills.view"` if read via that tool, then run this cell unchanged (if it prints `Stop:`, stop and do not substitute):
 
 ```python
 from hermes_tools import copy_skill_files, host_read

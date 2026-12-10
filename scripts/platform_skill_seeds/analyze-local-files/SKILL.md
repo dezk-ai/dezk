@@ -30,12 +30,8 @@ Never change or delete the original files during analysis.
 
 List the chosen files and calculate each file's SHA-256 before analysis.
 This bundle carries inspect_csv.py, which checks UTF-8 CSV tables and reports filenames, hashes, headers, row counts, and complete numeric totals.
-For CSV inputs, copy it into the fresh workspace project before running it.
-Copy the helper files with `execute_code`. Never retype them, and never save a file from a read result by hand.
-Set `names = ["inspect_csv.py"]`, `target` to the project path, and `save_as = {}`.
-Set them first, then run the code below unchanged in that cell, with `execute_code`.
-It copies a file only when its copy is missing or differs, and it copies all of them or none. When it cannot, it prints a line that starts with `Stop:`; then do not run it again.
-When you read this skill with `attached_skills.view`, set `tool = "attached_skills.view"` first in that cell.
+For CSV inputs, copy `inspect_csv.py` into the fresh workspace project with `execute_code`; never retype it.
+Set `names = ["inspect_csv.py"]`, `target` to the project path, `save_as = {}`, and `tool = "attached_skills.view"` if read via that tool, then run this cell unchanged (if it prints `Stop:`, stop and do not substitute):
 
 ```python
 from hermes_tools import copy_skill_files, host_read
@@ -55,7 +51,6 @@ Reject malformed rows, duplicate headers, unreadable files, and mixed units inst
 Keep identifiers, currencies, missing cells, time zones, and date ranges explicit.
 A numeric column's sum is not automatically a meaningful business metric; confirm its units and meaning.
 Separate observed values from interpretation and link every finding to its file and row or section when available.
-Verify calculated totals with a second bounded check before reporting them.
 Do not infer an empty dataset from a file that you could not read.
 
 Return Coverage, Findings, Evidence, and Gaps, including the input manifest and workspace output paths.
