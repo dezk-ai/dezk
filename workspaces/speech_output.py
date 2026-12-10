@@ -13,7 +13,6 @@ This module is an application guard; the key store and its peer-credential check
 import base64
 import binascii
 import json
-import math
 import re
 
 from .firecracker import ProviderDenied
@@ -140,7 +139,7 @@ def reply_text(turn):
 
 def spoken_seconds(text):
     """The estimated seconds of speech of one part, which the allowance counts before the provider call."""
-    return max(1, math.ceil(len(text) / CHARS_PER_SECOND))
+    return max(1, len(text) // CHARS_PER_SECOND)
 
 
 def voice_checked(value):
