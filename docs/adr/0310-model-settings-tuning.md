@@ -41,7 +41,7 @@ It confirms that the model answers, but it cannot show whether the model needs s
 
 6. **Claim discipline.**
    The tuning runner and its recommendation rules are application guards and diagnostics.
-   Key custody and provider egress remain enforced by the existing `ADMIN_ROUND_SOCKET` broker boundary.
+   Key handling and provider egress remain enforced by the existing `ADMIN_ROUND_SOCKET` broker boundary.
 
 ## What this document does not cover
 
