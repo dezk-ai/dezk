@@ -28,7 +28,7 @@ export const PART_CHARS = 200;
 export const RATES = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
 export const SEND_DELAYS = [1, 2, 3, 5];
 export const PAUSE_SECONDS = [1, 1.5, 2, 3, 4];
-export const NO_SPEECH_SECONDS = [15, 30, 60, 120, 300];
+export const NO_SPEECH_SECONDS = [15, 30, 60, 120];
 export const DEFAULT_SEND_DELAY = 2, DEFAULT_PAUSE = 1.5, DEFAULT_NO_SPEECH = 30;
 
 let policy: BrowserVoices = 'off', owner = '', generation = 0, speaking: string | null = null;
@@ -155,10 +155,10 @@ export function setAutoRead(on: boolean) {
   if (on) {
     primeSpeech();
   } else {
-    const wasMode = modeReads;
+    const wasMode = modeReads, wasSpeaking = speaking !== null;
     if (modeReads) { modeReads = false; changed(); }
     stopReading(false);
-    if (wasMode) replyRead();
+    if (wasMode && wasSpeaking) replyRead();
   }
 }
 export function isSpeaking() { return speaking !== null; }
@@ -460,7 +460,7 @@ export function mountReadAloudSettings(root: HTMLElement) {
 export function ReadAloudSettings() {
   const {offered, auto} = useReadAloud();
   const autoBox = <label className="check read-aloud-auto"><input type="checkbox" id="read-aloud-auto" checked={auto}
-      onChange={event => { savePreferences({auto: event.target.checked}); if (event.target.checked) primeSpeech(); else stopReading(); }}/>
+      onChange={event => setAutoRead(event.target.checked)}/>
       <span>Auto-read replies<small className="muted"> · reads each new reply in the open conversation when it is complete</small></span></label>;
   const speed = <label className="read-aloud-row"><span>Speed</span>
       <select id="read-aloud-rate" value={String(readRate())} onChange={event => setReadRate(Number(event.target.value))}>

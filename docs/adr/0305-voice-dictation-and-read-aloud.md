@@ -214,7 +214,7 @@ They do not change the decisions above, except where a note says so.
   Each reply is read aloud by default while voice mode is on, and the microphone listens again after the reading ends.
   The member can turn read-back on or off at any time with `/voice read on|off` or the inline read-back control in the composer without opening Account settings.
   `/voice` also supports `on`, `off`, `stop`, `replay`, `send on|off`, `speed`, `pause`, `delay`, `timeout`, and `status`, and is offered whenever dictation or read-aloud is available.
-  A recording with no speech is not transcribed and uses no allowance; a configurable idle timeout (default 30 seconds, up to 5 minutes) with no speech ends voice mode and closes the microphone.
+  A recording with no speech is not transcribed and uses no allowance; a configurable idle timeout (default 30 seconds, up to 2 minutes, the recording cap) with no speech ends voice mode and closes the microphone.
   A switch of conversation, the company turning dictation off, or `/voice` again end it at once.
 - "Send dictation when I release" (owner 2026-12-06) is a member choice on that device, off by default, on the Account "Voice" page.
   With it on, dictated words that go into an empty message box are sent after a configurable delay (default 2 seconds, 1 to 5 seconds), and the status line offers "Edit".
