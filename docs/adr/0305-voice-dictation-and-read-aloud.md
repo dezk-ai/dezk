@@ -271,7 +271,7 @@ The owner answered the open decisions on 2026-12-05:
 9. Speech is open and its governance is commercial (decision 7): read-aloud, dictation and provider speech output are in the core; allowances, usage reporting, spend caps and the per-company install policy are in the Enterprise extension.
 10. The owner judged the quality of dictation and voices in the prototype as good (2026-12-06), and accepted section 4a: a local voice first, online voices marked, the company "Browser voices" setting, and the first-tap rule for phones.
 11. On 2026-12-07 the owner amended decision 4: a message that dictation wrote, fully or in part, carries a spoken mark.
-    On dev a model answered a voice mode message with "I can't hear or speak", because nothing told it that the page does the speech.
+    In a test, a model answered a voice mode message with "I can't hear or speak", because nothing told it that the page does the speech.
     The page sends `spoken: true` with the message, and the content service keeps the mark with the member's message.
     Only a member's own message can carry the mark; a scheduled wake, an agent message or another value is refused.
     The host adds a note to the spoken message in the model context.
