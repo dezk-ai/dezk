@@ -48,11 +48,13 @@ def model_endpoints(member, call):
     each one, with the entries of an extension's own model features. Never the address, the key identifier, or the
     custody handle."""
     from .bootstrap_view import extended
+    from .model_endpoint_tuning import last_tuning_tests, reconcile_tuning_report
     from .model_endpoints import endpoint_summaries
     from .models import ModelKey, ModelProviderKey
     organization = member.organization
     summaries = endpoint_summaries(organization)
     records = [row['record'] for row in summaries]
+    tuning_tests = last_tuning_tests([row['record'] for row in summaries[:ENDPOINT_ROWS]])
     named_ids = {record.key.named_key_id for record in records if record.key is not None}
     # A deleted key still names the models' history.
     named = ModelKey.all_objects.in_bulk(list(named_ids)) if named_ids else {}
@@ -80,9 +82,26 @@ def model_endpoints(member, call):
             newest = current.get(record.key.named_key_id)
             uses_key = {'name': name.name if name else '', 'state': record.key.state,
                         'current_version': newest is not None and newest.pk == record.key_id}
+        tuning_test = tuning_tests.get(record.pk)
+        raw_tuning = (tuning_test.generation.get('tuning')
+                      if tuning_test is not None and isinstance(tuning_test.generation, dict) else None)
+        last_tuning = None
+        if isinstance(raw_tuning, dict):
+            reconciled = reconcile_tuning_report(record, raw_tuning)
+            last_tuning = {
+                'tested_at': _when(tuning_test.tested_at),
+                'status': reconciled.get('status', ''),
+                'message': reconciled.get('message', ''),
+                'pending_changes': [item['field'] for item in reconciled.get('recommendations') or ()
+                                    if isinstance(item, dict) and item.get('changed')],
+            }
         rows.append({
             'endpoint': str(record.pk), 'key': key, 'name': record.name, 'label': record.label,
             'kind': record.kind, 'kind_label': record.get_kind_display(), 'model': record.model,
+            'context_tokens': record.context_tokens, 'max_output_tokens': record.max_output_tokens,
+            'strict_tool_rules': record.strict_tool_rules, 'check_ending': record.check_ending,
+            'skill_list': record.skill_list, 'effort': record.effort, 'cache_warmup': record.cache_warmup,
+            'last_tuning': last_tuning,
             'enabled': record.enabled, 'selectable': row['selectable'], 'unavailable_reason': row['reason'],
             'company_default': key == company_key,
             'model_key': uses_key, 'revision': record.revision, 'registered_at': _when(record.created_at),

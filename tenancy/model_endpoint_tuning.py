@@ -610,6 +610,63 @@ def tune_model_endpoint(member, *, record, runner=None):
     return test
 
 
+def last_tuning_tests(records):
+    """Latest tuning ModelEndpointTest for each record across matching (label, kind, base_url, model) revisions."""
+    from django.db.models import OuterRef, Subquery
+    from .models import ModelEndpoint, ModelEndpointTest
+    if not records:
+        return {}
+    latest = ModelEndpointTest.objects.filter(
+        organization_id=OuterRef('organization_id'),
+        endpoint__label=OuterRef('label'),
+        endpoint__kind=OuterRef('kind'),
+        endpoint__base_url=OuterRef('base_url'),
+        endpoint__model=OuterRef('model'),
+        generation__has_key='tuning',
+    ).order_by('-tested_at').values('pk')[:1]
+    chosen = dict(ModelEndpoint.objects.filter(pk__in=[record.pk for record in records]).annotate(
+        test=Subquery(latest)).values_list('pk', 'test'))
+    tests = ModelEndpointTest.objects.select_related('tested_by__user').in_bulk(
+        [test for test in chosen.values() if test is not None])
+    return {pk: tests.get(test) for pk, test in chosen.items()}
+
+
+def reconcile_tuning_report(record, report):
+    """Return a copy of ``report`` with each recommendation's ``current`` and ``changed`` checked against ``record``."""
+    if not isinstance(report, dict):
+        return report
+    is_self_hosted = sampling_kind(record.kind, record.base_url)
+    recommendations = []
+    for item in report.get('recommendations') or ():
+        if not isinstance(item, dict):
+            continue
+        field = item.get('field')
+        if field not in TUNABLE_FIELDS:
+            recommendations.append(dict(item))
+            continue
+        current = getattr(record, field)
+        recommended = item.get('recommended')
+        if field == 'max_output_tokens' and isinstance(recommended, int):
+            changed = current < recommended
+        elif field == 'cache_warmup' and not is_self_hosted:
+            changed = False
+        else:
+            changed = current != recommended
+        recommendations.append({**item, 'current': current, 'changed': changed})
+    updated = {**report, 'recommendations': recommendations}
+    if updated.get('status') == 'completed':
+        rounds_run = updated.get('rounds_run', 0)
+        changed_count = sum(1 for item in recommendations if item.get('changed'))
+        probe_label = 'probe' if rounds_run == 1 else 'probes'
+        change_label = 'setting change' if changed_count == 1 else 'setting changes'
+        updated['message'] = (
+            f'Completed {rounds_run} tuning {probe_label}: {changed_count} {change_label} recommended.'
+            if changed_count else
+            f'Completed {rounds_run} tuning {probe_label}: current settings already match all recommendations.'
+        )
+    return updated
+
+
 def validate_tuned_changes(record, changes):
     """Validate ergonomic setting changes against ``record`` and return the normalized dict."""
     from .model_endpoints import effort_choices

@@ -77,10 +77,20 @@ def model_setup_snapshot(context):
         return None
     selection = context['model_selection']
     endpoints = []
+    from .model_endpoint_tuning import last_tuning_tests, reconcile_tuning_report
     from .model_endpoints import effort_choices
+    tuning_tests = last_tuning_tests([row['record'] for row in context['model_endpoints']])
     for row in context['model_endpoints']:
         record = row['record']
         test = row['last_test']
+        tuning_test = tuning_tests.get(record.pk)
+        raw_tuning = (tuning_test.generation.get('tuning')
+                      if tuning_test is not None and isinstance(tuning_test.generation, dict) else None)
+        tuning = (
+            {'report': reconcile_tuning_report(record, raw_tuning),
+             'tested': f"{_when(tuning_test.tested_at)} by {display_name(tuning_test.tested_by.user)}"}
+            if isinstance(raw_tuning, dict) else None
+        )
         endpoints.append(dict(
             id=str(record.pk), label=record.name, registration_label=record.label, kind=record.kind,
             kind_label=record.get_kind_display(), base_url=record.base_url,
@@ -106,6 +116,7 @@ def model_setup_snapshot(context):
             digest=row['digest'][:12], test_text=row['test_text'],
             test_ok=None if test is None else test.outcome == 'reachable',
             generation=None if test is None or not test.generation else test.generation,
+            tuning=tuning,
             tested='' if test is None else f"{_when(test.tested_at)} by {display_name(test.tested_by.user)}",
             key=(None if record.key is None else {
                 'id': record.key.key_id, 'version': record.key.key_version,
