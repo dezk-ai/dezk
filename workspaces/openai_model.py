@@ -86,7 +86,7 @@ class OpenAIProfile(RemoteLlamaProfileV2):
             self.presentation = replace(self.presentation, reasoning_effort=effort)
             self.version += '+effort-' + effort
         # The Responses API for every OpenAI API model except a measured Chat Completions family.
-        # A model name the code does not list, such as gpt-6.2-astra, needs no table entry or test.
+        # A model name the code does not list, such as gpt-6.9-unlisted, needs no table entry or test.
         self.responses = self.dialect == 'openai-api' and not self.presentation.chat_completions
         # ADR 0289: the administrator says whether this model reads the member's images.
         self.accepts_images = self.endpoint.get('images') is True
