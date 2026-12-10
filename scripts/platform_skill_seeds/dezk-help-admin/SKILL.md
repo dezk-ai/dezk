@@ -3,7 +3,7 @@ name: dezk-help-admin
 description: Setup and administration for Dezk, covering agent model rules, computer sizes, company models, the Admin assistant and skills. Use for setup and admin questions. For everyday member tasks, use dezk-help.
 license: MIT
 metadata:
-  version: "1.7.5"
+  version: "1.7.6"
   author: Dezk
   dezk:
     edition: open
@@ -76,15 +76,14 @@ Choose an appropriate company key under Authentication when the provider needs o
 Only the person who entered an OpenAI-compatible key can use it for a new server; another administrator adds a new key.
 Enter secrets only in the designated key fields, never in chat.
 Saving an enabled model runs its connection test first.
-If the test fails, nothing is saved and the previous settings stay in use; read the reason shown.
-If no connection result is shown, open its box and use Test connection before selecting it.
-Test connection checks discovery and authentication.
-Test model also sends a short fixed prompt and shows its response.
-It can use provider credits.
-Read the highlighted failed stage if a test fails.
-A key that could not be loaded locally is not proof that the provider rejected it.
-Neither test proves full context capacity, tool support, or answer quality.
-Match context and response limits to the provider or server configuration.
+If the test fails, nothing is saved; read the reason shown.
+If no test result shows, open its box and run Test connection.
+Test connection checks discovery and auth; Test model also sends a short prompt.
+Tune settings runs up to 6 probes (max $1.00) and recommends behavior settings; nothing saves until Apply.
+Checks may use provider credits.
+Read the failed stage if a test fails; a local key load error does not mean the provider rejected it.
+Tests do not prove full capacity or answer quality.
+Match context and response limits to the provider or server.
 
 Adding a model does not by itself change the company default or group choices.
 Use Company default model and Save company default, or Set as company default in an eligible model's box, when that is the intended change.

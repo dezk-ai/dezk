@@ -1581,6 +1581,84 @@ def model_endpoint_test(request):
 @never_cache
 @require_POST
 @login_required
+def model_endpoint_tune(request):
+    """ADR 0310: run bounded synthetic tuning probes and store ergonomic recommendations."""
+    member = selected(request)
+    if member is None or not member.has_capability(C.MODELS):
+        raise Http404
+    record = ModelEndpoint.objects.filter(pk=request.POST.get('endpoint') or None,
+                                          organization=member.organization).first()
+    if record is None:
+        raise Http404
+    from .model_endpoint_tuning import tune_model_endpoint
+    try:
+        test = tune_model_endpoint(member, record=record)
+    except ValidationError as exc:
+        request.session['settings_notice'] = '; '.join(exc.messages)
+    else:
+        if test.outcome != 'reachable':
+            summary = f'Connectivity failed. {describe_test(test)} Tuning did not run.'
+        else:
+            summary = (test.generation.get('tuning') or {}).get('message') or test.generation.get('message', '')
+        request.session['settings_notice'] = f'Tuning of {record.name}: {summary}'
+    request.session['models_task'] = 'manage'
+    request.session['settings_tab'] = 'models'
+    return redirect('home')
+
+
+def _parse_tuned_changes(post):
+    """Parse administrator-checked tuning recommendations from POST data."""
+    from .model_endpoint_tuning import TUNABLE_FIELDS
+    selected_fields = post.getlist('apply_fields')
+    changes = {}
+    for field in selected_fields:
+        if field not in TUNABLE_FIELDS:
+            raise ValidationError('Only ergonomic model settings may be applied from tuning.')
+        raw = post.get(f'tune_{field}')
+        if field in ('strict_tool_rules', 'check_ending', 'cache_warmup'):
+            if raw not in ('on', 'off', 'true', 'false'):
+                raise ValidationError(f'Invalid value for {field}.')
+            changes[field] = raw in ('on', 'true')
+        else:
+            if raw is None:
+                raise ValidationError(f'Missing value for {field}.')
+            changes[field] = raw.strip()
+    return changes
+
+
+@never_cache
+@require_POST
+@login_required
+def model_endpoint_tune_apply(request):
+    """ADR 0310: apply administrator-confirmed ergonomic recommendations as a new immutable revision."""
+    member = selected(request)
+    if member is None or not member.has_capability(C.MODELS):
+        raise Http404
+    record = ModelEndpoint.objects.filter(pk=request.POST.get('endpoint') or None,
+                                          organization=member.organization).first()
+    if record is None:
+        raise Http404
+    from .model_endpoint_tuning import apply_tuned_settings
+    try:
+        raw_revision = (request.POST.get('revision') or '').strip()
+        if not raw_revision.isdigit():
+            raise ValidationError('That model was changed since this page loaded. Reload and try again.')
+        changes = _parse_tuned_changes(request.POST)
+        revised = apply_tuned_settings(member, record, revision=int(raw_revision), changes=changes)
+    except ValidationError as exc:
+        request.session['settings_notice'] = '; '.join(exc.messages)
+    else:
+        request.session['settings_notice'] = (
+            f'Applied {len(changes)} tuned setting(s) to {revised.name} (revision {revised.revision}).'
+        )
+    request.session['models_task'] = 'manage'
+    request.session['settings_tab'] = 'models'
+    return redirect('home')
+
+
+@never_cache
+@require_POST
+@login_required
 def model_endpoint_discover(request):
     """List models offered by a candidate provider through the model-selection registry."""
     member = selected(request)

@@ -85,6 +85,7 @@
         "tenancy/model_provider_keys.py",
         "workspaces/model_endpoint.py",
         "tenancy/model_endpoint_prompt.py",
+        "tenancy/model_endpoint_tuning.py",
         "workspaces/model_selection_registry.py",
         "workspaces/admin_model_round.py"
       ],
