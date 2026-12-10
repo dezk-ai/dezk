@@ -179,6 +179,7 @@ A realtime conversation mode (slice 4) is decided in its own record, which also 
 The owner rule is to add a feature as a skill where a skill can do it.
 A skill cannot use the member's microphone or a host-held company key, so dictation is host code.
 Guidance on how an agent answers a dictated message can be a skill later.
+Owner decision 11 puts a short host note on each spoken message instead, because a skill cannot know which message was spoken.
 
 ### Implementation notes (slice 1)
 
@@ -262,13 +263,23 @@ The owner answered the open decisions on 2026-12-05:
 1. The first slice is dictation with browser read-aloud; provider speech output stays slice 2.
 2. Dictation reuses the `openai-api` and OpenAI-compatible key kinds; no speech provider kind is added.
 3. Dezk offers no shared local whisper endpoint; ADR 0200 stays as it is. The dev environment uses a company key, and an administrator can choose a self-hosted whisper server as an OpenAI-compatible endpoint.
-4. A sent dictated message is ordinary text, with no dictated mark; the audit record of the transcription call stays.
+4. A sent dictated message is ordinary text, with no dictated mark; the audit record of the transcription call stays. Decision 11 amends this decision.
 5. The transcript always goes into the composer for review; there is no option to send it at once. (Changed on 2026-12-06: decision B below.)
 6. A daily allowance of dictated seconds limits each company, and the usage report shows the minutes; they do not count against the ADR 0148 spend caps in slice 1.
 7. A realtime conversation mode stays on the roadmap as slice 4, after its own decision record and after dictation is in use.
 8. Slice 1 includes "Auto-read replies": the browser reads each completed agent reply aloud with its own voice. A hands-free mode that sends without review is not part of it. (Changed on 2026-12-06: decisions A and B below.)
 9. Speech is open and its governance is commercial (decision 7): read-aloud, dictation and provider speech output are in the core; allowances, usage reporting, spend caps and the per-company install policy are in the Enterprise extension.
 10. The owner judged the quality of dictation and voices in the prototype as good (2026-12-06), and accepted section 4a: a local voice first, online voices marked, the company "Browser voices" setting, and the first-tap rule for phones.
+11. On 2026-12-07 the owner amended decision 4: a message that dictation wrote, fully or in part, carries a spoken mark.
+    On dev a model answered a voice mode message with "I can't hear or speak", because nothing told it that the page does the speech.
+    The page sends `spoken: true` with the message, and the content service keeps the mark with the member's message.
+    Only a member's own message can carry the mark; a scheduled wake, an agent message or another value is refused.
+    The host adds a note to the spoken message in the model context.
+    The note says that the text came from speech and can hold wrong words, that the page can read the answer aloud, and that short spoken sentences without tables or code blocks are best.
+    The note is guidance to the model, not a control.
+    The host reads a command such as `/compact` and the skill keywords from the member's text without the note.
+    The page keeps the mark with each saved draft. An edit that keeps fewer than three characters of the draft replaces it, and the replacement is typed text.
+    The history shows the mark to the member's own page only; the page shows no change.
 
 ## Owner decisions of 2026-12-06
 

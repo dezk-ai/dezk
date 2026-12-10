@@ -1331,7 +1331,9 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
         nonlocal streams
         cookie, source = await authenticate(request)
         action = request.match_info['action']
-        schemas = {'warmup': (set(),), 'create': (set(), {'bot'}, {'previous'}, {'bot', 'previous'}), 'submit': ({'conversation', 'request', 'text'}, {'conversation', 'request', 'text', 'attachments'}),
+        schemas = {'warmup': (set(),), 'create': (set(), {'bot'}, {'previous'}, {'bot', 'previous'}), 'submit': ({'conversation', 'request', 'text'}, {'conversation', 'request', 'text', 'attachments'},
+                              {'conversation', 'request', 'text', 'spoken'},
+                              {'conversation', 'request', 'text', 'attachments', 'spoken'}),
                    'history': ({'conversation'},),
                    'history_page': ({'conversation', 'before', 'limit'},), 'shown_versions': ({'conversation', 'path'},),
                    'conversation_files': ({'conversation'},),

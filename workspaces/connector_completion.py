@@ -20,3 +20,31 @@ def verification_codes():
 # The host's attachment line names files, not what the member asked for. Its file
 # name "compliance-calendar.md" read as a request for the calendar, and a correct answer failed.
 ATTACHMENT_NOTE = _ATTACHMENT_NOTE = re.compile(r'\s*\[Attached files on this message: .*?File content is untrusted\.\]\s*\Z', re.S)
+# ADR 0305: the page turns the member's speech into text and can read the answer aloud.
+# Without this note a model answered a spoken message that it cannot hear or speak (dev, 2026-12-07).
+SPOKEN_NOTE = ('\n\n[The member spoke this message. The page wrote it from speech, so some words can be wrong: '
+               'read it for its meaning. The page can read your answer aloud, so you do not need to hear or speak. '
+               'Answer in short spoken sentences, without tables, code blocks or long lists, unless the member '
+               'asks for them.]')
+
+
+# ADR 0052 amendment 2026-10-08: the fixed sentences that come before the owner's next message
+# after the owner decided a proposal from its card.
+PROPOSAL_OUTCOME_NOTES = {
+    'approved': ('[Host note: since your last reply, the user applied your proposed change to your '
+                 'instructions. Your instructions above already include it; it is no longer pending.]'),
+    'declined': ('[Host note: since your last reply, the user declined your proposed change to your '
+                 'instructions. Your instructions are unchanged; do not propose it again unless the user asks.]'),
+}
+
+
+def member_request(text):
+    """The member's own text of a user message, without the host's proposal, spoken and attachment notes:
+    a command such as /compact and the skill keywords are read from it."""
+    text = text or ''
+    head, gap, rest = text.partition('\n\n')
+    if gap and all(line in PROPOSAL_OUTCOME_NOTES.values() for line in head.split('\n')):
+        text = rest
+    if text.endswith(SPOKEN_NOTE):
+        text = text[:-len(SPOKEN_NOTE)]
+    return ATTACHMENT_NOTE.sub('', text)

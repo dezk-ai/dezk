@@ -1628,7 +1628,9 @@ class ConversationService:
                              {'action', 'cookie', 'bot', 'previous'}),
                   'ensure': ({'action', 'cookie'}, {'action', 'cookie', 'bot'}),
                   'submit': ({'action', 'cookie', 'conversation', 'request', 'text'},
-                             {'action', 'cookie', 'conversation', 'request', 'text', 'attachments'}),
+                             {'action', 'cookie', 'conversation', 'request', 'text', 'attachments'},
+                             {'action', 'cookie', 'conversation', 'request', 'text', 'spoken'},
+                             {'action', 'cookie', 'conversation', 'request', 'text', 'attachments', 'spoken'}),
                   'history': ({'action', 'cookie', 'conversation'},),
                   # ADR 0145: one stored part of a file a turn showed, for its owner.
                   'shown_file': ({'action', 'cookie', 'conversation', 'message', 'file', 'part'},
@@ -2158,8 +2160,10 @@ class ConversationService:
                         # The reset has committed; the person reattaches.
                         logging.getLogger(__name__).warning('Skill carry-over failed: %s', type(exc).__name__)
             elif action == 'submit':
+                if 'spoken' in request and request['spoken'] is not True:
+                    raise ProviderDenied('Invalid spoken mark.')  # ADR 0305: true or absent
                 result = store.submit(owner['subject'], request['conversation'], request['request'], request['text'],
-                                      attachments=request.get('attachments'))
+                                      attachments=request.get('attachments'), spoken=request.get('spoken', False))
                 self.changed(owner, request['conversation'])
             elif action == 'cancel':
                 store.finish(owner['subject'], request['conversation'], request['message'], 'canceled')

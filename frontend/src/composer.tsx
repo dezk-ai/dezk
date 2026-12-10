@@ -12,8 +12,8 @@ import {PastNote} from './timeline';
 import {commands, CommandRefused, type CommandAction, type CommandAnswer, attachSkill, done, parseCommand, runCommand, setCommandHandler, skillCommands, skillMark, skillMessage,
   subscribeSkillCommands, suggestions, type CommandSpec} from './chat-commands';
 
-type Actions = {submit: (text: string, files?: File[]) => Promise<boolean>; create: () => Promise<void>; error: (message: string) => void; warmup?: () => void;
-  stop?: () => Promise<void>; typed?: (text: string) => void};
+type Actions = {submit: (text: string, files?: File[], spoken?: boolean) => Promise<boolean>; create: () => Promise<void>; error: (message: string) => void; warmup?: () => void;
+  stop?: () => Promise<void>; typed?: (text: string, spoken: boolean) => void};
 /* The state of the open conversation's running turn, or null. While it runs, Stop takes the place of Send. */
 export type RunningTurn = 'queued' | 'admitted' | 'canceling' | null;
 const FILE_LIMIT = 64 * 1024 * 1024, FILES_PER_MESSAGE = 8;
@@ -25,7 +25,18 @@ export type ComposerDropTarget = {hint: (over: boolean) => void; attach: (files:
 type ComposerDropListener = (target: ComposerDropTarget) => (() => void) | void;
 let dropListener: ComposerDropListener | null = null;
 export function watchComposerDrop(listener: ComposerDropListener) { dropListener = listener; }
-type Handle = {draft: (text: string) => void; show: (text: string) => void; clearFiles: () => void; focus: () => void; submit: (text?: string) => Promise<boolean>; start: (note: StartNote) => void};
+// ADR 0305: an edit that keeps fewer than three characters of the old draft replaced it, so typed words are not
+// marked spoken. Typing, deleting or correcting a word keeps the rest. Where the browser tells the selection before
+// the input, a replacement of the whole field is typed too, also when it starts with the same words.
+function replaced(before: string, after: string) {
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < before.length - start && end < after.length - start
+    && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+  return start + end < Math.min(3, before.length);
+}
+type Handle = {draft: (text: string) => void; show: (text: string, spoken?: boolean) => void; clearFiles: () => void; focus: () => void; submit: (text?: string) => Promise<boolean>; start: (note: StartNote) => void};
 /* Owner request 2026-10-23: a command's outcome is plain to see. A finished change
  * shows a check in the success colour, a refusal a cross in the danger colour; a neutral answer
  * stays muted. The marks are decoration; the role=status line says the same words. */
@@ -56,6 +67,17 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   const [files, setFiles] = useState<File[]>([]), [dropping, setDropping] = useState(false);
   const current = useRef<File[]>([]);
   current.current = files;
+  // ADR 0305: whether dictation wrote any of the draft; the host tells the model that the message was spoken.
+  const dictated = useRef(false);
+  // Whether the input that follows replaces the whole field: a selection of all of it, read before the input.
+  const whole = useRef(false);
+  useEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    const before = () => { whole.current = !!field.value && field.selectionStart === 0 && field.selectionEnd === field.value.length; };
+    field.addEventListener('beforeinput', before);
+    return () => field.removeEventListener('beforeinput', before);
+  }, []);
   const draft = useRef(''), pending = useRef(false), newPending = useRef(false), input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   // The sent message shown by Up, and the draft that Down past the newest one gives back.
@@ -147,16 +169,16 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     if (input.current) {input.current.style.height = 'auto'; input.current.style.height = Math.min(input.current.scrollHeight, 180) + 'px';}
   }, [text]);
   // Each change tells the page, which keeps the unsent text of each conversation; `show` restores one quietly.
-  function change(value: string, quiet = false) { draft.current = value; setText(value); if (!quiet) actions.typed?.(value); }
+  function change(value: string, quiet = false) { draft.current = value; if (!value) dictated.current = false; setText(value); if (!quiet) actions.typed?.(value, dictated.current); }
   // Whether the text was sent, so a Retry that could not send comes back.
   // `typed` is the field text that the sent text came from: a // escape sends one slash less.
-  async function submit(value = draft.current, typed = value): Promise<boolean> {
+  async function submit(value = draft.current, typed = value, spoken = false): Promise<boolean> {
     if (disabled || offline || pending.current || !value.trim()) return false;
     if (new TextEncoder().encode(value).length > 16384) { actions.error('Use at most 16 KiB of text.'); return false; }
     pending.current = true; setBusy(true);
     const attached = files;
     try {
-      const sent = await actions.submit(value, attached);
+      const sent = await actions.submit(value, attached, spoken);
       if (sent && draft.current === typed) { change(''); setFiles([]); }
       // ADR 0178: a message typed while viewing the past went to now; the page returns to live.
       if (sent && getMoment() !== null) setMoment(null);
@@ -193,7 +215,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     if (startNote?.refused) setStartNote(null);
     recall.current = null;
     const parsed = parseCommand(value);
-    if (parsed.kind === 'text') { setNotice(null); void submit(parsed.text, value).then(sent => { if (sent) rememberSent(value); }); return; }
+    if (parsed.kind === 'text') { setNotice(null); void submit(parsed.text, value, dictated.current).then(sent => { if (sent) rememberSent(value); }); return; }
     // A skill command sends one ordinary message with fixed wording; the turn shows that wording.
     if (parsed.kind === 'skill') {
       setNotice(null);
@@ -241,7 +263,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     input.current?.focus();
   }
   // Attached files belong to the draft, so an emptied draft does not carry them to the next conversation.
-  useImperativeHandle(ref, () => ({draft: value => {change(value); if (!value) setFiles([]);}, show: value => { change(value, true); setShown(count => count + 1); }, clearFiles: () => setFiles([]), focus: () => input.current?.focus(), submit: value => {if (value !== undefined) change(value); return submit(value);},
+  useImperativeHandle(ref, () => ({draft: value => {dictated.current = false; change(value); if (!value) setFiles([]);}, show: (value, spoken = false) => { dictated.current = spoken && !!value; change(value, true); setShown(count => count + 1); }, clearFiles: () => setFiles([]), focus: () => input.current?.focus(), submit: value => {if (value !== undefined) change(value); return submit(value);},
     start: setStartNote}));
   return <><PastNote/><form id="chat-form" className={'composer' + (dropping ? ' dropping' : '')} onSubmit={event => {event.preventDefault(); void send();}}>
     <ConfirmButton id="reset-bot-context" className="icon composer-attach" label={<><span aria-hidden="true">↻</span><span className="composer-attach-word">New chat</span></>} title="New conversation (reset context)" ariaLabel="New conversation (reset context)"
@@ -294,7 +316,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       // ADR 0202: a multi-line field keeps the textbox role; the list is announced through these and the status.
       aria-autocomplete="list" aria-controls={listOpen ? 'chat-commands' : undefined}
       aria-activedescendant={highlighted ? 'chat-command-' + highlighted.name : undefined} aria-describedby="chat-command-status"
-      onChange={e => {stopReading(); change(e.target.value); recall.current = null; setDismissed(false); setActive(0); if (notice && notice.tone !== 'success') setNotice(null);
+      onChange={e => {stopReading(); if (whole.current || replaced(draft.current, e.target.value)) dictated.current = false; whole.current = false; change(e.target.value); recall.current = null; setDismissed(false); setActive(0); if (notice && notice.tone !== 'success') setNotice(null);
         if (accepting && e.target.value.trim()) actions.warmup?.();}}
       onPaste={e => {
         // Files on the clipboard attach; any text on it still pastes as text.
@@ -341,12 +363,12 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         wait. A transcript that reads as a command waits for Send (ADR 0202). */}
     <MicButton disabled={disabled || busy || offline} draft={shown} text={text} attached={files} onText={spoken => {
       const before = draft.current.trimEnd();
-      change(before ? before + ' ' + spoken : spoken); input.current?.focus();
+      dictated.current = true; change(before ? before + ' ' + spoken : spoken); input.current?.focus();
     }} onSend={() => {
       const value = draft.current;
       if (commandRunning.current || !value.trim()) return;
       primeSpeech(); setNotice(null); recall.current = null;
-      void submit(value).then(sent => { if (sent) rememberSent(value); });
+      void submit(value, value, dictated.current).then(sent => { if (sent) rememberSent(value); });
     }}/>
     {(!running || !actions.stop || !!text.trim()) && <button id="send-chat" type="submit" title="Send"
       aria-label="Send" disabled={disabled || busy || offline || !text.trim()}>Send</button>}
@@ -365,7 +387,7 @@ export function mountComposer(container: HTMLElement, actions: Actions) {
       availability = {...availability, ...next}; flushSync(render);
     },
     setDraft(text: string) {ref.current!.draft(text);},
-    showDraft(text: string) {ref.current!.show(text);},
+    showDraft(text: string, spoken = false) {ref.current!.show(text, spoken);},
     hasDraft() {return !!host.querySelector('textarea')?.value.trim();},
     clearFiles() {ref.current!.clearFiles();},
     focus() {ref.current!.focus();},

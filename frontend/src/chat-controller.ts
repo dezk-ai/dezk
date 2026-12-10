@@ -85,7 +85,7 @@ export type ChatPage = {
   conversationLink: (id: string) => void;
 };
 
-type Pending = {conversation: string; request: string; text: string; attachments?: string[]};
+type Pending = {conversation: string; request: string; text: string; attachments?: string[]; spoken?: true};
 
 const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
@@ -109,9 +109,10 @@ function chatFailure(status?: number) {
 
 export function startChat(page: ChatPage) {
   // The unsent text of each conversation of this page, so a member who moves to another conversation finds it on return.
-  const drafts = new Map<string, string>();
+  // ADR 0305: each draft keeps whether dictation wrote it, so the mark returns with the text.
+  const drafts = new Map<string, {text: string; spoken: boolean}>();
   const composer = mountComposer(page.composer, {submit: submitText, create: newConversation, error: failure, warmup, stop: stopRunning,
-    typed: text => { if (!conversation) return; if (text) drafts.set(conversation, text); else drafts.delete(conversation); }});
+    typed: (text, spoken) => { if (!conversation) return; if (text) drafts.set(conversation, {text, spoken}); else drafts.delete(conversation); }});
   const {history, status: setStatus} = page;
   const status = (text: string) => setStatus(text);
   let selectedBot = '';
@@ -1128,7 +1129,7 @@ export function startChat(page: ChatPage) {
     if (conversation && conversation !== id) composer.clearFiles();
     conversationBotAvailable = false; conversationBotMissing = false;
     conversation = id; resumeToken = '';
-    composer.showDraft(drafts.get(id) || '');
+    composer.showDraft(drafts.get(id)?.text || '', drafts.get(id)?.spoken);
     computerStart.reset();
     showTitle();
     lastStreamByteAt = Date.now(); lastHistoryAt = Date.now();
@@ -1198,7 +1199,7 @@ export function startChat(page: ChatPage) {
     catch (exc) { failure((exc as Error).message); composer.setAvailability({disabled: !conversationBotAvailable}); }
     finally { composer.setAvailability({canCreate: !stopped}); }
   }
-  async function submitText(text: string, files: File[] = []): Promise<boolean> {
+  async function submitText(text: string, files: File[] = [], spoken = false): Promise<boolean> {
     if (stopped || !conversation || !conversationBotAvailable) return false;
     await templateSkillsReady();
     if (stopped || !conversation || !conversationBotAvailable) return false;
@@ -1238,7 +1239,8 @@ export function startChat(page: ChatPage) {
       }
     }
     if (!pending || pending.text !== text || pending.conversation !== conversation)
-      pending = {conversation, request: crypto.randomUUID(), text, ...(attachments?.length ? {attachments} : {})};
+      pending = {conversation, request: crypto.randomUUID(), text, ...(attachments?.length ? {attachments} : {}),
+        ...(spoken ? {spoken: true as const} : {})};
     const submission = pending, attempt = epoch;
     try {
       // Queue cancellation can precede closure of encrypted history.

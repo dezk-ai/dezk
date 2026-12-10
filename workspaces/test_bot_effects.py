@@ -2886,13 +2886,14 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.assertEqual(proposed['due'], tomorrow.astimezone(ZoneInfo('UTC')).strftime('%Y-%m-%dT%H:%M:%SZ'))
 
     def test_a_failed_or_unverified_reply_is_withheld_from_the_model_context(self):
-        from .bot_effects import UNCONFIRMED_REPLY
+        from .bot_effects import SPOKEN_NOTE, UNCONFIRMED_REPLY
         real = ConversationStore.history
 
         def with_earlier(store, *args, **kwargs):
             earlier = [{'message': str(uuid4()), 'text': f'Review my merge requests ({outcome})',
                         'chunks': [f'Six merge requests ({outcome}).'], 'outcome': outcome}
                        for outcome in ('failed', 'unverified', 'completed')]
+            earlier[-1]['spoken'] = True
             return earlier + real(store, *args, **kwargs)
 
         grant = self.model.authorize(self.model)
@@ -2900,6 +2901,9 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             context = self.model.context(grant)
         self.assertEqual([m['content'] for m in context['messages'] if m['role'] == 'assistant'],
                          [UNCONFIRMED_REPLY, UNCONFIRMED_REPLY, 'Six merge requests (completed).'])
+        # ADR 0305: the model is told that a spoken message came from speech and that its answer can be heard.
+        self.assertEqual([m['content'] for m in context['messages'] if m['role'] == 'user'][2:],
+                         ['Review my merge requests (completed)' + SPOKEN_NOTE, 'First question'])
         self.assertEqual(context['messages'][-1], {'role': 'user', 'content': 'First question'})
 
     def test_text_set_aside_before_a_correction_is_withheld_from_the_model_context(self):
@@ -3288,7 +3292,13 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
 
     def test_agent_context_and_append_use_only_the_host_bound_run(self):
         self.user('submit', conversation=self.context['conversation'], request=str(uuid4()),
-                  text='Future queued question')
+                  text='Future queued question', spoken=True)
+        # ADR 0305: the content service keeps the page's spoken mark with the member's message.
+        self.assertEqual([turn.get('spoken') for turn in self.user('history', conversation=self.context['conversation'])],
+                         [None, True])
+        for value in (False, None):
+            with self.assertRaises(ProviderDenied):
+                self.user('submit', conversation=self.context['conversation'], request=str(uuid4()), text='x', spoken=value)
         grant = self.model.authorize(self.model)
         # One agent context reads the turn's records once and the notes flag once.
         from unittest.mock import patch as watch
