@@ -176,6 +176,49 @@ class GuestOverlayBootstrapTests(TestCase):
                 )
                 self.assertEqual((workspace / "system/upper/user-data").exists(), kept)
                 self.assertEqual((workspace / "system/lower").read_text(), lower + "\n")
+            # Declared legacy state in system/upper migrates to a persistent workspace directory
+            # before upper is cleared; existing persistent state is never overwritten and symlinks are ignored.
+            manifest = workspace.parent / "overlay-preserve.json"
+            manifest.write_text(
+                '[{"source":"var/lib/example-state","target":".ap-example-state",'
+                '"primary":"service.state","optional":["meta.json"]}]'
+            )
+            legacy = workspace / "system/upper/var/lib/example-state"
+            legacy.mkdir(parents=True)
+            (legacy / "service.state").write_bytes(b"transition-identity")
+            (legacy / "meta.json").write_bytes(b'["8.8.8.8"]')
+            third = "c" * 64
+            overlay_init.prepare_workspace(
+                workspace, owner_uid=os.geteuid(), owner_gid=os.getegid(),
+                user_uid=os.geteuid(), user_gid=os.getegid(), lower=third,
+                preserve_manifest=manifest,
+            )
+            self.assertFalse(legacy.exists())
+            migrated = workspace / ".ap-example-state/service.state"
+            self.assertEqual(migrated.read_bytes(), b"transition-identity")
+            self.assertEqual(migrated.stat().st_mode & 0o777, 0o600)
+            self.assertEqual((workspace / ".ap-example-state").stat().st_mode & 0o777, 0o700)
+            self.assertEqual((workspace / ".ap-example-state/meta.json").read_bytes(), b'["8.8.8.8"]')
+            # A later upper copy never overwrites the live persistent state.
+            legacy.mkdir(parents=True)
+            (legacy / "service.state").write_bytes(b"stale-copy")
+            overlay_init.prepare_workspace(
+                workspace, owner_uid=os.geteuid(), owner_gid=os.getegid(),
+                user_uid=os.geteuid(), user_gid=os.getegid(), lower="d" * 64,
+                preserve_manifest=manifest,
+            )
+            self.assertEqual(migrated.read_bytes(), b"transition-identity")
+            # Symlinked legacy path is ignored cleanly.
+            migrated.unlink()
+            (workspace / "system/upper/var/lib").mkdir(parents=True)
+            (workspace / "system/upper/var/lib/example-state").symlink_to(workspace / "home")
+            overlay_init.prepare_workspace(
+                workspace, owner_uid=os.geteuid(), owner_gid=os.getegid(),
+                user_uid=os.geteuid(), user_gid=os.getegid(), lower="e" * 64,
+                preserve_manifest=manifest,
+            )
+            self.assertFalse(migrated.exists())
+            manifest.unlink()
             self.assertEqual((workspace / "home/document").read_text(), "home")
             self.assertEqual(overlay_init.lower_digest("quiet agent_platform.lower=" + first), first)
             self.assertIsNone(overlay_init.lower_digest("quiet agent_platform.mode=desktop"))
