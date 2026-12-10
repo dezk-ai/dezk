@@ -19,6 +19,12 @@ REPAIR_MODE = "system-v1"
 # clears the writable system layer, so no upper file hides a patched lower file.
 LOWER_KEY = "agent_platform.lower"
 LOWER_RECORD = "lower"
+PRESERVE_MANIFEST = Path("/etc/agent-platform/overlay-preserve.json")
+PRESERVE_MANIFEST_LIMIT = 16384
+PRESERVE_ENTRY_LIMIT = 16
+PRESERVE_PRIMARY_LIMIT = 1024 * 1024
+PRESERVE_OPTIONAL_LIMIT = 65536
+RESERVED_WORKSPACE_NAMES = frozenset({MARKER, "system", "home", "profile", "lost+found"})
 WORKSPACE = Path("/mnt/agent-platform/workspace")
 LOWER = Path("/mnt/agent-platform/lower")
 NEWROOT = Path("/mnt/agent-platform/newroot")
@@ -205,12 +211,7 @@ def _require_directory(path, uid, gid, mode, *, create):
         raise OverlayBootstrapError("workspace directory mode is invalid")
 
 
-def _clear_directory(path):
-    for entry in path.iterdir():
-        if entry.is_dir() and not entry.is_symlink():
-            shutil.rmtree(entry)
-        else:
-            entry.unlink()
+def _fsync_directory(path):
     descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
         os.fsync(descriptor)
@@ -218,9 +219,183 @@ def _clear_directory(path):
         os.close(descriptor)
 
 
+def _read_owned_file(path, owner_uid, limit):
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOFOLLOW
+    try:
+        descriptor = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        details = os.fstat(descriptor)
+        if (not stat.S_ISREG(details.st_mode) or details.st_uid != owner_uid
+                or not 0 < details.st_size <= limit):
+            return None
+        chunks = []
+        total = 0
+        while total <= limit:
+            chunk = os.read(descriptor, (limit + 1) - total)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total != details.st_size:
+            return None
+        return b"".join(chunks)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+
+
+def _write_owned_file(path, data, owner_uid, owner_gid):
+    temporary = path.with_name(path.name + ".new")
+    temporary.unlink(missing_ok=True)
+    descriptor = os.open(
+        temporary,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
+        0o600,
+    )
+    try:
+        os.fchown(descriptor, owner_uid, owner_gid)
+        os.fchmod(descriptor, 0o600)
+        written = 0
+        while written < len(data):
+            count = os.write(descriptor, data[written:])
+            if count <= 0:
+                raise OSError("short write")
+            written += count
+        os.fsync(descriptor)
+    except BaseException:
+        os.close(descriptor)
+        temporary.unlink(missing_ok=True)
+        raise
+    os.close(descriptor)
+    os.replace(temporary, path)
+
+
+def _safe_segment(value):
+    return (
+        isinstance(value, str)
+        and value not in ("", ".", "..")
+        and "/" not in value
+        and "\x00" not in value
+    )
+
+
+def _load_preserve_entries(manifest_path, owner_uid):
+    if manifest_path is None:
+        return ()
+    raw = _read_owned_file(manifest_path, owner_uid, PRESERVE_MANIFEST_LIMIT)
+    if raw is None:
+        return ()
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return ()
+    if not isinstance(parsed, list) or len(parsed) > PRESERVE_ENTRY_LIMIT:
+        return ()
+    entries = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        source, target, primary = item.get("source"), item.get("target"), item.get("primary")
+        optional = item.get("optional", [])
+        if not isinstance(source, str) or not _safe_segment(target) or not _safe_segment(primary):
+            continue
+        if not target.startswith(".") or target in RESERVED_WORKSPACE_NAMES:
+            continue
+        source_parts = tuple(source.split("/"))
+        if not source_parts or not all(_safe_segment(part) for part in source_parts):
+            continue
+        if not isinstance(optional, list) or len(optional) > PRESERVE_ENTRY_LIMIT:
+            continue
+        optional_names = tuple(name for name in optional if _safe_segment(name) and name != primary)
+        if len(optional_names) != len(optional):
+            continue
+        entries.append((source_parts, target, primary, optional_names))
+    return tuple(entries)
+
+
+def _preserve_declared_state(workspace, upper, owner_uid, owner_gid, manifest_path):
+    """Migrate declared legacy state out of system/upper before an image clear."""
+    created_target = False
+    for source_parts, target, primary, optional_names in _load_preserve_entries(manifest_path, owner_uid):
+        legacy_dir = upper
+        valid_source = True
+        for part in source_parts:
+            legacy_dir = legacy_dir / part
+            try:
+                info = legacy_dir.lstat()
+            except OSError:
+                valid_source = False
+                break
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner_uid:
+                valid_source = False
+                break
+        if not valid_source:
+            continue
+        primary_bytes = _read_owned_file(legacy_dir / primary, owner_uid, PRESERVE_PRIMARY_LIMIT)
+        if primary_bytes is None:
+            continue
+        target_dir = workspace / target
+        try:
+            info = target_dir.lstat()
+        except FileNotFoundError:
+            target_dir.mkdir(mode=0o700)
+            os.chown(target_dir, owner_uid, owner_gid)
+            os.chmod(target_dir, 0o700)
+            created_target = True
+        except OSError:
+            continue
+        else:
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid != owner_uid
+                    or info.st_gid != owner_gid or stat.S_IMODE(info.st_mode) != 0o700):
+                continue
+        target_primary = target_dir / primary
+        try:
+            target_primary.lstat()
+            continue
+        except FileNotFoundError:
+            pass
+        except OSError:
+            continue
+        wrote_optional = False
+        for name in optional_names:
+            dst = target_dir / name
+            try:
+                dst.lstat()
+                continue
+            except FileNotFoundError:
+                pass
+            except OSError:
+                continue
+            meta = _read_owned_file(legacy_dir / name, owner_uid, PRESERVE_OPTIONAL_LIMIT)
+            if meta is not None:
+                _write_owned_file(dst, meta, owner_uid, owner_gid)
+                wrote_optional = True
+        if wrote_optional:
+            _fsync_directory(target_dir)
+        # Write the primary file last so it acts as the commit marker across crashes.
+        _write_owned_file(target_primary, primary_bytes, owner_uid, owner_gid)
+        _fsync_directory(target_dir)
+    if created_target:
+        # Persist the new workspace directory entry before clearing system/upper.
+        _fsync_directory(workspace)
+
+
+def _clear_directory(path):
+    for entry in path.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+    _fsync_directory(path)
+
+
 def prepare_workspace(path=WORKSPACE, *, owner_uid=0, owner_gid=0,
                       user_uid=1000, user_gid=1000,
-                      stat_function=os.stat, repair=None, lower=None):
+                      stat_function=os.stat, repair=None, lower=None,
+                      preserve_manifest=PRESERVE_MANIFEST):
     """Validate or initialize the guest-private, identity-free overlay layout.
 
     With ``lower``, a layer that another image prepared, or that has no record,
@@ -267,6 +442,7 @@ def prepare_workspace(path=WORKSPACE, *, owner_uid=0, owner_gid=0,
     record = path / "system" / LOWER_RECORD
     changed = lower is not None and _recorded_lower(record) != lower
     if repair == REPAIR_MODE or changed:
+        _preserve_declared_state(path, upper, owner_uid, owner_gid, preserve_manifest)
         _clear_directory(upper)
     if changed:
         # The record follows the clear, so a boot that stops between them clears again.
