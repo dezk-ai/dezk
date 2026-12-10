@@ -155,6 +155,17 @@ def _answer_effort(record):
     return None
 
 
+def platform_default_effort(record):
+    """The adapter's own default effort for `record`, ignoring any saved `record.effort`."""
+    if record.kind == ModelEndpoint.Kind.ANTHROPIC:
+        return _clamped_anthropic_default(record) or 'none'
+    if record.kind == ModelEndpoint.Kind.OPENAI:
+        from workspaces.model_family import resolve
+        dialect = 'openai-api' if record.base_url == OPENAI_API_BASE else 'openai-chat'
+        return resolve(dialect, record.model, record.family or None).reasoning_effort or ''
+    return ''
+
+
 def default_effort(record):
     """The level a turn on this model runs at without an agent's own effort: the saved
     level, else the adapter's own choice (the owner, 2026-11-10: the picker names it).
@@ -164,13 +175,7 @@ def default_effort(record):
     takes its family's level. '' when unknown."""
     if saved := turn_effort(record):
         return saved
-    if record.kind == ModelEndpoint.Kind.ANTHROPIC:
-        return _clamped_anthropic_default(record) or 'none'
-    if record.kind == ModelEndpoint.Kind.OPENAI:
-        from workspaces.model_family import resolve
-        dialect = 'openai-api' if record.base_url == OPENAI_API_BASE else 'openai-chat'
-        return resolve(dialect, record.model, record.family or None).reasoning_effort or ''
-    return ''
+    return platform_default_effort(record)
 
 
 def agent_effort(record, effort):

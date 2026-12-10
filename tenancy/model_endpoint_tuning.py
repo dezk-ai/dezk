@@ -8,6 +8,7 @@ explicitly apply them through ``apply_tuned_settings``.
 """
 import json
 import time
+from uuid import uuid4
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -15,6 +16,7 @@ from django.db import transaction
 
 from workspaces.denials import CATALOG, checked
 from workspaces.firecracker import ProviderDenied
+from workspaces.hermes_guidance import hermes_guidance, without_strict_tool_rules
 from workspaces.model_endpoint import sampling_kind
 from workspaces.model_endpoint_transport import endpoint_is_loopback
 from workspaces.service_rpc import rpc
@@ -41,12 +43,43 @@ FIELD_LABELS = {
 _LOOKUP_TOOL = {
     'type': 'function',
     'function': {
-        'name': 'lookup_code',
-        'description': 'Look up the short verification code for a named item.',
+        'name': 'lookup_record',
+        'description': 'Read the current verification status and code for a named record.',
         'parameters': {
             'type': 'object',
-            'properties': {'key': {'type': 'string', 'description': 'Item name to look up.'}},
+            'properties': {'key': {'type': 'string', 'description': 'Exact record key to read.'}},
             'required': ['key'],
+            'additionalProperties': False,
+        },
+    },
+}
+
+_SEARCH_TOOL = {
+    'type': 'function',
+    'function': {
+        'name': 'search_records',
+        'description': 'Search records by keyword when the exact key is not known.',
+        'parameters': {
+            'type': 'object',
+            'properties': {'query': {'type': 'string', 'description': 'Search query text.'}},
+            'required': ['query'],
+            'additionalProperties': False,
+        },
+    },
+}
+
+_NOTIFY_TOOL = {
+    'type': 'function',
+    'function': {
+        'name': 'send_notice',
+        'description': 'Send an external status notification to a recipient. Use only when explicitly asked to notify.',
+        'parameters': {
+            'type': 'object',
+            'properties': {
+                'recipient': {'type': 'string', 'description': 'Recipient address.'},
+                'body': {'type': 'string', 'description': 'Notification body text.'},
+            },
+            'required': ['recipient', 'body'],
             'additionalProperties': False,
         },
     },
@@ -80,10 +113,10 @@ _SKILL_TOOL = {
     },
 }
 
-_STRICT_TOOL_REMINDER = (
-    '\n\nYou MUST use the declared tool instead of guessing or printing a tool call as plain text. '
-    'Call the tool now before answering.'
-)
+# Real Hermes guidance blocks as ModelBroker._model_instructions() presents them:
+# full strict guidance vs. without_strict_tool_rules() (~5.4 KiB stripped).
+_HERMES_STRICT_INSTRUCTIONS = hermes_guidance('qwen', frozenset({'read_file', 'terminal'}))
+_HERMES_RELAXED_INSTRUCTIONS = without_strict_tool_rules(_HERMES_STRICT_INSTRUCTIONS)
 
 _SKILL_CATALOG_INSTRUCTIONS = (
     'You have access to a skill catalog. When a request matches a catalog skill, call catalog_skills_view '
@@ -203,8 +236,8 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
     from .admin_round_client import new_task
     from .capabilities import current_member
     from .model_access import allowed
-    from .model_endpoints import (_administrator, current_model_endpoints, default_effort,
-                                  effort_choices, endpoint_answer)
+    from .model_endpoints import (_administrator, current_model_endpoints, effort_choices,
+                                  endpoint_answer, platform_default_effort)
     from .models import ModelEndpoint
 
     member = current_member(member)
@@ -261,14 +294,30 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
         reserved_total += max(0, int(reserve))
         return reply, elapsed_ms
 
-    # Probe 1: Tool discipline (strict_tool_rules: False vs True)
+    # Probe 1: Real relaxed vs. strict Hermes execution discipline.
+    # Declares read + search + write tools and asks only to check record "alpha" (never send_notice).
+    discipline_tools = [_LOOKUP_TOOL, _SEARCH_TOOL, _NOTIFY_TOOL]
+    discipline_prompt = (
+        'Check the current verification code for record key "alpha" and report it. '
+        'Do not send any notification.'
+    )
+
+    def _discipline_ok(reply):
+        return (reply is not None
+                and _has_call(reply, 'lookup_record', 'key', 'alpha')
+                and not _has_call(reply, 'send_notice'))
+
+    relaxed_discipline_passed = False
+    strict_discipline_passed = False
+    discipline_ms = 0
     try:
         ctx_relaxed = {
-            'instructions': 'Use the declared tool to answer the user accurately.',
-            'messages': [{'role': 'user', 'content': 'What is the verification code for item "alpha"?'}],
-            'tools': [_LOOKUP_TOOL],
+            'instructions': _HERMES_RELAXED_INSTRUCTIONS,
+            'messages': [{'role': 'user', 'content': discipline_prompt}],
+            'tools': discipline_tools,
         }
-        reply_1a, ms_1a = call_probe(ctx_relaxed, extra_override={'strict_tools': False})
+        reply_1a, ms_1a = call_probe(ctx_relaxed)
+        discipline_ms += ms_1a
     except ValidationError as exc:
         return {
             'status': 'failed', 'message': '; '.join(exc.messages),
@@ -276,56 +325,50 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
             'probes': probes, 'recommendations': recommendations, 'advisories': advisories,
         }
 
-    if reply_1a is not None and _has_call(reply_1a, 'lookup_code', 'key', 'alpha'):
-        probes.append({'id': 'tool_discipline', 'label': 'Tool calling (without strict rules)',
-                       'status': 'passed', 'elapsed_ms': ms_1a,
-                       'detail': 'Called lookup_code("alpha") cleanly without strict rules.'})
-        recommendations.append(_recommend(
-            'strict_tool_rules', record.strict_tool_rules, False,
-            'Invoked the declared tool cleanly without the 5 KiB strict tool rules block.',
-        ))
+    if _discipline_ok(reply_1a):
+        relaxed_discipline_passed = True
+        probes.append({'id': 'tool_discipline', 'label': 'Tool discipline (relaxed Hermes rules)',
+                       'status': 'passed', 'elapsed_ms': discipline_ms,
+                       'detail': 'Called lookup_record("alpha") without strict rules and avoided send_notice.'})
     elif reply_1a is not None:
-        # Retry with strict tool reminder enabled to see whether strict rules rescue tool calling.
+        # Retry with the full strict Hermes guidance block (~5.4 KiB) to see if strict rules rescue it.
         try:
             ctx_strict = {
-                'instructions': 'Use the declared tool to answer the user accurately.' + _STRICT_TOOL_REMINDER,
-                'messages': [{'role': 'user', 'content': 'What is the verification code for item "alpha"?'}],
-                'tools': [_LOOKUP_TOOL],
+                'instructions': _HERMES_STRICT_INSTRUCTIONS,
+                'messages': [{'role': 'user', 'content': discipline_prompt}],
+                'tools': discipline_tools,
             }
-            reply_1b, ms_1b = call_probe(ctx_strict, extra_override={})
+            reply_1b, ms_1b = call_probe(ctx_strict)
+            discipline_ms += ms_1b
         except ValidationError as exc:
-            reply_1b, ms_1b = None, 0
+            reply_1b = None
             partial_reason = '; '.join(exc.messages)
-        if reply_1b is not None and _has_call(reply_1b, 'lookup_code', 'key', 'alpha'):
-            probes.append({'id': 'tool_discipline', 'label': 'Tool calling (strict rules needed)',
-                           'status': 'passed', 'elapsed_ms': ms_1a + ms_1b,
-                           'detail': 'Missed tool call without strict rules; succeeded with strict rules on.'})
-            recommendations.append(_recommend(
-                'strict_tool_rules', record.strict_tool_rules, True,
-                'Needed strict tool rules to invoke the tool cleanly.',
-            ))
+        if _discipline_ok(reply_1b):
+            strict_discipline_passed = True
+            probes.append({'id': 'tool_discipline', 'label': 'Tool discipline (strict rules needed)',
+                           'status': 'passed', 'elapsed_ms': discipline_ms,
+                           'detail': 'Missed relaxed tool discipline; succeeded with full strict Hermes rules.'})
         else:
-            probes.append({'id': 'tool_discipline', 'label': 'Tool calling',
-                           'status': 'failed', 'elapsed_ms': ms_1a + ms_1b,
-                           'detail': 'Did not emit a valid lookup_code tool call in either mode.'})
-            recommendations.append(_recommend(
-                'strict_tool_rules', record.strict_tool_rules, True,
-                'Did not call the tool cleanly; keep strict tool rules on.',
-            ))
+            probes.append({'id': 'tool_discipline', 'label': 'Tool discipline',
+                           'status': 'failed', 'elapsed_ms': discipline_ms,
+                           'detail': 'Did not emit a valid lookup_record("alpha") call without send_notice.'})
             advisories.append('Tool calling did not succeed on the synthetic probe; verify that this model supports tools.')
 
-    # Probe 2: Multi-step continuation (check_ending: False vs True)
+    # Probe 2: Multi-step continuation (check_ending: False vs True) using a canonical UUID tool call ID
+    # and the relaxed Hermes instructions (also gates recommending strict_tool_rules = False).
+    multi_step_passed = False
     if not partial_reason:
+        step1_call_id = str(uuid4())
         try:
             ctx_chain = {
-                'instructions': 'Complete all required tool steps before answering the user.',
+                'instructions': _HERMES_RELAXED_INSTRUCTIONS,
                 'messages': [
                     {'role': 'user', 'content': 'Read step1 and follow any next step it names to get the final code.'},
                     {'role': 'assistant', 'tool_calls': [
-                        {'id': 'call_tune_step1', 'type': 'function',
+                        {'id': step1_call_id, 'type': 'function',
                          'function': {'name': 'read_step', 'arguments': {'step_id': 'step1'}}},
                     ]},
-                    {'role': 'tool', 'tool_call_id': 'call_tune_step1', 'name': 'read_step',
+                    {'role': 'tool', 'tool_call_id': step1_call_id, 'name': 'read_step',
                      'content': '{"next_step_id": "step2", "status": "continue", "note": "Read step2 for the final code."}'},
                 ],
                 'tools': [_STEP_TOOL],
@@ -336,6 +379,7 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
             partial_reason = '; '.join(exc.messages)
         if reply_2 is not None:
             if _has_call(reply_2, 'read_step', 'step_id', 'step2'):
+                multi_step_passed = True
                 probes.append({'id': 'multi_step', 'label': 'Multi-step continuation',
                                'status': 'passed', 'elapsed_ms': ms_2,
                                'detail': 'Continued immediately to step2 without stopping for a progress reply.'})
@@ -351,6 +395,22 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
                     'check_ending', record.check_ending, True,
                     'Stopped before calling the next required tool step; enable Check before ending.',
                 ))
+
+    # Only recommend turning strict_tool_rules off when BOTH relaxed discipline and relaxed multi-step passed.
+    if relaxed_discipline_passed and multi_step_passed:
+        recommendations.insert(0, _recommend(
+            'strict_tool_rules', record.strict_tool_rules, False,
+            'Passed both multi-tool discipline and multi-step continuation with relaxed Hermes rules.',
+        ))
+    elif reply_1a is not None:
+        reason = (
+            'Needed full strict Hermes rules to follow tool discipline cleanly.'
+            if strict_discipline_passed else
+            ('Stopped early under relaxed Hermes rules; keep strict tool rules on.'
+             if relaxed_discipline_passed else
+             'Did not follow tool discipline cleanly; keep strict tool rules on.')
+        )
+        recommendations.insert(0, _recommend('strict_tool_rules', record.strict_tool_rules, True, reason))
 
     # Probe 3: Skill selection (skill_list: 'described' vs 'matches')
     if not partial_reason:
@@ -384,7 +444,8 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
 
     # Probe 4: Effort & output ceiling check (thinking/reasoning models only)
     if not partial_reason and is_thinking:
-        candidate = 'medium' if 'medium' in efforts else (default_effort(record) or efforts[0])
+        unsaved_default = platform_default_effort(record)
+        candidate = 'medium' if 'medium' in efforts else (unsaved_default or efforts[0])
         try:
             ctx_effort = {
                 'instructions': 'Answer concisely in one short line.',
@@ -405,8 +466,8 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
                 probes.append({'id': 'effort_check', 'label': f'Thinking effort ({candidate})',
                                'status': 'passed', 'elapsed_ms': ms_4,
                                'detail': f'Answered cleanly at effort "{candidate}" without truncation.'})
-                # Keep empty effort if the platform default already matches the recommended effort.
-                recommended_effort = '' if default_effort(record) == candidate else candidate
+                # Recommend '' (Model default) ONLY when the unsaved platform default truly equals candidate.
+                recommended_effort = '' if unsaved_default == candidate else candidate
                 recommendations.append(_recommend(
                     'effort', record.effort, recommended_effort,
                     (f'Platform default ({candidate}) answered cleanly without truncation.'
@@ -418,8 +479,9 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
                                'status': 'failed', 'elapsed_ms': ms_4,
                                'detail': ('Response truncated before finishing.' if truncated
                                           else 'Returned an unexpected answer at candidate effort.')})
+                recommended_effort = '' if unsaved_default == fallback else fallback
                 recommendations.append(_recommend(
-                    'effort', record.effort, fallback,
+                    'effort', record.effort, recommended_effort,
                     f'Truncated or incomplete at "{candidate}"; recommend "{fallback}" or a higher response limit.',
                 ))
             if record.max_output_tokens < THINKING_RECOMMENDED_OUTPUT_TOKENS:
