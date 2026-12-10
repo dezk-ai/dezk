@@ -186,13 +186,16 @@ class HermesShimTests(SimpleTestCase):
     def test_an_oversized_local_tool_result_is_cut_to_the_record_bound_with_a_note(self):
         """News case, generations 1129 and 1153 (2026-09-19): a raw RSS feed
         read with curl (50 to 100 KiB) failed the turn as "JSON value exceeds
-        its byte limit" and the host saw the guest disconnect. The result is
-        cut to the 16 KiB record bound and says so."""
+        its byte limit" and the host saw the guest disconnect. A result up to
+        MAX_RECORD_BYTES (32 KiB) passes uncut; one over it is cut to the
+        32 KiB record bound and says so."""
         from guest.hermes.bridge import OMITTED, _bounded_result
-        from guest.hermes.protocol import MAX_TURN_BYTES
+        from guest.hermes.protocol import MAX_RECORD_BYTES
+        medium = {"role": "tool", "tool_call_id": str(uuid4()), "name": "read_file", "content": "\u00e9" * 12000}
+        self.assertEqual(_bounded_result(medium), medium["content"])
         big = {"role": "tool", "tool_call_id": str(uuid4()), "name": "read_file", "content": "<item>" * 8000}
         content = _bounded_result(big)
-        self.assertLessEqual(len(content.encode()), MAX_TURN_BYTES - 64)  # the host's 16 KiB record bound
+        self.assertLessEqual(len(content.encode()), MAX_RECORD_BYTES - 64)  # the host's 32 KiB record bound
         self.assertTrue(content.startswith("<item><item>"))
         self.assertIn(OMITTED.split("{omitted}")[0], content)
         self.assertTrue(content.endswith("to see more]"))
@@ -200,7 +203,7 @@ class HermesShimTests(SimpleTestCase):
         # and newlines grows a tenth when JSON-escaped and the cut record still overflowed.
         message = {"role": "tool", "tool_call_id": str(uuid4()), "content": '<title>"a"\n</title>' * 6000}
         bounded = _bounded_result(message)
-        self.assertLessEqual(len(canonical_json({**message, "content": bounded}, limit=MAX_TURN_BYTES)), MAX_TURN_BYTES)
+        self.assertLessEqual(len(canonical_json({**message, "content": bounded}, limit=MAX_RECORD_BYTES)), MAX_RECORD_BYTES)
         self.assertTrue(bounded.startswith('<title>"a"\n</title>'))
         self.assertIn(OMITTED.split("{omitted}")[0], bounded)
         self.assertEqual(_bounded_result({**message, "content": "short"}), "short")
@@ -382,9 +385,12 @@ class HermesShimTests(SimpleTestCase):
         request, call_id = str(uuid4()), str(uuid4())
         base = {"operation": "model.event", "schema": 2, "request": request, "round": 1}
         result = {"tool_call_id": call_id, "name": "browser.read", "content": "page text"}
+        from guest.hermes.protocol import MAX_RECORD_BYTES
         observed = ((call_id, "browser.read"),)
         event = {**base, "type": "tool_result", "result": result}
         self.assertEqual(validate_event(event, request, 1, observed_calls=observed), event)
+        medium = {**base, "type": "tool_result", "result": {**result, "content": "x" * (24 * 1024)}}
+        self.assertEqual(validate_event(medium, request, 1, observed_calls=observed), medium)
         cases = {
             "before call": (event, ()),
             "wrong name": ({**base, "type": "tool_result",
@@ -396,7 +402,7 @@ class HermesShimTests(SimpleTestCase):
             "empty": ({**base, "type": "tool_result",
                        "result": {**result, "content": ""}}, observed),
             "oversized": ({**base, "type": "tool_result",
-                           "result": {**result, "content": "x" * (16 * 1024 + 1)}}, observed),
+                           "result": {**result, "content": "x" * (MAX_RECORD_BYTES + 1)}}, observed),
         }
         for label, (value, calls) in cases.items():
             with self.subTest(label=label), self.assertRaises(HostProtocolError):

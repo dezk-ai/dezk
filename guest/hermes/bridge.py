@@ -13,7 +13,7 @@ from uuid import UUID, uuid4, uuid5
 
 from .protocol import (
     LOCAL_TOOL_DECLARATIONS, LOCAL_TOOL_NAMES, MCP_TOOL_DECLARATIONS, MCP_TOOL_NAMES,
-    MAX_ARGUMENT_BYTES, MAX_TURN_BYTES, FrameReader,
+    MAX_ARGUMENT_BYTES, MAX_RECORD_BYTES, MAX_TURN_BYTES, FrameReader,
     HostProtocolError, MAX_PROGRAMMATIC_READS, build_programmatic_read, build_tool_call,
     NAME_PATTERN, canonical_json, proxy_mcp_stub, single_tool_search_call, validate_event,
     validate_plugin_frame, validate_programmatic_read_result, validate_turn,
@@ -170,9 +170,9 @@ def _copy_destination(destination):
 # A local tool result larger than the record bound (a raw RSS feed read with
 # curl, 50 to 100 KiB) failed the whole turn here as "JSON value exceeds its
 # byte limit" and the host saw the guest disconnect (news case, generations
-# 1129 and 1153, 2026-09-19). The host's per-record bound is the same 16 KiB;
+# 1129 and 1153, 2026-09-19). The host's per-record bound is MAX_RECORD_BYTES (32 KiB);
 # the result is cut to fit and says so, so the model can narrow the command.
-OMITTED = "\n[guest bridge: {omitted} bytes of this tool result were omitted to fit the 16 KiB record bound; " \
+OMITTED = "\n[guest bridge: {omitted} bytes of this tool result were omitted to fit the 32 KiB record bound; " \
           "narrow the command (head, grep, a smaller range) to see more]"
 
 
@@ -197,10 +197,10 @@ def _bounded_result(message):
     a feed full of quotes and newlines grows a tenth when escaped, and a cut
     measured on raw bytes still overflowed (iteration 49, 2026-09-19)."""
     content = message["content"]
-    envelope = canonical_json({**message, "content": ""}, limit=MAX_TURN_BYTES)
-    budget = MAX_TURN_BYTES - len(envelope) - 2
+    envelope = canonical_json({**message, "content": ""}, limit=MAX_RECORD_BYTES)
+    budget = MAX_RECORD_BYTES - len(envelope) - 2
     if _encoded_size(content) <= budget:
-        canonical_json(message, limit=MAX_TURN_BYTES)
+        canonical_json(message, limit=MAX_RECORD_BYTES)
         return content
     raw = content.encode("utf-8")
     note = OMITTED.format(omitted=len(raw))
@@ -211,7 +211,7 @@ def _bounded_result(message):
         excess = _encoded_size(bounded) - budget
         keep = keep.encode("utf-8")[:max(0, len(keep.encode("utf-8")) - excess - 8)].decode("utf-8", "ignore")
         bounded = keep + OMITTED.format(omitted=len(raw) - len(keep.encode("utf-8")))
-    canonical_json({**message, "content": bounded}, limit=MAX_TURN_BYTES)
+    canonical_json({**message, "content": bounded}, limit=MAX_RECORD_BYTES)
     return bounded
 
 

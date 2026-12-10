@@ -9,6 +9,8 @@ from uuid import UUID
 MAX_FRAME_BYTES = 576 * 1024
 MAX_CONTEXT_BYTES = 256 * 1024
 MAX_TURN_BYTES = 16 * 1024
+# One tool result record (matches host workspaces.model_protocol.MAX_RECORD_BYTES).
+MAX_RECORD_BYTES = 32 * 1024
 MAX_CACHE_LABEL_BYTES = 256
 # One round's answer; the guest names this bound in each model.respond request.
 MAX_ANSWER_BYTES = 128 * 1024
@@ -596,7 +598,7 @@ def validate_programmatic_read_result(value, request):
     _uuid(value["request"])
     _uuid(value["parent_call_id"])
     _uuid(value["call_id"])
-    _text(value["content"], MAX_TURN_BYTES)
+    _text(value["content"], MAX_RECORD_BYTES)
     return value
 
 
@@ -651,7 +653,7 @@ def validate_event(value, request_id, round_number, *, declared_tools=(), answer
             raise HostProtocolError("Host tool result has no matching observed call.")
         if call_id in host_result_ids:
             raise HostProtocolError("Repeated host tool result.")
-        _text(result["content"], MAX_TURN_BYTES)
+        _text(result["content"], MAX_RECORD_BYTES)
     elif value["type"] == "terminal":
         if set(value) not in (base | {"outcome"}, base | {"outcome", "usage"}):
             raise HostProtocolError("Invalid host terminal event.")
