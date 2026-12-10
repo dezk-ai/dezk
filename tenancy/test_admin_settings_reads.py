@@ -86,6 +86,26 @@ class SettingsReadTests(SettingsReadFixture):
         endpoints = read(self.owner, 'model_endpoints')['rows']
         self.assertEqual([(row['name'], row['company_default'], row['model_key']['name'] != '') for row in endpoints],
                          [('Sonnet', True, True)])
+        # Ergonomic settings and last tuning summary are readable without running tune_model.
+        self.assertEqual((endpoints[0]['strict_tool_rules'], endpoints[0]['check_ending'],
+                          endpoints[0]['skill_list'], endpoints[0]['effort'], endpoints[0]['cache_warmup'],
+                          endpoints[0]['last_tuning']),
+                         (True, False, 'described', '', False, None))
+        from .models import ModelEndpoint, ModelEndpointTest
+        sonnet = ModelEndpoint.objects.get(pk=endpoints[0]['endpoint'])
+        ModelEndpointTest.objects.create(
+            organization=self.company, endpoint=sonnet, tested_by=self.owner, outcome='reachable',
+            generation={'status': 'passed', 'message': 'Completed 4 tuning probes: 1 setting change recommended.',
+                        'tuning': {'status': 'completed', 'rounds_run': 4, 'elapsed_ms': 800,
+                                   'message': 'Completed 4 tuning probes: 1 setting change recommended.',
+                                   'probes': [], 'advisories': [],
+                                   'recommendations': [{'field': 'strict_tool_rules', 'label': 'Strict tool rules',
+                                                        'current': True, 'recommended': False, 'changed': True,
+                                                        'reason': 'Passed without strict rules.'}]}})
+        tuned_read = read(self.owner, 'model_endpoints')
+        self.assertNotIn('"reason"', json.dumps(tuned_read))
+        self.assertEqual(tuned_read['rows'][0]['last_tuning']['pending_changes'], ['strict_tool_rules'])
+        self.assertEqual(tuned_read['rows'][0]['last_tuning']['status'], 'completed')
         self.assertEqual(read(self.owner, 'model_keys')['rows'][0]['models'], ['Sonnet'])
         self.model_class_checks(endpoints)
         profile = read(self.owner, 'security_profile')

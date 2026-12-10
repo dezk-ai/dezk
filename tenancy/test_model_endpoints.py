@@ -1297,3 +1297,17 @@ class ModelEndpointTransactionTests(TransactionTestCase):
             with self.assertRaises(ValidationError):
                 apply_tuned_settings(self.admin, updated_ant, revision=updated_ant.revision,
                                      changes={'max_output_tokens': 16384})
+        # Persisted tuning report carries onto the revised endpoint with reconciled `changed` flags,
+        # and resets if the model ID changes on a later revision.
+        from .model_endpoint_tuning import last_tuning_tests, reconcile_tuning_report
+        found_tests = last_tuning_tests([updated])
+        self.assertIsNotNone(found_tests[updated.pk])
+        reconciled = reconcile_tuning_report(updated, found_tests[updated.pk].generation['tuning'])
+        rec_strict = next(item for item in reconciled['recommendations'] if item['field'] == 'strict_tool_rules')
+        self.assertEqual((rec_strict['current'], rec_strict['recommended'], rec_strict['changed']), (False, False, False))
+        self.assertIn('already match all recommendations', reconciled['message'])
+        different_model = revise_model_endpoint(
+            self.admin, updated, kind=updated.kind, base_url=updated.base_url, model='other-model-id',
+            context_tokens=updated.context_tokens, max_output_tokens=updated.max_output_tokens,
+            use_key=updated.key_id is not None, enabled=True, probed=False)
+        self.assertIsNone(last_tuning_tests([different_model])[different_model.pk])

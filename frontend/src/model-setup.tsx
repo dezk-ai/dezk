@@ -13,7 +13,7 @@ type TuningReport = {status:'completed'|'partial'|'failed'|'not-run'; message:st
   probes:TuningProbe[]; recommendations:TuningRecommendation[]; advisories:string[]};
 type PromptResult = {status:'passed'|'failed'|'not-run';response?:string;message?:string;code?:string;connection_error?:string;shortened?:boolean;tuning?:TuningReport};
 type Endpoint = {id: string; label: string; registration_label?:string; kind: string; kind_label: string; base_url: string; model: string;
-  test_ok?:boolean|null; generation?:PromptResult|null;
+  test_ok?:boolean|null; generation?:PromptResult|null; tuning?:{report:TuningReport; tested:string}|null;
   context_tokens: number; max_output_tokens: number; use_key: boolean; enabled: boolean; revision: number;
   effort?: string; efforts?: string[]; prompt_cache?: boolean; family?: string; families?: [string, string][]; reads_images?: boolean; round_limit?: number; run_seconds?: number; sampling?: Record<string,number>; sampling_offered?: boolean; strict_tool_rules?: boolean; skill_list?: string; compact_at?: number; cache_warmup?: boolean; check_ending?: boolean; correction_limit?: number;
   selectable: boolean; reason: string; selected: boolean; digest: string; test_text: string; tested: string;
@@ -539,8 +539,8 @@ function formatTunedAction(item: TuningRecommendation): string {
 function wireTunedValue(value: string | boolean | number): string {
   return typeof value === 'boolean' ? (value ? 'on' : 'off') : String(value);
 }
-function TuningPanel({endpoint, report, csrf, applying, onApplyStart}: {
-  endpoint: Endpoint; report: TuningReport; csrf: string; applying: boolean; onApplyStart: () => void;
+function TuningPanel({endpoint, report, tested, csrf, applying, onApplyStart}: {
+  endpoint: Endpoint; report: TuningReport; tested?: string; csrf: string; applying: boolean; onApplyStart: () => void;
 }) {
   const actionable = report.recommendations.filter(item => item.changed);
   const [checked, setChecked] = useState<Record<string, boolean>>(() =>
@@ -552,6 +552,7 @@ function TuningPanel({endpoint, report, csrf, applying, onApplyStart}: {
   const ok = report.status === 'completed' || report.status === 'partial';
   return <div className={ok ? 'model-test-passed' : 'model-test-error'} role={ok ? 'status' : 'alert'}>
     <strong>Model tuning: {report.status === 'completed' ? 'Completed' : report.status === 'partial' ? 'Partial' : report.status === 'failed' ? 'Failed' : 'Not run'}</strong>
+    {tested && <span className="muted small"> · {tested}</span>}
     <p>{report.message}{report.rounds_run > 0 && ` (${report.rounds_run} probe round${report.rounds_run === 1 ? '' : 's'}, ${(report.elapsed_ms / 1000).toFixed(1)} s)`}</p>
     {report.probes.length > 0 && <ul className="muted small">
       {report.probes.map(probe => <li key={probe.id}><strong>{probe.status === 'passed' ? 'Pass' : 'Check'}:</strong> {probe.label} — {probe.detail}</li>)}
@@ -612,17 +613,19 @@ function EndpointCard({endpoint,data,csrf,onEdit,refreshed}: {endpoint:Endpoint;
       <p className={endpoint.test_ok===false?'field-error':'muted small'} role={endpoint.test_ok===false?'alert':undefined}>
         <strong>Connectivity:</strong> {endpoint.generation?.connection_error||endpoint.test_text}{endpoint.tested&&` · ${endpoint.tested}`}
       </p>
-      {endpoint.generation?.tuning
-        ? <TuningPanel endpoint={endpoint} report={endpoint.generation.tuning} csrf={csrf} applying={testing==='apply'} onApplyStart={()=>setTesting('apply')}/>
-        : endpoint.generation&&<div className={endpoint.generation.status==='passed'?'model-test-passed':'model-test-error'}
-          role={endpoint.generation.status==='passed'?'status':'alert'}>
-          <strong>Test prompt: {endpoint.generation.status==='passed'?'Passed':endpoint.generation.status==='failed'?'Failed':'Not run'}</strong>
-          <p>Prompt: <code>Reply with the single word OK.</code></p>
-          {endpoint.generation.message&&<p>{endpoint.generation.message}</p>}
-          {endpoint.generation.code&&<p>Support code: <code>{endpoint.generation.code}</code></p>}
-          {endpoint.generation.response&&<><p>Model response:</p><pre>{endpoint.generation.response}</pre></>}
-          {endpoint.generation.shortened&&<p>The displayed response was shortened.</p>}
-        </div>}
+      {endpoint.generation && !endpoint.generation.tuning && <div className={endpoint.generation.status==='passed'?'model-test-passed':'model-test-error'}
+        role={endpoint.generation.status==='passed'?'status':'alert'}>
+        <strong>Test prompt: {endpoint.generation.status==='passed'?'Passed':endpoint.generation.status==='failed'?'Failed':'Not run'}</strong>
+        <p>Prompt: <code>Reply with the single word OK.</code></p>
+        {endpoint.generation.message&&<p>{endpoint.generation.message}</p>}
+        {endpoint.generation.code&&<p>Support code: <code>{endpoint.generation.code}</code></p>}
+        {endpoint.generation.response&&<><p>Model response:</p><pre>{endpoint.generation.response}</pre></>}
+        {endpoint.generation.shortened&&<p>The displayed response was shortened.</p>}
+      </div>}
+      {(endpoint.tuning?.report ?? endpoint.generation?.tuning) && <TuningPanel
+        endpoint={endpoint} report={(endpoint.tuning?.report ?? endpoint.generation?.tuning)!}
+        tested={endpoint.tuning?.tested ?? endpoint.tested} csrf={csrf}
+        applying={testing==='apply'} onApplyStart={()=>setTesting('apply')}/>}
     </section>
     <div className="model-card-tests">
       <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(testing)event.preventDefault();else setTesting('model');}}>
@@ -738,6 +741,10 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         const savedId=String(answer?.saved_key||'');
         const savedKey=box==='model-key-add-section'&&savedId
           ?next?.model_keys?.find(item=>item.id===savedId&&!beforeKeys.has(item.id)):undefined;
+        const boxEndpoint=box.startsWith('model-box-endpoint-')
+          ?setup.endpoints.find(item=>'model-box-endpoint-'+item.id===box):undefined;
+        const revised=boxEndpoint&&!failed
+          ?next?.endpoints.find(item=>!before.has(item.id)&&item.registration_label===boxEndpoint.registration_label):undefined;
         if(box==='model-box-add')setForm(value=>({generation:value.generation+1,draft:null,editing:undefined}));
         if(savedKey){
           target.reset();
@@ -747,6 +754,9 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
           const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;
           setNotice({text:`Model ${saved.label} ${editing?'saved':'added'}.`,box:'model-box-endpoint-'+saved.id,error:false});
           openAfterRender.current='model-box-endpoint-'+saved.id;
+        }else if(revised){
+          setNotice({text,box:'model-box-endpoint-'+revised.id,error:false});
+          openAfterRender.current='model-box-endpoint-'+revised.id;
         }else if(savedKey){
           setNotice({text:text||`Key ${savedKey.name} added.`,box:'model-key-'+savedKey.id,error:false});
           openAfterRender.current='model-key-'+savedKey.id;
