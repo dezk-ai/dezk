@@ -867,7 +867,7 @@ WAKE_SPACING = .5
 
 def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8, idle_poll_seconds=3., read_bound_seconds=30.,
                in_flight_read_seconds=1., manual_handoff=None, attachments=None, max_member_streams=MEMBER_STREAMS,
-               typing_warmup=None, wake_listener=None):
+               typing_warmup=None, wake_listener=None, speech=None):
     """Mount before the shell proxy; every operation requires published CSRF.
 
     ``max_streams`` bounds the open history streams of the whole edge: a
@@ -878,13 +878,19 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
 
     ``wake_listener`` returns a connection that listens for runtime change
     notices. While it is connected, an idle stream checks the login
-    at each tick but reads only after a notice for its member or room."""
+    at each tick but reads only after a notice for its member or room.
+
+    ``speech`` sends one part of a reply's speech text to the web application's provider voice route (ADR 0305
+    slice 2, ``scripts/desktop_edge.speech_sender``) and answers its status, content type and body; None serves no
+    provider voice."""
     if type(max_streams) is not int or max_streams < 1:
         raise ValueError('max_streams must be a positive integer')
     if type(max_member_streams) is not int or max_member_streams < 1:
         raise ValueError('max_member_streams must be a positive integer')
     if manual_handoff is not None and not callable(manual_handoff):
         raise ValueError('Invalid manual desktop handoff.')
+    if speech is not None and not callable(speech):
+        raise ValueError('Invalid speech sender.')
     # The idle signature poll and the bound on a missed signal (2026-09-14
     # values); a qualification may set the earlier 0.5 s and 10 s to load the
     # content service as twenty idle pages once did (ADR 0056 acceptance).
@@ -1638,6 +1644,52 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
             **headers, 'Content-Type': 'application/octet-stream', 'X-File-Type': kind,
             'X-File-Name': quote(name, safe=''),
             'Content-Disposition': "attachment; filename*=UTF-8''" + quote(name, safe='')})
+    async def speech_part(request):
+        """ADR 0305 slice 2: the MP3 audio of one part of an agent reply in the member's own conversation, in the
+        company's provider voice. The edge authorizes the member and the conversation as a history read does; a
+        conversation or a reply that is not the member's is not found. The speech text comes from the stored reply,
+        never from the page, so the provider gets only text that the member can read. The web application reserves
+        audit, checks the allowance and calls the provider (``tenancy.voice_settings.speech_speak``). These are
+        application guards, not a boundary."""
+        from .speech_output import AUDIO_TYPE, MAX_PARTS, reply_text, speech_parts, speech_text
+        headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
+        cookie, source = await authenticate(request)
+        if speech is None:
+            raise web.HTTPNotFound(headers=headers)
+        values = await body(request, ({'conversation', 'message', 'part'},))
+        try:
+            identifier(values['conversation'])
+            identifier(values['message'])
+            if type(values['part']) is not int or not 0 <= values['part'] < MAX_PARTS:
+                raise ProviderDenied('Invalid speech part.')
+        except ProviderDenied:
+            raise web.HTTPBadRequest(headers=headers) from None
+        try:
+            await database_task(coordinator.admit, source, ADMISSION_CAPABILITIES['history'])
+            turns = await database_task(coordinator.gateway.history, cookie, values['conversation'])
+        except (FreshnessUnavailable, TimeoutError):
+            raise web.HTTPServiceUnavailable(headers={**headers, 'Retry-After': '1'}) from None
+        except (ProviderDenied, OSError, ValueError, sqlite3.Error):
+            raise web.HTTPNotFound(headers=headers) from None
+        turn = next((item for item in turns if isinstance(item, dict) and item.get('message') == values['message']),
+                    None) if isinstance(turns, list) else None
+        parts = speech_parts(speech_text(reply_text(turn)))[:MAX_PARTS]
+        if values['part'] >= len(parts):
+            raise web.HTTPNotFound(headers=headers)
+        try:
+            status, kind, data = await speech(request, {'conversation': values['conversation'],
+                                                        'message': values['message'], 'part': values['part'],
+                                                        'text': parts[values['part']]})
+        except (OSError, TimeoutError):
+            raise web.HTTPServiceUnavailable(headers={**headers, 'Retry-After': '1'}) from None
+        if status == 200 and kind != AUDIO_TYPE:
+            raise web.HTTPBadGateway(headers=headers)
+        # The web application's refusal is plain JSON with one sentence for the member.
+        if status != 200 and not kind.startswith('application/json'):
+            raise web.HTTPBadGateway(headers=headers)
+        return web.Response(status=status, body=data, headers={**headers, 'Content-Type': kind,
+                                                                'X-Speech-Parts': str(len(parts))})
+
     async def sweep_attachments(app):
         # ADR 0141: an upload never sent with a message is deleted after an hour.
         async def sweep():
@@ -1665,6 +1717,7 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
     app.router.add_post('/chat/attachments', upload)
     app.router.add_post('/chat/files', shown)
     app.router.add_post('/chat/room-files', room_file_upload)
+    app.router.add_post('/chat/speech', speech_part)
     app.router.add_post('/chat/api/{action}', handle)
     # The coordinator follows owner notices through this same listener.
     return hub

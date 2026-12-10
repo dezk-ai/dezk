@@ -56,8 +56,11 @@ MODEL_KEY_REASONS = ("model.respond", "model.test")
 # Like `model.test` it has no dispatch and no round: the key store admits it to the tester identity (or the
 # registrar where no tester runs), and the authority admits only the tenant's current binding.
 SPEECH_KEY_REASON = "speech.transcribe"
+# ADR 0305 slice 2: one part of a reply's speech text, spoken by the registry process with the company's chosen key.
+# It has the same admission as `speech.transcribe`.
+SPEECH_OUTPUT_KEY_REASON = "speech.speak"
 # The reasons of a key read with no dispatch for the registry process.
-REGISTRY_KEY_REASONS = ("model.test", SPEECH_KEY_REASON)
+REGISTRY_KEY_REASONS = ("model.test", SPEECH_KEY_REASON, SPEECH_OUTPUT_KEY_REASON)
 # ADR 0045 amendment 2026-10-02: the independent reviewer resolves the
 # tenant's current key for one admitted review of that tenant's run. Only the
 # reviewer identity may present this reason, and it may present no other.

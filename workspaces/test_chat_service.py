@@ -552,11 +552,16 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         from .chat_attachments import AttachmentSpool
         spool = AttachmentSpool(Path(self.directory.name) / 'attachments')
         app = web.Application(client_max_size=65536)
-        mount_chat(app, self.coordinator, 'https://chat.test', idle_poll_seconds=.1, attachments=spool)
+        sent, refusals = [], []
+        async def speech(request, payload):
+            sent.append(payload)
+            return refusals.pop(0) if refusals else (200, 'audio/mpeg', b'ID3 audio')
+        mount_chat(app, self.coordinator, 'https://chat.test', idle_poll_seconds=.1, attachments=spool, speech=speech)
         client = TestClient(TestServer(app))
         await client.start_server()
         self.addAsyncCleanup(client.close)
         headers = {'Origin': 'https://chat.test', 'Cookie': 'sessionid=' + self.cookie, 'X-CSRFToken': self.csrf}
+        await self.check_speech_parts(client, headers, sent, refusals)
         # ADR 0295: each delivery writes one read record before its bytes; a refused record sends none.
         delivered, refuse = [], []
         class Audit:
@@ -617,6 +622,43 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                                             headers=headers)).status, 404)
         self.assertEqual((await client.post('/chat/files', json={**values, 'extra': 1},
                                             headers=headers)).status, 400)
+
+    async def check_speech_parts(self, client, headers, sent, refusals):
+        """ADR 0305 slice 2: Listen with the company voice. The edge reads the reply from the login's own
+        conversation, makes its speech text and parts, and sends one part to the web application; the page names the
+        reply and the part, never the text. A reply that is not the login's, not complete, or past its parts is not
+        found, with nothing sent."""
+        reply, running = str(uuid4()), str(uuid4())
+        def history(cookie, conversation):
+            if cookie != self.cookie or conversation != self.conversation:
+                raise ProviderDenied('Conversation not found.')
+            return [{'message': reply, 'outcome': 'completed',
+                     'chunks': ['Read https://example.com/a first. ', 'Then this sentence follows. ' * 20]},
+                    {'message': running, 'outcome': 'incomplete', 'chunks': ['Working.']}]
+        self.coordinator.gateway.history = history
+        values = {'conversation': self.conversation, 'message': reply, 'part': 0}
+        response = await client.post('/chat/speech', json=values, headers=headers)
+        self.assertEqual((response.status, response.headers['Content-Type'], response.headers['X-Speech-Parts'],
+                          await response.read()), (200, 'audio/mpeg', '2', b'ID3 audio'))
+        self.assertTrue(sent[-1]['text'].startswith('Read first. Then this sentence follows. Then this sentence'))
+        self.assertEqual({key: sent[-1][key] for key in ('conversation', 'message', 'part')}, values)
+        self.assertEqual((await client.post('/chat/speech', json={**values, 'part': 1}, headers=headers)).status, 200)
+        count = len(sent)
+        other_cookie, other_conversation = self.login({**self.owner, 'subject': str(uuid4())})
+        for body, extra, status in (({**values, 'part': 2}, {}, 404), ({**values, 'message': running}, {}, 404),
+                                    ({**values, 'conversation': str(uuid4())}, {}, 404),
+                                    ({**values, 'conversation': other_conversation},
+                                     {'Cookie': 'sessionid=' + other_cookie, 'X-CSRFToken': 'y' * 32}, 404),
+                                    ({**values, 'part': 'x'}, {}, 400), ({**values, 'text': 'Say this.'}, {}, 400),
+                                    (values, {'X-CSRFToken': 'wrong'}, 403)):
+            with self.subTest(body=body, extra=list(extra)):
+                self.assertEqual((await client.post('/chat/speech', json=body, headers={**headers, **extra})).status, status)
+        self.assertEqual(len(sent), count)
+        # The web application's plain refusal passes; an answer that is neither audio nor a refusal does not.
+        refusals.extend([(429, 'application/json', b'{"error": "allowance"}'), (200, 'text/html', b'<p>')])
+        refused = await client.post('/chat/speech', json=values, headers=headers)
+        self.assertEqual((refused.status, await refused.json()), (429, {'error': 'allowance'}))
+        self.assertEqual((await client.post('/chat/speech', json=values, headers=headers)).status, 502)
 
     async def test_conversation_file_reads_are_closed_and_owner_scoped(self):
         """ADR 0178 file versions and the ADR 0189 conversation file list."""
@@ -2243,10 +2285,14 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         await asyncio.wait_for(response.read(), 4)
 
     async def test_unmounted_chat_routes_never_forward_bodies_to_django(self):
-        from scripts.desktop_edge import mount_shell
-        received = []
+        from types import SimpleNamespace
+        from scripts.desktop_edge import mount_shell, speech_sender
+        received, headers = [], []
         async def backend(request):
             received.append(await request.read())
+            headers.append(dict(request.headers))
+            if request.path == '/api/speech/speak':
+                return web.Response(body=b'ID3 audio', content_type='audio/mpeg')
             return web.Response(text='shell')
         upstream = web.Application()
         upstream.router.add_route('*', '/{path:.*}', backend)
@@ -2258,11 +2304,25 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         client = TestClient(TestServer(edge))
         await client.start_server()
         self.addAsyncCleanup(client.close)
-        for route in ('/chat/api', '/chat/api/submit', '/chat/api/stream', '/chat/api/unknown'):
-            response = await client.post(route, json={'text': 'synthetic-private-sentinel'})
+        # ADR 0305 slice 2: a browser never reaches the provider voice route, with or without the edge's header.
+        for route in ('/chat/api', '/chat/api/submit', '/chat/api/stream', '/chat/api/unknown', '/api/speech/speak'):
+            response = await client.post(route, json={'text': 'synthetic-private-sentinel'},
+                                         headers={'X-Dezk-Speech-Edge': '1'})
             self.assertEqual(response.status, 404)
         self.assertEqual(received, [])
         self.assertEqual((await client.get('/')).status, 200)
+        self.assertNotIn('X-Dezk-Speech-Edge', headers[-1])
+        # Only the chat edge's sender reaches it, with the member's session, token and origin and its own header.
+        member = SimpleNamespace(headers={'Cookie': 'sessionid=s', 'X-CSRFToken': 't', 'Origin': 'https://chat.test',
+                                          'X-Other': 'dropped'}, host='chat.test', remote='127.0.0.1')
+        part = {'conversation': 'c', 'message': 'm', 'part': 0, 'text': 'Hello.'}
+        answer = await speech_sender(str(server.make_url('/')), trusted_client_header='')(member, part)
+        self.assertEqual(answer, (200, 'audio/mpeg', b'ID3 audio'))
+        self.assertEqual(json.loads(received[-1]), part)
+        self.assertEqual({key: headers[-1].get(key) for key in ('Cookie', 'X-CSRFToken', 'Origin', 'X-Dezk-Speech-Edge',
+                                                                 'X-Other')},
+                         {'Cookie': 'sessionid=s', 'X-CSRFToken': 't', 'Origin': 'https://chat.test',
+                          'X-Dezk-Speech-Edge': '1', 'X-Other': None})
 
     async def test_shell_edge_preserves_only_closed_recovery_referrer_policies(self):
         from scripts.desktop_edge import mount_shell

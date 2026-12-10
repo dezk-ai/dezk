@@ -54,3 +54,32 @@ export function voiceProviderOf(keyProvider: string | undefined, url: string): s
   const found = VOICE_PROVIDERS.find(item => item.url && item.url.toLowerCase() === normalized);
   return found ? found.id : 'own';
 }
+
+/* ADR 0305 slice 2: speech output templates for the company voice of Admin › Voice. Each named template keeps its
+ * provider URL fixed and suggests the models and voices of POST .../audio/speech with MP3 output. */
+export type VoiceOutputProvider = VoiceProvider & {voices: string[]};
+
+export const VOICE_OUTPUT_PROVIDERS: VoiceOutputProvider[] = [
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    keyProvider: 'openai-api',
+    url: 'https://api.openai.com',
+    help: 'Uses your company’s OpenAI API key.',
+    models: [
+      {id: 'gpt-4o-mini-tts', label: 'GPT-4o Mini TTS'},
+      {id: 'tts-1', label: 'TTS-1 (fast)'},
+      {id: 'tts-1-hd', label: 'TTS-1 HD (highest quality)'},
+    ],
+    voices: ['alloy', 'ash', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer'],
+  },
+  {
+    id: 'own',
+    label: 'Self-hosted or other OpenAI-compatible server',
+    keyProvider: 'openai',
+    url: '',
+    help: 'Any server implementing /v1/audio/speech with MP3 audio (for example Kokoro-FastAPI or Speaches).',
+    models: [],
+    voices: [],
+  },
+];

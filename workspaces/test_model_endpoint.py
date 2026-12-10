@@ -876,11 +876,72 @@ class RegistryTestActionTests(TestCase):
         self.assertEqual(core.handle(request, 1001), {'outcome': 'failed', 'failure': 'busy'})
         core.clips.release(); core.clips.release()
         self.assertEqual(len(custody.requests), resolves)
+        self.check_speech_output(core, custody, endpoint, Speech)
+        posts = len(Speech.posts)
         custody.retire()
         self.assertEqual(core.handle(request, 1001), {'outcome': 'failed', 'failure': 'key-unavailable'})
+        speak = {'action': 'speak', 'tenant': self.tenant, 'endpoint': endpoint, 'text': 'Hello.', 'voice': 'nova'}
+        self.assertEqual(core.handle(speak, 1001), {'outcome': 'failed', 'failure': 'key-unavailable'})
         self.assertEqual(len(Speech.posts), posts)
         self.assertGreater(core.peer_request_limit(1001), 4 * MAX_CLIP_BYTES // 3)
         self.assertIsNone(core.peer_request_limit(0))
+
+
+    def check_speech_output(self, core, custody, endpoint, Speech):
+        """ADR 0305 slice 2: the control plane's identity sends one part of a reply's speech text, the voice and the
+        company's speech endpoint; the registry resolves the key under `speech.speak`, posts JSON to /v1/audio/speech
+        with a bearer key, and answers MP3 audio or a fixed failure class. The speech text follows the page's rules."""
+        from .speech_output import (MAX_AUDIO_BYTES, PART_CHARS, answer_checked, reply_text, speak, speech_parts,
+                                    speech_text, spoken_seconds)
+        # The page's own example reply (frontend/tests/chat.spec.ts) gives the same speech text here.
+        reply = ('Your **Q3 invoice run** finished:\n\n```python\ntotal += Decimal(row["amount"])\n```\n\n~~~sh\n'
+                 'rm -rf build_dir\n~~~\n\n| Region | Orders |\n|---|---|\n| North | 1,204 |\n\nSaved as '
+                 '`reports/q3_v2.csv`, log at https://example.com/logs/7f3a9c \U0001f4de. The deploy hash was 4e1c9b2a7d. '
+                 + 'This sentence is long enough to need its own part of the speech. ' * 9)
+        text = speech_text(reply)
+        self.assertTrue(text.startswith('Your Q3 invoice run finished. Region, Orders. Saved as, log at. '
+                                        'The deploy hash was. This sentence'))
+        parts = speech_parts(text)
+        self.assertEqual((len(parts), max(map(len, parts)) <= PART_CHARS, ' '.join(parts)), (2, True, text))
+        self.assertEqual((spoken_seconds('a' * 31), spoken_seconds('Hi.')), (3, 1))
+        # Only a completed or unverified reply is spoken, without the draft the agent set aside.
+        self.assertEqual([reply_text(turn) for turn in ({'outcome': 'completed', 'chunks': ['draft ', 'Answer.'], 'set_aside': 1},
+                                                       {'outcome': 'incomplete', 'chunks': ['Working.']}, None)],
+                         ['Answer.', '', ''])
+        audio = b'ID3\x04' + b'\x00' * 64
+        speak_request = {'action': 'speak', 'tenant': self.tenant, 'endpoint': endpoint, 'text': parts[0], 'voice': 'nova'}
+        Speech.answers.append((200, audio))
+        answer = core.handle(speak_request, 1001)
+        self.assertEqual(answer_checked(answer), {'outcome': 'succeeded', 'audio': audio})
+        path, authorization, body = Speech.posts[-1]
+        self.assertEqual((path, authorization), ('/v1/audio/speech', 'Bearer sk-speech-company'))
+        self.assertEqual(json.loads(body), {'model': 'whisper-1', 'input': parts[0], 'voice': 'nova', 'response_format': 'mp3'})
+        self.assertEqual(custody.requests[-1]['reason'], 'speech.speak')
+        # A provider answer that is not MP3 audio, too large, or a refusal maps to one failure class.
+        for status, data, kind in ((401, b'{}', 'key-refused'), (400, b'{}', 'refused'), (200, b'{"text": "x"}', 'malformed'),
+                                   (200, b'ID3' + bytes(MAX_AUDIO_BYTES), 'malformed')):
+            Speech.answers.append((status, data))
+            with self.subTest(status=status, size=len(data)):
+                self.assertEqual(answer_checked(core.handle(speak_request, 1001)), {'outcome': 'failed', 'failure': kind})
+        # The exchange and its deadline are the dictation clip's (checked above); a refused key never reaches it.
+        self.assertEqual(speak(endpoint, 'Hello.', 'nova', ''), {'outcome': 'failed', 'failure': 'key-unavailable'})
+        # The registry answer is MP3 audio within its bound; anything else is refused.
+        for value in ({'outcome': 'succeeded', 'audio': base64.b64encode(b'RIFF').decode()},
+                      {'outcome': 'succeeded', 'audio': '%%'}, {'outcome': 'failed', 'failure': 'other'}):
+            with self.subTest(value=value), self.assertRaises(ProviderDenied):
+                answer_checked(value)
+        posts = len(Speech.posts)
+        # Only the tester speaks; the part is bounded; the voice is a plain name; parts share the clips' bound.
+        for bad, uid in ((speak_request, 0), ({**speak_request, 'text': 'x' * (PART_CHARS + 1)}, 1001),
+                         ({**speak_request, 'text': ' '}, 1001), ({**speak_request, 'voice': 'a voice'}, 1001),
+                         ({**speak_request, 'extra': 1}, 1001),
+                         ({**speak_request, 'endpoint': {**endpoint, 'provider': 'anthropic'}}, 1001)):
+            with self.subTest(bad=list(bad)[-1], uid=uid), self.assertRaises(ProviderDenied):
+                core.handle(bad, uid)
+        core.clips.acquire(); core.clips.acquire()
+        self.assertEqual(core.handle(speak_request, 1001), {'outcome': 'failed', 'failure': 'busy'})
+        core.clips.release(); core.clips.release()
+        self.assertEqual(len(Speech.posts), posts)
 
 
 class EndpointCredentialPathTests(TestCase):

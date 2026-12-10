@@ -1,7 +1,7 @@
 # ADR 0305: Voice Dictation on the Host and Read-Aloud in the Browser
 
 - Status: Accepted on 2026-12-09 by the product owner; the owner answered its open decisions on 2026-12-05 (section "Owner decisions"), and amended by the owner decisions of 2026-12-06 (section "Owner decisions of 2026-12-06")
-- Implementation: slice 1 is merged; slices 2 to 4 are not built (section "Slices")
+- Implementation: slices 1 and 2 are merged; slices 3 and 4 are not built (section "Slices")
 - Date: 2026-12-05
 - Decision owners: Product owner, model and agent lane, control plane lane
 - Issue: An internal issue
@@ -223,6 +223,42 @@ They do not change the decisions above, except where a note says so.
 - Admin "Voice" offers speech provider and model templates, as Admin "Models" does: OpenAI, Groq, and a self-hosted or other OpenAI-compatible server.
   A named template keeps its endpoint fixed, and the page shows the exact destination before Save.
 
+### Implementation notes (slice 2)
+
+These notes record the choices of the provider speech output for "Listen" and "Auto-read replies".
+They add to section 4 and do not change the other decisions.
+
+- A company administrator chooses the "Company voice" in Admin "Voice": a speech provider, a key, a speech model and a voice name.
+  It is off by default.
+  Its key, server URL and model follow the rules of the dictation key in section 2, with a separate key and URL, so a company can use one provider for dictation and another for speech.
+  The voice name is 1 to 64 letters, digits and the characters `_ . : -`.
+- Admin "Voice" offers an OpenAI template (`gpt-4o-mini-tts`, `tts-1`, `tts-1-hd` and the OpenAI voices) and a self-hosted or other OpenAI-compatible server that serves `/v1/audio/speech` with MP3 audio.
+- When the company voice is on and can work, "Listen" and "Auto-read replies" play its audio in place of a browser voice, whatever the "Browser voices" setting is.
+  When the key has no current version or the company's allowed model origins do not permit the server, the page uses the browser voices again.
+- The page never sends the reply text.
+  The page names the conversation, the reply and a part number to the chat edge (`POST /chat/speech`).
+  The chat edge authorizes the member and the conversation as a history read does, reads the reply from the member's own conversation, and makes its speech text with the rules of section 4.
+  A conversation or reply that is not the member's, a reply that is not complete, and a part past the end are not found.
+  So the provider gets only text that the member can read in Dezk, and the route cannot speak other text.
+- The speech text is cut into sentence parts of at most 400 characters.
+  The page asks for the first part and, while a part plays, for the next part, so the audio starts soon and the parts play in order.
+- The chat edge sends one part to the web application route `POST /api/speech/speak` with the member's session.
+  The edge's proxy refuses that path from a browser, and only the edge sets its header; this is an application guard.
+- The web application route has the order of a clip: the member and the company setting, the part's shape, the audit reservation, the allowance, the registry call, and the exact outcome.
+  The outcome names the conversation, the reply, the part, the endpoint, the model, the voice, the key version, the text size, the estimated seconds, the audio size and the failure class.
+  It holds no text and no audio.
+- The model-selection registry sends the part with the company key under the new key reason `speech.speak`, which has the admission of `speech.transcribe`.
+  It asks for MP3 audio, takes only an answer that starts as MP3 audio, and refuses an answer larger than 2 MiB.
+  The provider deadline is 30 seconds, as for a clip.
+  Dictation clips and speech parts share the registry's limit of two provider calls at once; a third call is `busy`.
+- The allowance unit is the estimated spoken second: the part's characters divided by 15, rounded up, at least 1 second (about 150 words a minute).
+  The edition's allowance part reserves these seconds before the call and gives them back when no provider call took place, as for a clip.
+  Dictated and spoken seconds count against the same daily allowance (`SpeechSetting.daily_minutes`) and the same use of the day (`SpeechUsage`), and the usage report shows them together as speech minutes.
+- The page plays the audio with one audio element.
+  The tap and stop rules of section 4 apply: a tap on "Send" or turning Auto-read on plays a short silent sound to unlock the element on a phone, and speech stops for the microphone, typing, a switch of conversation, "Stop reading", a hidden page and leaving the page.
+  The member's speed choice sets the playback rate.
+  A refusal shows its plain sentence beside the "Listen" control.
+
 ## Control classification
 
 - The member and conversation check of the route is an application guard.
@@ -302,7 +338,10 @@ A realtime conversation mode stays slice 4, after its own decision record.
 - A clip over 120 seconds or 4 MiB, or in another container, is refused before the provider is called.
 - The model request of a sent dictated message contains text only.
 - The app pages send `Permissions-Policy: microphone=(self)`.
-- "Listen" on a reply makes no request from the page to Dezk or a provider.
+- "Listen" on a reply makes no request from the page to Dezk or a provider when the company uses browser voices.
+- With the company voice, "Listen" sends the conversation, the reply and the part number, never the text; the chat edge reads the reply from the member's own conversation, and a reply of another member or company is not found.
+- A part of speech output reserves audit and the estimated spoken seconds before the provider call, records one outcome with no text and no audio, and is refused before the provider call when the company voice is off or the allowance is used.
+- A browser cannot reach the web application's speech output route.
 - The default voice is a local voice in the browser language when one exists, and the voice list marks each online voice.
 - With "Browser voices" set to "Local only", the page offers no online voice; with "Off", it shows no "Listen" and no "Auto-read replies".
 - With "Auto-read replies" on, a reply that completes in the open conversation is spoken in parts with its code blocks and URLs silent, a reply in the history or another conversation is not spoken, and pressing the microphone button stops the speech before recording starts.

@@ -8,7 +8,11 @@
  * The member's voice, speed and Auto-read choice are a preference of this browser, kept under the member's own
  * local storage key; the server keeps none of them.
  * Speech stops when the member records, types, switches conversation, presses Stop reading, or leaves the page.
- * A browser speaks only after a tap on the page, so turning Auto-read on and each Send start an empty utterance. */
+ * A browser speaks only after a tap on the page, so turning Auto-read on and each Send start an empty utterance.
+ *
+ * Slice 2: a company can choose its provider voice instead. Then Listen and Auto-read play audio that the host makes
+ * from the stored reply with the company's key, one part after another (platformSpeechRead, /chat/speech), under the
+ * same stop and tap rules; the browser voices are not used. The host, not this page, decides the text it speaks. */
 import {createRoot} from 'react-dom/client';
 import {useSyncExternalStore} from 'react';
 import {FENCE_OPEN, fenceCloses} from './markdown';
@@ -23,7 +27,11 @@ export const PART_CHARS = 200;
 export const RATES = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
 
 let policy: BrowserVoices = 'off', owner = '', generation = 0, speaking: string | null = null;
-type Reply = {text: string; key: string};
+// Slice 2: the company's provider voice reads replies in place of a browser voice.
+let provider = false;
+// The plain sentence of the last provider reading that failed, shown beside its Listen control.
+let problem: {key: string; text: string} | null = null;
+type Reply = {text: string; key: string; conversation: string};
 // The automatic replies of the open conversation, in the order they completed, and the one that is spoken now.
 let queue: Reply[] = [];
 let automatic: Reply | null = null;
@@ -155,19 +163,21 @@ export function chosenVoice(): SpeechSynthesisVoice | null {
   return voices.find(voice => voice.voiceURI === saved) || defaultVoice(voices);
 }
 
-export function setReadAloudCompany(value: BrowserVoices | undefined, member: string) {
+export function setReadAloudCompany(value: BrowserVoices | undefined, member: string, providerVoice = false) {
   const next = value === 'local_only' || value === 'local_and_online' ? value : 'off';
-  if (next === policy && member === owner) return;
-  policy = next; owner = member;
-  if (policy === 'off') stopReading();
+  if (next === policy && member === owner && providerVoice === provider) return;
+  if (providerVoice !== provider) stopReading();
+  policy = next; owner = member; provider = providerVoice;
+  if (!readAloudOffered()) stopReading();
   changed();
 }
 
 /* Whether this page offers read-aloud: the browser has speech synthesis, the company allows browser voices, and at
  * least one allowed voice exists. */
 /* Whether this browser has speech synthesis at all. */
-export function readAloudSupported() { return synth !== null; }
-export function readAloudOffered() { return offeredVoices().length > 0; }
+export function readAloudSupported() { return synth !== null || provider; }
+export function readAloudOffered() { return provider || offeredVoices().length > 0; }
+export function providerVoice() { return provider; }
 /* Voice mode (dictation.tsx) reads each reply too, whatever the member's saved Auto-read choice. */
 let modeReads = false;
 export function autoRead() { return readAloudOffered() && (modeReads || preferences().auto === true); }
@@ -185,10 +195,62 @@ function afterAutomatic(auto: boolean) { if (auto && speaking === null && !queue
 
 function cancelSpeech() {
   automatic = null;
-  if (!synth) return;
   generation++;
-  if (speaking !== null || synth.speaking || synth.pending) synth.cancel();
+  stopAudio();
+  if (synth && (speaking !== null || synth.speaking || synth.pending)) synth.cancel();
   if (speaking !== null) { speaking = null; changed(); }
+}
+
+/* Slice 2: one audio element plays every part, so the tap that unlocked it on a phone serves the replies after it. */
+let player: HTMLAudioElement | null = null, fetching: AbortController | null = null;
+// A short silent sound that a tap plays to unlock the audio element (iOS plays audio only after a tap).
+const SILENCE = 'data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA==';
+function audioElement() {
+  if (!player && typeof Audio !== 'undefined') player = new Audio();
+  return player;
+}
+function stopAudio() {
+  fetching?.abort(); fetching = null;
+  if (player) {
+    player.onended = player.onerror = null;
+    player.pause();
+    if (player.src.startsWith('blob:')) URL.revokeObjectURL(player.src);
+    player.removeAttribute('src');
+  }
+}
+type SpeechRead = (values: {conversation: string; message: string; part: number}, signal?: AbortSignal) =>
+  Promise<{audio: Blob; parts: number}>;
+
+/* The parts of a reply in the provider voice, one after another; the next part is asked for while one plays. */
+function playProvider(reply: Reply, auto: boolean, mine: number) {
+  const read = (window as any).platformSpeechRead as SpeechRead | undefined, element = audioElement();
+  const controller = new AbortController();
+  fetching = controller;
+  const ask = (part: number) => read
+    ? read({conversation: reply.conversation, message: reply.key, part}, controller.signal)
+    : Promise.reject(new Error('Listen is unavailable. Reload this page.'));
+  const finish = (failure?: string) => {
+    if (generation !== mine) return;
+    if (failure) problem = {key: reply.key, text: failure};
+    fetching = null; speaking = null; automatic = null; changed();
+    nextReply();
+    afterAutomatic(auto);
+  };
+  const playPart = (part: number, pending: ReturnType<typeof ask>) => {
+    pending.then(({audio, parts}) => {
+      if (generation !== mine || !element) return;
+      const following = part + 1 < parts ? ask(part + 1) : null;
+      // The next part is asked for now; a failure of it shows only when its turn comes.
+      following?.catch(() => undefined);
+      if (element.src.startsWith('blob:')) URL.revokeObjectURL(element.src);
+      element.src = URL.createObjectURL(audio);
+      element.playbackRate = preferences().rate || 1;
+      element.onended = () => { if (generation === mine) { if (following) playPart(part + 1, following); else finish(); } };
+      element.onerror = () => finish('The reply could not be played. Try again.');
+      element.play().catch(() => finish('Tap Listen to hear the reply.'));
+    }).catch((error: Error) => { if (generation === mine && error?.name !== 'AbortError') finish(error?.message || 'The reply could not be read aloud. Try again.'); });
+  };
+  playPart(0, ask(0));
 }
 
 /* Stop: the reply that is spoken now and every automatic reply that waits. */
@@ -201,6 +263,14 @@ export function stopReading(byMember = false) {
 
 function play(reply: Reply, auto: boolean) {
   cancelSpeech();
+  if (problem) { problem = null; changed(); }
+  if (provider) {
+    if (!speechText(reply.text)) { if (auto) { nextReply(); afterAutomatic(auto); } return; }
+    const mine = generation;
+    speaking = reply.key; automatic = auto ? reply : null; changed();
+    playProvider(reply, auto, mine);
+    return;
+  }
   const voice = chosenVoice(), parts = speechParts(speechText(reply.text));
   if (!synth || !voice || !parts.length) { if (auto) { nextReply(); afterAutomatic(auto); } return; }
   const mine = ++generation, rate = preferences().rate || 1;
@@ -221,10 +291,10 @@ function play(reply: Reply, auto: boolean) {
 }
 
 /* The member's Listen: this reply now, in place of any automatic reading. */
-export function speak(markdown: string, key: string) {
+export function speak(markdown: string, key: string, conversation = '') {
   queue = [];
   if (held) return;
-  play({text: markdown, key}, false);
+  play({text: markdown, key, conversation}, false);
 }
 
 /* While the microphone records, no reply is spoken, so none is recorded into a dictation; the queue waits. */
@@ -248,19 +318,25 @@ function nextReply() {
 /* A phone speaks only after a tap on the page, also for a reply that arrives later: an empty utterance in the tap
  * lets the next reply be spoken. */
 export function primeSpeech() {
+  if (provider) {
+    // Slice 2: the same rule for the provider voice: a silent sound in the tap unlocks the audio element.
+    const element = audioElement();
+    if (element && autoRead() && speaking === null) { element.src = SILENCE; element.play().catch(() => undefined); }
+    return;
+  }
   if (synth && autoRead() && speaking === null && !synth.speaking) synth.speak(new SpeechSynthesisUtterance(''));
 }
 
 /* A reply that completed in the open conversation; with Auto-read on, it is spoken after the replies that completed
  * before it. */
-export function readCompleted(markdown: string, key: string) {
+export function readCompleted(markdown: string, key: string, conversation = '') {
   if (!autoRead()) { replyRead(); return; }
-  queue.push({text: markdown, key});
+  queue.push({text: markdown, key, conversation});
   nextReply();
 }
 
-if (synth) {
-  synth.addEventListener?.('voiceschanged', changed);
+if (typeof document !== 'undefined') {
+  synth?.addEventListener?.('voiceschanged', changed);
   document.addEventListener('visibilitychange', () => {
     // A hidden page cuts the automatic reply, which starts again from its beginning when the page is in front.
     if (document.hidden) { const cut = automatic; cancelSpeech(); if (cut) queue.unshift(cut); return; }
@@ -271,17 +347,18 @@ if (synth) {
 
 function useReadAloud() {
   useSyncExternalStore(subscribe, () => version);
-  return {offered: readAloudOffered(), speaking, auto: readAloudOffered() && preferences().auto === true};
+  return {offered: readAloudOffered(), speaking, auto: readAloudOffered() && preferences().auto === true, problem};
 }
 
 /* "Listen" on an agent reply; while that reply is spoken it is "Stop reading". It makes no request. */
-export function ListenButton({text, message}: {text: string; message: string}) {
-  const {offered, speaking: current} = useReadAloud();
+export function ListenButton({text, message, conversation = ''}: {text: string; message: string; conversation?: string}) {
+  const {offered, speaking: current, problem: failed} = useReadAloud();
   if (!offered || !speechText(text)) return null;
-  const mine = current === message, online = chosenVoice()?.localService === false;
+  const mine = current === message, online = !provider && chosenVoice()?.localService === false;
   return <><button type="button" className="quiet small-button chat-listen" aria-pressed={mine}
     aria-label={online && !mine ? 'Listen with an online voice' : undefined}
-    onClick={() => mine ? stopReading(true) : speak(text, message)}>{mine ? 'Stop reading' : 'Listen'}</button>
+    onClick={() => mine ? stopReading(true) : speak(text, message, conversation)}>{mine ? 'Stop reading' : 'Listen'}</button>
+    {failed?.key === message && !mine && <small className="muted chat-listen-problem" role="status">{failed.text}</small>}
     {/* An online voice sends the text to the browser vendor; the member sees that at the control that starts it. */}
     {online && <small className="muted chat-listen-online" title="Your browser sends the reply text to the company that makes the browser. Account › Read aloud offers other voices.">
       online voice</small>}</>;
@@ -313,7 +390,7 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
     if (RUNNING_STATES.includes(turn.state || '') && turn.outcome === 'incomplete') { running.add(turn.message); continue; }
     if (!running.delete(turn.message)) continue;
     const text = replyText(turn);
-    if (text) readCompleted(text, turn.message);
+    if (text) readCompleted(text, turn.message, conversation);
   }
 }
 
@@ -327,11 +404,21 @@ export function mountReadAloudSettings(root: HTMLElement) {
 /* The Account page of the member's read-aloud choices on this device. */
 export function ReadAloudSettings() {
   const {offered, auto} = useReadAloud();
+  const autoBox = <label className="check read-aloud-auto"><input type="checkbox" id="read-aloud-auto" checked={auto}
+      onChange={event => { savePreferences({auto: event.target.checked}); if (event.target.checked) primeSpeech(); else stopReading(); }}/>
+      <span>Auto-read replies<small className="muted"> · reads each new reply in the open conversation when it is complete</small></span></label>;
+  const speed = <label className="read-aloud-row"><span>Speed</span>
+      <select id="read-aloud-rate" value={String(preferences().rate || 1)} onChange={event => savePreferences({rate: Number(event.target.value)})}>
+        {RATES.map(value => <option key={value} value={String(value)}>{value === 1 ? 'Normal' : `${value}×`}</option>)}</select></label>;
+  // Slice 2: the company voice has no voice list here; the company administrator chose it.
+  if (provider) return <section className="account-section read-aloud-settings" aria-label="Read aloud">
+    <p className="muted small" id="read-aloud-provider">Your company reads replies with its own voice service. Dezk sends the reply text to that service with your company's key. These choices stay on this device.</p>
+    {speed}{autoBox}</section>;
   if (!synth) return <p className="muted">This browser cannot read replies aloud.</p>;
   if (!offered) return <p className="muted">{policy === 'local_only'
     ? 'Your company allows only voices that speak on this device, and this device has none. Your device settings can add a voice.'
     : 'This browser has no voice to read replies aloud.'}</p>;
-  const voices = listedVoices(offeredVoices()), voice = chosenVoice(), rate = preferences().rate || 1;
+  const voices = listedVoices(offeredVoices()), voice = chosenVoice();
   return <section className="account-section read-aloud-settings" aria-label="Read aloud">
     <p className="muted small">Your browser reads replies with its own voice. These choices stay on this device.</p>
     <label className="read-aloud-row"><span>Voice</span>
@@ -339,11 +426,6 @@ export function ReadAloudSettings() {
         {voices.map(item => <option key={item.voiceURI} value={item.voiceURI}>
           {item.name} ({item.lang}){item.localService ? '' : ' · online'}</option>)}</select></label>
     {voice && !voice.localService && <p className="muted small" id="read-aloud-online">This is an online voice: your browser sends the reply text to the company that makes the browser. Choose a voice without “online” to keep the text on this device.</p>}
-    <label className="read-aloud-row"><span>Speed</span>
-      <select id="read-aloud-rate" value={String(rate)} onChange={event => savePreferences({rate: Number(event.target.value)})}>
-        {RATES.map(value => <option key={value} value={String(value)}>{value === 1 ? 'Normal' : `${value}×`}</option>)}</select></label>
-    <label className="check read-aloud-auto"><input type="checkbox" id="read-aloud-auto" checked={auto}
-      onChange={event => { savePreferences({auto: event.target.checked}); if (event.target.checked) primeSpeech(); else stopReading(); }}/>
-      <span>Auto-read replies<small className="muted"> · reads each new reply in the open conversation when it is complete</small></span></label>
+    {speed}{autoBox}
   </section>;
 }

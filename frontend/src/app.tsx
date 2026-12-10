@@ -167,7 +167,7 @@ export type Bootstrap = {
     // ADR 0178: the member holds the Activity viewer role.
     activity?: boolean;
     // ADR 0305: the browser voices that read-aloud may use; absent from an older server.
-    voice?: {browser_voices: BrowserVoices; dictation?: boolean};
+    voice?: {browser_voices: BrowserVoices; dictation?: boolean; provider_voice?: boolean};
   };
   // docs/editions.md (amendment of 2026-11-26): a web extension adds its own entries to the account, shell and notices parts
   // (tenancy.bootstrap_view.extended); only its modules read them.
@@ -311,7 +311,9 @@ function Account({data, csrf, page, setPage}: {data: Bootstrap; csrf: string; pa
   const sameName = name.trim().toLocaleLowerCase() === account.email.trim().toLocaleLowerCase();
   const version = data.about?.build?.version;
   const pages = extensionPages(), pageNames = accountPages();
-  const reads = Boolean(member && readAloudSupported() && data.shell.voice && data.shell.voice.browser_voices !== 'off');
+  // ADR 0305 slice 2: the company voice reads replies on any browser; otherwise the browser voices need speech synthesis.
+  const reads = Boolean(member && data.shell.voice && (data.shell.voice.provider_voice
+    || (readAloudSupported() && data.shell.voice.browser_voices !== 'off')));
   const dictates = Boolean(member && data.shell.voice?.dictation && dictationSupported());
   const shown: Record<string, boolean> = {appearance: Boolean(member), notifications: Boolean(data.shell.alerts && member),
     'read-aloud': Boolean(reads || dictates),
@@ -529,7 +531,8 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     [shell.pages, shell.page_publishing, shell, shell.file_sharing]);
   // ADR 0305: read-aloud follows the company's browser voice setting and keeps this member's choices apart.
   const voiceOwner = data.account.memberships.find(item => item.selected)?.id || '';
-  useEffect(() => setReadAloudCompany(shell.voice?.browser_voices, voiceOwner), [shell.voice?.browser_voices, voiceOwner]);
+  useEffect(() => setReadAloudCompany(shell.voice?.browser_voices, voiceOwner, Boolean(shell.voice?.provider_voice)),
+    [shell.voice?.browser_voices, voiceOwner, shell.voice?.provider_voice]);
   useEffect(() => setDictation(shell.voice?.dictation), [shell.voice?.dictation]);
   const csrf = options.csrf;
   const initial = parseRoute(location.hash);
