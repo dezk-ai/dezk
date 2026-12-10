@@ -43,12 +43,8 @@ People are names, such as `dana`. A name gives nobody access and sends nobody a 
 
 ## Prepare the helpers
 
-Do this before you run `plan.py` or the app. Never retype these files.
-
-Run the code below unchanged with `execute_code`.
-It copies a file only when its copy is missing or differs, and it copies all of them or none. When it cannot, it prints a line that starts with `Stop:`; then do not run it again.
-When you read this skill with `attached_skills.view`, set `tool = "attached_skills.view"` first in that cell.
-When you read it with `skill_view`, copy each file from the `directory` of that read result with `shutil.copy` instead.
+Copy the helpers with `execute_code` before running `plan.py` or the app (never retype them; if read via `skill_view`, copy from its `directory` with `shutil.copy`).
+Set `tool = "attached_skills.view"` if read via that tool, then run this cell unchanged (if it prints `Stop:`, stop that part of the work):
 
 ```python
 from hermes_tools import copy_skill_files, host_read
@@ -156,13 +152,7 @@ The app is for the member alone:
 
 Otherwise the app is how the member sees a plan: show the plan file with `file.show` only when the member asks for the file itself, and then once.
 
-The app shows a Gantt chart with phases, colours by status or person, day, week and month zoom, and a thin line under each bar where the baseline put it.
-On the chart the member can drag a bar to move it, drag its right edge to change its days, and drag its dot to another bar to make that task wait for it.
-A click on a task opens a panel where the member can change it.
-A task's notes are in its panel, and the member can change them there.
-It also has a task table that the member can change, a view for each person, and a Workload view with the days of work of each person in each week.
-Changes in the app and changes that you make go to the same file.
-The computer must be on for the app to answer.
+The app shows an editable Gantt chart, task table, per-person view, and Workload view backed by the same plan file; the computer must be on for it to answer.
 To share it, the member uses Share in the app's pane: colleagues can view it or edit it, as the member chooses there.
 
 ## Keep plans safe

@@ -369,7 +369,7 @@ function CheckEnding({endpoint,drafted}:{endpoint:Endpoint;drafted?:string}) {
     <select id="model-endpoint-check-ending" name="check_ending" defaultValue={saved} aria-describedby="model-check-ending-help">
       <option value="off">Off</option><option value="on">On</option>
     </select>
-    <p id="model-check-ending-help" className="muted small">Some models, such as Qwen 3.8, reply with a progress line between steps and so end the turn before the work is done. With this on, when the agent has used tools and ends with text before half its step limit, Dezk sends the model one short check without tools: is the work finished? Only when the check says that work is still open does Dezk ask the agent to continue, once in a turn. A finished reply costs one short check, not an extra step. Leave it off for models that finish on their own. Changing this needs no new test.</p></>;
+    <p id="model-check-ending-help" className="muted small">Some models, such as Qwen 3.8, reply with a progress line between steps and so end the turn before the work is done. With this on, when the agent has used tools and ends with text before half its step limit, Dezk sends the model one short check without tools: is the work finished? Only when the check says that work is still open does Dezk ask the agent to continue, up to the turn's correction limit (default three). A finished reply costs one short check, not an extra step. Leave it off for models that finish on their own. Changing this needs no new test.</p></>;
 }
 
 // Owner, 2026-11-19: the most times Dezk asks this model to finish its work in one turn.
@@ -377,7 +377,7 @@ function CorrectionLimit({endpoint,drafted}:{endpoint:Endpoint;drafted?:string})
   const saved=drafted!==undefined ? drafted : endpoint.correction_limit ? String(endpoint.correction_limit) : '';
   return <><label htmlFor="model-endpoint-correction-limit">Maximum corrections per turn</label>
     <input id="model-endpoint-correction-limit" name="correction_limit" type="number" min={1} max={99} step={1} defaultValue={saved} placeholder="No limit" aria-describedby="model-correction-limit-help"/>
-    <p id="model-correction-limit-help" className="muted small">When a reply says more work follows but the agent stopped, or says it did something it did not do, Dezk asks the model to finish. Some models, such as Qwen 3.8, then start a finished task again. Set the most times Dezk asks in one turn; after that the agent's reply stands as it wrote it. From 1 to 99; leave it empty for no limit. Changing this needs no new test.</p></>;
+    <p id="model-correction-limit-help" className="muted small">When the ending check says work is still open, or the model writes a tool call as plain text, Dezk asks it to continue. Set the most times Dezk asks in one turn; after that Dezk asks for one final answer without tools. From 1 to 99; leave it empty for no extra limit. Changing this needs no new test.</p></>;
 }
 
 // ADR 0289: the sampling of a self-hosted model; an empty field keeps the default Dezk tested.

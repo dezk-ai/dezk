@@ -41,12 +41,8 @@ This bundle carries `charts.py` and `page.tsx`.
 Do not shorten, rewrite or summarize `charts.py`.
 Your instructions list your Pages folder, such as `/run/workspace/home/pages/contract-desk`.
 Keep `charts.py` in `pages/`, and make the folder `<Pages folder>/<slug>/`.
-Copy the helper files with `execute_code`. Never retype them, and never save a file from a read result by hand.
-First set `names = ["charts.py"]`, `target = "/run/workspace/home/pages"` and `save_as = {}`.
-For section 3, set `names = ["page.tsx"]` and `target = "<Pages folder>/<slug>"`, and run the cell again.
-Set them first, then run the code below unchanged in that cell, with `execute_code`.
-It copies a file only when its copy is missing or differs, and it copies all of them or none. When it cannot, it prints a line that starts with `Stop:`; then do not run it again.
-When you read this skill with `attached_skills.view`, set `tool = "attached_skills.view"` first in that cell.
+Copy the helpers with `execute_code`; never retype them.
+Set `names = ["charts.py"]`, `target = "/run/workspace/home/pages"`, `save_as = {}` (or `names = ["page.tsx"]`, `target = "<Pages folder>/<slug>"` for section 3), and `tool = "attached_skills.view"` if read via that tool, then run this cell unchanged (if it prints `Stop:`, stop and do not substitute):
 
 ```python
 from hermes_tools import copy_skill_files, host_read
@@ -92,15 +88,10 @@ When pages cannot be checked or the company turned them off, say so and offer th
 
 ## 4. Check before you answer
 
-Check two or three values in `data.json` against the CSV with a separate calculation, for example a point, a correlation and its row count.
 Tell the member what each chart shows, what was left out and why, and that they can hover over a value and drag or use the arrow keys to turn a 3D chart.
 Do not describe a correlation as a cause.
 
 ## Pitfalls
 
-- Writing your own script instead of running `charts.py` on a CSV.
-- Writing a static HTML file or a PNG instead of the page when the member wants to explore the chart in the chat.
-- Filling a missing value or an undefined correlation with zero.
-- Putting the data into `page.tsx` instead of `data.json`.
-- Using the props of Plotly or another chart library.
+- Putting the data into `page.tsx` instead of `data.json`, or using Plotly props instead of `page-kit`.
 - Promising that the page saves changes, fetches new data or exports the chart: it cannot.

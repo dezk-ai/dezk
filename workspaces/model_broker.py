@@ -48,7 +48,8 @@ from .completion_policy import (CORRECTION, FINAL_CORRECTION, FINAL_TOOL_CALL_CO
                                 OUTPUT_LIMIT_CONTINUATIONS, OUTPUT_LIMIT_CORRECTION, REASONING_LIMIT_CORRECTION,
                                 REPEAT_CORRECTIONS, Facts, decide)
 from .skill_index import COMMON_WORDS, OPERATION_WORDS, message_text, words
-from .hermes_guidance import (CURRENT_TOOL_GUIDANCE, HOST_PRELOAD_NOTICE, without_strict_tool_rules, WORKSPACE_FILE_GUIDANCE, untrusted_wrapped,
+from .hermes_guidance import (CURRENT_TOOL_GUIDANCE, HOST_PRELOAD_NOTICE, adapt_web_search_guidance,
+                              without_strict_tool_rules, WORKSPACE_FILE_GUIDANCE, untrusted_wrapped,
                               workspace_notes_guidance)
 from .shown_files import FILE_SHOW, FILE_SHOW_GUIDANCE
 from .web_search_contract import ASSISTANT_WEB_SEARCH_GUIDANCE, NEWS_WITHOUT_SEARCH, WEB_SEARCH_GUIDANCE
@@ -3065,13 +3066,13 @@ class ModelBroker:
                 combined, budget = candidate, budget - 1
         return combined[len(declared):]
 
-    def _model_instructions(self, instructions):
+    def _model_instructions(self, instructions, has_web_search=False):
         """ADR 0289: the published instructions as this turn's model takes them: without Hermes's strict tool
-        rules when its administrator turned them off."""
+        rules when its administrator turned them off, and with web_search adapted when offered."""
         endpoint = getattr(self.profile, 'endpoint', None)
         if isinstance(endpoint, dict) and endpoint.get('strict_tools') is False:
             return without_strict_tool_rules(instructions)
-        return instructions
+        return adapt_web_search_guidance(instructions) if has_web_search else instructions
 
     def _skill_matches_only(self):
         """ADR 0289: whether this turn's model lists skills by name only, with the matches in the runtime block."""
@@ -6048,7 +6049,11 @@ class ModelBroker:
         turn_time_text, round_time_sample, legacy_time_round = self._turn_time_line(
             grant, round_number, request['request'])
         raw_context = {
-            'instructions': self._model_instructions(prefix['instructions']) + self._assistant_instructions()
+            'instructions': (
+                self._model_instructions(
+                    prefix['instructions'],
+                    has_web_search=any(tool['function']['name'] == 'web_search' for tool in declared))
+                + self._assistant_instructions())
             + CURRENT_TOOL_GUIDANCE
             + workspace_notes_guidance(workspace_notes_generation(request.get('tools', [])))
             + runtime_guidance(legacy=legacy_time_round)
@@ -6105,14 +6110,8 @@ class ModelBroker:
                 'When the answer describes messages, events, files or other items a connector '
                 'returned, cite each item you describe with its citation identifier. '
                 'Do not keep searching after you have enough information to answer. '
-                'Carry out the latest user request, not an earlier task from conversation history. '
-                'For a request to create, read, update, or verify a file, or to run a command, '
-                'perform that work with the available tools in this turn and check the result. '
-                'Providing code or commands as text alone does not execute the requested work. '
-                'Never claim execution or a saved file based only on an earlier answer. '
-                'For advice, explanations, or drafts that request no execution, answer directly '
-                'without running tools or performing external actions. '
-                'If a tool fails, report its actual limitation; do not replace it with a success claim.')
+                'For a request to change files or run commands, use the tools in this turn; '
+                'providing code or commands as text alone does not run them.')
             if round_number == round_limit and not stable_prefix:
                 raw_context['instructions'] += (
                     ' This is the final round. Answer now without requesting more tools. '

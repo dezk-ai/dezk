@@ -24,12 +24,8 @@ Your instructions list your Documents folder, such as `/run/workspace/home/docum
 Build the file at the top of the Documents folder with a readable name, such as `Quarterly report 2026-11-12.pdf`, so the member finds it.
 Keep the spec, the check sheets and any rebuild in its `records/` folder.
 This bundle carries documents.py, a small generator and validator for PDF, DOCX, XLSX and PPTX.
-Copy it before execution.
-Copy the helper files with `execute_code`. Never retype them, and never save a file from a read result by hand.
-Set `names = ["documents.py"]`, `target = "/run/workspace/home/create-and-deliver-documents"`, and `save_as = {}`.
-Set them first, then run the code below unchanged in that cell, with `execute_code`.
-It copies a file only when its copy is missing or differs, and it copies all of them or none. When it cannot, it prints a line that starts with `Stop:`; then do not run it again.
-When you read this skill with `attached_skills.view`, set `tool = "attached_skills.view"` first in that cell.
+Copy `documents.py` with `execute_code` before running it; never retype it.
+Set `names = ["documents.py"]`, `target = "/run/workspace/home/create-and-deliver-documents"`, `save_as = {}`, and `tool = "attached_skills.view"` if read via that tool, then run this cell unchanged (if it prints `Stop:`, stop and do not substitute):
 
 ```python
 from hermes_tools import copy_skill_files, host_read
