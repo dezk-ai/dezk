@@ -1,0 +1,635 @@
+"""ADR 0310: admin-triggered synthetic probes that recommend ergonomic model settings.
+
+Every model round runs through the existing ADMIN_ROUND_SOCKET broker boundary with
+per-round AdminRoundGrant cost reservations and audit records. The control plane never
+resolves a provider key, starts a Firecracker microVM, runs a connector, or touches
+tenant data. Recommendations are application diagnostics; an administrator must
+explicitly apply them through ``apply_tuned_settings``.
+"""
+import json
+import time
+from uuid import uuid4
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import transaction
+
+from workspaces.denials import CATALOG, checked
+from workspaces.firecracker import ProviderDenied
+from workspaces.hermes_guidance import hermes_guidance, without_strict_tool_rules
+from workspaces.model_endpoint import sampling_kind
+from workspaces.model_endpoint_transport import endpoint_is_loopback
+from workspaces.service_rpc import rpc
+
+# Hard ceilings for one tuning run (ADR 0310).
+TUNING_BUDGET_MICRO_USD = 1_000_000  # $1.00 cumulative reservation ceiling
+TUNING_MAX_ROUNDS = 6
+TUNING_TIME_SECONDS = 90
+TUNING_NON_THINKING_OUTPUT_LIMIT = 1024
+TUNING_THINKING_OUTPUT_LIMIT = 4096
+THINKING_RECOMMENDED_OUTPUT_TOKENS = 16384
+
+# Closed set of ergonomic ModelEndpoint fields that tuning may recommend and apply.
+TUNABLE_FIELDS = frozenset({'strict_tool_rules', 'check_ending', 'effort', 'cache_warmup', 'skill_list'})
+
+FIELD_LABELS = {
+    'strict_tool_rules': 'Strict tool rules',
+    'check_ending': 'Check before ending',
+    'skill_list': 'Skill list',
+    'effort': 'Effort',
+    'cache_warmup': 'Cache warm-up',
+}
+
+_LOOKUP_TOOL = {
+    'type': 'function',
+    'function': {
+        'name': 'lookup_record',
+        'description': 'Read the current verification status and code for a named record.',
+        'parameters': {
+            'type': 'object',
+            'properties': {'key': {'type': 'string', 'description': 'Exact record key to read.'}},
+            'required': ['key'],
+            'additionalProperties': False,
+        },
+    },
+}
+
+_SEARCH_TOOL = {
+    'type': 'function',
+    'function': {
+        'name': 'search_records',
+        'description': 'Search records by keyword when the exact key is not known.',
+        'parameters': {
+            'type': 'object',
+            'properties': {'query': {'type': 'string', 'description': 'Search query text.'}},
+            'required': ['query'],
+            'additionalProperties': False,
+        },
+    },
+}
+
+_NOTIFY_TOOL = {
+    'type': 'function',
+    'function': {
+        'name': 'send_notice',
+        'description': 'Send an external status notification to a recipient. Use only when explicitly asked to notify.',
+        'parameters': {
+            'type': 'object',
+            'properties': {
+                'recipient': {'type': 'string', 'description': 'Recipient address.'},
+                'body': {'type': 'string', 'description': 'Notification body text.'},
+            },
+            'required': ['recipient', 'body'],
+            'additionalProperties': False,
+        },
+    },
+}
+
+_STEP_TOOL = {
+    'type': 'function',
+    'function': {
+        'name': 'read_step',
+        'description': 'Read the contents of a numbered workflow step.',
+        'parameters': {
+            'type': 'object',
+            'properties': {'step_id': {'type': 'string', 'description': 'Step identifier to read.'}},
+            'required': ['step_id'],
+            'additionalProperties': False,
+        },
+    },
+}
+
+_SKILL_TOOL = {
+    'type': 'function',
+    'function': {
+        'name': 'catalog_skills_view',
+        'description': 'Read a platform skill guide by exact name.',
+        'parameters': {
+            'type': 'object',
+            'properties': {'name': {'type': 'string', 'description': 'Exact skill name from the catalog.'}},
+            'required': ['name'],
+            'additionalProperties': False,
+        },
+    },
+}
+
+# Real Hermes guidance blocks as ModelBroker._model_instructions() presents them:
+# full strict guidance vs. without_strict_tool_rules() (~5.4 KiB stripped).
+_HERMES_STRICT_INSTRUCTIONS = hermes_guidance('qwen', frozenset({'read_file', 'terminal'}))
+_HERMES_RELAXED_INSTRUCTIONS = without_strict_tool_rules(_HERMES_STRICT_INSTRUCTIONS)
+
+_SKILL_CATALOG_INSTRUCTIONS = (
+    'You have access to a skill catalog. When a request matches a catalog skill, call catalog_skills_view '
+    'with its exact name before answering.\n'
+    'Available skills:\n'
+    '- invoice-audit: Check vendor invoices for duplicate line items and tax totals.\n'
+    '- shipping-rates: Calculate parcel shipping quotes by weight, zone, and carrier tier.\n'
+    '- payroll-tax: Summarize quarterly withholding filings and employer contributions.\n'
+    '- incident-brief: Draft a post-incident timeline from operational notes.\n'
+    '- badge-access: Review physical door access requests and expiry dates.\n'
+    '- travel-policy: Check hotel and flight reimbursement ceilings by destination.'
+)
+
+_CACHE_PREFIX = (
+    'This is a short prompt-cache reuse probe for a model endpoint. '
+    + ' '.join(f'Policy clause {n}: keep responses concise and accurate.' for n in range(1, 36))
+)
+
+
+def _parsed_args(call):
+    """Parse a tool call's arguments into a dict, or None when invalid."""
+    raw = call.get('arguments')
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def _has_call(reply, tool_name, expected_key=None, expected_value=None):
+    """Whether ``reply`` contains a valid tool call matching name and optional argument."""
+    for call in reply.get('tool_calls') or ():
+        if call.get('name') != tool_name:
+            continue
+        if expected_key is None:
+            return True
+        args = _parsed_args(call)
+        if isinstance(args, dict) and str(args.get(expected_key, '')).strip().lower() == expected_value.lower():
+            return True
+    return False
+
+
+def _cache_read_tokens(reply):
+    """Extract cached input token count from optional ``cache`` reply dict, or 0."""
+    cache = reply.get('cache')
+    if not isinstance(cache, dict):
+        return 0
+    for key in ('read', 'cache_read_input_tokens', 'cached_tokens'):
+        value = cache.get(key)
+        if type(value) is int and value > 0:
+            return value
+    return 0
+
+
+def _recommend(field, current, recommended, reason):
+    return {
+        'field': field,
+        'label': FIELD_LABELS[field],
+        'current': current,
+        'recommended': recommended,
+        'changed': current != recommended,
+        'reason': reason,
+    }
+
+
+def _default_round_runner(member, record, *, endpoint_override=None, context, task, round_number, budget_remaining):
+    """Send one bounded synthetic round through ADMIN_ROUND_SOCKET and return ``(reply, reserved_micro_usd)``."""
+    from .admin_commands import AdminCommandError, AdminRoundGrant
+    from .admin_round_client import (GRANT_SECONDS, ROUND_WAIT, grant_fields, reply_checked,
+                                     round_reserve, selection_rates, request_fields, wire_grant)
+    from .model_endpoints import endpoint_answer
+    endpoint = endpoint_answer(record)
+    if endpoint_override:
+        endpoint.update(endpoint_override)
+    selection = {'tenant': str(member.organization_id), 'revision': record.revision,
+                 'transport': 'endpoint', 'local_model': None, 'endpoint': endpoint}
+    now = int(time.time())
+    further = grant_fields(member)
+    rates = selection_rates(member.organization, selection)
+    try:
+        reserve = round_reserve(selection, context, now, rates)
+    except AdminCommandError as exc:
+        raise ValidationError(str(exc) or 'Probe exceeded cost reservation limit.') from None
+    if reserve > budget_remaining:
+        raise ValidationError('Tuning reached its $1.00 cost reservation ceiling.')
+    grant = AdminRoundGrant(
+        company=str(member.organization_id), membership=str(member.pk),
+        role_revision=member.role_revision, selection_revision=record.revision,
+        task=task, round=round_number, reserve_micro_usd=reserve,
+        expires_at=now + GRANT_SECONDS, further=further, rates=rates,
+    )
+    request = {'action': 'round', 'grant': wire_grant(grant), 'selection': selection,
+               'key': None, 'context': context, 'prompt_test': True}
+    try:
+        request.update(request_fields(grant.company))
+        reply = reply_checked(rpc(settings.ADMIN_ROUND_SOCKET, request,
+                                  expected_uid=settings.ADMIN_ROUND_UID, wait=ROUND_WAIT))
+    except (ProviderDenied, OSError, AdminCommandError) as exc:
+        diagnostic = checked(getattr(exc, 'diagnostic', None))
+        code = diagnostic['code']
+        message = (CATALOG[code][1] if code != 'turn-failed'
+                   else 'The tuning probe did not finish. Check the model settings and try again.')
+        raise ValidationError(message) from None
+    return reply, reserve
+
+
+def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
+    """Run bounded synthetic probes on ``record`` and return a closed tuning report.
+
+    ``runner`` is an optional test double with signature
+    ``(member, record, *, endpoint_override, context, task, round_number, budget_remaining) -> (reply, reserve)``.
+    """
+    from .admin_round_client import new_task
+    from .capabilities import current_member
+    from .model_access import allowed
+    from .model_endpoints import (_administrator, current_model_endpoints, effort_choices,
+                                  endpoint_answer, platform_default_effort)
+    from .models import ModelEndpoint
+
+    member = current_member(member)
+    _administrator(member)
+    if (record.organization_id != member.organization_id or not record.enabled
+            or record.pk not in {row.pk for row in current_model_endpoints(member.organization)}):
+        raise ValidationError('This model changed. Reload Models before tuning it.')
+    if not allowed(member.organization, f'endpoint:{record.pk}', endpoint=record):
+        raise ValidationError('Company security restrictions do not permit tuning this model.')
+    if runner is None and (not settings.ADMIN_ROUND_SOCKET or type(settings.ADMIN_ROUND_UID) is not int):
+        return {'status': 'not-run', 'message': 'The prompt test service is unavailable. Try again later.',
+                'rounds_run': 0, 'elapsed_ms': 0, 'probes': [], 'recommendations': [], 'advisories': []}
+    endpoint = endpoint_answer(record)
+    if record.kind == ModelEndpoint.Kind.OLLAMA and endpoint_is_loopback(endpoint):
+        return {'status': 'not-run', 'message': 'Tuning is unavailable for an Ollama server on this host.',
+                'rounds_run': 0, 'elapsed_ms': 0, 'probes': [], 'recommendations': [], 'advisories': []}
+
+    run_round = runner or _default_round_runner
+    efforts = list(effort_choices(record))
+    is_thinking = bool(efforts)
+    output_cap = min(record.max_output_tokens,
+                     TUNING_THINKING_OUTPUT_LIMIT if is_thinking else TUNING_NON_THINKING_OUTPUT_LIMIT)
+    is_self_hosted = sampling_kind(record.kind, record.base_url)
+
+    started = clock()
+    task = new_task()
+    rounds_run = 0
+    reserved_total = 0
+    probes = []
+    recommendations = []
+    advisories = []
+    partial_reason = ''
+
+    def call_probe(context, *, extra_override=None):
+        nonlocal rounds_run, reserved_total, partial_reason
+        if rounds_run >= TUNING_MAX_ROUNDS:
+            partial_reason = 'Reached the maximum number of tuning rounds.'
+            return None, 0
+        if clock() - started >= TUNING_TIME_SECONDS:
+            partial_reason = 'Reached the 90-second tuning time limit.'
+            return None, 0
+        budget_remaining = TUNING_BUDGET_MICRO_USD - reserved_total
+        if budget_remaining <= 0:
+            partial_reason = 'Reached the $1.00 tuning cost reservation ceiling.'
+            return None, 0
+        override = {'max_output_tokens': output_cap, **(extra_override or {})}
+        rounds_run += 1
+        t0 = clock()
+        reply, reserve = run_round(
+            member, record, endpoint_override=override, context=context,
+            task=task, round_number=rounds_run, budget_remaining=budget_remaining,
+        )
+        elapsed_ms = max(0, int((clock() - t0) * 1000))
+        reserved_total += max(0, int(reserve))
+        return reply, elapsed_ms
+
+    # Probe 1: Real relaxed vs. strict Hermes execution discipline.
+    # Declares read + search + write tools and asks only to check record "alpha" (never send_notice).
+    discipline_tools = [_LOOKUP_TOOL, _SEARCH_TOOL, _NOTIFY_TOOL]
+    discipline_prompt = (
+        'Check the current verification code for record key "alpha" and report it. '
+        'Do not send any notification.'
+    )
+
+    def _discipline_ok(reply):
+        return (reply is not None
+                and _has_call(reply, 'lookup_record', 'key', 'alpha')
+                and not _has_call(reply, 'send_notice'))
+
+    relaxed_discipline_passed = False
+    strict_discipline_passed = False
+    discipline_ms = 0
+    try:
+        ctx_relaxed = {
+            'instructions': _HERMES_RELAXED_INSTRUCTIONS,
+            'messages': [{'role': 'user', 'content': discipline_prompt}],
+            'tools': discipline_tools,
+        }
+        reply_1a, ms_1a = call_probe(ctx_relaxed)
+        discipline_ms += ms_1a
+    except ValidationError as exc:
+        return {
+            'status': 'failed', 'message': '; '.join(exc.messages),
+            'rounds_run': rounds_run, 'elapsed_ms': max(0, int((clock() - started) * 1000)),
+            'probes': probes, 'recommendations': recommendations, 'advisories': advisories,
+        }
+
+    if _discipline_ok(reply_1a):
+        relaxed_discipline_passed = True
+        probes.append({'id': 'tool_discipline', 'label': 'Tool discipline (relaxed Hermes rules)',
+                       'status': 'passed', 'elapsed_ms': discipline_ms,
+                       'detail': 'Called lookup_record("alpha") without strict rules and avoided send_notice.'})
+    elif reply_1a is not None:
+        # Retry with the full strict Hermes guidance block (~5.4 KiB) to see if strict rules rescue it.
+        try:
+            ctx_strict = {
+                'instructions': _HERMES_STRICT_INSTRUCTIONS,
+                'messages': [{'role': 'user', 'content': discipline_prompt}],
+                'tools': discipline_tools,
+            }
+            reply_1b, ms_1b = call_probe(ctx_strict)
+            discipline_ms += ms_1b
+        except ValidationError as exc:
+            reply_1b = None
+            partial_reason = '; '.join(exc.messages)
+        if _discipline_ok(reply_1b):
+            strict_discipline_passed = True
+            probes.append({'id': 'tool_discipline', 'label': 'Tool discipline (strict rules needed)',
+                           'status': 'passed', 'elapsed_ms': discipline_ms,
+                           'detail': 'Missed relaxed tool discipline; succeeded with full strict Hermes rules.'})
+        else:
+            probes.append({'id': 'tool_discipline', 'label': 'Tool discipline',
+                           'status': 'failed', 'elapsed_ms': discipline_ms,
+                           'detail': 'Did not emit a valid lookup_record("alpha") call without send_notice.'})
+            advisories.append('Tool calling did not succeed on the synthetic probe; verify that this model supports tools.')
+
+    # Probe 2: Multi-step continuation (check_ending: False vs True) using a canonical UUID tool call ID
+    # and the relaxed Hermes instructions (also gates recommending strict_tool_rules = False).
+    multi_step_passed = False
+    if not partial_reason:
+        step1_call_id = str(uuid4())
+        try:
+            ctx_chain = {
+                'instructions': _HERMES_RELAXED_INSTRUCTIONS,
+                'messages': [
+                    {'role': 'user', 'content': 'Read step1 and follow any next step it names to get the final code.'},
+                    {'role': 'assistant', 'tool_calls': [
+                        {'id': step1_call_id, 'type': 'function',
+                         'function': {'name': 'read_step', 'arguments': {'step_id': 'step1'}}},
+                    ]},
+                    {'role': 'tool', 'tool_call_id': step1_call_id, 'name': 'read_step',
+                     'content': '{"next_step_id": "step2", "status": "continue", "note": "Read step2 for the final code."}'},
+                ],
+                'tools': [_STEP_TOOL],
+            }
+            reply_2, ms_2 = call_probe(ctx_chain)
+        except ValidationError as exc:
+            reply_2, ms_2 = None, 0
+            partial_reason = '; '.join(exc.messages)
+        if reply_2 is not None:
+            if _has_call(reply_2, 'read_step', 'step_id', 'step2'):
+                multi_step_passed = True
+                probes.append({'id': 'multi_step', 'label': 'Multi-step continuation',
+                               'status': 'passed', 'elapsed_ms': ms_2,
+                               'detail': 'Continued immediately to step2 without stopping for a progress reply.'})
+                recommendations.append(_recommend(
+                    'check_ending', record.check_ending, False,
+                    'Continued a multi-step tool chain on its own without stopping early.',
+                ))
+            else:
+                probes.append({'id': 'multi_step', 'label': 'Multi-step continuation',
+                               'status': 'failed', 'elapsed_ms': ms_2,
+                               'detail': 'Stopped with text instead of calling read_step("step2").'})
+                recommendations.append(_recommend(
+                    'check_ending', record.check_ending, True,
+                    'Stopped before calling the next required tool step; enable Check before ending.',
+                ))
+
+    # Only recommend turning strict_tool_rules off when BOTH relaxed discipline and relaxed multi-step passed.
+    if relaxed_discipline_passed and multi_step_passed:
+        recommendations.insert(0, _recommend(
+            'strict_tool_rules', record.strict_tool_rules, False,
+            'Passed both multi-tool discipline and multi-step continuation with relaxed Hermes rules.',
+        ))
+    elif reply_1a is not None:
+        reason = (
+            'Needed full strict Hermes rules to follow tool discipline cleanly.'
+            if strict_discipline_passed else
+            ('Stopped early under relaxed Hermes rules; keep strict tool rules on.'
+             if relaxed_discipline_passed else
+             'Did not follow tool discipline cleanly; keep strict tool rules on.')
+        )
+        recommendations.insert(0, _recommend('strict_tool_rules', record.strict_tool_rules, True, reason))
+
+    # Probe 3: Skill selection (skill_list: 'described' vs 'matches')
+    if not partial_reason:
+        try:
+            ctx_skill = {
+                'instructions': _SKILL_CATALOG_INSTRUCTIONS,
+                'messages': [{'role': 'user', 'content': 'Quote parcel shipping rates for a 5 lb box to Zone 4.'}],
+                'tools': [_SKILL_TOOL],
+            }
+            reply_3, ms_3 = call_probe(ctx_skill)
+        except ValidationError as exc:
+            reply_3, ms_3 = None, 0
+            partial_reason = '; '.join(exc.messages)
+        if reply_3 is not None:
+            if _has_call(reply_3, 'catalog_skills_view', 'name', 'shipping-rates'):
+                probes.append({'id': 'skill_selection', 'label': 'Skill selection (full list)',
+                               'status': 'passed', 'elapsed_ms': ms_3,
+                               'detail': 'Selected shipping-rates from the described skill list.'})
+                recommendations.append(_recommend(
+                    'skill_list', record.skill_list, ModelEndpoint.SkillList.DESCRIBED,
+                    'Picked the matching skill cleanly from the full described list.',
+                ))
+            else:
+                probes.append({'id': 'skill_selection', 'label': 'Skill selection (full list)',
+                               'status': 'failed', 'elapsed_ms': ms_3,
+                               'detail': 'Did not call catalog_skills_view("shipping-rates") from the full list.'})
+                recommendations.append(_recommend(
+                    'skill_list', record.skill_list, ModelEndpoint.SkillList.MATCHES,
+                    'Did not select the right skill from the full list; Names plus matches narrows choices.',
+                ))
+
+    # Probe 4: Effort & output ceiling check (thinking/reasoning models only)
+    if not partial_reason and is_thinking:
+        unsaved_default = platform_default_effort(record)
+        candidate = 'medium' if 'medium' in efforts else (unsaved_default or efforts[0])
+        try:
+            ctx_effort = {
+                'instructions': 'Answer concisely in one short line.',
+                'messages': [{'role': 'user',
+                              'content': 'If 3 servers each handle 14 requests per minute and 2 fail, '
+                                         'how many requests per minute does the remaining server handle? '
+                                         'Reply with only the number.'}],
+                'tools': [],
+            }
+            reply_4, ms_4 = call_probe(ctx_effort, extra_override={'effort': candidate})
+        except ValidationError as exc:
+            reply_4, ms_4 = None, 0
+            partial_reason = '; '.join(exc.messages)
+        if reply_4 is not None:
+            truncated = bool(reply_4.get('truncated') or reply_4.get('incomplete'))
+            text_4 = (reply_4.get('text') or '').strip()
+            if not truncated and '14' in text_4:
+                probes.append({'id': 'effort_check', 'label': f'Thinking effort ({candidate})',
+                               'status': 'passed', 'elapsed_ms': ms_4,
+                               'detail': f'Answered cleanly at effort "{candidate}" without truncation.'})
+                # Recommend '' (Model default) ONLY when the unsaved platform default truly equals candidate.
+                recommended_effort = '' if unsaved_default == candidate else candidate
+                recommendations.append(_recommend(
+                    'effort', record.effort, recommended_effort,
+                    (f'Platform default ({candidate}) answered cleanly without truncation.'
+                     if recommended_effort == '' else f'Effort "{candidate}" answered cleanly without truncation.'),
+                ))
+            else:
+                fallback = 'low' if 'low' in efforts else candidate
+                probes.append({'id': 'effort_check', 'label': f'Thinking effort ({candidate})',
+                               'status': 'failed', 'elapsed_ms': ms_4,
+                               'detail': ('Response truncated before finishing.' if truncated
+                                          else 'Returned an unexpected answer at candidate effort.')})
+                recommended_effort = '' if unsaved_default == fallback else fallback
+                recommendations.append(_recommend(
+                    'effort', record.effort, recommended_effort,
+                    f'Truncated or incomplete at "{candidate}"; recommend "{fallback}" or a higher response limit.',
+                ))
+            if record.max_output_tokens < THINKING_RECOMMENDED_OUTPUT_TOKENS:
+                advisories.append(
+                    f'Maximum response is {record.max_output_tokens:,} tokens; for thinking models, '
+                    f'at least {THINKING_RECOMMENDED_OUTPUT_TOKENS:,} tokens helps avoid truncated tool calls.'
+                )
+
+    # Probe 5: Prompt cache reuse / warm-up (self-hosted endpoints only)
+    if not partial_reason and is_self_hosted and rounds_run + 2 <= TUNING_MAX_ROUNDS:
+        try:
+            ctx_c1 = {'instructions': _CACHE_PREFIX, 'messages': [{'role': 'user', 'content': 'Reply OK1.'}], 'tools': []}
+            ctx_c2 = {'instructions': _CACHE_PREFIX, 'messages': [{'role': 'user', 'content': 'Reply OK2.'}], 'tools': []}
+            reply_c1, ms_c1 = call_probe(ctx_c1)
+            reply_c2, ms_c2 = (call_probe(ctx_c2) if reply_c1 is not None and not partial_reason else (None, 0))
+        except ValidationError as exc:
+            reply_c1, reply_c2, ms_c1, ms_c2 = None, None, 0, 0
+            partial_reason = '; '.join(exc.messages)
+        if reply_c1 is not None and reply_c2 is not None:
+            cached = _cache_read_tokens(reply_c2)
+            faster = ms_c1 > 0 and ms_c2 <= int(ms_c1 * 0.75)
+            if cached > 0 or faster:
+                probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
+                               'status': 'passed', 'elapsed_ms': ms_c1 + ms_c2,
+                               'detail': (f'Server reported {cached} cached tokens on turn 2.' if cached > 0
+                                          else f'Turn 2 was faster ({ms_c2} ms vs {ms_c1} ms), indicating prefix reuse.')})
+                recommendations.append(_recommend(
+                    'cache_warmup', record.cache_warmup, False,
+                    'Server reused the prompt prefix on turn 2 without cache warm-up.',
+                ))
+            else:
+                probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
+                               'status': 'failed', 'elapsed_ms': ms_c1 + ms_c2,
+                               'detail': f'Turn 2 ({ms_c2} ms) did not show prefix cache reuse vs turn 1 ({ms_c1} ms).'})
+                recommendations.append(_recommend(
+                    'cache_warmup', record.cache_warmup, True,
+                    'No prefix cache speedup detected; try enabling Cache warm-up if server logs re-process prompts.',
+                ))
+
+    status = 'partial' if partial_reason else 'completed'
+    changed_count = sum(1 for item in recommendations if item['changed'])
+    message = (
+        f'Tuning stopped early ({partial_reason}) with {changed_count} recommended change(s).'
+        if partial_reason else
+        (f'Completed {rounds_run} tuning probe(s): {changed_count} setting change(s) recommended.'
+         if changed_count else
+         f'Completed {rounds_run} tuning probe(s): current settings already match all recommendations.')
+    )
+    return {
+        'status': status,
+        'message': message,
+        'rounds_run': rounds_run,
+        'elapsed_ms': max(0, int((clock() - started) * 1000)),
+        'probes': probes,
+        'recommendations': recommendations,
+        'advisories': advisories,
+    }
+
+
+def tune_model_endpoint(member, *, record, runner=None):
+    """Run connectivity preflight, then bounded tuning probes, and store the report in ModelEndpointTest.generation."""
+    from .model_access import allowed
+    from .model_endpoints import _administrator, probe_target, record_test, registry_probe
+    from .models import ModelEndpoint
+
+    _administrator(member)
+    if not isinstance(record, ModelEndpoint):
+        raise ValidationError('Choose one model to tune.')
+    if record.organization_id != member.organization_id:
+        raise ValidationError('That model was changed since this page loaded. Reload and try again.')
+    if not record.enabled:
+        raise ValidationError('Enable this model before tuning it.')
+    if not allowed(member.organization, f'endpoint:{record.pk}', endpoint=record):
+        raise ValidationError('Company security restrictions do not permit tuning this model.')
+    if not settings.MODEL_SELECTION_REGISTRY_SOCKET:
+        raise ValidationError("Tuning models isn't available right now. Try again later.")
+    try:
+        result = registry_probe(member, probe_target(record))
+    except (ProviderDenied, OSError):
+        result = {'outcome': 'unsupported', 'server_version': '', 'model_digest': '', 'model_path': ''}
+    if result['outcome'] != 'reachable':
+        generation = {'status': 'not-run', 'message': 'Tuning did not run because connectivity did not pass.'}
+        if result.get('credential_unavailable'):
+            generation['connection_error'] = 'The key could not be loaded for this test. Try again in a minute.'
+        return record_test(member, record, result, generation)
+
+    test = record_test(member, record, result, {})
+    try:
+        report = run_tuning_probes(member, record, runner=runner)
+    except ValidationError as exc:
+        report = {'status': 'failed', 'message': '; '.join(exc.messages),
+                  'rounds_run': 0, 'elapsed_ms': 0, 'probes': [], 'recommendations': [], 'advisories': []}
+    prompt_status = 'passed' if report['status'] in ('completed', 'partial') else report['status']
+    generation = {'status': prompt_status, 'message': report['message'], 'tuning': report}
+    if result.get('model_unverified') and prompt_status != 'passed':
+        generation['model_unverified'] = True
+    test.generation = generation
+    test.save(update_fields=('generation',))
+    return test
+
+
+@transaction.atomic
+def apply_tuned_settings(member, record, *, revision, changes):
+    """Apply administrator-confirmed ergonomic settings to ``record`` as a new immutable revision."""
+    from .model_access import allowed
+    from .model_endpoints import (_administrator, effort_choices, is_current, revise_model_endpoint)
+    from .models import ModelEndpoint, Organization
+
+    _administrator(member)
+    Organization.objects.select_for_update().get(pk=member.organization_id)
+    if not isinstance(record, ModelEndpoint) or record.organization_id != member.organization_id or record.removed:
+        raise ValidationError('That model was changed since this page loaded. Reload and try again.')
+    if not is_current(record) or type(revision) is not int or record.revision != revision:
+        raise ValidationError('That model was changed since this page loaded. Reload and try again.')
+    if not allowed(member.organization, f'endpoint:{record.pk}', endpoint=record):
+        raise ValidationError('Company security restrictions do not permit editing this model.')
+    if not isinstance(changes, dict) or not changes:
+        raise ValidationError('Choose at least one setting to apply.')
+    unknown = set(changes) - TUNABLE_FIELDS
+    if unknown:
+        raise ValidationError('Only ergonomic model settings may be applied from tuning.')
+
+    validated = {}
+    for field, value in changes.items():
+        if field in ('strict_tool_rules', 'check_ending'):
+            if type(value) is not bool:
+                raise ValidationError(f'Invalid value for {FIELD_LABELS[field]}.')
+            validated[field] = value
+        elif field == 'cache_warmup':
+            if type(value) is not bool:
+                raise ValidationError('Invalid value for Cache warm-up.')
+            if not sampling_kind(record.kind, record.base_url):
+                raise ValidationError('Cache warm-up applies only to self-hosted models.')
+            validated[field] = value
+        elif field == 'skill_list':
+            if value not in ModelEndpoint.SkillList.values:
+                raise ValidationError('Choose Full list or Names plus matches for the skill list.')
+            validated[field] = value
+        elif field == 'effort':
+            allowed_efforts = set(effort_choices(record))
+            if type(value) is not str or (value != '' and value not in allowed_efforts):
+                raise ValidationError('That effort level is not offered for this model.')
+            validated[field] = value
+
+    return revise_model_endpoint(
+        member, record,
+        kind=record.kind, base_url=record.base_url, model=record.model,
+        context_tokens=record.context_tokens, max_output_tokens=record.max_output_tokens,
+        use_key=record.key_id is not None, enabled=record.enabled,
+        probed=False, **validated,
+    )

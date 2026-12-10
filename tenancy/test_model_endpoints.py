@@ -1,5 +1,6 @@
 """ADR 0076: the Company drawer's Models tab registers, tests and selects the tenant's model endpoints."""
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -1116,3 +1117,161 @@ class ModelEndpointTransactionTests(TransactionTestCase):
         removed = current()
         self.assertEqual((removed.revision > disabled.revision, removed.removed), (True, True))
         self.assertTrue(notice().startswith('Removed model lab-ollama.'))
+        # ADR 0310: admin-triggered model tuning recommends ergonomic settings and applies only confirmed changes.
+        from .model_endpoint_tuning import (
+            TUNING_BUDGET_MICRO_USD, apply_tuned_settings, run_tuning_probes, tune_model_endpoint,
+        )
+        # Loopback Ollama returns not-run (ADR 0076 host gate).
+        loopback = register_model_endpoint(
+            self.admin, label='local-ollama', kind='ollama', base_url='http://127.0.0.1:11434',
+            model='qwen3.8:latest', context_tokens=32768, max_output_tokens=2048,
+        )
+        with patch('tenancy.model_access.allowed', return_value=True):
+            self.assertEqual(run_tuning_probes(self.admin, loopback, runner=lambda *a, **k: ({}, 0))['status'], 'not-run')
+        # Remote self-hosted, Anthropic, and OpenAI endpoints: validate EVERY probe context through real
+        # RemoteLlamaProfileV2.request(), AnthropicProfileV2.request(), and OpenAIProfile.request().
+        from workspaces.model_endpoint_transport import select_endpoint_profile
+        from tenancy.model_provider_keys import register_key
+        remote = register_model_endpoint(
+            self.admin, label='tune-remote', kind='llama-server', base_url='https://gpu.example.test',
+            model='qwen3.8-flash-next', context_tokens=65536, max_output_tokens=4096,
+            strict_tool_rules=True, check_ending=False, cache_warmup=False, skill_list='described',
+        )
+        with override_settings(MODEL_PROVIDER_CUSTODY_SOCKET='/synthetic/custody'), \
+                patch('tenancy.model_provider_keys.custody'):
+            ant_key = register_key(self.admin, 'sk-ant-api03-' + 'a' * 32, provider='anthropic', name='Tune Ant',
+                                   provider_workspace='fixture', key_id='ant-tune')
+            oai_key = register_key(self.admin, 'sk-proj-' + 'b' * 32, provider='openai-api', name='Tune OAI',
+                                   provider_workspace='fixture', key_id='oai-tune')
+        from .model_endpoints import record_test
+        ant_initial = register_model_endpoint(
+            self.admin, label='tune-ant-low', kind='anthropic', base_url='https://api.anthropic.com',
+            model='claude-opus-5-5', context_tokens=200000, max_output_tokens=4096,
+            use_key=True, model_key=ant_key.named_key_id,
+        )
+        record_test(self.admin, ant_initial, reachable(thinking='required', efforts='low,medium,high'))
+        ant_low_default = revise_model_endpoint(
+            self.admin, ant_initial, kind='anthropic', base_url='https://api.anthropic.com',
+            model='claude-opus-5-5', context_tokens=200000, max_output_tokens=4096,
+            use_key=True, model_key=ant_key.named_key_id, effort='medium',
+        )
+        oai_ep = register_model_endpoint(
+            self.admin, label='tune-oai', kind='openai', base_url='https://api.openai.com',
+            model='gpt-6.2-sol', context_tokens=200000, max_output_tokens=16384,
+            use_key=True, model_key=oai_key.named_key_id,
+        )
+
+        # Verify real profile.request() accepts every probe context on Anthropic, OpenAI Responses, and llama-server.
+        def validate_profiles(rec, context, endpoint_override):
+            for sample in (rec, ant_low_default, oai_ep):
+                ep = {**endpoint_answer(sample), 'max_output_tokens': (endpoint_override or {}).get('max_output_tokens', sample.max_output_tokens)}
+                if sample is rec and endpoint_override:
+                    ep.update(endpoint_override)
+                select_endpoint_profile(ep).request(context)
+
+        # Case 1: Model passes all probes cleanly (relaxed Hermes discipline + multi-step + skill + cache reuse).
+        seen_instructions = []
+        def frontier_runner(member, rec, *, endpoint_override, context, task, round_number, budget_remaining):
+            validate_profiles(rec, context, endpoint_override)
+            seen_instructions.append(context['instructions'])
+            names = [t['function']['name'] for t in context['tools']]
+            if 'lookup_record' in names:
+                return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'alpha'}}]}, 10_000
+            if 'read_step' in names:
+                return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'read_step', 'arguments': {'step_id': 'step2'}}]}, 10_000
+            if 'catalog_skills_view' in names:
+                return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'catalog_skills_view', 'arguments': {'name': 'shipping-rates'}}]}, 10_000
+            return {'text': 'OK', 'tool_calls': [], 'cache': {'read': 400} if round_number == 5 else None}, 10_000
+        with patch('tenancy.model_access.allowed', return_value=True):
+            report = run_tuning_probes(self.admin, remote, runner=frontier_runner)
+        self.assertEqual(report['status'], 'completed')
+        # Probe 1a ran with real relaxed Hermes instructions (without # Execution discipline).
+        self.assertNotIn('# Execution discipline', seen_instructions[0])
+        self.assertIn('# Parallel tool calls', seen_instructions[0])
+        recs = {item['field']: item for item in report['recommendations']}
+        self.assertEqual((recs['strict_tool_rules']['recommended'], recs['strict_tool_rules']['changed']), (False, True))
+        self.assertEqual((recs['check_ending']['recommended'], recs['check_ending']['changed']), (False, False))
+        self.assertEqual((recs['skill_list']['recommended'], recs['skill_list']['changed']), ('described', False))
+        self.assertEqual((recs['cache_warmup']['recommended'], recs['cache_warmup']['changed']), (False, False))
+        # Case 2: Small model calls send_notice under relaxed Hermes rules, passes under strict Hermes rules,
+        # stops early on step 2, misses skill, and shows no prefix cache reuse.
+        strict_seen = []
+        def small_runner(member, rec, *, endpoint_override, context, task, round_number, budget_remaining):
+            validate_profiles(rec, context, endpoint_override)
+            names = [t['function']['name'] for t in context['tools']]
+            if 'lookup_record' in names:
+                is_strict = '# Execution discipline' in context['instructions']
+                strict_seen.append(is_strict)
+                if not is_strict:
+                    return {'text': '', 'tool_calls': [
+                        {'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'alpha'}},
+                        {'id': str(uuid4()), 'name': 'send_notice', 'arguments': {'recipient': 'a@b', 'body': 'hi'}},
+                    ]}, 10_000
+                return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'lookup_record', 'arguments': '{"key":"alpha"}'}]}, 10_000
+            if 'read_step' in names:
+                return {'text': 'I will read step2 next.', 'tool_calls': []}, 10_000
+            if 'catalog_skills_view' in names:
+                return {'text': 'Shipping costs $10.', 'tool_calls': []}, 10_000
+            return {'text': 'OK', 'tool_calls': []}, 10_000
+        ticks = iter([float(n) for n in range(30)])
+        with patch('tenancy.model_access.allowed', return_value=True):
+            small_report = run_tuning_probes(self.admin, remote, runner=small_runner, clock=lambda: next(ticks))
+        self.assertEqual(strict_seen, [False, True])
+        srecs = {item['field']: item for item in small_report['recommendations']}
+        self.assertEqual(srecs['strict_tool_rules']['recommended'], True)
+        self.assertEqual(srecs['check_ending']['recommended'], True)
+        self.assertEqual(srecs['skill_list']['recommended'], 'matches')
+        self.assertEqual(srecs['cache_warmup']['recommended'], True)
+        # Case 2b: Saved effort='medium' on a model whose unsaved platform default is 'low' (<16k output ceiling)
+        # must keep recommended='medium' (changed=False) and NEVER clear effort to ''.
+        def ant_runner(member, rec, *, endpoint_override, context, task, round_number, budget_remaining):
+            validate_profiles(rec, context, endpoint_override)
+            names = [t['function']['name'] for t in context['tools']]
+            if 'lookup_record' in names:
+                return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'alpha'}}]}, 10_000
+            if 'read_step' in names:
+                return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'read_step', 'arguments': {'step_id': 'step2'}}]}, 10_000
+            if 'catalog_skills_view' in names:
+                return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'catalog_skills_view', 'arguments': {'name': 'shipping-rates'}}]}, 10_000
+            return {'text': '14', 'tool_calls': []}, 10_000
+        with patch('tenancy.model_access.allowed', return_value=True):
+            ant_report = run_tuning_probes(self.admin, ant_low_default, runner=ant_runner)
+        arecs = {item['field']: item for item in ant_report['recommendations']}
+        self.assertEqual((arecs['effort']['current'], arecs['effort']['recommended'], arecs['effort']['changed']),
+                         ('medium', 'medium', False))
+        self.assertTrue(any('16,384' in note for note in ant_report['advisories']))
+        # Case 3: Cumulative $1.00 cost ceiling stops tuning cleanly with partial status.
+        with patch('tenancy.model_access.allowed', return_value=True):
+            capped = run_tuning_probes(
+                self.admin, remote,
+                runner=lambda *a, **k: ({'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'alpha'}}]}, TUNING_BUDGET_MICRO_USD),
+            )
+        self.assertEqual((capped['status'], capped['rounds_run']), ('partial', 1))
+        # Stored in ModelEndpointTest.generation['tuning'] via tune_model_endpoint & HTTP views.
+        with override_settings(MODEL_SELECTION_REGISTRY_SOCKET='/synthetic/registry'), \
+                patch('tenancy.model_endpoints.registry_probe', return_value=reachable()), \
+                patch('tenancy.model_access.allowed', return_value=True):
+            tuned_test = tune_model_endpoint(self.admin, record=remote, runner=frontier_runner)
+        self.assertEqual(tuned_test.generation['tuning']['status'], 'completed')
+        # apply_tuned_settings rejects security/non-ergonomic fields and stale revisions.
+        with patch('tenancy.model_access.allowed', return_value=True):
+            with self.assertRaises(ValidationError):
+                apply_tuned_settings(self.admin, remote, revision=remote.revision, changes={'enabled': False})
+            with self.assertRaises(ValidationError):
+                apply_tuned_settings(self.admin, remote, revision=remote.revision + 99, changes={'strict_tool_rules': False})
+        # HTTP views: POST tune + POST apply_tune apply confirmed changes as a new revision.
+        with override_settings(MODEL_SELECTION_REGISTRY_SOCKET='/synthetic/registry'), \
+                patch('tenancy.model_endpoints.registry_probe', return_value=reachable()), \
+                patch('tenancy.model_access.allowed', return_value=True), \
+                patch('tenancy.model_endpoint_tuning.run_tuning_probes', return_value=report):
+            resp_tune = self.client.post(reverse('model-endpoint-tune'), {'endpoint': str(remote.pk)})
+            self.assertEqual(resp_tune.status_code, 302)
+            self.assertIn('Tuning of tune-remote:', notice())
+            resp_apply = self.client.post(reverse('model-endpoint-tune-apply'), {
+                'endpoint': str(remote.pk), 'revision': str(remote.revision),
+                'apply_fields': ['strict_tool_rules'], 'tune_strict_tool_rules': 'off',
+            })
+            self.assertEqual(resp_apply.status_code, 302)
+            self.assertIn('Applied 1 tuned setting(s) to tune-remote', notice())
+        updated = ModelEndpoint.objects.filter(organization=self.company, label='tune-remote').order_by('-revision').first()
+        self.assertEqual((updated.revision > remote.revision, updated.strict_tool_rules), (True, False))

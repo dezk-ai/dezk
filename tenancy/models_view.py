@@ -118,6 +118,8 @@ def model_setup_snapshot(context):
             actions={
                 'select': reverse('model-selection-update'),
                 'test': reverse('model-endpoint-test'),
+                'tune': reverse('model-endpoint-tune'),
+                'apply_tune': reverse('model-endpoint-tune-apply'),
                 'enable': reverse('model-endpoint-enable', args=[record.pk]),
                 'remove': reverse('model-endpoint-remove', args=[record.pk]),
             },

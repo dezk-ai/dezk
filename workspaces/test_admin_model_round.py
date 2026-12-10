@@ -134,6 +134,16 @@ class AdministrativeRoundServiceTests(TestCase):
         self.assertEqual((resolve['reason'], resolve['task'], resolve['round']), ('admin.respond', 'T' * 32, 1))
         self.assertEqual(self.transport.credentials[0]['api_key'], 'sk-ant-admin-test')
         self.assertTrue(self.transport.settled)
+        # ADR 0310: optional cache statistics from the provider terminal event are forwarded cleanly.
+        self.transport.script = [
+            {'type': 'response.output_text.delta', 'delta': 'OK'},
+            {'type': 'response.completed', 'response': {
+                'usage': {'input_tokens': 500, 'output_tokens': 4},
+                'cache': {'read': 420, 'write': 0},
+            }},
+        ]
+        cached_answer = self.service.handle(self.request(), DJANGO)
+        self.assertEqual(cached_answer.get('cache'), {'read': 420, 'write': 0})
 
     def test_only_the_control_plane_uid_is_admitted(self):
         for uid in (0, DJANGO + 1):

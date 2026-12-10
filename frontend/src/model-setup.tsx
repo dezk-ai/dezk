@@ -7,7 +7,11 @@ import {Badge, badgeText, EFFORT_NAMES as effortNames} from './model-pill';
 import {MODEL_PROVIDERS, providerOf} from './model-templates';
 import {slotText} from './slots';
 
-type PromptResult = {status:'passed'|'failed'|'not-run';response?:string;message?:string;code?:string;connection_error?:string;shortened?:boolean};
+type TuningProbe = {id:string; label:string; status:'passed'|'failed'|'skipped'; elapsed_ms:number; detail:string};
+type TuningRecommendation = {field:string; label:string; current:string|boolean; recommended:string|boolean; changed:boolean; reason:string};
+type TuningReport = {status:'completed'|'partial'|'failed'|'not-run'; message:string; rounds_run:number; elapsed_ms:number;
+  probes:TuningProbe[]; recommendations:TuningRecommendation[]; advisories:string[]};
+type PromptResult = {status:'passed'|'failed'|'not-run';response?:string;message?:string;code?:string;connection_error?:string;shortened?:boolean;tuning?:TuningReport};
 type Endpoint = {id: string; label: string; registration_label?:string; kind: string; kind_label: string; base_url: string; model: string;
   test_ok?:boolean|null; generation?:PromptResult|null;
   context_tokens: number; max_output_tokens: number; use_key: boolean; enabled: boolean; revision: number;
@@ -15,7 +19,7 @@ type Endpoint = {id: string; label: string; registration_label?:string; kind: st
   selectable: boolean; reason: string; selected: boolean; digest: string; test_text: string; tested: string;
   key: null|{id:string;version:number;state:string;named_key?:string;name?:string}; registered: string;
   // An extension may add entries of the endpoint and show them with a model badge (Badge, badgeText).
-  actions:{select:string;test:string;enable:string;remove?:string}};
+  actions:{select:string;test:string;tune?:string;apply_tune?:string;enable:string;remove?:string}};
 type Credential = null|{id:string;workspace:string;version:number;state:string;registered:string};
 // ADR 0199: one named company key; versions rotate inside it.
 export type NamedKey = {id:string;name:string;provider:Provider;provider_label:string;default:boolean;deletable?:boolean;state:'active'|'retired';
@@ -519,9 +523,57 @@ const endpointStatus=(endpoint:Endpoint):Status=>{
   return {text:[state,badgeText(endpoint, 'label'),...failed?['last test failed']:[]].filter(Boolean).join(' · '),
     tone:failed||state==='Unavailable'?'warn':state==='Disabled'?'off':'ok'};
 };
+function formatTunedValue(field: string, value: string | boolean): string {
+  if (typeof value === 'boolean') return value ? 'On' : 'Off';
+  if (field === 'skill_list') return value === 'matches' ? 'Names plus matches' : 'Full list';
+  if (field === 'effort') return value ? (effortNames[value] ?? value) : 'Model default';
+  return String(value);
+}
+function wireTunedValue(value: string | boolean): string {
+  return typeof value === 'boolean' ? (value ? 'on' : 'off') : String(value);
+}
+function TuningPanel({endpoint, report, csrf, applying, onApplyStart}: {
+  endpoint: Endpoint; report: TuningReport; csrf: string; applying: boolean; onApplyStart: () => void;
+}) {
+  const actionable = report.recommendations.filter(item => item.changed);
+  const [checked, setChecked] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(actionable.map(item => [item.field, true])));
+  useEffect(() => {
+    setChecked(Object.fromEntries(report.recommendations.filter(item => item.changed).map(item => [item.field, true])));
+  }, [report, endpoint.revision]);
+  const selectedCount = actionable.filter(item => checked[item.field]).length;
+  const ok = report.status === 'completed' || report.status === 'partial';
+  return <div className={ok ? 'model-test-passed' : 'model-test-error'} role={ok ? 'status' : 'alert'}>
+    <strong>Model tuning: {report.status === 'completed' ? 'Completed' : report.status === 'partial' ? 'Partial' : report.status === 'failed' ? 'Failed' : 'Not run'}</strong>
+    <p>{report.message}{report.rounds_run > 0 && ` (${report.rounds_run} probe round${report.rounds_run === 1 ? '' : 's'}, ${(report.elapsed_ms / 1000).toFixed(1)} s)`}</p>
+    {report.probes.length > 0 && <ul className="muted small">
+      {report.probes.map(probe => <li key={probe.id}><strong>{probe.status === 'passed' ? 'Pass' : 'Check'}:</strong> {probe.label} — {probe.detail}</li>)}
+    </ul>}
+    {report.advisories.length > 0 && <ul className="small">
+      {report.advisories.map((note, idx) => <li key={idx}>{note}</li>)}
+    </ul>}
+    {actionable.length > 0 && endpoint.actions.apply_tune && <form method="post" action={endpoint.actions.apply_tune}
+      onSubmit={event => { if (applying || selectedCount === 0) event.preventDefault(); else onApplyStart(); }}>
+      <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
+      <input type="hidden" name="endpoint" value={endpoint.id}/>
+      <input type="hidden" name="revision" value={String(endpoint.revision)}/>
+      <div className="small">
+        {actionable.map(item => <div key={item.field}>
+          <input type="hidden" name={`tune_${item.field}`} value={wireTunedValue(item.recommended)}/>
+          <label>
+            <input type="checkbox" name="apply_fields" value={item.field} checked={!!checked[item.field]}
+              onChange={e => setChecked(prev => ({...prev, [item.field]: e.target.checked}))}/>
+            {' '}<strong>{item.label}:</strong> {formatTunedValue(item.field, item.current)} → {formatTunedValue(item.field, item.recommended)} — {item.reason}
+          </label>
+        </div>)}
+      </div>
+      <button className="small" type="submit" disabled={applying || selectedCount === 0}>Apply recommended settings</button>
+    </form>}
+  </div>;
+}
 function EndpointCard({endpoint,data,csrf,onEdit,refreshed}: {endpoint:Endpoint;data:SetupSnapshot;csrf:string;onEdit:(id:string)=>void;refreshed:number}) {
   const [removing,setRemoving]=useState(false);
-  const [testing,setTesting]=useState<''|'connection'|'model'>('');
+  const [testing,setTesting]=useState<''|'connection'|'model'|'tune'|'apply'>('');
   useEffect(()=>setTesting(''),[refreshed]);
   const provider=keyProvider(endpoint.kind,endpoint.base_url);
   return <article className="model-endpoint" id={`model-endpoint-${endpoint.id}`}><BoxNotice box={'model-box-endpoint-'+endpoint.id}/><p className="model-card-id">{endpoint.model}</p>
@@ -543,29 +595,35 @@ function EndpointCard({endpoint,data,csrf,onEdit,refreshed}: {endpoint:Endpoint;
         </form>
       : <button type="button" className="secondary danger" onClick={()=>setRemoving(true)}>Remove</button>}</div>}
     <section className="model-test-result" aria-label={`Test results for ${endpoint.label}`} aria-busy={!!testing}>
-      {testing&&<p role="status">{testing==='model'?'Testing connectivity and a short model response…':'Testing connectivity…'}</p>}
+      {testing&&<p role="status">{testing==='tune'?'Running model tuning probes (up to 6 short prompts)…':testing==='apply'?'Applying recommended settings…':testing==='model'?'Testing connectivity and a short model response…':'Testing connectivity…'}</p>}
       <p className={endpoint.test_ok===false?'field-error':'muted small'} role={endpoint.test_ok===false?'alert':undefined}>
         <strong>Connectivity:</strong> {endpoint.generation?.connection_error||endpoint.test_text}{endpoint.tested&&` · ${endpoint.tested}`}
       </p>
-      {endpoint.generation&&<div className={endpoint.generation.status==='passed'?'model-test-passed':'model-test-error'}
-        role={endpoint.generation.status==='passed'?'status':'alert'}>
-        <strong>Test prompt: {endpoint.generation.status==='passed'?'Passed':endpoint.generation.status==='failed'?'Failed':'Not run'}</strong>
-        <p>Prompt: <code>Reply with the single word OK.</code></p>
-        {endpoint.generation.message&&<p>{endpoint.generation.message}</p>}
-        {endpoint.generation.code&&<p>Support code: <code>{endpoint.generation.code}</code></p>}
-        {endpoint.generation.response&&<><p>Model response:</p><pre>{endpoint.generation.response}</pre></>}
-        {endpoint.generation.shortened&&<p>The displayed response was shortened.</p>}
-      </div>}
+      {endpoint.generation?.tuning
+        ? <TuningPanel endpoint={endpoint} report={endpoint.generation.tuning} csrf={csrf} applying={testing==='apply'} onApplyStart={()=>setTesting('apply')}/>
+        : endpoint.generation&&<div className={endpoint.generation.status==='passed'?'model-test-passed':'model-test-error'}
+          role={endpoint.generation.status==='passed'?'status':'alert'}>
+          <strong>Test prompt: {endpoint.generation.status==='passed'?'Passed':endpoint.generation.status==='failed'?'Failed':'Not run'}</strong>
+          <p>Prompt: <code>Reply with the single word OK.</code></p>
+          {endpoint.generation.message&&<p>{endpoint.generation.message}</p>}
+          {endpoint.generation.code&&<p>Support code: <code>{endpoint.generation.code}</code></p>}
+          {endpoint.generation.response&&<><p>Model response:</p><pre>{endpoint.generation.response}</pre></>}
+          {endpoint.generation.shortened&&<p>The displayed response was shortened.</p>}
+        </div>}
     </section>
     <div className="model-card-tests">
       <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(testing)event.preventDefault();else setTesting('model');}}>
         <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/>
         <input type="hidden" name="prompt" value="1"/><button className="small" type="submit" disabled={!data.tests_offered||!endpoint.enabled||!!testing}>Test model</button>
       </form>
+      {endpoint.actions.tune&&<form method="post" action={endpoint.actions.tune} onSubmit={event=>{if(testing)event.preventDefault();else setTesting('tune');}}>
+        <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/>
+        <button className="secondary small" type="submit" disabled={!data.tests_offered||!endpoint.enabled||!!testing}>Tune settings</button>
+      </form>}
       <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(testing)event.preventDefault();else setTesting('connection');}}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/><button className="secondary small" type="submit" disabled={!data.tests_offered||!!testing}>Test connection</button></form>
       <form method="post" action={endpoint.actions.enable}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>{!endpoint.enabled&&<input type="hidden" name="enabled" value="on"/>}<button className="secondary small" type="submit">{endpoint.enabled?'Disable':'Enable'}</button></form>
     </div>
-    <p className="muted small">Test model sends “Reply with the single word OK.” after connecting, with up to 1,024 response tokens. Both checks may use provider credits. Neither verifies full context or response capacity.</p>
+    <p className="muted small">Test model sends “Reply with the single word OK.” after connecting, with up to 1,024 response tokens. Tune settings runs up to 6 short synthetic probes (capped at $1.00) to recommend tool, ending-check, skill-list, and effort settings without changing anything until you apply them. Checks may use provider credits. Neither verifies full context or response capacity.</p>
   </article>;
 }
 
@@ -629,7 +687,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     const target=event.target as HTMLFormElement;
     if(event.defaultPrevented||!setup||!(target instanceof HTMLFormElement))return;
     const actions=new Set([setup.action,...Object.values(setup.credential_actions),
-      ...setup.endpoints.flatMap(item=>[item.actions.test,item.actions.enable,item.actions.remove||''])].filter(Boolean)
+      ...setup.endpoints.flatMap(item=>[item.actions.test,item.actions.tune||'',item.actions.apply_tune||'',item.actions.enable,item.actions.remove||''])].filter(Boolean)
       .map(path=>new URL(path,location.href).pathname));
     if(!actions.has(new URL(target.action,location.href).pathname))return;
     event.preventDefault();

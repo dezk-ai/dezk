@@ -202,7 +202,10 @@ class AdministrativeRoundService:
         if cache is not None:
             finish['cache'] = cache
         self.audit(finish)
-        return {**result, 'usage': finish['usage'], 'model': profile.model}
+        reply = {**result, 'usage': finish['usage'], 'model': profile.model}
+        if cache is not None:
+            reply['cache'] = cache
+        return reply
 
     @staticmethod
     def _spend_fields(grant, reserve):
