@@ -529,6 +529,12 @@ function formatTunedValue(field: string, value: string | boolean): string {
   if (field === 'effort') return value ? (effortNames[value] ?? value) : 'Model default';
   return String(value);
 }
+function formatTunedAction(item: TuningRecommendation): string {
+  if (typeof item.recommended === 'boolean') {
+    return `${item.recommended ? 'Turn on' : 'Turn off'} ${item.label}`;
+  }
+  return `Set ${item.label} to ${formatTunedValue(item.field, item.recommended)}`;
+}
 function wireTunedValue(value: string | boolean): string {
   return typeof value === 'boolean' ? (value ? 'on' : 'off') : String(value);
 }
@@ -557,17 +563,23 @@ function TuningPanel({endpoint, report, csrf, applying, onApplyStart}: {
       <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
       <input type="hidden" name="endpoint" value={endpoint.id}/>
       <input type="hidden" name="revision" value={String(endpoint.revision)}/>
-      <div className="small">
+      <div className="small model-tune-list">
+        <strong>Recommended changes to apply</strong>
         {actionable.map(item => <div key={item.field}>
           <input type="hidden" name={`tune_${item.field}`} value={wireTunedValue(item.recommended)}/>
-          <label>
+          <label className="check model-tune-item">
             <input type="checkbox" name="apply_fields" value={item.field} checked={!!checked[item.field]}
               onChange={e => setChecked(prev => ({...prev, [item.field]: e.target.checked}))}/>
-            {' '}<strong>{item.label}:</strong> {formatTunedValue(item.field, item.current)} → {formatTunedValue(item.field, item.recommended)} — {item.reason}
+            <span className="model-tune-text">
+              <strong>{formatTunedAction(item)}</strong> <span className="muted">(currently {formatTunedValue(item.field, item.current)})</span>
+              <span className="model-tune-detail">{item.reason}</span>
+            </span>
           </label>
         </div>)}
       </div>
-      <button className="small" type="submit" disabled={applying || selectedCount === 0}>Apply recommended settings</button>
+      <button className="small" type="submit" disabled={applying || selectedCount === 0}>
+        {selectedCount === 1 ? 'Apply selected change' : 'Apply selected changes'}
+      </button>
     </form>}
   </div>;
 }
