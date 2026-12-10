@@ -1619,6 +1619,11 @@ def _parse_tuned_changes(post):
             if raw not in ('on', 'off', 'true', 'false'):
                 raise ValidationError(f'Invalid value for {field}.')
             changes[field] = raw in ('on', 'true')
+        elif field == 'max_output_tokens':
+            cleaned = (raw or '').strip()
+            if not cleaned or len(cleaned) > 10 or not cleaned.isascii() or not cleaned.isdigit():
+                raise ValidationError('Invalid value for max_output_tokens.')
+            changes[field] = int(cleaned)
         else:
             if raw is None:
                 raise ValidationError(f'Missing value for {field}.')
@@ -1648,8 +1653,9 @@ def model_endpoint_tune_apply(request):
     except ValidationError as exc:
         request.session['settings_notice'] = '; '.join(exc.messages)
     else:
+        noun = 'setting' if len(changes) == 1 else 'settings'
         request.session['settings_notice'] = (
-            f'Applied {len(changes)} tuned setting(s) to {revised.name} (revision {revised.revision}).'
+            f'Applied {len(changes)} tuned {noun} to {revised.name} (revision {revised.revision}).'
         )
     request.session['models_task'] = 'manage'
     request.session['settings_tab'] = 'models'

@@ -1239,7 +1239,11 @@ class ModelEndpointTransactionTests(TransactionTestCase):
         arecs = {item['field']: item for item in ant_report['recommendations']}
         self.assertEqual((arecs['effort']['current'], arecs['effort']['recommended'], arecs['effort']['changed']),
                          ('medium', 'medium', False))
-        self.assertTrue(any('16,384' in note for note in ant_report['advisories']))
+        self.assertEqual(
+            (arecs['max_output_tokens']['current'], arecs['max_output_tokens']['recommended'],
+             arecs['max_output_tokens']['changed']),
+            (4096, 16384, True),
+        )
         # Case 3: Cumulative $1.00 cost ceiling stops tuning cleanly with partial status.
         with patch('tenancy.model_access.allowed', return_value=True):
             capped = run_tuning_probes(
@@ -1253,10 +1257,15 @@ class ModelEndpointTransactionTests(TransactionTestCase):
                 patch('tenancy.model_access.allowed', return_value=True):
             tuned_test = tune_model_endpoint(self.admin, record=remote, runner=frontier_runner)
         self.assertEqual(tuned_test.generation['tuning']['status'], 'completed')
-        # apply_tuned_settings rejects security/non-ergonomic fields and stale revisions.
+        # apply_tuned_settings rejects security/non-ergonomic fields, invalid output ceilings, and stale revisions.
         with patch('tenancy.model_access.allowed', return_value=True):
             with self.assertRaises(ValidationError):
                 apply_tuned_settings(self.admin, remote, revision=remote.revision, changes={'enabled': False})
+            with self.assertRaises(ValidationError):
+                apply_tuned_settings(self.admin, remote, revision=remote.revision, changes={'max_output_tokens': 16384})
+            with self.assertRaises(ValidationError):
+                apply_tuned_settings(self.admin, ant_low_default, revision=ant_low_default.revision,
+                                     changes={'max_output_tokens': 32768})
             with self.assertRaises(ValidationError):
                 apply_tuned_settings(self.admin, remote, revision=remote.revision + 99, changes={'strict_tool_rules': False})
         # HTTP views: POST tune + POST apply_tune apply confirmed changes as a new revision.
@@ -1272,6 +1281,19 @@ class ModelEndpointTransactionTests(TransactionTestCase):
                 'apply_fields': ['strict_tool_rules'], 'tune_strict_tool_rules': 'off',
             })
             self.assertEqual(resp_apply.status_code, 302)
-            self.assertIn('Applied 1 tuned setting(s) to tune-remote', notice())
+            self.assertIn('Applied 1 tuned setting to tune-remote', notice())
+            resp_apply_out = self.client.post(reverse('model-endpoint-tune-apply'), {
+                'endpoint': str(ant_low_default.pk), 'revision': str(ant_low_default.revision),
+                'apply_fields': ['max_output_tokens'], 'tune_max_output_tokens': '16384',
+            })
+            self.assertEqual(resp_apply_out.status_code, 302)
+            self.assertIn('Applied 1 tuned setting to tune-ant-low', notice())
         updated = ModelEndpoint.objects.filter(organization=self.company, label='tune-remote').order_by('-revision').first()
         self.assertEqual((updated.revision > remote.revision, updated.strict_tool_rules), (True, False))
+        updated_ant = ModelEndpoint.objects.filter(organization=self.company, label='tune-ant-low').order_by('-revision').first()
+        self.assertEqual((updated_ant.revision > ant_low_default.revision, updated_ant.max_output_tokens), (True, 16384))
+        # Raise-only: once already at 16,384, applying 16,384 again is refused.
+        with patch('tenancy.model_access.allowed', return_value=True):
+            with self.assertRaises(ValidationError):
+                apply_tuned_settings(self.admin, updated_ant, revision=updated_ant.revision,
+                                     changes={'max_output_tokens': 16384})

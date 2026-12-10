@@ -8,7 +8,7 @@ import {MODEL_PROVIDERS, providerOf} from './model-templates';
 import {slotText} from './slots';
 
 type TuningProbe = {id:string; label:string; status:'passed'|'failed'|'skipped'; elapsed_ms:number; detail:string};
-type TuningRecommendation = {field:string; label:string; current:string|boolean; recommended:string|boolean; changed:boolean; reason:string};
+type TuningRecommendation = {field:string; label:string; current:string|boolean|number; recommended:string|boolean|number; changed:boolean; reason:string};
 type TuningReport = {status:'completed'|'partial'|'failed'|'not-run'; message:string; rounds_run:number; elapsed_ms:number;
   probes:TuningProbe[]; recommendations:TuningRecommendation[]; advisories:string[]};
 type PromptResult = {status:'passed'|'failed'|'not-run';response?:string;message?:string;code?:string;connection_error?:string;shortened?:boolean;tuning?:TuningReport};
@@ -523,10 +523,11 @@ const endpointStatus=(endpoint:Endpoint):Status=>{
   return {text:[state,badgeText(endpoint, 'label'),...failed?['last test failed']:[]].filter(Boolean).join(' · '),
     tone:failed||state==='Unavailable'?'warn':state==='Disabled'?'off':'ok'};
 };
-function formatTunedValue(field: string, value: string | boolean): string {
+function formatTunedValue(field: string, value: string | boolean | number): string {
   if (typeof value === 'boolean') return value ? 'On' : 'Off';
+  if (field === 'max_output_tokens' && typeof value === 'number') return `${value.toLocaleString('en-US')} tokens`;
   if (field === 'skill_list') return value === 'matches' ? 'Names plus matches' : 'Full list';
-  if (field === 'effort') return value ? (effortNames[value] ?? value) : 'Model default';
+  if (field === 'effort') return value ? (effortNames[value] ?? String(value)) : 'Model default';
   return String(value);
 }
 function formatTunedAction(item: TuningRecommendation): string {
@@ -535,7 +536,7 @@ function formatTunedAction(item: TuningRecommendation): string {
   }
   return `Set ${item.label} to ${formatTunedValue(item.field, item.recommended)}`;
 }
-function wireTunedValue(value: string | boolean): string {
+function wireTunedValue(value: string | boolean | number): string {
   return typeof value === 'boolean' ? (value ? 'on' : 'off') : String(value);
 }
 function TuningPanel({endpoint, report, csrf, applying, onApplyStart}: {
@@ -556,7 +557,7 @@ function TuningPanel({endpoint, report, csrf, applying, onApplyStart}: {
       {report.probes.map(probe => <li key={probe.id}><strong>{probe.status === 'passed' ? 'Pass' : 'Check'}:</strong> {probe.label} — {probe.detail}</li>)}
     </ul>}
     {report.advisories.length > 0 && <ul className="small">
-      {report.advisories.map((note, idx) => <li key={idx}>{note}</li>)}
+      {report.advisories.map((note, idx) => <li key={idx}><strong>Note:</strong> {note}</li>)}
     </ul>}
     {actionable.length > 0 && endpoint.actions.apply_tune && <form method="post" action={endpoint.actions.apply_tune}
       onSubmit={event => { if (applying || selectedCount === 0) event.preventDefault(); else onApplyStart(); }}>
