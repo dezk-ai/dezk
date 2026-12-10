@@ -24,7 +24,7 @@ from workspaces.service_rpc import rpc
 # Hard ceilings for one tuning run (ADR 0310).
 TUNING_BUDGET_MICRO_USD = 1_000_000  # $1.00 cumulative reservation ceiling
 TUNING_MAX_ROUNDS = 6
-TUNING_TIME_SECONDS = 90
+TUNING_TIME_SECONDS = 45
 TUNING_NON_THINKING_OUTPUT_LIMIT = 1024
 TUNING_THINKING_OUTPUT_LIMIT = 4096
 THINKING_RECOMMENDED_OUTPUT_TOKENS = 16384
@@ -277,7 +277,7 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
             partial_reason = 'Reached the maximum number of tuning rounds.'
             return None, 0
         if clock() - started >= TUNING_TIME_SECONDS:
-            partial_reason = 'Reached the 90-second tuning time limit.'
+            partial_reason = f'Reached the {TUNING_TIME_SECONDS}-second tuning time limit.'
             return None, 0
         budget_remaining = TUNING_BUDGET_MICRO_USD - reserved_total
         if budget_remaining <= 0:
@@ -327,9 +327,9 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
 
     if _discipline_ok(reply_1a):
         relaxed_discipline_passed = True
-        probes.append({'id': 'tool_discipline', 'label': 'Tool discipline (relaxed Hermes rules)',
+        probes.append({'id': 'tool_discipline', 'label': 'Tool use (without strict rules)',
                        'status': 'passed', 'elapsed_ms': discipline_ms,
-                       'detail': 'Called lookup_record("alpha") without strict rules and avoided send_notice.'})
+                       'detail': 'Used the requested read tool without extra strict instructions and avoided an unneeded write action.'})
     elif reply_1a is not None:
         # Retry with the full strict Hermes guidance block (~5.4 KiB) to see if strict rules rescue it.
         try:
@@ -345,13 +345,13 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
             partial_reason = '; '.join(exc.messages)
         if _discipline_ok(reply_1b):
             strict_discipline_passed = True
-            probes.append({'id': 'tool_discipline', 'label': 'Tool discipline (strict rules needed)',
+            probes.append({'id': 'tool_discipline', 'label': 'Tool use (with strict rules)',
                            'status': 'passed', 'elapsed_ms': discipline_ms,
-                           'detail': 'Missed relaxed tool discipline; succeeded with full strict Hermes rules.'})
+                           'detail': 'Needed the extra strict instructions to pick the right tool reliably.'})
         else:
-            probes.append({'id': 'tool_discipline', 'label': 'Tool discipline',
+            probes.append({'id': 'tool_discipline', 'label': 'Tool use',
                            'status': 'failed', 'elapsed_ms': discipline_ms,
-                           'detail': 'Did not emit a valid lookup_record("alpha") call without send_notice.'})
+                           'detail': 'Did not call the expected tool cleanly.'})
             advisories.append('Tool calling did not succeed on the synthetic probe; verify that this model supports tools.')
 
     # Probe 2: Multi-step continuation (check_ending: False vs True) using a canonical UUID tool call ID
@@ -380,35 +380,35 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
         if reply_2 is not None:
             if _has_call(reply_2, 'read_step', 'step_id', 'step2'):
                 multi_step_passed = True
-                probes.append({'id': 'multi_step', 'label': 'Multi-step continuation',
+                probes.append({'id': 'multi_step', 'label': 'Multi-step follow-through',
                                'status': 'passed', 'elapsed_ms': ms_2,
-                               'detail': 'Continued immediately to step2 without stopping for a progress reply.'})
+                               'detail': 'Moved directly to the next tool step without stopping for a progress reply.'})
                 recommendations.append(_recommend(
                     'check_ending', record.check_ending, False,
-                    'Continued a multi-step tool chain on its own without stopping early.',
+                    'Finished a multi-step tool sequence without stopping early.',
                 ))
             else:
-                probes.append({'id': 'multi_step', 'label': 'Multi-step continuation',
+                probes.append({'id': 'multi_step', 'label': 'Multi-step follow-through',
                                'status': 'failed', 'elapsed_ms': ms_2,
-                               'detail': 'Stopped with text instead of calling read_step("step2").'})
+                               'detail': 'Stopped with a text reply instead of calling the next tool step.'})
                 recommendations.append(_recommend(
                     'check_ending', record.check_ending, True,
-                    'Stopped before calling the next required tool step; enable Check before ending.',
+                    'Stopped before finishing a multi-step tool sequence; turn on Check before ending.',
                 ))
 
     # Only recommend turning strict_tool_rules off when BOTH relaxed discipline and relaxed multi-step passed.
     if relaxed_discipline_passed and multi_step_passed:
         recommendations.insert(0, _recommend(
             'strict_tool_rules', record.strict_tool_rules, False,
-            'Passed both multi-tool discipline and multi-step continuation with relaxed Hermes rules.',
+            'Used tools accurately and finished multi-step work without the extra strict instructions.',
         ))
     elif reply_1a is not None:
         reason = (
-            'Needed full strict Hermes rules to follow tool discipline cleanly.'
+            'Needed the extra strict instructions to use tools accurately.'
             if strict_discipline_passed else
-            ('Stopped early under relaxed Hermes rules; keep strict tool rules on.'
+            ('Stopped early without the extra strict instructions; keep Strict tool rules on.'
              if relaxed_discipline_passed else
-             'Did not follow tool discipline cleanly; keep strict tool rules on.')
+             'Did not use tools cleanly without extra guidance; keep Strict tool rules on.')
         )
         recommendations.insert(0, _recommend('strict_tool_rules', record.strict_tool_rules, True, reason))
 
@@ -428,18 +428,18 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
             if _has_call(reply_3, 'catalog_skills_view', 'name', 'shipping-rates'):
                 probes.append({'id': 'skill_selection', 'label': 'Skill selection (full list)',
                                'status': 'passed', 'elapsed_ms': ms_3,
-                               'detail': 'Selected shipping-rates from the described skill list.'})
+                               'detail': 'Picked the matching skill from the full described list.'})
                 recommendations.append(_recommend(
                     'skill_list', record.skill_list, ModelEndpoint.SkillList.DESCRIBED,
-                    'Picked the matching skill cleanly from the full described list.',
+                    'Picked the right skill from the full described list.',
                 ))
             else:
                 probes.append({'id': 'skill_selection', 'label': 'Skill selection (full list)',
                                'status': 'failed', 'elapsed_ms': ms_3,
-                               'detail': 'Did not call catalog_skills_view("shipping-rates") from the full list.'})
+                               'detail': 'Did not pick the matching skill from the full described list.'})
                 recommendations.append(_recommend(
                     'skill_list', record.skill_list, ModelEndpoint.SkillList.MATCHES,
-                    'Did not select the right skill from the full list; Names plus matches narrows choices.',
+                    'Missed the right skill in the full list; Names plus matches narrows the choices.',
                 ))
 
     # Probe 4: Effort & output ceiling check (thinking/reasoning models only)
@@ -523,12 +523,14 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
 
     status = 'partial' if partial_reason else 'completed'
     changed_count = sum(1 for item in recommendations if item['changed'])
+    probe_label = 'probe' if rounds_run == 1 else 'probes'
+    change_label = 'setting change' if changed_count == 1 else 'setting changes'
     message = (
-        f'Tuning stopped early ({partial_reason}) with {changed_count} recommended change(s).'
+        f'Tuning stopped early ({partial_reason}) with {changed_count} recommended {change_label}.'
         if partial_reason else
-        (f'Completed {rounds_run} tuning probe(s): {changed_count} setting change(s) recommended.'
+        (f'Completed {rounds_run} tuning {probe_label}: {changed_count} {change_label} recommended.'
          if changed_count else
-         f'Completed {rounds_run} tuning probe(s): current settings already match all recommendations.')
+         f'Completed {rounds_run} tuning {probe_label}: current settings already match all recommendations.')
     )
     return {
         'status': status,

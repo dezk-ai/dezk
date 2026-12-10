@@ -6,7 +6,7 @@ from aiohttp import web,ClientPayloadError,ClientSession,ClientTimeout,ServerDis
 from aiohttp.test_utils import TestClient,TestServer
 from yarl import URL
 from control_plane.availability import HANDLER_HEADER
-from scripts.desktop_edge import UPSTREAM_UNAVAILABLE,mount_shell
+from scripts.desktop_edge import MODEL_CHECK_PATHS,UPSTREAM_UNAVAILABLE,mount_shell
 from testing.edition_test_support import edge_route_part
 
 
@@ -29,15 +29,15 @@ class NetworkActionProxyTests(IsolatedAsyncioTestCase):
         with mock.patch('scripts.desktop_edge.ClientSession',side_effect=short_pool):
             edge=web.Application();mount_shell(edge,str(server.make_url('/')),directory.name)
             client=TestClient(TestServer(edge));await client.start_server();self.addAsyncCleanup(client.close)
-            for path in sorted(part.SLOW_ACTIONS):
+            for path in (*sorted(part.SLOW_ACTIONS),*sorted(MODEL_CHECK_PATHS)):
                 response=await client.post(path,data=b'csrf=synthetic')
                 self.assertEqual(response.status,200)
                 self.assertEqual(await response.json(),{'ready':True})
             with self.assertLogs('scripts.desktop_edge','ERROR') as logs:
-                for method,path in (('GET',action),('POST',action+'-extra'),('POST','/accounts/logout/')):
+                for method,path in (('GET',action),('GET','/company/model-endpoint/tune'),('POST',action+'-extra'),('POST','/accounts/logout/')):
                     response=await client.request(method,path)
                     self.assertEqual(response.status,504)
-            self.assertEqual(len(logs.output),3)
+            self.assertEqual(len(logs.output),4)
             self.assertTrue(all('status=504 layer=edge' in entry for entry in logs.output))
 
     async def test_network_timeout_returns_an_explicit_no_connection_error(self):

@@ -61,6 +61,10 @@ SPEAK_HEADER = 'X-Dezk-Speech-Edge'
 # The MP3 audio of one part (workspaces.speech_output.MAX_AUDIO_BYTES) or a JSON refusal.
 SPEAK_RESPONSE_LIMIT = 2 * 1024 * 1024
 PROXY_TIMEOUT = 10
+# ADR 0310 / model checks: Test model and Tune settings run provider calls (45 s wall-time cap for
+# tuning) that outlast PROXY_TIMEOUT (10 s) while finishing inside the WSGI worker's 60 s timeout.
+MODEL_CHECK_PATHS = frozenset({'/company/model-endpoint/test', '/company/model-endpoint/tune'})
+MODEL_CHECK_TIMEOUT = 65
 SHARE_FILE_PATH = '/pages/published/api/publish-file'
 # ADR 0155: one assistant message runs up to eight model rounds, and a
 # confirmation may save a network policy; both outlast the ordinary bound.
@@ -233,6 +237,9 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                                                         sock_read=routes.slow_timeout)}
         if request.method == 'POST' and request.path == SPEECH_PATH:
             request_options = {'timeout': ClientTimeout(total=SPEECH_TIMEOUT, sock_connect=10, sock_read=SPEECH_TIMEOUT)}
+        if request.method == 'POST' and request.path in MODEL_CHECK_PATHS:
+            request_options = {'timeout': ClientTimeout(total=MODEL_CHECK_TIMEOUT, sock_connect=10,
+                                                        sock_read=MODEL_CHECK_TIMEOUT)}
         if request.method == 'POST' and request.path == '/workspace/recover':
             # Leave room for HTTP before a front proxy times out.
             request_options = {'timeout': ClientTimeout(total=95, sock_connect=10, sock_read=95)}
