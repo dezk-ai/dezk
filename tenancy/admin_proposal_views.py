@@ -50,6 +50,7 @@ TITLES = {
     'end_announcement': 'End an announcement now',
     'set_model_rate': "Change the company's price for a model",
     'add_model': 'Add a company model',
+    'apply_model_tuning': 'Apply tuned model settings',
 }
 LABELS = {
     'invite': 'Invite', 'role': 'Role', 'expires_days': 'Invitation expires after',
@@ -64,6 +65,8 @@ LABELS = {
     'popup': 'Popup', 'repeat': 'Popup repeats',
     'rates': 'Price per million tokens', 'provider': 'Provider', 'context_tokens': 'Context window',
     'max_output_tokens': 'Maximum response',
+    'strict_tool_rules': 'Strict tool rules', 'check_ending': 'Check before ending',
+    'skill_list': 'Skill list', 'effort': 'Effort', 'cache_warmup': 'Cache warm-up',
 }
 RECEIPTS = {
     'pending': 'Saved. Agents follow it within a few minutes.',
@@ -135,6 +138,12 @@ def _text(key, value, code=None):
                 f"{usd(value['cache_write'])} cache write")
     if key in ('context_tokens', 'max_output_tokens') and isinstance(value, int):
         return f'{value:,} tokens'
+    if key == 'skill_list' and isinstance(value, str):
+        return {'described': 'Full list', 'matches': 'Names plus matches'}.get(value, value)
+    if key == 'effort' and value == '':
+        return 'Model default'
+    if key in ('strict_tool_rules', 'check_ending', 'cache_warmup') and isinstance(value, bool):
+        return 'On' if value else 'Off'
     if key == 'provider' and isinstance(value, str):
         return {'anthropic': 'Anthropic', 'openai': 'OpenAI'}.get(value, value)
     if key == 'roles' and isinstance(value, list):

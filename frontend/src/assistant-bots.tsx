@@ -67,8 +67,8 @@ const HEX64 = /^[0-9a-f]{64}$/;
 // A pending call waits at most 150 seconds. The page looks every 2 seconds while an assistant bot turn of
 // this page runs or a call came in the last 30 seconds; otherwise every 15 seconds, or 30 while hidden.
 const FAST_MS = 2000, IDLE_MS = 15000, HIDDEN_IDLE_MS = 30000, RECENT_MS = 30000, CARDS_MS = 15000;
-// One control-plane or Files request; a request with no reply in this time ends the call plainly.
-const REQUEST_MS = 30_000;
+// One control-plane or Files request; covers bounded tuning probes (45 s cap) plus preflight and HTTP overhead.
+const REQUEST_MS = 70_000;
 
 const plain = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

@@ -610,21 +610,11 @@ def tune_model_endpoint(member, *, record, runner=None):
     return test
 
 
-@transaction.atomic
-def apply_tuned_settings(member, record, *, revision, changes):
-    """Apply administrator-confirmed ergonomic settings to ``record`` as a new immutable revision."""
-    from .model_access import allowed
-    from .model_endpoints import (_administrator, effort_choices, is_current, revise_model_endpoint)
-    from .models import ModelEndpoint, Organization
+def validate_tuned_changes(record, changes):
+    """Validate ergonomic setting changes against ``record`` and return the normalized dict."""
+    from .model_endpoints import effort_choices
+    from .models import ModelEndpoint
 
-    _administrator(member)
-    Organization.objects.select_for_update().get(pk=member.organization_id)
-    if not isinstance(record, ModelEndpoint) or record.organization_id != member.organization_id or record.removed:
-        raise ValidationError('That model was changed since this page loaded. Reload and try again.')
-    if not is_current(record) or type(revision) is not int or record.revision != revision:
-        raise ValidationError('That model was changed since this page loaded. Reload and try again.')
-    if not allowed(member.organization, f'endpoint:{record.pk}', endpoint=record):
-        raise ValidationError('Company security restrictions do not permit editing this model.')
     if not isinstance(changes, dict) or not changes:
         raise ValidationError('Choose at least one setting to apply.')
     unknown = set(changes) - TUNABLE_FIELDS
@@ -661,7 +651,26 @@ def apply_tuned_settings(member, record, *, revision, changes):
                     or (known_cap is not None and value > known_cap)):
                 raise ValidationError('That maximum response limit cannot be applied from tuning for this model.')
             validated[field] = value
+    return validated
 
+
+@transaction.atomic
+def apply_tuned_settings(member, record, *, revision, changes):
+    """Apply administrator-confirmed ergonomic settings to ``record`` as a new immutable revision."""
+    from .model_access import allowed
+    from .model_endpoints import (_administrator, is_current, revise_model_endpoint)
+    from .models import ModelEndpoint, Organization
+
+    _administrator(member)
+    Organization.objects.select_for_update().get(pk=member.organization_id)
+    if not isinstance(record, ModelEndpoint) or record.organization_id != member.organization_id or record.removed:
+        raise ValidationError('That model was changed since this page loaded. Reload and try again.')
+    if not is_current(record) or type(revision) is not int or record.revision != revision:
+        raise ValidationError('That model was changed since this page loaded. Reload and try again.')
+    if not allowed(member.organization, f'endpoint:{record.pk}', endpoint=record):
+        raise ValidationError('Company security restrictions do not permit editing this model.')
+
+    validated = validate_tuned_changes(record, changes)
     max_output_tokens = validated.pop('max_output_tokens', record.max_output_tokens)
     return revise_model_endpoint(
         member, record,

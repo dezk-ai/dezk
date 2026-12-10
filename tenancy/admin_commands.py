@@ -57,6 +57,8 @@ _READ_KINDS = (
     ('MEMBER_ACCESS', 'member_access'),
     # ADR 0155 amendment 2026-10-23: company announcements (ADR 0208).
     ('ANNOUNCEMENTS', 'announcements'),
+    # ADR 0310: interactive diagnostic model tuning probes.
+    ('MODEL_TUNING', 'model_tuning'),
 )
 _ACTIONS = (
     ('INVITE_MEMBERS', 'invite_members'),
@@ -85,6 +87,8 @@ _ACTIONS = (
     # Owner, 2026-11-21: the company's own price for one model, and a new model turned off.
     ('SET_MODEL_RATE', 'set_model_rate'),
     ('ADD_MODEL', 'add_model'),
+    # ADR 0310: apply administrator-confirmed ergonomic tuning recommendations.
+    ('APPLY_MODEL_TUNING', 'apply_model_tuning'),
 )
 
 
@@ -223,9 +227,10 @@ FIELDS = frozenset({
     'member', 'invitation', 'label', 'skill', 'tools', 'company_catalog',
     # Announcement fields and tool parameters (ADR 0155 amendment 2026-10-23).
     'title', 'importance', 'starts_at', 'ends_at', 'time_zone', 'popup', 'repeat', 'schedule', 'announcement',
-    # Model price and new model fields.
+    # Model price, new model, and tuning fields (ADR 0310).
     'model', 'rates', 'input', 'output', 'cache_read', 'cache_write', 'provider', 'context_tokens',
-    'max_output_tokens', *_added('FIELDS', str)})
+    'max_output_tokens', 'strict_tool_rules', 'check_ending', 'skill_list', 'effort', 'cache_warmup',
+    *_added('FIELDS', str)})
 
 
 class AdminCommandError(Exception):
@@ -272,7 +277,10 @@ INSPECT_KINDS = frozenset({ReadKind.MEMBERS, ReadKind.GROUPS, ReadKind.COMPANY_M
                            ReadKind.CONNECTOR, ReadKind.MY_ACCESS,
                            ReadKind.MODEL_ACCESS, ReadKind.COMPUTER_SIZES, ReadKind.RETENTION,
                            ReadKind.SECURITY_PROFILE, ReadKind.ACTIVITY_SETTINGS, ReadKind.WHO_HAS_ACCESS,
-                           ReadKind.MEMBER_ACCESS, ReadKind.ANNOUNCEMENTS} | _added('INSPECT_KINDS', ReadKind))
+                           ReadKind.MEMBER_ACCESS, ReadKind.ANNOUNCEMENTS, ReadKind.MODEL_TUNING}
+                          | _added('INSPECT_KINDS', ReadKind))
+# Reads that are interactive only (ADR 0310: tuning probes never run from scheduled routines).
+INTERACTIVE_ONLY_KINDS = frozenset({ReadKind.MODEL_TUNING})
 # Client-answered reads registered by extensions; empty in the open edition.
 CLIENT_KINDS = _added('CLIENT_KINDS', ReadKind)
 # ADR 0209: a client read whose rows are workspace content, and the outside content kind that it marks.
@@ -308,6 +316,8 @@ READ_CAPABILITIES = {
     ReadKind.MEMBER_ACCESS: frozenset({C.PEOPLE}),
     # ADR 0208: the company Announcements page needs `people`.
     ReadKind.ANNOUNCEMENTS: frozenset({C.PEOPLE}),
+    # ADR 0310: tuning a registered model needs `models`.
+    ReadKind.MODEL_TUNING: frozenset({C.MODELS}),
     **{kind: frozenset(C(value) for value in values) for kind, values in _added_map('READ_CAPABILITIES', ReadKind).items()},
 }
 # Reads that also need each of these capability sets: every set must admit the call.
@@ -339,6 +349,7 @@ ACTION_CAPABILITY = {
     # give the price its own capability (its command members' ACTION_CAPABILITY).
     Action.SET_MODEL_RATE: C.MODELS,
     Action.ADD_MODEL: C.MODELS,
+    Action.APPLY_MODEL_TUNING: C.MODELS,
     **{action: C(value) for action, value in _added_map('ACTION_CAPABILITY', Action).items()},
 }
 
@@ -361,7 +372,8 @@ READ_CAPABILITIES[ReadKind.MY_ACCESS] = ADMIN_CAPABILITIES
 TARGETED = frozenset({Action.DISCOVER_CONNECTOR_TOOLS, Action.SET_GROUP_MODELS, Action.SET_MEMBER_STATUS, Action.SET_MEMBER_ROLES,
                       Action.SET_CONNECTOR, Action.SET_PLUGIN, Action.SET_SKILL_STATE, Action.REVOKE_INVITATION,
                       Action.SET_NETWORK_ADDRESSES, Action.SET_CONNECTOR_TOOLS,
-                      Action.EDIT_ANNOUNCEMENT, Action.CANCEL_ANNOUNCEMENT, Action.END_ANNOUNCEMENT}
+                      Action.EDIT_ANNOUNCEMENT, Action.CANCEL_ANNOUNCEMENT, Action.END_ANNOUNCEMENT,
+                      Action.APPLY_MODEL_TUNING}
                      | _added('TARGETED', Action))
 # Targets that are a label or name rather than an identifier.
 NAMED_TARGET = frozenset({Action.DISCOVER_CONNECTOR_TOOLS, Action.SET_CONNECTOR, Action.SET_PLUGIN,
@@ -375,7 +387,8 @@ ANNOUNCEMENT_ACTIONS = frozenset({Action.CREATE_ANNOUNCEMENT, Action.EDIT_ANNOUN
                                   Action.END_ANNOUNCEMENT})
 # Revision-bound proposals whose revision must be a stated integer, never None.
 EXACT_REVISION = frozenset({Action.DISCOVER_CONNECTOR_TOOLS, Action.SET_NETWORK_ADDRESSES, Action.SET_CONNECTOR_TOOLS,
-                            Action.EDIT_ANNOUNCEMENT, Action.CANCEL_ANNOUNCEMENT, Action.END_ANNOUNCEMENT}
+                            Action.EDIT_ANNOUNCEMENT, Action.CANCEL_ANNOUNCEMENT, Action.END_ANNOUNCEMENT,
+                            Action.APPLY_MODEL_TUNING}
                            | _added('EXACT_REVISION', Action))
 # ADR 0208 limits, as tenancy.announcements.AnnouncementForm states them.
 ANNOUNCEMENT_TITLE = 120
@@ -409,6 +422,7 @@ _ACCESS_TARGET = re.compile(r'connector:[A-Za-z0-9_-]{1,32}|plugin:[A-Za-z0-9_-]
 # The inspect kinds that name a target, and the pattern of the target.
 INSPECT_TARGETS = {ReadKind.MEMBERS: _ID, ReadKind.GROUPS: _UUID, ReadKind.CONNECTOR: _ID,
                    ReadKind.WHO_HAS_ACCESS: _ACCESS_TARGET, ReadKind.MEMBER_ACCESS: _UUID, ReadKind.ANNOUNCEMENTS: _UUID,
+                   ReadKind.MODEL_TUNING: _UUID,
                    **{kind: re.compile(pattern) for kind, pattern in _added_map('INSPECT_TARGETS', ReadKind).items()}}
 # A list kind that needs its filters, and the field that a call without them is missing.
 REQUIRED_FILTERS = _added_map('REQUIRED_FILTERS', ReadKind)
@@ -796,6 +810,25 @@ def _changes(action, value):
         return {'provider': _choice(value['provider'], MODEL_PROVIDERS, 'provider'),
                 'model': _text(value['model'], _MODEL_KEY, 'model'), 'name': name.strip(),
                 'context_tokens': context, 'max_output_tokens': output}
+    if action is Action.APPLY_MODEL_TUNING:
+        from workspaces.model_endpoint import EFFORTS, OUTPUT_TOKENS
+        value = _object(value, (), ('strict_tool_rules', 'check_ending', 'cache_warmup', 'skill_list', 'effort',
+                                    'max_output_tokens'), 'changes')
+        if not value:
+            raise _invalid('strict_tool_rules', R.MISSING)
+        changes = {}
+        for field in ('strict_tool_rules', 'check_ending', 'cache_warmup'):
+            if field in value:
+                if type(value[field]) is not bool:
+                    raise _invalid(field, R.WRONG_TYPE)
+                changes[field] = value[field]
+        if 'skill_list' in value:
+            changes['skill_list'] = _choice(value['skill_list'], ('described', 'matches'), 'skill_list')
+        if 'effort' in value:
+            changes['effort'] = _choice(value['effort'], ('', *EFFORTS), 'effort')
+        if 'max_output_tokens' in value:
+            changes['max_output_tokens'] = _int(value['max_output_tokens'], 'max_output_tokens', *OUTPUT_TOKENS)
+        return changes
     if action is Action.SET_COMPANY_MODEL:
         value = _object(value, ('transport',), ('local_model', 'endpoint'), 'changes')
         transport = _choice(value['transport'], TRANSPORTS, 'transport')

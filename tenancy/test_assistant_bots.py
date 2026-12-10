@@ -151,6 +151,9 @@ class AdminCallTests(AdminAssistantFixture):
         self.assertIn('Your access (from the server, current for this step):', value[ADMIN]['section'])
         self.assertIn('list_records', value[ADMIN]['tools'])
         self.assertIn('propose_invitations', value[ADMIN]['tools'])
+        self.assertIn('tune_model', value[ADMIN]['tools'])
+        self.assertIn('propose_model_tuning', value[ADMIN]['tools'])
+        self.assertIn('model_tuning', value[ADMIN]['read_kinds'])
         # ADR 0209 section 7, amended 2026-10-23: an assistant bot has no routine turn.
         self.assertNotIn('routine_tools', value[ADMIN])
         self.assertIsNone(assistant_bots.summary(self.bob))
