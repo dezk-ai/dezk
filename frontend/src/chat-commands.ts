@@ -43,7 +43,9 @@ export const COMMANDS: CommandSpec[] = [
   {name: 'computer', argument: 'none', summary: 'Show the computer of this agent.'},
   {name: 'attach', argument: 'none', summary: 'Attach a file to your next message.'},
   // ADR 0305 (owner 2026-12-06): voice mode listens, puts the words in the message box and reads each reply aloud.
-  {name: 'voice', argument: 'none', optional: true, summary: 'Turn voice mode on or off: speak, then pause, and each reply is read aloud.'},
+  {name: 'voice', argument: 'optional',
+    usage: '/voice [on | off | read on|off | stop | replay | send on|off | speed | pause | delay | timeout | status]',
+    optional: true, summary: 'Toggle voice mode, or control read-back, playback, auto-send, speed and voice timers.'},
   {name: 'settings', argument: 'none', summary: 'Edit this agent.'},
   {name: 'routine', argument: 'none', summary: 'Start a routine from this conversation.'},
   {name: 'room', argument: 'none', summary: 'Open your rooms.'},

@@ -209,14 +209,15 @@ They do not change the decisions above, except where a note says so.
 - The provider deadline covers the whole exchange, and at most two clips run in the registry at once.
 - Auto-read keeps a queue of the replies that complete in the open conversation and speaks them in order.
 - Voice mode (`/voice`, owner 2026-12-06) is a browser command with no model turn.
-  The microphone listens without a press, a level meter marks speech, and a pause of 1.5 seconds after speech ends the recording.
+  The microphone listens without a press, a level meter marks speech, and a configurable silence pause (default 1.5 seconds) after speech ends the recording.
   The transcript goes into the message box; it is sent only by Send, or by send on release when the member chose it.
-  Each reply is read aloud, also with Auto-read off, and the microphone listens again after the reading ends.
-  A recording with no speech is not transcribed and uses no allowance; 30 seconds with no speech end voice mode and close the microphone.
+  Each reply is read aloud by default while voice mode is on, and the microphone listens again after the reading ends.
+  The member can turn read-back on or off at any time with `/voice read on|off` or the inline read-back control in the composer without opening Account settings.
+  `/voice` also supports `on`, `off`, `stop`, `replay`, `send on|off`, `speed`, `pause`, `delay`, `timeout`, and `status`, and is offered whenever dictation or read-aloud is available.
+  A recording with no speech is not transcribed and uses no allowance; a configurable idle timeout (default 30 seconds, up to 5 minutes) with no speech ends voice mode and closes the microphone.
   A switch of conversation, the company turning dictation off, or `/voice` again end it at once.
-  `/voice` is offered only while the company's dictation is on.
 - "Send dictation when I release" (owner 2026-12-06) is a member choice on that device, off by default, on the Account "Voice" page.
-  With it on, dictated words that go into an empty message box are sent after 2 seconds, and the status line offers "Edit".
+  With it on, dictated words that go into an empty message box are sent after a configurable delay (default 2 seconds, 1 to 5 seconds), and the status line offers "Edit".
   Edit, a change to the text, a switch of conversation or a disabled box stop the send.
   Words added to text the member typed are never sent by themselves.
   The send is ordinary text, so a dictated message never runs a command.

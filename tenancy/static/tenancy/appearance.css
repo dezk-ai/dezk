@@ -2313,7 +2313,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .composer #stop-chat.secondary { background: transparent; box-shadow: none; color: var(--fail); }
 /* ADR 0305: read-aloud and the company voice card. */
 .chat-listen[aria-pressed="true"] { color: var(--accent); }
-.read-aloud-row { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 12px; align-items: center; margin: 10px 0; }
+.read-aloud-row { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 12px; align-items: center; margin: 10px 0; }
 .read-aloud-row select { max-width: 100%; min-height: 40px; }
 .account-page h4 { margin: 14px 0 4px; font-size: 0.9rem; }
 .dictation-settings label.check,
