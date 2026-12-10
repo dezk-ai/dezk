@@ -655,6 +655,7 @@ def apply_tuned_settings(member, record, *, revision, changes):
         elif field == 'max_output_tokens':
             known_cap = _known_output_limit(record.model)
             if (type(value) is not int or value != THINKING_RECOMMENDED_OUTPUT_TOKENS
+                    or record.max_output_tokens >= value
                     or not OUTPUT_TOKENS[0] <= value <= OUTPUT_TOKENS[1]
                     or value >= record.context_tokens or not effort_choices(record)
                     or (known_cap is not None and value > known_cap)):

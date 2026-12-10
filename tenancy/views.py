@@ -1620,9 +1620,10 @@ def _parse_tuned_changes(post):
                 raise ValidationError(f'Invalid value for {field}.')
             changes[field] = raw in ('on', 'true')
         elif field == 'max_output_tokens':
-            if raw is None or not raw.strip().isascii() or not raw.strip().isdigit():
+            cleaned = (raw or '').strip()
+            if not cleaned or len(cleaned) > 10 or not cleaned.isascii() or not cleaned.isdigit():
                 raise ValidationError('Invalid value for max_output_tokens.')
-            changes[field] = int(raw.strip())
+            changes[field] = int(cleaned)
         else:
             if raw is None:
                 raise ValidationError(f'Missing value for {field}.')

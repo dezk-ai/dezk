@@ -1292,3 +1292,8 @@ class ModelEndpointTransactionTests(TransactionTestCase):
         self.assertEqual((updated.revision > remote.revision, updated.strict_tool_rules), (True, False))
         updated_ant = ModelEndpoint.objects.filter(organization=self.company, label='tune-ant-low').order_by('-revision').first()
         self.assertEqual((updated_ant.revision > ant_low_default.revision, updated_ant.max_output_tokens), (True, 16384))
+        # Raise-only: once already at 16,384, applying 16,384 again is refused.
+        with patch('tenancy.model_access.allowed', return_value=True):
+            with self.assertRaises(ValidationError):
+                apply_tuned_settings(self.admin, updated_ant, revision=updated_ant.revision,
+                                     changes={'max_output_tokens': 16384})
