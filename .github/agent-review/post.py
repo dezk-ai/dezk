@@ -1,7 +1,7 @@
 """Post one agent review on a pull request from a checked review result.
 
-The review job runs the model and writes its JSON reply. This script runs in a separate job that has the
-reviewer application's token and no model key. It reads the reply as untrusted data: it checks the shape,
+The review job runs the model and writes its JSON reply. This script runs apart from the model, with the
+reviewer application's token and no model key: in a separate workflow job, or on the dispatcher host. It reads the reply as untrusted data: it checks the shape,
 bounds each text and posts it as a review of the exact head that the review job read.
 """
 import base64
@@ -13,7 +13,7 @@ import urllib.request
 API = 'https://api.github.com'
 SEVERITIES = ('blocker', 'suggestion', 'nit')
 MARKER = '<!-- dezk-agent-review-v1 -->'
-APPS = ('dezk-claude[bot]', 'dezk-codex[bot]')
+APPS = ('dezk-claude[bot]', 'dezk-gemini[bot]')
 
 
 def call(method, path, token, payload=None):
