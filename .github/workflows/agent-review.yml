@@ -18,39 +18,60 @@ concurrency:
 jobs:
   review:
     name: Agent review
-    if: >-
-      github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
-      && github.actor == 'dezk-gemini[bot]'
+    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
     outputs:
       result: ${{ steps.check.outputs.result }}
     env:
       PR_BASE: ${{ github.event.pull_request.base.sha }}
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
+      - name: Find who pushed the head
+        id: pusher
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # The first pull request run of the head names its pusher; a reopen or ready_for_review run names
+          # the person who clicked.
+          pusher=$(gh api "repos/$REPO/actions/runs?head_sha=$PR_HEAD&event=pull_request&per_page=100" \
+            --jq '[.workflow_runs[]] | sort_by(.created_at, .id) | .[0].actor.login // ""')
+          echo "The head was pushed by ${pusher:-an unknown account}."
+          if [ "$pusher" = 'dezk-gemini[bot]' ]; then echo 'run=1' >> "$GITHUB_OUTPUT"
+          else echo 'Gemini reviews this head from the dispatcher host.'; fi
+      - name: Install the reviewer
+        if: steps.pusher.outputs.run
+        # Outside the checkout, so a project .npmrc of the pull request cannot change the install.
+        working-directory: ${{ runner.temp }}
+        run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.341
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: steps.pusher.outputs.run
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Write the review input
+        if: steps.pusher.outputs.run
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           input="$RUNNER_TEMP/review/input.md"; mkdir -p "$RUNNER_TEMP/review"
           {
-            cat .github/agent-review/prompt.md
+            # The instructions come from the base branch, so the pull request cannot change them.
+            git show "$PR_BASE:.github/agent-review/prompt.md"
             printf '\n## Title\n\n%s\n\n## Description\n\n%s\n\n## Diff\n\n' "$PR_TITLE" "${PR_BODY:0:20000}"
             git diff --no-color --no-ext-diff "$PR_BASE...$PR_HEAD"
           } > "$input"
           size=$(stat -c %s "$input")
           echo "Review input: $size bytes."
           if [ "$size" -gt 400000 ]; then echo 'oversize=1' >> "$GITHUB_ENV"; fi
-      - name: Install the reviewer
-        run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.341
       - name: Run the reviewer
+        if: steps.pusher.outputs.run
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
@@ -65,6 +86,7 @@ jobs:
               --no-session-persistence --output-format json < input.md | jq -r .result > "$reply"
           fi
       - name: Check the reply
+        if: steps.pusher.outputs.run
         id: check
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -79,7 +101,10 @@ jobs:
           import json, sys
           text = open(sys.argv[1]).read()
           start, end = text.find('{'), text.rfind('}')
-          reply = json.loads(text[start:end + 1]) if 0 <= start < end else {}
+          try:
+              reply = json.loads(text[start:end + 1]) if 0 <= start < end else {}
+          except ValueError:
+              reply = {}
           open(sys.argv[1], 'w').write(json.dumps(reply))
           PY
           echo "result=$(base64 -w0 "$reply")" >> "$GITHUB_OUTPUT"
@@ -87,9 +112,11 @@ jobs:
   post:
     name: Post the agent review
     needs: review
+    if: needs.review.outputs.result
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
