@@ -43,7 +43,12 @@ jobs:
           pusher=$(gh api "repos/$REPO/actions/runs?head_sha=$PR_HEAD&event=pull_request&per_page=100" \
             --jq '[.workflow_runs[]] | sort_by(.created_at, .id) | .[0].actor.login // ""')
           echo "The head was pushed by ${pusher:-an unknown account}."
-          if [ "$pusher" = 'dezk-gemini[bot]' ] || [ "$PR_AUTHOR" = 'dezk-gemini[bot]' ]; then echo 'run=1' >> "$GITHUB_OUTPUT"
+          if [ "$pusher" = 'dezk-claude[bot]' ] || [ "$PR_AUTHOR" = 'dezk-claude[bot]' ]; then
+            if [ "$pusher" = 'dezk-gemini[bot]' ] || [ "$PR_AUTHOR" = 'dezk-gemini[bot]' ]; then
+              echo 'Both agents wrote this pull request; a maintainer reviews it.'
+            else echo 'Gemini reviews this head from the dispatcher host.'; fi
+          elif [ "$pusher" = 'dezk-gemini[bot]' ] || [ "$PR_AUTHOR" = 'dezk-gemini[bot]' ]; then
+            echo 'run=1' >> "$GITHUB_OUTPUT"
           else echo 'Gemini reviews this head from the dispatcher host.'; fi
       - name: Install the reviewer
         if: steps.pusher.outputs.run

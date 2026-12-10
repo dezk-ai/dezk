@@ -26,6 +26,16 @@ def call(method, path, token, payload=None):
     return json.loads(body) if body else None
 
 
+def reviews(repo, number, token):
+    page = 1
+    while True:
+        batch = call('GET', f'/repos/{repo}/pulls/{number}/reviews?per_page=100&page={page}', token)
+        yield from batch
+        if len(batch) < 100:
+            return
+        page += 1
+
+
 def text(value, limit):
     if not isinstance(value, str):
         raise ValueError('a text field is not a string')
@@ -84,8 +94,8 @@ def main():
          {'commit_id': head, 'event': event, 'body': body(reviewer, head, verdict, summary, rows)})
     if event == 'APPROVE':
         # A change request of an earlier head blocks the merge until it is dismissed.
-        for review in call('GET', f'/repos/{repo}/pulls/{number}/reviews?per_page=100', token):
-            if (review['state'] == 'CHANGES_REQUESTED' and review['user']['login'] in APPS
+        for review in reviews(repo, number, token):
+            if (review['state'] == 'CHANGES_REQUESTED' and (review.get('user') or {}).get('login') in APPS
                     and review['commit_id'] != head):
                 call('PUT', f'/repos/{repo}/pulls/{number}/reviews/{review["id"]}/dismissals', token,
                      {'message': f'Superseded by the agent review of {head[:12]}.', 'event': 'DISMISS'})
