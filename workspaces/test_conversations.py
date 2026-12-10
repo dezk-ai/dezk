@@ -14,7 +14,10 @@ from uuid import uuid4
 
 from django.conf import settings
 
-from .conversations import AGENT_GUEST_CONTENT_LIMIT, ANSWER_LIMIT, AgentMessageBusy, AgentMessageLimit, ConversationStore
+from .conversations import (
+    AGENT_GUEST_CONTENT_LIMIT, AGENT_TOOL_VALUE_LIMIT, ANSWER_LIMIT, AgentMessageBusy, AgentMessageLimit,
+    ConversationStore,
+)
 from .firecracker import ProviderDenied
 from testing.round_limit_correction_test_cases import CorrectionStoreCases
 from testing.edition_test_support import as_open_edition
@@ -1828,7 +1831,7 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
 
     def test_agent_guest_content_has_aggregate_limit_and_requires_begin(self):
         message = self.submit()
-        oversized = {'type': 'message', 'role': 'assistant', 'content': 'x' * (16 * 1024 + 1)}
+        oversized = {'type': 'message', 'role': 'assistant', 'content': 'x' * (AGENT_TOOL_VALUE_LIMIT + 1)}
         with self.assertRaises(ProviderDenied):
             self.store.append_agent_record(
                 self.subject, self.conversation, message, 0, 1, 'guest-declared',
