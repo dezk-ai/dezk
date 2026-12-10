@@ -513,11 +513,11 @@ def suggest_declaration():
     """The closed tool declaration of the routine draft, offered in a conversation, never in a routine run."""
     return {'type': 'function', 'function': {
         'name': SUGGEST_TOOL,
-        'description': 'Suggest a routine draft when the administrator asks for something on a schedule. '
-                       'It saves nothing: the page shows the draft, and the person can save it as a routine. '
-                       'The prompt is the question the routine asks at each run, using only reads. '
-                       'days is for weekly, month_day for monthly. time is HH:MM (24-hour). '
-                       "Leave out time_zone to use the person's own time zone.",
+        'description': 'Suggest a routine draft when the administrator asks for something on a '
+                       'schedule. It saves nothing; the person can save it on the page. prompt is the'
+                       ' question each run asks, using only reads. days is for weekly, month_day for '
+                       "monthly, time is HH:MM (24-hour); without time_zone the person's own zone "
+                       'applies.',
         'parameters': {'type': 'object', 'additionalProperties': False,
                        'required': ['name', 'prompt', 'frequency', 'time'], 'properties': {
                            'name': {'type': 'string', 'description': f'A short name, at most {NAME_LIMIT} characters.'},

@@ -219,7 +219,7 @@ class AdminCommandServiceTests(ServiceFixture):
             Failure.NOT_PERMITTED)
         luna = {'input': 1_000_000, 'output': 5_000_000, 'cache_read': 0, 'cache_write': 0}
         sol = {**luna, 'input': 4_000_000, 'output': 20_000_000}
-        # Before the first price the revision is 0, as the tool schema says ("Use 0 when there is none").
+        # Before the first price the revision is 0, as the tool schema says ("0 if none").
         revision = 0
         for model, rates in (('luna-model', luna), ('sol-model', sol)):
             price = execute(admin, propose('set_model_rate', expected_revision=revision,

@@ -122,20 +122,20 @@ Skills are not available in a routine.
 Start with a short summary. Then give the details."""
 
 _KIND = {'type': 'string', 'enum': [kind.value for kind in ReadKind]}
-_REVISION = {'type': 'integer', 'description': 'The revision the change is based on, from inspect. Use 0 when there is none.'}
-_NOTICE = {'type': 'string', 'description': 'The announcement identifier from list_records.'}
+_REVISION = {'type': 'integer', 'description': 'From inspect_record; 0 if none.'}
+_NOTICE = {'type': 'string', 'description': 'The identifier from list_records.'}
 _ANNOUNCEMENT = {
     'title': {'type': 'string', 'description': 'At most 120 characters.'},
-    'message': {'type': 'string', 'description': 'Plain text of at most 4,000 characters; no HTML or Markdown is rendered.'},
+    'message': {'type': 'string', 'description': 'Plain text, at most 4,000 characters.'},
     'importance': {'type': 'string', 'enum': ['information', 'important', 'critical']},
     'starts_at': {'type': 'string', 'description': 'YYYY-MM-DDTHH:MM local, or "now".'},
     'ends_at': {'type': 'string', 'description': 'YYYY-MM-DDTHH:MM local.'},
-    'time_zone': {'type': 'string', 'description': 'IANA zone, such as Europe/Berlin.'},
+    'time_zone': {'type': 'string', 'description': 'IANA zone, e.g. Europe/Berlin.'},
     'popup': {'type': 'boolean', 'description': 'Also show a popup.'},
     'repeat': {'type': 'string', 'enum': ['never', 'every_24_hours', 'every_7_days'],
                'description': 'When a dismissed popup shows again. Needs popup.'},
-    'schedule': {'type': 'boolean', 'description': 'true shows it to members from its start; false keeps a draft that members do not see.'},
-    'reason': {'type': 'string', 'description': 'Why, for the change record; at most 500 characters.'},
+    'schedule': {'type': 'boolean', 'description': 'true: members see it from its start; false: a hidden draft.'},
+    'reason': {'type': 'string', 'description': 'Why, at most 500 characters.'},
 }
 TOOLS = [
     {'type': 'function', 'function': {
@@ -153,9 +153,9 @@ TOOLS = [
         # Kept short, as list_records above: a full administrator's round declares every answered tool
         # within the round tool bound of MAX_TOOL_BYTES, with the guest's tool_call wrapper.
         'description': 'Read one record. member, group, member_access: a member or group identifier. '
-                       'connector: a label. who_has_access: connector:<label>, plugin:<name>, skill:<id> or model:<id>. '
-                       'announcements: an identifier. '
-                       'Other kinds take no target. Pages return a revision-bound cursor.',
+                       'connector: a label. who_has_access: connector:<label>, plugin:<name>, '
+                       'skill:<id> or model:<id>. announcements: an identifier. Other kinds take no '
+                       'target. Pages return a revision-bound cursor.',
         'parameters': {'type': 'object', 'additionalProperties': False, 'required': ['kind'], 'properties': {
             'kind': {'type': 'string', 'enum': ['members', 'groups', 'company_model', 'network_policy', 'connector',
                                                 'my_access', 'model_access', 'computer_sizes',
@@ -179,8 +179,8 @@ TOOLS = [
                            'allowed_models': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 32,
                                               'description': 'An empty list allows no model.'},
                            'company_catalog': {'type': 'boolean',
-                                               'description': 'true returns the group to the company catalog; '
-                                                              'then send allowed_models as an empty list.'},
+                                               'description': 'true returns the group to the company '
+                                                              'catalog, with allowed_models [].'},
                            'default_model': {'type': 'string', 'description': 'Empty for the company default.'}}}}},
     {'type': 'function', 'function': {
         'name': 'propose_company_model',
@@ -203,10 +203,11 @@ TOOLS = [
     # it out (``omit`` of its ``profile_extension``).
     {'type': 'function', 'function': {
         'name': 'propose_model_price',
-        'description': "Prepare the company's own price for one model: four rates in micro-USD per million tokens "
-                       '($0.10 is 100000). For an OpenAI model, set cache_write to the input rate. Never take a rate '
-                       'from another model; with web_search you can find current prices. Set remove to true to '
-                       'remove the price. Use the model_prices revision from inspect_record kind company_model.',
+        'description': "Prepare the company's price for one model: four rates in micro-USD per "
+                       'million tokens ($0.10 is 100000). For OpenAI, cache_write equals the input '
+                       "rate. Never copy another model's rate; web_search can find prices. remove "
+                       'true removes it. Use the model_prices revision from inspect_record kind '
+                       'company_model.',
         'parameters': {'type': 'object', 'additionalProperties': False,
                        'required': ['expected_revision', 'model', 'reason'], 'properties': {
                            'expected_revision': _REVISION, 'model': {'type': 'string'},
@@ -215,14 +216,14 @@ TOOLS = [
                            'remove': {'type': 'boolean'}, 'reason': {'type': 'string'}}}}},
     {'type': 'function', 'function': {
         'name': 'tune_model',
-        'description': 'Run up to 6 short diagnostic probes (capped at $1.00; may use provider credits) on one '
-                       'enabled company model and return ergonomic setting recommendations. Changes nothing.',
+        'description': 'Run up to 6 short probes (max $1.00; may use provider credits) on one enabled company model '
+                       'and recommend settings. Changes nothing.',
         'parameters': {'type': 'object', 'additionalProperties': False, 'required': ['endpoint'], 'properties': {
             'endpoint': {'type': 'string', 'description': 'Endpoint identifier from list_records kind model_endpoints.'}}}}},
     {'type': 'function', 'function': {
         'name': 'propose_model_tuning',
-        'description': 'Prepare ergonomic setting changes for one registered company model. Pass only the settings '
-                       'to change and the endpoint revision from tune_model or model_endpoints.',
+        'description': 'Prepare setting changes for one company model: only the settings to change, with the '
+                       'revision from tune_model or model_endpoints.',
         'parameters': {'type': 'object', 'additionalProperties': False,
                        'required': ['endpoint', 'expected_revision'], 'properties': {
                            'endpoint': {'type': 'string'}, 'expected_revision': _REVISION,
@@ -245,8 +246,8 @@ TOOLS = [
             'status': {'type': 'string', 'enum': ['suspended', 'active']}}}}},
     {'type': 'function', 'function': {
         'name': 'propose_member_roles',
-        'description': "Prepare the complete new role list of one member. Use role_keys and role_revision from "
-                       "inspect_record. Ownership cannot be changed here.",
+        'description': 'Prepare the full new role list of one member, with role_keys and '
+                       'role_revision from inspect_record. Ownership cannot change here.',
         'parameters': {'type': 'object', 'additionalProperties': False,
                        'required': ['member', 'expected_revision', 'roles'], 'properties': {
                            'member': {'type': 'string'}, 'expected_revision': {'type': 'integer'},
@@ -255,8 +256,8 @@ TOOLS = [
                                'activity_viewer']}}}}}},
     {'type': 'function', 'function': {
         'name': 'propose_group',
-        'description': 'Prepare creating a group, or renaming one and adding or removing its members. '
-                       'Leave out group to create one. Use revision from inspect_record for an existing group.',
+        'description': 'Prepare creating a group (leave out group), or renaming one and changing its '
+                       'members, with the revision from inspect_record.',
         'parameters': {'type': 'object', 'additionalProperties': False, 'required': ['name', 'expected_revision'],
                        'properties': {
                            'group': {'type': 'string'}, 'name': {'type': 'string'}, 'expected_revision': _REVISION,
@@ -320,8 +321,9 @@ TOOLS = [
                         'name': {'type': 'string'}, 'effect': {'type': 'string', 'enum': ['read', 'write']}}}}}}}},
     {'type': 'function', 'function': {
         'name': 'propose_connector_registration',
-        'description': 'Prepare adding a remote MCP server on the platform network, with an HTTPS origin. '
-                       'A server on a private company address stays on the Admin page. Never put a token here.',
+        'description': 'Prepare adding a remote MCP server with an HTTPS origin on the platform '
+                       'network; a server on a private company address stays on the Admin page. Never'
+                       ' put a token here.',
         'parameters': {'type': 'object', 'additionalProperties': False, 'required': ['label', 'origin'], 'properties': {
             'label': {'type': 'string', 'description': 'Up to 32 lowercase letters, digits, hyphens or underscores.'},
             'origin': {'type': 'string', 'description': 'The HTTPS scheme and host.'},
@@ -337,26 +339,25 @@ TOOLS = [
                        'properties': {'label': {'type': 'string'}, 'expected_revision': _REVISION}}}},
     {'type': 'function', 'function': {
         'name': 'propose_announcement',
-        'description': 'Prepare a new company announcement (banner) for every member of the company. '
-                       'It is saved as a draft unless schedule is true. Times are local, YYYY-MM-DDTHH:MM, '
-                       'in time_zone; the end must be later than the start and in the future.',
+        'description': 'Prepare a company announcement (banner) for all members; a draft unless schedule is true. '
+                       'Local times in time_zone; the end is after the start and in the future.',
         'parameters': {'type': 'object', 'additionalProperties': False,
                        'required': ['title', 'message', 'importance', 'starts_at', 'ends_at', 'time_zone', 'schedule',
                                     'reason'],
                        'properties': _ANNOUNCEMENT}}},
     {'type': 'function', 'function': {
         'name': 'propose_announcement_edit',
-        'description': 'Prepare a change to a draft, upcoming, or active announcement. Send only the fields that change, '
-                       'with the revision from the read. Set schedule to true to schedule a draft. '
-                       'A new start or end needs time_zone.',
+        'description': 'Prepare a change to a draft, upcoming or active announcement: only the '
+                       'changed fields, with the revision from the read. schedule true schedules a '
+                       'draft; a new start or end needs time_zone.',
         'parameters': {'type': 'object', 'additionalProperties': False,
                        'required': ['announcement', 'expected_revision', 'reason'],
                        'properties': {'announcement': _NOTICE, 'expected_revision': {'type': 'integer'},
                                       **_ANNOUNCEMENT}}}},
     {'type': 'function', 'function': {
         'name': 'propose_announcement_cancel',
-        'description': 'Prepare cancelling a draft, upcoming, or active announcement. It is kept with its history '
-                       'and cannot be scheduled again.',
+        'description': 'Prepare cancelling a draft, upcoming or active announcement; it keeps its '
+                       'history and cannot be scheduled again.',
         'parameters': {'type': 'object', 'additionalProperties': False,
                        'required': ['announcement', 'expected_revision', 'reason'],
                        'properties': {'announcement': _NOTICE, 'expected_revision': {'type': 'integer'},
