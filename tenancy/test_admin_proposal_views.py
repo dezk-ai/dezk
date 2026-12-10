@@ -109,8 +109,22 @@ class AdminProposalPageTests(TestCase):
         self.assertEqual(_target({'target': {'subject': 'x', 'name': 'Bob'}}), 'Bob')
         # A model price names its model; without a company price the card says so, not "List price",
         # because a model can have no list price either (gpt-6-luna).
-        from .admin_proposal_views import _text
+        from .admin_proposal_views import TITLES, _rows, _text
         self.assertEqual(_target({'target': {'model': 'gpt-6-luna'}}), 'gpt-6-luna')
         self.assertEqual(_text('rates', None), 'No company price')
         self.assertEqual(_text('rates', {'input': 100_000, 'output': 500_000, 'cache_read': 10_000, 'cache_write': 125_000}),
                          '$0.10 in · $0.50 out · $0.01 cache read · $0.125 cache write')
+        self.assertEqual(TITLES['apply_model_tuning'], 'Apply tuned model settings')
+        self.assertEqual(
+            _rows({'action': 'apply_model_tuning',
+                   'before': {'strict_tool_rules': True, 'skill_list': 'described', 'effort': '',
+                              'max_output_tokens': 8192},
+                   'after': {'strict_tool_rules': False, 'skill_list': 'matches', 'effort': 'medium',
+                             'max_output_tokens': 16384}}),
+            [{'label': 'Strict tool rules', 'before': 'On', 'after': 'Off', 'before_tools': None, 'after_tools': None},
+             {'label': 'Skill list', 'before': 'Full list', 'after': 'Names plus matches',
+              'before_tools': None, 'after_tools': None},
+             {'label': 'Effort', 'before': 'Model default', 'after': 'medium',
+              'before_tools': None, 'after_tools': None},
+             {'label': 'Maximum response', 'before': '8,192 tokens', 'after': '16,384 tokens',
+              'before_tools': None, 'after_tools': None}])

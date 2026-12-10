@@ -26,7 +26,7 @@ export const TITLES: Record<string, string> = {invite_members: 'Invite members',
   cancel_announcement: 'Cancel an announcement', end_announcement: 'End an announcement now',
   set_network_addresses: 'Change group IP endpoint access', set_connector_tools: 'Change enabled connector tools',
   register_connector: 'Add an MCP server', discover_connector_tools: 'Discover the tools of an MCP server',
-  add_model: 'Add a company model'};
+  add_model: 'Add a company model', apply_model_tuning: 'Apply tuned model settings'};
 /** A proposal's title. docs/editions.md (amendment of 2026-11-26): an extension names its own operations
  * as the slot text `proposal.ACTION`; any other operation shows a general title. */
 const title = (action: string) => TITLES[action] || slotText(`proposal.${action}`, 'Administrative change');

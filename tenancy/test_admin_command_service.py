@@ -241,6 +241,80 @@ class AdminCommandServiceTests(ServiceFixture):
         self.assertEqual(removal['preview']['consequence'], 'The model returns to no price, so it shows no cost tier.')
         confirm(admin, removal['proposal'])
         self.assertEqual(prices(Organization.objects.get(pk=self.company.pk)), {'sol-model': sol})
+        # ADR 0310: interactive model tuning read and proposal confirmation through the closed command service.
+        from types import SimpleNamespace
+        from .admin_command_service import access_summary
+        from .admin_commands import Adapter
+        from .models import ModelEndpoint
+        foreign_ep = ModelEndpoint.objects.create(
+            organization=self.other, label='foreign-m', kind=ModelEndpoint.Kind.OPENAI,
+            base_url='https://api.openai.com', model='gpt-5', context_tokens=262144, max_output_tokens=16384,
+            enabled=True, revision=1, created_by=self.outsider)
+        fake_test = SimpleNamespace(
+            outcome='reachable',
+            generation={'status': 'passed', 'message': 'Completed 4 tuning probes: 1 setting change recommended.',
+                        'tuning': {'status': 'completed', 'message': 'Completed 4 tuning probes: 1 setting change recommended.',
+                                   'rounds_run': 4, 'elapsed_ms': 900,
+                                   'probes': [{'id': 'tool_discipline', 'label': 'Tool use', 'status': 'passed',
+                                               'elapsed_ms': 200, 'detail': 'ok'}],
+                                   'recommendations': [{'field': 'strict_tool_rules', 'current': True,
+                                                        'recommended': False, 'changed': True, 'reason': 'Passed.'}],
+                                   'advisories': []}})
+        with mock.patch('tenancy.model_endpoint_tuning.tune_model_endpoint', return_value=fake_test) as tuned_mock:
+            tuned_read = execute(admin, call('admin.inspect', kind='model_tuning', target=str(record.pk)))
+        tuned_mock.assert_called_once()
+        self.assertEqual((tuned_read['kind'], tuned_read['endpoint'], tuned_read['revision'], tuned_read['status']),
+                         ('model_tuning', str(record.pk), record.revision, 'completed'))
+        self.assertNotIn('base_url', tuned_read)
+        self.assertNotIn('key', tuned_read)
+        # Missing and foreign endpoints answer identically with no wire_detail.
+        for missing_id in (str(uuid4()), str(foreign_ep.pk)):
+            with self.assertRaises(AdminCommandError) as caught:
+                execute(admin, call('admin.inspect', kind='model_tuning', target=missing_id))
+            self.assertEqual((caught.exception.code, caught.exception.wire_detail), (Failure.NOT_FOUND, None))
+            with self.assertRaises(AdminCommandError) as caught:
+                execute(admin, propose('apply_model_tuning', target=missing_id, expected_revision=1,
+                                       changes={'strict_tool_rules': False}))
+            self.assertEqual((caught.exception.code, caught.exception.wire_detail), (Failure.NOT_FOUND, None))
+        # Plain member and scheduled routines are refused; routine summary omits model_tuning.
+        self.assertIs(self.refused(self.principal(self.plain),
+                                   call('admin.inspect', kind='model_tuning', target=str(record.pk))),
+                      Failure.NOT_PERMITTED)
+        routine = MembershipPrincipal(Membership.objects.get(pk=self.admin.pk), adapter=Adapter.ROUTINE)
+        self.assertNotIn('model_tuning', access_summary(routine)['reads'])
+        self.assertIs(self.refused(routine, call('admin.inspect', kind='model_tuning', target=str(record.pk))),
+                      Failure.NOT_PERMITTED)
+        # Disabled model is refused before invoking tuning probes.
+        from .model_endpoints import register_model_endpoint
+        disabled_ep = register_model_endpoint(
+            Membership.objects.get(pk=self.admin.pk), label='off-model', kind='openai',
+            base_url='https://off.example.test', model='gpt-5', context_tokens=262144, max_output_tokens=16384,
+            enabled=False)
+        self.assertIs(self.refused(admin, call('admin.inspect', kind='model_tuning', target=str(disabled_ep.pk))),
+                      Failure.INVALID_ARGUMENTS)
+        # Propose and confirm ergonomic tuning changes, creating a new ModelEndpoint revision.
+        proposed = execute(admin, propose('apply_model_tuning', target=str(record.pk), expected_revision=record.revision,
+                                          changes={'strict_tool_rules': False, 'check_ending': True,
+                                                   'skill_list': 'matches'}))
+        self.assertEqual(proposed['preview']['before'],
+                         {'strict_tool_rules': True, 'check_ending': False, 'skill_list': 'described'})
+        self.assertEqual(proposed['preview']['after'],
+                         {'strict_tool_rules': False, 'check_ending': True, 'skill_list': 'matches'})
+        receipt, _ = confirm(admin, proposed['proposal'])
+        self.assertEqual((receipt['state'], receipt['outcome']['publication']), ('applied', 'next_turn'))
+        self.assertGreater(receipt['outcome']['saved_revision'], record.revision)
+        updated = ModelEndpoint.objects.get(pk=receipt['outcome']['endpoint'])
+        self.assertEqual((updated.strict_tool_rules, updated.check_ending, updated.skill_list),
+                         (False, True, 'matches'))
+        # Superseded endpoint revision is refused as stale, and a no-op proposal is refused.
+        self.assertIs(self.refused(admin, propose('apply_model_tuning', target=str(record.pk),
+                                                  expected_revision=record.revision,
+                                                  changes={'strict_tool_rules': True})),
+                      Failure.STALE_REVISION)
+        self.assertIs(self.refused(admin, propose('apply_model_tuning', target=str(updated.pk),
+                                                  expected_revision=updated.revision,
+                                                  changes={'strict_tool_rules': False})),
+                      Failure.INVALID_ARGUMENTS)
 
 
     def test_proposals_are_rate_limited(self):

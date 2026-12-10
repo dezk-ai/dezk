@@ -25,7 +25,8 @@ from workspaces.firecracker import ProviderDenied
 
 from . import audit_sink
 from .admin_commands import (
-    ACTION_CAPABILITY, ANNOUNCEMENT_ACTIONS, CLIENT_KINDS, PROPOSAL_SECONDS, PROPOSALS_PER_HOUR, READ_CAPABILITIES, Action, AdminCommandError,
+    ACTION_CAPABILITY, ANNOUNCEMENT_ACTIONS, CLIENT_KINDS, INTERACTIVE_ONLY_KINDS, PROPOSAL_SECONDS,
+    PROPOSALS_PER_HOUR, READ_CAPABILITIES, Action, AdminCommandError,
     Adapter, Failure, Operation, ReadKind, Reason, _OPEN_ACTIONS, _OPEN_KINDS, _added_map, _kinds, action_capability,
     admits, authorize, checked_call, digest,
 )
@@ -700,6 +701,33 @@ def _bind(member, call, now):
                 if value == most),
             'consequence': 'Open Admin › Models, select Test connection, then turn it on. '
                            'Then groups can allow it and agents can use it.'}
+    if action is Action.APPLY_MODEL_TUNING:
+        from .model_access import allowed
+        from .model_endpoint_tuning import validate_tuned_changes
+        from .model_endpoints import is_current
+        from .models import ModelEndpoint
+        record = ModelEndpoint.objects.filter(
+            pk=call.arguments['target'], organization_id=organization.pk, removed=False,
+        ).first()
+        if record is None:
+            raise AdminCommandError(Failure.NOT_FOUND)
+        if not is_current(record):
+            raise AdminCommandError(Failure.STALE_REVISION)
+        _expected(record.revision, call)
+        if not allowed(organization, f'endpoint:{record.pk}', endpoint=record):
+            raise AdminCommandError(Failure.NOT_PERMITTED,
+                                    'Company security restrictions do not permit editing this model.',
+                                    reason=Reason.OPERATION_RULE)
+        try:
+            validated = validate_tuned_changes(record, changes)
+        except ValidationError as error:
+            raise AdminCommandError(Failure.INVALID_ARGUMENTS,
+                                    error.messages[0] if error.messages else None) from None
+        before = {field: getattr(record, field) for field in validated}
+        return digest({'endpoint': str(record.pk), 'revision': record.revision}), {
+            'target': {'endpoint': str(record.pk), 'name': record.name, 'model': record.model},
+            'before': before, 'after': validated,
+            'consequence': 'Agents using this model follow the updated settings from their next turn.'}
     raise AdminCommandError(Failure.UNKNOWN_OPERATION)
 
 
@@ -770,13 +798,62 @@ def summary_of(member, held, adapter):
     roles = [] if member is None else sorted(names[role] for role in member.assigned_roles if role in names)
     offered = [kind for kind in READ_CAPABILITIES if kind is not ReadKind.MY_ACCESS
                # A read that the page answers from the node is offered on the website adapter only.
-               and not (adapter is not Adapter.WEBSITE and kind in CLIENT_KINDS)]
+               and not (adapter is not Adapter.WEBSITE and kind in CLIENT_KINDS)
+               # Interactive-only diagnostics (such as model tuning probes) are never offered to routines.
+               and not (adapter is Adapter.ROUTINE and kind in INTERACTIVE_ONLY_KINDS)]
     # A routine run reads only, so it is offered no proposal.
     proposals = [] if adapter is Adapter.ROUTINE else sorted(
         action.value for action in ACTION_CAPABILITY if action_capability(action) in held)
     return {'roles': roles, 'capabilities': sorted(known[value] for value in held if value in known),
             'reads': sorted(kind.value for kind in offered if admits(kind, held)),
             'proposals': proposals}
+
+
+def _tune_model_read(principal, call):
+    """ADR 0310: run bounded tuning probes outside any outer database transaction."""
+    from .model_access import allowed
+    from .model_endpoint_tuning import tune_model_endpoint
+    from .model_endpoints import is_current
+    from .models import ModelEndpoint
+    member = _member(principal)
+    record = ModelEndpoint.objects.filter(
+        pk=call.arguments['target'], organization_id=member.organization_id, removed=False,
+    ).select_related('key').first()
+    if record is None or not is_current(record):
+        raise AdminCommandError(Failure.NOT_FOUND)
+    if not record.enabled:
+        raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'Enable this model before tuning it.',
+                                field='target', reason=Reason.OPERATION_RULE)
+    if not allowed(member.organization, f'endpoint:{record.pk}', endpoint=record):
+        raise AdminCommandError(Failure.NOT_PERMITTED,
+                                'Company security restrictions do not permit tuning this model.',
+                                reason=Reason.OPERATION_RULE)
+    try:
+        test = tune_model_endpoint(member, record=record)
+    except ValidationError as error:
+        raise AdminCommandError(Failure.UNAVAILABLE, error.messages[0] if error.messages else None) from None
+    generation = test.generation if isinstance(test.generation, dict) else {}
+    tuning = generation.get('tuning') if isinstance(generation.get('tuning'), dict) else {}
+    answer = {
+        'kind': ReadKind.MODEL_TUNING.value,
+        'endpoint': str(record.pk),
+        'name': record.name,
+        'model': record.model,
+        'revision': record.revision,
+        'connection_outcome': test.outcome,
+        'status': tuning.get('status') or generation.get('status') or 'not-run',
+        'message': tuning.get('message') or generation.get('message') or '',
+        'rounds_run': tuning.get('rounds_run', 0),
+        'elapsed_ms': tuning.get('elapsed_ms', 0),
+        'probes': tuning.get('probes', []),
+        'recommendations': tuning.get('recommendations', []),
+        'advisories': tuning.get('advisories', []),
+        'note': ('Up to 6 short test prompts ran (capped at $1.00) and saved no setting changes. '
+                 'Use propose_model_tuning with this revision to propose any recommended ergonomic changes.'),
+    }
+    if generation.get('connection_error'):
+        answer['connection_error'] = generation['connection_error']
+    return answer
 
 
 def execute(principal, value, *, now=None, outside_content=()):
@@ -789,10 +866,12 @@ def execute(principal, value, *, now=None, outside_content=()):
     call = authorize(principal, checked_call(value))
     if principal.adapter is Adapter.ROUTINE and (
             call.operation in (Operation.PROPOSE, Operation.RESULT)
-            or ReadKind(call.arguments.get('kind', ReadKind.MY_ACCESS)) in CLIENT_KINDS):
-        # A routine run never prepares a change, and no panel answers data-plane reads.
+            or ReadKind(call.arguments.get('kind', ReadKind.MY_ACCESS)) in CLIENT_KINDS | INTERACTIVE_ONLY_KINDS):
+        # A routine run never prepares a change, runs interactive probes, or answers data-plane reads.
         from .edition_text import text
         raise AdminCommandError(Failure.NOT_PERMITTED, text('admin.routine_read_only'), reason=Reason.OPERATION_RULE)
+    if call.operation is Operation.INSPECT and call.arguments['kind'] == ReadKind.MODEL_TUNING.value:
+        return _tune_model_read(principal, call)
     with transaction.atomic():
         if call.operation is Operation.PROPOSE:
             return _propose(principal, call, now, outside_content)
@@ -977,6 +1056,16 @@ def _apply(member, proposal, now, login=None):
             model=changes['model'], context_tokens=changes['context_tokens'],
             max_output_tokens=changes['max_output_tokens'], use_key=True, enabled=False)
         return {'saved_revision': record.revision, 'publication': 'pending'}, []
+    if action is Action.APPLY_MODEL_TUNING:
+        from .model_endpoint_tuning import apply_tuned_settings
+        from .models import ModelEndpoint
+        record = ModelEndpoint.objects.filter(
+            pk=arguments['target'], organization=member.organization, removed=False,
+        ).first()
+        if record is None:
+            raise ValidationError('This model is no longer available.')
+        revised = apply_tuned_settings(member, record, revision=arguments['expected_revision'], changes=changes)
+        return {'saved_revision': revised.revision, 'endpoint': str(revised.pk), 'publication': 'next_turn'}, []
     raise AdminCommandError(Failure.UNKNOWN_OPERATION)
 
 

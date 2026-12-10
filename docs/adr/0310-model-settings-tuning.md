@@ -14,9 +14,10 @@ It confirms that the model answers, but it cannot show whether the model needs s
 ## Decision
 
 1. **Admin-triggered probe and recommendation.**
-   An administrator with `Manage models and provider keys` permission can run **Tune settings** on an enabled registered model in **Admin → Models**.
+   An administrator with `Manage models and provider keys` permission can run **Tune settings** on an enabled registered model in **Admin → Models**, or call `tune_model` in the interactive Admin assistant.
    Tuning never changes a saved model endpoint by itself.
-   It records a recommendation summary and lets the administrator confirm which recommended ergonomic settings to apply.
+   It records a recommendation summary and lets the administrator confirm which recommended ergonomic settings to apply, either directly on the Models page or by confirming a `propose_model_tuning` proposal card.
+   Scheduled Admin assistant routines never offer `tune_model` or `propose_model_tuning`.
 
 2. **Reuse the administrative round broker boundary.**
    Every tuning prompt runs through `ADMIN_ROUND_SOCKET` (`workspaces/admin_model_round.py`) with per-round `AdminRoundGrant` reservations, company model-origin checks (`tenancy.model_access.allowed`), and audit records under the administrator's identity.
@@ -45,7 +46,6 @@ It confirms that the model answers, but it cannot show whether the model needs s
 
 ## What this document does not cover
 
-- Automatic or scheduled background re-tuning of company models.
+- Automatic or scheduled background re-tuning of company models (including Admin assistant routines).
 - Sampling parameter searches (`temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty`).
 - Changes to `workspaces/model_family.py` presentation revisions, which remain governed by ADR 0119 paired evaluations.
-- Admin assistant MCP or proposal integration (deferred to a follow-up slice).

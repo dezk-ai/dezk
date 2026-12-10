@@ -3,7 +3,7 @@ name: dezk-help-admin
 description: Setup and administration for Dezk, covering agent model rules, computer sizes, company models, the Admin assistant and skills. Use for setup and admin questions. For everyday member tasks, use dezk-help.
 license: MIT
 metadata:
-  version: "1.7.6"
+  version: "1.7.7"
   author: Dezk
   dezk:
     edition: open
@@ -98,8 +98,9 @@ Use its reads for current values; this guide is not live company data.
 A proposal changes nothing until its card is confirmed.
 It can prepare adding a remote MCP server and discovering its tools.
 It can propose a new Anthropic or OpenAI model, off until tested in Admin > Models; web search finds its limits.
-If `propose_model_price` is offered, it can propose a model's company price (Confirm only).
-After discovery its enabled tools become available to its access group: tools marked Read run without asking, and tools marked Write ask the member to approve each use.
+It can run `tune_model` (max $1.00) on an enabled model and propose ergonomic changes with `propose_model_tuning`.
+If `propose_model_price` is offered, it can propose a company price (Confirm only).
+After discovery, enabled tools reach its access group: Read tools run without asking; Write tools ask to approve each use.
 Verification and discovery follow company security permissions.
 Claim a change only after the interface reports it applied.
 If an operation is refused or missing, name the missing permission or service.

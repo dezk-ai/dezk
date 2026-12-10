@@ -61,9 +61,12 @@ SPEAK_HEADER = 'X-Dezk-Speech-Edge'
 # The MP3 audio of one part (workspaces.speech_output.MAX_AUDIO_BYTES) or a JSON refusal.
 SPEAK_RESPONSE_LIMIT = 2 * 1024 * 1024
 PROXY_TIMEOUT = 10
-# ADR 0310 / model checks: Test model and Tune settings run provider calls (45 s wall-time cap for
-# tuning) that outlast PROXY_TIMEOUT (10 s) while finishing inside the WSGI worker's 60 s timeout.
-MODEL_CHECK_PATHS = frozenset({'/company/model-endpoint/test', '/company/model-endpoint/tune'})
+# ADR 0310 / model checks: Test model, Tune settings, and relayed Admin assistant calls (such as
+# tune_model) run provider calls (45 s wall-time cap for tuning) that outlast PROXY_TIMEOUT (10 s)
+# while finishing inside the WSGI worker's 60 s timeout.
+MODEL_CHECK_PATHS = frozenset({
+    '/company/model-endpoint/test', '/company/model-endpoint/tune', '/company/assistant/call/',
+})
 MODEL_CHECK_TIMEOUT = 65
 SHARE_FILE_PATH = '/pages/published/api/publish-file'
 # ADR 0155: one assistant message runs up to eight model rounds, and a

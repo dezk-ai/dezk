@@ -110,7 +110,9 @@ You cannot install, change, or delete a skill.
 If a skill result says that the computer is off, say so plainly and tell the administrator to start it with Start computer on the page, then ask again.
 After a conversation reads a skill, each proposal in it shows "Prepared after reading content that others wrote" on its card.
 A proposal result with typed_confirmation needs the administrator to type that phrase on its card before Confirm. Say so plainly, with the phrase.
-A change to member roles, network access, connector tools, or who can use a connector needs this when the conversation read workspace content. A new conversation has no such mark."""
+A change to member roles, network access, connector tools, or who can use a connector needs this when the conversation read workspace content. A new conversation has no such mark.
+To tune a registered enabled model, call tune_model with its endpoint identifier from model_endpoints. It sends up to 6 short test prompts (capped at $1.00, may use provider credits) and changes nothing.
+To apply recommended ergonomic model settings, call propose_model_tuning with the endpoint identifier, expected_revision, and only the settings to change."""
 
 # Added to the instructions of a routine run, which only reads.
 ROUTINE_INSTRUCTIONS = """This step is a routine that the administrator saved. It runs on a schedule, and nobody reads the answer until later.
@@ -211,6 +213,25 @@ TOOLS = [
                            'rates': {'type': 'object', 'additionalProperties': False, 'required': list(RATE_FIELDS),
                                      'properties': dict.fromkeys(RATE_FIELDS, {'type': 'integer'})},
                            'remove': {'type': 'boolean'}, 'reason': {'type': 'string'}}}}},
+    {'type': 'function', 'function': {
+        'name': 'tune_model',
+        'description': 'Run up to 6 short diagnostic probes (capped at $1.00; may use provider credits) on one '
+                       'enabled company model and return ergonomic setting recommendations. Changes nothing.',
+        'parameters': {'type': 'object', 'additionalProperties': False, 'required': ['endpoint'], 'properties': {
+            'endpoint': {'type': 'string', 'description': 'Endpoint identifier from list_records kind model_endpoints.'}}}}},
+    {'type': 'function', 'function': {
+        'name': 'propose_model_tuning',
+        'description': 'Prepare ergonomic setting changes for one registered company model. Pass only the settings '
+                       'to change and the endpoint revision from tune_model or model_endpoints.',
+        'parameters': {'type': 'object', 'additionalProperties': False,
+                       'required': ['endpoint', 'expected_revision'], 'properties': {
+                           'endpoint': {'type': 'string'}, 'expected_revision': _REVISION,
+                           'strict_tool_rules': {'type': 'boolean'}, 'check_ending': {'type': 'boolean'},
+                           'cache_warmup': {'type': 'boolean', 'description': 'Self-hosted models only.'},
+                           'skill_list': {'type': 'string', 'enum': ['described', 'matches']},
+                           'effort': {'type': 'string', 'description': 'Empty for model default.'},
+                           'max_output_tokens': {'type': 'integer',
+                                                 'description': '16384 only, when raising a lower thinking-model ceiling.'}}}}},
     {'type': 'function', 'function': {
         'name': 'propose_revoke_invitation',
         'description': 'Prepare revoking one pending invitation so its sign-in link stops working.',
@@ -368,7 +389,11 @@ ACTION_TOOLS = {
     Action.CREATE_ANNOUNCEMENT: 'propose_announcement', Action.EDIT_ANNOUNCEMENT: 'propose_announcement_edit',
     Action.CANCEL_ANNOUNCEMENT: 'propose_announcement_cancel', Action.END_ANNOUNCEMENT: 'propose_announcement_end',
     Action.ADD_MODEL: 'propose_model', Action.SET_MODEL_RATE: 'propose_model_price',
+    Action.APPLY_MODEL_TUNING: 'propose_model_tuning',
 }
+# Dedicated diagnostic read tools that do not use the generic list_records/inspect_record kind parameter.
+READ_TOOLS = {ReadKind.MODEL_TUNING: 'tune_model'}
+READ_TOOL_KINDS = {tool: kind.value for kind, tool in READ_TOOLS.items()}
 # A contract field's name as the tool's parameter, for a refusal's detail.
 _TARGET_PARAMETER = {
     'propose_group_models': 'group', 'propose_revoke_invitation': 'invitation', 'propose_member_status': 'member',
@@ -377,6 +402,7 @@ _TARGET_PARAMETER = {
     'propose_connector_tools': 'label', 'propose_tool_discovery': 'label',
     'propose_announcement_edit': 'announcement', 'propose_announcement_cancel': 'announcement',
     'propose_announcement_end': 'announcement',
+    'tune_model': 'endpoint', 'propose_model_tuning': 'endpoint',
 }
 
 
@@ -600,6 +626,14 @@ def command(name, arguments):
             return call('admin.propose', action='set_company_model', expected_revision=revision, changes=values)
         if name == 'propose_model':
             return call('admin.propose', action='add_model', changes=values)
+        if name == 'tune_model':
+            if not set(values) <= {'endpoint'}:
+                raise AdminCommandError(Failure.INVALID_ARGUMENTS, reason=Reason.UNKNOWN_FIELD)
+            return call('admin.inspect', kind=ReadKind.MODEL_TUNING.value, target=values.pop('endpoint', None))
+        if name == 'propose_model_tuning':
+            target, revision = values.pop('endpoint', None), _exact_revision(values)
+            return call('admin.propose', action='apply_model_tuning', target=target, expected_revision=revision,
+                        changes=values)
         if name == 'propose_model_price':
             revision = _revision(values.pop('expected_revision', None))
             remove = values.pop('remove', False)
@@ -691,8 +725,9 @@ def _edition_offers(groups, name):
 
 def _declared_kinds():
     """The read kinds that the read tools of this edition declare."""
-    return {kind for tool in tools() for kind in tool['function']['parameters']['properties'].get('kind', {}).get(
+    return ({kind for tool in tools() for kind in tool['function']['parameters']['properties'].get('kind', {}).get(
         'enum', ()) if not tool['function']['name'].startswith('propose_')}
+            | {kind.value for kind in READ_TOOLS})
 
 
 def offered_by(summary):
@@ -731,6 +766,10 @@ def tools_for(summary):
         name = tool['function']['name']
         if name.startswith('propose_'):
             if name in proposals:
+                offered.append(tool)
+            continue
+        if name in READ_TOOL_KINDS:
+            if READ_TOOL_KINDS[name] in reads:
                 offered.append(tool)
             continue
         properties = tool['function']['parameters']['properties']
@@ -815,10 +854,10 @@ def declared_history(messages):
 
 def routine_tools(summary):
     """The read tools of a routine run. The summary of a routine
-    principal already offers no proposal and no client-answered read; the
+    principal already offers no proposal, no interactive-only probe, and no client-answered read; the
     proposal result read is left out because a routine prepares nothing."""
     return [tool for tool in tools_for(summary) if not tool['function']['name'].startswith('propose_')
-            and tool['function']['name'] != 'proposal_result']
+            and tool['function']['name'] not in ('proposal_result', *READ_TOOL_KINDS)]
 
 
 def offered_history(messages, names):

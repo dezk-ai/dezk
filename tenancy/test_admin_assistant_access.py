@@ -169,10 +169,22 @@ class RefusalDetailTests(AccessFixture):
                  {'field': 'expected_revision', 'reason': 'missing'}),
                 ('propose_group_models', {'group': str(uuid4()), 'expected_revision': 0, 'allowed_models': ['a'],
                                           'default_model': '', 'company_catalog': True},
-                 {'field': 'allowed_models', 'reason': 'conflict'})):
+                 {'field': 'allowed_models', 'reason': 'conflict'}),
+                ('tune_model', {'endpoint': str(uuid4()), 'extra': 1}, {'field': None, 'reason': 'unknown_field'}),
+                ('propose_model_tuning', {'endpoint': str(uuid4()), 'strict_tool_rules': False},
+                 {'field': 'expected_revision', 'reason': 'missing'})):
             with self.subTest(name=name), self.assertRaises(AdminCommandError) as caught:
                 checked_call(command(name, arguments))
             self.assertEqual(caught.exception.wire_detail, expected)
+        from .admin_assistant import refusal_value
+        for name, arguments, expected in (
+                ('tune_model', {}, {'field': 'endpoint', 'reason': 'missing'}),
+                ('tune_model', {'endpoint': 'not-a-uuid'}, {'field': 'endpoint', 'reason': 'bad_format'}),
+                ('propose_model_tuning', {'expected_revision': 1, 'strict_tool_rules': False},
+                 {'field': 'endpoint', 'reason': 'missing'})):
+            with self.subTest(tool=name, arguments=arguments), self.assertRaises(AdminCommandError) as caught:
+                checked_call(command(name, arguments))
+            self.assertEqual(refusal_value(name, caught.exception)['detail'], expected)
 
     def test_foreign_and_missing_targets_answer_alike_without_detail(self):
         other = Organization.objects.create(name='Other Co', slug='other-access')
@@ -290,8 +302,23 @@ class HistoryToolsTests(AccessFixture):
                 tools, offered_reads = admin_assistant.offered_by(summary)
                 self.assertLessEqual(tools, names)
                 self.assertIn('propose_invitations', tools)
+                self.assertIn('propose_model_tuning', tools)
                 self.assertIn('members', offered_reads)
+                self.assertIn('model_tuning', offered_reads)
                 self.assertEqual((admin_assistant.edition_lines(), admin_assistant.edition_lines(routine=True)), ('', ''))
+        # tune_model and propose_model_tuning require models permission; routines never get tune_model.
+        from .admin_commands import Adapter
+        full_names = {tool['function']['name'] for tool in admin_assistant.tools_for(summary)}
+        self.assertTrue({'tune_model', 'propose_model_tuning'} <= full_names)
+        inspect_tool = next(tool for tool in admin_assistant.tools_for(summary)
+                            if tool['function']['name'] == 'inspect_record')
+        self.assertNotIn('model_tuning', inspect_tool['function']['parameters']['properties']['kind']['enum'])
+        routine_summary = admin_assistant.access_summary(MembershipPrincipal(owner, adapter=Adapter.ROUTINE))
+        self.assertNotIn('tune_model', {tool['function']['name'] for tool in admin_assistant.routine_tools(routine_summary)})
+        viewer, _ = self.member('access-viewer', ['activity_viewer'])
+        viewer_names = {tool['function']['name']
+                        for tool in admin_assistant.tools_for(admin_assistant.access_summary(MembershipPrincipal(viewer)))}
+        self.assertFalse({'tune_model', 'propose_model_tuning'} & viewer_names)
 
     def test_a_role_reduction_mid_conversation_keeps_it_valid_and_still_refuses(self):
         owner, _ = self.member('access-reduced', ['company_owner'])

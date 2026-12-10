@@ -90,6 +90,12 @@ class ContractTests(SimpleTestCase):
         self.assertIs(failure(call('admin.inspect', kind='groups')), Failure.INVALID_ARGUMENTS)
         self.assertIs(failure(call('admin.inspect', kind='groups', target='../x')), Failure.INVALID_ARGUMENTS)
         self.assertEqual(checked_call(call('admin.inspect', kind='company_model')).arguments, {'kind': 'company_model'})
+        endpoint = '6a1f0d58-3c8e-4e36-9a45-8f3b9b1c2e10'
+        self.assertEqual(checked_call(call('admin.inspect', kind='model_tuning', target=endpoint)).arguments,
+                         {'kind': 'model_tuning', 'target': endpoint})
+        self.assertIs(failure(call('admin.list', kind='model_tuning')), Failure.INVALID_ARGUMENTS)
+        self.assertIs(failure(call('admin.inspect', kind='model_tuning')), Failure.INVALID_ARGUMENTS)
+        self.assertIs(failure(call('admin.inspect', kind='model_tuning', target='not-a-uuid')), Failure.INVALID_ARGUMENTS)
 
     def test_group_and_company_model_shapes(self):
         group = call('admin.propose', action='set_group_models', target=GROUP, expected_revision=3,
@@ -134,6 +140,32 @@ class ContractTests(SimpleTestCase):
         huge = {**fable, 'context_tokens': 10_000_000}
         self.assertEqual(checked_call(call('admin.propose', action='add_model', changes=huge)).arguments['changes'],
                          {**model, 'context_tokens': 2_097_152})
+        # ADR 0310: apply_model_tuning accepts only closed ergonomic fields with an exact revision and UUID target.
+        endpoint = '6a1f0d58-3c8e-4e36-9a45-8f3b9b1c2e10'
+        tuned = checked_call(call('admin.propose', action='apply_model_tuning', target=endpoint, expected_revision=2,
+                                  changes={'strict_tool_rules': False, 'check_ending': True, 'skill_list': 'matches',
+                                           'effort': 'medium', 'cache_warmup': False, 'max_output_tokens': 16384}))
+        self.assertEqual(tuned.arguments, {
+            'action': 'apply_model_tuning', 'target': endpoint, 'expected_revision': 2,
+            'changes': {'strict_tool_rules': False, 'check_ending': True, 'skill_list': 'matches',
+                        'effort': 'medium', 'cache_warmup': False, 'max_output_tokens': 16384}})
+        for bad in (
+            call('admin.propose', action='apply_model_tuning', target=endpoint, expected_revision=2, changes={}),
+            call('admin.propose', action='apply_model_tuning', target=endpoint, expected_revision=None,
+                 changes={'strict_tool_rules': False}),
+            call('admin.propose', action='apply_model_tuning', expected_revision=2,
+                 changes={'strict_tool_rules': False}),
+            call('admin.propose', action='apply_model_tuning', target=endpoint, expected_revision=2,
+                 changes={'strict_tool_rules': 'off'}),
+            call('admin.propose', action='apply_model_tuning', target=endpoint, expected_revision=2,
+                 changes={'skill_list': 'all'}),
+            call('admin.propose', action='apply_model_tuning', target=endpoint, expected_revision=2,
+                 changes={'effort': 'turbo'}),
+            call('admin.propose', action='apply_model_tuning', target=endpoint, expected_revision=2,
+                 changes={'base_url': 'https://evil.example', 'strict_tool_rules': False}),
+        ):
+            with self.subTest(bad=bad):
+                self.assertIs(failure(bad), Failure.INVALID_ARGUMENTS)
 
 
     def test_model_round_fake(self):

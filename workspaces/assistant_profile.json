@@ -291,6 +291,75 @@
    },
    {
     "function": {
+     "description": "Run up to 6 short diagnostic probes (capped at $1.00; may use provider credits) on one enabled company model and return ergonomic setting recommendations. Changes nothing.",
+     "name": "tune_model",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "endpoint": {
+        "description": "Endpoint identifier from list_records kind model_endpoints.",
+        "type": "string"
+       }
+      },
+      "required": [
+       "endpoint"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Prepare ergonomic setting changes for one registered company model. Pass only the settings to change and the endpoint revision from tune_model or model_endpoints.",
+     "name": "propose_model_tuning",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "cache_warmup": {
+        "description": "Self-hosted models only.",
+        "type": "boolean"
+       },
+       "check_ending": {
+        "type": "boolean"
+       },
+       "effort": {
+        "description": "Empty for model default.",
+        "type": "string"
+       },
+       "endpoint": {
+        "type": "string"
+       },
+       "expected_revision": {
+        "description": "The revision the change is based on, from inspect. Use 0 when there is none.",
+        "type": "integer"
+       },
+       "max_output_tokens": {
+        "description": "16384 only, when raising a lower thinking-model ceiling.",
+        "type": "integer"
+       },
+       "skill_list": {
+        "enum": [
+         "described",
+         "matches"
+        ],
+        "type": "string"
+       },
+       "strict_tool_rules": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "endpoint",
+       "expected_revision"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
      "description": "Prepare revoking one pending invitation so its sign-in link stops working.",
      "name": "propose_revoke_invitation",
      "parameters": {
