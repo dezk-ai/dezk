@@ -1,15 +1,17 @@
 """The web search provider in the connector host (ADR 0080), with real sockets and doubles."""
 import base64
 import os
+import socket
 from pathlib import Path
 import tempfile
 import threading
 import time
-from unittest import TestCase, skipUnless
+from unittest import TestCase, mock, skipUnless
 from uuid import uuid4
 
+from . import connector_host
 from .connector_host import ConnectorAuthority, build_service, provider_table, serve_connector_table
-from .service_rpc import rpc
+from .service_rpc import rpc, serve
 from testing.audit_sink_test_support import MemoryAudit
 from testing.edition_test_support import as_open_edition
 from testing.postgresql_test_support import POSTGRESQL
@@ -76,20 +78,31 @@ class WebSearchHostTests(WebSearchCapFixture, TestCase):
             core.test_entry = lambda request: self.entry if request['member'] == self.owner['subject'] else None
         return core
 
-    def start(self):
+    def start(self, build=None):
+        # A Unix socket pathname exists from bind, and a connect refuses until listen. The socketserver server
+        # listens before serve returns, so the fixture releases the caller only then.
+        listening = threading.Event()
+
+        def serve_and_signal(*args):
+            server = serve(*args)
+            listening.set()
+            return server
+        patch = mock.patch.object(connector_host, 'serve', serve_and_signal)
+        patch.start()
+        self.addCleanup(patch.stop)
+
         def run():
             try:
-                serve_connector_table({'web-search': self.config}, stop=self.stop, build=self.build,
+                serve_connector_table({'web-search': self.config}, stop=self.stop, build=build or self.build,
                                       web_search_factory=self.bookkeeping)
             except Exception as exc:
                 self.errors.append(exc)
         self.host = threading.Thread(target=run, daemon=True)
         self.host.start()
         deadline = time.monotonic() + 5
-        while not Path(self.config['socket']).exists():
+        while not listening.wait(.01):
             if self.errors or time.monotonic() >= deadline:
                 self.fail(f'Web search host failed: {[type(error).__name__ for error in self.errors]}')
-            time.sleep(.01)
 
     def shutdown(self):
         self.stop.set()
@@ -122,7 +135,15 @@ class WebSearchHostTests(WebSearchCapFixture, TestCase):
         with self.assertRaisesRegex(ProviderDenied, 'bookkeeping database required'):
             build_service(self.config)
         self.config.update(test_uid=self.uid, allowed_uid=self.uid + 1)
-        self.start()
+        bound = socket.socket(socket.AF_UNIX)
+        self.addCleanup(bound.close)
+
+        def build(config, **options):
+            # A socket that is bound and not listening holds the path for a moment: it must not release the caller.
+            bound.bind(config['socket'])
+            time.sleep(.1)
+            return self.build(config, **options)
+        self.start(build)
         request = {'action': 'test', 'request': str(uuid4()), 'mode': 'saved', 'daily_cap': None, 'read_page': False,
             'owner': {name: self.owner[name] for name in ('tenant', 'subject')},
             'member': self.owner['subject'], **{name: self.entry[name]
