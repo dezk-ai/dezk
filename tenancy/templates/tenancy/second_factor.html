@@ -23,7 +23,8 @@
     <p class="muted">Wait 15 minutes, then sign in again.</p>
     {% else %}
     <h1>Sign-in is not available.</h1>
-    <p class="muted">The code service is not answering. Try again later.</p>
+    <p class="muted">The code service is not ready. A new company can need a moment before its first code. Try again in a moment.</p>
+    <form method="get" action="{% url 'second-factor' %}"><button type="submit">Try again</button></form>
     {% endif %}
     {% if mode == 'enroll' or mode == 'retry' or mode == 'code' %}
     <form method="post">
