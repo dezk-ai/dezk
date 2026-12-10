@@ -423,7 +423,7 @@ class OpenAIAPIDialectTests(OpenAIHTTPTests):
         self.assertEqual(history, 'connector_mail_search')
         payload, _, _ = self.profile.request(self.context)
         self.assertEqual(payload['tools'][0]['function']['name'], 'connector.mail.search')
-        # A model no family lists, such as gpt-6.2-astra, sends the same payload to /v1/responses,
+        # A model no family lists, such as gpt-6.9-unlisted, sends the same payload to /v1/responses,
         # and its stream gives the same closed events.
         local = self.transport.config['base_url']
         self.profile = OpenAIProfile(self.endpoint)
@@ -511,13 +511,15 @@ class OpenAIAPIPresentationTests(TestCase):
         with patch.dict(MEMBERS['openai-api'], {'gpt-synthetic-1': 'gpt-synthetic'}), patch.dict(
                 FAMILIES, {('openai-api', 'gpt-synthetic'): Presentation('gpt-synthetic', 1, direct_host_tools=True)}):
             self.assertEqual(OpenAIProfile(api).version, 'endpoint-r1-openai-api-v1+gpt-synthetic-r1')
-        # GPT-6.1 takes the Responses API from its family, with medium reasoning effort and the platform round limit.
-        sol = OpenAIProfile({**api, 'model': 'gpt-6.1-sol'})
-        self.assertEqual((sol.responses, sol.presentation.round_limit, sol.presentation.reasoning_effort, sol.version),
-                         (True, 100, 'medium', 'endpoint-r1-openai-api-v1+gpt-responses-r3'))
+        # GPT-6.1 and GPT-6.2 take the Responses API from their family, with medium reasoning effort and the platform round limit.
+        for model in ('gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.2-astra'):
+            prof = OpenAIProfile({**api, 'model': model})
+            self.assertEqual((prof.responses, prof.presentation.round_limit, prof.presentation.reasoning_effort, prof.version),
+                             (True, 100, 'medium', 'endpoint-r1-openai-api-v1+gpt-responses-r3'))
         self.assertFalse(OpenAIProfile({**api, 'model': 'gpt-6-sol'}).responses)
         self.assertTrue(OpenAIProfile({**api, 'model': 'gpt-6-astra'}).responses)
-        self.assertTrue(OpenAIProfile({**api, 'model': 'gpt-6.2-astra'}).responses)
+        unlisted = OpenAIProfile({**api, 'model': 'gpt-6.9-unlisted'})
+        self.assertEqual((unlisted.responses, unlisted.version), (True, 'endpoint-r1-openai-api-v1'))
         # ADR 0289: a model that reads images gets the member's images as image_url parts, and on the
         # Responses API as input_image parts. The size check counts an image as IMAGE_TOKENS, not its base64.
         import base64

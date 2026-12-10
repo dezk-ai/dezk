@@ -172,9 +172,11 @@ MEMBERS = {
         # inference. They take the gpt-luna settings until qualified.
         'gpt-6-luna': 'gpt-luna',
         'gpt-6-sol': 'gpt-luna',
-        # GPT-6.1 refuses tool calls on Chat Completions.
+        # GPT-6.1 and GPT-6.2 refuse tool calls on Chat Completions.
         'gpt-6.1-sol': 'gpt-responses',
         'gpt-6.1-terra': 'gpt-responses',
+        'gpt-6.2-sol': 'gpt-responses',
+        'gpt-6.2-astra': 'gpt-responses',
         # GPT-6 Astra has no `none` effort, the only level at which GPT-6
         # calls tools on Chat Completions; its neutral turn was refused (HTTP 400).
         'gpt-6-astra': 'gpt-responses',
@@ -341,7 +343,7 @@ BEHAVES_LIKE = {
     'anthropic-messages': (('claude-haiku-5', 'Claude Haiku 5.5'), ('claude-thinking', 'Claude Sonnet or Opus 5.5'),
                            ('claude-sonnet', 'Claude Sonnet 5'), ('claude-haiku', 'Claude Haiku 4.5')),
     'openai-chat': (('qwen-flash', 'Qwen 3.8 Flash on vLLM'),),
-    'openai-api': (('gpt-responses', 'GPT-6.1 (Responses API)'), ('gpt-luna', 'GPT-6 (no reasoning)'), ('gpt', 'GPT-5.5')),
+    'openai-api': (('gpt-responses', 'GPT-6.1 / 6.2 (Responses API)'), ('gpt-luna', 'GPT-6 (no reasoning)'), ('gpt', 'GPT-5.5')),
 }
 
 
