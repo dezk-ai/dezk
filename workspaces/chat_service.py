@@ -130,7 +130,7 @@ ADMISSION_CAPABILITIES = {
 
 
 # ADR 0103: chat actions that are privileged effects or content access. Each sends a reservation request to the
-# audit sink before it is forwarded. Owner decision Q43: open code names only the action and its outcome
+# audit sink before it is forwarded. Note: open code names only the action and its outcome
 # fields; the sink of the tree composes any record (:func:`member_record`).
 RECORDED_ACTIONS = frozenset({
     'warmup', 'rename', 'reopen_conversation', 'schedule_cancel', 'schedule_pause', 'schedule_edit', 'schedule_room',
