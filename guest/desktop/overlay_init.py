@@ -230,8 +230,17 @@ def _read_owned_file(path, owner_uid, limit):
         if (not stat.S_ISREG(details.st_mode) or details.st_uid != owner_uid
                 or not 0 < details.st_size <= limit):
             return None
-        data = os.read(descriptor, limit + 1)
-        return data if len(data) == details.st_size else None
+        chunks = []
+        total = 0
+        while total <= limit:
+            chunk = os.read(descriptor, (limit + 1) - total)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total != details.st_size:
+            return None
+        return b"".join(chunks)
     except OSError:
         return None
     finally:
@@ -350,7 +359,7 @@ def _preserve_declared_state(workspace, upper, owner_uid, owner_gid, manifest_pa
             pass
         except OSError:
             continue
-        _write_owned_file(target_primary, primary_bytes, owner_uid, owner_gid)
+        wrote_optional = False
         for name in optional_names:
             dst = target_dir / name
             try:
@@ -363,6 +372,11 @@ def _preserve_declared_state(workspace, upper, owner_uid, owner_gid, manifest_pa
             meta = _read_owned_file(legacy_dir / name, owner_uid, PRESERVE_OPTIONAL_LIMIT)
             if meta is not None:
                 _write_owned_file(dst, meta, owner_uid, owner_gid)
+                wrote_optional = True
+        if wrote_optional:
+            _fsync_directory(target_dir)
+        # Write the primary file last so it acts as the commit marker across crashes.
+        _write_owned_file(target_primary, primary_bytes, owner_uid, owner_gid)
         _fsync_directory(target_dir)
     if created_target:
         # Persist the new workspace directory entry before clearing system/upper.

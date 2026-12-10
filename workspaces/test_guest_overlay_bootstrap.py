@@ -208,8 +208,10 @@ class GuestOverlayBootstrapTests(TestCase):
                 preserve_manifest=manifest,
             )
             self.assertEqual(migrated.read_bytes(), b"transition-identity")
-            # Symlinked legacy path is ignored cleanly.
+            # Symlinked legacy path is ignored cleanly even when the target holds the primary file.
             migrated.unlink()
+            decoy = workspace / "home/service.state"
+            decoy.write_bytes(b"symlinked-secret")
             (workspace / "system/upper/var/lib").mkdir(parents=True)
             (workspace / "system/upper/var/lib/example-state").symlink_to(workspace / "home")
             overlay_init.prepare_workspace(
@@ -218,6 +220,7 @@ class GuestOverlayBootstrapTests(TestCase):
                 preserve_manifest=manifest,
             )
             self.assertFalse(migrated.exists())
+            decoy.unlink()
             manifest.unlink()
             self.assertEqual((workspace / "home/document").read_text(), "home")
             self.assertEqual(overlay_init.lower_digest("quiet agent_platform.lower=" + first), first)
