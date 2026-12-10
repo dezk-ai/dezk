@@ -328,14 +328,18 @@ html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [dat
 :where(html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"])) button:where(:not(.secondary, .icon, .quiet, .rail-link, .bot-item, .recent-item, .tab, .chip, .template, .group-item, .page-back, .alert-filter, .rail-section-toggle, [role="radio"])) {
   color: var(--appearance-button-text);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary,
+html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary:not(.danger),
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .icon:hover,
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .chip,
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .template {
   background: var(--appearance-surface);
   color: var(--text);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary:hover,
+html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary.danger {
+  background: var(--appearance-surface);
+  color: var(--danger);
+}
+html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary:hover:not(:disabled),
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .chip:hover,
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .rail-link:hover,
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .bot-item:hover,
@@ -343,6 +347,9 @@ html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [dat
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .group-item:hover,
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .tab:hover {
   background: var(--appearance-hover);
+}
+html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 12%, var(--appearance-surface));
 }
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .bot-item.active,
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .recent-item.active,
@@ -1211,7 +1218,6 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
 .files-trash-title { flex: 1; font-size: 0.8125rem; }
 .files-trash-confirm { margin: 0 8px 8px 12px; padding: 8px 10px; border: 1px solid var(--danger); border-radius: 6px; font-size: 0.8125rem; }
 .files-trash-confirm p { margin: 0; overflow-wrap: anywhere; }
-.files-trash-confirm .danger { color: var(--danger); }
 .files-trash-list { margin: 0; padding: 0; list-style: none; }
 .files-trash-entry { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: start; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 0.8125rem; }
 .files-trash-entry .files-trash-confirm { grid-column: 1 / -1; margin: 4px 0 0; }
@@ -2304,7 +2310,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .md-doc .md-toc-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The owner (2026-11-17): Stop is in the alert colour. */
 .composer #stop-chat { background: var(--fail); border-color: var(--fail); color: #fff; }
-.composer #stop-chat.secondary { background: transparent; color: var(--fail); }
+.composer #stop-chat.secondary { background: transparent; box-shadow: none; color: var(--fail); }
 /* ADR 0305: read-aloud and the company voice card. */
 .chat-listen[aria-pressed="true"] { color: var(--accent); }
 .read-aloud-row { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 12px; align-items: center; margin: 10px 0; }

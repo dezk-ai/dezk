@@ -211,13 +211,13 @@ function ConnectorCard({row, list, open, data, csrf, edit, submit, busy, complet
     <p>Access: {row.audience === 'everyone' ? 'Everyone' : row.audience}</p><p className="muted small">{row.credential_mode}</p>
     {row.source === 'unavailable' && <p role="status">These saved connection settings can't be used for your company. Ask whoever runs Dezk for your company.</p>}
     <div className="catalog-actions"><button type="button" className="secondary" onClick={edit}>Edit {row.label}</button>
-      {row.actions.remove && !removing && <button type="button" className="secondary" onClick={() => setRemoving(true)}>Remove {row.label}</button>}
+      {row.actions.remove && !removing && <button type="button" className="secondary danger" onClick={() => setRemoving(true)}>Remove {row.label}</button>}
       {row.actions.enable && <form method="post" action={row.actions.enable} onSubmit={act('enable')}><Csrf value={csrf}/>{!row.enabled && <input type="hidden" name="enabled" value="on"/>}<button type="submit" className="secondary" disabled={!!busy} aria-busy={busy === 'enable'}>{busy === 'enable' ? 'Saving…' : row.enabled ? 'Disable' : 'Enable'}</button></form>}
     </div>
     {row.actions.remove && removing && <section className="group-remove-confirm" role="region" aria-labelledby={`connector-remove-title-${row.label}`}>
       <h4 id={`connector-remove-title-${row.label}`}>Remove {row.label}?</h4>
       <p>No agent is offered its tools, and every member's stored token for it is revoked. Its history is kept, and the label can be registered again.</p>
-      <div className="catalog-actions"><form method="post" action={row.actions.remove} onSubmit={act('remove')}><Csrf value={csrf}/><button type="submit" disabled={!!busy} aria-busy={busy === 'remove'}>{busy === 'remove' ? 'Removing…' : 'Confirm removal'}</button></form>
+      <div className="catalog-actions"><form method="post" action={row.actions.remove} onSubmit={act('remove')}><Csrf value={csrf}/><button type="submit" className="danger" disabled={!!busy} aria-busy={busy === 'remove'}>{busy === 'remove' ? 'Removing…' : 'Confirm removal'}</button></form>
         <button type="button" className="secondary" autoFocus onClick={() => setRemoving(false)}>Cancel</button></div>
     </section>}
     {/* A test's result is the card's Last test line, updated in place. */}
@@ -341,7 +341,7 @@ export function WebSearchCard({web, list, open, data, csrf, submit, busy}: {web:
         <p className="muted small" id="web-search-validation-help">{keyless ? "Test the instance runs one search from today's searches. An On save uses one. Your choices apply only after a successful save." : "Test saved key runs one search and, where the provider reads pages, reads one page: up to two requests from today's searches and your provider quota. An On save uses one. Your choices apply only after a successful save."}</p>
         <div className="catalog-actions"><button type="submit" aria-busy={busy === 'save'}>{busy === 'save' ? enabled ? 'Testing…' : 'Saving…' : enabled ? 'Test and save web search' : 'Save web search'}</button>
           {hasKey && web.actions.test && <button type="submit" form="web-search-key-test-form" className="secondary" disabled={!enabled} aria-busy={busy === 'test'}>{busy === 'test' ? 'Testing…' : keyless ? 'Test the instance' : 'Test saved key'}</button>}
-          {hasKey && !keyless && !removing && <button type="button" className="secondary" onClick={() => setRemoving(true)}>Remove key</button>}</div>
+          {hasKey && !keyless && !removing && <button type="button" className="secondary danger" onClick={() => setRemoving(true)}>Remove key</button>}</div>
       </fieldset>
     </form>
     {hasKey && web.actions.test && <form id="web-search-key-test-form" method="post" action={web.actions.test} onSubmit={act('test')} hidden><Csrf value={csrf}/>
@@ -352,7 +352,7 @@ export function WebSearchCard({web, list, open, data, csrf, submit, busy}: {web:
       <p>Agents can no longer search with {label}, and web search is turned off when this is the selected provider.</p>
       <div className="catalog-actions"><form method="post" action={web.actions.remove} onSubmit={event => {void remove(event);}}><Csrf value={csrf}/>
         <input type="hidden" name="provider" value={provider}/>
-        <button type="submit" disabled={!!busy} aria-busy={busy === 'remove'}>{busy === 'remove' ? 'Removing…' : 'Confirm removal'}</button></form>
+        <button type="submit" className="danger" disabled={!!busy} aria-busy={busy === 'remove'}>{busy === 'remove' ? 'Removing…' : 'Confirm removal'}</button></form>
         <button type="button" className="secondary" disabled={!!busy} autoFocus onClick={() => setRemoving(false)}>Cancel</button></div>
     </section>}
     {(web.unavailable ?? []).length > 0 && <ul aria-label="Unavailable search providers">{(web.unavailable ?? []).map(item =>

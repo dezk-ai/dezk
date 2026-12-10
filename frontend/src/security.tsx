@@ -488,7 +488,7 @@ function Security({api,csrf,initialNotice,initialError,onReady,embedded=false}: 
     'inbound-apps': data.inbound_apps?.available&&<InboundAppsCard {...props}/>,
     'logo': <Card id="logo" title="Company logo" description="Shown to members in the workspace header at 24 pixels high. Recommended: a wide PNG with a transparent background, about 480 × 96 pixels. PNG or JPEG; a larger image is scaled down to 1024 pixels and 256 KB before upload.">
       {data.logo_url&&<div className="logo-current"><img src={data.logo_url} alt={`${data.organization.name} logo`} className="company-logo-preview"/>
-        {form('logo-remove',<button className="secondary" disabled={loading}>Remove logo</button>,'security-inline')}</div>}
+        {form('logo-remove',<button className="secondary danger" disabled={loading}>Remove logo</button>,'security-inline')}</div>}
       {form('logo',<><label>Image file <input name="logo" type="file" accept="image/png,image/jpeg" required/></label>
         <button disabled={loading}>{data.logo_url?'Replace':'Upload'} logo</button></>)}
     </Card>,
