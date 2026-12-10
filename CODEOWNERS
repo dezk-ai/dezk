@@ -26,3 +26,7 @@
 /scripts/upgrade_steps.py @dezk-ai/maintainers
 /scripts/release_bundle.py @dezk-ai/maintainers
 /guest/ @dezk-ai/maintainers
+# ADR 0311 section 4: decision records, tenancy and migrations keep a maintainer review.
+/docs/adr/ @dezk-ai/maintainers
+/tenancy/ @dezk-ai/maintainers
+**/migrations/ @dezk-ai/maintainers
