@@ -17,7 +17,7 @@ from django.db import transaction
 from workspaces.denials import CATALOG, checked
 from workspaces.firecracker import ProviderDenied
 from workspaces.hermes_guidance import hermes_guidance, without_strict_tool_rules
-from workspaces.model_endpoint import sampling_kind
+from workspaces.model_endpoint import KNOWN_OUTPUT_LIMITS, OUTPUT_TOKENS, sampling_kind
 from workspaces.model_endpoint_transport import endpoint_is_loopback
 from workspaces.service_rpc import rpc
 
@@ -30,7 +30,9 @@ TUNING_THINKING_OUTPUT_LIMIT = 4096
 THINKING_RECOMMENDED_OUTPUT_TOKENS = 16384
 
 # Closed set of ergonomic ModelEndpoint fields that tuning may recommend and apply.
-TUNABLE_FIELDS = frozenset({'strict_tool_rules', 'check_ending', 'effort', 'cache_warmup', 'skill_list'})
+TUNABLE_FIELDS = frozenset({
+    'strict_tool_rules', 'check_ending', 'effort', 'cache_warmup', 'skill_list', 'max_output_tokens',
+})
 
 FIELD_LABELS = {
     'strict_tool_rules': 'Strict tool rules',
@@ -38,7 +40,17 @@ FIELD_LABELS = {
     'skill_list': 'Skill list',
     'effort': 'Effort',
     'cache_warmup': 'Cache warm-up',
+    'max_output_tokens': 'Maximum response',
 }
+
+
+def _known_output_limit(model):
+    """Published output ceiling for a known model family, or None when unlisted."""
+    normalized = (model or '').lower().replace('.', '-')
+    matches = [key for key in KNOWN_OUTPUT_LIMITS if key in normalized]
+    if not matches:
+        return None
+    return KNOWN_OUTPUT_LIMITS[max(matches, key=len)]
 
 _LOOKUP_TOOL = {
     'type': 'function',
@@ -485,10 +497,23 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
                     f'Truncated or incomplete at "{candidate}"; recommend "{fallback}" or a higher response limit.',
                 ))
             if record.max_output_tokens < THINKING_RECOMMENDED_OUTPUT_TOKENS:
-                advisories.append(
-                    f'Maximum response is {record.max_output_tokens:,} tokens; for thinking models, '
-                    f'at least {THINKING_RECOMMENDED_OUTPUT_TOKENS:,} tokens helps avoid truncated tool calls.'
+                known_cap = _known_output_limit(record.model)
+                can_raise = (
+                    THINKING_RECOMMENDED_OUTPUT_TOKENS < record.context_tokens
+                    and THINKING_RECOMMENDED_OUTPUT_TOKENS <= OUTPUT_TOKENS[1]
+                    and (known_cap is None or known_cap >= THINKING_RECOMMENDED_OUTPUT_TOKENS)
                 )
+                if can_raise:
+                    recommendations.append(_recommend(
+                        'max_output_tokens', record.max_output_tokens, THINKING_RECOMMENDED_OUTPUT_TOKENS,
+                        f'Thinking models need at least {THINKING_RECOMMENDED_OUTPUT_TOKENS:,} output tokens '
+                        'so reasoning and tool calls do not cut off early.',
+                    ))
+                else:
+                    advisories.append(
+                        f'Maximum response is {record.max_output_tokens:,} tokens; for thinking models, '
+                        f'at least {THINKING_RECOMMENDED_OUTPUT_TOKENS:,} tokens helps avoid truncated tool calls.'
+                    )
 
     # Probe 5: Prompt cache reuse / warm-up (self-hosted endpoints only)
     if not partial_reason and is_self_hosted and rounds_run + 2 <= TUNING_MAX_ROUNDS:
@@ -627,11 +652,20 @@ def apply_tuned_settings(member, record, *, revision, changes):
             if type(value) is not str or (value != '' and value not in allowed_efforts):
                 raise ValidationError('That effort level is not offered for this model.')
             validated[field] = value
+        elif field == 'max_output_tokens':
+            known_cap = _known_output_limit(record.model)
+            if (type(value) is not int or value != THINKING_RECOMMENDED_OUTPUT_TOKENS
+                    or not OUTPUT_TOKENS[0] <= value <= OUTPUT_TOKENS[1]
+                    or value >= record.context_tokens or not effort_choices(record)
+                    or (known_cap is not None and value > known_cap)):
+                raise ValidationError('That maximum response limit cannot be applied from tuning for this model.')
+            validated[field] = value
 
+    max_output_tokens = validated.pop('max_output_tokens', record.max_output_tokens)
     return revise_model_endpoint(
         member, record,
         kind=record.kind, base_url=record.base_url, model=record.model,
-        context_tokens=record.context_tokens, max_output_tokens=record.max_output_tokens,
+        context_tokens=record.context_tokens, max_output_tokens=max_output_tokens,
         use_key=record.key_id is not None, enabled=record.enabled,
         probed=False, **validated,
     )

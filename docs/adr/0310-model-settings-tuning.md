@@ -30,8 +30,8 @@ It confirms that the model answers, but it cannot show whether the model needs s
    The UI states before running that tuning sends up to 6 short test prompts, may use provider credits, and produces starting recommendations rather than proof of production quality.
 
 4. **Ergonomic settings only.**
-   Tuning may recommend and apply only these closed ergonomic fields: `strict_tool_rules`, `check_ending`, `skill_list`, `effort`, and (for self-hosted endpoints where `sampling_kind` is true) `cache_warmup`.
-   It may also display read-only advisories, such as when a thinking model truncates below 16,384 output tokens.
+   Tuning may recommend and apply only these closed ergonomic fields: `strict_tool_rules`, `check_ending`, `skill_list`, `effort`, `max_output_tokens` (raised to `16,384` for thinking models whose current ceiling is lower and whose context window and known limit permit it), and (for self-hosted endpoints where `sampling_kind` is true) `cache_warmup`.
+   It may also display read-only advisories when a probe cannot be resolved automatically.
    Tuning never recommends or modifies security, approval, egress, automated review, group access, or budget settings.
    Applying recommendations validates an optimistic endpoint `revision` and writes a new immutable `ModelEndpoint` revision through `revise_model_endpoint`.
 
