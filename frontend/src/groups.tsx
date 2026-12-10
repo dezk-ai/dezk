@@ -213,9 +213,9 @@ function GroupEditor({group,data,csrf,creating=false,onCancel}: {group: Group; d
         .replace('{members}', `${group.subjects.length} ${group.subjects.length===1?'member':'members'}`)}</p>}
       <div className="group-actions">{!grantBlock&&<form method="post" action={data.action}>
         <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="remove_group" value={group.id}/>
-        <input type="hidden" name="revision" value={group.revision}/><button type="submit">Confirm removal</button>
+        <input type="hidden" name="revision" value={group.revision}/><button type="submit" className="danger">Confirm removal</button>
       </form>}<button type="button" className="secondary" autoFocus onClick={()=>setRemoving(false)}>Cancel</button></div>
-    </section> : <button type="button" className="secondary" onClick={()=>setRemoving(true)}>Remove group</button>)}
+    </section> : <button type="button" className="secondary danger" onClick={()=>setRemoving(true)}>Remove group</button>)}
   </section>;
 }
 

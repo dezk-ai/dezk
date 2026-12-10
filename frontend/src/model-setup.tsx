@@ -603,7 +603,7 @@ function EndpointCard({endpoint,data,csrf,onEdit,refreshed}: {endpoint:Endpoint;
       ? <form method="post" action={endpoint.actions.remove} aria-label={`Remove ${endpoint.label}`}>
           <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
           <p>Remove {endpoint.label} from the catalog? Company, group and review defaults that use it become unavailable. Agents with a saved choice of this model follow their permitted default. History and company API keys are kept.</p>
-          <button type="submit" className="secondary danger">Remove model</button>
+          <button type="submit" className="danger">Remove model</button>
           <button type="button" className="secondary" onClick={()=>setRemoving(false)}>Keep model</button>
         </form>
       : <button type="button" className="secondary danger" onClick={()=>setRemoving(true)}>Remove</button>}</div>}
@@ -634,7 +634,7 @@ function EndpointCard({endpoint,data,csrf,onEdit,refreshed}: {endpoint:Endpoint;
         <button className="secondary small" type="submit" disabled={!data.tests_offered||!endpoint.enabled||!!testing}>Tune settings</button>
       </form>}
       <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(testing)event.preventDefault();else setTesting('connection');}}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/><button className="secondary small" type="submit" disabled={!data.tests_offered||!!testing}>Test connection</button></form>
-      <form method="post" action={endpoint.actions.enable}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>{!endpoint.enabled&&<input type="hidden" name="enabled" value="on"/>}<button className="secondary small" type="submit">{endpoint.enabled?'Disable':'Enable'}</button></form>
+      <form className="model-card-toggle" method="post" action={endpoint.actions.enable}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>{!endpoint.enabled&&<input type="hidden" name="enabled" value="on"/>}<button className="secondary small" type="submit">{endpoint.enabled?'Disable':'Enable'}</button></form>
     </div>
     <p className="muted small">Test model sends “Reply with the single word OK.” after connecting, with up to 1,024 response tokens. Tune settings runs up to 6 short synthetic probes (capped at $1.00) to recommend tool, ending-check, skill-list, and effort settings without changing anything until you apply them. Checks may use provider credits. Neither verifies full context or response capacity.</p>
   </article>;

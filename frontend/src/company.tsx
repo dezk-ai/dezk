@@ -275,7 +275,7 @@ function PendingInvitations({rows, action, csrf}: {rows: Pending[]; action?: str
       <div><strong>{row.email}</strong> <span className="muted small">{row.roles.join(', ')}</span><br/>
         <span className="muted small">Invited by {row.invited_by} on {day(row.created_at)} · expires {day(row.expires_at)}</span></div>
       {action && <form method="post" action={action}><Csrf value={csrf}/><input type="hidden" name="invitation" value={row.id}/>
-        <button type="submit" className="secondary small-button" aria-label={`Revoke the invitation for ${row.email}`}>Revoke</button></form>}
+        <button type="submit" className="secondary small-button danger" aria-label={`Revoke the invitation for ${row.email}`}>Revoke</button></form>}
     </li>)}</ul>
   </section>;
 }
