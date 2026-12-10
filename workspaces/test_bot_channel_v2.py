@@ -1648,11 +1648,10 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
 
         # Unified read-only batch: mixed [web_search, non-MCP concurrent_read host tool, web_search] overlap
         # even when the guest is already attached with runner_host_calls=True, and concurrency is capped at
-        # MAX_CONCURRENT_READ_CALLS (6).
-        from workspaces.bot_turn_loop import MAX_CONCURRENT_READ_CALLS
+        # MAX_CONCURRENT_READ_CALLS across both kinds of read call.
         mix_web_entered, mix_host_entered = threading.Event(), threading.Event()
         mix_active, mix_peak = 0, 0
-        mix_commits, mix_guest_tools = [], []
+        mix_commits = []
         mix_lock = threading.Lock()
         web_decl = {'type': 'function', 'function': {'name': 'web_search', 'parameters': {'type': 'object'}}}
 
@@ -1674,11 +1673,21 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
                 return name == 'conversation.search'
 
             def host_web_tool(self, channel, call):
+                nonlocal mix_active, mix_peak
                 tag = call['arguments']['query']
-                mix_web_entered.set()
-                if not mix_host_entered.wait(2.0):
-                    raise AssertionError('web_search did not overlap with concurrent_read host tool')
-                return f'web:{tag}'
+                with mix_lock:
+                    mix_active += 1
+                    mix_peak = max(mix_peak, mix_active)
+                try:
+                    mix_web_entered.set()
+                    if not mix_host_entered.wait(2.0):
+                        raise AssertionError('web_search did not overlap with concurrent_read host tool')
+                    # Still running while the host reads start, so one cap must hold both kinds of call.
+                    threading.Event().wait(0.05)
+                    return f'web:{tag}'
+                finally:
+                    with mix_lock:
+                        mix_active -= 1
 
             def prepare_tool_call(self, channel, frame):
                 return {'type': 'prepared', 'frame': frame}
@@ -1736,7 +1745,9 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         with patch('workspaces.bot_turn_loop.MAX_CONCURRENT_READ_CALLS', 3):
             mix_result = await serve_turn_v2(mix_reader, mix_writer, mix_broker, 'host-bound', turn_seconds=5)
         self.assertEqual(mix_result, 'completed')
-        self.assertEqual(mix_guest_tools, [])
+        mix_sent = [line.decode() for line in bytes(mix_writer.data).splitlines()]
+        self.assertFalse([cid for cid in mix_broker.ids for line in mix_sent if cid in line],
+                         'No read call of the mixed batch goes to the guest.')
         self.assertEqual(mix_commits, [f'h{k}' for k in range(6)])
         self.assertLessEqual(mix_peak, 3)
         self.assertGreaterEqual(mix_peak, 2)

@@ -173,7 +173,8 @@ class TurnLoop:
                 host_tool=lambda child_call, request=request: self.run_child_host_tool(
                     call['id'], index, child_call, request),
                 host_tool_batch=(
-                    (lambda batch, request=request: self.run_child_host_tool_batch(call['id'], index, batch, request))
+                    (lambda batch, limit=None, request=request: self.run_child_host_tool_batch(
+                        call['id'], index, batch, request, limit=limit))
                     if self.run_child_host_tool_batch is not None else None),
                 host_batchable=(
                     (lambda child_call: self.host_read_batchable(child_call, delegation=(call['id'], index)))
@@ -237,7 +238,8 @@ class TurnLoop:
                     return
                 await host_tool_batch(hosts)
                 return
-            # Mixed contiguous read-only calls (e.g. web_search + concurrent_read host tool): overlap both.
+            # Mixed contiguous read-only calls (e.g. web_search + concurrent_read host tool): overlap both under one
+            # shared limit, so the round never runs more than MAX_CONCURRENT_READ_CALLS read calls at once.
             limit = asyncio.Semaphore(MAX_CONCURRENT_READ_CALLS)
 
             async def bounded_read(original, target):
@@ -247,9 +249,10 @@ class TurnLoop:
             async def run_hosts():
                 if host_tool_batch is None:
                     for item in hosts:
-                        await host_tool(item)
+                        async with limit:
+                            await host_tool(item)
                     return
-                await host_tool_batch(hosts)
+                await host_tool_batch(hosts, limit=limit)
 
             read_tasks = [asyncio.create_task(bounded_read(original, target)) for original, target in reads]
             host_task = asyncio.create_task(run_hosts())
@@ -361,7 +364,7 @@ class TurnLoop:
                 calls, host_results,
                 host_tool=lambda item, request=request: self.run_host_tool(item, request),
                 host_tool_batch=(
-                    (lambda batch, request=request: self.run_host_tool_batch(batch, request))
+                    (lambda batch, limit=None, request=request: self.run_host_tool_batch(batch, request, limit=limit))
                     if self.run_host_tool_batch is not None else None),
                 host_batchable=self.host_read_batchable,
                 allow_delegate=True,

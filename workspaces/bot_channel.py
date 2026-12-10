@@ -444,13 +444,14 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
         await (emit or send)(event)
 
     async def serve_host_read_batch(target, frames, declared_tools, observed_call_ids, observed_calls,
-                                    resolved_call_ids, emit=None):
+                                    resolved_call_ids, emit=None, limit=None):
         """Prepare a batch of read-only host tools serially, execute their RPCs concurrently with
-        shielded thread ownership on cancellation/error, and commit durable results in call order."""
+        shielded thread ownership on cancellation/error, and commit durable results in call order.
+        A mixed read batch passes its own limit, which its other read calls share."""
         from .bot_turn_loop import MAX_CONCURRENT_READ_CALLS
         prepared = [(frame, target.prepare_tool_call(channel, frame)) for frame in frames]
         cancelled = threading.Event()
-        limit = asyncio.Semaphore(MAX_CONCURRENT_READ_CALLS)
+        limit = asyncio.Semaphore(MAX_CONCURRENT_READ_CALLS) if limit is None else limit
         works = []
         work_indices = []
 
@@ -762,11 +763,11 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
                                   [item[0] for item in round_state['calls']], round_state['calls'],
                                   round_state['resolved'], emit=ignore_event)
 
-        async def run_host_tool_batch(calls, request):
+        async def run_host_tool_batch(calls, request, limit=None):
             frames = [build_tool_call(request['request'], request['round'], call) for call in calls]
             await serve_host_read_batch(broker, frames, round_state['declared'],
                                         [item[0] for item in round_state['calls']], round_state['calls'],
-                                        round_state['resolved'], emit=ignore_event)
+                                        round_state['resolved'], emit=ignore_event, limit=limit)
 
         async def ignore_event(_event):
             return None
@@ -798,7 +799,7 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
                 raise ProviderDenied('This host-driven turn asks for a feature that is not built yet.')
             await serve_delegated_tool(frame, emit=ignore_event)
 
-        async def run_child_host_tool_batch(call_id, index, calls, request):
+        async def run_child_host_tool_batch(call_id, index, calls, request, limit=None):
             delegate_frames = [
                 build_delegate_tool_frame(call_id, index, build_tool_call(request['request'], request['round'], call))
                 for call in calls
@@ -815,7 +816,7 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
                 raise ProviderDenied('Tool call conflicts with delegated round.')
             await serve_host_read_batch(target, inner_frames, lane['tools'],
                                         [item[0] for item in lane['calls']], lane['calls'],
-                                        lane['resolved'], emit=ignore_event)
+                                        lane['resolved'], emit=ignore_event, limit=limit)
 
         async def run_note_tool(call):
             return broker.note_call(channel, call['name'], call['arguments'])
