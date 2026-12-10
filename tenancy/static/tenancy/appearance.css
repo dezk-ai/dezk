@@ -335,13 +335,9 @@ html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [dat
   background: var(--appearance-surface);
   color: var(--text);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary {
-  border: 1px solid color-mix(in srgb, var(--text) 24%, var(--line));
-}
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary.danger {
   background: var(--appearance-surface);
   color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--line));
 }
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary:hover:not(:disabled),
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .chip:hover,
@@ -352,11 +348,7 @@ html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [dat
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .tab:hover {
   background: var(--appearance-hover);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary:hover:not(:disabled) {
-  border-color: var(--accent);
-}
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary.danger:hover:not(:disabled) {
-  border-color: var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, var(--appearance-surface));
 }
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .bot-item.active,
@@ -2318,7 +2310,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .md-doc .md-toc-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The owner (2026-11-17): Stop is in the alert colour. */
 .composer #stop-chat { background: var(--fail); border-color: var(--fail); color: #fff; }
-.composer #stop-chat.secondary { background: transparent; border-color: transparent; color: var(--fail); }
+.composer #stop-chat.secondary { background: transparent; box-shadow: none; color: var(--fail); }
 /* ADR 0305: read-aloud and the company voice card. */
 .chat-listen[aria-pressed="true"] { color: var(--accent); }
 .read-aloud-row { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 12px; align-items: center; margin: 10px 0; }
