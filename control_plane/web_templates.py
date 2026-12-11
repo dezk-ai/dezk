@@ -176,10 +176,25 @@ PUBLIC_TYPES = {'.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg
                 '.ttf': 'font/ttf'}
 FONT_LICENSES = frozenset({'tenancy/operator-fonts/plex-OFL.txt', 'tenancy/operator-fonts/jetbrains-OFL.txt',
                            'tenancy/operator-fonts/noto-OFL.txt'})
+# Exact lazy-loaded voice barge-in VAD assets (ADR 0305, 2026-12-11): named explicitly so
+# general static assets keep the 2 MiB and PUBLIC_TYPES bounds.
+VAD_ASSETS = {
+    'tenancy/chat-assets/vad/ort-wasm-simd-threaded.mjs': ('text/javascript', 256 * 1024, None),
+    'tenancy/chat-assets/vad/ort-wasm-simd-threaded.wasm': ('application/wasm', 20 * 1024 * 1024, b'\x00asm'),
+    'tenancy/chat-assets/vad/silero_vad_v5.onnx': ('application/octet-stream', 4 * 1024 * 1024, None),
+}
 
 
 def public_asset_type(name):
-    return 'text/plain' if name in FONT_LICENSES else PUBLIC_TYPES.get(Path(name).suffix)
+    if name in FONT_LICENSES:
+        return 'text/plain'
+    if name in VAD_ASSETS:
+        return VAD_ASSETS[name][0]
+    return PUBLIC_TYPES.get(Path(name).suffix)
+
+
+def public_asset_limit(name):
+    return VAD_ASSETS[name][1] if name in VAD_ASSETS else 2 * 1024 * 1024
 
 
 def current_asset(name):
@@ -205,11 +220,13 @@ def copy_assets(source, destination, present=frozenset()):
         if name in present:
             raise TemplateDeploymentError("Two static sources hold one asset.")
         if (not stat.S_ISREG(info.st_mode) or public_asset_type(name) is None
-                or info.st_size > 2 * 1024 * 1024):
+                or info.st_size > public_asset_limit(name)):
             raise TemplateDeploymentError("Static source must contain bounded regular public assets.")
         payload = path.read_bytes()
         if path.suffix == '.ttf' and payload[:4] != b'\x00\x01\x00\x00':
             raise TemplateDeploymentError("Invalid bundled TrueType font.")
+        if name in VAD_ASSETS and VAD_ASSETS[name][2] is not None and not payload.startswith(VAD_ASSETS[name][2]):
+            raise TemplateDeploymentError("Invalid bundled WebAssembly asset.")
         if name in FONT_LICENSES and (len(payload) > 16384 or b'SIL OPEN FONT LICENSE' not in payload):
             raise TemplateDeploymentError("Invalid bundled font license.")
         target = destination / name
@@ -288,7 +305,7 @@ def release_asset(request, release, name):
         with os.fdopen(descriptor, 'rb') as source:
             info = os.fstat(source.fileno())
             if (not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, Path(__file__).stat().st_uid)
-                    or info.st_mode & 0o022 or info.st_size > 2 * 1024 * 1024):
+                    or info.st_mode & 0o022 or info.st_size > public_asset_limit(name)):
                 raise TemplateDeploymentError("Untrusted public asset.")
             # Transfer a duplicate to FileResponse; the request release context
             # is no longer needed when Django streams this already-open file.
