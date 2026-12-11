@@ -1,7 +1,7 @@
 """The standalone client's bootstrap and shell (ADR 0084 standalone entry)."""
 import json
 
-from control_plane.content_security import policy
+from control_plane.content_security import PERMISSIONS_POLICY, policy
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
@@ -205,7 +205,18 @@ class BootstrapTests(TestCase):
                 self.assertNotContains(shell, 'tenancy/home.js')
                 self.assertNotContains(shell, 'Fixture Company')
                 self.assertEqual(shell['Content-Security-Policy'], policy())
-                self.assertEqual(shell['Permissions-Policy'], 'microphone=(self)')
+                # ADR 0305: the microphone for this site only; CASA F6: no other device or sensor, and no
+                # cross-origin read of the page.
+                self.assertEqual(shell['Permissions-Policy'], PERMISSIONS_POLICY)
+                self.assertTrue(PERMISSIONS_POLICY.startswith('microphone=(self), camera=(), '))
+                self.assertEqual(shell['Cross-Origin-Resource-Policy'], 'same-origin')
+                # CASA F4: frames reach this site, blob: and the install's app origin, not any HTTPS origin.
+                self.assertIn("frame-src 'self' blob:;", shell['Content-Security-Policy'])
+                from unittest.mock import patch
+                for origin, frames in (('https://apps.example.test/', "frame-src 'self' blob: https://apps.example.test"),
+                                       ('https://apps.example.test:8443', "frame-src 'self' blob:")):
+                    with patch.dict('os.environ', {'DEZK_APP_ORIGIN': origin}):
+                        self.assertIn(frames + ';', policy())
                 # A form reaches the sources of FORM_ACTION_SOURCES ('self' in the open settings); an extension
                 # may add sources.
                 from django.conf import settings

@@ -686,8 +686,9 @@ def public_origin_environment(public_origin, launcher_environment):
     explicit launcher value wins."""
     environment = {'DEZK_PUBLIC_ORIGIN': public_origin} if public_origin else {}
     environment.update({key: value for key, value in launcher_environment.items()
-                        # ADR 0109: the mail provider (Amazon SES).
-                        if key.startswith(dezk_env.prefixes('DEZK_EMAIL_')) or dezk_env.is_name(key, 'DEZK_PUBLIC_ORIGIN')})
+                        # ADR 0109: the mail provider (Amazon SES). The app origin is a frame source of the web pages.
+                        if key.startswith(dezk_env.prefixes('DEZK_EMAIL_')) or dezk_env.is_name(key, 'DEZK_PUBLIC_ORIGIN')
+                        or dezk_env.is_name(key, 'DEZK_APP_ORIGIN')})
     return environment
 
 

@@ -15,6 +15,7 @@ from aiohttp import ClientConnectionError, ClientSession, ClientTimeout, DummyCo
 from multidict import CIMultiDict
 
 from control_plane import dezk_env
+from control_plane.content_security import asset_sharing
 from tenancy.recovery_address import (CLIENT_ADDRESS_HEADER, CLIENT_ADDRESS_SETTING, edge_client_address,
                                       trusted_client_address_header)
 
@@ -201,7 +202,9 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
         target = (root / relative).resolve()
         if not target.is_relative_to(root) or not target.is_file() or target.suffix not in ('.js', '.json', '.txt'):
             raise web.HTTPNotFound()
-        return web.FileResponse(target, headers={'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'X-Content-Type-Options': 'nosniff'})
+        # The desktop frame imports the noVNC modules with CORS; the other files keep this site only.
+        sharing = asset_sharing(200, 'text/javascript' if target.suffix == '.js' else 'text/plain')
+        return web.FileResponse(target, headers={**sharing, 'X-Content-Type-Options': 'nosniff'})
 
     async def forward(request):
         if (request.path.startswith('/desktop/api/') or request.path.startswith('/chat/api')
@@ -253,7 +256,9 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
             request[HANDLED] = upstream.headers.get('X-Dezk-Error-Handler') == '1'
             outgoing = CIMultiDict()
             for key, value in upstream.headers.items():
-                if key.lower() in ('content-type', 'set-cookie', 'location', 'cache-control', 'retry-after', 'vary', 'x-frame-options', 'content-security-policy'):
+                if key.lower() in ('content-type', 'set-cookie', 'location', 'cache-control', 'retry-after', 'vary', 'x-frame-options',
+                                   'content-security-policy', 'permissions-policy', 'cross-origin-opener-policy',
+                                   'cross-origin-resource-policy'):
                     outgoing.add(key, value)
                 elif key.lower() == 'referrer-policy' and value in ('same-origin', 'no-referrer'):
                     outgoing.add(key, value)
@@ -291,8 +296,8 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                 await response.write_eof()
                 return response
             if request.path.startswith(('/static/', '/web-assets/')):
-                outgoing['Access-Control-Allow-Origin'] = '*'
-                outgoing['Cross-Origin-Resource-Policy'] = 'cross-origin'
+                # Only a script or a stylesheet that the opaque-origin frames load is shared with another origin.
+                outgoing.update(asset_sharing(upstream.status, upstream.headers.get('Content-Type')))
             outgoing['X-Content-Type-Options'] = 'nosniff'
             content = bytearray()
             async for chunk in upstream.content.iter_chunked(65536):

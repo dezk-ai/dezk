@@ -63,6 +63,9 @@ INSTALLED_APPS = [
 # The sources that a form of an application page, and the redirect after it, may reach (control_plane.content_security).
 # An extension's settings may add the sources of its own forms.
 FORM_ACTION_SOURCES = ("'self'",)
+# The sources that an application page may frame, besides the install's app origin (control_plane.content_security).
+# An extension's settings may add the sources of its own frames.
+FRAME_SOURCES = ("'self'", 'blob:')
 
 MIDDLEWARE = [
     'control_plane.query_volume.LabelMiddleware',

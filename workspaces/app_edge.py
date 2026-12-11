@@ -44,6 +44,8 @@ from .database_tasks import database_task
 from .rate_limit import TokenBuckets
 from tenancy.recovery_address import CLIENT_ADDRESS_SETTING, edge_client_address, trusted_client_address_header
 from control_plane import dezk_env
+# The install's app origin, `https://<host>` with no port or path, or unset. The web pages may frame it.
+from control_plane.content_security import APP_ORIGIN as _APP_ORIGIN, APP_ORIGIN_SETTING
 
 ROUTE = r'/{tenant:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}}/{app_id:[A-Za-z0-9_-]{22}}'
 METHODS = frozenset({'GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'})
@@ -60,9 +62,6 @@ CHUNK_LINE_LIMIT = 1024
 # The request destinations whose answer a same-origin page would run or apply.
 EXECUTED_DESTINATIONS = frozenset({'script', 'style', 'worker', 'sharedworker', 'serviceworker', 'xslt', 'object',
                                    'embed', 'paintworklet', 'audioworklet'})
-# The install's app origin, `https://<host>` with no port or path, or unset.
-APP_ORIGIN_SETTING = 'DEZK_APP_ORIGIN'
-_APP_ORIGIN = re.compile(r'https://((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})/?\Z')
 RETRY_AFTER = str(WAKE_SECONDS)
 # The relay ends a program within 3 s and then kills it; its answer comes inside this bound.
 HALT_REPLY_SECONDS = 6

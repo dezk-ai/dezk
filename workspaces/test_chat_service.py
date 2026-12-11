@@ -2484,6 +2484,9 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             wasm_resp = release_asset(RequestFactory().get('/'), first.name, 'tenancy/chat-assets/vad/ort-wasm-simd-threaded.wasm')
             try:
                 self.assertEqual(wasm_resp['Content-Type'], 'application/wasm')
+                # CASA F2: only a script or a stylesheet is shared with the opaque-origin frames.
+                self.assertEqual((wasm_resp.get('Access-Control-Allow-Origin'), wasm_resp['Cross-Origin-Resource-Policy']),
+                                 (None, 'same-origin'))
             finally:
                 wasm_resp.close()
             onnx_resp = release_asset(RequestFactory().get('/'), first.name, 'tenancy/chat-assets/vad/silero_vad_v5.onnx')

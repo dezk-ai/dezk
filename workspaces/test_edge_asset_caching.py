@@ -32,7 +32,15 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
 
         async def page(request):
             return web.Response(text='private page', content_type='text/html',
-                                headers={'Cache-Control': RELEASE_ASSET_CACHE})
+                                headers={'Cache-Control': RELEASE_ASSET_CACHE, 'Permissions-Policy': 'camera=()',
+                                         'Cross-Origin-Opener-Policy': 'same-origin',
+                                         'Cross-Origin-Resource-Policy': 'same-origin'})
+
+        async def typed(request):
+            # Django's own sharing headers are replaced by the edge's.
+            kind = {'css': 'text/css', 'png': 'image/png'}[request.match_info['kind']]
+            return web.Response(body=b'x', content_type=kind, headers={'Access-Control-Allow-Origin': '*',
+                                                                       'Cross-Origin-Resource-Policy': 'cross-origin'})
 
         async def echo(request):
             return web.json_response({'authorization': request.headers.get('Authorization')})
@@ -42,11 +50,14 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         upstream.router.add_post('/company/echo', echo)
         upstream.router.add_get('/web-assets/release-1/chat.js', asset)
         upstream.router.add_get('/web-assets/release-1/gone.js', missing)
+        upstream.router.add_get('/web-assets/release-1/style.{kind}', typed)
         upstream.router.add_get('/', page)
         self.upstream = TestServer(upstream, host='127.0.0.1')
         await self.upstream.start_server()
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
+        for name in ('rfb.js', 'package.json'):
+            (Path(directory.name) / name).write_text('{}')
         app = web.Application(middlewares=[private_headers])
         mount_shell(app, f'http://127.0.0.1:{self.upstream.port}', directory.name)
         self.client = TestClient(TestServer(app))
@@ -66,6 +77,26 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         missing = await self.client.get('/desktop/vendor/missing.js')
         self.assertEqual(missing.status, 404)
         self.assertEqual(missing.headers['Strict-Transport-Security'], 'max-age=31536000')
+        # CASA F2: the opaque-origin frames import a 200 script with CORS and load a 200 stylesheet without it.
+        # Any other answer is this site's only.
+        shared = {}
+        for path in ('/web-assets/release-1/chat.js', '/web-assets/release-1/style.css', '/web-assets/release-1/style.png',
+                     '/web-assets/release-1/gone.js', '/desktop/vendor/rfb.js', '/desktop/vendor/package.json'):
+            answer = await self.client.get(path)
+            shared[path] = (answer.status, answer.headers.get('Access-Control-Allow-Origin'),
+                            answer.headers.get('Cross-Origin-Resource-Policy'))
+        self.assertEqual(shared, {
+            '/web-assets/release-1/chat.js': (200, '*', 'cross-origin'),
+            '/web-assets/release-1/style.css': (200, None, 'cross-origin'),
+            '/web-assets/release-1/style.png': (200, None, 'same-origin'),
+            '/web-assets/release-1/gone.js': (404, None, 'same-origin'),
+            '/desktop/vendor/rfb.js': (200, '*', 'cross-origin'),
+            '/desktop/vendor/package.json': (200, None, 'same-origin')})
+        # CASA F6: the browser policies that Django sets on a page pass the edge.
+        page = await self.client.get('/')
+        self.assertEqual([page.headers.get(name) for name in (
+            'Permissions-Policy', 'Cross-Origin-Opener-Policy', 'Cross-Origin-Resource-Policy')],
+            ['camera=()', 'same-origin', 'same-origin'])
 
     async def test_only_the_mcp_endpoint_receives_a_bearer_key(self):
         headers = {'Authorization': 'Bearer apak_example', 'Content-Type': 'application/json'}
