@@ -252,8 +252,11 @@ def _join(invitation, user, now):
                 or (invitation.issued_role_revision is not None
                     and inviter.role_revision != invitation.issued_role_revision)):
             raise EnrollmentDenied('Invitation authority changed.')
+        expected_groups = set(invitation.groups)
         teams = list(Team.objects.select_for_update().filter(
-            organization=invitation.organization, active=True, pk__in=invitation.groups).order_by('pk'))
+            organization=invitation.organization, active=True, pk__in=expected_groups).order_by('pk'))
+        if len(teams) != len(expected_groups):
+            raise EnrollmentDenied('Invitation group is no longer active.')
         for team in teams:
             prior = sorted(str(value) for value in active_memberships(team, now).values_list('subject_id', flat=True))
             if str(membership.pk) in prior:
@@ -320,7 +323,7 @@ def accept_password_invitation(secret, password, *, now=None):
             # password takes one.
             or (not invitation.password_sign_in and provider_name(invitation.organization))):
         raise EnrollmentDenied("Enrollment is unavailable.")
-    existing_users = list(User.objects.select_for_update().filter(email__iexact=invitation.email))
+    existing_users = list(User.objects.select_for_update().filter(email__iexact=invitation.email).order_by('pk'))
     if existing_users:
         # A Community Edition install's first administrator exists before the world serves;
         # its owner set-up invitation gives that account its first password, once.

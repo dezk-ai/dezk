@@ -154,6 +154,18 @@ class PendingInvitationTests(TestCase):
         with self.assertRaises(EnrollmentDenied):
             accept_password_invitation(revoked_secret, 'AnotherStrongPass-1234!')
         self.assertIsNone(CohortInvitation.objects.get(pk=revoked_inv.pk).accepted_at)
+        # Retiring an initial group after issuing fails closed instead of silently dropping the group.
+        retiring_group = save_group(self.admin, name='Retiring Group', subjects=[])
+        retired_inv, retired_secret = issue_invitation(
+            organization=self.company, actor=self.admin_user, email='retired-grp@inv.example',
+            expires_at=timezone.now() + timedelta(days=1), groups=[str(retiring_group.pk)], password=True)
+        retiring_group.active = False
+        retiring_group.save(update_fields=['active'])
+        with self.assertRaisesRegex(EnrollmentDenied, 'no longer active'):
+            accept_password_invitation(retired_secret, 'RetiredGroupPass-1234!')
+        self.assertIsNone(CohortInvitation.objects.get(pk=retired_inv.pk).accepted_at)
+        self.assertFalse(Membership.objects.filter(
+            organization=self.company, user__email='retired-grp@inv.example').exists())
 
     def test_revoke_ends_the_invitation_and_is_audited(self):
         with mock.patch('tenancy.audit_sink.reserve_then_record') as record:
