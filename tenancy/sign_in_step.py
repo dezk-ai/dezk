@@ -27,6 +27,9 @@ from .sign_in import AUTH_AT, AUTH_SEEN, _now, address_throttled, client_address
 METHOD = 'password_totp'
 # The page to return to after the code step: a local path that the sign-in page validated.
 NEXT = 'second_factor_next'
+# CASA 1.3.1: the time of the authenticator code after which this session may make new recovery codes once.
+RENEW = 'second_factor_renew'
+RENEW_SECONDS = 600
 
 
 def keep_next(request, target):
@@ -91,11 +94,27 @@ def _refused(request):
     record_failure(request.user.get_username(), client_address(request), METHOD)
 
 
+def _renew(request):
+    """CASA 1.3.1: new recovery codes, once, within 10 minutes of the authenticator code of this sign-in."""
+    started = request.session.pop(RENEW, None)
+    if method_of(request) != METHOD or type(started) not in (int, float) or not 0 <= _now() - started <= RENEW_SECONDS:
+        return redirect('home')
+    try:
+        codes = factor.renew_recovery_codes(request.user)
+    except (factor.FactorUnavailable, AuditUnavailable):
+        return _page(request, 'unavailable', status=503)
+    if codes is None:
+        return redirect('home')
+    return _page(request, 'recovery', codes=codes, expires=factor.recovery_expiry(request.user))
+
+
 @never_cache
 @login_required
 @sensitive_post_parameters('code')
 def second_factor(request):
     user = request.user
+    if request.method == 'POST' and request.POST.get('action') == 'renew':
+        return _renew(request)
     if method_of(request) != 'password' or not factor_required(user):
         return redirect('home')
     address = client_address(request)
@@ -106,10 +125,16 @@ def second_factor(request):
         if factor.active(user) is not None:
             if request.method != 'POST':
                 return _page(request, 'code')
-            accepted = (factor.verify(user, code) if len(code) == CODE_DIGITS and code.isdigit()
-                        else factor.use_recovery_code(user, code))
+            authenticator = len(code) == CODE_DIGITS and code.isdigit()
+            accepted = factor.verify(user, code) if authenticator else factor.use_recovery_code(user, code)
             if accepted:
                 _finish(request)
+                # CASA 1.3.1: in the last 30 days of the recovery codes, or when none is left, an authenticator
+                # code (never a recovery code) lets the member make new codes once.
+                if authenticator and factor.renewal_due(user):
+                    request.session[RENEW] = _now()
+                    return _page(request, 'renew', expires=factor.recovery_expiry(user),
+                                 next=_next(request))
                 return redirect(_next(request))
             _refused(request)
             return _page(request, 'code', error='That code was not accepted.')
@@ -121,7 +146,7 @@ def second_factor(request):
             # The app keeps the first seed, so the member tries again without a second scan.
             return _page(request, 'retry', error='That code was not accepted.')
         _finish(request)
-        return _page(request, 'recovery', codes=codes)
+        return _page(request, 'recovery', codes=codes, expires=factor.recovery_expiry(user))
     except (factor.FactorUnavailable, AuditUnavailable):
         return _page(request, 'unavailable', status=503)
 

@@ -191,20 +191,26 @@ def sweep(*, socket=None, limit=SWEEP_LIMIT):
     return result
 
 
-def revoke_deleted_grants(*, limit=SWEEP_LIMIT):
-    """End each active connector grant of a deleted member; extensions may wrap ``grant.retiring``.
-    A grant that cannot be retired stays active, and the next sweep retries it."""
+def retire_grants(grants):
+    """End each of these active connector grants; an extension may wrap ``grant.retiring`` to also revoke a grant at
+    its provider. A grant that cannot be retired stays active. Shared by the member sweep and password recovery."""
     from workspaces.extensions import required_around
-    from .models import ConnectorGrant
     from .views import revoke_token_grant
     result = {'grants_revoked': 0, 'grants_pending': 0}
-    grants = (ConnectorGrant.objects.filter(status=ConnectorGrant.Status.ACTIVE, subject__status=Membership.Status.DELETED)
-              .select_related('subject').order_by('pk')[:limit])
     retire = required_around('grant.retiring', revoke_token_grant)
     for grant in grants:
         done = retire(grant)
         result['grants_revoked' if done else 'grants_pending'] += 1
     return result
+
+
+def revoke_deleted_grants(*, limit=SWEEP_LIMIT):
+    """End each active connector grant of a deleted member (``retire_grants``); the next sweep retries a grant
+    that stays active."""
+    from .models import ConnectorGrant
+    return retire_grants(ConnectorGrant.objects.filter(status=ConnectorGrant.Status.ACTIVE,
+                                                       subject__status=Membership.Status.DELETED)
+                         .select_related('subject').order_by('pk')[:limit])
 
 
 def erase_deleted_member_records(*, limit=SWEEP_LIMIT):

@@ -91,12 +91,17 @@ class SessionLimitTests(SignInTestCase):
         self.age(seen=1801)
         ended = self.client.get(reverse('session-limits'))
         self.assertEqual((ended.status_code, ended.json()['reason']), (401, 'idle'))
+        # CASA 6.6.1: a session-end answer asks the browser to delete this site's cache and storage, and it expires
+        # each cookie of this site by name; never "cookies", which reaches every host of the registrable domain.
+        self.assertEqual(ended['Clear-Site-Data'], '"cache", "storage"')
+        self.assertEqual([ended.cookies[name]['max-age'] for name in ('sessionid', 'csrftoken')], [0, 0])
         self.assertFalse(self.signed_in())
         self.sign_in('worker')
         self.client.get(reverse('session-limits'))
         self.age(signed_in=43201)
         ended = self.client.get(reverse('home'))
         self.assertEqual(parse_qs(urlsplit(ended['Location']).query)['reason'], ['maximum'])
+        self.assertEqual((ended['Clear-Site-Data'], ended.cookies['sessionid']['max-age']), ('"cache", "storage"', 0))
         self.assertContains(self.client.get(ended['Location']), 'maximum length')
         del admin
 
@@ -106,6 +111,11 @@ class SessionLimitTests(SignInTestCase):
         stale, key = self.client.session[AUTH_AT], self.client.session.session_key
         self.client.post(reverse('login'), {'username': 'worker', 'password': 'wrong-password-1'})
         self.assertEqual((self.client.session[AUTH_AT], self.client.session.session_key), (stale, key))
+        # CASA 2.3.3: a sign-in again as the same user restarts the sign-in time under a new session key.
+        self.sign_in('worker')
+        self.assertGreater(self.client.session[AUTH_AT], stale)
+        self.assertNotEqual(self.client.session.session_key, key)
+        key = self.client.session.session_key
         self.sign_in('other')
         self.assertNotEqual(self.client.session.session_key, key)
         self.assertEqual(self.client.session['_auth_user_id'], str(User.objects.get(username='other').pk))

@@ -624,3 +624,5 @@ class Issue110CommandTests(ServiceFixture):
                               Failure.INVALID_ARGUMENTS)
         preview = execute(admin, propose('invite_members', changes={'emails': ['fresh@admin.example']}))['preview']
         self.assertEqual(preview['before'], {})
+        # CASA 1.1.2: the invitation that the proposal makes expires within 48 hours.
+        self.assertEqual(preview['after']['expires_hours'], 48)

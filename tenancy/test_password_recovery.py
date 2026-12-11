@@ -158,11 +158,25 @@ class PasswordRecoveryTests(RecoveryFixture, TestCase):
         self.assertEqual(self.client.post(reverse('login'), {'username': self.user.email, 'password': NEW}).status_code, 302)
 
     def test_password_change_ends_previous_password_sessions(self):
+        from django.contrib.sessions.models import Session
+        from .models import ConnectorGrant
         first, second = Client(), Client()
         for client in (first, second):
             self.assertEqual(client.post(reverse('login'), {'username': self.user.email, 'password': OLD}).status_code, 302)
+            client.get(reverse('home'))  # The session binds its company.
+        keys = [client.session.session_key for client in (first, second)]
+        grant = ConnectorGrant.objects.create(organization=self.company, subject=self.member, provider='research')
         endpoint = self.open_link()
-        self.client.post(endpoint, {'new_password1': NEW, 'new_password2': NEW})
+
+        def retired(record):
+            ConnectorGrant.objects.filter(pk=record.pk).update(status=ConnectorGrant.Status.REVOKED)
+            return True
+        with patch('tenancy.views.revoke_token_grant', side_effect=retired) as revoke, \
+                self.captureOnCommitCallbacks(execute=True):
+            self.client.post(endpoint, {'new_password1': NEW, 'new_password2': NEW})
+        # CASA 2.2.2: the sessions end at once, not at their next request, and every connector grant is retired.
+        self.assertFalse(Session.objects.filter(session_key__in=keys).exists())
+        self.assertEqual([call.args[0].pk for call in revoke.call_args_list], [grant.pk])
         for client in (first, second):
             client.get(reverse('security'))
             self.assertNotIn('_auth_user_id', client.session)

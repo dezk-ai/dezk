@@ -3,7 +3,7 @@ name: dezk-help-rooms
 description: "Use rooms in Dezk: create or join a room, add people, invite agents, ask agents, choose sources, review answers, room files, room routines, share an answer. Use for any question about rooms."
 license: MIT
 metadata:
-  version: "1.10.5"
+  version: "1.10.6"
   author: Dezk
   dezk:
     edition: open
@@ -93,6 +93,7 @@ The link opens only for members of the room; to share with someone else, add the
 
 To give your agent notes, open Manage, then Context.
 You can use Save notes and Add a file there; a file is at most 10 MB.
+A file must be a document, text, code, image or archive file; Dezk refuses other types.
 The room can read these notes.
 
 ## Run a routine in a room

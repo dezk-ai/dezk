@@ -1,7 +1,7 @@
 import {createPortal, flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {type ReactNode, useCallback, useEffect, useRef, useState} from 'react';
-import {post, sleep, clientVersion, type ClientError} from './client';
+import {ATTACHMENT_ACCEPT, post, sleep, clientVersion, type ClientError} from './client';
 import {Answer} from './turn';
 import {formatRoute, parseRoute} from './route';
 import {plural} from './text';
@@ -1022,7 +1022,7 @@ function ContextEditor({bot, room, shared, onError}: {bot: RoomBot; room: Room; 
       placeholder="For example: our fiscal year starts in April; the board meets monthly."/>
     <div className="room-inline">
       <button type="button" className="secondary small-button" disabled={busy || notes === (context?.notes || '')} onClick={() => void save()}>Save notes</button>
-      <label className="secondary small-button room-file-add">Add a file<input type="file" hidden disabled={busy}
+      <label className="secondary small-button room-file-add">Add a file<input type="file" accept={ATTACHMENT_ACCEPT} hidden disabled={busy}
         onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void add(file); }}/></label>
       <button type="button" className="quiet" onClick={() => setOpen(false)}>Done</button></div>
     {files.length > 0 && <ul className="room-folder" aria-label="Files you gave this agent">{files.map(file => <li key={file.name}>{file.name}

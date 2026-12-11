@@ -39,7 +39,7 @@ from .models import (
 from .people import display_name
 
 PAGE = 100
-INVITATION_DAYS = 7
+INVITATION_HOURS = 48  # CASA 1.1.2: tenancy.enrollment.MAX_INVITATION_LIFETIME.
 HIDDEN_STATUSES = (Membership.Status.DELETED, Membership.Status.PROVISIONED, Membership.Status.SETUP)
 # ADR 0209 section 4: the kinds of outside content a proposal can be marked with, and the closed
 # high-risk actions with the fixed phrase that the review page asks the member to type when such a
@@ -509,7 +509,7 @@ def _bind(member, call, now):
     if action is Action.INVITE_MEMBERS:
         state = _invitation_state(organization.pk, changes['emails'], now)
         return state, {'before': {}, 'after': {'invite': changes['emails'], 'role': 'Member',
-                                                          'expires_days': INVITATION_DAYS},
+                                                          'expires_hours': INVITATION_HOURS},
                        'consequence': 'Each address receives a one-time sign-in invitation as an ordinary member.'}
     if action in ANNOUNCEMENT_ACTIONS:
         from .admin_announcements import bind
@@ -968,7 +968,7 @@ def _apply(member, proposal, now, login=None):
         try:
             for email in changes['emails']:
                 issued.append(issue_invitation(organization=member.organization, actor=member.user, email=email,
-                                               expires_at=now + timedelta(days=INVITATION_DAYS), now=now))
+                                               expires_at=now + timedelta(hours=INVITATION_HOURS), now=now))
         except EnrollmentDenied:
             raise ValidationError('The invitations could not be created.') from None
         return {'invited': changes['emails']}, issued
