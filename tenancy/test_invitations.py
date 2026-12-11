@@ -43,7 +43,7 @@ class PendingInvitationTests(TestCase):
         from django.test import Client
         from publication.models import AuthorityRecord
         from workspaces.models import Workspace
-        from .enrollment import EnrollmentDenied, accept_password_invitation
+        from .enrollment import accept_password_invitation
         from .groups import active_memberships, save_group
         from .models import SIGN_IN_PASSWORD_TOTP, Team
         from . import password_identity
@@ -105,7 +105,7 @@ class PendingInvitationTests(TestCase):
         for cycle in range(6):
             email = 'repeat@inv.example' if cycle % 2 == 0 else f'fresh-{cycle}@inv.example'
             # Issuing twice for the same pending address expires the first pending invite.
-            for attempt in range(2):
+            for _ in range(2):
                 resp = self.client.post(reverse('people-invite'), {
                     'email': email, 'roles': json.dumps(['member']),
                     'groups': json.dumps([str(initial_group.pk)]),

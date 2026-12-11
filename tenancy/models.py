@@ -638,6 +638,7 @@ class ConnectorGrant(models.Model):
 
     class Status(models.TextChoices):
         ACTIVE = "active", "Active"
+        REVOKING = "revoking", "Revoking"
         REVOKED = "revoked", "Revoked"
 
     class ProviderRevocation(models.TextChoices):

@@ -90,12 +90,13 @@ class MemberSweepTests(_MemberSweepFixture, TestCase):
 
         def stop(seconds):
             intervals.append(seconds)
-            if len(intervals) == 3:
+            if len(intervals) == 4:
                 raise SystemExit
-        # The first pass waits for the host, and a pending computer is asked again soon.
-        with patch('tenancy.member_deletion.scheduled_sweep', side_effect=[{'pending': 1}, {'pending': 0}]) as hourly:
+        # The first pass waits for the host, and a pending computer or grant is asked again soon.
+        with patch('tenancy.member_deletion.scheduled_sweep',
+                   side_effect=[{'pending': 1}, {'pending': 0, 'grants_pending': 1}, {'pending': 0}]) as hourly:
             start_hourly_sweep(sleep=stop).join(timeout=5)
-        self.assertEqual((hourly.call_count, intervals), (2, [300, 300, 3600]))
+        self.assertEqual((hourly.call_count, intervals), (3, [300, 300, 300, 3600]))
         workspace.refresh_from_db()
         self.assertEqual(workspace.observed_state, Workspace.State.DELETED)
         self.assertEqual([socket for socket, _ in calls], ['/run/authority.sock'] * 2)
