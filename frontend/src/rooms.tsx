@@ -242,23 +242,25 @@ function Rail({data, open, onOpen}: {data: RoomsSnapshot; open: Open; onOpen: (n
         {collapsed && waiting && <span className="bot-attention-dot" aria-hidden="true">!</span>}
         <span className="rail-section-chevron" aria-hidden="true">▾</span></button>
       <button id="new-room" className="icon" type="button" title="New room" aria-label="New room" aria-pressed={open?.kind === 'new'} onClick={() => onOpen({kind: 'new'})}>+</button></div>
-    <ul id="room-list" className="bot-list room-list" aria-label="Your rooms">
-      {mine.map(room => <li key={room.id} className="bot-rail-row">
-        <button className={'bot-item' + (open?.kind === 'room' && open.id === room.id ? ' active' : '')} type="button" data-room={room.id}
-          aria-pressed={open?.kind === 'room' && open.id === room.id} onClick={() => onOpen({kind: 'room', id: room.id})}
-          aria-label={`Room ${room.name}${attention(room) ? ' · an agent request needs you' : ''}`} data-rail-tooltip={room.name}>
-          <span className="bot-avatar-shell"><span className="avatar small room-avatar" aria-hidden="true">{roomInitials(room.name)}</span>{attention(room) && <span className="bot-attention-dot" aria-hidden="true">!</span>}</span>
-          <span className="bot-text"><span className="bot-name"><span className="bot-title">{room.name}</span></span>
-            <span className="bot-preview">{room.members.length} {room.members.length === 1 ? 'person' : 'people'}{accepted(room) ? ` · ${accepted(room)} agent${accepted(room) === 1 ? '' : 's'}` : ''}</span></span>
-        </button></li>)}
-      {joinable.length > 0 && <li className="bot-rail-row">
-        <button className={'bot-item room-browse' + (open?.kind === 'browse' ? ' active' : '')} type="button" aria-pressed={open?.kind === 'browse'} onClick={() => onOpen({kind: 'browse'})}
-          aria-label={`Join a room · ${joinable.length} open in your company`} data-rail-tooltip="Join a room">
-          <span className="bot-text"><span className="bot-name"><span className="bot-title muted">Join a room…</span></span>
-            <span className="bot-preview">{joinable.length} open in your company</span></span></button></li>}
-      {query && !mine.length && <li className="muted small rail-no-match">No rooms match.</li>}
-      {!query && !mine.length && !joinable.length && <li className="muted small room-rail-empty">No rooms yet. Press + to create one.</li>}
-    </ul>
+    {(() => {
+      const empty = !query && !mine.length && !joinable.length;
+      return <ul id="room-list" className="bot-list room-list" aria-label="Your rooms" hidden={empty}>
+        {mine.map(room => <li key={room.id} className="bot-rail-row">
+          <button className={'bot-item' + (open?.kind === 'room' && open.id === room.id ? ' active' : '')} type="button" data-room={room.id}
+            aria-pressed={open?.kind === 'room' && open.id === room.id} onClick={() => onOpen({kind: 'room', id: room.id})}
+            aria-label={`Room ${room.name}${attention(room) ? ' · an agent request needs you' : ''}`} data-rail-tooltip={room.name}>
+            <span className="bot-avatar-shell"><span className="avatar small room-avatar" aria-hidden="true">{roomInitials(room.name)}</span>{attention(room) && <span className="bot-attention-dot" aria-hidden="true">!</span>}</span>
+            <span className="bot-text"><span className="bot-name"><span className="bot-title">{room.name}</span></span>
+              <span className="bot-preview">{room.members.length} {room.members.length === 1 ? 'person' : 'people'}{accepted(room) ? ` · ${accepted(room)} agent${accepted(room) === 1 ? '' : 's'}` : ''}</span></span>
+          </button></li>)}
+        {joinable.length > 0 && <li className="bot-rail-row">
+          <button className={'bot-item room-browse' + (open?.kind === 'browse' ? ' active' : '')} type="button" aria-pressed={open?.kind === 'browse'} onClick={() => onOpen({kind: 'browse'})}
+            aria-label={`Join a room · ${joinable.length} open in your company`} data-rail-tooltip="Join a room">
+            <span className="bot-text"><span className="bot-name"><span className="bot-title muted">Join a room…</span></span>
+              <span className="bot-preview">{joinable.length} open in your company</span></span></button></li>}
+        {query && !mine.length && <li className="muted small rail-no-match">No rooms match.</li>}
+      </ul>;
+    })()}
   </>;
 }
 

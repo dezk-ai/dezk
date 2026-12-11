@@ -10,6 +10,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {createPortal, flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {Answer} from './turn';
+import {ConfirmButton} from './confirm';
 import {NavIcon} from './nav-icons';
 import {pageCsrf as csrf, sleep} from './client';
 import {AssistantAbout, AssistantIntro, assistantPanel, chooseAssistantBot, useAssistantBot, useAssistantPageLink, modelSentence, useAssistantPanel, VIEW_OPENED} from './assistant-about';
@@ -96,8 +97,6 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
   const [areas, setAreas] = useState<Area[]>([]);
   // The company model's display name, from the server's page read.
   const [model, setModel] = useState('');
-  // The inline confirmation before a new conversation starts.
-  const [confirming, setConfirming] = useState(false);
   // An internal issue and the owner (2026-10-23): the routines are in the bot panel's Routines view; a routine's
   // results replace the conversation in the main column until Back to conversation.
   const [results, setResults] = useState<string | null>(null);
@@ -203,7 +202,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
       const fresh = await post({conversation: view.conversation, new: true});
       if (!fresh) return;
       if (Array.isArray(fresh.areas)) setAreas(fresh.areas.filter(area => area in areaNames()));
-      setView(fresh); setDraft(''); setConfirming(false);
+      setView(fresh); setDraft('');
     } catch { setError('A new conversation could not be started. Try again.'); }
     finally { setBusy(false); }
   };
@@ -217,7 +216,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
     .map(proposal => <ProposalCard key={proposal.url} proposal={proposal} csrf={csrf} onChanged={reread}/>),
     ...(view?.drafts || []).filter(draft => Math.min(draft.after ?? 0, messages.length) === count)
       .map(draft => <RoutineDraftCard key={draft.id} draft={draft} busy={busy}
-        onOpen={focus => { setConfirming(false); setPrefill({draft, focus, key: Date.now()}); assistantPanel({view: 'routines', show: true}); }}/>)];
+        onOpen={focus => { setPrefill({draft, focus, key: Date.now()}); assistantPanel({view: 'routines', show: true}); }}/>)];
   /** A saved routine: read the conversation again, so a saved suggestion says so. */
   const reread = () => { load().then(loaded => { if (alive.current) setView(loaded); }).catch(() => {}); };
   return <>
@@ -233,15 +232,11 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
     <AssistantSkillsPanel api="/company/assistant/skills/" open={active}/>
     <AssistantRoutines api={ROUTINES} assistant="admin" open={active} about={ABOUT} prefill={prefill} onSaved={reread}
       onListing={listing => setRoutineCost(listing.cost)}
-      onResults={id => { setConfirming(false); setResults(id); assistantPanel({hide: true}); }}/>
+      onResults={id => { setResults(id); assistantPanel({hide: true}); }}/>
     {active && head && createPortal(<span className="assistant-head-actions">
-      {started && !results && (confirming
-      ? <span className="assistant-new-confirm" role="group" aria-label="Start a new conversation">
-        <span className="small">Start a new conversation? The current one is kept for your records.</span>
-        <button type="button" className="secondary small" disabled={busy} onClick={() => void startNew()}>Start new</button>
-        <button type="button" className="quiet small" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button></span>
-      : <button id="assistant-new" type="button" className="secondary small" disabled={busy}
-        onClick={() => { setError(''); setConfirming(true); }}>New conversation</button>)}</span>, head)}
+      {started && !results && <ConfirmButton id="assistant-new" label="New conversation" heading="Start a new conversation?"
+        question="The current one is kept for your records." confirm="Start new" cancel="Cancel"
+        className="secondary small" disabled={busy} onConfirm={() => { setError(''); return startNew(); }} wait modal/>}</span>, head)}
     {active && results && <RoutineResults api={ROUTINES} assistant="admin" id={results} name={NAME} onBack={() => setResults(null)}/>}
     <section hidden={Boolean(results)} id="assistant-history" className="thread assistant-thread" aria-label={NAME}>
       {!messages.length && <div className="assistant-empty">

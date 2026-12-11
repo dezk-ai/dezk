@@ -25,6 +25,7 @@ import {railFolded, railToggleTip, setRailCollapsed, setRailFlyout, setRailSplit
 import {RailFiles} from './workspace-files';
 import {mountConnections} from './connections';
 import {ComposerLine} from './composer-line';
+import {NewChatButton} from './composer';
 import {setTimelineSize, Timeline, useTimelineSize} from './timeline';
 import {mountModelsPage} from './model-setup';
 import {mountCompany} from './company';
@@ -256,8 +257,8 @@ function DrawerFrame({id, title, open, wide, page, onClose, label, crumbs, child
   return <section className={'drawer' + (page ? ' page' : wide ? ' wide' : '')} id={id} aria-label={label} hidden={!open}>
     <div className="drawer-head">{page
       ? <nav className="breadcrumb" aria-label="Breadcrumb"><button className="page-back" type="button" data-close aria-label="Back to chat" onClick={onClose}>← Chat</button>
-        {crumbs && <><span className="crumb-sep" aria-hidden="true">›</span><span className="crumb">{crumbs.group}</span></>}
-        <span className="crumb-sep" aria-hidden="true">›</span><h2 aria-current={crumbs?.tab ? undefined : 'page'}>{title}</h2>
+        {crumbs && <><span className="crumb">{crumbs.group}</span><span className="crumb-sep" aria-hidden="true">›</span></>}
+        <h2 aria-current={crumbs?.tab ? undefined : 'page'}>{title}</h2>
         {crumbs?.tab && <><span className="crumb-sep" aria-hidden="true">›</span><span className="crumb" aria-current="page">{crumbs.tab}</span></>}</nav>
       : <><h2>{title}</h2><button className="icon close" type="button" data-close aria-label="Close" onClick={onClose}>×</button></>}</div>
     {children}
@@ -524,6 +525,96 @@ function RailStrip({view, rooms, folds, menuCollapsed}: {view: RailView; rooms: 
   </nav>;
 }
 
+function PanelTabIndicator({active}: {active: string}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [box, setBox] = useState<{left: number; top: number; width: number; ready: boolean}>({left: 0, top: 0, width: 0, ready: false});
+  useLayoutEffect(() => {
+    const parent = ref.current?.parentElement;
+    if (!parent) return;
+    const measure = () => {
+      const btn = parent.querySelector<HTMLElement>('button[aria-pressed="true"]');
+      if (!btn || !btn.offsetWidth) { setBox(b => (b.width ? {...b, width: 0} : b)); return; }
+      setBox(prev => ({
+        left: btn.offsetLeft,
+        top: btn.offsetTop + btn.offsetHeight - 2,
+        width: btn.offsetWidth,
+        ready: prev.width > 0 || prev.ready,
+      }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(parent);
+    return () => ro.disconnect();
+  }, [active]);
+  return <span ref={ref} className={'panel-tab-indicator' + (box.ready ? ' is-ready' : '')} aria-hidden="true"
+    style={{width: box.width, transform: `translate3d(${box.left}px, ${box.top}px, 0)`, opacity: box.width > 0 ? 1 : 0}}/>;
+}
+
+const PANEL_MIN = 260, PANEL_MAX = 760, PANEL_STEP = 32, PANEL_STORAGE_KEY = 'dezk.panelWidth';
+function readSavedPanelWidth(): number | null {
+  try {
+    const raw = Number(localStorage.getItem(PANEL_STORAGE_KEY));
+    return Number.isFinite(raw) && raw >= PANEL_MIN && raw <= PANEL_MAX ? raw : null;
+  } catch { return null; }
+}
+function savePanelWidth(width: number | null) {
+  try {
+    if (width === null) localStorage.removeItem(PANEL_STORAGE_KEY);
+    else localStorage.setItem(PANEL_STORAGE_KEY, String(Math.round(width)));
+  } catch { /* storage unavailable */ }
+}
+function clampPanelWidth(width: number) {
+  const max = Math.min(PANEL_MAX, Math.max(PANEL_MIN, window.innerWidth - 420));
+  return Math.round(Math.max(PANEL_MIN, Math.min(max, width)));
+}
+function PanelSplitter({width, onResize}: {width: number | null; onResize: (next: number | null) => void}) {
+  const currentWidth = () => {
+    const el = document.getElementById('panel');
+    return el ? el.getBoundingClientRect().width : (width ?? 300);
+  };
+  return <div className="panel-splitter-anchor">
+    <div className="pane-splitter panel-splitter" role="separator" aria-orientation="vertical" tabIndex={0}
+      aria-label="Resize side panel" aria-valuemin={PANEL_MIN} aria-valuemax={PANEL_MAX}
+      aria-valuenow={Math.round(width ?? 300)}
+      title="Drag to resize panel (double-click to reset)"
+      onDoubleClick={() => { onResize(null); savePanelWidth(null); }}
+      onPointerDown={event => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        const startX = event.clientX, startW = currentWidth(), target = event.currentTarget;
+        let latest = startW;
+        target.setPointerCapture(event.pointerId);
+        document.body.classList.add('resizing-panel');
+        const drag = (moved: PointerEvent) => {
+          latest = clampPanelWidth(startW + (startX - moved.clientX));
+          onResize(latest);
+        };
+        const stop = () => {
+          document.body.classList.remove('resizing-panel');
+          savePanelWidth(latest);
+          target.removeEventListener('pointermove', drag);
+          target.removeEventListener('pointerup', stop);
+          target.removeEventListener('pointercancel', stop);
+        };
+        target.addEventListener('pointermove', drag);
+        target.addEventListener('pointerup', stop);
+        target.addEventListener('pointercancel', stop);
+      }}
+      onKeyDown={event => {
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          event.preventDefault();
+          const next = clampPanelWidth(currentWidth() + (event.key === 'ArrowLeft' ? PANEL_STEP : -PANEL_STEP));
+          onResize(next);
+          savePanelWidth(next);
+        } else if (event.key === 'Home') {
+          event.preventDefault();
+          onResize(null);
+          savePanelWidth(null);
+        }
+      }}/>
+  </div>;
+}
+
 function App({data, options}: {data: Bootstrap; options: Options}) {
   const simple = useSimpleMode();
   const {shell, member, snapshots, notices} = data;
@@ -574,6 +665,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const railTabs = railTabsOf(companyTabs);
   const [tab, setTab] = useState<Tab>(initial.tab && companyTabs.includes(initial.tab) ? initial.tab : companyTab);
   const [panel, setPanel] = useState<'' | 'panel-hidden' | 'panel-shown'>('');
+  const [panelWidth, setPanelWidth] = useState<number | null>(() => readSavedPanelWidth());
   const timelineSize = useTimelineSize();
   const [simplePanel, setSimplePanel] = useState<'computer' | 'routines' | 'skills' | 'edit' | null>(null);
   const [panelView, setPanelView] = useState<'computer' | 'skills' | 'routines' | 'edit'>('computer');
@@ -959,7 +1051,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   });
   // The company pages have no bot in view, so the chip hides there; rooms and assistants hide it in the chip.
   const companyPage = drawer === 'settings' || extensionDrawer(drawer) || drawer === 'activity';
-  const hidePanel = <button id="collapse-panel" className="panel-hide" type="button" title="Hide panel" aria-label="Hide panel" onClick={() => simple ? setSimplePanel(null) : setPanel('panel-hidden')}>Hide <span aria-hidden="true">»</span></button>;
+  const hidePanel = <button id="collapse-panel" className="panel-hide" type="button" title="Hide panel" aria-label="Hide panel" onClick={() => simple ? setSimplePanel(null) : setPanel('panel-hidden')}>Hide <span aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg></span></button>;
   const computerChip = <ComputerChip csrf={csrf} hidden={companyPage} onOpen={openComputer}/>;
   // The chat header is the run's control where it shows (a phone, a room, an assistant, the split
   // layout); elsewhere the agent float carries the run state and Stop, so nothing moves when a run starts.
@@ -994,7 +1086,10 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         pages={extensionPages().filter(page => page.menu).map(page => ({id: page.id, name: page.name}))}
         onOpen={page => { if (!page) { open('account'); return; } opener.current = document.getElementById('account-button'); setAccountPage(page); setDrawer('account'); }}/>}/>
     <div className={'app' + (simple ? simplePanel ? ' panel-shown' : ' panel-hidden' : panel ? ' ' + panel : '') + (drawer ? ' drawer-open' : '') + (panes.shown.length && shell.chat ? ' split' : '') + (panes.shown.some(pane => pane.kind === 'skill') ? ' skill-beside' : '') + (splitTopBar ? ' split-top-bar' : '') + (panes.popout && shell.chat ? ' popout' : '') + (filesRail ? ' files-view' : '')} id="app"
-      style={panes.shown.length && shell.chat ? {['--pane-columns' as string]: panes.paneColumns} : undefined}>
+      style={(panes.shown.length && shell.chat) || panelWidth ? {
+        ...(panes.shown.length && shell.chat ? {['--pane-columns' as string]: panes.paneColumns} : {}),
+        ...(panelWidth ? {['--panel-w' as string]: `${panelWidth}px`} : {}),
+      } : undefined}>
       <aside className="rail" id="navigation-rail" aria-label="Agents" data-view={railView}>
         <RailStrip view={railView} rooms={Boolean(shell.rooms)} folds={menuFolds} menuCollapsed={menuCollapsed}/>
         {/* Console v2: the bots come first under Bots; My Work and Company follow.
@@ -1061,6 +1156,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
             <a id="conversation-link" className="quiet-link" hidden>Saved link</a>
             {/* The owner (2026-11-02): on a wide screen the model and reach pills share the header's one line. */}
             {/* The owner (2026-11-02): a gear and a word open the agent's computer, routines, skills and settings. */}
+            {shell.chat && headerControls && !roomOpen && !assistantOpen && <NewChatButton/>}
             <button id="show-panel" className="icon" type="button" title="Agent settings: computer, routines and skills" aria-label={phone && !simple ? "Agent menu: computer, routines, skills and settings" : simple ? "Show the agent's computer" : 'Agent settings'} onClick={() => simple ? setSimplePanel('computer') : setPanel('panel-shown')}>
               <span className="panel-glyph" aria-hidden="true"><NavIcon name="settings"/>Agent settings</span><span className="phone-dots" aria-hidden="true">•••</span></button></div></header>
         {/* The owner (2026-11-02): the pill opens the panel, and a second click closes it. */}
@@ -1074,6 +1170,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
           {!headerControls && <RunStrip/>}
           {!headerControls && <AgentApps/>}
         </AgentPill>}
+        {shell.chat && !phone && !headerControls && <span className="new-chat-float"><NewChatButton/></span>}
         {member && phone && statusPills}
         <section id="bots" className="thread" data-chat-enabled={shell.chat ? 'true' : 'false'} aria-label="Conversation">
           {shell.chat ? <>
@@ -1108,6 +1205,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
       {shell.chat && !panes.popout && <Timeline/>}
 
       <aside className="panel" id="panel" data-simple-panel={simplePanel} data-panel-view={assistantOpen ? undefined : shownPanelView} aria-label="Cloud computer, routines, skills, and settings">
+        <PanelSplitter width={panelWidth} onResize={setPanelWidth}/>
         {/* Console v2: the panel top is the Computer pane's caption row. */}
         <div className="panel-top"><span className="cap panel-cap-computer">Computer</span><span className="cap panel-cap-room">Room</span><button id="expand-screen" className="icon" type="button" title="Expand the screen" aria-label="Expand the screen" onClick={() => setExpanded(true)}>⤢</button>
           <button id="open-settings" className="icon" type="button" title="Agent settings" aria-label="Agent settings" onClick={() => {
@@ -1130,6 +1228,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
               onClick={() => setAssistantView('routines')}>Routines</button>
             <button type="button" aria-pressed={assistantView === 'skills'} aria-controls="assistant-panel-skills"
               onClick={() => setAssistantView('skills')}>Skills</button>
+            <PanelTabIndicator active={assistantView}/>
           </div>
           : <div id="panel-view-switch" className="panel-view-switch agent-views" role="group" aria-label="Agent panel views">
             <button type="button" aria-pressed={shownPanelView === 'computer'} aria-controls="computer"
@@ -1143,6 +1242,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
               onClick={() => window.dispatchEvent(new CustomEvent('platform:bot-edit'))}>Edit agent</button>
             {/* The owner (2026-11-02): Hide is the tab row's last item, so no tab name can run under it. */}
             {hidePanel}
+            <PanelTabIndicator active={shownPanelView}/>
           </div>)}
         <section id="computer" className="screen-card"><h2 className="visually-hidden">Your own cloud desktop.</h2>
           <div className={'screen' + (expanded ? ' expanded' : '')} id="screen" onClick={event => {
@@ -1232,11 +1332,19 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
           crumbs={{group: 'Company', tab: peoplePage && tab === 'people' ? undefined : shell.company_tab_labels[tab]}} open={drawer === 'settings'} onClose={() => close(true)}>
           {shell.admin_assistant && <button className="secondary simple-only" id="simple-admin-assistant" type="button"
             onClick={() => document.getElementById('admin-assistant-entry')?.click()}>Open Admin assistant</button>}
-          <nav className="simple-company-pages simple-only" aria-label="Company pages">
-            {[[peopleTabs.length > 0, 'people-button', 'People'], ...railTabs.map(item => [true, `${item.id}-button`, item.title]),
-              ...drawers.map(item => [true, `${item.id}-button`, item.title]), [shell.activity, 'activity-button', 'Activity']].filter(([allowed]) => allowed).map(([, id, label]) =>
-              <button key={String(id)} type="button" className="secondary" onClick={() => document.getElementById(String(id))?.click()}>{label}</button>)}
-          </nav>
+          {(() => {
+            const pages = [
+              [peopleTabs.length > 0 && !peoplePage, 'people-button', 'People'],
+              [peoplePage, 'settings-button', 'Admin'],
+              ...railTabs.filter(item => !shownTabs.includes(item.id)).map(item => [true, `${item.id}-button`, item.title]),
+              ...drawers.map(item => [true, `${item.id}-button`, item.title]),
+              [shell.activity, 'activity-button', 'Activity'],
+            ].filter(([allowed]) => allowed);
+            return pages.length > 0 ? <nav className="simple-company-pages simple-only" aria-label="Company pages">
+              {pages.map(([, id, label]) =>
+                <button key={String(id)} type="button" className="secondary" onClick={() => document.getElementById(String(id))?.click()}>{label}</button>)}
+            </nav> : null;
+          })()}
           {/* An extension's notice for this drawer (the data of its settings.tab entry). */}
           {settingsNotices.map(([id, text]) => <p key={id} className="notice" id={`${id}-notice`} role="status">{text}</p>)}
           {notices.settings && <p className="muted settings-notice" role="status">{notices.settings}</p>}

@@ -306,6 +306,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
     try { stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}}); }
     catch {
       if (press.current !== mine) return;
+      held.current = false;
       holdReading(false);
       setState({phase: 'notice', error: true, text: 'The microphone is blocked. Allow it in your browser settings, or type your message.'});
       if (auto) setVoiceMode(false);
@@ -368,7 +369,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
         }
         return;
       }
-      if (seconds < MIN_SECONDS) { setState({phase: 'notice', error: false, text: 'Hold the microphone button while you speak.'}); return; }
+      if (seconds < MIN_SECONDS) { setState({phase: 'notice', error: false, text: 'Recording was too short. Click the microphone, speak, and click again to stop.'}); return; }
       submitClip(new Blob(parts, {type: media.mimeType || type}), seconds, auto);
     };
     try { media.start(); }
@@ -532,15 +533,14 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
       : voiceRead.auto ? 'Voice mode · the microphone listens again after the reply' : 'Voice mode · read-back is off')
     : voiceRead.speaking ? 'Reading reply aloud' : ended;
   return <>
-    {available && <button type="button" id="dictate" className={'icon composer-attach composer-mic' + (recording ? ' recording' : '')}
-      aria-pressed={recording} aria-label={recording ? 'Recording. Release to stop' : 'Hold to dictate'}
-      title="Hold to dictate, or hold Space. Release to stop. The text goes into the message box for you to check."
+    {available && <button type="button" id="dictate" className={'icon promptbar-btn composer-mic' + (recording ? ' recording' : '') + (mode ? ' voice-on' : '')}
+      aria-pressed={recording} aria-label={recording ? 'Recording. Click to stop' : 'Start dictation'}
+      title={recording ? 'Click to stop dictating.' : 'Click to dictate, or hold Space. The text goes into the message box for you to check.'}
       disabled={disabled || state.phase === 'sending'}
-      onPointerDown={event => { event.preventDefault(); (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId); void start(); }}
-      onPointerUp={stop} onPointerCancel={stop} onContextMenu={event => event.preventDefault()}
-      onKeyDown={event => { if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) { event.preventDefault(); void start(); } }}
-      onKeyUp={event => { if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); stop(); } }}>
-      <span aria-hidden="true">🎙</span><span className="composer-attach-word">{recording ? 'Release' : 'Talk'}</span></button>}
+      onClick={() => { if (recording || held.current) stop(); else void start(); }}>
+      {recording
+        ? <span className="promptbar-eq" aria-hidden="true"><span/><span/><span/></span>
+        : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>}</button>}
     <p id="dictation-status" className={'chat-command-notice composer-dictation' + (state.phase === 'notice' && state.error ? ' refused' : '')}
       role="status" aria-live="polite" hidden={!status}>
       {status}{state.phase === 'pending' && <> <button type="button" id="dictation-edit" className="secondary small-button"

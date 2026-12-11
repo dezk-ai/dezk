@@ -150,9 +150,14 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
       ['Google español', 'es-ES'], ['Local US', 'en-US']].map(([name, lang]) => ({name, lang, localService: name.startsWith('Local'),
       default: name === 'Google Deutsch', voiceURI: name})));
     const root = document.createElement('div'); document.body.append(root); w.PlatformChatView.mountReadAloudSettings(root); });
-  // React renders the settings after mountReadAloudSettings returns, so the check waits for the options.
-  await expect(page.locator('#read-aloud-voice option')).toHaveText(['Google US English (en-US) · online',
-    'Local US (en-US)', 'Google UK English Male (en-GB) · online', 'Google Deutsch (de-DE) · online', 'Google español (es-ES) · online']);
+  // React renders the settings after mountReadAloudSettings returns, so the check waits for the voice picker.
+  await page.locator('#read-aloud-voice').click();
+  const voiceList = page.getByRole('listbox', {name: 'Voice'});
+  await expect(voiceList.locator('.model-select-option-name')).toHaveText(['Google US English',
+    'Local US', 'Google UK English Male', 'Google Deutsch', 'Google español']);
+  await expect(voiceList.locator('.model-select-option-meta')).toHaveText([/en-US/, /en-US/, /en-GB/, /de-DE/, /es-ES/]);
+  await expect(voiceList.locator('[role="option"]').nth(0)).toContainText('online');
+  await expect(voiceList.locator('[role="option"]').nth(1)).not.toContainText('online');
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('off', 'member-1'));
   await expect(page.locator('.chat-listen')).toHaveCount(0);
   expect(requests).toEqual([]);
@@ -283,15 +288,16 @@ test('thousands of rows stay bounded; scrolling and updates retain the desktop',
   await page.locator('.history-scroll').evaluate(el => { el.scrollTop = 100000; });
   await page.waitForTimeout(200);
   await expect(page.getByRole('button', {name: 'Jump to latest'})).toBeVisible();
-  // The owner (2026-11-17): the button is in the highlight colour, with the page's own styles, unlike a plain button.
+  // Styled as a circular elevated surface button, unlike a plain unstyled button.
   await page.addStyleTag({content: script('appearance.css')});
   expect(await page.getByRole('button', {name: 'Jump to latest'}).evaluate(element => {
     const probe = document.createElement('i');
-    probe.style.color = 'var(--stale)'; element.append(probe);
-    const run = getComputedStyle(probe).color; probe.remove();
+    probe.style.color = 'var(--surface)'; element.append(probe);
+    const surface = getComputedStyle(probe).color; probe.remove();
     const plain = document.createElement('button'); element.parentElement!.append(plain);
     const other = getComputedStyle(plain).backgroundColor; plain.remove();
-    return getComputedStyle(element).backgroundColor === run && run !== other;
+    return getComputedStyle(element).backgroundColor === surface && surface !== other
+      && parseFloat(getComputedStyle(element).borderRadius) >= 999;
   })).toBe(true);
   const before = await page.locator('.history-scroll').evaluate(el => el.scrollTop);
   await page.evaluate(next => { const w = window as any; w.turns.push(next); w.view.update('one', [...w.turns], false); }, turn(3001));
@@ -633,7 +639,7 @@ test('reset context stays with the same bot and open tabs follow remote resets',
   await expect(page.getByLabel('Attached files')).toContainText('quote.md');
   await page.locator('#chat-text').fill('Unsent to the first conversation');
   await page.getByRole('button', {name: 'New conversation (reset context)'}).click();
-  await expect(page.getByText("This conversation moves to the agent's Past conversations, where you can reopen it.", {exact: false})).toBeVisible();
+  await expect(page.getByText('This chat will be archived.', {exact: false})).toBeVisible();
   await page.getByRole('button', {name: 'Start new conversation'}).click();
   await expect(page.locator('#chat-history')).toHaveAttribute('data-conversation', newConversation);
   await expect(page.getByText('Question 1', {exact: true})).toHaveCount(0);
@@ -938,11 +944,11 @@ test('real turns retain expanded details across snapshots and show the newest an
   });
   await page.addScriptTag({content: harness('chat.js')});
   await expect(page.getByText('Question 9', {exact: true})).toBeInViewport();
-  const details = page.locator('.chat-actions').last();
-  await details.locator('summary').click();
+  const toggle = page.locator('.toolchips-header').last();
+  await toggle.click();
   const before = snapshots;
   await expect.poll(() => snapshots).toBeGreaterThan(before);
-  await expect(details).toHaveAttribute('open', '');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   // The bubble keeps line breaks, so blank lines around a message are not drawn (owner 2026-11-22).
   turns.push({...turn(10), text: '\n  Question 10\nSecond line\n\n', chunks: ['**Newest answer.**']});
   await expect(page.getByText('Newest answer.', {exact: true})).toBeInViewport();
@@ -1003,21 +1009,21 @@ test('the workspace context the platform loaded is not shown as the bot\'s choic
     await route.fulfill({json: result});
   });
   await page.addScriptTag({content: harness('chat.js')});
-  const details = page.locator('.chat-actions').last();
-  await details.locator('summary').click();
-  await expect(details.locator('.chat-action').nth(0)).toContainText('workspace_notes (loaded automatically)');
-  await expect(details.locator('.chat-action').nth(0).locator('.step-tool')).toHaveAttribute('title', 'Workspace notes');
-  await expect(details.locator('.chat-action').nth(2).locator('.step-tool')).toHaveText('terminal');
-  await expect(details.locator('.chat-action').nth(2).locator('.step-tool')).toHaveAttribute('title', 'Ran a command');
-  await expect(details.locator('.chat-action').nth(2)).not.toContainText('chosen by');
-  // The count is the bot's own tool use; the platform's loads are named, not counted (GUI sweep).
-  // The owner (2026-11-03): the summary is short; the full line opens inside Details.
-  await expect(details.locator('summary').first()).toHaveText('1 step');
-  await expect(details.locator('.chat-actions-summary').first()).toHaveText('1 step the agent took · background information loaded');
-  // The recorded arguments stay one click away.
-  await expect(details.locator('.chat-action-code')).toHaveCount(0);
-  await details.getByRole('button', {name: 'Show details'}).first().click();
-  await expect(details.locator('.chat-action-code').first()).toHaveText('workspace_notes: {"action":"inspect"}');
+  // Platform-preloaded workspace_notes is not counted or listed as the bot's own tool call.
+  const chips = page.locator('.toolchips').last();
+  await expect(chips.locator('.toolchips-header')).toHaveText('1 tool call');
+  await chips.locator('.toolchips-header').click();
+  await expect(chips.locator('.toolchips-label')).toHaveText(['Ran a command']);
+  await expect(chips.locator('.toolchips-chip')).toHaveText(['terminal']);
+  await expect(chips).not.toContainText('workspace_notes');
+  // The recorded payload stays one click away.
+  await expect(chips.locator('.toolchips-detail-wrap').first()).toHaveAttribute('aria-hidden', 'true');
+  await chips.locator('.toolchips-row').first().click();
+  await expect(chips.locator('.toolchips-detail-wrap').first()).toHaveAttribute('aria-hidden', 'false');
+  // Background context loaded by the platform stays inspectable in its own collapsed disclosure.
+  const loaded = page.locator('details.chat-loaded-only');
+  await loaded.locator('summary').click();
+  await expect(loaded.locator('.chat-action-code').first()).toHaveText('workspace_notes: {"action":"inspect"}');
 });
 
 test('a running turn offers one animated activity disclosure for its recorded details', async ({page}) => {
@@ -1045,8 +1051,8 @@ test('a running turn offers one animated activity disclosure for its recorded de
   const activity = page.locator('.chat-activity');
   const live = page.locator('.chat-live-action');
   // The owner (2026-11-17): closed, a running turn is one arrow and a moving bar, with no Working text and no box.
-  await expect(activity.locator('summary')).toHaveAccessibleName('Steps');
-  await expect(activity.locator('summary')).toHaveText('Steps');
+  await expect(activity.locator('summary')).toHaveAccessibleName('Tool Calls');
+  await expect(activity.locator('summary')).toHaveText('Tool Calls');
   const marker = await activity.locator('summary').evaluate(node => {
     const shape = getComputedStyle(node, '::before');
     return {width: shape.borderLeftWidth, height: parseFloat(shape.borderTopWidth) + parseFloat(shape.borderBottomWidth),
@@ -1066,12 +1072,12 @@ test('a running turn offers one animated activity disclosure for its recorded de
   // Console v2: the step it is on. The owner (2026-10-21): collapsed by default; the steps open on request.
   await expect(live).toHaveText('Now · Step 1 · Opened a web page');
   await expect(live).toBeHidden();
-  await expect(activity.locator('.chat-action')).not.toBeVisible();
+  await expect(activity.locator('.toolchips-header')).not.toBeVisible();
   // Stop is in the place of Send; a typed next message brings Send back beside it.
   // The owner (2026-11-17): only there, and in the alert colour.
   await expect(page.locator('.chat-turn').getByRole('button', {name: 'Stop'})).toHaveCount(0);
   const stop = page.locator('#stop-chat'), send = page.locator('#send-chat');
-  await expect(stop).toHaveText('Stop');
+  await expect(stop).toHaveAccessibleName('Stop');
   expect(await stop.evaluate(element => getComputedStyle(element).backgroundColor === getComputedStyle(element).getPropertyValue('--fail').trim()
     || getComputedStyle(element).backgroundColor !== getComputedStyle(document.querySelector('#chat-text')!).backgroundColor)).toBe(true);
   await expect(send).toHaveCount(0);
@@ -1085,7 +1091,7 @@ test('a running turn offers one animated activity disclosure for its recorded de
   await expect.poll(() => canceled).toEqual([turns[0].run]);
   await activity.locator('summary').click();
   await expect(live).toHaveText('Now · Step 1 · Opened a web page');
-  await expect(activity.locator('.chat-action')).toHaveCount(1);
+  await expect(activity.locator('.toolchips-row')).toHaveCount(1);
   await expect(activity.locator('.chat-source')).toContainText('mail/example');
   (turns[0] as any).actions.push({type: 'tool_result', round: 1, name: 'terminal.run', origin: 'guest-declared', text: 'ok'});
   await expect(live).toHaveText('Now · Step 1 · Ran a command (the agent said it did this; not confirmed)');
@@ -1384,19 +1390,17 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   // Dictation is off until the company turns it on.
   await expect(mic).toHaveCount(0);
   await page.evaluate(() => (window as any).PlatformChatView.setDictation(true));
-  await expect(mic).toHaveAccessibleName('Hold to dictate');
-  const hold = async () => {
-    const box = (await mic.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
+  await expect(mic).toHaveAccessibleName('Start dictation');
+  const recordClip = async () => {
+    await mic.click();
     await expect(mic).toHaveAttribute('aria-pressed', 'true');
     await page.waitForTimeout(450);
-    await page.mouse.up();
+    await mic.click();
   };
   // The transcript joins the typed text for review; nothing is sent until the member presses Send.
   await input.fill('Note:');
   answers.push({status: 200, body: {text: 'book the room for Friday'}});
-  await hold();
+  await recordClip();
   await expect(input).toHaveValue('Note: book the room for Friday');
   expect(await page.evaluate(() => (window as any).sent)).toEqual([]);
   expect(posts).toHaveLength(1);
@@ -1421,16 +1425,18 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   // The notice takes its own line above the message box, which keeps its width.
   const [notice, field] = [(await status.boundingBox())!, (await input.boundingBox())!];
   expect([notice.y + notice.height <= field.y, field.width > 200]).toEqual([true, true]);
-  // A tap too short to hold speech, and a blocked microphone, send nothing and say what to do.
+  // A clip too short to hold speech, and a blocked microphone, send nothing and say what to do.
   await mic.click();
-  await expect(status).toHaveText('Hold the microphone button while you speak.');
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  await mic.click();
+  await expect(status).toHaveText('Recording was too short. Click the microphone, speak, and click again to stop.');
   await page.evaluate(() => { (window as any).micDenied = true; });
   await mic.click();
   await expect(status).toHaveText(/The microphone is blocked/);
   expect(posts).toHaveLength(2);
   expect(await page.evaluate(() => (window as any).sent)).toEqual([]);
   await page.evaluate(() => { (window as any).micDenied = false; });
-  // A reply that completes while the microphone records is not spoken into the recording; it follows the release.
+  // A reply that completes while the microphone records is not spoken into the recording; it follows the stop.
   await page.evaluate(running => {
     const w = window as any;
     localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true}));
@@ -1441,15 +1447,13 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   }, {...turn(2), state: 'admitted', outcome: 'incomplete', chunks: ['Working.']});
   let release = () => {};
   answers.push({status: 200, body: {text: 'late words'}, gate: new Promise<void>(resolve => { release = resolve; })});
-  const box = (await mic.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
+  await mic.click();
   await expect(mic).toHaveAttribute('aria-pressed', 'true');
   await page.evaluate(done => (window as any).view.update('one', [done], false),
     {...turn(2), state: 'completed', outcome: 'completed', chunks: ['Reply done.']});
   expect(await page.evaluate(() => (window as any).spoken)).toEqual([]);
   await page.waitForTimeout(450);
-  await page.mouse.up();
+  await mic.click();
   await expect.poll(() => page.evaluate(() => (window as any).spoken)).toEqual(['Reply done.']);
   // The member moves to another conversation before the text comes back: it stays out of the other draft.
   await expect(status).toHaveText('Turning speech into text…');
@@ -1459,14 +1463,14 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.waitForTimeout(100);
   await expect(input).toHaveValue('Another draft');
   await expect(status).toBeHidden();
-  // A press released while the microphone opens, then a second press: the first stream closes at once, and the
-  // release of the second leaves no microphone open.
+  // A recording stopped while the microphone opens, then a second start: the first stream closes at once, and
+  // stopping the second leaves no microphone open.
   await page.evaluate(() => { (window as any).deferMic = true; });
-  await page.mouse.down(); await page.mouse.up(); await page.mouse.down();
+  await mic.click(); await mic.click(); await mic.click();
   await expect.poll(() => page.evaluate(() => (window as any).pendingMic.length)).toBe(2);
   await page.evaluate(() => { for (const answer of (window as any).pendingMic.splice(0)) answer(); });
   await expect(mic).toHaveAttribute('aria-pressed', 'true');
-  await page.mouse.up();
+  await mic.click();
   await expect(mic).toHaveAttribute('aria-pressed', 'false');
   expect(await page.evaluate(() => [(window as any).opened, (window as any).tracksStopped]))
     .toEqual(await page.evaluate(() => [(window as any).opened, (window as any).opened]));
@@ -1670,9 +1674,9 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).send)).toBe(true);
   const dictate = async (said: string) => {
     answers.push({status: 200, body: {text: said}});
-    await mic.focus(); await page.keyboard.down('Enter');
+    await mic.focus(); await page.keyboard.press('Enter');
     await expect(mic).toHaveAttribute('aria-pressed', 'true');
-    await page.clock.runFor(1000); await page.keyboard.up('Enter');
+    await page.clock.runFor(1000); await page.keyboard.press('Enter');
   };
   const sent = () => page.evaluate(() => (window as any).sent as string[]);
   const already = (await sent()).length;
@@ -1713,10 +1717,10 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   // A new recording during the wait stops the send; the new words join the old ones and wait for Send.
   await stopsTheSend('fifth words', async () => {
     answers.push({status: 200, body: {text: 'and more'}});
-    await mic.focus(); await page.keyboard.down('Enter');
+    await mic.focus(); await page.keyboard.press('Enter');
     await expect(mic).toHaveAttribute('aria-pressed', 'true');
   });
-  await page.keyboard.up('Enter');
+  await mic.focus(); await page.keyboard.press('Enter');
   await expect(input).toHaveValue('fifth words and more');
   await page.clock.runFor(3000);
   expect((await sent()).length).toBe(already + 1);
@@ -2037,7 +2041,7 @@ test('React composer handles IME, newlines, single submission and edits during s
   await page.keyboard.press('Escape');
   expect(await page.evaluate(() => (window as any).resetCalls)).toBe(0);
   await page.getByRole('button', {name: 'New conversation (reset context)'}).click();
-  await expect(page.getByText("This conversation moves to the agent's Past conversations, where you can reopen it.", {exact: false})).toBeVisible();
+  await expect(page.getByText('This chat will be archived.', {exact: false})).toBeVisible();
   await page.getByRole('button', {name: 'Start new conversation'}).click();
   await expect.poll(() => page.evaluate(() => (window as any).resetCalls)).toBe(1);
 });
@@ -2074,11 +2078,11 @@ test('the new-conversation confirmation sits above the message box and leaves it
   const input = page.getByRole('textbox', {name: 'Message', exact: true});
   const before = (await input.boundingBox())!.width;
   await page.getByRole('button', {name: 'New conversation (reset context)'}).click();
-  const ask = page.locator('#chat-form .room-confirm');
-  await expect(page.getByRole('button', {name: 'Start new conversation'})).toBeFocused();
-  const box = (await input.boundingBox())!, question = (await ask.boundingBox())!;
+  const ask = page.getByRole('dialog', {name: 'Start a new conversation?'});
+  await expect(ask).toBeVisible();
+  await expect(ask.getByRole('button', {name: 'Start new conversation'})).toBeFocused();
+  const box = (await input.boundingBox())!;
   expect(box.width).toBeGreaterThan(before * 0.9);
-  expect(question.y + question.height).toBeLessThanOrEqual(box.y + 1);
 });
 
 async function mountComposerForFiles(page: BrowserPage) {
@@ -2230,10 +2234,7 @@ test('a finished MCP write card says what the server reported, in words', async 
   }, turn(1));
   const cards = page.locator('.approval-card[data-kind="mcp"]');
   await expect(cards).toHaveCount(7);
-  // The owner (2026-11-25): decided cards are inside the turn's closed steps arrow, not under the answer.
-  await expect(page.locator('.chat-actions .approval-card')).toHaveCount(7);
-  await expect(cards.first()).toBeHidden();
-  await page.locator('.chat-actions > summary').click();
+  // Decided MCP write cards render directly under the finished turn.
   await expect(cards.first()).toBeVisible();
   await expect(cards.nth(4)).toContainText('The turn ended, so nothing was sent.');
   await expect(cards.nth(5)).toContainText('The turn ended, so nothing was sent.');
@@ -2403,8 +2404,8 @@ test('bot deletion is only in the edit pane and requires an in-app confirmation'
   // Delete agent is folded at the bottom of the pane.
   await zone.locator('summary').click();
   await openDelete.click();
-  // The in-app confirmation replaces the trigger in place; no modal or browser dialog.
-  const confirmation = zone.getByRole('group', {name: 'Confirm'});
+  // The in-app confirmation opens as a centered modal dialog.
+  const confirmation = page.getByRole('dialog', {name: 'Delete Research?'});
   await expect(confirmation).toContainText('Delete Research?');
   await expect(confirmation).toContainText('stops its routines');
   await expect(confirmation).toContainText('Past conversations remain in history');
@@ -2442,13 +2443,13 @@ test('bot deletion confirmation closes on a bot switch and an uncertain delete c
   const zone = pane.locator('.bot-danger-zone');
   await zone.locator('summary').click();
   await zone.getByRole('button', {name: 'Delete agent', exact: true}).click();
-  await expect(zone.getByRole('group', {name: 'Confirm'})).toContainText('Delete One?');
+  await expect(page.getByRole('dialog', {name: 'Delete One?'})).toContainText('Delete One?');
   await page.evaluate(() => (window as any).botsView.update({current: 'two', disabled: false, previews: {}, bots: (window as any).bots}));
-  await expect(zone.getByRole('group', {name: 'Confirm'})).toHaveCount(0);
+  await expect(page.getByRole('dialog', {name: 'Delete One?'})).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).calls)).toEqual([]);
   if (!await zone.evaluate(element => (element as HTMLDetailsElement).open)) await zone.locator('summary').click();
   await zone.getByRole('button', {name: 'Delete agent', exact: true}).click();
-  await zone.getByRole('group', {name: 'Confirm'}).getByRole('button', {name: 'Delete agent', exact: true}).click();
+  await page.getByRole('dialog', {name: 'Delete Two?'}).getByRole('button', {name: 'Delete agent', exact: true}).click();
   await expect(zone.getByRole('alert')).toContainText('Refresh before trying again');
   await expect(zone.getByRole('button', {name: 'Delete agent', exact: true})).toBeDisabled();
   expect(await page.evaluate(() => (window as any).calls)).toEqual([{action: 'bot_delete', payload: {bot: 'two'}}]);
@@ -3006,17 +3007,15 @@ test('text written before the bot used its tools is kept apart from the answer',
   });
   // ADR 0290: a turn that summarized the earlier messages says so.
   await expect(page.locator('.chat-compacted')).toHaveText('Earlier messages were summarized to keep this conversation going.');
-  // Owner 2026-11-18: one arrow under the answer. The draft is a section inside the steps, after them,
-  // so its line does not read as the answer's label, and it is hidden until the arrow opens.
-  const details = page.locator('.chat-turn-footer details');
+  // The earlier draft is collapsed under the answer while the tool call sits above it.
+  await expect(page.locator('.toolchips-header')).toHaveText('1 tool call');
+  const details = page.locator('details.chat-set-aside-details');
   await expect(details).toHaveCount(1);
   await expect(page.locator('.chat-turn details')).toHaveCount(1);
   await expect(page.locator('.chat-set-aside')).toBeHidden();
   await details.locator('summary').click();
   const draft = details.getByRole('region', {name: 'Earlier draft'});
   await expect(draft.locator('.chat-set-aside-label')).toHaveText('Earlier draft, before the agent used its tools · not checked against your data');
-  expect(await draft.evaluate(node => Boolean(node.parentElement!.querySelector('.step-table')!.compareDocumentPosition(node)
-    & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   await expect(page.locator('.chat-set-aside .chat-answer')).toHaveClass(/unverified/);
   await expect(page.locator('.chat-set-aside .chat-answer')).toHaveText('You are signed in to GitLab as mallory.');
   // The blank lines between the draft and the answer do not show as empty lines at the top of a plain answer.
@@ -3073,12 +3072,10 @@ test('an answer written without its connector read is labelled above the text', 
   await expect(page.locator('.chat-answer').first()).toHaveClass(/unverified/);
   // The banner says it once; the failure message does not repeat it.
   await expect(page.locator('.chat-turn-failure')).toHaveCount(0);
-  // The code is for support only, inside the turn's one Details.
-  await expect(page.locator('details.chat-actions summary')).toHaveText('Details');
-  await expect(page.locator('details.chat-actions .chat-failure-code code')).toHaveText('answer-not-grounded');
+  // The code is for support only, hidden in Simple mode.
+  await expect(page.locator('.chat-failure-code code')).toHaveText('answer-not-grounded');
   // The owner (2026-10-21): Simple mode hides it (appearance.css hides every .full-only there).
   await expect(page.locator('.chat-failure-code')).toHaveClass(/full-only/);
-  await expect(page.locator('.chat-turn details')).toHaveCount(1);
   await page.evaluate(() => {
     const w = window as any; w.turns[0] = {...w.turns[0], failure: {code: 'action-not-completed', message: 'x'}};
     w.view.update('one', [...w.turns], false);
@@ -5759,8 +5756,8 @@ test('a model service error offers Retry and one Details with its support code',
   });
   await expect(page.locator('.chat-turn-failure')).toHaveText('The model service had an error. Try again.');
   await expect(page.locator('.chat-turn-status')).toHaveText('Not answered · send it again to retry.');
-  await expect(page.locator('.chat-turn details')).toHaveCount(1);
-  await expect(page.locator('details.chat-actions .chat-failure-code code')).toHaveText('model-service-error');
+  await expect(page.locator('.toolchips-header')).toHaveText('1 tool call');
+  await expect(page.locator('.chat-failure-code code')).toHaveText('model-service-error');
   await page.getByRole('button', {name: 'Retry'}).click();
   await expect.poll(() => page.evaluate(() => (window as any).sent)).toEqual([await page.evaluate(() => (window as any).turns[0].text), ['file-1']]);
 });
@@ -5797,9 +5794,9 @@ test('the step count includes steps not shown', async ({page}) => {
     w.view.update('one', [{...w.turns[0], outcome: 'failed', actions: [], actions_omitted: 2,
       failure: {code: 'turn-failed', message: 'Something went wrong.'}}], false);
   });
-  // The owner (2026-11-03): the full line, with what was not shown, opens inside Details.
-  await expect(page.locator('details.chat-actions .chat-actions-summary')).toContainText('2 steps the agent took · 2 not shown');
-  await expect(page.locator('details.chat-actions summary')).not.toContainText('0 steps');
+  // Steps held back from the page are included in the ToolResultList header count.
+  await expect(page.locator('.toolchips-header')).toHaveText('2 tool calls · 2 not shown');
+  await expect(page.locator('.toolchips-header')).not.toContainText('0 tool calls');
 });
 
 test('a Markdown link to a non-web target shows its label as plain text', async ({page}) => {

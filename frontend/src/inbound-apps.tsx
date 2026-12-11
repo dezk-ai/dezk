@@ -193,7 +193,16 @@ export function SharedGallery({csrf, open, onOpen = openBeside}: {csrf: string; 
     } finally { setBusy(''); }
   }
 
-  if (!data && !pages) return <p className="muted">{message?.text || 'Loading…'}</p>;
+  if (!data && !pages) {
+    if (message) return <p className="muted" role={message.error ? 'alert' : 'status'}>{message.text}</p>;
+    return <div className="skel-region">
+      <span className="visually-hidden" role="status">Loading…</span>
+      {[0, 1, 2].map(i => <div key={i} className="skel-row" aria-hidden="true">
+        <span className="skel-bar" style={{width: `${55 + (i % 2) * 18}%`}}/>
+        <span className="skel-bar sm" style={{width: '35%'}}/>
+      </div>)}
+    </div>;
+  }
   const reachOf = (value?: string): Reach => value === 'company' ? 'company' : value === 'private' ? 'private' : 'public';
   const items: Item[] = [
     ...(data?.active || []).map(app => ({key: 'app' + app.id, kind: 'app' as const, id: app.id, title: app.name, at: app.created_at,

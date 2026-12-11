@@ -171,7 +171,10 @@ function Conversation({state: live, options}: {state: State; options: Options}) 
       </div>
     </div>
     {!following && state.turns.length > 0 && <button className="history-latest" type="button"
-      onClick={() => virtual.scrollToEnd()}>Jump to latest</button>}
+      aria-label="Jump to latest" title="Jump to latest"
+      onClick={() => virtual.scrollToEnd()}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+    </button>}
   </>;
 }
 

@@ -53,7 +53,13 @@ export function PastConversations() {
         <span className="muted small num">{[when(item.updated), `${item.turns} ${item.turns === 1 ? 'message' : 'messages'}`].filter(Boolean).join(' · ')}</span></span>
       <button type="button" className="secondary" disabled={!!busy} onClick={() => void reopen(item)}>{busy === item.conversation ? 'Reopening…' : 'Reopen'}</button>
     </li>)}</ul>}
-    {state === 'loading' && <p className="muted" role="status">Loading…</p>}
+    {state === 'loading' && <div className="skel-region">
+      <span className="visually-hidden" role="status">Loading…</span>
+      {[0, 1, 2].map(i => <div key={i} className="skel-row" aria-hidden="true">
+        <span className="skel-bar" style={{width: `${68 - i * 10}%`}}/>
+        <span className="skel-bar sm" style={{width: '40%'}}/>
+      </div>)}
+    </div>}
     {state === 'idle' && !items.length && <p className="muted" role="status">No past conversations with this agent yet.</p>}
     {state === 'failed' && <p className="error" role="alert">Your past conversations could not be loaded. Try again.</p>}
     <div className="past-conversations-actions">

@@ -361,8 +361,10 @@ function Security({api,csrf,initialNotice,initialError,onReady,embedded=false}: 
     const settings=wrapper.closest<HTMLElement>('#settings');
     const above=settings?[...settings.querySelectorAll<HTMLElement>(':scope > .drawer-head, :scope > .tabs')]:[];
     const measure=()=>{
-      wrapper.style.setProperty('--security-sticky-top',`${above.reduce((sum,item)=>sum+item.getBoundingClientRect().height,0)}px`);
-      wrapper.style.setProperty('--security-head-height',`${head.getBoundingClientRect().height}px`);
+      const baseTop=settings?settings.getBoundingClientRect().top:0;
+      const stickyTop=above.length?Math.max(0,...above.map(item=>item.getBoundingClientRect().bottom-baseTop)):0;
+      wrapper.style.setProperty('--security-sticky-top',`${Math.round(stickyTop)}px`);
+      wrapper.style.setProperty('--security-head-height',`${Math.round(head.getBoundingClientRect().height)}px`);
     };
     measure();
     const observer=new ResizeObserver(measure);

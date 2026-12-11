@@ -2,7 +2,8 @@
  * among the models their groups allow. The server rechecks every pick and the published
  * model settings apply it from that bot's next turn, in chats, routines and rooms; a pick
  * the groups no longer allow falls back to the default. */
-import {Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {createPortal} from 'react-dom';
 import {pageCsrf as csrf} from './client';
 import {ModelLogo} from './model-logo';
 import {pollVisible} from './polling';
@@ -115,8 +116,8 @@ function usePicker(bot: string | null) {
     return () => { generation.current++; };
   }, [bot]);
   const value = bot ? all[bot] ?? null : null;
-  const pick = async (key: string) => {
-    if (!bot || !value) return;
+  const pick = async (key: string): Promise<boolean> => {
+    if (!bot || !value) return false;
     const started = generation.current;
     const current = () => generation.current === started;
     setPending({bot, key}); setBusy(true); setError('');
@@ -128,7 +129,7 @@ function usePicker(bot: string | null) {
       if (!response.ok) {
         const answer = await response.json().catch(() => null);
         if (current()) setError(typeof answer?.error === 'string' && answer.error ? answer.error : 'The model was not changed.');
-        return;
+        return false;
       }
       const answer = await response.json();
       if (answer?.bot !== bot || !Array.isArray(answer.choices) || typeof answer.current !== 'string'
@@ -136,11 +137,18 @@ function usePicker(bot: string | null) {
           || !answer.choices.every((choice: ModelChoice) => typeof choice?.key === 'string' && typeof choice.label === 'string')) throw new Error();
       // A valid reply still belongs in its original bot's shared picker after navigation.
       publish(answer);
+      return current();
     } catch {
       if (current()) setError('The model change could not be confirmed. Check your connection and try again.');
+      return false;
     } finally { if (current()) {setPending(null); setBusy(false);} }
   };
   return {value, busy, error, pick, pending: pending?.bot === bot ? pending.key : null};
+}
+
+/** Shared stateful model picker for the currently open agent (used by the composer bar). */
+export function useCurrentModelPicker() {
+  return usePicker(currentBot.use());
 }
 
 /** The agent's effort among the levels its model accepts, as part of the Edit agent draft.
@@ -321,6 +329,184 @@ export async function saveModelDraft(bot: string, draft: ModelDraft) {
 /** What Edit agent and /model say when the agent's model does not resolve. */
 export const NO_WORKING_MODEL = 'This agent has no working model. A company admin can change the company model in Admin › Models, or allow more models in People › Groups.';
 
+/** Score and sort model choices by search query (best matches first; non-matches dimmed below, zero height shift). */
+export function rankModelChoices(choices: ModelChoice[], query: string): {item: ModelChoice; matched: boolean}[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return choices.map(item => ({item, matched: true}));
+  const score = (item: ModelChoice) => {
+    const name = (item.name || item.label || '').toLowerCase();
+    const id = `${item.model || ''} ${item.key}`.toLowerCase();
+    if (name.startsWith(q)) return 4;
+    if (name.includes(' ' + q) || name.includes('-' + q) || name.includes('.' + q)) return 3;
+    if (name.includes(q)) return 2;
+    if (id.includes(q)) return 1;
+    return 0;
+  };
+  return choices
+    .map((item, index) => ({item, index, s: score(item)}))
+    .sort((a, b) => b.s - a.s || a.index - b.index)
+    .map(({item, s}) => ({item, matched: s > 0}));
+}
+
+/** Custom model selector matching the PromptBar picker (logo, gliding hover highlight, rates, portal positioning). */
+export function ModelSelect({
+  picker,
+  value,
+  disabled = false,
+  ariaLabel,
+  title,
+  placeholder = 'Choose a model',
+  onChange,
+}: {
+  picker: ModelPicker;
+  value: string;
+  disabled?: boolean;
+  ariaLabel: string;
+  title?: string;
+  placeholder?: string;
+  onChange: (key: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [hovered, setHovered] = useState<number | null>(null);
+  const [box, setBox] = useState<{top: number; height: number} | null>(null);
+  const [pos, setPos] = useState<{left: number; width: number; top?: number; bottom?: number}>({left: 0, width: 260, top: 0});
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const choices = picker.choices;
+  const q = query.trim().toLowerCase();
+  const ranked = rankModelChoices(choices, query);
+  const selected = choices.find(item => item.key === value) ?? null;
+  const selectedRankedIndex = ranked.findIndex(entry => entry.item.key === value);
+  const activeIndex = hovered !== null && hovered < ranked.length
+    ? hovered
+    : (q ? 0 : (selectedRankedIndex >= 0 ? selectedRankedIndex : 0));
+
+  useLayoutEffect(() => {
+    if (!open || !ranked.length) { setBox(null); return; }
+    const target = rowRefs.current[activeIndex];
+    if (target) setBox({top: target.offsetTop, height: target.offsetHeight});
+    else setBox(null);
+  }, [open, activeIndex, ranked.length, q]);
+
+  useLayoutEffect(() => {
+    if (open && listRef.current) listRef.current.scrollTop = 0;
+  }, [open, q]);
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) return;
+    const place = () => {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const estimatedH = Math.min(195, choices.length * 46 + 52);
+      const fitsBelow = rect.bottom + 6 + estimatedH <= window.innerHeight - 12;
+      const width = Math.max(rect.width, 250);
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+      setPos({
+        left,
+        width,
+        ...(fitsBelow ? {top: rect.bottom + 6} : {bottom: window.innerHeight - rect.top + 6}),
+      });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open, choices.length]);
+
+  const navRef = useRef({ranked, activeIndex, selectedRankedIndex, onChange});
+  navRef.current = {ranked, activeIndex, selectedRankedIndex, onChange};
+
+  useEffect(() => {
+    if (!open) { setHovered(null); setQuery(''); return; }
+    const frame = requestAnimationFrame(() => searchRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      const {ranked: list, activeIndex: currentIdx, selectedRankedIndex: selIdx, onChange: commit} = navRef.current;
+      if (event.key === 'Escape') { event.preventDefault(); setOpen(false); triggerRef.current?.focus(); }
+      else if (event.key === 'ArrowDown' && list.length) { event.preventDefault(); setHovered(prev => ((prev ?? (selIdx >= 0 ? selIdx : -1)) + 1) % list.length); }
+      else if (event.key === 'ArrowUp' && list.length) { event.preventDefault(); setHovered(prev => ((prev ?? (selIdx >= 0 ? selIdx : 0)) - 1 + list.length) % list.length); }
+      else if (event.key === 'Enter' && list[currentIdx]) { event.preventDefault(); commit(list[currentIdx].item.key); setOpen(false); triggerRef.current?.focus(); }
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  return <div className="model-select">
+    <button ref={triggerRef} type="button" className={'model-select-trigger' + (open ? ' is-open' : '')}
+      disabled={disabled} aria-label={ariaLabel} title={title} aria-haspopup="listbox" aria-expanded={open}
+      onClick={() => setOpen(v => !v)}>
+      {selected ? <>
+        <PickerModelLogo picker={picker} modelKey={selected.key}/>
+        <span className="model-select-label">
+          <span className="model-select-name">{selected.name || selected.label}</span>
+          {selected.key === picker.default && <span className="model-select-default">default</span>}
+          <Badge model={selected} place="compact"/>
+        </span>
+        {selected.tier && <span className="model-select-tier num">{selected.tier}</span>}
+      </> : <span className="model-select-placeholder">{placeholder}</span>}
+      <svg className={'model-select-chev' + (open ? ' is-open' : '')} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m6 9 6 6 6-6"/>
+      </svg>
+    </button>
+    {open && typeof document !== 'undefined' && createPortal(
+      <div ref={menuRef} className="model-select-menu" role="listbox" aria-label={ariaLabel}
+        style={{left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom}}>
+        {choices.length > 5 && <div className="model-picker-search">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+          </svg>
+          <input ref={searchRef} type="search" value={query} aria-label="Search models" placeholder="Search models…"
+            onChange={e => { setQuery(e.target.value); setHovered(e.target.value.trim() ? 0 : null); }}/>
+        </div>}
+        <div ref={listRef} className="model-select-list" onMouseLeave={() => setHovered(null)}>
+          {box && <div className="model-select-highlight" aria-hidden="true" style={{transform: `translateY(${box.top}px)`, height: box.height}}/>}
+          {ranked.map(({item, matched}, idx) => {
+            const isCurrent = item.key === value;
+            return <button key={item.key} ref={el => { rowRefs.current[idx] = el; }} type="button" role="option"
+              aria-selected={isCurrent} className={'model-select-option' + (isCurrent ? ' is-selected' : '') + (!matched ? ' is-dimmed' : '')}
+              onMouseEnter={() => setHovered(idx)}
+              onClick={() => { onChange(item.key); setOpen(false); triggerRef.current?.focus(); }}>
+              <PickerModelLogo picker={picker} modelKey={item.key}/>
+              <span className="model-select-option-body">
+                <span className="model-select-option-top">
+                  <span className="model-select-option-name">{item.name || item.label}</span>
+                  {item.key === picker.default && <span className="model-select-default">default</span>}
+                  <Badge model={item} place="compact"/>
+                </span>
+                <span className="model-select-option-meta num">{rateText(item.rates, item.tier)}</span>
+              </span>
+              <span className={'model-select-check' + (isCurrent ? ' on' : '')} aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+              </span>
+            </button>;
+          })}
+        </div>
+      </div>,
+      document.body,
+    )}
+  </div>;
+}
+
 /** The Model section of Edit agent: the list, one line of facts, and the effort. Changes go into the draft. */
 export function BotModelField({bot, draft, change, disabled}: {bot: string; draft: ModelDraft; change: (draft: ModelDraft) => void; disabled: boolean}) {
   const value = useBotPicker(bot) ?? null;
@@ -343,12 +529,11 @@ export function BotModelField({bot, draft, change, disabled}: {bot: string; draf
     <EffortField value={value} draft={draft} change={change} disabled={disabled}/>
   </div>;
   return <div className="bot-model-field">
-    <span className="model-picker-line"><PickerModelLogo picker={value} modelKey={chosen}/><select aria-label="Model for this agent" value={chosen} disabled={disabled}
+    <ModelSelect picker={value} value={chosen} disabled={disabled}
+      ariaLabel="Model for this agent"
       title="Among the models your groups allow. It applies from this agent's next turn, in chats, routines and rooms."
-      onChange={event => change({model: event.target.value})}>
-      {!chosen && <option value="" disabled>No working model: choose one</option>}
-      {value.choices.map(item => <option key={item.key} value={item.key}>{optionText(item, value.default)}</option>)}
-    </select></span>
+      placeholder="No working model: choose one"
+      onChange={key => change({model: key})}/>
     {facts}
     {!value.current && !draft.model && <p className="muted small" role="status">This agent has no working model. Choose one here.</p>}
     {value.choice_dropped && <p className="muted small" role="status">{DROPPED}</p>}

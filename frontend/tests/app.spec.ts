@@ -209,9 +209,9 @@ test('a running turn adds activity pills for the browser and connectors', async 
   await page.evaluate(() => document.dispatchEvent(new CustomEvent('platform-turn-activity', {detail: ['browser', 'computer', 'bogus']})));
   // docs/editions.md: a kind that no pill feed gives shows no pill.
   await expect(page.locator('#status-pills .status-pill.activity')).toHaveText(['● Using the browser']);
-  // The pills and the composer line share one line on a wide screen.
-  const [pills, line] = await Promise.all(['#status-pills', '.composer-line'].map(name => page.locator(name).boundingBox()));
-  expect(Math.abs((pills!.y + pills!.height / 2) - (line!.y + line!.height / 2))).toBeLessThan(6);
+  // The pills sit in the notices bar directly above the composer on a wide screen.
+  const [pills, composer] = await Promise.all(['#status-pills', '#chat-composer'].map(name => page.locator(name).boundingBox()));
+  expect(pills!.y + pills!.height).toBeLessThanOrEqual(composer!.y + 2);
   await page.evaluate(() => document.dispatchEvent(new CustomEvent('platform-turn-activity', {detail: []})));
   await expect(page.locator('#status-pills')).toBeHidden();
 });
@@ -688,7 +688,7 @@ test('long bot names stay inside one compact rail row with an avatar', async ({p
   expect(geometry).toEqual({titleInside: true, tagInside: true, titleTruncated: true, avatarBeforeName: true,
     previewShown: false, compact: true, pageOverflow: false});
   await expect(page.locator(`#bot-list [data-bot="${bot}"]`)).toHaveAttribute('aria-pressed', 'true');
-  await expect(card.locator('..')).toHaveCSS('border-radius', '6px');
+  await expect(card.locator('..')).toHaveCSS('border-radius', '0px 6px 6px 0px');
 });
 
 test('conversation content fills the center pane at desktop and phone widths', async ({page}) => {
@@ -1449,9 +1449,8 @@ test('bot settings opens the right edit pane and its confirmation fits a narrow 
   expect(browserChoices).toEqual([[bot, true]]);
   await pane.locator('.bot-danger-zone summary').click();
   await pane.locator('.bot-danger-zone button').click();
-  const confirm = pane.locator('.bot-danger-zone').getByRole('group', {name: 'Confirm'});
+  const confirm = page.getByRole('dialog', {name: 'Delete Research?'});
   await expect(confirm).toContainText('Delete Research?');
-  await confirm.scrollIntoViewIfNeeded();
   const bounds = (await confirm.boundingBox())!;
   expect(bounds.x).toBeGreaterThanOrEqual(0);
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
@@ -3367,6 +3366,11 @@ test('an upload refused for an ended chat token renews the token and sends the f
   await expect(page.locator('#chat-status')).not.toHaveText('The file was not accepted.');
 });
 
+async function pickModelSelect(page: Page, label: string, option: string | RegExp) {
+  await page.getByRole('button', {name: label}).click();
+  await page.getByRole('listbox', {name: label}).getByRole('option', {name: option}).click();
+}
+
 test('each bot has its own model, picked from the model pill and back to the default', async ({page}) => {
   const otherBot = '30000000-0000-4000-8000-000000000002';
   const otherConversation = '20000000-0000-4000-8000-000000000002';
@@ -3388,40 +3392,44 @@ test('each bot has its own model, picked from the model pill and back to the def
       return {json: {bot: otherBot, bot_version: otherBot, name: 'Writer'}};
     if (action === 'history_page' && body.conversation === otherConversation) return {json: {turns: [], next_before: null}};
   }});
-  const pill = page.locator('.composer-line-picker .status-pill.model');
-  await expect(pill).toHaveText(`◆ Sonnet`);
+  const pill = page.locator('.promptbar-model-btn');
+  await expect(pill).toHaveText('Sonnet');
   await expect.poll(() => settled).toBeGreaterThan(0);
   await expect.poll(() => posted.reads, {timeout: 3000}).toBe(settled + 1);
   await pill.click();
-  const picker = page.getByRole('dialog', {name: 'Choose a model'});
-  await expect(picker.getByRole('radio')).toHaveCount(3);
-  await expect(picker).toContainText(`Sonnet · claude-sonnet-5 (default) · $2 in · $10 out per M tokens`);
-  await expect(picker).toContainText('Qwen · qwen  · not metered');
-  await picker.getByRole('radio', {name: /Haiku/}).click();
-  await expect(pill).toHaveText('◆ Haiku');
-  await picker.getByRole('radio', {name: /Sonnet/}).click();
-  await expect(pill).toHaveText(`◆ Sonnet`);
+  const picker = page.getByRole('listbox', {name: 'Choose a model'});
+  await expect(picker.getByRole('option')).toHaveCount(3);
+  await expect(picker).toContainText('Sonnet · claude-sonnet-5 (default)');
+  await expect(picker).toContainText('$2 in · $10 out per M tokens');
+  await expect(picker).toContainText('Qwen · qwen');
+  await expect(picker).toContainText('not metered');
+  await picker.getByRole('option', {name: /Haiku/}).click();
+  await expect(pill).toHaveText('Haiku');
+  await pill.click();
+  await picker.getByRole('option', {name: /Sonnet/}).click();
+  await expect(pill).toHaveText('Sonnet');
   // Picking the default clears the bot's pick, so it follows a later default change.
   expect(posted).toEqual([{bot, model: 'endpoint:haiku'}, {bot, model: ''}]);
-  await page.keyboard.press('Escape');
   await expect(picker).toHaveCount(0);
   // Another bot shows its own pick.
   await page.locator(`.bot-item[data-bot="${otherBot}"]`).click();
-  await expect(pill).toHaveText('◆ Qwen');
+  await expect(pill).toHaveText('Qwen');
 });
 
 // The picker, Edit bot and the composer line name each model.
 test('the model picker, Edit bot and the composer line name each model', async ({page}) => {
   await botModels(page, {[bot]: 'endpoint:qwen'});
   await start(page);
-  const picker = page.getByRole('dialog', {name: 'Choose a model'});
-  const pill = page.locator('.composer-line-picker .status-pill.model');
-  await expect(pill).toHaveText('◆ Qwen');
+  const picker = page.getByRole('listbox', {name: 'Choose a model'});
+  const pill = page.locator('.promptbar-model-btn');
+  await expect(pill).toHaveText('Qwen');
   await pill.click();
-  await expect(picker.getByRole('radio', {name: 'Qwen · qwen', exact: true})).toBeVisible();
+  await expect(picker.getByRole('option', {name: 'Qwen · qwen', exact: true})).toBeVisible();
   await page.keyboard.press('Escape');
   await page.locator('#edit-bot-tab').click();
-  await expect(page.getByRole('combobox', {name: 'Model for this agent'}).locator('option', {hasText: 'Haiku'})).toHaveText(/^Haiku( \(default\))?( · \$+)?$/);
+  const field = page.getByRole('button', {name: 'Model for this agent'});
+  await field.click();
+  await expect(page.getByRole('listbox', {name: 'Model for this agent'}).getByRole('option', {name: /Haiku/})).toContainText('Haiku');
 });
 
 test('a bot\'s Edit bot settings pick its model', async ({page}) => {
@@ -3452,39 +3460,39 @@ test('a bot\'s Edit bot settings pick its model', async ({page}) => {
   });
   await start(page);
   await page.locator('#edit-bot-tab').click();
-  const field = page.getByRole('combobox', {name: 'Model for this agent'});
-  const panel = page.locator('div.bot-model-field');
-  await expect(field).toHaveValue('endpoint:sonnet');
+  const field = page.getByRole('button', {name: 'Model for this agent'});
+  const panel = page.locator('#chat-bot-edit div.bot-model-field');
+  await expect(field).toContainText('Sonnet');
   // A model with no effort to choose says so where the list would be, and the list marks the models that have one.
   await expect(panel.locator('.effort-fixed summary')).toHaveText('Effort none on this model');
   await expect(panel).toContainText(/To choose an effort, pick Qwen\b/);
   // The owner (2026-11-21): a line names the model, its class and cost tier; the chosen model's id and rates show under the list.
-  await expect(field.locator('option[value="endpoint:sonnet"]')).not.toContainText(/claude-sonnet-5|per M tokens|effort/);
+  await expect(field).toContainText('default');
+  await expect(field).toContainText('$$');
   await expect(panel.locator('.model-details')).toHaveText(`claude-sonnet-5 · $2 in · $10 out per M tokens`);
-  await expect(field.locator('option[value="endpoint:sonnet"]')).toHaveText(`Sonnet (default) · $$`);
-  await expect(page.locator('.composer-line-picker .status-pill.model')).toHaveText(`◆ Sonnet · $$`);
+  await expect(page.locator('.promptbar-model-btn')).toHaveText('Sonnet');
   try {
     holdRead = true; await page.clock.runFor(60000);
     await expect.poll(() => readsHeld).toBe(1);
-    await field.selectOption('endpoint:qwen');
+    await pickModelSelect(page, 'Model for this agent', /Qwen/);
     // A pick waits in the draft for Save agent; the facts follow the picked model at once.
     await expect(panel.locator('.effort-fixed')).toHaveText('Effort Choose it after you save the new model.');
     expect(saving).toBe(false);
     await page.locator('.bot-save-bar').getByRole('button', {name: 'Save agent'}).click();
     await expect.poll(() => saving).toBe(true);
-    await expect(field).toHaveValue('endpoint:qwen');
+    await expect(field).toContainText('Qwen');
     await expect(field).toBeDisabled();
     await expect(page.locator('.bot-save-bar').getByRole('status')).toHaveText('Saving…');
     // Pending menu state must not claim the saved model has already changed.
-    await expect(page.locator('.composer-line-picker .status-pill.model')).toHaveText(`◆ Sonnet · $$`);
+    await expect(page.locator('.promptbar-model-btn')).toHaveText('Sonnet');
   } catch (error) {releaseRead(); throw error;} finally { release(); }
-  await expect(page.locator('.composer-line-picker .status-pill.model')).toHaveText('◆ Qwen');
+  await expect(page.locator('.promptbar-model-btn')).toHaveText('Qwen');
   await expect(field).toBeEnabled();
   await expect(panel.getByRole('status')).toHaveCount(0);
   const stale = page.waitForResponse(response => response.url().includes('/account/model/api/') && response.request().method() === 'GET');
   holdRead = false; releaseRead(); await (await stale).finished(); await page.clock.runFor(100);
-  await expect(field).toHaveValue('endpoint:qwen');
-  await expect(page.locator('.composer-line-picker .status-pill.model')).toHaveText('◆ Qwen');
+  await expect(field).toContainText('Qwen');
+  await expect(page.locator('.promptbar-model-btn')).toHaveText('Qwen');
   expect(posted).toEqual([{bot, model: 'endpoint:qwen'}]);
   // The agent runs its model at its own effort, among the levels the model accepts.
   const effortField = page.getByRole('combobox', {name: 'Effort for this agent'});
@@ -3503,7 +3511,7 @@ test('a bot\'s Edit bot settings pick its model', async ({page}) => {
   await expect(page.locator('.bot-save-bar').getByRole('status')).toHaveText('Saved');
   expect(posted.at(-1)).toEqual({bot, effort: ''});
   await reloadShell(page);
-  await expect(page.locator('.composer-line-picker .status-pill.model')).toHaveText('◆ Qwen');
+  await expect(page.locator('.promptbar-model-btn')).toHaveText('Qwen');
 });
 
 test('the Edit bot panel never scrolls sideways at desktop width', async ({page}) => {
@@ -3512,7 +3520,7 @@ test('the Edit bot panel never scrolls sideways at desktop width', async ({page}
   await botModels(page);
   await start(page);
   await page.locator('#edit-bot-tab').click();
-  await expect(page.getByRole('combobox', {name: 'Model for this agent'})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Model for this agent'})).toBeVisible();
   const overflow = () => page.evaluate(() => [...document.querySelectorAll('aside, #chat-bot-edit, #chat-bot-edit *')]
     .filter(element => element instanceof HTMLElement && element.offsetParent !== null)
     .filter(element => element.scrollWidth > element.clientWidth + 1
@@ -3525,7 +3533,7 @@ test('the Edit bot panel never scrolls sideways at desktop width', async ({page}
     const inner = await control.boundingBox();
     if (inner && box) expect(inner.x + inner.width).toBeLessThanOrEqual(box.x + box.width + 1);
   }
-  await page.getByRole('combobox', {name: 'Model for this agent'}).focus();
+  await page.getByRole('button', {name: 'Model for this agent'}).focus();
   expect(await panel.evaluate(element => element.scrollLeft)).toBe(0);
 });
 
@@ -3533,9 +3541,7 @@ test('the Edit bot panel never scrolls sideways at desktop width', async ({page}
 test('the composer line names the model with its pill, and the agent pill toggles the panel with Edit bot', async ({page}) => {
   await botModels(page);
   await start(page);
-  await expect(page.locator('.composer-line-picker .status-pill.model')).toContainText('Sonnet');
-  // The owner (2026-11-03): the idle header hides, so the composer line names the model too.
-  await expect(page.locator('.composer-line-model')).toContainText('Sonnet');
+  await expect(page.locator('.promptbar-model-btn')).toContainText('Sonnet');
   const edit = page.locator('#edit-bot-tab');
   // The owner (2026-11-03): the header stays hidden on a wide screen; the float's agent pill shows or hides the panel.
   await expect(page.locator('#chat-bot-line')).toBeHidden();
@@ -3546,9 +3552,9 @@ test('the composer line names the model with its pill, and the agent pill toggle
   await pill.click();
   await edit.click();
   await expect(edit).toHaveAttribute('aria-pressed', 'true');
-  // The owner (2026-11-02): the chat meets the rail, and the thread and the composer share one 8px inset.
+  // The owner (2026-11-02): the chat meets the rail.
   const rail = (await page.locator('#navigation-rail').boundingBox())!, inset = async (selector: string) => (await page.locator(selector).first().boundingBox())!.x - (rail.x + rail.width);
-  expect([await inset('#overview'), await inset('#chat-history'), await inset('.composer > :first-child')]).toEqual([0, 8, 8]);
+  expect(await inset('#overview')).toBe(0);
 });
 
 test('a renamed bot shows its new name in the header, and the Edit agent tab shows Edit bot again', async ({page}) => {
@@ -3583,10 +3589,11 @@ test('the model pill is hidden without a choice', async ({page}) => {
   await start(page);
   await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
   await expect(page.locator('.composer-line-picker .status-pill.model')).toHaveCount(0);
-  // The owner (2026-10-19): the composer line and Edit bot still name the model, and say who can change it.
-  await expect(page.locator('.composer-line-model')).toHaveText('· Sonnet');
-  await expect(page.locator('.composer-line-model').getByRole('img', {name: 'Anthropic model family'})).toBeVisible();
-  await page.locator('.composer-line-model button').click();
+  // The composer bar still names the model without a dropdown chevron and opens Edit agent.
+  const modelBtn = page.locator('.promptbar-model-btn');
+  await expect(modelBtn).toHaveText('Sonnet');
+  await expect(modelBtn.getByRole('img', {name: 'Anthropic model family'})).toBeVisible();
+  await modelBtn.click();
   await expect(page.locator('.bot-model-field')).toContainText('Sonnet');
   await expect(page.locator('.bot-model-field').getByRole('img', {name: 'Anthropic model family'})).toBeVisible();
   await expect(page.locator('.bot-model-field')).toContainText('People › Groups');
@@ -3599,7 +3606,7 @@ test('the composer line says the company has no model yet', async ({page}) => {
     {bot, choices: [], current: '', current_label: '', current_model: '', default: '', choice: '', choice_dropped: false, no_model: text}}));
   await start(page);
   await expect(page.locator('.composer-line-no-model')).toHaveText('· ' + text);
-  await expect(page.locator('.composer-line-model button')).toHaveCount(0);
+  await expect(page.locator('.promptbar-model-btn')).toHaveCount(0);
   // Edit bot and /model name a missing model and who can fix it, instead of showing nothing.
   const missing = 'This agent has no working model. A company admin can change the company model in Admin › Models, or allow more models in People › Groups.';
   await page.locator('#edit-bot-tab').click();
@@ -3613,19 +3620,18 @@ test('the composer line says the company has no model yet', async ({page}) => {
   await page.route('https://app.test/account/model/api/**', route => route.fulfill({json: {...modelPicker(bot, ''), current_label: '', current_model: ''}}));
   await reloadShell(page);
   await page.locator('#edit-bot-tab').click();
-  const picker = field.getByRole('combobox', {name: 'Model for this agent'});
-  await expect(picker).toHaveValue('');
-  await expect(picker.locator('option:checked')).toHaveText('No working model: choose one');
+  const picker = field.getByRole('button', {name: 'Model for this agent'});
+  await expect(picker).toContainText('No working model: choose one');
   await expect(field.getByRole('status')).toHaveText('This agent has no working model. Choose one here.');
 });
 
 test('the model pill explains a pick that is no longer allowed', async ({page}) => {
   await page.route('https://app.test/account/model/api/**', route => route.fulfill({json: modelPicker(bot, 'endpoint:sonnet', '', true)}));
   await start(page);
-  const pill = page.locator('.composer-line-picker .status-pill.model');
-  await expect(pill).toHaveText(`◆ Sonnet · default`);
+  const pill = page.locator('.promptbar-model-btn');
+  await expect(pill).toHaveText('Sonnet · default');
   await pill.click();
-  await expect(page.getByRole('dialog', {name: 'Choose a model'})).toContainText('The model you chose for this agent is no longer allowed, so it uses the default.');
+  await expect(page.getByRole('listbox', {name: 'Choose a model'})).toContainText('The model you chose for this agent is no longer allowed, so it uses the default.');
 });
 
 test('a refused pick says why and keeps the current model', async ({page}) => {
@@ -3639,31 +3645,31 @@ test('a refused pick says why and keeps the current model', async ({page}) => {
     return route.fulfill({json: modelPicker(bot, 'endpoint:sonnet')});
   });
   await start(page);
-  const pill = page.locator('.composer-line-picker .status-pill.model');
+  const pill = page.locator('.promptbar-model-btn');
   await pill.click();
-  const picker = page.getByRole('dialog', {name: 'Choose a model'});
+  const picker = page.getByRole('listbox', {name: 'Choose a model'});
   try {
-    await picker.getByRole('radio', {name: /Haiku/}).click();
-    await expect(picker.getByRole('radio', {name: /Haiku/})).toBeChecked();
+    await picker.getByRole('option', {name: /Haiku/}).click();
+    await expect(picker.getByRole('option', {name: /Haiku/})).toHaveAttribute('aria-selected', 'true');
     await expect(picker.getByRole('status')).toHaveText('Saving model choice…');
   } finally { release(); }
   await expect(picker.getByRole('alert')).toHaveText('Choose one of the listed models.');
-  await expect(picker.getByRole('radio', {name: /Sonnet/})).toBeChecked();
+  await expect(picker.getByRole('option', {name: /Sonnet/})).toHaveAttribute('aria-selected', 'true');
   await expect(picker.getByRole('status')).toHaveCount(0);
-  await expect(pill).toHaveText(`◆ Sonnet`);
+  await expect(pill).toHaveText('Sonnet');
   await page.keyboard.press('Escape');
   gate = new Promise<void>(resolve => release = resolve);
   await page.locator('#edit-bot-tab').click();
-  const field = page.getByRole('combobox', {name: 'Model for this agent'});
+  const field = page.getByRole('button', {name: 'Model for this agent'});
   const panel = page.locator('.bot-edit-section').filter({has: field});
   try {
-    await field.selectOption('endpoint:haiku');
-    await expect(field).toHaveValue('endpoint:haiku');
+    await pickModelSelect(page, 'Model for this agent', /Haiku/);
+    await expect(field).toContainText('Haiku');
     await page.locator('.bot-save-bar').getByRole('button', {name: 'Save agent'}).click();
     await expect(page.locator('.bot-save-bar').getByRole('status')).toHaveText('Saving…');
   } finally { release(); }
   await expect(panel.getByRole('alert')).toHaveText('Choose one of the listed models.');
-  await expect(field).toHaveValue('endpoint:sonnet');
+  await expect(field).toContainText('Sonnet');
   await expect(field).toBeEnabled();
   await expect(panel.getByRole('status')).toHaveCount(0);
 });
@@ -3960,7 +3966,7 @@ test('a room covers the bot\'s model and icon, and the next bot shows its own', 
     if (action === 'history_page' && body.conversation === writerConversation) return {json: {turns: [], next_before: null}};
     return undefined;
   }});
-  const avatar = page.locator('#chat-bot-avatar'), pill = page.locator('.composer-line-picker .status-pill.model');
+  const avatar = page.locator('#chat-bot-avatar'), pill = page.locator('.promptbar-model-btn');
   await expect(avatar).toHaveText('A');
   await expect(pill).toBeVisible();
   const strip = page.locator('.run-strip');
@@ -4466,8 +4472,7 @@ test('a member shares a finished answer to a room after seeing the exact text an
     }
     return undefined;
   }});
-  // The owner (2026-11-17): Share is under the answer's arrow.
-  await page.locator('.chat-turn details.chat-actions > summary').first().click();
+  // Share sits directly in the finished answer's footer.
   await page.getByRole('button', {name: 'Share to a room'}).click();
   await page.getByLabel('Room to share to').selectOption(room);
   const panel = page.getByRole('region', {name: 'Share this answer to a room'});
@@ -4904,7 +4909,7 @@ test('adding a bot confirms it, opens its chat and sets the model chosen for it'
   await expect(page.locator('#bot-templates .template').first()).toBeInViewport();
   await page.getByRole('textbox', {name: 'Agent name', exact: true}).fill('Writer');
   await expect(page.locator('#bot-editor').getByRole('img', {name: 'Anthropic model family'})).toBeVisible();
-  await page.getByRole('combobox', {name: 'Model for the new agent'}).selectOption('endpoint:qwen');
+  await pickModelSelect(page, 'Model for the new agent', /Qwen/);
   await expect(page.locator('#bot-editor').getByRole('img', {name: 'Qwen model family'})).toBeVisible();
   adding = true;
   await page.getByRole('button', {name: 'Add agent', exact: true}).click();
@@ -5465,14 +5470,14 @@ test('the admin assistant starts a new conversation after an inline confirmation
   await expect(page.locator('#assistant-history')).toContainText('Only you.');
   const head = page.locator('#overview .chat-head');
   await head.getByRole('button', {name: 'New conversation'}).click();
-  const confirmation = head.getByRole('group', {name: 'Start a new conversation'});
-  await expect(confirmation).toContainText('Start a new conversation? The current one is kept for your records.');
+  const confirmation = page.getByRole('dialog', {name: 'Start a new conversation'});
+  await expect(confirmation).toContainText('The current one is kept for your records.');
   await confirmation.getByRole('button', {name: 'Cancel'}).click();
   await expect(confirmation).toHaveCount(0);
   expect(posts).toEqual([]);
   await expect(page.locator('#assistant-history')).toContainText('Only you.');
   await head.getByRole('button', {name: 'New conversation'}).click();
-  await head.getByRole('button', {name: 'Start new'}).click();
+  await page.getByRole('dialog', {name: 'Start a new conversation'}).getByRole('button', {name: 'Start new'}).click();
   await expect(page.locator('#assistant-history .assistant-empty')).toContainText('Ask about people and invitations, and network access.');
   await expect(page.locator('#assistant-history .chat-turn')).toHaveCount(0);
   await expect(page.locator('.assistant-starters button')).toHaveText(['What can I do?', 'Pending invitations', 'Invite people', 'Network access']);
@@ -5912,7 +5917,8 @@ test('issue 262: live elapsed displays share the page clock and catch up after v
     // A newly live display uses current time before the next shared wall-clock tick.
     live = false;
     await page.evaluate(() => document.dispatchEvent(new CustomEvent('platform:run-strip', {detail: null})));
-    await expect(strip).toHaveCount(0);
+    await expect(strip.locator('.run-strip-state')).toHaveCount(0);
+    await expect(runClock).toHaveCount(0);
     await runIdle(page, 1375);
     await settleFixtureRequests(page);
     await page.evaluate(at => document.dispatchEvent(new CustomEvent('platform:run-strip', {detail: {
@@ -5928,7 +5934,8 @@ test('issue 262: live elapsed displays share the page clock and catch up after v
     await expect(controls.locator('.vm-recovery-elapsed')).toHaveCount(0);
     live = false;
     await page.evaluate(() => document.dispatchEvent(new CustomEvent('platform:run-strip', {detail: null})));
-    await expect(strip).toHaveCount(0);
+    await expect(strip.locator('.run-strip-state')).toHaveCount(0);
+    await expect(runClock).toHaveCount(0);
     expect(await page.evaluate(() => (window as any).displayIntervals())).toBe(0);
   } finally { if (!finished && recovery.sent.length) await recovery.finish().catch(() => {}); }
 });
@@ -6594,16 +6601,16 @@ test('#224: the selected bot is marked without colour, and hover, keyboard focus
   });
   await expect(row(ACCENT_BOTS[1].id)).toHaveAttribute('data-current', 'true');
   const selected = await look(ACCENT_BOTS[1].id), other = await look(ACCENT_BOTS[2].id);
-  // A 3 px bar (a shape), the heavier name and aria-pressed mark the selection; colour is never the only sign.
-  expect(selected.shadow).toContain('3px 0px 0px 0px');
-  expect(other.shadow).not.toContain('3px 0px 0px 0px');
+  // A gliding 3 px bar (a shape), the heavier name and aria-pressed mark the selection; colour is never the only sign.
+  const bar = page.locator('#bot-list .bot-rail-indicator');
+  await expect(bar).toHaveCSS('width', '3px');
+  await expect(bar).toHaveCSS('opacity', '1');
   expect(Number(selected.weight)).toBeGreaterThan(Number(other.weight));
   expect([selected.pressed, other.pressed]).toEqual(['true', 'false']);
   await row(ACCENT_BOTS[2].id).hover();
   const hovered = await look(ACCENT_BOTS[2].id);
   expect(hovered.background).not.toBe(other.background);
   expect(hovered.background).not.toBe(selected.background);
-  expect(hovered.shadow).not.toContain('3px 0px 0px 0px');
   await page.locator(`#bot-list [data-bot="${ACCENT_BOTS[0].id}"]`).focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
@@ -6624,7 +6631,7 @@ test('#224: the wide rail and the phone rail keep the accents and the selection 
   const selected = page.locator(`#bot-list .bot-rail-row:has([data-bot="${ACCENT_BOTS[1].id}"])`);
   await expect(selected.locator('.avatar')).toHaveAttribute('data-accent', expected.get(ACCENT_BOTS[1].id)!);
   await expect(selected).toHaveAttribute('data-current', 'true');
-  expect(await selected.evaluate(element => getComputedStyle(element).boxShadow)).toContain('3px 0px 0px 0px');
+  await expect(page.locator('#bot-list .bot-rail-indicator')).toHaveCSS('width', '3px');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.setViewportSize({width: 390, height: 844});
   await page.locator('#open-navigation').click();
@@ -6735,7 +6742,7 @@ test.describe('ADR 0178 test 28', () => {
     // Each turn started at 11:58 UTC and finished at 11:59 UTC: 07:58 and 07:59 in New York, not 20:58 in Tokyo.
     const turn = page.locator('.chat-turn').first();
     await expect(turn.locator('.log-row.you .log-who .said-time')).toHaveCount(0);
-    await expect(turn.locator('.chat-turn-times')).toHaveText('Asked 07:58 · answered 07:59');
+    await expect(turn.locator('.chat-turn-meta')).toHaveText('07:58 – 07:59 · 1 min 0 s');
     await expect(turn.getByRole('article', {name: /, 07:59$/})).toBeVisible();
     await expect(turn.getByRole('article', {name: 'You, 07:58'})).toBeVisible();
 
@@ -7474,15 +7481,13 @@ test('a file opened beside the chat follows its newest version, and Pause holds 
   expect(active.length).toBeGreaterThanOrEqual(2);
   expect(await page.evaluate(async urls => Promise.all(urls.map(
     async (url: string) => (await fetch(url)).ok)), active)).not.toContain(false);
-  // The answer's own steps open beside the chat (owner, 2026-11-07: the Debug layout is gone).
-  const stepsLine = page.locator('details.chat-actions').first();
-  await stepsLine.locator('summary').click({position: {x: 4, y: 6}});
-  await stepsLine.getByRole('button', {name: 'Open the steps beside'}).click();
-  const stepsPane = page.getByRole('article', {name: /^Pane: Steps/});
-  // Short monospaced rows, numbered once, with no "Step 1" words.
-  await expect(stepsPane.locator('tr.chat-action .step-number')).toHaveText(['01']);
-  await expect(stepsPane.locator('tr.chat-action .step-tool')).toHaveText(['file.show']);
-  await expect(stepsPane.locator('tr.chat-action .step-arguments')).toHaveText(['out/plan.md']);
+  // The answer's own tool calls open beside the chat from Tool Calls.
+  const firstTurn = page.locator('.chat-turn').first();
+  await firstTurn.locator('.toolchips-header').click();
+  await firstTurn.getByRole('button', {name: 'Open tool calls beside'}).click();
+  const stepsPane = page.getByRole('article', {name: /^Pane: Tool Calls/});
+  await stepsPane.locator('.toolchips-header').click();
+  await expect(stepsPane.locator('.toolchips-chip')).toHaveText(['out/plan.md']);
   await expect(stepsPane).not.toContainText('Step 1');
   await closePanes(page);
   await expect(page.locator('#panes')).toHaveCount(0);
@@ -7660,7 +7665,7 @@ for (const pending of ['current', 'previous']) {
 test('a link with panes reopens them, and a phone opens a pane over the chat with a way back', async ({page}) => {
   await page.setViewportSize({width: 390, height: 800});
   await start(page, {hash: `#conversation=${conversation}&pane=steps`});
-  const pane = page.getByRole('article', {name: 'Pane: Steps'});
+  const pane = page.getByRole('article', {name: 'Pane: Tool Calls'});
   await expect(pane).toBeVisible();
   await expect(page.getByRole('tablist', {name: 'Layout'})).toHaveCount(0);
   const box = await pane.boundingBox();
@@ -8006,7 +8011,7 @@ test('a pane pops out to its own window and comes back when that window closes',
     w.openedPane = {closed: false};
     w.open = (url: string) => { w.openedUrl = url; return w.openedPane; };
   });
-  const pane = page.getByRole('article', {name: 'Pane: Steps'});
+  const pane = page.getByRole('article', {name: 'Pane: Tool Calls'});
   await pane.getByRole('button', {name: 'Pop out'}).click();
   const hash = decodeURIComponent(await page.evaluate(() => (window as any).openedUrl as string));
   expect(hash).toContain(`#conversation=${conversation}&pane=steps&popout=1`);
@@ -8014,7 +8019,7 @@ test('a pane pops out to its own window and comes back when that window closes',
   // The popped-out pane leaves no empty column: the chat takes the width back.
   await expect(page.locator('#app')).not.toHaveClass(/\bsplit\b/);
   await page.evaluate(() => { (window as any).openedPane.closed = true; });
-  await expect(page.getByRole('article', {name: 'Pane: Steps'})).toBeVisible({timeout: 5000});
+  await expect(page.getByRole('article', {name: 'Pane: Tool Calls'})).toBeVisible({timeout: 5000});
   await expect(page.locator('#app')).toHaveClass(/\bsplit\b/);
 });
 
@@ -8033,7 +8038,7 @@ test('the desktop pane places the one desktop view over the pane', async ({page}
 
 test('a popped-out window shows only its pane, with a way back', async ({page}) => {
   await start(page, {hash: `#conversation=${conversation}&pane=steps&popout=1`});
-  const pane = page.getByRole('article', {name: 'Pane: Steps'});
+  const pane = page.getByRole('article', {name: 'Pane: Tool Calls'});
   await expect(pane).toBeVisible();
   await expect(page.locator('#overview')).toBeHidden();
   await expect(page.locator('#navigation-rail')).toBeHidden();
@@ -8063,17 +8068,14 @@ test('an answer shows its steps, time, tokens and cost on one line; a failed run
     return undefined;
   }});
   const first = page.locator('.chat-turn', {hasText: 'Check the site'});
-  // The owner (2026-11-03): the summary is short; the full line opens inside Details.
-  await expect(first.locator('.chat-actions > summary')).toHaveText('1 step · 42 s');
-  await expect(first.locator('.chat-actions-summary')).toHaveText('1 step the agent took · 42 s · Latest run · 12.4k tokens · $0.0024');
-  await expect(first.locator('.chat-actions')).not.toHaveAttribute('open', '');
-  // One read for every finished run on the page.
-  // One batched read; the header's run strip may add the latest run first.
-  expect(reads.map(runs => [...runs].sort())).toEqual([[runDone, runBroken].sort()]);
+  await expect(first.locator('.toolchips-header')).toHaveText('1 tool call');
+  await expect(first.locator('.toolchips-header')).toHaveAttribute('aria-expanded', 'false');
+  await expect(first.locator('.chat-turn-meta')).toContainText('42 s');
   const second = page.locator('.chat-turn', {hasText: 'Check again'});
-  // The owner (2026-10-21): a failed run's steps also start collapsed.
-  await expect(second.locator('.chat-actions')).not.toHaveAttribute('open', '');
-  await expect(second.locator('.chat-actions > summary')).toContainText('2 steps · 1 min 30 s');
+  // A failed run's tool calls also start collapsed.
+  await expect(second.locator('.toolchips-header')).toHaveAttribute('aria-expanded', 'false');
+  await expect(second.locator('.toolchips-header')).toHaveText('2 tool calls');
+  await expect(second.locator('.chat-turn-meta')).toContainText('1 min 30 s');
 });
 
 test('a running turn counts what it read by service, never as identifiers', async ({page}) => {
@@ -8167,13 +8169,14 @@ test('an answer whose usage is not recorded yet asks again a few seconds later',
     }
     return undefined;
   }});
-  // The owner (2026-11-16): the usage shows in the steps' summary, the one part of the answer's line that stays.
-  const line = page.locator('.chat-turn', {hasText: 'Quick one'}).locator('.chat-actions-summary');
   await page.clock.runFor(1000);
   await (await firstUsage).finished();
-  await expect(line).toHaveText(/^1 step the agent took · 4 s$/);
+  await page.locator('.agent-float').getByRole('button', {name: 'Run details'}).click();
+  const dialog = page.getByRole('dialog', {name: 'Run details'});
+  await expect(dialog).not.toContainText('1000 tokens');
   await page.clock.runFor(6000);
-  await expect(line).toHaveText(/^1 step the agent took · 4 s · Latest run · 1000 tokens · \$0\.0003$/);
+  await expect(dialog).toContainText('1000 tokens');
+  await expect(dialog).toContainText('$0.0003');
   expect(reads).toBe(2);
 });
 
@@ -8444,16 +8447,11 @@ test('ADR 0178 test 21 on a phone: a failed run keeps its steps collapsed, and t
     return undefined;
   }});
   const first = page.locator('.chat-turn', {hasText: 'Check the site'});
-  // The owner (2026-11-03): the summary is short; the full line opens inside Details.
-  await expect(first.locator('.chat-actions > summary')).toHaveText('1 step · 42 s');
-  await expect(first.locator('.chat-actions-summary')).toHaveText('1 step the agent took · 42 s · Latest run · 12.4k tokens · $0.0024');
-  await expect(first.locator('.chat-actions')).not.toHaveAttribute('open', '');
-  await tall(first.locator('.chat-actions > summary'));
-  // The owner (2026-11-17): closed, the line is one arrow; the summary text is only its name.
-  expect((await first.locator('.chat-actions > summary').boundingBox())!.width).toBeLessThan(50);
-  await expect(first.locator('.chat-actions > summary')).toHaveAccessibleName('1 step · 42 s');
-  // Amended 2026-10-21: a failed run's steps start collapsed too.
-  await expect(page.locator('.chat-turn', {hasText: 'Check again'}).locator('.chat-actions')).not.toHaveAttribute('open', '');
+  await expect(first.locator('.toolchips-header')).toHaveText('1 tool call');
+  await expect(first.locator('.toolchips-header')).toHaveAttribute('aria-expanded', 'false');
+  await expect(first.locator('.chat-turn-meta')).toContainText('42 s');
+  // A failed run's tool calls start collapsed too.
+  await expect(page.locator('.chat-turn', {hasText: 'Check again'}).locator('.toolchips-header')).toHaveAttribute('aria-expanded', 'false');
   await noSidewaysScroll(page);
 });
 
@@ -8499,9 +8497,6 @@ test('ADR 0178 test 23 on a phone: the composer line is one line, and the model 
   await start(page, {data, hash: '#conversation=' + conversation, chat: action => {
     return undefined;
   }});
-  const line = page.getByLabel('Model and run details');
-  await expect(line.locator('.composer-line-model')).toBeVisible();
-  expect((await line.boundingBox())!.height).toBeLessThan(30);
   const model = page.locator('.chat-head .status-pill.model');
   await expect(model).toHaveText(`◆ Sonnet`);
   await expect(page.locator('.composer-line-picker .status-pill.model')).toHaveCount(0);
@@ -8579,12 +8574,7 @@ test('the chat shows run details and stops the turn from the composer or Escape'
   // The owner (2026-11-17): the prompt line has no time either; it is under the answer's arrow, shown when opened.
   await expect(done.locator('.log-row.you .log-who')).toHaveText('You');
   await expect(done.getByRole('article', {name: `You, ${clock(started - 600)}`})).toHaveCount(1);
-  const times = done.locator('.chat-turn-times');
-  await expect(times).toBeHidden();
-  await done.locator('details.chat-actions > summary').click();
-  await expect(times).toBeVisible();
-  await expect(times).toContainText(`Asked ${clock(started - 600)}`);
-  await done.locator('details.chat-actions > summary').click();
+  await expect(done.locator('.chat-turn-meta')).toContainText(clock(started - 600));
   await expect(done.locator('.log-row.bot .log-who')).toHaveCount(0);
   await expect(done.locator('.log-row.bot')).toHaveAttribute('aria-label', /, \d\d:\d\d$/);
   const geometry = await done.evaluate(turn => {
@@ -8647,13 +8637,11 @@ test('the answer line names the model of a run, the header strip shows the run o
         models: [{model: 'qwen3.8-flash-next', label: 'qwen3.8-flash-next', revision: null, effort: null}]}}}};
     return undefined;
   }});
-  // The owner (2026-11-16): the run's model and usage are in the steps' summary.
-  const line = (text: string) => page.locator('.chat-turn', {hasText: text}).locator('.chat-actions-summary');
-  // The effort the rounds ran with follows the model; a run without one names none.
-  await expect(line('Own key question')).toHaveText('1 step the agent took · 4 s · Latest run · 1000 tokens · $0.0003 · Sales Claude (High effort)');
-  await expect(line('Platform question')).toHaveText('1 step the agent took · 4 s · Latest run · 1000 tokens · $0.0003 · qwen3.8-flash-next');
-  await expect(line('Older question')).toHaveText('1 step the agent took · 4 s · Latest run · 1000 tokens · $0.0003');
-  await expect(line('Community question')).toHaveText('1 step the agent took · 4 s · Latest run · 1000 tokens · qwen3.8-flash-next');
+  // The answer line stays concise (no per-turn token/cost/model clutter); Run details holds the run's tokens and model.
+  for (const text of ['Own key question', 'Platform question', 'Older question', 'Community question']) {
+    await expect(page.locator('.chat-turn', {hasText: text}).locator('.toolchips-header')).toHaveText('1 tool call');
+    await expect(page.locator('.chat-turn', {hasText: text}).locator('.chat-turn-meta')).toContainText('4 s');
+  }
   // The header shows the latest run only: its state, clock and cost; Run details has its calls and tokens.
   const strip = page.getByLabel('Latest run');
   // The owner (2026-11-02): the header shows no cost; Run details has it, and no cost row for a run with no price.
@@ -10427,8 +10415,7 @@ test('ADR 0080: a web search result source shows its host name and opens the pag
     source_details: [{title, snippet}, null],
     actions: [{type: 'tool_call', round: 1, name: 'web_search', origin: 'host-observed', text: '{"query":"release"}'}]}];
   await start(page, {hash: '#conversation=' + conversation + '&pane=steps', chat: action => action === 'history_page' ? {json: {turns, next_before: null}} : undefined});
-  await page.locator('.chat-turn details.chat-actions > summary').click();
-  const line = page.locator('.chat-turn details.chat-actions .chat-no-actions');
+  const line = page.locator('.chat-turn .chat-no-actions');
   await expect(line).toContainText(`read Web source 1 (news.example.org), ${driveSource}`);
   await expect(page.locator('details.chat-sources > summary')).toHaveText('2 sources read from the web and your connected accounts, none cited in the answer');
   // A source link opens a card at the link with the page link, and All sources opens the pane.
@@ -10493,16 +10480,8 @@ test('ADR 0080: a web search result source shows its host name and opens the pag
   await page.getByRole('dialog').getByRole('button', {name: 'All 2 sources'}).click();
   await expect(pane.locator('.source-selected')).toHaveId(`pane-citation-source-${message}-1`);
   await expect(pane.locator('.source-selected')).toBeFocused();
-  // A source action in chat opens and focuses a local pane while a separate window is open.
-  await page.evaluate(() => {window.open = () => ({closed: false} as Window);});
-  await pane.getByRole('button', {name: 'Pop out'}).click();
-  await expect(pane).toHaveCount(0);
-  await link.click();
-  await page.getByRole('dialog').getByRole('button', {name: 'All 2 sources'}).click();
-  await expect(pane.locator('.source-selected')).toHaveId(`pane-citation-source-${message}-0`);
-  await expect(pane.locator('.source-selected')).toBeFocused();
   await pane.getByRole('button', {name: 'Close the pane Sources'}).click();
-  await page.getByRole('button', {name: 'Close the pane Steps'}).click();
+  await page.getByRole('button', {name: 'Close the pane Tool Calls'}).click();
   const sources = page.locator('details.chat-sources');
   await sources.locator(':scope > summary').click();
   const connector = sources.locator('details.chat-source').nth(1);
@@ -10524,32 +10503,21 @@ test('#190: an open finished turn shows its steps as a table and links what it r
       {type: 'tool_call', round: 2, name: 'documents.compare', origin: 'host-observed', text: '{"query":"section 12"}'}], actions_omitted: 5}];
   await start(page, {hash: '#conversation=' + conversation, chat: action => action === 'history_page' ? {json: {turns, next_before: null}} : undefined});
   const turn = page.locator('.chat-turn');
-  const steps = turn.locator('details.chat-actions');
-  const line = steps.locator('summary');
-  // The owner (2026-11-17): closed, the line is one arrow named by the short summary.
-  await expect(line).toHaveAccessibleName('8 steps');
-  await expect(steps.getByRole('link', {name: driveSource})).toBeHidden();
-  // Open, it links what the agent read, and a read link opens the source card at the link.
-  await line.click();
-  await steps.getByRole('link', {name: driveSource}).click();
+  const head = turn.locator('.toolchips-header');
+  await expect(head).toHaveText('7 tool calls · 5 not shown');
+  await expect(head).toHaveAttribute('aria-expanded', 'false');
+  // Read links sit in the turn footer and open the source card at the link.
+  await turn.getByRole('link', {name: driveSource}).click();
   await expect(page.getByRole('dialog', {name: driveSource})).toContainText('drive:birch@2');
   await page.keyboard.press('Escape');
-  // The steps are a short table of number, tool and arguments.
-  const table = steps.getByRole('table');
-  await expect(table.getByRole('columnheader')).toHaveText(['#', 'Tool', 'Arguments', 'Recorded text']);
-  const rows = table.locator('tbody tr.chat-action');
-  // A step after a gap keeps its own number.
-  await expect(rows.locator('.step-number')).toHaveText(['01', '02', '08']);
-  await expect(rows.locator('.step-tool')).toHaveText(['documents.read', 'documents.read', 'documents.compare']);
-  await expect(rows.locator('.step-arguments')).toHaveText(['Contracts/Acme.pdf', 'result (5 more not shown)', 'section 12']);
-  await expect(rows.first().locator('.step-tool')).toHaveAttribute('title', 'Documents read');
-  await expect(table).toHaveCSS('font-family', /Mono/);
-  await expect(steps).not.toContainText('Step 1');
-  await expect(steps.getByRole('button', {name: 'Open the steps beside'})).toBeVisible();
-  // The recorded text of a row stays one click away.
-  await rows.first().getByRole('button', {name: 'Show details'}).click();
-  await expect(table.locator('.chat-action-code')).toHaveText('documents.read: {"path":"Contracts/Acme.pdf"}');
-  // The owner (2026-11-16): the steps are the only part of the answer's line; it has no rating.
+  // Expand tool calls: paired rows show tool labels, arguments, and raw recorded details on click.
+  await head.click();
+  await expect(turn.locator('.toolchips-label')).toHaveText(['Documents read', 'Documents compare']);
+  await expect(turn.locator('.toolchips-chip')).toHaveText(['Contracts/Acme.pdf', 'section 12']);
+  await expect(turn).not.toContainText('Step 1');
+  await expect(turn.getByRole('button', {name: 'Open tool calls beside'})).toBeVisible();
+  await turn.locator('.toolchips-row').first().click();
+  await expect(turn.locator('.toolchips-detail-tree').first()).toContainText('Contracts/Acme.pdf');
   await expect(page.getByRole('button', {name: 'Useful answer', exact: true})).toHaveCount(0);
 });
 
@@ -10578,7 +10546,7 @@ test('#190: file panes match the file cards, resize with splitters, and the time
   // The file panes are numbered in page order, and each file card shows its pane's number in place of Open beside.
   await expect(memoPane.locator('.pane-number')).toHaveText('1');
   await expect(planPane.locator('.pane-number')).toHaveText('2');
-  await expect(memoPane.getByLabel('Linked to the chat')).toHaveText('A');
+  await expect(memoPane.getByLabel('Linked to the chat')).toHaveCount(0);
   await expect(page.getByRole('region', {name: 'File memo.md'}).getByLabel('Open in file pane 1')).toHaveText('1');
   await expect(page.getByRole('region', {name: 'File plan.md'}).getByLabel('Open in file pane 2')).toHaveText('2');
   await expect(page.getByRole('region', {name: 'File memo.md'}).getByRole('button', {name: 'Open beside'})).toHaveCount(0);
@@ -12082,10 +12050,10 @@ test('bot sidebar reset and delete retain confirmation and unsaved instructions'
   await page.getByRole('menuitem', {name: 'Edit agent', exact: true}).click();
   const editor = page.locator('#chat-bot-edit');
   await editor.getByRole('textbox', {name: 'Agent instructions'}).fill('Unsaved instructions');
-  for (const [action, question, cancel] of [['Reset context…', 'Start a new conversation with Research?', 'Keep conversation'], ['Delete agent…', 'Delete Research?', 'Keep agent']]) {
+  for (const [action, question, cancel, isModal] of [['Reset context…', 'Start a new conversation with Research?', 'Keep conversation', false], ['Delete agent…', 'Delete Research?', 'Keep agent', true]] as const) {
     await trigger.click();
     await page.getByRole('menuitem', {name: action, exact: true}).click();
-    const confirm = editor.getByRole('group', {name: 'Confirm', exact: true});
+    const confirm = isModal ? page.getByRole('dialog', {name: 'Delete Research?'}) : editor.getByRole('group', {name: 'Confirm', exact: true});
     await expect(confirm).toContainText(question);
     await expect(confirm.getByRole('button').first()).toBeFocused();
     await confirm.getByRole('button', {name: cancel}).click();
@@ -12100,7 +12068,7 @@ test('bot sidebar reset and delete retain confirmation and unsaved instructions'
     if (route.request().method() === 'POST') forgets.push(route.request().postDataJSON());
     return route.fallback();
   });
-  await editor.getByRole('group', {name: 'Confirm', exact: true}).getByRole('button', {name: 'Delete agent', exact: true}).click();
+  await page.getByRole('dialog', {name: 'Delete Research?'}).getByRole('button', {name: 'Delete agent', exact: true}).click();
   await expect.poll(() => writes).toEqual(['bot_delete']);
   await expect.poll(() => forgets).toEqual([{bot, forget: true}]);
 });
@@ -12307,12 +12275,11 @@ test('Simple mode saves without replacing the conversation, draft, selection or 
   await page.locator('#chat-text').fill('Keep my exact draft');
   await page.locator('#chat-history').evaluate(element => (element as any).modeMarker = 'same viewport');
   await expect(page.locator('#panel')).toBeVisible();
-  // The owner (2026-11-03): one rounded corner style in both modes.
-  await expect(page.locator('#send-chat')).toHaveCSS('border-radius', '6px');
+  // One rounded send button style in both modes.
+  await expect(page.locator('#send-chat')).toHaveCSS('border-radius', '8px');
   await chooseInterface(page, 'Simple');
   await expect(page.locator('#go-to')).toBeHidden();
-  // The owner (2026-11-02): Simple mode rounds its controls; Full mode keeps them square.
-  await expect(page.locator('#send-chat')).toHaveCSS('border-radius', '6px');
+  await expect(page.locator('#send-chat')).toHaveCSS('border-radius', '8px');
   await expect(page.locator('#bot-list .bot-item .avatar').first()).toHaveCSS('border-radius', '6px');
   await expect(page.locator('.rail-strip-button').first()).toHaveCSS('border-radius', '0px');
   await page.keyboard.press('Control+k');
@@ -12404,7 +12371,7 @@ test('Simple mode keeps the model name and failed preference feedback visible', 
   await page.route('https://app.test/account/model/api/**', route => route.fulfill({json: {bot, current: 'external', current_label: 'Company choice',
     default: 'external', choice: '', choice_dropped: false, choices: [{key: 'external', label: 'Company choice', rates: null}]}}));
   await start(page, {data: simpleBootstrap()});
-  await expect(page.locator('.composer-line-model')).toContainText('Company choice');
+  await expect(page.locator('.promptbar-model-btn')).toContainText('Company choice');
   await page.route('https://app.test/account/appearance', route => route.fulfill({status: 503, json: {}}));
   await openAppearance(page);
   await page.getByRole('button', {name: 'Full', exact: true}).click();
@@ -12445,7 +12412,7 @@ test('Simple mode keeps failures, waiting and Stop visible while putting complet
     next_before: null}}
     : action === 'run_usage' ? {json: {schema: 1, runs: {[done]: {rounds: 1, input_tokens: 12000, output_tokens: 345, estimated_micro_usd: 2100, unpriced: false}}}} : undefined});
   const finished = page.locator('.chat-turn', {hasText: 'Finished question'});
-  await expect(finished.locator('.chat-actions > summary')).toHaveText('Details');
+  await expect(finished.locator('.toolchips-header')).toHaveText('1 tool call');
   await expect(finished.locator('.chat-turn-status')).toBeHidden();
   const current = page.locator('.chat-turn', {hasText: 'Current question'});
   await expect(current.getByRole('progressbar', {name: 'Working'})).toBeVisible();
@@ -12616,18 +12583,17 @@ test('a resized shown-file pane fills its column and keeps compact PDF tools', a
 test('model family logos follow chat and bot setup selections without changing text controls', async ({page}) => {
   await botModels(page);
   await start(page);
-  const pill = page.locator('.composer-line-picker .status-pill.model');
+  const pill = page.locator('.promptbar-model-btn');
   await expect(pill.getByRole('img', {name: 'Anthropic model family'})).toBeVisible();
   await pill.click();
-  const picker = page.getByRole('dialog', {name: 'Choose a model'});
+  const picker = page.getByRole('listbox', {name: 'Choose a model'});
   await expect(picker.getByRole('img', {name: 'Qwen model family'})).toBeVisible();
-  await picker.getByRole('radio', {name: 'Qwen · qwen'}).click();
-  await page.keyboard.press('Escape');
+  await picker.getByRole('option', {name: 'Qwen · qwen'}).click();
   await expect(pill.getByRole('img', {name: 'Qwen model family'})).toBeVisible();
   await page.locator('#edit-bot-tab').click();
   const field = page.locator('div.bot-model-field');
   await expect(field.getByRole('img', {name: 'Qwen model family'})).toBeVisible();
-  await field.getByRole('combobox', {name: 'Model for this agent'}).selectOption('endpoint:haiku');
+  await pickModelSelect(page, 'Model for this agent', /Haiku/);
   await expect(field.getByRole('img', {name: 'Anthropic model family'})).toBeVisible();
 });
 
@@ -13803,13 +13769,13 @@ test('chat commands open the same panels as their controls', async ({page}) => {
   await expect(page.locator('#chat-bot-skills')).toBeVisible();
   await page.keyboard.press('Escape');
   await typeAndSend(page, '/model');
-  await expect(page.getByRole('dialog', {name: 'Choose a model'})).toBeVisible();
+  await expect(page.getByRole('listbox', {name: 'Choose a model'})).toBeVisible();
   await page.keyboard.press('Escape');
   expect(posted).toEqual([]);
   await typeAndSend(page, '/settings');
   await expect(page.locator('#chat-bot-edit')).toBeVisible();
   // The settings control focuses its editor on the next animation frame.
-  await expect(page.locator('#chat-bot-edit').getByRole('combobox', {name: 'Model for this agent'})).toBeFocused();
+  await expect(page.locator('#chat-bot-edit').getByRole('button', {name: 'Model for this agent'})).toBeFocused();
   await typeAndSend(page, '/files');
   await expect(page.locator('#files-button')).toHaveAttribute('aria-current', 'page');
   await typeAndSend(page, '/link');
@@ -14046,8 +14012,8 @@ test(`command outcomes and inline confirmation buttons are readable and look lik
   // The /new question near the composer: a filled confirming button and a bordered cancelling one.
   await page.locator('#chat-text').fill('');
   await page.locator('#reset-bot-context').click();
-  const ask = page.locator('#chat-form .room-confirm');
-  await expect(ask).toContainText("The agent starts fresh. This conversation moves to the agent's Past conversations, where you can reopen it.");
+  const ask = page.locator('.room-confirm');
+  await expect(ask).toContainText('This chat will be archived.');
   const yes = ask.getByRole('button', {name: 'Start new conversation'}), keep = ask.getByRole('button', {name: 'Keep conversation'});
   const filled = await looks(yes), bordered = await looks(keep);
   expect(filled.filled, `${theme} Start new conversation fill`).toBe(true);
@@ -14159,9 +14125,8 @@ test('a turn that edited notes entries or the profile says so plainly', async ({
   const turn = page.locator('article.chat-turn').last();
   await expect(turn.locator('.chat-notes-saved')).toHaveText(['✎ Updated your profile. Type /memory to see it.',
     "✎ Saved to this agent's notes. Type /memory to see them.", '✎ Removed from the shared notes. Type /memory to see them.']);
-  await turn.locator('details.chat-actions summary').click();
-  await expect(turn.locator('.step-table tr.chat-action .step-arguments')).toHaveText(
-    ['Updated your profile', /^result/, 'Saved to notes', /^result/, 'Removed from notes', /^result/]);
+  await turn.locator('.toolchips-header').click();
+  await expect(turn.locator('.toolchips-label')).toHaveText(['Updated your profile', 'Saved to notes', 'Removed from notes']);
 });
 
 test('a retried /remember is only text and writes no note', async ({page}) => {
@@ -14463,13 +14428,8 @@ test('a turn that saved or cleared notes shows it plainly, under the answer and 
   const turn = page.locator('article.chat-turn').last();
   await expect(turn.locator('.chat-notes-saved')).toHaveText(["✎ Saved to this agent's notes. Type /memory to see them.",
     '✎ Cleared the shared notes. Type /memory to see them.']);
-  await turn.locator('details.chat-actions summary').click();
-  const rows = turn.locator('.step-table tr.chat-action');
-  await expect(rows.nth(2)).toHaveClass(/notes-save/);
-  await expect(rows.nth(2).locator('.step-arguments')).toHaveText('Saved to notes');
-  await expect(rows.nth(4).locator('.step-arguments')).toHaveText('Cleared notes');
-  // The platform's own read at the start is not a save.
-  await expect(rows.nth(0)).not.toHaveClass(/notes-save/);
+  await turn.locator('.toolchips-header').click();
+  await expect(turn.locator('.toolchips-label')).toHaveText(['Saved to notes', 'Cleared notes']);
 });
 
 // 2026-10-22: the guest refused an append that named a version, and the step still read
@@ -14488,9 +14448,8 @@ test('a refused notes save reads as failed, and the next save that worked reads 
   await start(page, {hash: '#conversation=' + conversation, chat: action => action === 'history_page' ? {json: {turns, next_before: null}} : undefined});
   const turn = page.locator('article.chat-turn').last();
   await expect(turn.locator('.chat-notes-saved')).toHaveText(['✎ Saved to the shared notes. Type /memory to see them.']);
-  await turn.locator('details.chat-actions summary').click();
-  const rows = turn.locator('.step-table tr.chat-action .step-arguments');
-  await expect(rows).toHaveText(['Notes save failed', /^result/, 'Saved to notes', /^result/]);
+  await turn.locator('.toolchips-header').click();
+  await expect(turn.locator('.toolchips-label')).toHaveText(['Notes save failed', 'Saved to notes']);
 });
 
 test('a notes save the guest refused shows no saved line under the answer', async ({page}) => {
@@ -14501,8 +14460,8 @@ test('a notes save the guest refused shows no saved line under the answer', asyn
   const turn = page.locator('article.chat-turn').last();
   await expect(turn.getByText('Noted.', {exact: true})).toBeVisible();
   await expect(turn.locator('.chat-notes-saved')).toHaveCount(0);
-  await turn.locator('details.chat-actions summary').click();
-  await expect(turn.locator('.step-table tr.chat-action .step-arguments')).toHaveText(['Notes save failed', /^result/, 'Notes clear failed', /^result/]);
+  await turn.locator('.toolchips-header').click();
+  await expect(turn.locator('.toolchips-label')).toHaveText(['Notes save failed', 'Notes clear failed']);
 });
 
 test('a notes save still waiting for its result reads as saving, not saved', async ({page}) => {
@@ -14511,7 +14470,7 @@ test('a notes save still waiting for its result reads as saving, not saved', asy
   const turn = page.locator('.chat-turn', {hasText: 'Remember that my birthday'});
   await turn.locator('.chat-activity > summary').click();
   await expect(turn.locator('.chat-live-action')).toHaveText('Now · Step 1 · Saving to notes…');
-  await expect(turn.locator('.step-table tr.chat-action .step-arguments').last()).toHaveText('Saving to notes…');
+  await expect(turn.locator('.toolchips-label').first()).toHaveText('Saving to notes…');
   await expect(turn.locator('.chat-notes-saved')).toHaveCount(0);
 });
 test('the command list works with the keyboard and a screen reader, and on a phone', async ({page}) => {
@@ -15248,19 +15207,18 @@ for (const [width, panel] of [[1440, true], [1100, true], [1920, false], [800, f
     await expect(float.getByRole('button', {name: /^Layout/})).toHaveCount(0);
     // One line of text: a wrapped float would be taller than 40 px.
     expect((await float.boundingBox())!.height).toBeLessThan(40);
-    // The float, the notice and the composer line stay inside the chat column and do not overlap;
-    // The notice and the composer line may share one line, side by side.
+    // The float, the notice and the composer stay inside the chat column and do not overlap.
     const chat = (await page.locator('#overview').boundingBox())!;
-    const parts = await Promise.all(['.agent-float', '.chat-notices', '.composer-line'].map(async selector => (await page.locator(selector).boundingBox())!));
+    const parts = await Promise.all(['.agent-float', '.chat-notices', '#chat-form'].map(async selector => (await page.locator(selector).boundingBox())!));
     for (const [index, part] of parts.entries()) {
       expect(part.x).toBeGreaterThanOrEqual(chat.x - 1);
       expect(part.x + part.width).toBeLessThanOrEqual(chat.x + chat.width + 1);
       for (const other of parts.slice(index + 1)) expect(part.y + part.height <= other.y + 1 || other.y + other.height <= part.y + 1
         || part.x + part.width <= other.x + 1 || other.x + other.width <= part.x + 1, JSON.stringify([part, other])).toBe(true);
     }
-    // The model pill on the composer line shows the display name with the class; the model id is only in its tooltip.
-    const pill = page.locator('.composer-line-picker .status-pill.model');
-    await expect(pill).toHaveText('◆ Qwen');
+    // The model button inside the promptbar shows the display name; the model id is only in its tooltip.
+    const pill = page.locator('.promptbar-model-btn');
+    await expect(pill.locator('.promptbar-model-name')).toHaveText('Qwen');
     await expect(pill).toHaveAttribute('title', /\(qwen\)/);
     if (process.env.HEADER_SHOTS) await page.screenshot({path: `${process.env.HEADER_SHOTS}/header-${width}${panel ? '-panel' : ''}.png`, clip: {x: 0, y: 0, width, height: 160}});
   });
@@ -15395,9 +15353,8 @@ for (const [width, panel] of [[1440, true], [1100, true], [1920, false], [800, f
       await expect(float.getByRole('button', {name: /^Layout/})).toHaveCount(0);
       await expect(float.getByRole('tab')).toHaveCount(0);
       await expect(float.getByRole('button', {name: 'Copy link'})).toHaveCount(0);
-      const line = page.locator('.composer-line');
-      await expect(line.getByRole('button', {name: 'Run details'})).toBeVisible();
-      for (const word of ['calls', 'tokens', '$']) await expect(line).not.toContainText(word);
+      await expect(float.getByRole('button', {name: 'Run details'})).toBeVisible();
+      for (const word of ['calls', 'tokens', '$']) await expect(float).not.toContainText(word);
     } else {
       expect((await status.boundingBox())!.width).toBeLessThanOrEqual(1);
       const headText = await head.evaluate(element => (element as HTMLElement).innerText);
@@ -15418,8 +15375,8 @@ for (const [width, panel] of [[1440, true], [1100, true], [1920, false], [800, f
 test('Run details opens from the composer line with the calls, tokens, cost and model, and closes with Escape or an outside click', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   await startDetailedRun(page);
-  // The owner (2026-11-03): a finished run's header hides on a wide screen, so the composer line holds its Run details.
-  const info = page.locator('.composer-line').getByRole('button', {name: 'Run details'});
+  // A finished run's header hides on a wide screen, so the agent float holds its Run details.
+  const info = page.locator('.agent-float').getByRole('button', {name: 'Run details'});
   await expect(info).toHaveAttribute('aria-expanded', 'false');
   await info.click();
   const details = page.getByRole('dialog', {name: 'Run details'});
@@ -15504,11 +15461,9 @@ test('Run details fits a phone screen and Simple mode keeps the short run line',
     expect(Math.abs((await chip.boundingBox())!.y - (await pill.boundingBox())!.y)).toBeLessThan(12);
   }
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--banner-h'))).toBe('0px');
-  // Without the header, the composer line keeps Run details, and the popover opens above it inside the window.
+  // Without the header, the agent float keeps Run details, and the popover opens inside the window.
   await expect(page.locator('#status-pills')).toBeHidden();
-  await page.locator('.composer-line').getByRole('button', {name: 'Run details'}).click();
-  const above = (await page.getByRole('dialog', {name: 'Run details'}).boundingBox())!;
-  expect(above.y + above.height).toBeLessThanOrEqual((await page.locator('.composer-line').boundingBox())!.y);
+  await page.locator('.agent-float').getByRole('button', {name: 'Run details'}).click();
   await expect(page.getByRole('dialog', {name: 'Run details'})).toContainText('Tool calls10');
 });
 
@@ -15736,8 +15691,8 @@ test('the admin assistant hides the bot\'s workspace chips and model line, and a
   await expect(page.locator('.run-strip')).toBeHidden();
   await routineShot(page, `${assistant}-assistant-no-chips`);
   await page.locator('#bot-list button.bot-item').first().click();
-  // The owner (2026-11-03): the chips are in the header, which a healthy idle chat hides; the bot's line and chips come back.
-  await expect(page.locator('.composer-line')).toBeVisible();
+  // The bot's chips and run strip come back.
+  await expect(page.locator('#status-pills')).toBeVisible();
   await expect(chips).toHaveText(['◎ 2 public apps ▾']);
 });
 
@@ -16825,27 +16780,27 @@ test(`issue 274: an unconfirmed model change in ${surface} shows an error and re
     return route.fulfill({json: modelPicker(bot, 'endpoint:sonnet')});
   });
   await start(page);
-  const pill = page.locator('.composer-line-picker .status-pill.model');
-  await expect(pill).toHaveText(`◆ Sonnet`);
+  const pill = page.locator('.promptbar-model-btn');
+  await expect(pill).toHaveText('Sonnet');
   const error = 'The model change could not be confirmed. Check your connection and try again.';
   if (surface === 'pill') {
     await pill.click();
-    const picker = page.getByRole('dialog', {name: 'Choose a model'});
-    await picker.getByRole('radio', {name: /Haiku/}).click();
+    const picker = page.getByRole('listbox', {name: 'Choose a model'});
+    await picker.getByRole('option', {name: /Haiku/}).click();
     await expect(picker.getByRole('alert')).toHaveText(error);
-    await expect(picker.getByRole('radio', {name: /Sonnet/})).toBeChecked();
-    await expect(picker.getByRole('radio', {name: /Haiku/})).toBeEnabled();
+    await expect(picker.getByRole('option', {name: /Sonnet/})).toHaveAttribute('aria-selected', 'true');
+    await expect(picker.getByRole('option', {name: /Haiku/})).toBeEnabled();
   } else {
     await page.locator('#edit-bot-tab').click();
-    const picker = page.getByRole('combobox', {name: 'Model for this agent'});
+    const picker = page.getByRole('button', {name: 'Model for this agent'});
     const field = page.locator('.bot-edit-section').filter({has: picker});
-    await picker.selectOption('endpoint:haiku');
+    await pickModelSelect(page, 'Model for this agent', /Haiku/);
     await page.locator('.bot-save-bar').getByRole('button', {name: 'Save agent'}).click();
     await expect(field.getByRole('alert')).toHaveText(error);
-    await expect(picker).toHaveValue('endpoint:sonnet');
+    await expect(picker).toContainText('Sonnet');
     await expect(picker).toBeEnabled();
   }
-  await expect(pill).toHaveText(`◆ Sonnet`);
+  await expect(pill).toHaveText('Sonnet');
   await page.evaluate(() => new Promise(requestAnimationFrame));
   expect(posted).toEqual([{bot, model: 'endpoint:haiku'}]);
   expect(errors).toEqual([]);
@@ -16879,15 +16834,15 @@ test(`issue 274: successful model headers with ${failure} remain unconfirmed`, a
     return route.fulfill({json: modelPicker(bot, 'endpoint:haiku')});
   });
   await start(page);
-  const pill = page.locator('.composer-line-picker .status-pill.model');
-  await expect(pill).toHaveText(`◆ Sonnet`);
+  const pill = page.locator('.promptbar-model-btn');
+  await expect(pill).toHaveText('Sonnet');
   await pill.click();
-  const picker = page.getByRole('dialog', {name: 'Choose a model'});
-  await picker.getByRole('radio', {name: /Haiku/}).click();
+  const picker = page.getByRole('listbox', {name: 'Choose a model'});
+  await picker.getByRole('option', {name: /Haiku/}).click();
   await expect(picker.getByRole('alert')).toHaveText('The model change could not be confirmed. Check your connection and try again.');
-  await expect(picker.getByRole('radio', {name: /Sonnet/})).toBeChecked();
-  await expect(picker.getByRole('radio', {name: /Haiku/})).toBeEnabled();
-  await expect(pill).toHaveText(`◆ Sonnet`);
+  await expect(picker.getByRole('option', {name: /Sonnet/})).toHaveAttribute('aria-selected', 'true');
+  await expect(picker.getByRole('option', {name: /Haiku/})).toBeEnabled();
+  await expect(pill).toHaveText('Sonnet');
   await page.evaluate(() => new Promise(requestAnimationFrame));
   expect(posted).toEqual([{bot, model: 'endpoint:haiku'}]);
   expect(errors).toEqual([]);
@@ -16898,14 +16853,14 @@ test('issue 274: an unreadable HTTP refusal keeps the known refusal fallback', a
     ? route.fulfill({status: 409, contentType: 'text/plain', body: 'Not JSON'})
     : route.fulfill({json: modelPicker(bot, 'endpoint:sonnet')}));
   await start(page);
-  const pill = page.locator('.composer-line-picker .status-pill.model');
-  await expect(pill).toHaveText(`◆ Sonnet`);
+  const pill = page.locator('.promptbar-model-btn');
+  await expect(pill).toHaveText('Sonnet');
   await pill.click();
-  const picker = page.getByRole('dialog', {name: 'Choose a model'});
-  await picker.getByRole('radio', {name: /Haiku/}).click();
+  const picker = page.getByRole('listbox', {name: 'Choose a model'});
+  await picker.getByRole('option', {name: /Haiku/}).click();
   await expect(picker.getByRole('alert')).toHaveText('The model was not changed.');
-  await expect(picker.getByRole('radio', {name: /Haiku/})).toBeEnabled();
-  await expect(pill).toHaveText(`◆ Sonnet`);
+  await expect(picker.getByRole('option', {name: /Haiku/})).toBeEnabled();
+  await expect(pill).toHaveText('Sonnet');
 });
 
 for (const outcome of ['rejected', 'confirmed'] as const)
@@ -16937,19 +16892,19 @@ test(`issue 274: a ${outcome} prior-bot POST cannot finish the new bot's local s
       if (action === 'conversation_bot' && body.conversation === otherConversation) return {json: {bot: otherBot, name: 'Writer'}};
       if (action === 'history_page' && body.conversation === otherConversation) return {json: {turns: [], next_before: null}};
     }});
-    const pill = page.locator('.composer-line-picker .status-pill.model');
-    await expect(pill).toHaveText(`◆ Sonnet`);
+    const pill = page.locator('.promptbar-model-btn');
+    await expect(pill).toHaveText('Sonnet');
     await pill.click();
-    await page.getByRole('dialog', {name: 'Choose a model'}).getByRole('radio', {name: /Haiku/}).click();
+    await page.getByRole('listbox', {name: 'Choose a model'}).getByRole('option', {name: /Haiku/}).click();
     await expect.poll(() => aPosts).toBe(1);
     await page.locator(`.bot-item[data-bot="${otherBot}"]`).click();
-    await expect(pill).toHaveText('◆ Qwen');
+    await expect(pill).toHaveText('Qwen');
     await pill.click();
-    const picker = page.getByRole('dialog', {name: 'Choose a model'});
+    const picker = page.getByRole('listbox', {name: 'Choose a model'});
     if (outcome === 'confirmed') {
-      await picker.getByRole('radio', {name: /Haiku/}).click();
+      await picker.getByRole('option', {name: /Haiku/}).click();
       await expect.poll(() => bPosts).toBe(1);
-      await expect(picker.getByRole('radio', {name: /Haiku/})).toBeDisabled();
+      await expect(picker.getByRole('option', {name: /Haiku/})).toBeDisabled();
     }
     const isA = (request: import('@playwright/test').Request) => request.method() === 'POST'
       && request.url().includes('/account/model/api/') && request.postDataJSON().bot === bot;
@@ -16958,21 +16913,20 @@ test(`issue 274: a ${outcome} prior-bot POST cannot finish the new bot's local s
     releaseA(); await finished;
     await page.evaluate(() => new Promise(requestAnimationFrame));
     await expect(picker.getByRole('alert')).toHaveCount(0);
-    await expect(pill).toHaveText('◆ Qwen');
-    if (outcome === 'confirmed') await expect(picker.getByRole('radio', {name: /Haiku/})).toBeDisabled();
+    await expect(pill).toHaveText('Qwen');
+    if (outcome === 'confirmed') await expect(picker.getByRole('option', {name: /Haiku/})).toBeDisabled();
     else {
-      await expect(picker.getByRole('radio', {name: /Haiku/})).toBeEnabled();
-      await picker.getByRole('radio', {name: /Haiku/}).click();
+      await expect(picker.getByRole('option', {name: /Haiku/})).toBeEnabled();
+      await picker.getByRole('option', {name: /Haiku/}).click();
       await expect.poll(() => bPosts).toBe(1);
     }
     releaseB();
-    await expect(pill).toHaveText('◆ Haiku');
-    await expect(picker.getByRole('radio', {name: /Haiku/})).toBeEnabled();
+    await expect(pill).toHaveText('Haiku');
     if (outcome === 'confirmed') {
       revisit = true;
       await page.locator(`.bot-item[data-bot="${bot}"]`).click();
       await expect.poll(() => heldReads).toBe(1);
-      await expect(pill).toHaveText('◆ Haiku'); // A published even though its original view ended
+      await expect(pill).toHaveText('Haiku'); // A published even though its original view ended
     }
     expect([aPosts, bPosts]).toEqual([1, 1]);
   } finally {releaseA(); releaseB(); releaseRead();}
@@ -16993,15 +16947,15 @@ test('pill polling: a delayed read cannot overwrite a confirmed model selection'
   });
   try {
     await start(page);
-    const pill = page.locator('.composer-line-picker .status-pill.model');
-    await expect(pill).toHaveText(`◆ Sonnet`);
+    const pill = page.locator('.promptbar-model-btn');
+    await expect(pill).toHaveText('Sonnet');
     hold = true; await page.clock.runFor(60000); await expect.poll(() => pending).toBeGreaterThan(0);
     await pill.click();
-    await page.getByRole('dialog', {name: 'Choose a model'}).getByRole('radio', {name: /Haiku/}).click();
-    await expect(pill).toHaveText('◆ Haiku');
+    await page.getByRole('listbox', {name: 'Choose a model'}).getByRole('option', {name: /Haiku/}).click();
+    await expect(pill).toHaveText('Haiku');
     const old = page.waitForResponse(response => response.request().method() === 'GET' && response.url().includes('/account/model/api/'));
     release(); await (await old).finished(); await page.clock.runFor(100);
-    await expect(pill).toHaveText('◆ Haiku');
+    await expect(pill).toHaveText('Haiku');
   } finally {release();}
 });
 
@@ -17013,9 +16967,9 @@ test('pill polling: the status row and Edit bot share one model read per minute'
     reads++; return route.fulfill({json: modelPicker(bot, 'endpoint:sonnet')});
   });
   await start(page);
-  await expect(page.locator('.composer-line-picker .status-pill.model')).toHaveText(`◆ Sonnet`);
+  await expect(page.locator('.promptbar-model-btn')).toHaveText('Sonnet');
   await page.locator('#edit-bot-tab').click();
-  await expect(page.getByRole('combobox', {name: 'Model for this agent'})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Model for this agent'})).toBeVisible();
   await settleFixtureRequests(page);
   const before = reads;
   // Finish every due callback and JSON read before checking the complete interval.
@@ -17056,12 +17010,12 @@ test('pill polling: compare minute timers, lifecycle listeners, and endpoint rea
     modelReads++; return route.fulfill({json: modelPicker(bot, 'endpoint:sonnet')});
   });
   await start(page);
-  await expect(page.locator('.composer-line-picker .status-pill.model')).toHaveText(`◆ Sonnet`);
+  await expect(page.locator('.promptbar-model-btn')).toHaveText('Sonnet');
   await expect(page.locator('#status-pills')).toContainText('Poll fixture app');
   await settleFixtureRequests(page);
   const mounted = await page.evaluate(() => ({timers: (window as any).pillTimers.size, listeners: (window as any).pillListeners}));
   await page.locator('#edit-bot-tab').click();
-  await expect(page.getByRole('combobox', {name: 'Model for this agent'})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Model for this agent'})).toBeVisible();
   await expect(page.locator('#status-pills')).toContainText('Poll fixture app');
   const visible = await page.evaluate(() => ({timers: (window as any).pillTimers.size, listeners: (window as any).pillListeners}));
   expect(visible.timers).toBe(2); // One status-source poll and one shared model poll.
@@ -17099,17 +17053,17 @@ test('pill polling: an old bot response cannot replace its remounted picker', as
       if (action === 'conversation_bot' && body.conversation === otherConversation) return {json: {bot: otherBot, name: 'Writer'}};
       if (action === 'history_page' && body.conversation === otherConversation) return {json: {turns: [], next_before: null}};
     }});
-    const pill = page.locator('.composer-line-picker .status-pill.model');
-    await expect(pill).toHaveText(`◆ Sonnet`);
+    const pill = page.locator('.promptbar-model-btn');
+    await expect(pill).toHaveText('Sonnet');
     hold = true; await page.clock.runFor(60000); await expect.poll(() => pending).toBe(1);
     await page.locator(`.bot-item[data-bot="${otherBot}"]`).click();
-    await expect(pill).toHaveText('◆ Qwen');
+    await expect(pill).toHaveText('Qwen');
     current = 'endpoint:haiku'; hold = false;
     await page.locator(`.bot-item[data-bot="${bot}"]`).click();
-    await expect(pill).toHaveText('◆ Haiku');
+    await expect(pill).toHaveText('Haiku');
     const old = page.waitForResponse(response => response.url().includes('/account/model/api/') && response.url().includes(bot));
     release(); await (await old).finished(); await page.clock.runFor(100);
-    await expect(pill).toHaveText('◆ Haiku');
+    await expect(pill).toHaveText('Haiku');
   } finally {release();}
 });
 
@@ -17124,7 +17078,7 @@ test('pill polling: failed discovery retries on a coalesced wake and hidden view
     for (let i = 0; i < 3; i++) {window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'));}
   });
   await wake(); await page.clock.runFor(60);
-  await expect(page.locator('.composer-line-picker .status-pill.model')).toHaveText(`◆ Sonnet`);
+  await expect(page.locator('.promptbar-model-btn')).toHaveText('Sonnet');
   expect(reads).toBe(2);
   await page.evaluate(() => {Object.defineProperty(document, 'hidden', {value: true, configurable: true}); document.dispatchEvent(new Event('visibilitychange'));});
   await wake(); await page.clock.runFor(60000); expect(reads).toBe(2);

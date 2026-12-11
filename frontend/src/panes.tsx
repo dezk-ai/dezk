@@ -16,6 +16,8 @@ import {useComputer} from './computer-state';
 import {sha256Hex} from './file-bytes';
 import {NotesView} from './workspace-notes';
 import {StepTable} from './turn';
+import {saidTime} from './speaker';
+import {costLabel, durationLabel, runModelLabel, tokenLabel, useRunUsage} from './run-usage';
 import {ActivityView} from './activity-view';
 import {AppPane, appTitle, useApps} from './app-pane';
 import {PagePane, pageTitle, usePageTitles} from './page-preview';
@@ -30,7 +32,9 @@ import {pageReader} from './page-reader';
 export {publishTurns, useTurns} from './turns-store';
 
 type Version = ShownFile & {message: string};
-type StepsTurn = Turn & {text?: string; state?: string; outcome?: string; shown?: ShownFile[];
+type StepsTurn = Turn & {text?: string; state?: string; outcome?: string; run?: string;
+  started_at?: number | null; finished_at?: number | null; failure?: {message: string; code: string};
+  shown?: ShownFile[];
   attachments?: {id?: string; name: string; size: number}[];
   actions?: {type?: string; round: number; name: string; origin: string; text: string; truncated?: boolean}[]};
 
@@ -426,13 +430,22 @@ function StepsPane({pane, turns: live}: {pane: Extract<PaneSpec, {kind: 'steps'}
   const moment = useMoment();
   const {turns, open} = turnsAt(live, moment);
   const turn = (pane.message ? turns.find(item => item.message === pane.message) : turns[turns.length - 1]) as StepsTurn | undefined;
+  const running = !!turn && (['queued', 'admitted'].includes(turn.state || '') || open.has(turn.message));
+  const usage = useRunUsage(turn?.run, !!turn && !running);
   if (!turn) return <div className="pane-body"><p className="muted">{moment !== null && pane.message ? 'This turn had not started at this moment.' : 'No turn to show yet.'}</p></div>;
   const steps = stepsAt(live, turn.message, turn.actions || [], moment);
-  const running = ['queued', 'admitted'].includes(turn.state || '') || open.has(turn.message);
+  const asked = saidTime(turn.started_at), answered = saidTime(turn.finished_at);
+  const took = turn.started_at && turn.finished_at ? durationLabel(turn.finished_at - turn.started_at) : '';
+  const spent = usage ? [tokenLabel(usage.input_tokens + usage.output_tokens), costLabel(usage), runModelLabel(usage)].filter(Boolean).join(' · ') : '';
+  const meta = [took, spent].filter(Boolean).join(' · ');
   return <div className="pane-body pane-steps">
     <p className="muted small">{turn.text ? `“${turn.text.length > 120 ? turn.text.slice(0, 120) + '…' : turn.text}”` : 'The latest turn'}{running ? ' · working' : ''}</p>
-    {!steps.length ? <p className="muted">{running ? 'No steps yet.' : 'No steps were recorded for this turn.'}</p>
+    {asked && <p className="muted small num chat-turn-times">Asked <time dateTime={asked.iso}>{asked.text}</time>
+      {answered && <> · answered <time dateTime={answered.iso}>{answered.text}</time></>}</p>}
+    {meta && <p className="muted small num">{meta}</p>}
+    {!steps.length ? <p className="muted">{running ? 'No tool calls yet.' : 'No tool calls were recorded for this turn.'}</p>
       : <StepTable steps={steps} current={running ? steps.length - 1 : -1}/>}
+    {turn.failure?.code && turn.outcome !== 'completed' && <p className="muted small chat-failure-code">Code for support: <code>{turn.failure.code}</code></p>}
   </div>;
 }
 
@@ -529,7 +542,7 @@ function title(pane: PaneSpec, turns: Turn[], choices?: PaneChoices) {
   if (pane.kind === 'notes') return 'Notes';
   if (pane.kind === 'skill') return skillPaneTitle(pane.name);
   if (pane.kind === 'file') return pane.path;
-  if (pane.kind === 'steps') return 'Steps';
+  if (pane.kind === 'steps') return 'Tool Calls';
   if (pane.kind === 'sources') return 'Sources';
   if (pane.kind === 'empty') return 'Empty pane';
   if (pane.kind === 'attachment') return (turns.find(turn => turn.message === pane.message) as StepsTurn | undefined)?.attachments?.find(file => file.id === pane.attachment)?.name || 'Attached file';
@@ -688,14 +701,11 @@ export function Panes({state, csrf, choices = {rooms: [], activity: false}}: {st
     } : undefined}
     style={{gridTemplateColumns: tracks.map(value => `minmax(0, ${value / total * tracks.length}fr)`).join(' ')}}>
     {visible.map((pane, column) => { const index = state.panes.indexOf(pane); const name = title(pane, turns, choices);
-      // A pane that follows this chat's conversation carries the chat's link group badge, A.
-      const linked = ['file', 'version', 'attachment', 'steps'].includes(pane.kind);
       return <article key={index} className={'pane pane-' + pane.kind} aria-label={`Pane: ${name}`}
       onPointerDown={() => state.look(index)} onFocusCapture={() => state.look(index)}>
       {split && <Splitter state={state} column={column + 1} label={`Resize ${column ? title(visible[column - 1], turns, choices) : 'the chat'} and ${name}`}/>}
       <header className="pane-head">
         {!state.room && !state.popout && <button type="button" className="secondary small-button" onClick={() => state.close(index)}>← Back to the chat</button>}
-        {linked && <span className="pane-link-badge num" title="Linked to the chat: this pane follows its conversation and the timeline" aria-label="Linked to the chat">A</span>}
         {numbers[index] > 0 && !state.popout && <span className="pane-number num" aria-label={`File pane ${numbers[index]}`}>{numbers[index]}</span>}
         {pane.kind === 'files' && choices.files ? <FilesPaneTitle name={name} tabsInHead={split}/>
           : <strong className="pane-title" title={name}>{name}</strong>}

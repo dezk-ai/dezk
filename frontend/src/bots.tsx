@@ -13,7 +13,7 @@ import {ICONS, TEMPLATES, templateBlurb, templateInstructions, templateSkills} f
 const SHOWN_TEMPLATES = [...TEMPLATES].sort((a, b) => Number(b.name === 'Getting Started') - Number(a.name === 'Getting Started')
   || a.name.localeCompare(b.name, 'en'));
 import {BotIcon as Icon} from './bot-icon';
-import {BotModelField, ModelDetails, type ModelDraft, modelDraftChanged, optionText, PickerModelLogo, saveModelDraft, setBotModel, setCurrentBot, useCurrentBot, useModelPicker} from './model-pill';
+import {BotModelField, ModelDetails, type ModelDraft, modelDraftChanged, ModelSelect, saveModelDraft, setBotModel, setCurrentBot, useCurrentBot, useModelPicker} from './model-pill';
 import {PAST_EVENT} from './past-conversations';
 import {stopApp, useRunningApps, useSharedApps} from './app-pane';
 import {openBeside} from './panes';
@@ -258,6 +258,32 @@ export function AgentApps() {
 }
 /** A state that an extension marks on an agent in the rail (`bot.state`): its words in the row and in the agent's label. */
 type BotMark = {state: string; note: string};
+function BotRailIndicator({current, count}: {current: string | null; count: number}) {
+  const ref = useRef<HTMLLIElement>(null);
+  const [box, setBox] = useState<{left: number; top: number; height: number; accent: string; ready: boolean}>({left: 0, top: 0, height: 0, accent: '', ready: false});
+  useLayoutEffect(() => {
+    const list = ref.current?.parentElement;
+    if (!list) return;
+    const measure = () => {
+      const row = list.querySelector<HTMLElement>('li.bot-rail-row[data-current="true"]');
+      if (!row || !row.offsetHeight) { setBox(b => (b.height ? {...b, height: 0} : b)); return; }
+      setBox(prev => ({
+        left: row.offsetLeft,
+        top: row.offsetTop,
+        height: row.offsetHeight,
+        accent: row.dataset.accent || '',
+        ready: prev.height > 0 || prev.ready,
+      }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(list);
+    return () => ro.disconnect();
+  }, [current, count]);
+  return <li ref={ref} className={'bot-rail-indicator' + (box.ready ? ' is-ready' : '')} data-accent={box.accent || undefined} aria-hidden="true"
+    style={{height: box.height, transform: `translate3d(${box.left}px, ${box.top}px, 0)`, opacity: box.height > 0 ? 1 : 0}}/>;
+}
+
 function BotRailRow({bot, preview, current, mark, running = false, actions, disabled, reorder, apps = []}: {bot: Bot; preview: string; current: boolean; mark?: BotMark; running?: boolean; actions: BotActions; disabled: boolean; reorder?: Reorder; apps?: RailApp[]}) {
   const attention = !!mark;
   const [colleagues] = useColleagues(!!bot.shared);
@@ -423,8 +449,10 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
     {editable && <details className="bot-danger-zone" open={intent?.action === 'delete' || undefined}>
       <summary>Delete agent</summary>
       <p className="muted small">Stops this agent’s routines. Past conversations remain in history.</p>
-      <ConfirmButton key={intent?.action === 'delete' ? intent.sequence : 'delete'} initiallyOpen={intent?.action === 'delete'} label={deletion.busy ? 'Deleting…' : 'Delete agent'} className="danger" danger confirm="Delete agent" cancel="Keep agent"
-        disabled={busy || !!deletion.error} question={`Delete ${bot.name}? This stops its routines and removes it from your agent list. Past conversations remain in history. This cannot be undone.`}
+      <ConfirmButton key={intent?.action === 'delete' ? intent.sequence : 'delete'} initiallyOpen={intent?.action === 'delete'} modal
+        label={deletion.busy ? 'Deleting…' : 'Delete agent'} className="danger" danger confirm="Delete agent" cancel="Keep agent"
+        heading={`Delete ${bot.name}?`}
+        disabled={busy || !!deletion.error} question="This stops its routines and removes it from your agent list. Past conversations remain in history. This cannot be undone."
         onConfirm={() => void deletion.run(() => actions.mutate('bot_delete', {bot: bot.id}))}/>
       {deletion.error && <p role="alert">{deletion.error}</p>}
     </details>}
@@ -475,9 +503,9 @@ function BotEditor({actions, disabled}: {actions: BotActions; disabled: boolean}
       <label htmlFor="bot-instructions">Description / instructions</label>
       <textarea id="bot-instructions" name="instructions" aria-label="Agent instructions" rows={4} maxLength={8192} placeholder="Describe what this agent should do" value={instructions} disabled={busy} onChange={e => setInstructions(e.target.value)}/>
       <p className="muted small">These instructions are included in the agent’s prompt on each turn. You can view and edit them later.</p>
-      {choices && <label className="bot-model-field">Model<span className="model-picker-line"><PickerModelLogo picker={choices} modelKey={model || choices.default}/><select aria-label="Model for the new agent" value={model || choices.default} disabled={busy} onChange={e => setModel(e.target.value)}>
-        {choices.choices.map(choice => <option key={choice.key} value={choice.key}>{optionText(choice, choices.default)}</option>)}
-      </select></span></label>}
+      {choices && <div className="bot-model-field"><span className="muted small">Model</span>
+        <ModelSelect picker={choices} value={model || choices.default} disabled={busy}
+          ariaLabel="Model for the new agent" onChange={setModel}/></div>}
       {choices && <ModelDetails choice={choices.choices.find(choice => choice.key === (model || choices.default))}/>}
       {instructions === TEMPLATES.find(template => template.name === 'Data Scientist')?.instructions && <aside className="muted small" aria-label="Data Scientist computer">
         {/* docs/editions.md: an extension's slot text can replace this help. */}
@@ -623,6 +651,7 @@ export function mountBots(actions: BotActions) {
       {rail && createPortal(<>{matching.map(bot =>
         <BotRailRow key={bot.id} bot={bot} preview={previewOf(bot)} current={bot.id === state.current} mark={markOf(bot.id)}
           running={!!state.running?.includes(bot.id)} actions={actions} disabled={state.disabled} reorder={reorder(bot)} apps={appsBy.get(bot.id)}/>)}
+        <BotRailIndicator current={state.current} count={matching.length}/>
         {moved && <li className="visually-hidden" role="status">{moved}</li>}
         {botOrder.failed && <li className="muted small rail-no-match" role="alert">The new order could not be saved. Refresh before trying again.</li>}
         {query && !matching.length && conversationSearch.query !== filterQuery && <li className="muted small rail-no-match" role="status">No agents match “{filter.trim()}”.</li>}
