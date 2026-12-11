@@ -272,11 +272,12 @@ const day = (iso: string) => new Date(iso).toLocaleDateString([], {day: 'numeric
 function InvitationGroups({groups}: {groups: GroupChoice[]}) {
   const [selected, setSelected] = useState<string[]>([]);
   if (!groups.length) return null;
+  const active = selected.filter(id => groups.some(group => group.id === id));
   return <fieldset><legend>Initial groups (optional)</legend>
-    {selected.length > 0 && <input type="hidden" name="groups" value={JSON.stringify(selected)}/>}
+    {active.length > 0 && <input type="hidden" name="groups" value={JSON.stringify(active)}/>}
     <p className="muted small">Assigned when the person accepts, before their computer first starts.</p>
     {groups.map(group => <label className="check" key={group.id}>
-      <input type="checkbox" aria-label={`Initial group ${group.name}`} checked={selected.includes(group.id)}
+      <input type="checkbox" aria-label={`Initial group ${group.name}`} checked={active.includes(group.id)}
         onChange={event => setSelected(old => (event.target.checked ? [...old, group.id] : old.filter(id => id !== group.id)).sort())}/>{group.name}</label>)}
   </fieldset>;
 }
