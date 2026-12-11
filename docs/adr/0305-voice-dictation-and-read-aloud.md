@@ -1,7 +1,7 @@
 # ADR 0305: Voice Dictation on the Host and Read-Aloud in the Browser
 
 - Status: Accepted on 2026-12-09 by the product owner; the owner answered its open decisions on 2026-12-05 (section "Owner decisions"), and amended by the owner decisions of 2026-12-06 (section "Owner decisions of 2026-12-06")
-- Implementation: slices 1 and 2 are merged; slices 3 and 4 are not built (section "Slices")
+- Implementation: slices 1 and 2 are merged; slice 3 is dropped (owner, 2026-12-10); slice 4 is not built (section "Slices")
 - Date: 2026-12-05
 - Decision owners: Product owner, model and agent lane, control plane lane
 - Issue: An internal issue
@@ -282,7 +282,7 @@ They add to section 4 and do not change the other decisions.
 
 1. Dictation: company setting and endpoint choice, the composer microphone button, the host route and service with audit and allowance, browser read-aloud with "Auto-read replies" and the "Browser voices" setting, the microphone permission header.
 2. Provider speech output on the host for "Listen", with the same rules.
-3. Voice notes from Slack (ADR 0261) through the same service.
+3. Voice notes from Slack (ADR 0261) through the same service. Dropped by the owner on 2026-12-10: the scope of this record leaves out voice notes from connectors.
 4. A realtime conversation mode, only after a separate decision record.
 
 ## Rejected defaults
