@@ -50,9 +50,16 @@ def _roles(invitation):
 
 def pending_rows(organization_id, now=None):
     """The People tab's rows: no token digest, only what an administrator reads."""
-    rows = pending_invitations(organization_id, now).select_related('invited_by').order_by('created_at', 'id')
-    return [{'id': str(row.pk), 'email': row.email, 'roles': _roles(row), 'invited_by': display_name(row.invited_by),
-             'created_at': row.created_at.isoformat(), 'expires_at': row.expires_at.isoformat()} for row in rows[:200]]
+    from .models import Team
+    rows = list(pending_invitations(organization_id, now).select_related('invited_by').order_by('created_at', 'id')[:200])
+    group_ids = {gid for row in rows for gid in (row.groups or ())}
+    names = ({str(pk): name for pk, name in Team.objects.filter(
+        organization_id=organization_id, active=True, pk__in=group_ids).values_list('pk', 'name')}
+        if group_ids else {})
+    return [{'id': str(row.pk), 'email': row.email, 'roles': _roles(row),
+             'groups': [names[gid] for gid in (row.groups or ()) if gid in names],
+             'invited_by': display_name(row.invited_by),
+             'created_at': row.created_at.isoformat(), 'expires_at': row.expires_at.isoformat()} for row in rows]
 
 
 def revoke_invitation(actor, invitation_id, now=None, *, audit=True):

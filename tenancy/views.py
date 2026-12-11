@@ -225,7 +225,8 @@ def _assistant_bots(member):
 def selected(request):
     choices = memberships(request)
     identifier = request.session.get('company_membership')
-    return choices.filter(pk=identifier).first() if identifier else choices.order_by('created_at').first()
+    found = choices.filter(pk=identifier).first() if identifier else None
+    return found if found is not None else choices.order_by('created_at').first()
 
 
 def session_digest(request):
@@ -2120,7 +2121,7 @@ def people_invite(request):
     # module ``sign_in_provider``); the open edition has one sign-in, so it takes no such field.
     from control_plane.web_extensions import required_offered, view
     chooses = required_offered('sign_in_provider', 'invitation_password')
-    fields = {'csrfmiddlewaretoken','email','role','roles'} | ({'sign_in'} if chooses else set())
+    fields = {'csrfmiddlewaretoken','email','role','roles','groups'} | ({'sign_in'} if chooses else set())
     if set(request.POST)-fields or any(len(request.POST.getlist(k))!=1 for k in request.POST):
         return _people_done(request,'Invalid invitation fields.')
     password = view('sign_in_provider').invitation_password(request.POST.get('sign_in')) if chooses else False
@@ -2133,19 +2134,33 @@ def people_invite(request):
     if 'roles' in request.POST:
         try:roles=json.loads(request.POST['roles'])
         except (ValueError,TypeError):return _people_done(request,'Invalid invitation roles.')
+    groups = None
+    if 'groups' in request.POST:
+        try:groups=json.loads(request.POST['groups'])
+        except (ValueError,TypeError):return _people_done(request,'Invalid invitation groups.')
     # docs/editions.md: each listed role is one that this edition offers.
     chosen = roles if type(roles) is list else [role]
     if role not in ROLE_CATALOG - {Membership.Role.COMPANY_OWNER} or any(type(value) is str and not offers_role(value) for value in chosen):
         return _people_done(request, 'Choose one of the listed roles.')
+    email_raw = request.POST.get('email', '').strip().lower()
+    if email_raw and Membership.objects.exclude(status=Membership.Status.DELETED).filter(
+            organization=member.organization, user__email__iexact=email_raw).exists():
+        return _people_done(request, f'{email_raw} is already a member of this company.')
     try:
-        _, secret = issue_invitation(
-            organization=member.organization, actor=request.user, email=request.POST.get('email', ''),
-            expires_at=timezone.now() + timedelta(hours=24), role=role,roles=roles,
-            password=password)
+        from .invitations import pending_invitations
+        now = timezone.now()
+        with transaction.atomic():
+            if email_raw:
+                pending_invitations(member.organization_id, now).filter(
+                    email__iexact=email_raw).update(expires_at=now)
+            _, secret = issue_invitation(
+                organization=member.organization, actor=request.user, email=request.POST.get('email', ''),
+                expires_at=now + timedelta(hours=24), role=role, roles=roles,
+                password=password, groups=groups, now=now)
     except InvitationSignInDenied as error:
         return _people_done(request, str(error))
-    except EnrollmentDenied:
-        return _enrollment_denied_page(request)
+    except EnrollmentDenied as error:
+        return _people_done(request, str(error))
     invitation_url = request.build_absolute_uri(invitation_path(secret))
     invited_role = ', '.join(Membership.Role(value).label for value in roles) if roles else Membership.Role(role).label
     response = render(request, 'tenancy/invitation_created.html', {

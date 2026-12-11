@@ -130,8 +130,9 @@ An admin with People access can reset a computer in People; files erase, account
 ## Invite people and choose roles
 
 Company owners, Security administrators, and Company administrators can invite people.
-In People, open Invite a person, enter the email, choose roles, and select Create invitation.
+In People, open Invite a person, enter the email, choose roles and optional initial groups, and select Create invitation.
 Send the person the private sign-in link that People shows once; it works for 24 hours.
+Security administrators can assign initial groups so the member joins them before their computer first boots.
 People lists pending invitations and can revoke one. A Company administrator invites only Members.
 Give most people Member. Roles combine; add one only when a task needs it.
 Company administrator manages models, catalogs, people, and groups; Security administrator manages security, roles, and network access.

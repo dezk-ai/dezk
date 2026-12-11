@@ -253,6 +253,23 @@ class PeopleEditorTests(TestCase):
                                             confirm='m@example.test')))
         self.plain.refresh_from_db(); self.assertEqual(self.plain.status, Membership.Status.ACTIVE)
         self.assertIn('another security administrator', self.notice(self.post('people-status', membership=str(self.admin.pk), action='suspend')))
+        # Provisioned and setup memberships cannot be activated directly from People before onboarding completes.
+        for pending_status in (Membership.Status.PROVISIONED, Membership.Status.SETUP):
+            u = User.objects.create_user(username=f'pending-{pending_status}', password='x', email=f'{pending_status}@example.test')
+            m = Membership.objects.create(organization=self.company, user=u, status=pending_status)
+            msg = self.notice(self.post('people-status', membership=str(m.pk), action='reactivate'))
+            self.assertIn('complete sign-in setup', msg)
+            m.refresh_from_db()
+            self.assertEqual(m.status, pending_status)
+        # Stale company_membership in the session falls back to an active membership instead of returning None.
+        stale_browser = Client()
+        stale_browser.force_login(self.member_user)
+        s = stale_browser.session
+        s['company_membership'] = '00000000-0000-0000-0000-000000000099'
+        s.save()
+        home_page = stale_browser.get(reverse('home'))
+        self.assertEqual(home_page.status_code, 200)
+        self.assertEqual(home_page.context['selected'], self.plain)
 
     def suspended(self):
         self.post('people-status', membership=str(self.plain.pk), action='suspend')

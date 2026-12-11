@@ -4,6 +4,7 @@ from .capability_contract import Capability as C
 from .capabilities import role_summaries, for_roles, labels
 from .edition_features import offers_role
 from .invitations import invitation_sign_in, pending_rows
+from .models import Team
 
 
 def company_snapshot(context, user):
@@ -35,6 +36,10 @@ def company_snapshot(context, user):
             # docs/editions.md: only the roles that this edition offers.
             role_capabilities={role: names for role, names in role_summaries().items() if offers_role(role)},
             can_manage_roles=(C.ROLES in permissions), can_manage_sizes=(C.SIZES in permissions),
+            can_manage_groups=(C.SECURITY in permissions),
+            groups=([{'id': str(team.pk), 'name': team.name}
+                     for team in Team.objects.filter(organization=member.organization, active=True).order_by('name')]
+                    if C.SECURITY in permissions else []),
             # An extension gives the addresses of its own People actions at their places (the part 'people_actions' of
             # tenancy.bootstrap_view.extended); the open edition has none.
             actions=extended('people_actions', dict(

@@ -329,11 +329,12 @@ export function startComputer({again = false, quietSignIn = false} = {}): Promis
 }
 
 /* The start after a fresh sign-in. Right after a sign-in the Files edge can refuse with
- * 401 or 403 until it holds the new session (2026-11-02: 403 no-session), so a refused start is
- * tried again after 1, 3 and 8 seconds, then every 15 seconds, for up to 10 minutes, as the Files
- * session waits for a new sign-in; the chip shows Starting meanwhile. Any other refusal, or the time
- * limit, ends the start with its reason. Every attempt is checked by the edge; the retries grant nothing. */
-const signInPending = (status: number) => status === 401 || status === 403;
+ * 401 or 403 until it holds the new session (2026-11-02: 403 no-session), or 503 while
+ * the edge or node authority catches up, so a refused start is tried again after 1, 3 and
+ * 8 seconds, then every 15 seconds, for up to 10 minutes, as the Files session waits for
+ * a new sign-in; the chip shows Starting meanwhile. Any other refusal, or the time limit,
+ * ends the start with its reason. Every attempt is checked by the edge; the retries grant nothing. */
+const signInPending = (status: number) => status === 401 || status === 403 || status === 503;
 export const SIGN_IN_START_DELAYS = [1000, 3000, 8000], SIGN_IN_START_SLOW = 15000, SIGN_IN_START_WAIT = 10 * 60000;
 export async function startComputerAfterSignIn() {
   const deadline = performance.now() + SIGN_IN_START_WAIT;

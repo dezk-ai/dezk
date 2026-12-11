@@ -80,12 +80,36 @@ def invitation_digest(secret, *, now=None):
     return digest
 
 
+def _checked_groups(organization, groups):
+    """Validate optional initial group ids for an invitation."""
+    if groups is None:
+        return []
+    from uuid import UUID
+    from .models import Team
+    if type(groups) is not list or len(groups) > 500:
+        raise EnrollmentDenied('Choose active company groups.')
+    try:
+        ids = [str(UUID(value)) for value in groups]
+        if ids != groups or len(set(ids)) != len(ids):
+            raise ValueError
+    except (ValueError, TypeError, AttributeError):
+        raise EnrollmentDenied('Choose active company groups.') from None
+    if not ids:
+        return []
+    found = Team.objects.filter(organization=organization, active=True, pk__in=ids).count()
+    if found != len(ids):
+        raise EnrollmentDenied('Choose active company groups.')
+    return sorted(ids)
+
+
 @transaction.atomic
 def issue_invitation(*, organization, actor, email, expires_at, now=None, role=Membership.Role.MEMBER, roles=None,
-                     password=False):
+                     groups=None, password=False):
     """Return an invitation and its one-time secret after tenant-role checks.
     ``role`` is the membership the invitee lands in (ADR 0082); it must be one
     of the tenant roles, and the security administrator chose it.
+    ``groups`` is an optional list of active company group ids assigned when
+    the invitee joins; assigning initial groups requires security permission.
     ``password`` sends the invitee to the password page; only a company on the
     authenticator policy accepts it."""
     now = now or timezone.now()
@@ -110,6 +134,9 @@ def issue_invitation(*, organization, actor, email, expires_at, now=None, role=M
     chosen_roles = roles or [role]
     if set(chosen_roles)-{'member'} and not authorized.has_capability(C.ROLES,acting=True):
         raise EnrollmentDenied('Privileged invitation roles require role-management permission.')
+    chosen_groups = _checked_groups(organization, groups)
+    if chosen_groups and not authorized.has_capability(C.SECURITY, acting=True):
+        raise EnrollmentDenied('Assigning initial groups requires security administration permission.')
     # An extension's role that only its own workflow assigns is never invited.
     from .role_authoring import workflow_roles
     for workflow_role, refusal in workflow_roles().items():
@@ -135,7 +162,9 @@ def issue_invitation(*, organization, actor, email, expires_at, now=None, role=M
         invited_by=actor,
         expires_at=expires_at,
         role=INVITATION_ROLE_SET if roles is not None else role,
-        roles=roles or [],issued_role_revision=(authorized.role_revision if set(chosen_roles)-{'member'} else None),
+        roles=roles or [],
+        groups=chosen_groups,
+        issued_role_revision=(authorized.role_revision if (set(chosen_roles) - {'member'} or chosen_groups) else None),
         password_sign_in=password,
     )
     return invitation, secret
@@ -211,6 +240,44 @@ def _join(invitation, user, now):
         previous=replace_roles(membership,roles)
         MembershipRoleChange.objects.create(organization=membership.organization,membership=membership,actor=inviter,
             previous=previous,current=roles,revision=membership.role_revision)
+    if created and invitation.groups:
+        from publication.models import AuthorityRecord
+        from publication.services import reserve_authority_change
+        from .groups import _refuse_group_change, active_memberships
+        from .models import PolicyTeamMembership, Team
+        inviter = Membership.objects.select_for_update().filter(
+            organization=invitation.organization, user=invitation.invited_by,
+            status__in=acting_statuses()).first()
+        if (inviter is None or not inviter.has_capability(C.SECURITY, acting=True)
+                or (invitation.issued_role_revision is not None
+                    and inviter.role_revision != invitation.issued_role_revision)):
+            raise EnrollmentDenied('Invitation authority changed.')
+        teams = list(Team.objects.select_for_update().filter(
+            organization=invitation.organization, active=True, pk__in=invitation.groups).order_by('pk'))
+        for team in teams:
+            prior = sorted(str(value) for value in active_memberships(team, now).values_list('subject_id', flat=True))
+            if str(membership.pk) in prior:
+                continue
+            members = sorted(set(prior) | {str(membership.pk)})
+            try:
+                _refuse_group_change(invitation.organization_id, team, set(members), set(members), now)
+            except ValidationError:
+                raise EnrollmentDenied('Invitation group assignment is unavailable.') from None
+            record = reserve_authority_change(
+                organization_id=invitation.organization_id,
+                kind=AuthorityRecord.Kind.RESTRICTION,
+                payload={
+                    'schema': 1, 'operation': 'policy-group-update', 'actor': str(inviter.pk),
+                    'group': str(team.pk), 'previous_revision': team.revision,
+                    'previous_name': team.name, 'name': team.name,
+                    'previous_members': prior, 'members': members,
+                },
+            )
+            team.revision = record.revision
+            team.save(update_fields=['revision'])
+            PolicyTeamMembership.objects.create(
+                team=team, subject=membership, revision=record.revision, starts_at=now,
+            )
     if created and invitation.owner_setup:
         # The open first administrator exists before its owner set-up invitation (tenancy.first_administrator), so
         # only an extension's owner set-up makes a new member here (the named part ``security_page``).
@@ -253,19 +320,34 @@ def accept_password_invitation(secret, password, *, now=None):
             # password takes one.
             or (not invitation.password_sign_in and provider_name(invitation.organization))):
         raise EnrollmentDenied("Enrollment is unavailable.")
-    if User.objects.filter(email__iexact=invitation.email).exists():
+    existing_users = list(User.objects.select_for_update().filter(email__iexact=invitation.email))
+    if existing_users:
         # A Community Edition install's first administrator exists before the world serves;
         # its owner set-up invitation gives that account its first password, once.
         from .first_administrator import provisioned_owner
         membership = provisioned_owner(invitation)
-        if membership is None:
+        if membership is not None:
+            validate_password(password, membership.user)
+            membership.user.set_password(password)
+            membership.user.save(update_fields=["password"])
+            invitation.accepted_at, invitation.accepted_by = now, membership.user
+            invitation.save(update_fields=("accepted_at", "accepted_by"))
+            return Enrollment(membership.user, membership, Workspace.objects.get(subject=membership))
+        # ADR 0150: a deleted membership is a record, never resolved again. When every existing
+        # account for this address belongs only to deleted memberships, retire their passwords so
+        # a re-invited member can create a new account cleanly without password ambiguity.
+        has_deleted_only = all(
+            not old.is_staff and not old.is_superuser
+            and Membership.objects.filter(user=old, status=Membership.Status.DELETED).exists()
+            and not Membership.objects.filter(user=old).exclude(status=Membership.Status.DELETED).exists()
+            for old in existing_users
+        )
+        if not has_deleted_only:
             raise EnrollmentDenied("Enrollment is unavailable.")
-        validate_password(password, membership.user)
-        membership.user.set_password(password)
-        membership.user.save(update_fields=["password"])
-        invitation.accepted_at, invitation.accepted_by = now, membership.user
-        invitation.save(update_fields=("accepted_at", "accepted_by"))
-        return Enrollment(membership.user, membership, Workspace.objects.get(subject=membership))
+        for old in existing_users:
+            if old.has_usable_password():
+                old.set_unusable_password()
+                old.save(update_fields=["password"])
     user = User(username="member_" + secrets.token_hex(24), email=invitation.email)
     validate_password(password, user)
     user.set_password(password)
