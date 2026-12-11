@@ -12,9 +12,14 @@ from testing.edition_test_support import edge_route_part
 from .desktop_gateway import RELEASE_ASSET_CACHE, private_headers
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from desktop_edge import _assistant_action, edge_routes, mount_shell  # noqa: E402
+from control_plane.web_templates import VAD_ASSETS
+from desktop_edge import (  # noqa: E402
+    SHELL_RESPONSE_LIMIT, VAD_ASSET_RESPONSE_LIMITS, _assistant_action, edge_routes, mount_shell,
+)
 
 BUNDLE = b'console.log("release");\n' * 4000
+LARGE_VAD = b'v' * (SHELL_RESPONSE_LIMIT + 4096)
+RELEASE = 'release-0123456789abcdef0123456789abcdef'
 
 
 class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
@@ -42,6 +47,10 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
             return web.Response(body=b'x', content_type=kind, headers={'Access-Control-Allow-Origin': '*',
                                                                        'Cross-Origin-Resource-Policy': 'cross-origin'})
 
+        async def large_asset(request):
+            return web.Response(body=LARGE_VAD, content_type='application/octet-stream',
+                                headers={'Cache-Control': RELEASE_ASSET_CACHE})
+
         async def echo(request):
             return web.json_response({'authorization': request.headers.get('Authorization')})
 
@@ -51,6 +60,8 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         upstream.router.add_get('/web-assets/release-1/chat.js', asset)
         upstream.router.add_get('/web-assets/release-1/gone.js', missing)
         upstream.router.add_get('/web-assets/release-1/style.{kind}', typed)
+        upstream.router.add_get(f'/web-assets/{RELEASE}/tenancy/chat-assets/vad/silero_vad_v5.onnx', large_asset)
+        upstream.router.add_get(f'/web-assets/{RELEASE}/other.bin', large_asset)
         upstream.router.add_get('/', page)
         self.upstream = TestServer(upstream, host='127.0.0.1')
         await self.upstream.start_server()
@@ -97,6 +108,14 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         self.assertEqual([page.headers.get(name) for name in (
             'Permissions-Policy', 'Cross-Origin-Opener-Policy', 'Cross-Origin-Resource-Policy')],
             ['camera=()', 'same-origin', 'same-origin'])
+        # ADR 0305: named VAD assets over 2 MiB pass the edge within their exact allowlist bounds; other paths stay 502.
+        self.assertEqual(VAD_ASSET_RESPONSE_LIMITS, {name: limit for name, (_, limit, _) in VAD_ASSETS.items()})
+        vad = await self.client.get(f'/web-assets/{RELEASE}/tenancy/chat-assets/vad/silero_vad_v5.onnx',
+                                    headers={'Accept-Encoding': 'gzip'})
+        self.assertEqual((vad.status, vad.headers.get('Content-Encoding'), len(await vad.read())),
+                         (200, 'gzip', len(LARGE_VAD)))
+        oversized = await self.client.get(f'/web-assets/{RELEASE}/other.bin')
+        self.assertEqual(oversized.status, 502)
 
     async def test_only_the_mcp_endpoint_receives_a_bearer_key(self):
         headers = {'Authorization': 'Bearer apak_example', 'Content-Type': 'application/json'}

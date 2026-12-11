@@ -28,6 +28,23 @@ ANNOUNCEMENT_FEED_PATH = '/api/announcements'
 # (2026-09-28). The body is streamed, so aiohttp's 1 MiB read cap does not apply.
 BODY_LIMIT = 65536
 SHELL_RESPONSE_LIMIT = 2 * 1024 * 1024
+# Exact lazy-loaded voice barge-in VAD assets (ADR 0305, kept equal to control_plane.web_templates.VAD_ASSETS by test).
+VAD_ASSET_RESPONSE_LIMITS = {
+    'tenancy/chat-assets/vad/ort-wasm-simd-threaded.mjs': 256 * 1024,
+    'tenancy/chat-assets/vad/ort-wasm-simd-threaded.wasm': 20 * 1024 * 1024,
+    'tenancy/chat-assets/vad/silero_vad_v5.onnx': 4 * 1024 * 1024,
+}
+_VAD_ASSET_PATH = re.compile(
+    r'^/(?:static|web-assets/release-[0-9a-f]{32})/(tenancy/chat-assets/vad/[A-Za-z0-9._-]+)\Z'
+)
+
+
+def shell_response_limit(path):
+    """Maximum response bytes for one buffered shell reply; named VAD assets keep their explicit bounds."""
+    matched = _VAD_ASSET_PATH.match(path)
+    if matched:
+        return VAD_ASSET_RESPONSE_LIMITS.get(matched.group(1), SHELL_RESPONSE_LIMIT)
+    return SHELL_RESPONSE_LIMIT
 # A shared file's bytes and slides answer up to the size a share accepts
 # (tenancy.published_pages.FILE_LIMIT; a test keeps them equal); every other answer keeps the bound above.
 # They stream from the host share store with a declared size, as the app downloads do,
@@ -299,10 +316,11 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                 # Only a script or a stylesheet that the opaque-origin frames load is shared with another origin.
                 outgoing.update(asset_sharing(upstream.status, upstream.headers.get('Content-Type')))
             outgoing['X-Content-Type-Options'] = 'nosniff'
+            response_limit = shell_response_limit(request.path)
             content = bytearray()
             async for chunk in upstream.content.iter_chunked(65536):
                 content.extend(chunk)
-                if len(content) > SHELL_RESPONSE_LIMIT:
+                if len(content) > response_limit:
                     raise web.HTTPBadGateway()
             response = web.Response(status=upstream.status, headers=outgoing, body=content)
             if request.path.startswith('/web-assets/') and upstream.status == 200:

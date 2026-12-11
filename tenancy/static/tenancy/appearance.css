@@ -932,9 +932,25 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
   animation: promptbar-pop-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
   transform-origin: bottom center;
 }
-.promptbar .composer-dictation {
-  position: absolute; left: 4px; right: 4px; bottom: calc(100% + 6px); z-index: 20; margin: 0;
+/* Voice/dictation status stays in-flow as a top row inside the promptbar so it sits above
+ * the message box without overlapping command notices or status pills above the composer. */
+.composer.promptbar .composer-dictation {
+  position: static; order: 0; grid-column: 1 / -1; grid-row: 1; margin: 0;
 }
+.composer.promptbar .composer-dictation:not([hidden]) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  padding: 2px 4px 6px; border-bottom: 1px solid var(--line-soft);
+}
+.composer.promptbar .composer-dictation .small-button { margin-left: 0; }
+.promptbar:has(.composer-dictation:not([hidden])) .promptbar-attach,
+.promptbar:has(.composer-dictation:not([hidden])) .promptbar-field,
+.promptbar:has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
+.promptbar:has(.composer-dictation:not([hidden])) .composer-mic,
+.promptbar:has(.composer-dictation:not([hidden])) .promptbar-actions { grid-row: 2; }
+.promptbar.expanded:has(.composer-dictation:not([hidden])) .promptbar-attach,
+.promptbar.expanded:has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
+.promptbar.expanded:has(.composer-dictation:not([hidden])) .composer-mic,
+.promptbar.expanded:has(.composer-dictation:not([hidden])) .promptbar-actions { grid-row: 3; }
 @media (min-width: 701px) {
   /* The owner (2026-10-22): when the centre column is narrow, the status and the Layout tabs move
      to a second row under the title. They do not shrink into a truncated status or stacked tabs. */
@@ -1328,6 +1344,11 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
   #app.files-view.split:not(.popout) .promptbar-model-wrap { grid-column: 2; grid-row: 2; justify-self: start; }
   #app.files-view.split:not(.popout) .promptbar .composer-mic { grid-column: 4; grid-row: 2; }
   #app.files-view.split:not(.popout) .promptbar .promptbar-actions { grid-column: 5; grid-row: 2; }
+  #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-field { grid-row: 2; }
+  #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-attach,
+  #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
+  #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .composer-mic,
+  #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-actions { grid-row: 3; }
 }
 .rail-files { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .workspace-files { min-width: 0; }

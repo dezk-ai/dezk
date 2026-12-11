@@ -1826,6 +1826,12 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => document.querySelector('#account')?.remove());
   await input.fill('/voice on'); await input.press('Enter');
   await expect(page.locator('#voice-read-toggle')).toHaveText('Read-back: On');
+  // Dictation status stays in-flow inside the promptbar so it never overlaps the command notice above it.
+  const noticeBox = await cmdNotice.boundingBox();
+  const statusBox = await status.boundingBox();
+  expect(noticeBox).not.toBeNull();
+  expect(statusBox).not.toBeNull();
+  expect(statusBox!.y).toBeGreaterThanOrEqual(noticeBox!.y + noticeBox!.height - 1);
   await page.locator('#voice-read-toggle').click();
   await expect(page.locator('#voice-read-toggle')).toHaveText('Read-back: Off');
   // Speak one utterance so voice mode finishes recording and waits for the reply with read-back off.
