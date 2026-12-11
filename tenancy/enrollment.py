@@ -240,7 +240,7 @@ def _join(invitation, user, now):
         previous=replace_roles(membership,roles)
         MembershipRoleChange.objects.create(organization=membership.organization,membership=membership,actor=inviter,
             previous=previous,current=roles,revision=membership.role_revision)
-    if created and invitation.groups:
+    if invitation.groups:
         from publication.models import AuthorityRecord
         from publication.services import reserve_authority_change
         from .groups import _refuse_group_change, active_memberships
