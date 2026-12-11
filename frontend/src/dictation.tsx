@@ -258,8 +258,14 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
 
   function cancelBarge() {
     if (!barge.current) return;
+    // cancel() calls neither onClip nor onEnded: an open barge-in capture resets its own state here.
+    const wasCapturing = barge.current.isCapturing();
     barge.current.cancel();
     barge.current = null;
+    if (!wasCapturing) return;
+    listening.current = false; drop.current = false;
+    holdReading(false);
+    setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);
   }
 
   function submitClip(blob: Blob, seconds: number, auto: boolean) {
@@ -439,6 +445,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
       if (!document.hidden) return;
       if (listening.current) drop.current = true;
       stop();
+      terminateVadWorker();
       if (mode) setVoiceMode(false, 'Voice mode is off: Dezk went to the background. Type /voice to start it again.');
     };
     document.addEventListener('keydown', down); document.addEventListener('keyup', up);
@@ -495,7 +502,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
         submitClip(blob, seconds, true);
       },
       onEnded: () => {
-        if (barge.current === session) barge.current = null;
+        // A session that was cancelled or replaced leaves the newer recording's state alone.
+        if (barge.current !== session) return;
+        barge.current = null;
         listening.current = false;
         holdReading(false);
         setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);

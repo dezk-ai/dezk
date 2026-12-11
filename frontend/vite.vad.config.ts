@@ -37,6 +37,7 @@ export default defineConfig({
     const ortDist = resolve(import.meta.dirname, 'node_modules/onnxruntime-web/dist');
     const vadDist = resolve(import.meta.dirname, 'node_modules/@ricky0123/vad-web/dist');
     copyFileSync(resolve(ortDist, 'ort-wasm-simd-threaded.mjs'), resolve(vadDir, 'ort-wasm-simd-threaded.mjs'));
+    copyFileSync(resolve(ortDist, 'ort-wasm-simd-threaded.wasm'), resolve(vadDir, 'ort-wasm-simd-threaded.wasm'));
     copyFileSync(resolve(vadDist, 'silero_vad_v5.onnx'), resolve(vadDir, 'silero_vad_v5.onnx'));
     mkdirSync(resolve(VAD_ENTRY, '..'), {recursive: true});
     writeFileSync(VAD_ENTRY, JSON.stringify({worker: entries.worker, worklet: entries.worklet, dir: 'vad/'}) + '\n');

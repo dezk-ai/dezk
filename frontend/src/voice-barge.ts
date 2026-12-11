@@ -29,8 +29,11 @@ type WorkerOut =
 
 type WorkerHandle = {
   worker: Worker;
-  ready: Promise<boolean>;
+  /** true: neural VAD ready; false: RMS fallback ready; null: the worker failed and cannot be used. */
+  ready: Promise<boolean | null>;
   onMessage: ((msg: WorkerOut) => void) | null;
+  /** Called if the worker fails after it was ready, so a monitor using it can stop and release the microphone. */
+  onFatal: (() => void) | null;
 };
 
 let sharedWorker: WorkerHandle | null = null;
@@ -48,10 +51,11 @@ function ensureWorker(): WorkerHandle | null {
     worker,
     ready: Promise.resolve(false),
     onMessage: null,
+    onFatal: null,
   };
-  handle.ready = new Promise<boolean>(resolve => {
+  handle.ready = new Promise<boolean | null>(resolve => {
     let settled = false;
-    const done = (ok: boolean) => { if (!settled) { settled = true; resolve(ok); } };
+    const done = (ok: boolean | null) => { if (!settled) { settled = true; resolve(ok); } };
     const timeout = window.setTimeout(() => done(false), 15000);
     worker.onmessage = (event: MessageEvent<WorkerOut>) => {
       const msg = event.data;
@@ -63,9 +67,15 @@ function ensureWorker(): WorkerHandle | null {
       }
       handle.onMessage?.(msg);
     };
+    // A worker that fails to load or crashes is dropped: the next monitor starts a fresh one.
     worker.onerror = () => {
       window.clearTimeout(timeout);
-      done(false);
+      if (sharedWorker === handle) sharedWorker = null;
+      try { worker.terminate(); } catch { /* ignore */ }
+      done(null);
+      const fatal = handle.onFatal;
+      handle.onMessage = handle.onFatal = null;
+      fatal?.();
     };
     const baseUrl = new URL(chatAsset(__VAD_DIR__), window.location.href).href;
     worker.postMessage({type: 'init', baseUrl});
@@ -79,7 +89,7 @@ export function terminateVadWorker() {
   if (!sharedWorker) return;
   const current = sharedWorker;
   sharedWorker = null;
-  current.onMessage = null;
+  current.onMessage = current.onFatal = null;
   try { current.worker.terminate(); } catch { /* ignore */ }
 }
 
@@ -166,10 +176,18 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
     finishing = false;
     releaseAudio();
     if (activeWorker) {
-      activeWorker.onMessage = null;
+      activeWorker.onMessage = activeWorker.onFatal = null;
       activeWorker.worker.postMessage({type: 'capture-cancel'});
       activeWorker = null;
     }
+  };
+
+  // Monitoring ends without a clip: release everything, then tell the caller. A session already cancelled stays
+  // silent, and the call waits a microtask so it never runs before startBargeMonitor has returned the session.
+  const endWithoutClip = () => {
+    if (closed) return;
+    cancel();
+    queueMicrotask(() => options.onEnded());
   };
 
   const handleMessage = (msg: WorkerOut) => {
@@ -178,7 +196,7 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
       closed = true;
       capturing = false;
       finishing = false;
-      if (activeWorker) { activeWorker.onMessage = null; activeWorker = null; }
+      if (activeWorker) { activeWorker.onMessage = activeWorker.onFatal = null; activeWorker = null; }
       const blob = new Blob([msg.buffer], {type: 'audio/wav'});
       options.onClip(blob, Math.min(options.maxSeconds, Math.max(0.1, msg.seconds)));
       return;
@@ -227,15 +245,15 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
 
   void (async () => {
     const workerHandle = ensureWorker();
-    if (!workerHandle || closed) { cancel(); options.onEnded(); return; }
+    if (!workerHandle) { endWithoutClip(); return; }
+    if (closed) return;
     let mediaStream: MediaStream;
     try {
       mediaStream = await navigator.mediaDevices.getUserMedia({
         audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true},
       });
     } catch {
-      cancel();
-      options.onEnded();
+      endWithoutClip();
       return;
     }
     if (closed) { mediaStream.getTracks().forEach(t => t.stop()); return; }
@@ -253,15 +271,17 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
       const source = audioCtx.createMediaStreamSource(mediaStream);
       source.connect(node);
     } catch {
-      cancel();
-      options.onEnded();
+      endWithoutClip();
       return;
     }
-    await workerHandle.ready;
+    const ready = await workerHandle.ready;
     if (closed) { releaseAudio(); return; }
+    // The worker failed: the microphone closes instead of feeding frames to a worker that never answers.
+    if (ready === null) { endWithoutClip(); return; }
     activeWorker = workerHandle;
     workerHandle.worker.postMessage({type: 'reset'});
     workerHandle.onMessage = handleMessage;
+    workerHandle.onFatal = endWithoutClip;
     node.port.onmessage = (event: MessageEvent<Float32Array>) => {
       if (closed || finishing || !activeWorker) return;
       const frame = event.data;
