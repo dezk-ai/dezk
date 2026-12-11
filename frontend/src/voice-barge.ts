@@ -24,8 +24,8 @@ const FALLBACK_CAPTURE_RMS = 0.03;
 
 type WorkerOut =
   | {type: 'ready'; neural: boolean}
-  | {type: 'prob'; p: number; rms: number; neural: boolean}
-  | {type: 'wav'; buffer: ArrayBuffer; seconds: number};
+  | {type: 'prob'; p: number; rms: number; neural: boolean; sessionId?: number}
+  | {type: 'wav'; buffer: ArrayBuffer; seconds: number; sessionId?: number};
 
 type WorkerHandle = {
   worker: Worker;
@@ -37,6 +37,7 @@ type WorkerHandle = {
 };
 
 let sharedWorker: WorkerHandle | null = null;
+let nextSessionId = 0;
 
 function ensureWorker(): WorkerHandle | null {
   if (sharedWorker) return sharedWorker;
@@ -127,6 +128,7 @@ export type BargeOptions = {
  * interrupts playback, records from the 640 ms pre-roll ring buffer until pauseSeconds() of
  * silence (or maxSeconds), and delivers a 16 kHz mono WAV clip. */
 export function startBargeMonitor(options: BargeOptions): BargeSession {
+  const sessionId = ++nextSessionId;
   let closed = false;
   let capturing = false;
   let finishing = false;
@@ -193,6 +195,7 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
   const handleMessage = (msg: WorkerOut) => {
     if (closed) return;
     if (msg.type === 'wav') {
+      if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
       closed = true;
       capturing = false;
       finishing = false;
@@ -202,6 +205,7 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
       return;
     }
     if (msg.type !== 'prob') return;
+    if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
     const now = Date.now();
     if (!capturing) {
       // Ignore playback-start acoustic transients during the startup grace window.
@@ -279,7 +283,7 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
     // The worker failed: the microphone closes instead of feeding frames to a worker that never answers.
     if (ready === null) { endWithoutClip(); return; }
     activeWorker = workerHandle;
-    workerHandle.worker.postMessage({type: 'reset'});
+    workerHandle.worker.postMessage({type: 'reset', sessionId});
     workerHandle.onMessage = handleMessage;
     workerHandle.onFatal = endWithoutClip;
     node.port.onmessage = (event: MessageEvent<Float32Array>) => {

@@ -10,7 +10,7 @@ const CONTEXT_SAMPLES = 64;
 const PREROLL_FRAMES = 20; // 20 * 32 ms = 640 ms
 
 type InitMessage = {type: 'init'; baseUrl: string};
-type ResetMessage = {type: 'reset'};
+type ResetMessage = {type: 'reset'; sessionId: number};
 type FrameMessage = {type: 'frame'; samples: Float32Array};
 type CaptureStartMessage = {type: 'capture-start'};
 type CaptureStopMessage = {type: 'capture-stop'; maxSamples: number};
@@ -22,6 +22,7 @@ let state: ort.Tensor | null = null;
 let sr: ort.Tensor | null = null;
 let context = new Float32Array(CONTEXT_SAMPLES);
 let neural = false;
+let sessionId = 0;
 
 let preRoll: Float32Array[] = [];
 let capturing = false;
@@ -33,7 +34,8 @@ function newState(): ort.Tensor {
   return new ort.Tensor('float32', new Float32Array(2 * 128), [2, 1, 128]);
 }
 
-function resetVad() {
+function resetVad(nextSessionId: number) {
+  sessionId = nextSessionId;
   context = new Float32Array(CONTEXT_SAMPLES);
   if (session) {
     state?.dispose();
@@ -125,7 +127,7 @@ async function processFrame(samples: Float32Array) {
   if (!session || !state || !sr) {
     // Graceful non-neural fallback: maps speech-level RMS into [0, 1].
     const p = Math.min(1, Math.max(0, (rms - 0.02) / 0.04));
-    self.postMessage({type: 'prob', p, rms, neural: false});
+    self.postMessage({type: 'prob', p, rms, neural: false, sessionId});
     return;
   }
   const withContext = new Float32Array(CONTEXT_SAMPLES + samples.length);
@@ -144,11 +146,11 @@ async function processFrame(samples: Float32Array) {
     const probData = out.output?.data;
     const p = probData && typeof probData[0] === 'number' ? Number(probData[0]) : 0;
     out.output?.dispose();
-    self.postMessage({type: 'prob', p, rms, neural: true});
+    self.postMessage({type: 'prob', p, rms, neural: true, sessionId});
   } catch {
     input.dispose();
     const p = Math.min(1, Math.max(0, (rms - 0.02) / 0.04));
-    self.postMessage({type: 'prob', p, rms, neural: false});
+    self.postMessage({type: 'prob', p, rms, neural: false, sessionId});
   }
 }
 
@@ -160,7 +162,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     return;
   }
   if (message.type === 'reset') {
-    queue = queue.then(() => { resetVad(); });
+    queue = queue.then(() => { resetVad(message.sessionId); });
     return;
   }
   if (message.type === 'frame') {
@@ -185,7 +187,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       capturedSamples = 0;
       preRoll = [];
       const {buffer, seconds} = encodeWav(frames, message.maxSamples);
-      (self as unknown as Worker).postMessage({type: 'wav', buffer, seconds}, [buffer]);
+      (self as unknown as Worker).postMessage({type: 'wav', buffer, seconds, sessionId}, [buffer]);
     });
     return;
   }

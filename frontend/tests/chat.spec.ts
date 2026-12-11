@@ -1935,8 +1935,27 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(input).toHaveValue('hold on stop there');
   expect(posts.at(-1)?.type).toBe('audio/wav');
   expect(posts.at(-1)?.body).toEqual([0x52, 0x49, 0x46, 0x46]);
-  await input.fill('/voice off'); await input.press('Enter');
+  // Turning voice mode off mid-barge-in capture resets the recording state, drops the clip, and releases holdReading.
+  const postsBeforeCancel = posts.length;
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(8), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(8), state: 'completed', outcome: 'completed', chunks: ['Reply 8 to cancel mid-capture.']}]);
+  await expect(status).toContainText('Reading · speak to interrupt');
+  await page.clock.runFor(400);
+  await page.evaluate(() => {
+    const worker = (window as any).vadWorker;
+    for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
+  });
+  await expect(status).toContainText('Listening · pause when you are done');
+  await page.locator('#voice-mode-off').click();
+  await expect(page.locator('#voice-mode-off')).toHaveCount(0);
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  expect(posts).toHaveLength(postsBeforeCancel);
   expect(await page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
+  // Read-aloud is no longer held after mid-capture cancel.
+  await page.evaluate(() => { (window as any).spoken = []; });
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(9), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(9), state: 'completed', outcome: 'completed', chunks: ['After cancel reply 9.']}]);
+  await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('After cancel reply 9.');
 });
 
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {

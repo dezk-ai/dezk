@@ -89,27 +89,34 @@ async function connectLoopback(g: AecGraph): Promise<void> {
     if (stale()) { abandon(); return; }
     releaseLoopback(g);
   };
+  let timeout = 0;
   try {
     const trackReady = new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(() => reject(new Error('loopback timeout')), 1500);
-      let tracked = false, connected = false;
+      timeout = window.setTimeout(() => reject(new Error('loopback timeout')), 1500);
+      let playing = false, connected = false;
       const settle = () => {
-        if (!tracked || !connected) return;
+        if (!playing || !connected) return;
         window.clearTimeout(timeout);
+        timeout = 0;
         resolve();
       };
       pc2.ontrack = event => {
         const stream = event.streams[0] || new MediaStream([event.track]);
         sink.srcObject = stream;
-        void sink.play().catch(() => undefined);
-        tracked = true;
-        settle();
+        void sink.play().then(
+          () => { playing = true; settle(); },
+          () => { window.clearTimeout(timeout); timeout = 0; reject(new Error('loopback play blocked')); },
+        );
       };
       // The track arrives before ICE connects: playback counts as routed only once the loopback is connected.
       pc2.oniceconnectionstatechange = () => {
         const ice = pc2.iceConnectionState;
         if (ice === 'connected' || ice === 'completed') { connected = true; settle(); }
-        else if (ice === 'failed' || ice === 'closed') { window.clearTimeout(timeout); reject(new Error('loopback ' + ice)); }
+        else if (ice === 'failed' || ice === 'closed') {
+          window.clearTimeout(timeout);
+          timeout = 0;
+          reject(new Error('loopback ' + ice));
+        }
       };
     });
     // A round abandoned before it awaits this promise leaves no unhandled rejection.
@@ -141,6 +148,8 @@ async function connectLoopback(g: AecGraph): Promise<void> {
     if (stale()) abandon();
   } catch {
     attachFallback();
+  } finally {
+    if (timeout) window.clearTimeout(timeout);
   }
 }
 
@@ -156,7 +165,10 @@ export function ensureAecOutput(element: HTMLAudioElement): Promise<void> {
       graph.ready = connectLoopback(graph);
       return graph.ready;
     }
-    if (graph.sink?.srcObject) void graph.sink.play().catch(() => undefined);
+    if (graph.sink?.srcObject) {
+      const current = graph;
+      void current.sink?.play().catch(() => { if (graph === current) releaseLoopback(current); });
+    }
     return graph.ready;
   }
   if (graph) {
@@ -187,6 +199,16 @@ export function ensureAecOutput(element: HTMLAudioElement): Promise<void> {
   if (context.state === 'suspended') void context.resume().catch(() => undefined);
   created.ready = connectLoopback(created);
   return created.ready;
+}
+
+/* Resume an already-attached AudioContext/loopback sink when playback runs with barge-in off. */
+export function resumeAecOutput(element: HTMLAudioElement) {
+  if (!graph || graph.element !== element) return;
+  const current = graph;
+  if (current.context.state === 'suspended') void current.context.resume().catch(() => undefined);
+  if (current.sink?.srcObject) {
+    void current.sink.play().catch(() => { if (graph === current) releaseLoopback(current); });
+  }
 }
 
 /* Smoothly duck or restore provider-voice playback volume during candidate barge-in speech. */

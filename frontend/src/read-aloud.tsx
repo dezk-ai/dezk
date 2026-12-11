@@ -16,7 +16,7 @@
 import {createRoot} from 'react-dom/client';
 import {useSyncExternalStore} from 'react';
 import {FENCE_OPEN, fenceCloses} from './markdown';
-import {ensureAecOutput, setReadingDucked} from './voice-aec';
+import {ensureAecOutput, resumeAecOutput, setReadingDucked} from './voice-aec';
 
 export type BrowserVoices = 'local_and_online' | 'local_only' | 'off';
 type Preferences = {voice?: string; rate?: number; auto?: boolean; send?: boolean;
@@ -302,6 +302,7 @@ function playProvider(reply: Reply, auto: boolean, mine: number) {
       if (voiceOn && interruptsReading()) {
         void ensureAecOutput(element).then(startPlayback, startPlayback);
       } else {
+        resumeAecOutput(element);
         startPlayback();
       }
     }).catch((error: Error) => { if (generation === mine && error?.name !== 'AbortError') finish(error?.message || 'The reply could not be read aloud. Try again.'); });

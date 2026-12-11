@@ -459,8 +459,12 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
   useEffect(() => { stopWaiting(); }, [attached]);
   useEffect(() => { if (disabled || !sends || !available) stopWaiting(); }, [disabled, sends, available]);
   useEffect(() => () => clearInterval(waiting.current), []);
-  useEffect(() => { stop(); stopWaiting(); stopReading(); setVoiceMode(false); setState(current => current.phase === 'notice' ? {phase: 'idle'} : current); }, [draft]);
-  useEffect(() => () => { stop(); setVoiceMode(false); holdReading(false); terminateVadWorker(); teardownAecOutput(); }, []);
+  useEffect(() => {
+    if (listening.current || barge.current?.isCapturing()) drop.current = true;
+    stop(); stopWaiting(); stopReading(); setVoiceMode(false);
+    setState(current => current.phase === 'notice' ? {phase: 'idle'} : current);
+  }, [draft]);
+  useEffect(() => () => { drop.current = true; stop(); setVoiceMode(false); holdReading(false); terminateVadWorker(); teardownAecOutput(); }, []);
   // Voice mode listens when it turns on, and again after each reply was read.
   useEffect(() => onReplyRead(() => { if (mode) { armed.current = true; notify(); } }), []);
   useEffect(() => {
