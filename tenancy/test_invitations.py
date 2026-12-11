@@ -70,10 +70,18 @@ class PendingInvitationTests(TestCase):
             issue_invitation(organization=self.company, actor=self.admin_user, email='bad@inv.example',
                              expires_at=later, groups=[str(foreign_group.pk)], password=True)
         people_only_user = User.objects.create_user(username='people-only', password='x', email='po@inv.example')
-        Membership.objects.create(user=people_only_user, organization=self.company, roles=['member'])
-        with self.assertRaises(EnrollmentDenied):
+        Membership.objects.create(user=people_only_user, organization=self.company, roles=[Membership.Role.COMPANY_ADMIN])
+        # A company administrator (has C.PEOPLE without C.SECURITY) can issue a groupless member invitation...
+        plain_inv, _ = issue_invitation(organization=self.company, actor=people_only_user, email='po-ok@inv.example',
+                                        expires_at=later, password=True)
+        plain_inv.delete()
+        # ...but is refused BEFORE querying Team when initial groups are supplied.
+        with self.assertRaisesRegex(EnrollmentDenied, 'security administration permission'):
             issue_invitation(organization=self.company, actor=people_only_user, email='po2@inv.example',
                              expires_at=later, groups=[str(tailscale_group.pk)], password=True)
+        with self.assertRaisesRegex(EnrollmentDenied, 'security administration permission'):
+            issue_invitation(organization=self.company, actor=people_only_user, email='po3@inv.example',
+                             expires_at=later, groups=['00000000-0000-0000-0000-000000000001'], password=True)
 
         # Repeated onboarding cycles (both fresh addresses and re-inviting the same deleted address).
         invitee_browser = Client()

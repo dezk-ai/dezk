@@ -134,9 +134,9 @@ def issue_invitation(*, organization, actor, email, expires_at, now=None, role=M
     chosen_roles = roles or [role]
     if set(chosen_roles)-{'member'} and not authorized.has_capability(C.ROLES,acting=True):
         raise EnrollmentDenied('Privileged invitation roles require role-management permission.')
-    chosen_groups = _checked_groups(organization, groups)
-    if chosen_groups and not authorized.has_capability(C.SECURITY, acting=True):
+    if groups is not None and (type(groups) is not list or groups) and not authorized.has_capability(C.SECURITY, acting=True):
         raise EnrollmentDenied('Assigning initial groups requires security administration permission.')
+    chosen_groups = _checked_groups(organization, groups)
     # An extension's role that only its own workflow assigns is never invited.
     from .role_authoring import workflow_roles
     for workflow_role, refusal in workflow_roles().items():

@@ -2147,20 +2147,27 @@ def people_invite(request):
             organization=member.organization, user__email__iexact=email_raw).exists():
         return _people_done(request, f'{email_raw} is already a member of this company.')
     try:
-        from .invitations import pending_invitations
+        from .audit_sink import AuditUnavailable
+        from .invitations import pending_invitations, revoke_invitation
         now = timezone.now()
         with transaction.atomic():
-            if email_raw:
-                pending_invitations(member.organization_id, now).filter(
-                    email__iexact=email_raw).update(expires_at=now)
-            _, secret = issue_invitation(
+            new_invitation, secret = issue_invitation(
                 organization=member.organization, actor=request.user, email=request.POST.get('email', ''),
                 expires_at=now + timedelta(hours=24), role=role, roles=roles,
                 password=password, groups=groups, now=now)
+            if email_raw:
+                prior_ids = list(pending_invitations(member.organization_id, now)
+                                 .filter(email__iexact=email_raw)
+                                 .exclude(pk=new_invitation.pk)
+                                 .values_list('pk', flat=True))
+                for prior_id in prior_ids:
+                    revoke_invitation(member, prior_id, now=now)
     except InvitationSignInDenied as error:
         return _people_done(request, str(error))
     except EnrollmentDenied as error:
         return _people_done(request, str(error))
+    except AuditUnavailable:
+        return _people_done(request, 'Audit service unavailable; prior invitation could not be replaced.')
     invitation_url = request.build_absolute_uri(invitation_path(secret))
     invited_role = ', '.join(Membership.Role(value).label for value in roles) if roles else Membership.Role(role).label
     response = render(request, 'tenancy/invitation_created.html', {
