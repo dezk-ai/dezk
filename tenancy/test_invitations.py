@@ -57,12 +57,13 @@ class PendingInvitationTests(TestCase):
 
         # Group assignment at invite time + repeated invite/accept/login/delete/re-invite stress loop.
         from .sign_in import AUTH_METHOD
-        self.company.sign_in_policy = SIGN_IN_PASSWORD_TOTP
-        self.company.save(update_fields=['sign_in_policy'])
+        org = self.company
+        org.sign_in_policy = SIGN_IN_PASSWORD_TOTP
+        org.save(update_fields=['sign_in_policy'])
         admin_session = self.client.session
         admin_session[AUTH_METHOD] = SIGN_IN_PASSWORD_TOTP
         admin_session.save()
-        tailscale_group = save_group(self.admin, name='Tailscale Users', subjects=[])
+        initial_group = save_group(self.admin, name='Engineering', subjects=[])
         foreign_group = Team.objects.create(organization=self.other, name='Foreign Group', revision=1)
         # Foreign group and non-security inviter are refused fail-closed.
         later = timezone.now() + timedelta(days=1)
@@ -78,7 +79,7 @@ class PendingInvitationTests(TestCase):
         # ...but is refused BEFORE querying Team when initial groups are supplied.
         with self.assertRaisesRegex(EnrollmentDenied, 'security administration permission'):
             issue_invitation(organization=self.company, actor=people_only_user, email='po2@inv.example',
-                             expires_at=later, groups=[str(tailscale_group.pk)], password=True)
+                             expires_at=later, groups=[str(initial_group.pk)], password=True)
         with self.assertRaisesRegex(EnrollmentDenied, 'security administration permission'):
             issue_invitation(organization=self.company, actor=people_only_user, email='po3@inv.example',
                              expires_at=later, groups=['00000000-0000-0000-0000-000000000001'], password=True)
@@ -91,13 +92,13 @@ class PendingInvitationTests(TestCase):
             for attempt in range(2):
                 resp = self.client.post(reverse('people-invite'), {
                     'email': email, 'roles': json.dumps(['member']),
-                    'groups': json.dumps([str(tailscale_group.pk)]),
+                    'groups': json.dumps([str(initial_group.pk)]),
                 })
                 self.assertEqual(resp.status_code, 200)
                 link = resp.context['invitation_url']
             pending_for_email = [r for r in pending_rows(self.company.pk) if r['email'] == email]
             self.assertEqual(len(pending_for_email), 1)
-            self.assertEqual(pending_for_email[0]['groups'], ['Tailscale Users'])
+            self.assertEqual(pending_for_email[0]['groups'], ['Engineering'])
 
             secret = parse_qs(urlsplit(link).query)['invitation'][0]
 
@@ -114,7 +115,7 @@ class PendingInvitationTests(TestCase):
                 organization=self.company, user__email=email, status=Membership.Status.ACTIVE)
             self.assertEqual(invitee_browser.session['company_membership'], str(membership.pk))
             self.assertTrue(Workspace.objects.filter(subject=membership).exists())
-            self.assertTrue(active_memberships(tailscale_group).filter(subject=membership).exists())
+            self.assertTrue(active_memberships(initial_group).filter(subject=membership).exists())
             self.assertTrue(AuthorityRecord.objects.filter(
                 organization=self.company, kind=AuthorityRecord.Kind.RESTRICTION).exists())
 
@@ -148,7 +149,7 @@ class PendingInvitationTests(TestCase):
         # Revoking inviter's security capability before acceptance blocks a grouped invitation.
         revoked_inv, revoked_secret = issue_invitation(
             organization=self.company, actor=self.admin_user, email='drift@inv.example',
-            expires_at=timezone.now() + timedelta(days=1), groups=[str(tailscale_group.pk)], password=True)
+            expires_at=timezone.now() + timedelta(days=1), groups=[str(initial_group.pk)], password=True)
         self.admin.role_revision += 1
         self.admin.save(update_fields=['role_revision'])
         with self.assertRaises(EnrollmentDenied):
