@@ -8005,12 +8005,22 @@ test('an empty pane offers the activity view and the member’s rooms', async ({
 
 test('a pane pops out to its own window and comes back when that window closes', async ({page}) => {
   await start(page, {hash: `#conversation=${conversation}&pane=steps`});
+  // The second window is the browser's; here it is a stand-in whose closing the page notices.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.openedPane = {closed: false};
+    w.open = (url: string) => { w.openedUrl = url; return w.openedPane; };
+  });
   const pane = page.getByRole('article', {name: 'Pane: Tool Calls'});
-  await expect(pane).toBeVisible();
-  await expect(pane.getByRole('button', {name: 'Pop out'})).toHaveCount(0);
-  await pane.getByRole('button', {name: 'Close the pane Tool Calls'}).click();
+  await pane.getByRole('button', {name: 'Pop out'}).click();
+  const hash = decodeURIComponent(await page.evaluate(() => (window as any).openedUrl as string));
+  expect(hash).toContain(`#conversation=${conversation}&pane=steps&popout=1`);
   await expect(pane).toHaveCount(0);
+  // The popped-out pane leaves no empty column: the chat takes the width back.
   await expect(page.locator('#app')).not.toHaveClass(/\bsplit\b/);
+  await page.evaluate(() => { (window as any).openedPane.closed = true; });
+  await expect(page.getByRole('article', {name: 'Pane: Tool Calls'})).toBeVisible({timeout: 5000});
+  await expect(page.locator('#app')).toHaveClass(/\bsplit\b/);
 });
 
 test('the desktop pane places the one desktop view over the pane', async ({page}) => {
@@ -12491,7 +12501,12 @@ test('an attachment opens beside the chat and a foreign attachment route causes 
   expect(await page.evaluate(() => (window as any).attachmentRan)).toBeUndefined();
   expect(decodeURIComponent(page.url())).toContain(`pane=attachment:${message}:${attachment}`);
   if (process.env.FILE_PANE_PROOF_DIR) await page.screenshot({path: resolve(process.env.FILE_PANE_PROOF_DIR, 'attachment-beside.png')});
-  await expect(pane.getByRole('button', {name: 'Pop out', exact: true})).toHaveCount(0);
+  await page.evaluate(() => {const w = window as any; w.attachmentPopout = {closed:false}; w.open = (url: string) => {w.attachmentPopoutURL = url; return w.attachmentPopout;};});
+  await pane.getByRole('button', {name:'Pop out', exact:true}).click();
+  expect(decodeURIComponent(await page.evaluate(() => (window as any).attachmentPopoutURL))).toContain(`pane=attachment:${message}:${attachment}&popout=1`);
+  await expect(pane).toHaveCount(0);
+  await page.evaluate(() => (window as any).attachmentPopout.closed = true);
+  await expect(pane).toBeVisible();
   await page.setViewportSize({width:390,height:844});
   await pane.getByRole('button', {name:'← Back to the chat', exact:true}).click();
   await expect(pane).toHaveCount(0);

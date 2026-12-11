@@ -1020,6 +1020,10 @@ test('the workspace context the platform loaded is not shown as the bot\'s choic
   await expect(chips.locator('.toolchips-detail-wrap').first()).toHaveAttribute('aria-hidden', 'true');
   await chips.locator('.toolchips-row').first().click();
   await expect(chips.locator('.toolchips-detail-wrap').first()).toHaveAttribute('aria-hidden', 'false');
+  // Background context loaded by the platform stays inspectable in its own collapsed disclosure.
+  const loaded = page.locator('details.chat-loaded-only');
+  await loaded.locator('summary').click();
+  await expect(loaded.locator('.chat-action-code').first()).toHaveText('workspace_notes: {"action":"inspect"}');
 });
 
 test('a running turn offers one animated activity disclosure for its recorded details', async ({page}) => {

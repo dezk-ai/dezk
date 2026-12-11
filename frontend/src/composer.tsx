@@ -450,7 +450,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       }}>{notice.action.label}</button>}
     <form id="chat-form" className={'composer promptbar' + (dropping ? ' dropping' : '') + (expanded ? ' expanded' : '')} onSubmit={event => {event.preventDefault(); void send();}}>
       <span ref={measureRef} aria-hidden="true" className="promptbar-measure">{text}</span>
-      <input ref={picker} id="chat-attach" type="file" multiple hidden onChange={e => attach(e.target.files)}/>
+      <input ref={picker} id="chat-attach" type="file" accept={ATTACHMENT_ACCEPT} multiple hidden onChange={e => attach(e.target.files)}/>
       {files.length > 0 && <ul className="composer-attachments" aria-label="Attached files">{files.map(file => <li key={file.name + file.size} className="chip">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
         <span>{file.name}</span> <small className="muted">{sizeLabel(file.size)}</small>

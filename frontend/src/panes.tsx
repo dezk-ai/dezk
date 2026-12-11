@@ -713,6 +713,8 @@ export function Panes({state, csrf, choices = {rooms: [], activity: false}}: {st
         {['file', 'version', 'attachment', 'page', 'app'].includes(pane.kind) && <button type="button" className="pane-icon-button pane-print"
           aria-label="Print or save as PDF" title="Print or save as PDF" onClick={event => printPane(event.currentTarget.closest('article')!)}><ControlIcon name="print"/></button>}
         {pane.kind === 'roomfile' && <CopyLink pane={pane}/>}
+        {state.room > 0 && !state.popout && !['desktop', 'empty', 'skill'].includes(pane.kind)
+          && <button type="button" className="pane-icon-button" aria-label="Pop out" title="Pop out" onClick={() => state.popOut(index)}><ControlIcon name="popout"/></button>}
         {state.popout ? <button type="button" className="secondary small-button" onClick={() => window.close()}>Return to the page</button>
           : state.room > 0 && <button type="button" className="icon" aria-label={`Close the pane ${title(pane, turns, choices)}`} onClick={() => state.close(index)}>×</button>}
       </header>

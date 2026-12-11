@@ -669,6 +669,7 @@ export function TurnView({turn, conversation, actions, offline = false, approval
     foot={uuid(turn.message) && <button type="button" className="quiet small-button chat-action-beside" onClick={() => openBeside({kind: 'steps', message: turn.message})}>Open the steps beside</button>}/>;
   const fromPlatform = turn.actions ? platformLoaded(turn.actions) : () => false;
   const botSteps = turn.actions ? turn.actions.filter(action => !fromPlatform(action)) : [];
+  const platformSteps = turn.actions ? turn.actions.filter(fromPlatform) : [];
   const botActions = botSteps.length;
   // The bot's latest call is the step it is on; its index restarts the fade-in.
   // The agent's own tool calls, one tick each on the running bar.
@@ -797,7 +798,12 @@ export function TurnView({turn, conversation, actions, offline = false, approval
     </div>}
     {!active && !simple && supportCode && <p className="muted small chat-failure-code full-only">Code for support: <code>{supportCode}</code></p>}
     {!active && approvals?.done}
-    {!active && loadedOnly && actionRows && <details className="muted small chat-loaded-only"><summary>Background information loaded</summary>{actionRows}</details>}
+    {!active && platformSteps.length > 0 && <details className="muted small chat-loaded-only"><summary>Background information loaded</summary>
+      <ul className="chat-loaded-list">{platformSteps.map((step, index) => <li key={index} className="chat-loaded-item">
+        <span className="chat-loaded-name" title={actionName(step.name)}>{step.name}{actionOrigin(step)}</span>
+        {step.text && <pre className="chat-action-code">{step.name}: {step.text}</pre>}
+      </li>)}</ul>
+    </details>}
     {!active && setAside > 0 && <details className="chat-set-aside-details"><summary className="muted small">{turn.answer_restarted ? 'Interrupted draft' : 'Earlier draft'}</summary>
       <section className="chat-set-aside" aria-label={turn.answer_restarted ? 'Interrupted draft' : 'Earlier draft'}>
         <p className="muted small chat-set-aside-label">{turn.answer_restarted
