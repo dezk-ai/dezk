@@ -1326,6 +1326,9 @@ class ModelEndpointTransactionTests(TransactionTestCase):
         rec_strict = next(item for item in reconciled['recommendations'] if item['field'] == 'strict_tool_rules')
         self.assertEqual((rec_strict['current'], rec_strict['recommended'], rec_strict['changed']), (False, False, False))
         self.assertIn('already match all recommendations', reconciled['message'])
+        # Stale partial reports (older suite or config) return stale so outdated recommendations cannot be applied.
+        self.assertEqual(endpoint_tuning_state(resized, {**capped, 'suite_version': 0})['status'], 'stale')
+        self.assertEqual(endpoint_tuning_state(resized, {**capped, 'suite_version': TUNING_SUITE_VERSION, 'config_fingerprint': 'old'})['status'], 'stale')
         # Auto-apply helper and POST tune?auto_apply=1 apply completed recommendations, never partial runs.
         with override_settings(MODEL_SELECTION_REGISTRY_SOCKET='/synthetic/registry'), \
                 patch('tenancy.model_endpoints.registry_probe', return_value=reachable()), \
@@ -1333,11 +1336,27 @@ class ModelEndpointTransactionTests(TransactionTestCase):
             _, after_partial, partial_applied, _ = tune_and_apply_model_endpoint(
                 self.admin, record=resized, runner=lambda *a, **k: ({'content': 'ok'}, TUNING_BUDGET_MICRO_USD))
             self.assertEqual((after_partial.pk, partial_applied), (resized.pk, []))
+        resized_auto_report = {
+            **report,
+            'suite_version': TUNING_SUITE_VERSION,
+            'config_fingerprint': tuning_config_fingerprint(resized),
+            'recommendations': [{
+                'field': 'check_ending', 'label': 'Check before ending',
+                'current': False, 'recommended': True, 'changed': True,
+                'reason': 'Stopped early on multi-step prompt.',
+            }],
+        }
+        with override_settings(MODEL_SELECTION_REGISTRY_SOCKET='/synthetic/registry'), \
+                patch('tenancy.model_endpoints.registry_probe', return_value=reachable()), \
+                patch('tenancy.model_access.allowed', return_value=True), \
+                patch('tenancy.model_endpoint_tuning.run_tuning_probes', return_value=resized_auto_report):
             resp_auto = self.client.post(reverse('model-endpoint-tune'), {
-                'endpoint': str(ant_low_default.pk), 'auto_apply': '1',
+                'endpoint': str(resized.pk), 'auto_apply': '1',
             })
-            # Stale ant_low_default revision is replaced on a fresh model via auto_tune on Add.
             self.assertEqual(resp_auto.status_code, 302)
+            self.assertIn('Applied 1 recommended setting', notice())
+        resized = ModelEndpoint.objects.filter(organization=self.company, label='tune-remote').order_by('-revision').first()
+        self.assertTrue(resized.check_ending)
         with override_settings(MODEL_SELECTION_REGISTRY_SOCKET='/synthetic/registry'), \
                 patch('tenancy.model_endpoints.registry_probe', return_value=reachable()), \
                 patch('tenancy.model_access.allowed', return_value=True), \

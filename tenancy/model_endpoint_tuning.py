@@ -656,14 +656,10 @@ def endpoint_tuning_state(record, raw_report, *, digest=''):
             'pending_count': 0,
             'suite_version': TUNING_SUITE_VERSION,
         }
-    if not isinstance(raw_report, dict) or raw_report.get('status') != 'completed':
+    if not isinstance(raw_report, dict) or raw_report.get('status') not in ('completed', 'partial'):
         last_status = raw_report.get('status') if isinstance(raw_report, dict) else ''
-        if last_status == 'partial':
-            summary = 'The last tuning run stopped before finishing.'
-        elif last_status == 'failed':
-            summary = 'The last tuning run did not complete.'
-        else:
-            summary = 'This model has not been tuned yet.'
+        summary = ('The last tuning run did not complete.' if last_status == 'failed'
+                   else 'This model has not been tuned yet.')
         return {
             'status': 'untuned',
             'needs_tuning': True,
@@ -684,6 +680,14 @@ def endpoint_tuning_state(record, raw_report, *, digest=''):
             'status': 'stale',
             'needs_tuning': True,
             'summary': 'Model settings changed since last tuning.',
+            'pending_count': 0,
+            'suite_version': TUNING_SUITE_VERSION,
+        }
+    if raw_report.get('status') == 'partial':
+        return {
+            'status': 'untuned',
+            'needs_tuning': True,
+            'summary': 'The last tuning run stopped before finishing.',
             'pending_count': 0,
             'suite_version': TUNING_SUITE_VERSION,
         }

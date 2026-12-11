@@ -696,6 +696,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
   const [bulkProgress,setBulkProgress]=useState<{index:number;total:number;label:string}|null>(null);
   const [bulkNotice,setBulkNotice]=useState<{text:string;error:boolean}|null>(null);
   const bulkStopRef=useRef(false);
+  useEffect(()=>()=>{bulkStopRef.current=true;},[]);
   const untunedEndpoints=(setup?.endpoints??[]).filter(item=>item.enabled&&item.tuning_state?.needs_tuning&&item.actions.tune);
   async function runTuneCall(endpoint:Endpoint,autoApply:boolean,currentEndpoints:Endpoint[]){
     if(!endpoint.actions.tune)return{next:undefined as SetupSnapshot|undefined,text:'',failed:true,targetId:endpoint.id};
@@ -711,9 +712,12 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     if(fresh?.snapshots?.models)setModels(fresh.snapshots.models);
     if(next)setSetup(next);
     const text=String(fresh?.notices?.settings||'');
-    const failed=/not saved|refused|failed|could not|couldn't|isn't|not available|did not run/i.test(text);
     const revised=next?.endpoints.find(item=>!beforeIds.has(item.id)&&(endpoint.registration_label?item.registration_label===endpoint.registration_label:item.label===endpoint.label));
-    return{next,text,failed,targetId:(revised??endpoint).id};
+    const target=revised??next?.endpoints.find(item=>item.id===endpoint.id)??endpoint;
+    const reportStatus=target.tuning?.report?.status;
+    const failed=/not saved|refused|failed|could not|couldn't|isn't|not available|unavailable|did not run/i.test(text)
+      ||reportStatus==='failed'||reportStatus==='not-run';
+    return{next,text,failed,targetId:target.id};
   }
   async function runBulkTune(){
     if(!setup||bulkProgress||autoTuningId||!untunedEndpoints.length)return;
@@ -807,7 +811,8 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
       // Only the model form takes a draft: another form's answer (such as a refused key) keeps its own message.
       if(next?.draft&&box==='model-box-add'){
         // The open form shows the error with the values it sent; a typed secret is not kept.
-        setForm(value=>({generation:value.generation+1,draft:next.draft,editing:value.editing}));setNotice(null);
+        const restoredDraft=wantsAutoTune?{...next.draft,values:{...next.draft.values,auto_tune:'on'}}:next.draft;
+        setForm(value=>({generation:value.generation+1,draft:restoredDraft,editing:value.editing}));setNotice(null);
       }else{
         const failed=/not saved|refused|failed|could not|couldn't|isn't|not available|nothing was stored|already has that name/i.test(text);
         // Owner, 2026-11-12: a saved model closes the form and opens its own box, which says so.
