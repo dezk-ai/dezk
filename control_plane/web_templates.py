@@ -14,6 +14,8 @@ from django.core.exceptions import ImproperlyConfigured
 from django.template import Engine, TemplateDoesNotExist
 from django.template.loaders.filesystem import Loader as FilesystemLoader
 
+from control_plane.content_security import asset_sharing
+
 
 class TemplateDeploymentError(ValueError):
     pass
@@ -314,7 +316,7 @@ def release_asset(request, release, name):
     except (OSError, TemplateDeploymentError):
         raise Http404 from None
     response['Cache-Control'] = 'public, max-age=31536000, immutable'
-    response['Access-Control-Allow-Origin'] = '*'
-    response['Cross-Origin-Resource-Policy'] = 'cross-origin'
+    for header, value in asset_sharing(200, content_type).items():
+        response[header] = value
     response['X-Content-Type-Options'] = 'nosniff'
     return response

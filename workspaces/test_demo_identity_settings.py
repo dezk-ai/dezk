@@ -59,12 +59,13 @@ class LauncherEnvironmentTests(TestCase):
         with patch.dict('os.environ', {'DEZK_WORLD_ID': 'example-world-002'}):
             self.assertEqual(world_environment(), {'DEZK_WORLD_ID': 'example-world-002'})
         self.assertEqual(world_environment({}), {'DEZK_WORLD_ID': 'default'})
-        # docs/editions.md: the web process gets its public origin and mail settings, and no organization
-        # identity-provider settings.
+        # docs/editions.md: the web process gets its public origin, app origin (a frame source) and mail settings,
+        # and no organization identity-provider settings.
         launcher = {'DEZK_EMAIL_HOST': 'smtp.example', 'DEZK_SSO_REDIRECT_URI': 'https://x/cb',
-                    'MICROSOFT_OIDC_CLIENT_ID': 'entra-client', 'UNRELATED': 'x'}
+                    'MICROSOFT_OIDC_CLIENT_ID': 'entra-client', 'UNRELATED': 'x', 'DEZK_APP_ORIGIN': 'https://apps.example'}
         self.assertEqual(public_origin_environment('https://demo.example', launcher),
-                         {'DEZK_PUBLIC_ORIGIN': 'https://demo.example', 'DEZK_EMAIL_HOST': 'smtp.example'})
+                         {'DEZK_PUBLIC_ORIGIN': 'https://demo.example', 'DEZK_EMAIL_HOST': 'smtp.example',
+                          'DEZK_APP_ORIGIN': 'https://apps.example'})
         import chat_runtime
         from workspaces import extensions
         self.assertFalse(hasattr(chat_runtime, 'operator_process'))
