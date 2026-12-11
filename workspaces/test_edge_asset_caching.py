@@ -7,12 +7,12 @@ from unittest import IsolatedAsyncioTestCase
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
+from control_plane.web_templates import VAD_ASSETS
 from testing.edition_test_support import edge_route_part
 
 from .desktop_gateway import RELEASE_ASSET_CACHE, private_headers
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from control_plane.web_templates import VAD_ASSETS
 from desktop_edge import (  # noqa: E402
     SHELL_RESPONSE_LIMIT, VAD_ASSET_RESPONSE_LIMITS, _assistant_action, edge_routes, mount_shell,
 )
