@@ -87,10 +87,14 @@ def allows(row):
     return bool(row.size) and file_permits(row.membership)
 
 
-def shareable(name, data):
+def shareable(name, data, declared=''):
     """ADR 0280: the type of a file that a member may share, from its bytes and name, or None.
-    A page shares as a page package; audio, video and unknown bytes do not share."""
+    A page shares as a page package; audio, video and unknown bytes do not share.
+    CASA 5.2.1: the file must also be on the fixed list of ``workspaces.upload_types``, with its declared type."""
     from workspaces.shown_files import PAGE_TYPE, TYPES, sniff
+    from workspaces.upload_types import allowed
+    if not allowed(name, data, declared):
+        return None
     kind = sniff(name, data)
     return None if kind in (PAGE_TYPE, 'application/octet-stream') or kind.startswith(('audio/', 'video/')) or kind not in TYPES else kind
 
@@ -206,7 +210,7 @@ def _room_left(member):
     return member
 
 
-def publish_file(member, name, title, visibility, body, follow=(None, ''), bot=''):
+def publish_file(member, name, title, visibility, body, follow=(None, ''), bot='', declared=''):
     """ADR 0280: share a copy of one shown file that is not a page; it follows its file."""
     from workspaces.shown_files import display_name
     if not file_permits(member):
@@ -218,9 +222,9 @@ def publish_file(member, name, title, visibility, body, follow=(None, ''), bot='
         raise PageRefused('This file cannot be shared.') from None
     if not body or len(body) > FILE_LIMIT:
         raise PageRefused('This file is too large to share.' if body else 'This file is empty.')
-    kind = shareable(name, body)
+    kind = shareable(name, body, declared)
     if kind is None:
-        raise PageRefused('This type of file cannot be shared.')
+        raise PageRefused('This type of file cannot be shared. Share a document, text, code, image or archive file.')
     visibility = _visibility(visibility, member)
     with transaction.atomic():
         member = _room_left(member)
@@ -593,7 +597,7 @@ def publish_file_api(request):
         follow = binding(request.headers.get('X-Conversation', ''), unquote(request.headers.get('X-Path', '')))
         page = publish_file(member, unquote(request.headers.get('X-File-Name', '')), unquote(request.headers.get('X-Title', '')),
                             request.headers.get('X-Visibility'), request.read(FILE_LIMIT + 1), follow,
-                            bot=request.headers.get('X-Bot', ''))
+                            bot=request.headers.get('X-Bot', ''), declared=request.content_type)
     except PageRefused as refused:
         return JsonResponse({'error': str(refused)}, status=400)
     return JsonResponse({'id': str(page.pk), 'link': link(page), 'visibility': page.visibility})

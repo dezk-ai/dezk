@@ -178,8 +178,9 @@ def sign_in_again(request, user, method):
     """Restart the sign-in time of a current session already signed in as ``user``.
 
     ADR 0098 amendment, 2026-10-07: a member who signs in again keeps the
-    session, its chats, and its computer. The session
-    key is kept, so the edge authority bound to it continues. Returns False when
+    session data, its chats, and its computer. CASA 2.3.3 (owner, 2026-12-11): every successful sign-in issues a new
+    session key, so a copy of the old session cookie stops working at once. The edge authority bound to the old key's
+    digest is no longer renewed from it; the page enrolls the new key. Returns False when
     the session is not this user's or is past its limits; a normal login applies."""
     login_routed(request, user)
     now = _now()
@@ -187,6 +188,7 @@ def sign_in_again(request, user, method):
     if (current is None or not current.is_authenticated or current.pk != user.pk
             or not session_is_current(request.session, now)):
         return False
+    request.session.cycle_key()
     request.session[AUTH_AT] = now
     request.session[AUTH_SEEN] = now
     set_method(request, method)
@@ -266,6 +268,43 @@ def _wants_json(request):
             or 'X-CSRFToken' in request.headers or 'application/json' in request.headers.get('Accept', ''))
 
 
+# CASA 6.6.1: a sign-out or session-end answer asks the browser to delete this site's cached pages and stored items
+# (local storage, session storage, IndexedDB, Cache Storage and service workers), and it expires each cookie of this
+# site by name. It does not send "cookies": a browser applies that to the whole registrable domain, so a sign-out at
+# one host would also sign people out of the other hosts under the same domain.
+# A browser guard, not a security boundary: the server ends the session itself.
+CLEAR_SITE_DATA = '"cache", "storage"'
+EXPIRED = 'Thu, 01 Jan 1970 00:00:00 GMT'
+
+
+def site_cookies():
+    """Each cookie that this site sets, with the attributes it is set with: (name, path, domain, secure, httponly,
+    samesite). The session and CSRF cookies, Django's message cookie and, in a tree with extensions, the proof
+    cookie of a sign-in again (the named part ``sign_in_marks``)."""
+    cookies = [
+        (settings.SESSION_COOKIE_NAME, settings.SESSION_COOKIE_PATH, settings.SESSION_COOKIE_DOMAIN,
+         settings.SESSION_COOKIE_SECURE, settings.SESSION_COOKIE_HTTPONLY, settings.SESSION_COOKIE_SAMESITE),
+        (settings.CSRF_COOKIE_NAME, settings.CSRF_COOKIE_PATH, settings.CSRF_COOKIE_DOMAIN,
+         settings.CSRF_COOKIE_SECURE, settings.CSRF_COOKIE_HTTPONLY, settings.CSRF_COOKIE_SAMESITE),
+        # django.contrib.messages.storage.cookie.CookieStorage sets it with the session cookie's attributes.
+        (getattr(settings, 'MESSAGE_COOKIE_NAME', 'messages'), '/', settings.SESSION_COOKIE_DOMAIN,
+         settings.SESSION_COOKIE_SECURE, settings.SESSION_COOKIE_HTTPONLY, settings.SESSION_COOKIE_SAMESITE)]
+    marks = extension_marks()
+    proof = getattr(marks, 'PROOF_COOKIE', None)
+    if proof:
+        cookies.append((proof, '/', None, settings.SESSION_COOKIE_SECURE, True, 'Lax'))
+    return cookies
+
+
+def cleared(response):
+    """The response with the CASA 6.6.1 ``Clear-Site-Data`` header and each cookie of this site expired."""
+    response['Clear-Site-Data'] = CLEAR_SITE_DATA
+    for name, path, domain, secure, httponly, samesite in site_cookies():
+        response.set_cookie(name, '', max_age=0, expires=EXPIRED, path=path, domain=domain, secure=secure,
+                            httponly=httponly, samesite=samesite)
+    return response
+
+
 # The sign-in page says why a session ended.
 ENDED_REASONS = {'idle': 'You were signed out because you were inactive.',
                  'maximum': 'You were signed out because your session reached its maximum length.',
@@ -281,12 +320,12 @@ def ended_text(reason):
 def _ended(request, ended=None):
     reason = ended if ended in ENDED_REASONS else None
     if _wants_json(request):
-        return JsonResponse({'error': 'Your sign-in has ended. Reload this page and sign in again.',
-                             **({'reason': reason} if reason else {})}, status=401)
+        return cleared(JsonResponse({'error': 'Your sign-in has ended. Reload this page and sign in again.',
+                                     **({'reason': reason} if reason else {})}, status=401))
     response = redirect_to_login(request.get_full_path())
     if reason:
         response['Location'] += '&' + urlencode({'reason': reason})
-    return response
+    return cleared(response)
 
 
 def api_login_required(view):

@@ -1,7 +1,8 @@
 /* The last way this browser signed in to Dezk, offered as one button on the sign-in page.
  * It keeps only the method and the email or username, on this device, never a password, code or token.
  * The page asks the server nothing with it, so it reveals nothing about which accounts exist; the button
- * starts the normal sign-in, where every check still applies. This is a convenience, not a guard. */
+ * starts the normal sign-in, where every check still applies. This is a convenience, not a guard.
+ * CASA 6.6.1: it goes with every other stored item when the session ends (sign-out, expiry or an administrator). */
 // The stored method value that the server's sign-in method also uses. docs/editions.md: another method name is the
 // sign-in of an extension; its `sign-in.option` entry reads it, and the open page offers nothing for it.
 const METHOD = /^[a-z][a-z0-9_-]{0,31}$/;

@@ -30,7 +30,8 @@ from .edition_text import text
 
 
 INVITATION_BYTES = 32
-MAX_INVITATION_LIFETIME = timedelta(days=7)
+# CASA 1.1.2: a system-generated invitation, sign-up or setup code expires within 48 hours.
+MAX_INVITATION_LIFETIME = timedelta(hours=48)
 log = logging.getLogger(__name__)
 
 

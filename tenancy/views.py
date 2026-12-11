@@ -319,12 +319,12 @@ def home(request):
             return redirect('security')
         # A role granted during a password session ends that session's reach.
         from .password_identity import admin_sign_in_required, factor_required
-        from .sign_in import end_session, method_of
+        from .sign_in import cleared, end_session, method_of
         if method_of(request) == 'password' and factor_required(request.user):
             return redirect('second-factor')
         if method_of(request) == 'password' and admin_sign_in_required(request.user):
             end_session(request)
-            return redirect(reverse('login') + '?reason=admin')
+            return cleared(redirect(reverse('login') + '?reason=admin'))
     return render(request, 'tenancy/app_shell.html', {'selected': selected(request)})
 
 
@@ -1840,7 +1840,8 @@ def _enrollment_denied(request, exc, message):
         from .activity import record_login
         record_login(request, 'login.ended')
         logout(request)
-        return JsonResponse({'error': 'Your sign-in has ended. Sign in again.', 'signed_out': True}, status=401)
+        from .sign_in import cleared
+        return cleared(JsonResponse({'error': 'Your sign-in has ended. Sign in again.', 'signed_out': True}, status=401))
     return JsonResponse({'error': message}, status=503)
 
 
@@ -1872,15 +1873,16 @@ def sign_out_session(request):
 @require_POST
 @login_required
 def sign_out(request):
+    from .sign_in import cleared
     if not sign_out_session(request):
-        return render(request, 'tenancy/signed_out.html', {
+        # The session ended here too; only the retirement of its edge authority is unconfirmed.
+        return cleared(render(request, 'tenancy/signed_out.html', {
             'auth_snapshot': {'mode': 'signed-out', 'loginUrl': reverse('login')},
-        }, status=503)
-    # CASA 6.6.1: the sign-in page clears this browser's stored items of the session (``clearStorage``), and the
-    # browser drops its cached pages. A browser guard, not a security boundary.
-    response = redirect(reverse('login') + '?reason=signed-out')
-    response['Clear-Site-Data'] = '"cache"'
-    return response
+        }, status=503))
+    # CASA 6.6.1: the browser deletes this site's cached pages, cookies and stored items (``Clear-Site-Data``), and
+    # the sign-in page clears the stored items itself (``clearStorage``) for a browser that ignores the header.
+    # A browser guard, not a security boundary.
+    return cleared(redirect(reverse('login') + '?reason=signed-out'))
 
 
 def _enrollment_denied_page(request):

@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .audit_sink import composed, records
-from .enrollment import issue_invitation
+from .enrollment import EnrollmentDenied, issue_invitation
 from .invitations import pending_rows
 from .models import Membership, Organization, CohortInvitation, User
 
@@ -22,7 +22,7 @@ class PendingInvitationTests(TestCase):
                                                role=Membership.Role.SECURITY_ADMIN)
         other_admin = User.objects.create_user(username='other-admin', password='x')
         Membership.objects.create(user=other_admin, organization=self.other, role=Membership.Role.SECURITY_ADMIN)
-        later = timezone.now() + timedelta(days=7)
+        later = timezone.now() + timedelta(hours=47)
         self.invitation, _ = issue_invitation(organization=self.company, actor=self.admin_user,
                                               email='new@inv.example', expires_at=later)
         self.foreign, _ = issue_invitation(organization=self.other, actor=other_admin,
@@ -54,6 +54,22 @@ class PendingInvitationTests(TestCase):
         self.assertEqual(rows[0]['groups'], [])
         self.assertEqual(rows[0]['invited_by'], 'admin@inv.example')
         self.assertNotIn('token_sha256', rows[0])
+        # CASA 1.1.2: an invitation expires within 48 hours; a longer life is refused.
+        now = timezone.now()
+        with self.assertRaises(EnrollmentDenied):
+            issue_invitation(organization=self.company, actor=self.admin_user, email='late@inv.example',
+                             expires_at=now + timedelta(hours=48, seconds=1), now=now)
+        # Owner 2026-12-11: migration 0255 caps an open invitation of the former 7-day rule at 48 hours from the
+        # migration and leaves a shorter one as it is.
+        from importlib import import_module
+        from django.apps import apps
+        from django.db import connection
+        CohortInvitation.objects.filter(pk=self.invitation.pk).update(expires_at=now + timedelta(days=7))
+        shorter = CohortInvitation.objects.get(pk=self.foreign.pk).expires_at
+        import_module('tenancy.migrations.0256_cap_open_codes').cap_open_codes(
+            apps, connection.schema_editor(atomic=False), now=now)
+        self.assertEqual([CohortInvitation.objects.get(pk=row.pk).expires_at for row in (self.invitation, self.foreign)],
+                         [now + timedelta(hours=48), shorter])
 
         # Group assignment at invite time + repeated invite/accept/login/delete/re-invite stress loop.
         from .sign_in import AUTH_METHOD

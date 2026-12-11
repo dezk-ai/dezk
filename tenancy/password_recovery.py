@@ -1,8 +1,9 @@
 """Public password recovery with opaque replies and a bounded mail queue.
 
-These are application guards. Recovery changes no tenant membership or provider
-binding. Password hashing invalidates previous sessions through Django and the
-existing publication checks. A staff account has no recovery here.
+These are application guards. Recovery changes no tenant membership. Password hashing invalidates previous
+sessions through Django and the existing publication checks. A staff account has no recovery here.
+CASA 2.2.2: after the new password commits, recovery also deletes the user's web sessions at once and retires every
+active connector grant of the user (the refresh tokens of its connections), so the member connects again.
 """
 import hashlib
 import hmac
@@ -113,7 +114,7 @@ def deliver_mail(email):
     try:
         sent = send_mail(f'Reset your {settings.PRODUCT_NAME} password',
             f'Use this private link to choose a new {settings.PRODUCT_NAME} password:\n\n' + link +
-            '\n\nThis link expires in one hour and works once. Changing your password ends previous sessions.\n'
+            '\n\nThis link expires in one hour and works once. Changing your password ends previous sessions and disconnects your connected apps.\n'
             + text('recovery.mail_unchanged') +
             'If you did not request this, ignore this email.\n',
             settings.DEFAULT_FROM_EMAIL, [user.email], fail_silently=False)
@@ -213,7 +214,27 @@ class RecoveryConfirmView(PasswordResetConfirmView):
         if not current_form.is_valid():
             return self.form_invalid(current_form)
         reserve_then_record(composed('password.reset', {'user': str(user.pk)}, composer))
+        transaction.on_commit(lambda: end_access_after_reset(user.pk))
         return super().form_valid(current_form)
+
+
+def end_access_after_reset(user_id):
+    """CASA 2.2.2: end every web session and connector grant of the user whose password was reset.
+    It runs after the commit, because custody and the connector service check the committed rows. A grant whose
+    retirement is not confirmed stays active and is logged; the member can revoke it under Connections."""
+    from .member_deletion import retire_grants
+    from .models import ConnectorGrant
+    from .session_end import end_web_sessions
+    for member in Membership.objects.filter(user_id=user_id):
+        end_web_sessions(member)
+    try:
+        result = retire_grants(ConnectorGrant.objects.filter(subject__user_id=user_id, status=ConnectorGrant.Status.ACTIVE)
+                               .select_related('subject').order_by('pk'))
+    except Exception as exc:  # noqa: BLE001 - the password is already changed; the log names the failure
+        log.warning('Password reset: connector grants not retired: %s', type(exc).__name__)
+        return
+    if result['grants_pending']:
+        log.warning('Password reset: %d connector grants not retired.', result['grants_pending'])
 
 
 @never_cache

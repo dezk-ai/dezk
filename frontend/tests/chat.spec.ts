@@ -5111,13 +5111,13 @@ test('React invitation and ended-session recovery remain usable at phone width',
   await expect(page.getByRole('heading', {name: 'Invitation created.'})).toBeVisible();
   await expect(page.getByRole('link', {name: /private-token/})).toHaveAttribute('href', /private-token/);
   await expect(page.getByRole('button', {name: 'Copy invitation link'})).toBeVisible();
-  // CASA 6.6.1: when the page finds that the session ended, stored items go, except the last sign-in hint.
+  // CASA 6.6.1: when the page finds that the session ended, every stored item goes, the last sign-in hint too.
   await page.evaluate(() => { localStorage.setItem('dezk.read-aloud.member-1', '{}');
     localStorage.setItem('dezk-last-sign-in', '{"method":"provider","name":"alice@example.com"}');
     sessionStorage.setItem('draft', 'private text'); });
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform-signed-out', {detail: {reason: 'idle'}})));
   expect(await page.evaluate(() => [Object.keys(localStorage), sessionStorage.length]))
-    .toEqual([['dezk-last-sign-in'], 0]);
+    .toEqual([[], 0]);
   const ended = page.getByRole('alertdialog');
   await expect(ended.getByRole('heading', {name: 'Your sign-in has ended.'})).toBeVisible();
   await expect(ended.getByRole('link', {name: /Sign in again/})).toHaveAttribute('href', '/accounts/login/');

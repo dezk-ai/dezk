@@ -17,7 +17,13 @@
     <h1>Save your recovery codes.</h1>
     <p class="muted">Each code works once if you lose your phone. This is the only time they are shown.</p>
     <ul class="second-factor-codes">{% for code in codes %}<li><code>{{ code }}</code></li>{% endfor %}</ul>
+    {% if expires %}<p class="muted small">These codes expire on {{ expires|date:"j F Y" }}. In the last 30 days, sign in with your authenticator app to make new codes.</p>{% endif %}
     <form method="get" action="{% url 'home' %}"><button type="submit">I saved these codes</button></form>
+    {% elif mode == 'renew' %}
+    <h1>Make new recovery codes.</h1>
+    <p class="muted">{% if expires %}Your recovery codes expire on {{ expires|date:"j F Y" }}.{% else %}You have no recovery codes left.{% endif %} Make new codes now. Your old codes then stop working.</p>
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="renew"><button type="submit">Make new codes</button></form>
+    <p class="auth-return"><a href="{{ next }}">Not now</a></p>
     {% elif mode == 'limited' %}
     <h1>Too many tries.</h1>
     <p class="muted">Wait 15 minutes, then sign in again.</p>

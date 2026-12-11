@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import json
 from itertools import product
+import re
 import sqlite3
 import threading
 from contextlib import closing, contextmanager
@@ -399,7 +400,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         import base64
         from .room_store import UPLOAD_CHUNK
         room, room_bot = str(uuid4()), str(uuid4())
-        received, data = [], bytes(range(256)) * ((UPLOAD_CHUNK // 256) + 4)
+        received, data = [], bytes(range(32, 128)) * ((UPLOAD_CHUNK // 96) + 11)  # CASA 5.2.1: a .csv is text.
 
         def content(request):
             if request['action'] == 'room_context_chunk':
@@ -492,6 +493,22 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertEqual(refused.status, 400)
         # A known refusal reads in plain words; any other cause is never shown.
         self.assertEqual(await refused.text(), 'That file name can’t be used. Rename the file and try again.')
+        # CASA 5.2.1: only the fixed list of types attaches; the extension, the declared type and the bytes agree.
+        from .upload_types import EXTENSIONS, REFUSAL
+        client_source = (Path(__file__).resolve().parents[1] / 'frontend/src/client.ts').read_text()
+        accept = re.search(r"ATTACHMENT_ACCEPT = '([^']*)'", client_source).group(1)
+        self.assertEqual(accept.split(','), ['.' + extension for extension in EXTENSIONS])
+        for body, name, declared in ((b'MZ\x90\x00\x03\x00', 'setup.exe', 'application/x-msdownload'),
+                                     (b'%PDF-1.4 synthetic', 'chart.png', 'image/png'),
+                                     (b'\x7fELF\x02\x01\x01\x00', 'notes.txt', 'text/plain'),
+                                     (b'%PDF-1.4 synthetic', 'plan.pdf', 'application/x-msdownload'),
+                                     (b'PK\x03\x04 synthetic', 'budget.xls', 'application/vnd.ms-excel'),
+                                     (b'\x00\x00\x01\x00\x01\x00', 'favicon.ico', 'image/x-icon'),
+                                     (b'plain words', 'README', 'text/plain')):
+            with self.subTest(name=name, declared=declared):
+                wrong = await client.post('/chat/attachments', data=body, headers={
+                    **headers, 'X-Attachment-Name': name, 'Content-Type': declared})
+                self.assertEqual((wrong.status, await wrong.text()), (400, REFUSAL))
         from .chat_service import ATTACHMENT_REFUSED, upload_refusal
         with self.assertLogs('workspaces.chat_service', 'WARNING'):
             self.assertEqual(upload_refusal(OSError(13, 'Permission denied', '/var/spool/x'), ATTACHMENT_REFUSED),

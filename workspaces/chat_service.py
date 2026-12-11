@@ -29,6 +29,7 @@ from .controller_selection import admission_records
 from .firecracker import FreshnessUnavailable, ProviderDenied
 from .http_request_head import read_body
 from .stream_wake import WakeHub, WakeListener, account_keys, owner_key, room_key
+from .upload_types import REFUSAL as UPLOAD_TYPE_REFUSAL
 
 
 ADMISSION_CAPABILITIES = {
@@ -819,6 +820,7 @@ TAIL_READS_PER_SECOND = 8
 # sentence. The status code and what was stored are unchanged.
 UPLOAD_REFUSALS = {
     'Invalid attachment name.': 'That file name can\u2019t be used. Rename the file and try again.',
+    'File type not allowed.': UPLOAD_TYPE_REFUSAL,
     'Attachment is empty.': 'That file is empty. Choose a file with content.',
     'Attachment too large.': 'That file is too large to attach.',
     'A room file name is one name of at most 120 printable characters, without a folder.':
@@ -830,6 +832,13 @@ UPLOAD_REFUSALS = {
     'Unfinished room uploads exceed the owner or company limit. Finish an upload or retry after it expires.':
         'Too many room uploads are still unfinished. Wait a few minutes, then try again.',
 }
+def checked_upload_type(name, data, declared):
+    """CASA 5.2.1: refuse a file that is not on the fixed list of ``workspaces.upload_types``. An application guard."""
+    from .upload_types import allowed
+    if not allowed(name, data, declared):
+        raise ProviderDenied('File type not allowed.')
+
+
 ATTACHMENT_REFUSED = 'The file was not attached. Try again; if it keeps failing, ask your company administrator.'
 ROOM_FILE_REFUSED = 'The file was not added to the room. Try again; if it keeps failing, ask your company administrator.'
 
@@ -1560,6 +1569,8 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
         async with one_upload(request, source, ATTACHMENT_LIMIT, headers):
             data = await upload_body(request, ATTACHMENT_LIMIT, headers)
             try:
+                from .chat_attachments import display_name
+                checked_upload_type(display_name(name), data, request.content_type)
                 record = await database_task(
                     audited_call, coordinator.audit_sink, source, 'attachment_upload', {'name': name},
                     lambda: attachments.store(
@@ -1582,6 +1593,7 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
         async with one_upload(request, source, FILE_LIMIT, headers):
             data = await upload_body(request, FILE_LIMIT, headers)
             try:
+                checked_upload_type(name, data, request.content_type)
                 await database_task(coordinator.admit, source, ADMISSION_CAPABILITIES['room_context_file'])
                 result = await database_task(
                     audited_call, coordinator.audit_sink, source, 'room_context_file', values,

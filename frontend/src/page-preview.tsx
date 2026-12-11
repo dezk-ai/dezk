@@ -188,7 +188,7 @@ export function ShareFile({bytes, name, title, onCancel, follow, slides}: {bytes
     const body = await bytes();
     if (!body) throw new Error('The file could not be loaded.');
     const response = await fetch('/pages/published/api/publish-file', {method: 'POST', credentials: 'same-origin', body, headers: {
-      'Content-Type': 'application/octet-stream', 'X-CSRFToken': pageCsrf(), 'X-File-Name': encodeURIComponent(name),
+      'Content-Type': body.type || 'application/octet-stream', 'X-CSRFToken': pageCsrf(), 'X-File-Name': encodeURIComponent(name),
       'X-Title': encodeURIComponent(title), 'X-Visibility': reach,
       ...(follow ? {'X-Conversation': follow.conversation, 'X-Path': encodeURIComponent(follow.path)} : {}),
       ...(conversationAgent(follow?.conversation) ? {'X-Bot': conversationAgent(follow?.conversation)} : {})}});

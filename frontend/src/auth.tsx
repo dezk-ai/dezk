@@ -1,7 +1,7 @@
 import {DezkBrand} from './brand';
 import {createRoot} from 'react-dom/client';
 import {useState, type ReactNode} from 'react';
-import {forgetSignIn, lastSignIn, rememberSignIn, type LastSignIn} from './last-sign-in';
+import {forgetSignIn, lastSignIn, type LastSignIn} from './last-sign-in';
 // docs/editions.md (amendment of 2026-11-26): an extension adds ways to sign in (`sign-in.option` entries) and the ends of the
 // refusals that name them (`text` entries). The server offers the entries in the page state.
 import {offerSlots, Slot, slotText, useSlot, type Offered} from './slots';
@@ -144,16 +144,13 @@ function AuthShell({state}: {state: AuthShellState}) {
 }
 
 // A chat preview holds message text, so it does not stay after the session ends. When the session ended (CASA 6.6.1),
-// every stored item of this site goes, except the last sign-in method and name.
+// every stored item of this site goes, the last sign-in method and name too. The server's sign-out and
+// session-end answers also send `Clear-Site-Data: "cache", "cookies", "storage"`; this covers a browser that ignores it.
 function clearStoredItems(ended: boolean) {
   try {
-    const kept = lastSignIn();
     for (const key of Object.keys(localStorage))
       if (ended || /^ap\.(?:[0-9a-f]{24}\.)?preview\./.test(key)) localStorage.removeItem(key);
-    if (ended) {
-      sessionStorage.clear();
-      if (kept) rememberSignIn(kept.method, kept.name);
-    }
+    if (ended) sessionStorage.clear();
   } catch (_) { /* Storage may be off. */ }
 }
 

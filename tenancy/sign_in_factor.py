@@ -8,6 +8,7 @@ its outcome to the edition's audit sink. The outcome contains no seed or code.
 These are application guards. Custody is the separate process that holds the seed.
 """
 import base64
+from datetime import timedelta
 from secrets import choice, token_bytes
 from urllib.parse import quote
 import uuid
@@ -30,6 +31,10 @@ RECOVERY_CODES = 10
 # No 0, O, 1, I or L: a member copies these codes by hand.
 RECOVERY_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
 RECOVERY_LENGTH = 10
+# CASA 1.3.1 (owner, 2026-12-11; ASVS 2.6 look-up secrets): a recovery code expires a year after it is made. In the
+# last 30 days, or when no code is left, the code step offers new codes after an authenticator code.
+RECOVERY_LIFETIME = timedelta(days=365)
+RECOVERY_RENEW_WINDOW = timedelta(days=30)
 FIELD = 'seed'
 KEY_VERSION = 1
 
@@ -211,8 +216,44 @@ def verify(user, code):
     return step is not None and _claimable(factor, step).update(last_step=step) == 1
 
 
+def recovery_expiry(user, now=None):
+    """When the first of this user's unused, current recovery codes expires, or None when none is left."""
+    now = now or timezone.now()
+    factor = active(user)
+    if factor is None:
+        return None
+    first = SignInRecoveryCode.objects.filter(factor=factor, used_at__isnull=True,
+                                              created_at__gt=now - RECOVERY_LIFETIME).order_by('created_at').first()
+    return None if first is None else first.created_at + RECOVERY_LIFETIME
+
+
+def renewal_due(user, now=None):
+    """Whether the code step offers new recovery codes: the codes expire within 30 days, or none is left."""
+    now = now or timezone.now()
+    if active(user) is None:
+        return False
+    expiry = recovery_expiry(user, now)
+    return expiry is None or expiry - now <= RECOVERY_RENEW_WINDOW
+
+
+def renew_recovery_codes(user):
+    """Replace every recovery code of the active factor with new ones, and return them once, or None."""
+    from .audit_sink import records, reserve_then_record
+    composer = records()
+    factor = active(user)
+    if factor is None:
+        return None
+    codes = [_recovery_code() for _ in range(RECOVERY_CODES)]
+    with transaction.atomic():
+        reserve_then_record(_record(factor, 'factor.renew', composer))
+        SignInRecoveryCode.objects.filter(factor=factor).delete()
+        SignInRecoveryCode.objects.bulk_create(
+            [SignInRecoveryCode(factor=factor, digest=make_password(value)) for value in codes])
+    return codes
+
+
 def use_recovery_code(user, code):
-    """Accept one unused recovery code once."""
+    """Accept one unused recovery code once, if it is less than a year old (CASA 1.3.1)."""
     from .audit_sink import emit, records
     composer = records()
     factor = active(user)
@@ -222,7 +263,9 @@ def use_recovery_code(user, code):
     record = _record(factor, 'factor.recovery', composer)
     emit({**record, 'outcome': 'reserved'}, required=True)
     with transaction.atomic():
-        for row in SignInRecoveryCode.objects.select_for_update().filter(factor=factor, used_at__isnull=True):
+        current = timezone.now() - RECOVERY_LIFETIME
+        for row in SignInRecoveryCode.objects.select_for_update().filter(factor=factor, used_at__isnull=True,
+                                                                         created_at__gt=current):
             if check_password(value, row.digest):
                 row.used_at = timezone.now()
                 row.save(update_fields=['used_at'])

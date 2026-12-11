@@ -6,7 +6,6 @@ record of both editions. These are application guards.
 """
 import logging
 import uuid
-from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
@@ -63,10 +62,10 @@ def security_member(request, now=None):
 # Invitations and the sign-in policy -------------------------------------------
 
 def invite(member, email, role=Membership.Role.MEMBER):
-    from .enrollment import InvitationSignInDenied, issue_invitation
+    from .enrollment import MAX_INVITATION_LIFETIME, InvitationSignInDenied, issue_invitation
     try:
         return issue_invitation(organization=member.organization, actor=member.user, email=email,
-                                expires_at=timezone.now() + timedelta(days=7), role=role)
+                                expires_at=timezone.now() + MAX_INVITATION_LIFETIME, role=role)
     except InvitationSignInDenied as error:
         raise SetupDenied(str(error)) from None
     except EnrollmentDenied:

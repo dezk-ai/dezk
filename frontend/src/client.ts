@@ -68,6 +68,10 @@ export async function post<T = any>(url: string, token: string,
   return response.json();
 }
 
+/** CASA 5.2.1: the file picker's list of the types that a chat message or a room accepts. It is a hint only; the
+ * server checks each file against the same fixed list (workspaces/upload_types.py EXTENSIONS). */
+export const ATTACHMENT_ACCEPT = '.avif,.bmp,.css,.csv,.doc,.docx,.gif,.gz,.html,.ipynb,.jpeg,.jpg,.js,.json,.jsx,.log,.md,.odp,.ods,.odt,.pdf,.png,.ppt,.pptx,.py,.rtf,.sh,.sql,.svg,.tar,.tgz,.ts,.tsv,.tsx,.txt,.webp,.xls,.xlsx,.xml,.yaml,.yml,.zip';
+
 /** ADR 0141: one attached file to the chat edge's spool; the answer is its record. */
 export async function upload<T = any>(url: string, token: string, file: File, signal?: AbortSignal): Promise<T> {
   let response: Response;

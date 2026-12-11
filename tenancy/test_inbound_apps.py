@@ -474,8 +474,8 @@ class InboundAppTests(TestCase):
         # ADR 0280: a shown file that is not a page shares as a frozen copy of its bytes, with
         # interactive pages off. The type comes from the bytes; the bytes are an opaque download.
         conversation = '40000000-0000-4000-8000-0000000000c1'
-        def share_file(body, name='plan.md', visibility='public', **follow):
-            return self.browser.post(reverse('published-file-publish'), body, content_type='application/octet-stream',
+        def share_file(body, name='plan.md', visibility='public', content_type='application/octet-stream', **follow):
+            return self.browser.post(reverse('published-file-publish'), body, content_type=content_type,
                                      HTTP_X_CSRFTOKEN=token, HTTP_X_FILE_NAME=name, HTTP_X_TITLE='Q4%20plan',
                                      HTTP_X_VISIBILITY=visibility, **follow)
         from tenancy import published_pages
@@ -533,9 +533,19 @@ class InboundAppTests(TestCase):
                 'tenant': str(self.company.pk), 'member': session['company_membership'], 'share': str(successor.pk),
                 'part': 'file', 'digest': successor.digest, 'outcome': 'read'}, records())])
             self.assertEqual(Client().get(f'/p/{successor.page_id}/file').status_code, 404)
-            self.assertEqual(share_file(b'\x00\x00\x00\x18ftypmp42' + b'\x00' * 32, 'clip.mp4').json()['error'],
-                             'This type of file cannot be shared.')
+            # CASA 5.2.1: only the fixed list shares; the extension, the declared type and the bytes must agree.
+            refused = 'This type of file cannot be shared. Share a document, text, code, image or archive file.'
+            for body, name, declared in ((b'\x00\x00\x00\x18ftypmp42' + b'\x00' * 32, 'clip.mp4', 'video/mp4'),
+                                         (b'MZ\x90\x00\x03\x00', 'tool.exe', 'application/octet-stream'),
+                                         (b'%PDF-1.4 not an image', 'photo.png', 'image/png'),
+                                         (b'MZ\x90\x00\x03\x00', 'notes.txt', 'text/plain'),
+                                         (b'# Plan', 'plan.md', 'application/x-msdownload')):
+                with self.subTest(name=name, declared=declared):
+                    self.assertEqual(share_file(body, name, content_type=declared).json()['error'], refused)
             self.assertEqual(share_file(b'x' * (20 * 1024 * 1024 + 1), 'big.txt').status_code, 413)
+            # The former Office formats share when their bytes start with the compound file header.
+            self.assertNotIn('error', share_file(b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 synthetic', 'budget.xls',
+                                                 content_type='application/vnd.ms-excel').json())
             # A shared deck keeps the PDF that the member's computer made from it. Only a PDF for an
             # active deck share is kept; a new version of the deck has none until slides are set again.
             deck = share_file(b'PK\x03\x04deck', 'q4.pptx').json()

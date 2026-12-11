@@ -53,7 +53,7 @@ TITLES = {
     'apply_model_tuning': 'Apply tuned model settings',
 }
 LABELS = {
-    'invite': 'Invite', 'role': 'Role', 'expires_days': 'Invitation expires after',
+    'invite': 'Invite', 'role': 'Role', 'expires_days': 'Invitation expires after', 'expires_hours': 'Invitation expires after',
     'allowed_models': 'Allowed models', 'default_model': 'Default model', 'transport': 'Model transport',
     'local_model': 'Local model', 'endpoint': 'Endpoint',
     'status': 'Status', 'roles': 'Roles', 'name': 'Name', 'members': 'Members', 'model': 'Model',
@@ -129,6 +129,8 @@ def _text(key, value, code=None):
         return given
     if key == 'expires_days':
         return f'{value} days'
+    if key == 'expires_hours':
+        return f'{value} hours'
     if key == 'rates':
         if not isinstance(value, dict):
             # The company has no own price: its default rates apply, or none (the consequence line says which).

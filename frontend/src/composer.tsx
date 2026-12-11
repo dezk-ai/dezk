@@ -1,5 +1,6 @@
 import {createRef, forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {ConfirmButton} from './confirm';
+import {ATTACHMENT_ACCEPT} from './client';
 import {sizeLabel} from './file-preview';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
@@ -274,7 +275,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         newPending.current = true; setCreating(true);
         try { await actions.create(); } finally { newPending.current = false; setCreating(false); }
       }}/>
-    <input ref={picker} id="chat-attach" type="file" multiple hidden onChange={e => attach(e.target.files)}/>
+    <input ref={picker} id="chat-attach" type="file" accept={ATTACHMENT_ACCEPT} multiple hidden onChange={e => attach(e.target.files)}/>
     <button id="attach-file" className="icon composer-attach" type="button" title="Attach files (up to 64 MiB each)" aria-label="Attach files"
       disabled={disabled || busy || offline} onClick={() => picker.current?.click()}><span aria-hidden="true">📎</span><span className="composer-attach-word">Attach</span></button>
     {files.length > 0 && <ul className="composer-attachments" aria-label="Attached files">{files.map(file => <li key={file.name + file.size} className="chip">
