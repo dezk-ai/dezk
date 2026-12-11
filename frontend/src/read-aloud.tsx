@@ -378,7 +378,7 @@ export function primeSpeech() {
 /* A reply that completed in the open conversation; with Auto-read on, it is spoken after the replies that completed
  * before it. */
 export function readCompleted(markdown: string, key: string, conversation = '') {
-  if (!autoRead()) { replyRead(); return; }
+  if (!autoRead()) { if (voiceOn) replyRead(); return; }
   queue.push({text: markdown, key, conversation});
   nextReply();
 }
@@ -445,7 +445,8 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
     const completedText = replyText(turn);
     if (completedText && speechText(completedText)) newest = {text: completedText, key: turn.message, conversation};
     if (!running.delete(turn.message)) continue;
-    if (completedText) readCompleted(completedText, turn.message, conversation);
+    if (completedText && autoRead()) readCompleted(completedText, turn.message, conversation);
+    else if (voiceOn) replyRead();
   }
   if (newest) latestReply = newest;
 }
