@@ -166,6 +166,17 @@ class PendingInvitationTests(TestCase):
         self.assertIsNone(CohortInvitation.objects.get(pk=retired_inv.pk).accepted_at)
         self.assertFalse(Membership.objects.filter(
             organization=self.company, user__email='retired-grp@inv.example').exists())
+        # Accepting a grouped invitation when an active membership already exists still applies and validates groups.
+        from .enrollment import _join
+        existing_group = save_group(self.admin, name='Existing Member Group', subjects=[])
+        existing_user = User.objects.create_user(username='already-joined', password='x', email='already@inv.example')
+        existing_member = Membership.objects.create(
+            organization=self.company, user=existing_user, status=Membership.Status.ACTIVE)
+        existing_inv, _ = issue_invitation(
+            organization=self.company, actor=self.admin_user, email='already@inv.example',
+            expires_at=timezone.now() + timedelta(days=1), groups=[str(existing_group.pk)], password=True)
+        _join(existing_inv, existing_user, timezone.now())
+        self.assertTrue(active_memberships(existing_group).filter(subject=existing_member).exists())
 
     def test_revoke_ends_the_invitation_and_is_audited(self):
         with mock.patch('tenancy.audit_sink.reserve_then_record') as record:
