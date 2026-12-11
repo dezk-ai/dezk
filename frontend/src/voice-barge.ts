@@ -1,0 +1,303 @@
+/* Voice barge-in controller (ADR 0305): monitors the microphone during read-aloud with a lazy-loaded
+ * local Silero VAD Web Worker + AudioWorklet, ducks playback on candidate speech, confirms after
+ * sustained speech (~224 ms), stops read-aloud, and captures a 16 kHz mono WAV clip including a
+ * 640 ms pre-roll ring buffer so the first syllable is never clipped. */
+
+import {chatAsset} from './markdown-document';
+import {pauseSeconds, readingStartedAt} from './read-aloud';
+import {setReadingDucked} from './voice-aec';
+
+declare const __VAD_WORKER__: string;
+declare const __VAD_WORKLET__: string;
+declare const __VAD_DIR__: string;
+
+const SAMPLE_RATE = 16000;
+const GRACE_MS = 350;
+const DUCK_PROB = 0.65;
+const HOLD_PROB = 0.55;
+const DROP_PROB = 0.40;
+const CAPTURE_SPEECH_PROB = 0.45;
+const NEURAL_CONFIRM_FRAMES = 7; // ~224 ms
+const FALLBACK_CONFIRM_FRAMES = 9; // ~288 ms
+const FALLBACK_RMS = 0.05;
+const FALLBACK_CAPTURE_RMS = 0.03;
+
+type WorkerOut =
+  | {type: 'ready'; neural: boolean}
+  | {type: 'prob'; p: number; rms: number; neural: boolean; sessionId?: number}
+  | {type: 'wav'; buffer: ArrayBuffer; seconds: number; sessionId?: number};
+
+type WorkerHandle = {
+  worker: Worker;
+  /** true: neural VAD ready; false: RMS fallback ready; null: the worker failed and cannot be used. */
+  ready: Promise<boolean | null>;
+  onMessage: ((msg: WorkerOut) => void) | null;
+  /** Called if the worker fails after it was ready, so a monitor using it can stop and release the microphone. */
+  onFatal: (() => void) | null;
+};
+
+let sharedWorker: WorkerHandle | null = null;
+let nextSessionId = 0;
+
+function ensureWorker(): WorkerHandle | null {
+  if (sharedWorker) return sharedWorker;
+  if (typeof Worker === 'undefined') return null;
+  let worker: Worker;
+  try {
+    worker = new Worker(chatAsset(__VAD_WORKER__), {type: 'module', name: 'voice-vad'});
+  } catch {
+    return null;
+  }
+  const handle: WorkerHandle = {
+    worker,
+    ready: Promise.resolve(false),
+    onMessage: null,
+    onFatal: null,
+  };
+  handle.ready = new Promise<boolean | null>(resolve => {
+    let settled = false;
+    const done = (ok: boolean | null) => { if (!settled) { settled = true; resolve(ok); } };
+    const timeout = window.setTimeout(() => done(false), 15000);
+    worker.onmessage = (event: MessageEvent<WorkerOut>) => {
+      const msg = event.data;
+      if (!msg) return;
+      if (msg.type === 'ready') {
+        window.clearTimeout(timeout);
+        done(msg.neural);
+        return;
+      }
+      handle.onMessage?.(msg);
+    };
+    // A worker that fails to load or crashes is dropped: the next monitor starts a fresh one.
+    worker.onerror = () => {
+      window.clearTimeout(timeout);
+      if (sharedWorker === handle) sharedWorker = null;
+      try { worker.terminate(); } catch { /* ignore */ }
+      done(null);
+      const fatal = handle.onFatal;
+      handle.onMessage = handle.onFatal = null;
+      fatal?.();
+    };
+    const baseUrl = new URL(chatAsset(__VAD_DIR__), window.location.href).href;
+    worker.postMessage({type: 'init', baseUrl});
+  });
+  sharedWorker = handle;
+  return handle;
+}
+
+/* Terminate the lazy Silero VAD worker when voice mode turns off or the composer unmounts. */
+export function terminateVadWorker() {
+  if (!sharedWorker) return;
+  const current = sharedWorker;
+  sharedWorker = null;
+  current.onMessage = current.onFatal = null;
+  try { current.worker.terminate(); } catch { /* ignore */ }
+}
+
+export function bargeInSupported(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.AudioContext !== 'undefined'
+    && 'audioWorklet' in window.AudioContext.prototype
+    && typeof window.AudioWorkletNode !== 'undefined'
+    && typeof window.Worker !== 'undefined'
+    && !!navigator.mediaDevices?.getUserMedia;
+}
+
+export type BargeSession = {
+  /** Whether the user has already interrupted and we are actively capturing their speech. */
+  isCapturing(): boolean;
+  /** Manually finish an active capture (e.g. user pressed Stop) and deliver the WAV clip. */
+  finishCapture(): void;
+  /** Immediately abort monitoring or capture and release the microphone. */
+  cancel(): void;
+};
+
+export type BargeOptions = {
+  maxSeconds: number;
+  /** Called the instant barge-in confirms: stop read-aloud and switch UI to Listening. */
+  onInterrupt: () => void;
+  /** Called periodically while capturing with elapsed seconds. */
+  onTick?: (seconds: number) => void;
+  /** Called once the interrupted utterance finishes with the encoded 16 kHz mono WAV clip. */
+  onClip: (blob: Blob, seconds: number) => void;
+  /** Called if monitoring could not start or ended without a clip (never an error if cancelled). */
+  onEnded: () => void;
+};
+
+/* Start monitoring the microphone during read-aloud. If sustained user speech is detected,
+ * interrupts playback, records from the 640 ms pre-roll ring buffer until pauseSeconds() of
+ * silence (or maxSeconds), and delivers a 16 kHz mono WAV clip. */
+export function startBargeMonitor(options: BargeOptions): BargeSession {
+  const sessionId = ++nextSessionId;
+  let closed = false;
+  let capturing = false;
+  let finishing = false;
+  let stream: MediaStream | null = null;
+  let context: AudioContext | null = null;
+  let worklet: AudioWorkletNode | null = null;
+  let tickTimer = 0;
+  let streak = 0;
+  let ducked = false;
+  let captureStartedAt = 0;
+  let lastSpeechAt = 0;
+  let activeWorker: WorkerHandle | null = null;
+
+  const releaseAudio = () => {
+    if (tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    if (worklet) {
+      try { worklet.port.postMessage({type: 'stop'}); worklet.port.onmessage = null; worklet.disconnect(); } catch { /* ignore */ }
+      worklet = null;
+    }
+    if (stream) {
+      stream.getTracks().forEach(track => track.stop());
+      stream = null;
+    }
+    if (context) {
+      void context.close().catch(() => undefined);
+      context = null;
+    }
+    if (ducked) { ducked = false; setReadingDucked(false, true); }
+  };
+
+  const finishCapture = () => {
+    if (closed || !capturing || finishing) return;
+    finishing = true;
+    releaseAudio();
+    if (activeWorker) {
+      activeWorker.worker.postMessage({type: 'capture-stop', maxSamples: options.maxSeconds * SAMPLE_RATE});
+    } else {
+      closed = true;
+      options.onEnded();
+    }
+  };
+
+  const cancel = () => {
+    if (closed) return;
+    closed = true;
+    capturing = false;
+    finishing = false;
+    releaseAudio();
+    if (activeWorker) {
+      activeWorker.onMessage = activeWorker.onFatal = null;
+      activeWorker.worker.postMessage({type: 'capture-cancel'});
+      activeWorker = null;
+    }
+  };
+
+  // Monitoring ends without a clip: release everything, then tell the caller. A session already cancelled stays
+  // silent, and the call waits a microtask so it never runs before startBargeMonitor has returned the session.
+  const endWithoutClip = () => {
+    if (closed) return;
+    cancel();
+    queueMicrotask(() => options.onEnded());
+  };
+
+  const handleMessage = (msg: WorkerOut) => {
+    if (closed) return;
+    if (msg.type === 'wav') {
+      if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
+      closed = true;
+      capturing = false;
+      finishing = false;
+      if (activeWorker) { activeWorker.onMessage = activeWorker.onFatal = null; activeWorker = null; }
+      const blob = new Blob([msg.buffer], {type: 'audio/wav'});
+      options.onClip(blob, Math.min(options.maxSeconds, Math.max(0.1, msg.seconds)));
+      return;
+    }
+    if (msg.type !== 'prob') return;
+    if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
+    const now = Date.now();
+    if (!capturing) {
+      // Ignore playback-start acoustic transients during the startup grace window.
+      const startedAt = readingStartedAt();
+      if (startedAt > 0 && now - startedAt < GRACE_MS) return;
+      const isSpeech = msg.neural ? msg.p >= DUCK_PROB : msg.rms >= FALLBACK_RMS;
+      const isHold = msg.neural ? msg.p >= HOLD_PROB : msg.rms >= FALLBACK_RMS;
+      const isDrop = msg.neural ? msg.p < DROP_PROB : msg.rms < FALLBACK_CAPTURE_RMS;
+      const needed = msg.neural ? NEURAL_CONFIRM_FRAMES : FALLBACK_CONFIRM_FRAMES;
+      if (isSpeech || (streak > 0 && isHold)) {
+        streak++;
+        if (!ducked) { ducked = true; setReadingDucked(true); }
+        if (streak >= needed) {
+          capturing = true;
+          ducked = false;
+          setReadingDucked(false, true);
+          captureStartedAt = now;
+          lastSpeechAt = now;
+          activeWorker?.worker.postMessage({type: 'capture-start'});
+          options.onInterrupt();
+          tickTimer = window.setInterval(() => {
+            if (closed || !capturing || finishing) return;
+            const elapsed = Math.floor((Date.now() - captureStartedAt) / 1000);
+            options.onTick?.(elapsed);
+            if (Date.now() - captureStartedAt >= options.maxSeconds * 1000) finishCapture();
+          }, 250);
+        }
+      } else if (isDrop && streak > 0) {
+        streak = Math.max(0, streak - 1);
+        if (streak === 0 && ducked) { ducked = false; setReadingDucked(false); }
+      }
+      return;
+    }
+    if (finishing) return;
+    const stillSpeaking = msg.neural ? msg.p >= CAPTURE_SPEECH_PROB : msg.rms >= FALLBACK_CAPTURE_RMS;
+    if (stillSpeaking) lastSpeechAt = now;
+    if (now - lastSpeechAt >= pauseSeconds() * 1000 || now - captureStartedAt >= options.maxSeconds * 1000) {
+      finishCapture();
+    }
+  };
+
+  void (async () => {
+    const workerHandle = ensureWorker();
+    if (!workerHandle) { endWithoutClip(); return; }
+    if (closed) return;
+    let mediaStream: MediaStream;
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true},
+      });
+    } catch {
+      endWithoutClip();
+      return;
+    }
+    if (closed) { mediaStream.getTracks().forEach(t => t.stop()); return; }
+    stream = mediaStream;
+    let audioCtx: AudioContext;
+    let node: AudioWorkletNode;
+    try {
+      audioCtx = new AudioContext();
+      context = audioCtx;
+      if (audioCtx.state === 'suspended') await audioCtx.resume();
+      await audioCtx.audioWorklet.addModule(chatAsset(__VAD_WORKLET__));
+      if (closed) { releaseAudio(); return; }
+      node = new AudioWorkletNode(audioCtx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 0});
+      worklet = node;
+      const source = audioCtx.createMediaStreamSource(mediaStream);
+      source.connect(node);
+    } catch {
+      endWithoutClip();
+      return;
+    }
+    const ready = await workerHandle.ready;
+    if (closed) { releaseAudio(); return; }
+    // The worker failed: the microphone closes instead of feeding frames to a worker that never answers.
+    if (ready === null) { endWithoutClip(); return; }
+    activeWorker = workerHandle;
+    workerHandle.worker.postMessage({type: 'reset', sessionId});
+    workerHandle.onMessage = handleMessage;
+    workerHandle.onFatal = endWithoutClip;
+    node.port.onmessage = (event: MessageEvent<Float32Array>) => {
+      if (closed || finishing || !activeWorker) return;
+      const frame = event.data;
+      if (frame instanceof Float32Array && frame.length > 0) {
+        activeWorker.worker.postMessage({type: 'frame', samples: frame}, [frame.buffer]);
+      }
+    };
+  })();
+
+  return {
+    isCapturing: () => capturing,
+    finishCapture,
+    cancel,
+  };
+}

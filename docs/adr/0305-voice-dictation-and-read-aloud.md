@@ -70,7 +70,7 @@ No platform-held key or platform model is added, because ADR 0200 removed platfo
 
 ### 3. The route
 
-The route takes one clip of at most 120 seconds and at most 4 MiB, in a WebM/Opus or MP4/AAC container.
+The route takes one clip of at most 120 seconds and at most 4 MiB, in a WebM/Opus, MP4/AAC or RIFF/WAVE container.
 It refuses a clip from a member whose company has dictation off, before any audio is read.
 For each clip it does these steps in order:
 
@@ -328,6 +328,20 @@ B. A member can choose "Send dictation when I release": dictated words in an emp
    The choice is off by default, and a dictated message is still ordinary text.
 
 A realtime conversation mode stays slice 4, after its own decision record.
+
+## Owner decision of 2026-12-11
+
+In voice mode (`/voice`), a member can interrupt talk-back by speaking.
+
+- Talk-back interruption is on by default in voice mode.
+  A member can turn it off in Account settings or with `/voice interrupt off`.
+- Speaking during read-aloud interrupts read-aloud only; it does not cancel an in-flight agent run.
+- A lazy-loaded local Web Worker runs Silero VAD (MIT) via single-threaded `onnxruntime-web` (MIT) with all WASM and model assets served from `'self'`.
+  The default page `Content-Security-Policy` adds `'wasm-unsafe-eval'` to `script-src` while keeping JavaScript `eval()` blocked.
+- For the company voice, playback routes through a local `RTCPeerConnection` loopback and a `GainNode` so browser acoustic echo cancellation receives a clean reference signal and can duck playback while confirming speech.
+- An `AudioWorklet` keeps a 640 ms 16 kHz mono PCM pre-roll ring buffer so the first syllable is kept.
+  When interruption confirms after sustained speech (~224 ms, after a 350 ms playback-start grace window), read-aloud stops and the clip is encoded as 16 kHz mono WAV (`audio/wav`, checked by `RIFF....WAVE` header) and sent through the existing `/api/speech/transcribe` route under the same size, duration, audit and allowance bounds.
+- Leaving the tab, switching conversations, or turning voice mode off closes the microphone and terminates the VAD worker.
 
 ## Required behavioral tests
 

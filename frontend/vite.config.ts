@@ -21,10 +21,18 @@ const codeEntry = (): string => {
   try {return JSON.parse(readFileSync(CODE_ENTRY, 'utf8')).entry;}
   catch (_) {throw new Error('Build the code worker first: npm run build.');}
 };
+// The voice barge-in Silero VAD worker and AudioWorklet entries, which vite.vad.config.ts writes first.
+const VAD_ENTRY = resolve(import.meta.dirname, 'node_modules/.cache/agent-platform/vad-entry.json');
+const vadEntry = (): {worker: string; worklet: string; dir: string} => {
+  try {return JSON.parse(readFileSync(VAD_ENTRY, 'utf8'));}
+  catch (_) {throw new Error('Build the VAD worker first: npm run build.');}
+};
 
 export default defineConfig({
   define: {'process.env.NODE_ENV': JSON.stringify('production'), __MERMAID_ENTRY__: JSON.stringify(mermaidEntry()),
-    __OFFICE_WORKER__: JSON.stringify(officeEntry()), __CODE_WORKER__: JSON.stringify(codeEntry())},
+    __OFFICE_WORKER__: JSON.stringify(officeEntry()), __CODE_WORKER__: JSON.stringify(codeEntry()),
+    __VAD_WORKER__: JSON.stringify(vadEntry().worker), __VAD_WORKLET__: JSON.stringify(vadEntry().worklet),
+    __VAD_DIR__: JSON.stringify(vadEntry().dir)},
   build: {
     outDir: '../tenancy/static/tenancy/chat-assets', emptyOutDir: false,
     lib: {entry: resolve(import.meta.dirname, 'src/index.tsx'), name: 'PlatformChatView', formats: ['iife']},
