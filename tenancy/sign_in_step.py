@@ -126,6 +126,19 @@ def second_factor(request):
         return _page(request, 'unavailable', status=503)
 
 
+def _already_accepted_redirect(request, secret):
+    """If this signed-in user already accepted this exact invitation (e.g. double submit or Back),
+    send them forward instead of stranding them on a 403 error."""
+    if not request.user.is_authenticated or not isinstance(secret, str) or not 20 <= len(secret) <= 256:
+        return None
+    from .enrollment import _digest
+    if CohortInvitation.objects.filter(token_sha256=_digest(secret), accepted_by=request.user).exists():
+        if method_of(request) == 'password' and factor_required(request.user):
+            return redirect('second-factor')
+        return redirect('home')
+    return None
+
+
 @never_cache
 @sensitive_post_parameters('password', 'confirm')
 def password_invitation(request):
@@ -137,6 +150,9 @@ def password_invitation(request):
         try:
             invitation_digest(secret)  # A used, expired or unknown link shows no password form.
         except EnrollmentDenied:
+            resumed = _already_accepted_redirect(request, secret)
+            if resumed is not None:
+                return resumed
             return render(request, 'tenancy/enrollment_denied.html', {
                 'auth_snapshot': {'mode': 'invitation-unavailable', 'loginUrl': reverse('login')}}, status=403)
     if request.method == 'POST':
@@ -149,11 +165,15 @@ def password_invitation(request):
             except ValidationError as exc:
                 error = ' '.join(exc.messages)
             except (EnrollmentDenied, CohortInvitation.DoesNotExist):
+                resumed = _already_accepted_redirect(request, secret)
+                if resumed is not None:
+                    return resumed
                 return render(request, 'tenancy/enrollment_denied.html', {
                     'auth_snapshot': {'mode': 'invitation-unavailable', 'loginUrl': reverse('login')}}, status=403)
             else:
                 login(request, enrollment.user, backend='django.contrib.auth.backends.ModelBackend')
                 set_method(request, 'password')
+                request.session['company_membership'] = str(enrollment.membership.pk)
                 return redirect('second-factor')
     # same-origin: the form posts here, and the secret never leaves the origin.
     response = render(request, 'tenancy/password_invitation.html', {'invitation': secret, 'error': error},

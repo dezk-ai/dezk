@@ -320,6 +320,7 @@ class CohortInvitation(models.Model):
     role = models.CharField(max_length=32, choices=[*Membership.Role.choices, (INVITATION_ROLE_SET, 'Multiple roles')],
                             default=Membership.Role.MEMBER)
     roles = models.JSONField(default=list)
+    groups = models.JSONField(default=list)
     issued_role_revision = models.PositiveBigIntegerField(null=True,blank=True)
     owner_setup = models.BooleanField(default=False)
     # The administrator chose password and authenticator sign-in for this invitee.

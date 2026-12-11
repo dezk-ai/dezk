@@ -20,8 +20,9 @@ export type Person = {id: string; name: string; email: string; role: string; rol
 type SizeChoice = {value: string; label: string; memory_gib?: number; vcpus?: number; disk_gib?: number};
 type Sizes = {choices: SizeChoice[]; default: string; applies: string};
 // An invitation that can still be accepted.
-type Pending = {id: string; email: string; roles: string[]; invited_by: string; created_at: string; expires_at: string};
-export type PeopleSnapshot = {pending?: Pending[]; role_capabilities?:Record<string,string[]>;can_manage_roles?:boolean;can_manage_sizes?:boolean;rows: Person[]; roles: [string, string][]; invitations: boolean;  invitation_sign_in?: string;
+type Pending = {id: string; email: string; roles: string[]; groups?: string[]; invited_by: string; created_at: string; expires_at: string};
+type GroupChoice = {id: string; name: string};
+export type PeopleSnapshot = {pending?: Pending[]; role_capabilities?:Record<string,string[]>;can_manage_roles?:boolean;can_manage_groups?:boolean;groups?:GroupChoice[];can_manage_sizes?:boolean;rows: Person[]; roles: [string, string][]; invitations: boolean;  invitation_sign_in?: string;
   actions: {roles?:string;ownership?:string;status: string; invite: string; revoke_invitation?: string; size: string; default_size: string; reset_computer?: string}; sizes: Sizes};
 /** The props of a `people.panel` entry: the place in a person's details (after the groups, after the roles, or after
  * the actions), the person, the People snapshot and the CSRF token. */
@@ -218,13 +219,13 @@ function MemberCard({person, data, csrf,expanded,onToggle}: {person: Person; dat
     <Slot name="people.panel" props={{place: 'roles', person, data, csrf}}/>
     {person.editable ? <div className="company-person-actions">
       {person.role_editable!==false&&data.actions.roles&&<RoleSetEditor id={person.id} name={person.name} roles={person.roles} revision={person.role_revision??0} catalog={data.roles} capabilities={data.role_capabilities} action={data.actions.roles} csrf={csrf}/>}
-      <form method="post" action={data.actions.status} className="people-status">
+      {(person.status_value === 'active' || person.status_value === 'suspended') && <form method="post" action={data.actions.status} className="people-status">
         <Csrf value={csrf}/><input type="hidden" name="membership" value={person.id}/>
         {person.status_value === 'active'
           ? <ConfirmButton label="Suspend" confirm={`Suspend ${person.name}`} cancel="Keep access" submit={{name: 'action', value: 'suspend'}}
             question={`Suspend ${person.name}? Their access to chats, agents, rooms and their computer ends within a few minutes. You can reactivate them later.`}/>
           : <button className="secondary" type="submit" name="action" value="reactivate">Reactivate</button>}
-      </form>
+      </form>}
       {person.status_value === 'suspended' && <DeleteMember person={person} action={data.actions.status} csrf={csrf}/>}
       {data.actions.reset_computer && person.status_value !== 'deleted' && <ResetComputer person={person} action={data.actions.reset_computer} csrf={csrf}/>}
       {person.factor_resettable && <form method="post" action={data.actions.status} className="people-status">
@@ -268,11 +269,23 @@ function RoleHelp({capabilities,catalog}:{capabilities?:Record<string,string[]>;
 }
 const day = (iso: string) => new Date(iso).toLocaleDateString([], {day: 'numeric', month: 'short'});
 
+function InvitationGroups({groups}: {groups: GroupChoice[]}) {
+  const [selected, setSelected] = useState<string[]>([]);
+  if (!groups.length) return null;
+  return <fieldset><legend>Initial groups (optional)</legend>
+    {selected.length > 0 && <input type="hidden" name="groups" value={JSON.stringify(selected)}/>}
+    <p className="muted small">Assigned when the person accepts, before their computer first starts.</p>
+    {groups.map(group => <label className="check" key={group.id}>
+      <input type="checkbox" aria-label={`Initial group ${group.name}`} checked={selected.includes(group.id)}
+        onChange={event => setSelected(old => (event.target.checked ? [...old, group.id] : old.filter(id => id !== group.id)).sort())}/>{group.name}</label>)}
+  </fieldset>;
+}
+
 function PendingInvitations({rows, action, csrf}: {rows: Pending[]; action?: string; csrf: string}) {
   return <section className="company-pending" aria-label="Pending invitations">
     <h4>Pending invitations ({rows.length})</h4>
     <ul className="company-pending-list">{rows.map(row => <li key={row.id}>
-      <div><strong>{row.email}</strong> <span className="muted small">{row.roles.join(', ')}</span><br/>
+      <div><strong>{row.email}</strong> <span className="muted small">{row.roles.join(', ')}{row.groups?.length ? ` · Groups: ${row.groups.join(', ')}` : ''}</span><br/>
         <span className="muted small">Invited by {row.invited_by} on {day(row.created_at)} · expires {day(row.expires_at)}</span></div>
       {action && <form method="post" action={action}><Csrf value={csrf}/><input type="hidden" name="invitation" value={row.id}/>
         <button type="submit" className="secondary small-button danger" aria-label={`Revoke the invitation for ${row.email}`}>Revoke</button></form>}
@@ -309,6 +322,7 @@ function People({data, csrf}: {data: PeopleSnapshot; csrf: string}) {
         <form method="post" action={data.actions.invite} id="people-invite-form">
           <Csrf value={csrf}/><label htmlFor="people-invite-email">Email</label><input id="people-invite-email" type="email" name="email" required maxLength={254} autoComplete="email"/>
           {invitePart('invite')}
+          {data.can_manage_groups && !!data.groups?.length && <InvitationGroups groups={data.groups}/>}
           {(data.actions.roles||data.role_capabilities)?<InvitationRoles catalog={data.can_manage_roles===false?data.roles.filter(([role])=>role==='member'):data.roles}/>:<><label htmlFor="people-invite-role">Invitation role</label><select id="people-invite-role" name="role" defaultValue="member">
             {data.roles.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select><button type="submit">Create invitation</button></>}

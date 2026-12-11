@@ -37,11 +37,13 @@ def checked_target(actor, target_id, *, protect_last=True, allow_self=False):
 
 
 def checked_status(target, status):
-    """Refuse a status that People does not set, and a deleted member."""
+    """Refuse a status that People does not set, a deleted member, or status changes on an un-onboarded membership."""
     if status not in (Membership.Status.SUSPENDED, Membership.Status.ACTIVE):
         raise ValidationError('Choose suspend or reactivate.')
     if target.status == Membership.Status.DELETED:
         raise ValidationError('This member is deleted. Invite them again to give them a new computer.')
+    if target.status in (Membership.Status.PROVISIONED, Membership.Status.SETUP):
+        raise ValidationError('This member must complete sign-in setup before changing status.')
 
 
 @routed_write

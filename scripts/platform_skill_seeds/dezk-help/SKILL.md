@@ -3,7 +3,7 @@ name: dezk-help
 description: "Member help for Dezk: agents, models, chats, files, skills, routines, connections, shared computers and invitations. Use first for everyday Dezk questions."
 license: MIT
 metadata:
-  version: "1.8.11"
+  version: "1.8.12"
   author: Dezk
   dezk:
     edition: open
@@ -130,8 +130,8 @@ An admin with People access can reset a computer in People; files erase, account
 ## Invite people and choose roles
 
 Company owners, Security administrators, and Company administrators can invite people.
-In People, open Invite a person, enter the email, choose roles, and select Create invitation.
-Send the person the private sign-in link that People shows once; it works for 24 hours.
+In People, open Invite a person, enter the email, choose roles (and optional groups for Security admins), and create the link.
+Send the private link shown once; it works for 24 hours.
 People lists pending invitations and can revoke one. A Company administrator invites only Members.
 Give most people Member. Roles combine; add one only when a task needs it.
 Company administrator manages models, catalogs, people, and groups; Security administrator manages security, roles, and network access.
