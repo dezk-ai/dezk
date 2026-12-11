@@ -64,13 +64,15 @@ export function ConfirmButton({label, question, confirm, cancel = 'Keep', onConf
     const submitForm = () => {
       const form = trigger.current?.form;
       if (form && submit) {
+        let input: HTMLInputElement | null = null;
         if (submit.name) {
-          const input = document.createElement('input');
+          input = document.createElement('input');
           input.type = 'hidden'; input.name = submit.name; input.value = submit.value ?? '';
           form.appendChild(input);
         }
         setAsking(false);
-        form.requestSubmit();
+        try { form.requestSubmit(); }
+        finally { input?.remove(); }
         return;
       }
       if (!pending) run();

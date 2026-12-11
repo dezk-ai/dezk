@@ -38,7 +38,7 @@ type StepsTurn = Turn & {text?: string; state?: string; outcome?: string; run?: 
   attachments?: {id?: string; name: string; size: number}[];
   actions?: {type?: string; round: number; name: string; origin: string; text: string; truncated?: boolean}[]};
 
-/* #190 (Console v2): file panes are numbered 1, 2, 3 in page order, and a file card in the
+/* Console v2: file panes are numbered 1, 2, 3 in page order, and a file card in the
  * chat shows the number of the pane that has its file. */
 type Numbered = {number: number; path?: string; message?: string; file?: string};
 let numbered: Numbered[] = [];
@@ -69,7 +69,7 @@ export function usePaneNumber(path: string | undefined, message: string, file: s
     ?? value.find(item => item.message === message && item.file === file)?.number ?? 0;
 }
 
-/** #1211 (owner, 2026-11-17): copy the address that opens this room file, such as a CRM view, beside its
+/** Owner, 2026-11-17: copy the address that opens this room file, such as a CRM view, beside its
  * room. It opens only for the room's members: the room edge answers anyone else as not found. */
 function CopyLink({pane}: {pane: Extract<PaneSpec, {kind: 'roomfile'}>}) {
   const [shown, setShown] = useState('');
@@ -86,7 +86,7 @@ function CopyLink({pane}: {pane: Extract<PaneSpec, {kind: 'roomfile'}>}) {
 }
 
 /** Open a file or a turn's steps in a pane beside the chat (ADR 0178 "Open beside"). With `replacing`, it
- * takes the place of an open pane that the test names: a room's next view replaces its last one (#1205). */
+ * takes the place of an open pane that the test names: a room's next view replaces its last one. */
 export function openBeside(pane: PaneSpec, replacing?: (open: PaneSpec) => boolean) {
   // The detail stays the pane, which other listeners read; the test rides on the event.
   window.dispatchEvent(Object.assign(new CustomEvent('platform-open-beside', {detail: pane}), {replacing}));
@@ -170,7 +170,7 @@ export function usePanes() {
     window.addEventListener('platform-open-beside', open);
     return () => window.removeEventListener('platform-open-beside', open);
   }, [room, popped]);
-  // #190: the splitters' sizes, as weights of the chat and each pane column. They hold while the
+  // The splitters' sizes, as weights of the chat and each pane column. They hold while the
   // number of columns stays the same, in this page only; the page address does not carry them.
   // ADR 0178: a pane popped out to its own window; it comes back when that window closes.
   const popout = parseRoute(location.hash).popout === true;
@@ -226,7 +226,7 @@ function DesktopPane() {
   return <div className="pane-body pane-desktop-place" ref={place} aria-label="Cloud computer"/>;
 }
 
-/* #190 (Console v2): a version's time of writing as a clock time in the member's zone, not a
+/* Console v2: a version's time of writing as a clock time in the member's zone, not a
  * counting age; the product owner asked for no seconds counters (2026-10-19). */
 const written = (created: number | undefined) => created ? timeOfDay(created * 1000, {seconds: true}) : '';
 
@@ -278,7 +278,7 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
   const [compare, setCompare] = useState(false);
   const [viewSlot, setViewSlot] = useState<HTMLElement | null>(null);
   const [marks, setMarks] = useState<{id: string; lines: Set<number>; until: number} | null>(null);
-  // Issue #268: the code preview marks these lines, within its own line limit.
+  // The code preview marks these lines, within its own line limit.
   const markedLines = useMemo(() => marks ? [...marks.lines] : [], [marks]);
   const shownBefore = useRef<string | null>(null);
   const momentBefore = useRef(moment);
@@ -342,7 +342,7 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
     <div className="pane-tools">
       {/* Owner 2026-11-16: the preview's view switch sits here, not on a row of its own. */}
       <span className="pane-views" ref={setViewSlot}/>
-      {/* #190: the pane says whether it follows the newest version, and when that version was written. */}
+      {/* The pane says whether it follows the newest version, and when that version was written. */}
       {pane.kind !== 'attachment' && moment === null && <span className={'pane-state num' + (pinned ? ' paused' : '')} role="status">{pinned ? 'PAUSED'
         : current.created ? `UPDATED ${written(current.created)}` : 'FOLLOWING'}</span>}
       <span className="muted small num" title={current.created ? new Date(current.created * 1000).toLocaleString() : undefined}>
@@ -373,14 +373,14 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
   </>;
 }
 
-/* Issue #537: a deck's slides in a file pane. The PDF that the bot showed with the deck in the same
+/* A deck's slides in a file pane. The PDF that the bot showed with the deck in the same
  * turn comes first, so a stopped computer still shows them. Otherwise the computer renders the deck,
  * as a Files tab does, while its file at that path is the shown version. */
 type Slides = {source: 'shown' | 'computer'; value: Loaded | 'busy' | 'off' | 'changed' | 'none'};
 const stem = (path: string) => path.replace(/\.[^./]+$/, '');
 function DeckSlides({deck, loaded, conversation, turns}: {deck: Version; loaded: Loaded; conversation: string; turns: Turn[]}) {
   const awake = useComputer().status?.state === 'awake', ready = useShownDeckReady();
-  // #1044: the slides that the computer rendered from this deck, else a PDF of the same name that the agent showed.
+  // The slides that the computer rendered from this deck, else a PDF of the same name that the agent showed.
   const companion = useMemo(() => {
     const shown = (turns.find(turn => turn.message === deck.message) as StepsTurn | undefined)?.shown || [];
     return shown.find(file => file.of === deck.id) || shown.find(file => file.type === 'application/pdf' && !file.of
@@ -403,7 +403,7 @@ function DeckSlides({deck, loaded, conversation, turns}: {deck: Version; loaded:
         catch (_) { /* the computer can still render the deck */ }
       }
       if (!deck.path) { done('computer', 'none'); return; }
-      // #1044: an awake computer whose Files session is still signing in renders when the session is ready.
+      // An awake computer whose Files session is still signing in renders when the session is ready.
       if (awake && !ready) return;
       try {
         const digest = await sha256Hex(new Uint8Array(await loaded.blob.arrayBuffer()));
@@ -550,7 +550,7 @@ function title(pane: PaneSpec, turns: Turn[], choices?: PaneChoices) {
   return turn?.shown?.find(file => file.id === pane.file)?.name || 'File';
 }
 
-/* #190 (Console v2): a splitter on the left edge of a pane column moves the edge between that
+/* Console v2: a splitter on the left edge of a pane column moves the edge between that
  * column and the one before it, the chat column for the first pane. Arrow keys move it too. */
 const SPLIT_MIN = 240, SPLIT_STEP = 32;
 function Splitter({state, column, label}: {state: ReturnType<typeof usePanes>; column: number; label: string}) {
@@ -592,7 +592,7 @@ function Splitter({state, column, label}: {state: ReturnType<typeof usePanes>; c
 }
 
 /** The pane columns. On a phone the first pane covers the chat, with a way back. */
-/* #1018: print one pane with the browser's print dialog, which also offers Save as PDF.
+/* Print one pane with the browser's print dialog, which also offers Save as PDF.
  * Print styles show only the marked pane and the elements that hold it, in the light theme.
  * A frame keeps the height it shows: a frame of another site cannot be measured. */
 export function printPane(pane: HTMLElement) {

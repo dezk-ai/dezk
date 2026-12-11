@@ -11,6 +11,7 @@ import {primeSpeech, stopReading} from './read-aloud';
 import {MicButton} from './dictation';
 import {PastNote} from './timeline';
 import {Badge, badgeText, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, rateText, useCurrentModelPicker} from './model-pill';
+import {extensionText} from './slots';
 import {commands, CommandRefused, type CommandAction, type CommandAnswer, attachSkill, done, parseCommand, runCommand, setCommandHandler, skillCommands, skillMark, skillMessage,
   subscribeSkillCommands, suggestions, type CommandSpec} from './chat-commands';
 
@@ -268,14 +269,14 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   function change(value: string, quiet = false) { draft.current = value; if (!value) dictated.current = false; setText(value); if (!quiet) actions.typed?.(value, dictated.current); }
   // Whether the text was sent, so a Retry that could not send comes back.
   // `typed` is the field text that the sent text came from: a // escape sends one slash less.
-  async function submit(value = draft.current, typed = value, spoken = false): Promise<boolean> {
+  async function submit(value = draft.current, typed = value, spoken = false, overrideFiles?: File[]): Promise<boolean> {
     if (disabled || offline || pending.current || !value.trim()) return false;
     if (new TextEncoder().encode(value).length > 16384) { actions.error('Use at most 16 KiB of text.'); return false; }
     pending.current = true; setBusy(true);
-    const attached = files;
+    const attached = overrideFiles ?? files;
     try {
       const sent = await actions.submit(value, attached, spoken);
-      if (sent && draft.current === typed) { change(''); setFiles([]); }
+      if (sent && !overrideFiles && draft.current === typed) { change(''); setFiles([]); }
       // ADR 0178: a message typed while viewing the past went to now; the page returns to live.
       if (sent && getMoment() !== null) setMoment(null);
       return sent;
@@ -283,6 +284,8 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     catch { return false; }
     finally { pending.current = false; setBusy(false); }
   }
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
   // The composer's own commands: /help and /attach act on this component.
   useEffect(() => {
     setCommandHandler('help', () => { setHelp(true); return 'The command list is shown above the message field.'; });
@@ -301,10 +304,10 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     return () => { setCommandHandler('help', null); setCommandHandler('attach', null); setCommandHandler('new', null); };
   }, [disabled, offline, canCreate, creating]);
   useEffect(() => {
-    const onCompact = () => { void submit('/compact'); };
+    const onCompact = () => { void submitRef.current('/compact', undefined, false, []); };
     window.addEventListener('platform:compact', onCompact);
     return () => window.removeEventListener('platform:compact', onCompact);
-  }, [disabled, offline]);
+  }, []);
   // ADR 0202: only the member's own send from this field reads a command. The
   // imperative submit below (Retry, Continue) never does.
   async function send() {
@@ -434,6 +437,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         </button>)}
       </div>
       {modelPicker.choice_dropped && <p className="promptbar-model-note" role="status">The model you chose for this agent is no longer allowed, so it uses the default.</p>}
+      {extensionText('model.picker-note') && <p className="promptbar-model-note">{extensionText('model.picker-note')}</p>}
       {modelPending && <p className="promptbar-model-note" role="status">Saving model choice…</p>}
       {modelError && <p className="promptbar-model-note error" role="alert">{modelError}</p>}
     </div>}

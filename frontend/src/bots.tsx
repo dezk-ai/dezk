@@ -8,7 +8,7 @@ import {useEffect, useLayoutEffect, useRef, useState, type LiHTMLAttributes, typ
 import {moveBot, orderBots, useBotOrder} from './bot-order';
 import {accentOf, setAccentBots, useAccents} from './bot-accents';
 import {ICONS, TEMPLATES, templateBlurb, templateInstructions, templateSkills} from './bot-presets';
-/** #787 (owner, 2026-11-04): the New agent grid shows the templates by name, with Getting Started, the starting
+/** Owner, 2026-11-04: the New agent grid shows the templates by name, with Getting Started, the starting
  * point for a new member, first. TEMPLATES keeps each template's content in the order it was added. */
 const SHOWN_TEMPLATES = [...TEMPLATES].sort((a, b) => Number(b.name === 'Getting Started') - Number(a.name === 'Getting Started')
   || a.name.localeCompare(b.name, 'en'));
@@ -21,26 +21,26 @@ import {NavIcon, type NavIconName} from './nav-icons';
 import {slotText, extensionText, useSlot} from './slots';
 import {checkQuery, clearSearch, ConversationSearchResults, searchConversations, useConversationSearch} from './conversation-search';
 export type Bot = {id: string; name: string; bot_version?: string; instructions?: string; icon?: string; default?: boolean; shared?: boolean; suspended?: boolean; owner?: string; shares?: string[];
-  // Issue #496: the skills the bot reads at the start of every turn, as Hermes skills.auto_load.
+  // The skills the bot reads at the start of every turn, as Hermes skills.auto_load.
   catalog_skills?: boolean;
-  // Issue #1349: the agent browses in its own hidden browser session; its owner chooses. Off by default.
+  // The agent browses in its own hidden browser session; its owner chooses. Off by default.
   own_browser?: boolean;
   // ADR 0209 phase 2: an assistant bot's reserved kind; the platform fixes its name and instructions.
   kind?: string};
 // The tag, the glyph and the fixed description of each assistant bot: its stored instructions are empty, because the
-// platform pins them. ADR 0303 (amendment of 2026-11-26): an extension's assistant bot gives them as the text entries
+// platform pins them. docs/editions.md (amendment of 2026-11-26): an extension's assistant bot gives them as the text entries
 // `assistant.KIND.tag`, `assistant.KIND.glyph` and `assistant.KIND.about`.
 const ADMIN_ASSISTANT = {tag: 'Admin', glyph: 'settings', about: 'Helps you manage your company. Proposes changes for you to confirm.'};
 const assistant = (kind: string, field: keyof typeof ADMIN_ASSISTANT) =>
   kind === 'admin_assistant' ? ADMIN_ASSISTANT[field] : (extensionText(`assistant.${kind}.${field}`) ?? '');
-/** The assistant bots first, at the top of the rail, then every other bot in the member's own order (issue #600). */
-// #836: an assistant bot opens from its own entry above this list, so it has no row here.
+/** The assistant bots first, at the top of the rail, then every other bot in the member's own order. */
+// An assistant bot opens from its own entry above this list, so it has no row here.
 const railOrder = (bots: Bot[], order: readonly string[]) => orderBots(bots.filter(bot => !bot.kind), order);
-// Issue #600: a row's place in the member's order, and its drag and drop handlers.
+// A row's place in the member's order, and its drag and drop handlers.
 type Reorder = {index: number; count: number; by: (delta: number) => void; row: LiHTMLAttributes<HTMLLIElement> & {[key: `data-${string}`]: string | undefined}};
 type Mutation = 'bot_create' | 'bot_delete' | 'bot_update' | 'bot_catalog_skills' | 'bot_own_browser' | 'bot_share' | 'bot_unshare';
 export type BotActions = {computerSetup?: {size: string; setup_url: string | null}; choose: (id: string) => void; reset: (id: string) => Promise<void>; mutate: (action: Mutation, payload: Record<string, string | string[] | boolean>) => Promise<unknown>};
-// #181: `running` names the bots with a turn in flight, for the rail's state dot.
+// `running` names the bots with a turn in flight, for the rail's state dot.
 type State = {bots: Bot[]; current: string | null; previews: Record<string, string>; disabled: boolean; running?: string[]};
 function Avatar({bot}: {bot: Pick<Bot, 'id' | 'name' | 'icon' | 'kind'>}) {
   const accent = useAccents();
@@ -53,7 +53,7 @@ function IconPicker({value, change, label, disabled}: {value: string; change: (i
 }
 // ADR 0052 amendment 2026-10-12: the share form names a colleague from the
 // company's active members; the page shares one recent read of them and names shares by them.
-// Issue #110: the read was kept for the page's life, so a colleague who joined
+// The read was kept for the page's life, so a colleague who joined
 // later could not be picked; it now expires, and the share form reads afresh on focus.
 export type Colleague = {subject: string; name: string; handle: string};
 const COLLEAGUE_READ_MS = 60_000;
@@ -83,7 +83,7 @@ function useColleagues(wanted = true): [Colleague[] | null, () => void] {
 }
 const colleagueName = (list: Colleague[] | null, subject?: string) =>
   list?.find(person => person.subject === subject)?.name || (list ? 'a former colleague' : 'a colleague');
-/** #1543: the agent's icon as a button; the icon choices open in a small popover under it. */
+/** The agent's icon as a button; the icon choices open in a small popover under it. */
 function IconMenu({bot, icon, change, disabled}: {bot: Bot; icon: string; change: (icon: string) => void; disabled: boolean}) {
   const [open, setOpen] = useState(false);
   const holder = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
@@ -146,11 +146,11 @@ function useMutation() {
 }
 type BotIntent = {action: 'reset' | 'delete'; sequence: number};
 type RailApp = {id: string; name: string; visibility?: string};
-// #907 (owner, 2026-11-07): an agent's running apps as a menu by its opener, in the icon strip and the chat header.
+// Owner, 2026-11-07: an agent's running apps as a menu by its opener, in the icon strip and the chat header.
 // A choice opens the app in a pane beside the chat; Esc or Tab returns to the opener; a click outside closes it.
 function useAppsMenu(opener: RefObject<HTMLElement | null>) {
   const [at, setAt] = useState<{left: number; top: number} | null>(null);
-  // #964: the app whose Stop asks "for everyone?" before it acts, and the last stop error.
+  // The app whose Stop asks "for everyone?" before it acts, and the last stop error.
   const [asking, setAsking] = useState('');
   const [failed, setFailed] = useState('');
   const box = useRef<HTMLDivElement>(null);
@@ -196,7 +196,7 @@ function useAppsMenu(opener: RefObject<HTMLElement | null>) {
 }
 const appCount = (count: number) => `${count} running app${count === 1 ? '' : 's'}`;
 // The apps an agent built and that run now, each one opened in a pane beside the chat (ADR 0138, ADR 0201).
-// #907: in the icon strip the count is a badge on the agent's icon, and it opens the apps as a menu just right
+// In the icon strip the count is a badge on the agent's icon, and it opens the apps as a menu just right
 // of the strip; in the full list they open under the agent.
 function BotApps({bot, apps}: {bot: Bot; apps: RailApp[]}) {
   const [open, setOpen] = useState(false);
@@ -218,8 +218,8 @@ function BotApps({bot, apps}: {bot: Bot; apps: RailApp[]}) {
     {menu(`bot-apps-${bot.id}`, bot.name, apps)}
   </>;
 }
-/** #907 (owner, 2026-11-07): the chat header shows the shown agent's running apps, and opens them as a menu. */
-/** #919 (owner, 2026-11-07): the apps that colleagues share with this member, in the rail under the agents.
+/** Owner, 2026-11-07: the chat header shows the shown agent's running apps, and opens them as a menu. */
+/** Owner, 2026-11-07: the apps that colleagues share with this member, in the rail under the agents.
  * Each row names the app and who shared it, and opens it beside the chat. An app leaves the list when
  * its owner stops it or stops sharing it with the member. Folded, the rail keeps one icon for each. */
 export function SharedApps() {
@@ -294,7 +294,7 @@ function BotRailRow({bot, preview, current, mark, running = false, actions, disa
   const state = bot.suspended ? 'Suspended' : mark ? mark.state : running ? 'Running' : 'Idle';
   const sharedBy = bot.shared ? 'Shared by ' + colleagueName(colleagues, bot.owner) : '';
   const entries: {label: string; action?: BotIntent['action']; move?: number; past?: boolean}[] = [{label: bot.shared || bot.default || bot.kind ? 'View agent' : 'Edit agent'},
-    // #699: the agent's earlier conversations, which New chat replaced.
+    // The agent's earlier conversations, which New chat replaced.
     ...(!bot.kind && !bot.suspended ? [{label: 'Past conversations…', past: true}] : []),
     ...(reorder && reorder.index > 0 ? [{label: 'Move up', move: -1}] : []),
     ...(reorder && reorder.index < reorder.count - 1 ? [{label: 'Move down', move: 1}] : []),
@@ -360,11 +360,11 @@ function BotRailRow({bot, preview, current, mark, running = false, actions, disa
 }
 function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions: BotActions; disabled: boolean; intent?: BotIntent | null; taken?: string[]}) {
   const mutation = useMutation(), deletion = useMutation();
-  // #1069: the names of the member's other own agents, so a rename to one of them says so before it is sent.
+  // The names of the member's other own agents, so a rename to one of them says so before it is sent.
   const [nameTaken, setNameTaken] = useState('');
   const [colleagues] = useColleagues(!bot.default);
   const [saved, setSaved] = useState(false), [saveError, setSaveError] = useState(''), [saving, setSaving] = useState(false), [modelError, setModelError] = useState('');
-  // #1543: every change in Edit agent goes into one draft; the Save bar shows while it differs from the agent.
+  // Every change in Edit agent goes into one draft; the Save bar shows while it differs from the agent.
   const [draftName, setDraftName] = useState(bot.name), [draftInstructions, setDraftInstructions] = useState(bot.instructions || '');
   const [draftIcon, setDraftIcon] = useState(bot.icon || ''), [draftBrowser, setDraftBrowser] = useState(bot.own_browser === true);
   const [draftModel, setDraftModel] = useState<ModelDraft>({});
@@ -404,7 +404,7 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
     {mutation.error && <p role="alert">{mutation.error}</p>}
   </li>;
   const editable = !bot.shared && !bot.default;
-  // The rail menu's Reset context… opens this confirmation; the pane itself has no reset button (#1543).
+  // The rail menu's Reset context… opens this confirmation; the pane itself has no reset button.
   const reset = intent?.action === 'reset' && <ConfirmButton key={intent.sequence} initiallyOpen label="Reset context" confirm="Start new conversation" cancel="Keep conversation" disabled={busy || !!bot.suspended}
     question={`Start a new conversation with ${bot.name}? The agent starts fresh. This conversation moves to the agent's Past conversations, where you can reopen it.`}
     onConfirm={() => void mutation.run(() => actions.reset(bot.id))}/>;
@@ -470,7 +470,7 @@ function BotEditor({actions, disabled}: {actions: BotActions; disabled: boolean}
   const [name, setName] = useState(''), [instructions, setInstructions] = useState(''), [icon, setIcon] = useState('');
   const input = useRef<HTMLInputElement>(null), mutation = useMutation();
   const busy = disabled || mutation.busy;
-  // GUI sweep #100: a new bot is confirmed and opened, and may get its model
+  // GUI sweep: a new bot is confirmed and opened, and may get its model
   // here when the member's groups allow more than one.
   const picker = useModelPicker(), [model, setModel] = useState(''), [added, setAdded] = useState('');
   const choices = picker && picker.choices.length > 1 ? picker : null;
@@ -480,7 +480,7 @@ function BotEditor({actions, disabled}: {actions: BotActions; disabled: boolean}
     if (!await mutation.run(async () => {
       const created = await actions.mutate('bot_create', {name, instructions, ...(icon ? {icon} : {})}) as {id?: unknown; name?: unknown} | null;
       if (typeof created?.id === 'string') id = created.id;
-      // #1069: a name another agent has gets a number, so say the name that was saved.
+      // A name another agent has gets a number, so say the name that was saved.
       if (typeof created?.name === 'string') label = created.name;
     })) return;
     let note = `${label} was added.`;
@@ -508,7 +508,7 @@ function BotEditor({actions, disabled}: {actions: BotActions; disabled: boolean}
           ariaLabel="Model for the new agent" onChange={setModel}/></div>}
       {choices && <ModelDetails choice={choices.choices.find(choice => choice.key === (model || choices.default))}/>}
       {instructions === TEMPLATES.find(template => template.name === 'Data Scientist')?.instructions && <aside className="muted small" aria-label="Data Scientist computer">
-        {/* ADR 0303 (#1412): an extension's slot text can replace this help. */}
+        {/* docs/editions.md: an extension's slot text can replace this help. */}
         <p>{slotText('agents.size-help', 'Suggested computer: Large · 16 GB memory, 8 processors. All your agents share this computer.')}</p>
         {actions.computerSetup && <p>Current computer: {actions.computerSetup.size}.</p>}
         {actions.computerSetup?.setup_url ? <a href={actions.computerSetup.setup_url}>Review Large computer in People</a>
@@ -561,13 +561,13 @@ export function mountBots(actions: BotActions) {
     useEffect(() => {setEditId(null); setIntent(null);}, [state.current]);
     // ADR 0083 amendment 2026-10-11: the status row's model pill names the shown bot's model.
     useEffect(() => setCurrentBot(state.current), [state.current]);
-    // Issue #224: accents follow the member's bot list; the header icon repeats the shown bot's accent.
+    // Accents follow the member's bot list; the header icon repeats the shown bot's accent.
     setAccentBots(state.bots.map(bot => bot.id));
     useEffect(() => {
       if (!avatar) return;
       if (state.current) avatar.dataset.accent = accentOf(state.current); else delete avatar.dataset.accent;
     }, [state.current, state.bots]);
-    // ADR 0303 (#1412): each `bot.state` entry's hook gives the agents that it marks; the open rail marks none.
+    // docs/editions.md: each `bot.state` entry's hook gives the agents that it marks; the open rail marks none.
     const marks = useSlot('bot.state').filter(entry => entry.hook)
       .map(entry => ({bots: entry.hook!(undefined) as ReadonlySet<string>, ...entry.data as BotMark}));
     const markOf = (id: string) => marks.find(mark => mark.bots.has(id));
@@ -585,14 +585,14 @@ export function mountBots(actions: BotActions) {
     const searchable = 'query' in checkedFilter, filterQuery = 'query' in checkedFilter ? checkedFilter.query : '';
     const searchFor = () => { if (searchable) void searchConversations(filter).catch(() => {}); };
     const query = filter.trim().toLowerCase();
-    // The rail search also filters the rooms list (GUI sweep #100).
+    // The rail search also filters the rooms list (GUI sweep).
     useEffect(() => { window.dispatchEvent(new CustomEvent('platform:rail-filter', {detail: {query}})); }, [query]);
     const previewOf = (bot: Bot) => state.previews[bot.id] || (bot.kind ? assistant(bot.kind, 'about') : bot.instructions
       || (bot.default ? "The platform's own instructions." : 'No conversation yet.'));
     const botOrder = useBotOrder();
     const ordered = railOrder(state.bots, botOrder.order);
     const matching = ordered.filter(bot => !query || (bot.name + ' ' + previewOf(bot)).toLowerCase().includes(query));
-    // Issue #600: the member places their bots by drag and drop, or with Move up and Move down in a bot's menu.
+    // The member places their bots by drag and drop, or with Move up and Move down in a bot's menu.
     // A filtered list is not reordered, because a move among some bots has no clear place among the others.
     const [dragging, setDragging] = useState<string | null>(null), [drop, setDrop] = useState<{id: string; after: boolean} | null>(null);
     const [moved, setMoved] = useState('');

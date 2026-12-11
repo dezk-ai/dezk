@@ -1,4 +1,4 @@
-/* #699 (owner, 2026-11-03): an agent's earlier conversations, which New chat replaced, and Reopen.
+/* Owner, 2026-11-03: an agent's earlier conversations, which New chat replaced, and Reopen.
  * The agent's ⋯ menu opens this list; the chat controller registers the two chat edge calls. */
 import {useEffect, useRef, useState} from 'react';
 

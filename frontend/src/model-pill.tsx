@@ -14,13 +14,13 @@ import {useSlot, extensionText} from './slots';
 /** The server may send more entries for a model and for a picker; only an extension reads them, through the
  * `model.badge` entries below. */
 export type ModelChoice = {key: string; label: string; name?: string; model?: string; rates: {input: number; output: number} | null;
-  // #1086: whether a member can choose an effort on this model.
+  // Whether a member can choose an effort on this model.
   effort?: boolean;
-  // #1354: the cost tier, "$" to "$$$$", from the rate the company pays; '' when not metered.
+  // The cost tier, "$" to "$$$$", from the rate the company pays; '' when not metered.
   tier?: string};
 export type ModelPicker = {bot: string; choices: ModelChoice[]; current: string; current_label?: string; current_model?: string; current_tier?: string;
   default: string; choice: string; choice_dropped: boolean; no_model?: string;
-  // #984: the bot's own effort, the levels its current model accepts, and the model's own setting.
+  // The bot's own effort, the levels its current model accepts, and the model's own setting.
   effort?: string; efforts?: string[]; effort_default?: string; effort_dropped?: boolean};
 /** Effort level names, shared by Admin › Models and each agent's settings. */
 export {EFFORT_NAMES};
@@ -28,7 +28,7 @@ export {EFFORT_NAMES};
 const API = '/account/model/api/';
 const REFRESH_MS = 60_000;
 // The CSRF cookie is HttpOnly, so the token comes from the page.
-/** The cost tier (#1354), then the estimated dollars per million tokens, input and output; "not metered" without rates. */
+/** The cost tier, then the estimated dollars per million tokens, input and output; "not metered" without rates. */
 export function rateText(rates: ModelChoice['rates'], tier?: string) {
   if (!rates) return 'not metered';
   const usd = (micro: number) => '$' + (micro / 1e6).toFixed(micro % 1e6 ? 2 : 0);
@@ -151,14 +151,14 @@ export function useCurrentModelPicker() {
   return usePicker(currentBot.use());
 }
 
-/** #984 and #1543: the agent's effort among the levels its model accepts, as part of the Edit agent draft.
+/** The agent's effort among the levels its model accepts, as part of the Edit agent draft.
  * '' keeps the model's setting; undefined in the draft means unchanged. */
 function EffortField({value, draft, change, disabled}: {value: ModelPicker; draft: ModelDraft; change: (draft: ModelDraft) => void; disabled: boolean}) {
   const dropped = value.effort_dropped ? <p className="muted small" role="status">This agent's effort is not available on this model, so it uses the model's setting.</p> : null;
   if (draft.model !== undefined && draft.model !== value.current)
     return <p className="small effort-fixed"><span className="muted">Effort</span> Choose it after you save the new model.</p>;
   const levels = value.efforts ?? [];
-  // #1086: a model with one level or none says so in one line; the models that take an effort are behind a disclosure.
+  // A model with one level or none says so in one line; the models that take an effort are behind a disclosure.
   if (levels.length < 2) {
     const others = value.choices.filter(choice => choice.effort && choice.key !== value.current).map(choice => choice.name || choice.label);
     const fixed = levels[0] || value.effort_default || '';
@@ -214,7 +214,7 @@ export function useBotPicker(bot: string): ModelPicker | undefined {
   useEffect(() => watchPicker(bot), [bot]);
   return value;
 }
-/** ADR 0303 (#1412): an extension may show a badge of a model. A `model.badge` entry gives one render and one text, and
+/** docs/editions.md: an extension may show a badge of a model. A `model.badge` entry gives one render and one text, and
  * each takes the model as the server sent it (a model of a list, a model of a page, or the picker of an agent for its
  * current model) and the place of the page. The open pages read no entry of the model, and the open edition has no
  * badge entry, so each place shows nothing.
@@ -260,7 +260,7 @@ export function ModelPill() {
   // ADR 0202: /model opens this picker; the detail says whether a picker answered.
   useEffect(() => {
     const opened = (event: Event) => {
-      // Issue #572: /model names a missing model instead of saying there is no other model.
+      // /model names a missing model instead of saying there is no other model.
       if (value && !value.current && value.choices.length < 2) (event as CustomEvent<{missing?: boolean}>).detail.missing = true;
       if (!value || value.choices.length < 2) return;
       (event as CustomEvent<{opened: boolean}>).detail.opened = true;
@@ -293,13 +293,13 @@ export function ModelPill() {
         </label>)}</div>
       {pending && <p role="status">Saving model choice…</p>}
       {error && <p role="alert">{error}</p>}
-      {/* ADR 0303 (amendment of 2026-11-26): an extension may add a note under the choices; the open edition has none. */}
+      {/* docs/editions.md (amendment of 2026-11-26): an extension may add a note under the choices; the open edition has none. */}
       {extensionText('model.picker-note') && <p className="muted">{extensionText('model.picker-note')}</p>}
     </div>}
   </span>;
 }
 
-/** #1543: the model and effort a member chose in Edit agent and has not saved; undefined is unchanged. */
+/** The model and effort a member chose in Edit agent and has not saved; undefined is unchanged. */
 export type ModelDraft = {model?: string; effort?: string};
 /** Whether a draft changes the agent's saved model or effort. */
 export function modelDraftChanged(bot: string, draft: ModelDraft) {
@@ -326,7 +326,7 @@ export async function saveModelDraft(bot: string, draft: ModelDraft) {
     await postPicker(bot, {effort: draft.effort}, 'The effort was not changed.');
 }
 
-/** Issue #572: what Edit agent and /model say when the agent's model does not resolve. */
+/** What Edit agent and /model say when the agent's model does not resolve. */
 export const NO_WORKING_MODEL = 'This agent has no working model. A company admin can change the company model in Admin › Models, or allow more models in People › Groups.';
 
 /** Score and sort model choices by search query (best matches first; non-matches dimmed below, zero height shift). */
@@ -420,19 +420,28 @@ export function ModelSelect({
     };
   }, [open, choices.length]);
 
+  const navRef = useRef({ranked, activeIndex, selectedRankedIndex, onChange});
+  navRef.current = {ranked, activeIndex, selectedRankedIndex, onChange};
+
   useEffect(() => {
     if (!open) { setHovered(null); setQuery(''); return; }
-    requestAnimationFrame(() => searchRef.current?.focus());
+    const frame = requestAnimationFrame(() => searchRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
+      const {ranked: list, activeIndex: currentIdx, selectedRankedIndex: selIdx, onChange: commit} = navRef.current;
       if (event.key === 'Escape') { event.preventDefault(); setOpen(false); triggerRef.current?.focus(); }
-      else if (event.key === 'ArrowDown' && ranked.length) { event.preventDefault(); setHovered(prev => ((prev ?? (selectedRankedIndex >= 0 ? selectedRankedIndex : -1)) + 1) % ranked.length); }
-      else if (event.key === 'ArrowUp' && ranked.length) { event.preventDefault(); setHovered(prev => ((prev ?? (selectedRankedIndex >= 0 ? selectedRankedIndex : 0)) - 1 + ranked.length) % ranked.length); }
-      else if (event.key === 'Enter' && ranked[activeIndex]) { event.preventDefault(); onChange(ranked[activeIndex].item.key); setOpen(false); triggerRef.current?.focus(); }
+      else if (event.key === 'ArrowDown' && list.length) { event.preventDefault(); setHovered(prev => ((prev ?? (selIdx >= 0 ? selIdx : -1)) + 1) % list.length); }
+      else if (event.key === 'ArrowUp' && list.length) { event.preventDefault(); setHovered(prev => ((prev ?? (selIdx >= 0 ? selIdx : 0)) - 1 + list.length) % list.length); }
+      else if (event.key === 'Enter' && list[currentIdx]) { event.preventDefault(); commit(list[currentIdx].item.key); setOpen(false); triggerRef.current?.focus(); }
     };
     document.addEventListener('pointerdown', onPointer);
     document.addEventListener('keydown', onKey);
@@ -440,7 +449,7 @@ export function ModelSelect({
       document.removeEventListener('pointerdown', onPointer);
       document.removeEventListener('keydown', onKey);
     };
-  }, [open, activeIndex, ranked, selectedRankedIndex, onChange]);
+  }, [open]);
 
   return <div className="model-select">
     <button ref={triggerRef} type="button" className={'model-select-trigger' + (open ? ' is-open' : '')}
@@ -498,11 +507,11 @@ export function ModelSelect({
   </div>;
 }
 
-/** The Model section of Edit agent (#1543): the list, one line of facts, and the effort. Changes go into the draft. */
+/** The Model section of Edit agent: the list, one line of facts, and the effort. Changes go into the draft. */
 export function BotModelField({bot, draft, change, disabled}: {bot: string; draft: ModelDraft; change: (draft: ModelDraft) => void; disabled: boolean}) {
   const value = useBotPicker(bot) ?? null;
   if (!value) return null;
-  // Issue #572: an unavailable model is when the field matters most; it names the state and who can fix it.
+  // An unavailable model is when the field matters most; it names the state and who can fix it.
   if (!value.current && !value.choices.length) return <div className="bot-model-field">
     <p className="small">No working model</p>
     <p className="muted small" role="status">{NO_WORKING_MODEL}</p>

@@ -22,8 +22,8 @@ type Shared = {id: string; name?: string; title?: string; owner: string; mine: b
 type Snapshot = {allowed: boolean; share_allowed?: boolean; pending: Pending[]; active: Live[]; paused?: Paused[]; stopped: Stopped[]; company?: Shared[]};
 
 const API = '/account/apps/api/';
-// #733: who can open an app; a new app is for company members, inside Dezk, unless the member chooses public.
-// #919: a colleague's visit starts the owner's computer, also while the owner is signed out.
+// Who can open an app; a new app is for company members, inside Dezk, unless the member chooses public.
+// A colleague's visit starts the owner's computer, also while the owner is signed out.
 const REACH = {company: `${reachLine('company')}. The app learns who opens it. Opening it starts your computer when it is off.`,
   public: `${reachLine('public')}.`, private: `${reachLine('private')}.`};
 
@@ -54,7 +54,7 @@ function useBots(): Bots {
 }
 
 /* The Shared page (owner, 2026-11-10): one gallery of the member's shared apps, pages and files,
- * and the colleagues' members-only shares (ADR 0138, #655, #733, ADR 0280). A card previews its
+ * and the colleagues' members-only shares (ADR 0138, ADR 0280). A card previews its
  * page or file, opens it beside the chat, and keeps its link actions in one Manage menu. */
 type PublishedPage = {id: string; title: string; kind?: string; state: string; link: string; created_at: string; stopped_reason: string;
   visibility?: string; path?: string; follows?: boolean; updated_at?: string; waiting_at?: string; bot?: string};
@@ -103,7 +103,7 @@ function Manage({item, busy, choices, act}: {item: Item; busy: boolean; choices:
   }, []);
   const {app, page} = item;
   const link = app ? (item.reach !== 'private' ? app.link : '') : page?.link || '';
-  // #1011: a paused app resumes at the same link, or stops for good.
+  // A paused app resumes at the same link, or stops for good.
   if (item.paused) return <details className="shared-menu" ref={menu}>
     <summary aria-label={`Manage ${item.title}`} title="Manage">⋯</summary>
     <div className="shared-menu-body">
@@ -185,7 +185,7 @@ export function SharedGallery({csrf, open, onOpen = openBeside}: {csrf: string; 
         if (typeof result.error === 'string') { setMessage({text: result.error, error: true}); return; }
         if (!response.ok || !Array.isArray(result.pages)) throw new Error();
         setPages(previous => previous && {...previous, pages: result.pages});
-        // #975: the chat's cards say whether a share follows their file; pause, resume and stop change it.
+        // The chat's cards say whether a share follows their file; pause, resume and stop change it.
         followedChanged();
       }
     } catch {
@@ -211,7 +211,7 @@ export function SharedGallery({csrf, open, onOpen = openBeside}: {csrf: string; 
       reach: reachOf(app.visibility), mine: true, paused: true, bot: app.bot})),
     ...(pages?.pages || []).filter(page => page.state === 'active' || showStopped).map(page => ({key: 'page' + page.id,
       kind: page.kind === 'file' ? 'file' as const : 'page' as const, id: page.id, title: page.title, at: page.created_at,
-      // #1536: an expired public link is listed as `private`, so choosing "public" starts a new life.
+      // An expired public link is listed as `private`, so choosing "public" starts a new life.
       reach: reachOf(page.visibility), mine: true, page, bot: page.bot,
       stopped: page.state === 'active' ? undefined : page.stopped_reason || 'Stopped'})),
     ...(data?.company || []).filter(app => !app.mine).map(app => ({key: 'app' + app.id, kind: 'app' as const, id: app.id,
@@ -224,8 +224,8 @@ export function SharedGallery({csrf, open, onOpen = openBeside}: {csrf: string; 
   ].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
   const words = query.trim().toLowerCase();
   const shown = items.filter(item => (view === 'all' || (view === 'yours') === item.mine) && (!words || item.title.toLowerCase().includes(words)));
-  // #1002 (owner, 2026-11-11): the member's own items under the agent that made each one, in the agent's
-  // accent (#1003); an item from no known agent under Other, last. A colleague's items under that person.
+  // Owner, 2026-11-11: the member's own items under the agent that made each one, in the agent's
+  // accent; an item from no known agent under Other, last. A colleague's items under that person.
   const agentName = (bot?: string) => (bot && names[bot]) || '';
   const sections: {key: string; label: string; accent?: string; items: Item[]}[] = [];
   const mine = shown.filter(item => item.mine), theirs = shown.filter(item => !item.mine);
@@ -239,12 +239,12 @@ export function SharedGallery({csrf, open, onOpen = openBeside}: {csrf: string; 
       items: theirs.filter(item => (item.owner || '') === owner)});
   }
   const stoppedCount = (data?.stopped.length || 0) + (pages?.pages.filter(page => page.state !== 'active').length || 0);
-  // #1067: an owner-only app is never shared, so it offers no reach.
+  // An owner-only app is never shared, so it offers no reach.
   const choices = (item: Item): Reach[] => item.app
     ? data?.share_allowed && !item.app.owner_only ? offeredReaches([...(item.reach === 'private' ? ['private' as const] : []), 'company', 'public'], data) : []
     : offeredReaches(['company', 'public'], pages?.snapshot);
   const pending = data?.pending || [];
-  // #976: a new version of a link for anyone waits here until the member publishes it.
+  // A new version of a link for anyone waits here until the member publishes it.
   const versions = items.filter(item => item.page?.waiting_at && !item.stopped);
   return <div className="shared-gallery">
     <div className="shared-toolbar">
@@ -366,7 +366,7 @@ export function AppApprovalCard({request, run = false}: {request: string; run?: 
   if (!data) return error ? <section className="app-approval-card"><p className="muted small">{error}</p></section> : null;
   const pending = data.pending.find(item => item.id === request);
   const published = data.active.find(item => item.request === request);
-  // #964: the owner stops the app here too; the answer's list shows the card as stopped.
+  // The owner stops the app here too; the answer's list shows the card as stopped.
   const stop = published && <StopAppButton app={published}
     onDone={result => { if (result.snapshot && Array.isArray(result.snapshot.pending)) setData(result.snapshot); }}/>;
   if (published?.visibility === 'private') return <section className="app-approval-card compact" aria-label="Running app">

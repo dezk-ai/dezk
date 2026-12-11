@@ -1,8 +1,8 @@
-/* #1160: how full the open conversation is before its earlier messages are summarized (ADR 0290).
+/* How full the open conversation is before its earlier messages are summarized (ADR 0290).
  * The host measures the history that the latest finished turn sent, in percent of its model's compaction
  * threshold; at 100 % the next turn summarizes. It is an estimate and updates when a turn finishes.
- * #1259 (owner 2026-11-18): a click or a tap opens the explanation, as the other status pills do.
- * #1484 (owner 2026-11-23): the explanation also gives the tokens: the window, the summary point, the history and what
+ * Owner 2026-11-18: a click or a tap opens the explanation, as the other status pills do.
+ * Owner 2026-11-23: the explanation also gives the tokens: the window, the summary point, the history and what
  * is left of it, the latest reply's largest request, and whether the provider read input from its cache. */
 import {useEffect, useRef, useState} from 'react';
 import {useRunUsage, type RunUsage} from './run-usage';
@@ -11,9 +11,11 @@ import type {ChatTurn} from './turn';
 
 const compactFmt = new Intl.NumberFormat('en', {notation: 'compact', maximumFractionDigits: 1});
 const fmtTokens = (tokens: number) => compactFmt.format(Math.max(0, Math.round(tokens))).toLowerCase();
+const count = (tokens: number) => `${tokens.toLocaleString()} tokens`;
+const share = (part: number, whole: number) => `${Math.round(part * 100 / whole)}%`;
 const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
-/** Revolut-style rolling odometer percentage for the minimized pill. */
+/** Rolling odometer percentage for the minimized pill. */
 function RollingPercent({value}: {value: number}) {
   const rounded = Math.max(0, Math.round(Number.isFinite(value) ? value : 0));
   const chars = String(rounded).split('');
@@ -34,26 +36,26 @@ function RollingPercent({value}: {value: number}) {
   </span>;
 }
 
-type Segment = {key: string; label: string; tokens: number};
-
-/** Builds real context segments from the turn's recorded token metrics and run usage. */
-function buildSegments(tokens: ChatTurn['context_tokens'], usage: RunUsage | null | undefined, percent: number): {
-  segments: Segment[]; used: number; limit: number;
-} {
-  if (!tokens) {
-    return {segments: [], used: 0, limit: 0};
+/** Separate metadata facts for the latest reply: context window, largest request, and prompt cache. */
+function metaRows(tokens: ChatTurn['context_tokens'], usage: RunUsage | null | undefined): [string, string][] {
+  const rows: [string, string][] = [];
+  if (tokens?.window) {
+    rows.push(['Context window', `${count(tokens.window)} (${share(tokens.threshold, tokens.window)} summary point)`]);
   }
-  const limit = tokens.window || tokens.threshold;
-  const segments: Segment[] = [];
-  if (tokens.used > 0) segments.push({key: 'history', label: 'Messages', tokens: tokens.used});
-  if (usage?.largest_input_tokens && usage.largest_input_tokens > tokens.used) {
-    segments.push({key: 'context', label: 'Tools & files', tokens: usage.largest_input_tokens - tokens.used});
+  if (usage?.largest_input_tokens) {
+    rows.push(['Largest request', tokens?.window
+      ? `${count(usage.largest_input_tokens)} (${share(usage.largest_input_tokens, tokens.window)} of window)`
+      : count(usage.largest_input_tokens)]);
   }
-  if (tokens.window > tokens.threshold) {
-    segments.push({key: 'buffer', label: 'Summary headroom', tokens: tokens.window - tokens.threshold});
+  if (tokens?.caching_off) {
+    rows.push(['Cache', 'Off for this model']);
+  } else if (usage && usage.cache_read_tokens !== undefined && usage.input_tokens > 0) {
+    rows.push(['Cache', `${share(usage.cache_read_tokens, usage.input_tokens)} of input read from cache`
+      + (usage.cache_write_tokens ? ` · ${count(usage.cache_write_tokens)} written` : '')]);
+  } else if (usage) {
+    rows.push(['Cache', "Not reported by this model's provider"]);
   }
-  const used = tokens.used || Math.round(limit * (percent / 100));
-  return {segments, used, limit};
+  return rows;
 }
 
 export function ContextPill() {
@@ -76,17 +78,14 @@ export function ContextPill() {
   const tokens = latest.context_tokens as ChatTurn['context_tokens'];
   const percent = Math.min(100, Math.max(0, latest.context_percent as number));
   const tone = percent >= 95 ? ' full' : percent >= 80 ? ' near' : '';
-  const {segments, used, limit} = buildSegments(tokens, usage, percent);
-  const barSegments = segments.filter(s => s.key !== 'buffer');
-  const displayLimit = tokens?.threshold || limit;
-  const totalUsed = barSegments.reduce((sum, s) => sum + s.tokens, 0) || used;
-  const freeTokens = Math.max(0, displayLimit - totalUsed);
-  const freePct = Math.max(0, 100 - percent);
-  let running = 0;
-  const ends = barSegments.map(s => {
-    running += Math.max(0, s.tokens);
-    return displayLimit > 0 ? Math.min(1, running / displayLimit) : 0;
-  });
+  // Kept history vs compaction threshold stay internally consistent across headline, bar, and free space.
+  const displayLimit = tokens?.threshold || 0;
+  const usedTokens = tokens ? Math.max(0, tokens.used) : 0;
+  const freeTokens = displayLimit > 0 ? Math.max(0, displayLimit - usedTokens) : 0;
+  const usedPct = displayLimit > 0 ? Math.min(100, Math.round((usedTokens / displayLimit) * 100)) : Math.round(percent);
+  const freePct = Math.max(0, 100 - usedPct);
+  const fillRatio = displayLimit > 0 ? Math.min(1, usedTokens / displayLimit) : percent / 100;
+  const meta = metaRows(tokens, usage);
 
   const radius = 7, circumference = 2 * Math.PI * radius;
   const offset = circumference * (1 - percent / 100);
@@ -111,7 +110,7 @@ export function ContextPill() {
       <div className="context-meter-body">
         <div className="context-meter-top">
           <p className="context-meter-headline num">
-            <strong className="context-meter-used">{displayLimit > 0 ? fmtTokens(totalUsed) : `${percent}%`}</strong>
+            <strong className="context-meter-used">{displayLimit > 0 ? fmtTokens(usedTokens) : `${percent}%`}</strong>
             {displayLimit > 0 && <span className="context-meter-limit">/ {fmtTokens(displayLimit)} tokens</span>}
           </p>
           <span className="context-meter-top-actions">
@@ -133,33 +132,31 @@ export function ContextPill() {
         </div>
 
         <div className="context-meter-bar" aria-hidden="true">
-          {barSegments.map((seg, i) => ({seg, i})).reverse().map(({seg, i}) => (
-            <span key={seg.key} className={'context-meter-seg seg-' + Math.min(i, 3) + tone}
-              style={{transform: `scaleX(${Math.max(ends[i], percent > 0 ? 0.025 : 0)})`}}/>
-          ))}
-          {barSegments.map((seg, i) => (
-            <span key={seg.key + '-gap'} className="context-meter-gap"
-              style={{left: `${Math.max(ends[i] * 100, percent > 0 ? 2.5 : 0)}%`}}/>
-          ))}
+          {(fillRatio > 0 || percent > 0) && <span className={'context-meter-seg seg-0' + tone}
+            style={{transform: `scaleX(${Math.max(fillRatio, percent > 0 ? 0.025 : 0)})`}}/>}
         </div>
 
-        <ul className="context-meter-list">
-          {barSegments.map((seg, i) => {
-            const segPct = displayLimit > 0 ? Math.round((seg.tokens / displayLimit) * 100) : 0;
-            return <li key={seg.key} className="context-meter-item">
-              <span aria-hidden="true" className={'context-meter-dot seg-' + Math.min(i, 3) + tone}/>
-              <span className="context-meter-item-label">{seg.label}</span>
-              <span className="context-meter-item-tok num">{fmtTokens(seg.tokens)}</span>
-              <span className="context-meter-item-pct num">{segPct}%</span>
-            </li>;
-          })}
-          {displayLimit > 0 && <li className="context-meter-item is-free">
+        {displayLimit > 0 && <ul className="context-meter-list">
+          <li className="context-meter-item">
+            <span aria-hidden="true" className={'context-meter-dot seg-0' + tone}/>
+            <span className="context-meter-item-label">History</span>
+            <span className="context-meter-item-tok num">{fmtTokens(usedTokens)}</span>
+            <span className="context-meter-item-pct num">{usedPct}%</span>
+          </li>
+          <li className="context-meter-item is-free">
             <span aria-hidden="true" className="context-meter-dot is-free"/>
             <span className="context-meter-item-label">Free</span>
             <span className="context-meter-item-tok num">{fmtTokens(freeTokens)}</span>
             <span className="context-meter-item-pct num">{freePct}%</span>
-          </li>}
-        </ul>
+          </li>
+        </ul>}
+
+        {meta.length > 0 && <dl className="context-meter-meta">
+          {meta.map(([label, value]) => <div key={label} className="context-meter-meta-row">
+            <dt>{label}</dt>
+            <dd className="num">{value}</dd>
+          </div>)}
+        </dl>}
 
         {tone && <p className={'context-meter-warn' + tone}>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>

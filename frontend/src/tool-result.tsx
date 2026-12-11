@@ -366,6 +366,7 @@ function ToolChipRow({item}: {item: PairedToolStep}) {
         id={`${baseId}-detail`}
         className={`toolchips-detail-wrap${rowOpen ? ' is-open' : ''}`}
         aria-hidden={!rowOpen}
+        inert={!rowOpen}
       >
         <div className="toolchips-detail-clip">
           <div className="toolchips-detail-tree">
@@ -477,7 +478,7 @@ export function ToolResultList({
         <span className="toolchips-header-text num">{headerLabel}</span>
       </button>
 
-      <div className={`toolchips-body-wrap${open ? ' is-open' : ''}`} aria-hidden={!open}>
+      <div className={`toolchips-body-wrap${open ? ' is-open' : ''}`} aria-hidden={!open} inert={!open}>
         <div className="toolchips-body-clip">
           <div className="toolchips-rows" role="list" aria-label="Tool calls">
             {paired.map(item => (

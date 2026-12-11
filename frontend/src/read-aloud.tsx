@@ -587,19 +587,30 @@ function VoicePicker({voices, selected, onChange}: {
     };
   }, [open, voices.length]);
 
+  const navRef = useRef({ranked, activeIndex, selectedIdx, onChange});
+  navRef.current = {ranked, activeIndex, selectedIdx, onChange};
+
   useEffect(() => {
     if (!open) { setHovered(null); setQuery(''); stopPreview(); return; }
-    requestAnimationFrame(() => searchRef.current?.focus());
+    const frame = requestAnimationFrame(() => searchRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
+      const {ranked: list, activeIndex: currentIdx, selectedIdx: selIdx, onChange: commit} = navRef.current;
       if (event.key === 'Escape') { event.preventDefault(); setOpen(false); triggerRef.current?.focus(); }
-      else if (event.key === 'ArrowDown' && ranked.length) { event.preventDefault(); setHovered(prev => ((prev ?? (selectedIdx >= 0 ? selectedIdx : -1)) + 1) % ranked.length); }
-      else if (event.key === 'ArrowUp' && ranked.length) { event.preventDefault(); setHovered(prev => ((prev ?? (selectedIdx >= 0 ? selectedIdx : 0)) - 1 + ranked.length) % ranked.length); }
-      else if (event.key === 'Enter' && ranked[activeIndex]) { event.preventDefault(); onChange(ranked[activeIndex].item.voiceURI); setOpen(false); triggerRef.current?.focus(); }
+      else if (event.key === 'ArrowDown' && list.length) { event.preventDefault(); setHovered(prev => ((prev ?? (selIdx >= 0 ? selIdx : -1)) + 1) % list.length); }
+      else if (event.key === 'ArrowUp' && list.length) { event.preventDefault(); setHovered(prev => ((prev ?? (selIdx >= 0 ? selIdx : 0)) - 1 + list.length) % list.length); }
+      else if (event.key === 'Enter' && !(event.target as Element | null)?.closest('.voice-preview-btn') && list[currentIdx]) {
+        event.preventDefault(); commit(list[currentIdx].item.voiceURI); setOpen(false); triggerRef.current?.focus();
+      }
     };
     document.addEventListener('pointerdown', onPointer);
     document.addEventListener('keydown', onKey);
@@ -607,7 +618,7 @@ function VoicePicker({voices, selected, onChange}: {
       document.removeEventListener('pointerdown', onPointer);
       document.removeEventListener('keydown', onKey);
     };
-  }, [open, activeIndex, ranked, selectedIdx, onChange]);
+  }, [open]);
 
   return <div className="model-select voice-select">
     <button ref={triggerRef} id="read-aloud-voice" type="button"

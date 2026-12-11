@@ -26,8 +26,8 @@ import type {Bootstrap} from './app';
 
 // `at`: when the message was written, for the speaker line; older messages have none.
 type Message = {role: 'user' | 'assistant'; text: string; at?: string};
-// Issue #236: the areas the server says the administrator's current capabilities admit, for the starter prompts.
-// ADR 0303 (amendment of 2026-11-26): an area of an extension comes from its `assistant.starter` entry, with its starter and its name.
+// The areas the server says the administrator's current capabilities admit, for the starter prompts.
+// docs/editions.md (amendment of 2026-11-26): an area of an extension comes from its `assistant.starter` entry, with its starter and its name.
 type Area = 'people' | 'groups' | 'company_model' | 'catalog' | 'network' | 'models' | 'access' | 'computer_sizes'
   | 'security' | 'announcements' | (string & {});
 // `running`: a turn is still running model rounds for this conversation, in this tab or another.
@@ -48,23 +48,23 @@ const ABOUT = 'admin-assistant-about';
 // tenancy/admin_assistant.py RETENTION: a conversation is deleted 30 days after its last change.
 const RETENTION_DAYS = 30;
 type Starter = {area: Area; label: string; prompt: string};
-/** ADR 0303 (amendment of 2026-11-26): the starters of the areas of an extension, each with the plain name of its area. */
+/** docs/editions.md (amendment of 2026-11-26): the starters of the areas of an extension, each with the plain name of its area. */
 const extensionStarters = () => useSlot('assistant.starter')
   .flatMap(entry => entry.data ? [entry.data as Starter & {name: string}] : []);
-// Issue #236: one starter prompt for each area in scope. A chip fills the composer and never sends.
+// One starter prompt for each area in scope. A chip fills the composer and never sends.
 const starters = (): Starter[] => [
   {area: 'people', label: 'Pending invitations', prompt: 'Who has a pending invitation?'},
   {area: 'people', label: 'Invite people', prompt: 'Invite these people as members: '},
   {area: 'groups', label: 'Groups and their models', prompt: 'List our groups and the models each group can use.'},
   {area: 'company_model', label: 'Company model', prompt: 'Which model does the company use, and what are the choices?'},
-  // ADR 0303 (amendment of 2026-11-26): the starter prompts of the areas of an extension.
+  // docs/editions.md (amendment of 2026-11-26): the starter prompts of the areas of an extension.
   ...extensionStarters(),
   {area: 'catalog', label: 'Connectors, plugins, and skills', prompt: 'Which connectors, plugins, and skills are enabled, and who can use them?'},
   {area: 'network', label: 'Network access', prompt: 'Summarize our network access policy.'},
   {area: 'models', label: 'Models and keys', prompt: 'Which models are registered, which key does each use, and which groups can use them?'},
   {area: 'access', label: 'Who has access', prompt: 'Who can use the connector '},
   {area: 'computer_sizes', label: 'Computer sizes', prompt: 'What is the default computer size, and who has a different size?'},
-  // ADR 0303 (#1412): an extension that adds more company settings names them in this starter.
+  // docs/editions.md: an extension that adds more company settings names them in this starter.
   {area: 'security', label: 'Security settings', prompt: slotText('assistant.settings-prompt', 'How are sign-in, retention, and the company security settings set?')},
   {area: 'announcements', label: 'Announcements', prompt: 'Which announcements are active or upcoming?'},
   {area: 'announcements', label: 'Post a banner', prompt: 'Draft an announcement banner for everyone: '},
@@ -97,8 +97,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
   const [areas, setAreas] = useState<Area[]>([]);
   // The company model's display name, from the server's page read.
   const [model, setModel] = useState('');
-  // Issue #236: the inline confirmation before a new conversation starts.
-  // Issue #248 and the owner (2026-10-23): the routines are in the bot panel's Routines view; a routine's
+  // An internal issue and the owner (2026-10-23): the routines are in the bot panel's Routines view; a routine's
   // results replace the conversation in the main column until Back to conversation.
   const [results, setResults] = useState<string | null>(null);
   useEffect(() => { if (linked) { setResults(linked); assistantPanel({view: 'routines'}); } }, [linked]);
@@ -130,7 +129,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
     return loaded;
   };
 
-  /** Carry a paused or running turn to its end (issue #110): answer each pause's reads from the chat edge, and
+  /** Carry a paused or running turn to its end: answer each pause's reads from the chat edge, and
    * wait while a turn runs elsewhere, in another tab or a request this page lost. A failed read is reported as unavailable. */
   const resume = async (next: View | null): Promise<View | null> => {
     for (let steps = 0, polls = 0; next && alive.current && (next.pending.length || next.running);) {
@@ -187,7 +186,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
     } catch {
       setError('The assistant could not answer. Try again.');
       if (!sent) {
-        // Issue #110: the message never reached the assistant; take it out of the transcript and keep it in the composer.
+        // The message never reached the assistant; take it out of the transcript and keep it in the composer.
         setView(before); setDraft(text);
       } else {
         try { setView(await load()); } catch { /* The transcript stays as last shown. */ }
@@ -195,7 +194,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
     } finally { setBusy(false); }
   };
 
-  /** Issue #236: close this conversation on the server, which keeps it, and show the empty new one. */
+  /** Close this conversation on the server, which keeps it, and show the empty new one. */
   const startNew = async () => {
     if (busy || !view?.conversation) return;
     setBusy(true); setError('');
@@ -224,7 +223,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
     <AssistantAbout open={active} id={ABOUT} name={NAME} glyph={<NavIcon name="settings"/>} lookUp={areas.map(area => areaNames()[area]!.replace(/^./, first => first.toUpperCase()))}
       none="It can look up only what your current roles allow." lines={[
         'The Admin assistant helps you manage your company in plain words.',
-        // ADR 0303 (#1412): only an extension's slot text names the roles of the extension.
+        // docs/editions.md: only an extension's slot text names the roles of the extension.
         `${slotText('assistant.who-can-use', 'Administrators and owners can use it, each within what their roles allow.')} Each person sees only their own conversations.`,
         'It never changes anything by itself. It prepares a proposal, and nothing changes until you confirm it on its card.',
         modelSentence(model),
@@ -277,7 +276,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
 
 function AssistantShell({targets}: {targets: Targets}) {
   const [open, setOpen] = useState(false);
-  // Issue #248: an alert link opens this assistant at one routine's results.
+  // An alert link opens this assistant at one routine's results.
   const [linked, setLinked] = useState<string | null>(null);
   useEffect(() => {
     // The page's router may rewrite the hash first, so read the link's own URL.
