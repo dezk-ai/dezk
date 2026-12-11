@@ -89,6 +89,8 @@ function encodeWav(frames: Float32Array[], maxSamples: number): {buffer: ArrayBu
 }
 
 async function initSession(baseUrl: string) {
+  const controller = new AbortController();
+  const fetchTimeout = setTimeout(() => controller.abort(), 12000);
   try {
     const prefix = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
     ort.env.wasm.numThreads = 1;
@@ -97,7 +99,7 @@ async function initSession(baseUrl: string) {
       mjs: prefix + 'ort-wasm-simd-threaded.mjs',
       wasm: prefix + 'ort-wasm-simd-threaded.wasm',
     };
-    const response = await fetch(prefix + 'silero_vad_v5.onnx', {credentials: 'same-origin'});
+    const response = await fetch(prefix + 'silero_vad_v5.onnx', {credentials: 'same-origin', signal: controller.signal});
     if (!response.ok) throw new Error(`Model HTTP ${response.status}`);
     const modelBytes = new Uint8Array(await response.arrayBuffer());
     session = await ort.InferenceSession.create(modelBytes, {
@@ -111,6 +113,8 @@ async function initSession(baseUrl: string) {
   } catch {
     session = null;
     neural = false;
+  } finally {
+    clearTimeout(fetchTimeout);
   }
   self.postMessage({type: 'ready', neural});
 }

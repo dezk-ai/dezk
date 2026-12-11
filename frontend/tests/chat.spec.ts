@@ -1956,6 +1956,33 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
     [{...turn(9), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(9), state: 'completed', outcome: 'completed', chunks: ['After cancel reply 9.']}]);
   await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('After cancel reply 9.');
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  // A worker that hangs during init (>15 s without ready) is terminated and the microphone is released.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.vadMessages = []; w.hangWorkerInit = true;
+    const PrevWorker = w.Worker;
+    w.Worker = class extends PrevWorker {
+      postMessage(msg: any) {
+        if (msg.type === 'init' && w.hangWorkerInit) { w.vadMessages.push('init-hung'); return; }
+        super.postMessage(msg);
+      }
+    };
+  });
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening');
+  answers.push({status: 200, body: {text: 'test hung worker'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(10), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(10), state: 'completed', outcome: 'completed', chunks: ['Reply 10 hung worker.']}]);
+  await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('init-hung'))).toBe(true);
+  await page.clock.runFor(15_500);
+  await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
+  expect(await page.evaluate(() => (window as any).opened - (window as any).tracksStopped)).toBe(0);
+  await input.fill('/voice off'); await input.press('Enter');
 });
 
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {

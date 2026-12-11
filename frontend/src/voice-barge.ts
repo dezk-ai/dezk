@@ -34,6 +34,7 @@ type WorkerHandle = {
   onMessage: ((msg: WorkerOut) => void) | null;
   /** Called if the worker fails after it was ready, so a monitor using it can stop and release the microphone. */
   onFatal: (() => void) | null;
+  clearTimeout: () => void;
 };
 
 let sharedWorker: WorkerHandle | null = null;
@@ -53,24 +54,18 @@ function ensureWorker(): WorkerHandle | null {
     ready: Promise.resolve(false),
     onMessage: null,
     onFatal: null,
+    clearTimeout: () => {},
   };
   handle.ready = new Promise<boolean | null>(resolve => {
     let settled = false;
     const done = (ok: boolean | null) => { if (!settled) { settled = true; resolve(ok); } };
-    const timeout = window.setTimeout(() => done(false), 15000);
-    worker.onmessage = (event: MessageEvent<WorkerOut>) => {
-      const msg = event.data;
-      if (!msg) return;
-      if (msg.type === 'ready') {
-        window.clearTimeout(timeout);
-        done(msg.neural);
-        return;
-      }
-      handle.onMessage?.(msg);
-    };
-    // A worker that fails to load or crashes is dropped: the next monitor starts a fresh one.
-    worker.onerror = () => {
-      window.clearTimeout(timeout);
+    // A worker that hangs during init, fails to load, or crashes is terminated and dropped so
+    // the monitor releases the microphone instead of queuing frames behind a stuck init.
+    let timeout = 0;
+    const clearInitTimeout = () => { if (timeout) { window.clearTimeout(timeout); timeout = 0; } };
+    handle.clearTimeout = clearInitTimeout;
+    const fail = () => {
+      clearInitTimeout();
       if (sharedWorker === handle) sharedWorker = null;
       try { worker.terminate(); } catch { /* ignore */ }
       done(null);
@@ -78,6 +73,18 @@ function ensureWorker(): WorkerHandle | null {
       handle.onMessage = handle.onFatal = null;
       fatal?.();
     };
+    timeout = window.setTimeout(fail, 15000);
+    worker.onmessage = (event: MessageEvent<WorkerOut>) => {
+      const msg = event.data;
+      if (!msg) return;
+      if (msg.type === 'ready') {
+        clearInitTimeout();
+        done(msg.neural);
+        return;
+      }
+      handle.onMessage?.(msg);
+    };
+    worker.onerror = fail;
     const baseUrl = new URL(chatAsset(__VAD_DIR__), window.location.href).href;
     worker.postMessage({type: 'init', baseUrl});
   });
@@ -90,6 +97,7 @@ export function terminateVadWorker() {
   if (!sharedWorker) return;
   const current = sharedWorker;
   sharedWorker = null;
+  current.clearTimeout();
   current.onMessage = current.onFatal = null;
   try { current.worker.terminate(); } catch { /* ignore */ }
 }
