@@ -116,8 +116,8 @@ function usePicker(bot: string | null) {
     return () => { generation.current++; };
   }, [bot]);
   const value = bot ? all[bot] ?? null : null;
-  const pick = async (key: string) => {
-    if (!bot || !value) return;
+  const pick = async (key: string): Promise<boolean> => {
+    if (!bot || !value) return false;
     const started = generation.current;
     const current = () => generation.current === started;
     setPending({bot, key}); setBusy(true); setError('');
@@ -129,7 +129,7 @@ function usePicker(bot: string | null) {
       if (!response.ok) {
         const answer = await response.json().catch(() => null);
         if (current()) setError(typeof answer?.error === 'string' && answer.error ? answer.error : 'The model was not changed.');
-        return;
+        return false;
       }
       const answer = await response.json();
       if (answer?.bot !== bot || !Array.isArray(answer.choices) || typeof answer.current !== 'string'
@@ -137,11 +137,18 @@ function usePicker(bot: string | null) {
           || !answer.choices.every((choice: ModelChoice) => typeof choice?.key === 'string' && typeof choice.label === 'string')) throw new Error();
       // A valid reply still belongs in its original bot's shared picker after navigation.
       publish(answer);
+      return current();
     } catch {
       if (current()) setError('The model change could not be confirmed. Check your connection and try again.');
+      return false;
     } finally { if (current()) {setPending(null); setBusy(false);} }
   };
   return {value, busy, error, pick, pending: pending?.bot === bot ? pending.key : null};
+}
+
+/** Shared stateful model picker for the currently open agent (used by the composer bar). */
+export function useCurrentModelPicker() {
+  return usePicker(currentBot.use());
 }
 
 /** #984 and #1543: the agent's effort among the levels its model accepts, as part of the Edit agent draft.

@@ -10,7 +10,7 @@ import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
 import {MicButton} from './dictation';
 import {PastNote} from './timeline';
-import {Badge, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, rateText, setBotModel, useModelPicker} from './model-pill';
+import {Badge, badgeText, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, rateText, useCurrentModelPicker} from './model-pill';
 import {commands, CommandRefused, type CommandAction, type CommandAnswer, attachSkill, done, parseCommand, runCommand, setCommandHandler, skillCommands, skillMark, skillMessage,
   subscribeSkillCommands, suggestions, type CommandSpec} from './chat-commands';
 
@@ -85,12 +85,11 @@ export function NewChatButton() {
 }
 const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCreate: boolean; running?: RunningTurn}>(({actions, disabled, canCreate, running = null}, ref) => {
   const offline = useServiceUnavailable();
-  const modelPicker = useModelPicker();
+  const {value: modelPicker, busy: modelBusy, error: modelError, pick: pickModel, pending: modelPending} = useCurrentModelPicker();
   const [text, setText] = useState(''), [busy, setBusy] = useState(false), [creating, setCreating] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [modelQuery, setModelQuery] = useState('');
-  const [modelBusy, setModelBusy] = useState(false);
   const [modelHovered, setModelHovered] = useState<number | null>(null);
   const [modelBox, setModelBox] = useState<{top: number; height: number} | null>(null);
   const [modelPos, setModelPos] = useState<{left: number; bottom: number}>({left: 0, bottom: 48});
@@ -243,6 +242,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       bottom: anchorRect.bottom - triggerRect.top + 8,
     });
   }, [modelOpen, expanded, modelPicker?.current]);
+  useEffect(() => setModelOpen(false), [modelPicker?.bot]);
   useEffect(() => {
     const opened = (event: Event) => {
       if (modelPicker && !modelPicker.current && modelChoices.length < 2) (event as CustomEvent<{missing?: boolean}>).detail.missing = true;
@@ -368,6 +368,10 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     start: setStartNote}));
   const canSend = !disabled && !busy && !offline && !!text.trim();
   const currentModelName = modelPicker?.current ? (modelPicker.current_label || modelLabel(modelPicker, modelPicker.current)) : '';
+  const currentModelId = modelPicker?.current ? (modelPicker.choices.find(c => c.key === modelPicker.current)?.model || modelPicker.current_model || '') : '';
+  const currentModelTitle = currentModelName
+    ? `Model: ${currentModelName}${currentModelId && currentModelId !== currentModelName ? ` (${currentModelId})` : ''}${modelChoices.length >= 2 ? '. Click to switch.' : ''}`
+    : '';
   return <><PastNote/><div ref={anchorRef} className="promptbar-anchor">
     {/* The owner (2026-10-22): the /help note spans the whole composer, on its own row above the field. */}
     {help && <section id="chat-command-help" className="chat-command-help" aria-label="Commands">
@@ -406,32 +410,32 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       <div ref={modelListRef} className="promptbar-model-list" onMouseLeave={() => setModelHovered(null)}>
         <span aria-hidden="true" className="promptbar-glide"
           style={{top: modelBox?.top ?? 0, height: modelBox?.height ?? 0, opacity: modelBox && modelHovered !== null ? 1 : 0}}/>
-        {rankedModels.map(({item: choice, matched}, index) => <button key={choice.key} type="button" role="option" aria-selected={choice.key === modelPicker.current}
+        {rankedModels.map(({item: choice, matched}, index) => <button key={choice.key} type="button" role="option" aria-selected={(modelPending ?? modelPicker.current) === choice.key}
+          aria-label={choice.label + (choice.key === modelPicker.default ? ' (default)' : '') + (badgeText(choice, 'word') ? ', ' + badgeText(choice, 'word') : '')}
           ref={el => { modelRowRefs.current[index] = el; }} disabled={modelBusy || offline}
           className={'promptbar-model-row' + (!matched ? ' is-dimmed' : '')}
           onMouseDown={event => event.preventDefault()} onMouseEnter={() => setModelHovered(index)}
           onClick={async () => {
-            setModelOpen(false);
-            if (choice.key === modelPicker.current) { input.current?.focus(); return; }
-            setModelBusy(true);
-            try { await setBotModel(modelPicker.bot, choice.key, modelPicker.default); }
-            catch (error) { actions.error(error instanceof Error ? error.message : 'The model was not changed.'); }
-            finally { setModelBusy(false); input.current?.focus(); }
+            if (choice.key === modelPicker.current) { setModelOpen(false); input.current?.focus(); return; }
+            const ok = await pickModel(choice.key);
+            if (ok) { setModelOpen(false); input.current?.focus(); }
           }}>
           <PickerModelLogo picker={modelPicker} modelKey={choice.key}/>
           <span className="promptbar-model-row-body">
             <span className="promptbar-model-row-top">
-              <span className="promptbar-model-row-name">{choice.name || choice.label}{choice.key === modelPicker.default ? ' (default)' : ''}</span>
+              <span className="promptbar-model-row-name">{choice.label}{choice.key === modelPicker.default ? ' (default)' : ''}</span>
               <Badge model={choice} place="compact"/>
             </span>
             <span className="promptbar-model-row-meta">{rateText(choice.rates, choice.tier)}</span>
           </span>
-          <span className={'promptbar-model-row-check' + (choice.key === modelPicker.current ? ' on' : '')} aria-hidden="true">
+          <span className={'promptbar-model-row-check' + ((modelPending ?? modelPicker.current) === choice.key ? ' on' : '')} aria-hidden="true">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
           </span>
         </button>)}
       </div>
       {modelPicker.choice_dropped && <p className="promptbar-model-note" role="status">The model you chose for this agent is no longer allowed, so it uses the default.</p>}
+      {modelPending && <p className="promptbar-model-note" role="status">Saving model choice…</p>}
+      {modelError && <p className="promptbar-model-note error" role="alert">{modelError}</p>}
     </div>}
     {notice && <p key={notice.text + notice.tone} className={'chat-command-notice ' + notice.tone} aria-hidden="true"><NoticeMark tone={notice.tone}/>{notice.text}</p>}
     {startNote && <p id="chat-computer-start" className={'chat-command-notice' + (startNote.refused ? ' refused' : '')} role="status">
@@ -498,15 +502,16 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         {modelPicker?.current && <span className="promptbar-model-wrap">
           <button ref={modelBtnRef} type="button" className="promptbar-model-btn"
             aria-expanded={modelChoices.length >= 2 ? modelOpen : undefined}
+            aria-controls={modelChoices.length >= 2 ? 'model-picker' : undefined}
             aria-label={modelChoices.length >= 2 ? `Choose model (${currentModelName})` : currentModelName}
-            title={modelChoices.length >= 2 ? `Model: ${currentModelName}. Click to switch.` : `Model: ${currentModelName}`}
+            title={currentModelTitle}
             disabled={disabled || offline || modelBusy}
             onClick={() => {
               if (modelChoices.length >= 2) setModelOpen(open => !open);
               else window.dispatchEvent(new Event('platform:bot-edit'));
             }}>
             <PickerModelLogo picker={modelPicker}/>
-            <span className="promptbar-model-name">{currentModelName}</span>
+            <span className="promptbar-model-name">{currentModelName}{modelPicker.choice_dropped ? ' · default' : ''}</span>
             <Badge model={modelPicker} place="compact"/>
             {modelChoices.length >= 2 && <svg className="promptbar-chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>}
           </button>
@@ -570,10 +575,11 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
 export function mountComposer(container: HTMLElement, actions: Actions) {
   // Replace the old shell's empty/disabled form as part of matched-asset adoption.
   const host = document.createElement('div'); host.id = 'chat-composer'; container.replaceWith(host);
+  const standaloneNewChat = !document.getElementById('overview') && !document.getElementById('reset-bot-context');
   const root = createRoot(host), ref = createRef<Handle>();
   let availability: {disabled: boolean; canCreate: boolean; running: RunningTurn} = {disabled: true, canCreate: false, running: null};
   setNewChatState({canCreate: false, creating: false, create: actions.create});
-  const render = () => root.render(<Composer ref={ref} actions={actions} {...availability}/>);
+  const render = () => root.render(<>{standaloneNewChat && <NewChatButton/>}<Composer ref={ref} actions={actions} {...availability}/></>);
   flushSync(render);
   return {
     setAvailability(next: Partial<typeof availability>) {

@@ -306,6 +306,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
     try { stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}}); }
     catch {
       if (press.current !== mine) return;
+      held.current = false;
       holdReading(false);
       setState({phase: 'notice', error: true, text: 'The microphone is blocked. Allow it in your browser settings, or type your message.'});
       if (auto) setVoiceMode(false);

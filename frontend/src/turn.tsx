@@ -533,8 +533,10 @@ export function notesSaves(turn: {actions?: {type?: string; name: string; text: 
 // Context the platform loaded for the bot (and its results) is not the bot's own tool use.
 function platformLoaded(actions: TurnAction[]) {
   const loaded = new Set(actions.filter(action => action.preload === true).map(action => action.name));
+  const loadedIds = new Set(actions.filter(action => action.preload === true && action.call_id).map(action => action.call_id!));
   const chosen = new Set(actions.filter(action => action.type === 'tool_call' && action.preload !== true).map(action => action.name));
-  return (action: TurnAction) => action.preload === true || (action.type !== 'tool_call' && loaded.has(action.name) && !chosen.has(action.name));
+  return (action: TurnAction) => action.preload === true
+    || (action.type !== 'tool_call' && (action.call_id ? loadedIds.has(action.call_id) : loaded.has(action.name) && !chosen.has(action.name)));
 }
 /* Console v2: a turn's steps as a short monospaced table of number, tool and arguments,
  * one row for each recorded call or result. A step record has no time or tokens of its own, so the
@@ -742,7 +744,8 @@ export function TurnView({turn, conversation, actions, offline = false, approval
     {/* Owner, 2026-11-19: the reply stream broke and the agent started the answer again. */}
     {setAside > 0 && turn.answer_restarted && <p className="muted chat-answer-restarted" role="note">The connection to the model dropped, so the agent started this answer again.</p>}
     {banner && <p className="chat-ungrounded" role="note">Not based on your connected data · The agent answered without reading the source this request needed. Nothing below was checked against your data.</p>}
-    {botSteps.length > 0 && <ToolResultList steps={botSteps} active={active} outcome={turn.outcome}/>}
+    {(botSteps.length > 0 || hidden > 0) && <ToolResultList steps={botSteps} active={active} outcome={turn.outcome} omitted={hidden}
+      foot={uuid(turn.message) ? <button type="button" className="quiet small-button chat-action-beside" onClick={() => openBeside({kind: 'steps', message: turn.message})}>Open tool calls beside</button> : undefined}/>}
     <Answer text={turn.chunks.slice(setAside).join('')} unverified={turn.outcome === 'unverified' || ungrounded}
       evidence={turn.citation_details} sources={turn.sources} message={turn.message} offset={turn.chunks.slice(0, setAside).join('').length}
       live={['queued', 'admitted'].includes(turn.state || '') && turn.outcome === 'incomplete'}/>

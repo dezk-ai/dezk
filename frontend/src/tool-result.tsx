@@ -411,11 +411,13 @@ export function ToolResultList({
   steps,
   active = false,
   outcome,
+  omitted = 0,
   foot,
 }: {
   steps: StepRecord[];
   active?: boolean;
   outcome?: string;
+  omitted?: number;
   foot?: ReactNode;
 }) {
   const paired = pairToolSteps(steps, active, outcome);
@@ -428,11 +430,12 @@ export function ToolResultList({
     bottom?: number;
   } | null>(null);
 
-  if (!paired.length) return null;
+  if (!paired.length && !omitted) return null;
 
   const runningCount = paired.filter(item => item.status === 'running').length;
   const errorCount = paired.filter(item => item.status === 'error').length;
-  const countLabel = `${paired.length} ${paired.length === 1 ? 'tool call' : 'tool calls'}`;
+  const totalCount = paired.length + omitted;
+  const countLabel = `${totalCount} ${totalCount === 1 ? 'tool call' : 'tool calls'}${omitted ? ` · ${omitted} not shown` : ''}`;
   const headerLabel = runningCount > 0
     ? `Working · ${countLabel}`
     : errorCount > 0

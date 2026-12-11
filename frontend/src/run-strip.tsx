@@ -103,7 +103,7 @@ export function RunInfo() {
 }
 
 export function RunStrip() {
-  const [run, setRun] = useState<RunStripDetail>(null);
+  const [run, setRun] = useState<RunStripDetail>(() => latestRun);
   const [display, shown] = useOnScreen<HTMLSpanElement>();
   useEffect(() => {
     const listener = (event: Event) => setRun(latestRun = (event as CustomEvent<RunStripDetail>).detail);

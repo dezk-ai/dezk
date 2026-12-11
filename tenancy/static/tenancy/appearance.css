@@ -683,16 +683,16 @@ pre, kbd, samp { font-family: var(--mono); }
 @media (prefers-reduced-motion: reduce) { .chat-local-notice { animation: none; } }
 /* Inline confirmations and the actions beside a notice are buttons that look like buttons (owner, 2026-10-23):
    the confirming choice is filled, the other is bordered, and both are at least 36 px tall (44 px on a phone). */
-.room-confirm > button, .chat-command-action, .chat-local-notice-action, .chat-reconnect { min-height: 36px; padding: 6px 14px; }
-.room-confirm > button:is(.secondary, .quiet), .chat-command-action, .chat-local-notice-action, .chat-reconnect {
+.room-confirm > button, .confirm-modal-actions > button, .chat-command-action, .chat-local-notice-action, .chat-reconnect { min-height: 36px; padding: 6px 14px; }
+.room-confirm > button:is(.secondary, .quiet), .confirm-modal-actions > button:is(.secondary, .quiet), .chat-command-action, .chat-local-notice-action, .chat-reconnect {
   border: 1px solid var(--muted); background: var(--panel); color: var(--text); }
-.room-confirm > button:is(.secondary, .quiet):hover:not(:disabled), .chat-command-action:hover:not(:disabled),
+.room-confirm > button:is(.secondary, .quiet):hover:not(:disabled), .confirm-modal-actions > button:is(.secondary, .quiet):hover:not(:disabled), .chat-command-action:hover:not(:disabled),
 .chat-local-notice-action:hover:not(:disabled), .chat-reconnect:hover:not(:disabled) { border-color: var(--accent); background: var(--appearance-hover, var(--surface-active)); }
-.room-confirm > button:is(.danger, .danger-text) { border-color: var(--danger); color: var(--danger); }
-.room-confirm > button:not(.secondary, .quiet, .danger, .danger-text) { border: 1px solid var(--accent); background: var(--accent); color: var(--appearance-button-text, var(--on-accent)); }
-.room-confirm > button:focus-visible, .chat-command-action:focus-visible, .chat-local-notice-action:focus-visible, .chat-reconnect:focus-visible {
+.room-confirm > button:is(.danger, .danger-text), .confirm-modal-actions > button:is(.danger, .danger-text) { border-color: var(--danger); color: var(--danger); }
+.room-confirm > button:not(.secondary, .quiet, .danger, .danger-text), .confirm-modal-actions > button:not(.secondary, .quiet, .danger, .danger-text) { border: 1px solid var(--accent); background: var(--accent); color: var(--appearance-button-text, var(--on-accent)); }
+.room-confirm > button:focus-visible, .confirm-modal-actions > button:focus-visible, .chat-command-action:focus-visible, .chat-local-notice-action:focus-visible, .chat-reconnect:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px; }
-@media (max-width: 700px) { .room-confirm > button, .chat-command-action, .chat-local-notice-action, .chat-reconnect { min-height: 44px; } }
+@media (max-width: 700px) { .room-confirm > button, .confirm-modal-actions > button, .chat-command-action, .chat-local-notice-action, .chat-reconnect { min-height: 44px; } }
 /* The one control a refused command may offer, such as Start computer; the notes view; a notes save. */
 .chat-command-action { align-self: flex-start; margin: 2px 0 4px; }
 .workspace-notes { display: grid; gap: 8px; }
@@ -764,12 +764,11 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
   .app .composer:not(.promptbar) #send-chat, .app .composer:not(.promptbar) #stop-chat:not(.secondary) { height: 44px; padding: 0 18px; background: var(--run); color: var(--bg); font-size: 0.8125rem; }
   .app .composer:not(.promptbar) #send-chat { width: 44px; min-width: 44px; padding: 0; }
   .app .composer #stop-chat:not(.secondary) { background: var(--fail); }
-  .composer-line .composer-line-model { display: none; }
 }
 /* Unified PromptBar composer (beautifului.dev inspired) */
 @keyframes promptbar-pop-in {
-  from { opacity: 0; transform: translateY(4px) scale(0.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 @keyframes promptbar-eq-bounce {
   0%, 100% { transform: scaleY(0.35); }
@@ -1317,6 +1316,12 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
   #app.files-view.split:not(.popout) .composer { flex-wrap: wrap; }
   #app.files-view.split:not(.popout) .composer-field { flex: 1 0 calc(100% - 68px); }
   #app.files-view.split:not(.popout) .composer:has(#send-chat):has(#stop-chat) .composer-field { flex-basis: calc(100% - 126px); }
+  #app.files-view.split:not(.popout) .promptbar-controls { grid-template-columns: 30px auto minmax(0, 1fr) auto auto; }
+  #app.files-view.split:not(.popout) .promptbar-field { grid-column: 1 / -1; grid-row: 1; }
+  #app.files-view.split:not(.popout) .promptbar-attach { grid-column: 1; grid-row: 2; }
+  #app.files-view.split:not(.popout) .promptbar-model-wrap { grid-column: 2; grid-row: 2; justify-self: start; }
+  #app.files-view.split:not(.popout) .promptbar .composer-mic { grid-column: 4; grid-row: 2; }
+  #app.files-view.split:not(.popout) .promptbar .promptbar-actions { grid-column: 5; grid-row: 2; }
 }
 .rail-files { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .workspace-files { min-width: 0; }
@@ -2131,8 +2136,6 @@ button.console-product:disabled { cursor: default; opacity: 1; }
 .agent-float > .chat-conversation-title { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 260px; color: var(--muted); font-size: 0.8125rem; }
 .agent-float > .chat-conversation-title .chat-conversation-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-float > .chat-conversation-title .crumb-sep { display: none; }
-.agent-float .chat-rename { display: none; }
-.agent-float > .chat-conversation-title:not(:has(.chat-conversation-name, .chat-rename-form)) { display: none; }
 /* Owner, 2026-11-03: Full mode has no top bar either. Go to is a ⌕ in the icon strip under the
  * mark; the live indicator and the clock join the account in the rail footer; the computer chip is an
  * icon in the agent float. */
@@ -2387,7 +2390,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
   html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .bot-rail-row > .bot-apps-toggle > [aria-hidden] { display: none; }
   html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .bot-rail-row > .bot-apps-toggle::before { content: ""; position: absolute; inset: -6px -4px -4px -6px; }
   .rail-strip-button[data-rail-toggle="list"] { position: relative; color: var(--muted); }
-  .rail-strip-button[data-rail-toggle="list"]::after { content: ""; position: absolute; left: -2px; right: -2px; bottom: -4px; height: 1px; background: var(--line); }
+  .rail-strip-button[data-rail-toggle="list"]::after { content: ""; position: absolute; left: 4px; right: 4px; bottom: 0; height: 1px; background: var(--line); }
 }
 @media (min-width: 701px) and (max-width: 1100px) and (hover: hover) and (pointer: fine) {
   html[data-rail-list="collapsed"] #app:not(.panel-shown):not(.split):not(.popout) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0; }
@@ -2837,10 +2840,10 @@ html[data-theme="light"] .toolchips-diff-del { color: #e11d48; }
 .app > .chat > .thread > .chat-starters {
   max-width: 924px; margin-inline: auto; padding: 12px 12px 2px;
 }
-.app > .chat:not(:has(.composer-bar :is(.status-pill, [role="alert"], [role="status"]:not(:empty)))) > .composer-bar {
+.app > .chat:not(:has(.composer-bar :is(.status-pill, .composer-line-timeline, [role="alert"], [role="status"]:not(:empty)))) > .composer-bar {
   display: none;
 }
-.app > .chat:not(:has(.composer-bar :is(.status-pill, [role="alert"], [role="status"]:not(:empty)))) > .thread {
+.app > .chat:not(:has(.composer-bar :is(.status-pill, .composer-line-timeline, [role="alert"], [role="status"]:not(:empty)))) > .thread {
   padding-bottom: 0;
 }
 .app > .panel > .panel-view-switch > button:not(.panel-hide) {
@@ -3466,8 +3469,8 @@ button:not(.rail-strip-button, .rail-link, .bot-item, .tab, .speed-slider-tick, 
   to { opacity: 1; }
 }
 @keyframes t-modal-in {
-  from { opacity: 0; transform: scale(0.96) translateY(4px); filter: blur(2px); }
-  to { opacity: 1; transform: scale(1) translateY(0); filter: blur(0); }
+  from { opacity: 0; transform: translateY(6px); filter: blur(2px); }
+  to { opacity: 1; transform: translateY(0); filter: blur(0); }
 }
 .confirm-backdrop {
   animation: t-backdrop-in var(--t-dur-quick) ease-out both;

@@ -1156,7 +1156,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
             <a id="conversation-link" className="quiet-link" hidden>Saved link</a>
             {/* The owner (2026-11-02): on a wide screen the model and reach pills share the header's one line. */}
             {/* The owner (2026-11-02): a gear and a word open the agent's computer, routines, skills and settings. */}
-            {shell.chat && headerControls && !roomOpen && <NewChatButton/>}
+            {shell.chat && headerControls && !roomOpen && !assistantOpen && <NewChatButton/>}
             <button id="show-panel" className="icon" type="button" title="Agent settings: computer, routines and skills" aria-label={phone && !simple ? "Agent menu: computer, routines, skills and settings" : simple ? "Show the agent's computer" : 'Agent settings'} onClick={() => simple ? setSimplePanel('computer') : setPanel('panel-shown')}>
               <span className="panel-glyph" aria-hidden="true"><NavIcon name="settings"/>Agent settings</span><span className="phone-dots" aria-hidden="true">•••</span></button></div></header>
         {/* The owner (2026-11-02): the pill opens the panel, and a second click closes it. */}
