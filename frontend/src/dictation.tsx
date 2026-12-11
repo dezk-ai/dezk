@@ -13,9 +13,13 @@
  * so the microphone does not stay open unattended. */
 import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
-import {CommandRefused, offerCommand, setCommandHandler} from './chat-commands';
+import {CommandRefused, done, offerCommand, setCommandHandler} from './chat-commands';
 import {pageCsrf} from './client';
-import {holdReading, onReplyRead, primeSpeech, sendsDictation, setModeReading, setSendsDictation, stopReading, useSendsDictation} from './read-aloud';
+import {NO_SPEECH_SECONDS, PAUSE_SECONDS, RATES, SEND_DELAYS, autoRead, chosenVoice, holdReading,
+  noSpeechSeconds, onReplyRead, pauseSeconds, primeSpeech, providerVoice, readAloudOffered, readRate, replayLastReply,
+  sendDelaySeconds, sendsDictation, setAutoRead, setModeReading, setNoSpeechSeconds, setPauseSeconds, setReadRate,
+  setSendDelaySeconds, setSendsDictation, stopReading, subscribeReadAloud, useNoSpeechSeconds, usePauseSeconds,
+  useSendDelaySeconds, useSendsDictation, useVoiceReadState} from './read-aloud';
 
 export const MAX_SECONDS = 120;
 const MIN_SECONDS = 0.4;
@@ -40,14 +44,143 @@ export function setVoiceMode(on: boolean, why = '') {
   setModeReading(on);
   notify();
 }
-setCommandHandler('voice', async () => {
-  if (mode) { setVoiceMode(false); return 'Voice mode is off.'; }
-  if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
-  if (!voiceModeSupported()) throw new CommandRefused('This browser cannot listen for a pause. Hold Talk to dictate instead.');
-  setVoiceMode(true);
-  // A phone speaks only after a tap; the command's Enter is one.
-  primeSpeech();
-  return 'Voice mode is on. Speak, then pause: your words go into the message box. Type /voice to turn it off.';
+function formatDuration(seconds: number): string {
+  if (seconds >= 60 && seconds % 60 === 0) {
+    const minutes = seconds / 60;
+    return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  }
+  return `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
+}
+function parseDuration(raw: string): number {
+  const clean = raw.trim().toLowerCase();
+  if (/^\d+(?:\.\d+)?m$/.test(clean)) return Number(clean.slice(0, -1)) * 60;
+  if (/^\d+(?:\.\d+)?s?$/.test(clean)) return Number(clean.replace(/s$/, ''));
+  return Number.NaN;
+}
+function parseToggle(raw: string | undefined, current: boolean, usage: string): boolean {
+  if (raw === undefined) return !current;
+  if (raw === 'on') return true;
+  if (raw === 'off') return false;
+  throw new CommandRefused(usage);
+}
+function updateVoiceCommand() {
+  offerCommand('voice', (enabled && voiceModeSupported()) || readAloudOffered());
+}
+subscribeReadAloud(updateVoiceCommand);
+updateVoiceCommand();
+
+setCommandHandler('voice', async (argument = '') => {
+  const parts = argument.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const sub = parts[0] || '';
+  if (!sub) {
+    if (mode) { setVoiceMode(false); return 'Voice mode is off.'; }
+    if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
+    if (!voiceModeSupported()) throw new CommandRefused('This browser cannot listen for a pause. Hold Talk to dictate instead.');
+    setVoiceMode(true);
+    // A phone speaks only after a tap; the command's Enter is one.
+    primeSpeech();
+    return 'Voice mode is on. Speak, then pause: your words go into the message box. Type /voice to turn it off.';
+  }
+  if (sub === 'on') {
+    if (mode) return 'Voice mode is already on.';
+    if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
+    if (!voiceModeSupported()) throw new CommandRefused('This browser cannot listen for a pause. Hold Talk to dictate instead.');
+    setVoiceMode(true);
+    primeSpeech();
+    return done('Voice mode is on. Speak, then pause: your words go into the message box. Type /voice off to turn it off.');
+  }
+  if (sub === 'off') {
+    if (!mode) return 'Voice mode is already off.';
+    setVoiceMode(false);
+    return done('Voice mode is off.');
+  }
+  if (sub === 'read' || sub === 'readback' || sub === 'read-back' || sub === 'auto') {
+    if (!readAloudOffered()) throw new CommandRefused('Read-aloud is off for your company or browser.');
+    if (parts.length > 2) throw new CommandRefused('Use /voice read on or /voice read off.');
+    const next = parseToggle(parts[1], autoRead(), 'Use /voice read on or /voice read off.');
+    setAutoRead(next);
+    if (next && mode) setModeReading(true);
+    return done(next ? 'Read-back is on. Replies will be read aloud.' : 'Read-back is off. Replies will not be read aloud.');
+  }
+  if (sub === 'stop' || sub === 'mute' || sub === 'quiet') {
+    stopReading(true);
+    return done('Stopped reading aloud.');
+  }
+  if (sub === 'replay' || sub === 'repeat') {
+    if (!readAloudOffered()) throw new CommandRefused('Read-aloud is off for your company or browser.');
+    if (!replayLastReply()) throw new CommandRefused('There is no completed reply in this conversation to read aloud.');
+    return 'Reading the latest reply aloud.';
+  }
+  if (sub === 'send' || sub === 'autosend' || sub === 'auto-send') {
+    if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
+    if (parts.length > 2) throw new CommandRefused('Use /voice send on or /voice send off.');
+    const next = parseToggle(parts[1], sendsDictation(), 'Use /voice send on or /voice send off.');
+    setSendsDictation(next);
+    return done(next
+      ? `Auto-send is on (sends after ${sendDelaySeconds()} s).`
+      : 'Auto-send is off. Dictated text stays in the message box.');
+  }
+  if (sub === 'speed' || sub === 'rate') {
+    if (!readAloudOffered()) throw new CommandRefused('Read-aloud is off for your company or browser.');
+    if (!parts[1]) {
+      const current = readRate();
+      return `Read-back speed is ${current === 1 ? 'Normal (1×)' : `${current}×`}. Choices: ${RATES.join(', ')}.`;
+    }
+    const current = readRate();
+    let next: number;
+    if (parts.length > 2) next = Number.NaN;
+    else if (parts[1] === 'normal') next = 1;
+    else if (parts[1] === 'faster') next = RATES[Math.min(RATES.length - 1, Math.max(0, RATES.indexOf(current)) + 1)];
+    else if (parts[1] === 'slower') next = RATES[Math.max(0, RATES.indexOf(current) - 1)];
+    else next = Number(parts[1].replace(/[x×]$/, ''));
+    if (!RATES.includes(next)) throw new CommandRefused(`Choose a speed from ${RATES.join(', ')}, or faster / slower.`);
+    setReadRate(next);
+    return done(`Read-back speed set to ${next === 1 ? 'Normal (1×)' : `${next}×`}.`);
+  }
+  if (sub === 'timeout' || sub === 'cancel' || sub === 'idle') {
+    if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
+    if (!parts[1]) return `Voice mode idle timeout is ${formatDuration(noSpeechSeconds())}. Choices: ${NO_SPEECH_SECONDS.join(', ')} seconds.`;
+    const next = parts.length > 2 ? Number.NaN : parseDuration(parts[1]);
+    if (!NO_SPEECH_SECONDS.includes(next)) throw new CommandRefused(`Choose an idle timeout from ${NO_SPEECH_SECONDS.join(', ')} seconds.`);
+    setNoSpeechSeconds(next);
+    return done(`Voice mode idle timeout set to ${formatDuration(next)}.`);
+  }
+  if (sub === 'delay' || sub === 'send-delay') {
+    if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
+    if (!parts[1]) return `Auto-send delay is ${formatDuration(sendDelaySeconds())}. Choices: ${SEND_DELAYS.join(', ')} seconds.`;
+    const next = parts.length > 2 ? Number.NaN : parseDuration(parts[1]);
+    if (!SEND_DELAYS.includes(next)) throw new CommandRefused(`Choose an auto-send delay from ${SEND_DELAYS.join(', ')} seconds.`);
+    setSendDelaySeconds(next);
+    return done(`Auto-send delay set to ${formatDuration(next)}.`);
+  }
+  if (sub === 'pause') {
+    if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
+    if (!parts[1]) return `End-of-speech pause is ${formatDuration(pauseSeconds())}. Choices: ${PAUSE_SECONDS.join(', ')} seconds.`;
+    const next = parts.length > 2 ? Number.NaN : parseDuration(parts[1]);
+    if (!PAUSE_SECONDS.includes(next)) throw new CommandRefused(`Choose a pause from ${PAUSE_SECONDS.join(', ')} seconds.`);
+    setPauseSeconds(next);
+    return done(`End-of-speech pause set to ${formatDuration(next)}.`);
+  }
+  if (sub === 'status') {
+    const items: string[] = [];
+    if (enabled) items.push(`Voice mode: ${mode ? 'on' : 'off'}`);
+    if (readAloudOffered()) {
+      const rate = readRate();
+      const source = providerVoice() ? 'company voice' : (chosenVoice()?.name || 'browser voice');
+      items.push(`Read-back: ${autoRead() ? 'on' : 'off'} (${rate === 1 ? '1×' : `${rate}×`}, ${source})`);
+    } else {
+      items.push('Read-back: unavailable');
+    }
+    if (enabled) {
+      items.push(`Auto-send: ${sendsDictation() ? `on (${sendDelaySeconds()} s)` : 'off'}`);
+      items.push(`Pause: ${pauseSeconds()} s · Idle timeout: ${formatDuration(noSpeechSeconds())}`);
+    }
+    return items.join(' · ');
+  }
+  if (sub === 'help') {
+    return 'Voice commands: /voice [on|off], /voice read [on|off], /voice stop, /voice replay, /voice send [on|off], /voice speed <rate|faster|slower>, /voice pause <sec>, /voice delay <sec>, /voice timeout <sec>, /voice status.';
+  }
+  throw new CommandRefused('Unknown /voice option. Try: on, off, read on|off, stop, replay, send on|off, speed, pause, delay, timeout, or status.');
 });
 
 /* Whether this browser can record a clip at all. */
@@ -63,7 +196,7 @@ export function voiceModeSupported() { return dictationSupported() && typeof win
 export function setDictation(on: boolean | undefined) {
   if (enabled === !!on) return;
   enabled = !!on;
-  offerCommand('voice', enabled && voiceModeSupported());
+  updateVoiceCommand();
   if (!enabled) setVoiceMode(false);
   notify();
 }
@@ -101,6 +234,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
   const waiting = useRef(0), box = useRef(text);
   box.current = text;
   const sends = useSendsDictation();
+  const voiceRead = useVoiceReadState();
   // The newest render's send and box: the wait sends what the composer holds at its end, never an older copy.
   const latest = useRef({onSend, disabled});
   latest.current = {onSend, disabled};
@@ -174,10 +308,13 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
       // The member moved to another draft while recording, or turned voice mode off: nothing is sent.
       listening.current = false;
       if (origin.current !== shown.current || drop.current) { drop.current = false; setState({phase: 'idle'}); return; }
-      // Voice mode sends no recording without speech; 30 seconds of it end voice mode.
+      // Voice mode sends no recording without speech; the configured idle timeout ends voice mode.
       if (!heard) {
         setState({phase: 'idle'});
-        if (mode && seconds * 1000 >= NO_SPEECH_MS - 250) setVoiceMode(false, 'Voice mode is off: no speech for 30 seconds.');
+        const timeoutSeconds = noSpeechSeconds();
+        if (mode && seconds * 1000 >= timeoutSeconds * 1000 - 250) {
+          setVoiceMode(false, `Voice mode is off: no speech for ${formatDuration(timeoutSeconds)}.`);
+        }
         return;
       }
       if (seconds < MIN_SECONDS) { setState({phase: 'notice', error: false, text: 'Hold the microphone button while you speak.'}); return; }
@@ -217,7 +354,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
         for (const value of samples) sum += value * value;
         const now = Date.now();
         if (Math.sqrt(sum / samples.length) >= SPEECH_LEVEL) { heard = true; loud = now; }
-        if (heard ? now - loud >= PAUSE_MS : now - started.current >= NO_SPEECH_MS) stop();
+        if (heard ? now - loud >= pauseSeconds() * 1000 : now - started.current >= noSpeechSeconds() * 1000) stop();
       }, 100)};
     }
     timer.current = window.setInterval(() => {
@@ -226,8 +363,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
     }, 250);
   }
   function wait(words: string) {
-    const until = Date.now() + SEND_DELAY_MS;
-    setState({phase: 'pending', text: words, seconds: Math.ceil(SEND_DELAY_MS / 1000)});
+    const delayMs = sendDelaySeconds() * 1000;
+    const until = Date.now() + delayMs;
+    setState({phase: 'pending', text: words, seconds: Math.ceil(delayMs / 1000)});
     clearInterval(waiting.current);
     waiting.current = window.setInterval(() => {
       const left = until - Date.now();
@@ -284,7 +422,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
   useEffect(() => { stopWaiting(); }, [attached]);
   useEffect(() => { if (disabled || !sends || !available) stopWaiting(); }, [disabled, sends, available]);
   useEffect(() => () => clearInterval(waiting.current), []);
-  useEffect(() => { stop(); stopWaiting(); setVoiceMode(false); setState(current => current.phase === 'notice' ? {phase: 'idle'} : current); }, [draft]);
+  useEffect(() => { stop(); stopWaiting(); stopReading(); setVoiceMode(false); setState(current => current.phase === 'notice' ? {phase: 'idle'} : current); }, [draft]);
   useEffect(() => () => { stop(); setVoiceMode(false); holdReading(false); }, []);
   // Voice mode listens when it turns on, and again after each reply was read.
   useEffect(() => onReplyRead(() => { if (mode) { armed.current = true; notify(); } }), []);
@@ -300,14 +438,15 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
     armed.current = false;
     void start(true);
   });
-  if (!available) return null;
+  if (!available && !voiceRead.speaking) return null;
   const recording = state.phase === 'recording';
   const status = state.phase === 'recording' ? (listening.current ? 'Listening · pause when you are done' : `Recording · ${state.seconds} s of ${MAX_SECONDS}`)
     : state.phase === 'sending' ? 'Turning speech into text…' : state.phase === 'notice' ? state.text
     : state.phase === 'pending' ? `Sending in ${state.seconds} s`
-    : mode ? 'Voice mode · the microphone listens again after the reply' : ended;
+    : mode ? (voiceRead.auto ? 'Voice mode · the microphone listens again after the reply' : 'Voice mode · read-back is off')
+    : voiceRead.speaking ? 'Reading reply aloud' : ended;
   return <>
-    <button type="button" id="dictate" className={'icon composer-attach composer-mic' + (recording ? ' recording' : '')}
+    {available && <button type="button" id="dictate" className={'icon composer-attach composer-mic' + (recording ? ' recording' : '')}
       aria-pressed={recording} aria-label={recording ? 'Recording. Release to stop' : 'Hold to dictate'}
       title="Hold to dictate, or hold Space. Release to stop. The text goes into the message box for you to check."
       disabled={disabled || state.phase === 'sending'}
@@ -315,25 +454,51 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
       onPointerUp={stop} onPointerCancel={stop} onContextMenu={event => event.preventDefault()}
       onKeyDown={event => { if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) { event.preventDefault(); void start(); } }}
       onKeyUp={event => { if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); stop(); } }}>
-      <span aria-hidden="true">🎙</span><span className="composer-attach-word">{recording ? 'Release' : 'Talk'}</span></button>
+      <span aria-hidden="true">🎙</span><span className="composer-attach-word">{recording ? 'Release' : 'Talk'}</span></button>}
     <p id="dictation-status" className={'chat-command-notice composer-dictation' + (state.phase === 'notice' && state.error ? ' refused' : '')}
       role="status" aria-live="polite" hidden={!status}>
       {status}{state.phase === 'pending' && <> <button type="button" id="dictation-edit" className="secondary small-button"
-        onClick={stopWaiting}>Edit</button></>}{mode && state.phase !== 'pending' && <> <button type="button" id="voice-mode-off" className="secondary small-button" onClick={() => setVoiceMode(false)}>Turn off voice mode</button></>}</p>
+        onClick={stopWaiting}>Edit</button></>}
+      {mode && state.phase !== 'pending' && voiceRead.offered && <> <button type="button" id="voice-read-toggle"
+        className="secondary small-button" aria-pressed={voiceRead.auto}
+        onClick={() => { const next = !voiceRead.auto; setAutoRead(next); if (next) setModeReading(true); }}>
+        {voiceRead.auto ? 'Read-back: On' : 'Read-back: Off'}</button></>}
+      {voiceRead.speaking && state.phase === 'idle' && <> <button type="button" id="voice-stop-reading"
+        className="secondary small-button" onClick={() => stopReading(true)}>Stop audio</button></>}
+      {mode && state.phase !== 'pending' && <> <button type="button" id="voice-mode-off" className="secondary small-button"
+        onClick={() => setVoiceMode(false)}>Turn off voice mode</button></>}</p>
   </>;
 }
 
 /* Text that the host could read as a command: it starts with a slash. */
 function commandShaped(text: string) { return text.trimStart().startsWith('/'); }
 
-/* The Account page choice of dictation, for a member whose company has dictation on. */
+/* The Account page choices for dictation and voice mode, for a member whose company has dictation on. */
 export function DictationSettings() {
-  const [send, setSend] = useState(sendsDictation);
+  const send = useSendsDictation();
+  const sendDelay = useSendDelaySeconds();
+  const pause = usePauseSeconds();
+  const idleTimeout = useNoSpeechSeconds();
   return <section className="account-section dictation-settings" aria-labelledby="dictation-settings-title">
     <h4 id="dictation-settings-title">Dictation</h4>
     <label className="check"><input type="checkbox" id="dictation-send" checked={send}
-      onChange={event => { setSendsDictation(event.target.checked); setSend(event.target.checked); }}/>
-      <span>Send dictation when I release<small className="muted"> · words that go into an empty message box send after {SEND_DELAY_MS / 1000} seconds; Edit or typing stops the send</small></span></label>
+      onChange={event => setSendsDictation(event.target.checked)}/>
+      <span>Send dictation when I release<small className="muted"> · words that go into an empty message box send after {formatDuration(sendDelay)}; Edit or typing stops the send</small></span></label>
+    <label className="read-aloud-row"><span>Auto-send delay</span>
+      <select id="dictation-send-delay" value={String(sendDelay)}
+        onChange={event => setSendDelaySeconds(Number(event.target.value))}>
+        {SEND_DELAYS.map(value => <option key={value} value={String(value)}>{formatDuration(value)}</option>)}
+      </select></label>
+    <label className="read-aloud-row"><span>Pause to finish</span>
+      <select id="voice-pause" value={String(pause)}
+        onChange={event => setPauseSeconds(Number(event.target.value))}>
+        {PAUSE_SECONDS.map(value => <option key={value} value={String(value)}>{formatDuration(value)}</option>)}
+      </select></label>
+    <label className="read-aloud-row"><span>Idle timeout</span>
+      <select id="voice-timeout" value={String(idleTimeout)}
+        onChange={event => setNoSpeechSeconds(Number(event.target.value))}>
+        {NO_SPEECH_SECONDS.map(value => <option key={value} value={String(value)}>{formatDuration(value)}</option>)}
+      </select></label>
   </section>;
 }
 

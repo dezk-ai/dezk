@@ -18,13 +18,18 @@ import {useSyncExternalStore} from 'react';
 import {FENCE_OPEN, fenceCloses} from './markdown';
 
 export type BrowserVoices = 'local_and_online' | 'local_only' | 'off';
-type Preferences = {voice?: string; rate?: number; auto?: boolean; send?: boolean};
+type Preferences = {voice?: string; rate?: number; auto?: boolean; send?: boolean;
+  sendDelay?: number; pause?: number; noSpeech?: number};
 
 const synth: SpeechSynthesis | null = typeof window !== 'undefined' && 'speechSynthesis' in window
   && typeof SpeechSynthesisUtterance !== 'undefined' ? window.speechSynthesis : null;
 // Some browsers stop a long utterance, so the text is spoken in sentence parts of about this many characters.
 export const PART_CHARS = 200;
 export const RATES = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
+export const SEND_DELAYS = [1, 2, 3, 5];
+export const PAUSE_SECONDS = [1, 1.5, 2, 3, 4];
+export const NO_SPEECH_SECONDS = [15, 30, 60, 120];
+export const DEFAULT_SEND_DELAY = 2, DEFAULT_PAUSE = 1.5, DEFAULT_NO_SPEECH = 30;
 
 let policy: BrowserVoices = 'off', owner = '', generation = 0, speaking: string | null = null;
 // Slice 2: the company's provider voice reads replies in place of a browser voice.
@@ -35,10 +40,12 @@ type Reply = {text: string; key: string; conversation: string};
 // The automatic replies of the open conversation, in the order they completed, and the one that is spoken now.
 let queue: Reply[] = [];
 let automatic: Reply | null = null;
+let latestReply: Reply | null = null;
 let version = 0;
 const listeners = new Set<() => void>();
 function changed() { version++; listeners.forEach(listener => listener()); }
 function subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
+export function subscribeReadAloud(listener: () => void) { return subscribe(listener); }
 
 /* The speech text of a reply's markdown, after the rules of the Hermes desktop app (sanitizeTextForSpeech).
  * Code blocks, URLs, file paths, identifiers, hashes and emoji are silent; a link reads as its text; a table reads as
@@ -124,6 +131,38 @@ export function sendsDictation() { return preferences().send === true; }
 export function setSendsDictation(on: boolean) { savePreferences({send: on}); }
 export function useSendsDictation() { useSyncExternalStore(subscribe, () => version); return sendsDictation(); }
 
+function numericChoice(value: unknown, allowed: readonly number[], fallback: number): number {
+  return typeof value === 'number' && allowed.includes(value) ? value : fallback;
+}
+export function readRate() { return numericChoice(preferences().rate, RATES, 1); }
+export function setReadRate(rate: number) {
+  const next = numericChoice(rate, RATES, 1);
+  savePreferences({rate: next});
+  if (player && speaking !== null) player.playbackRate = next;
+}
+export function sendDelaySeconds() { return numericChoice(preferences().sendDelay, SEND_DELAYS, DEFAULT_SEND_DELAY); }
+export function setSendDelaySeconds(seconds: number) { savePreferences({sendDelay: numericChoice(seconds, SEND_DELAYS, DEFAULT_SEND_DELAY)}); }
+export function useSendDelaySeconds() { useSyncExternalStore(subscribe, () => version); return sendDelaySeconds(); }
+export function pauseSeconds() { return numericChoice(preferences().pause, PAUSE_SECONDS, DEFAULT_PAUSE); }
+export function setPauseSeconds(seconds: number) { savePreferences({pause: numericChoice(seconds, PAUSE_SECONDS, DEFAULT_PAUSE)}); }
+export function usePauseSeconds() { useSyncExternalStore(subscribe, () => version); return pauseSeconds(); }
+export function noSpeechSeconds() { return numericChoice(preferences().noSpeech, NO_SPEECH_SECONDS, DEFAULT_NO_SPEECH); }
+export function setNoSpeechSeconds(seconds: number) { savePreferences({noSpeech: numericChoice(seconds, NO_SPEECH_SECONDS, DEFAULT_NO_SPEECH)}); }
+export function useNoSpeechSeconds() { useSyncExternalStore(subscribe, () => version); return noSpeechSeconds(); }
+export function setAutoRead(on: boolean) {
+  savePreferences({auto: on});
+  if (on) {
+    if (voiceOn && !modeReads) { modeReads = true; changed(); }
+    primeSpeech();
+  } else {
+    const wasSpeaking = speaking !== null;
+    if (modeReads) { modeReads = false; changed(); }
+    stopReading(false);
+    // Voice mode stays on with read-back off: the microphone listens now instead of after the cut reading.
+    if (voiceOn && wasSpeaking) replyRead();
+  }
+}
+
 /* The voices that the company setting lets this page offer, in the browser's order. */
 export function offeredVoices(): SpeechSynthesisVoice[] {
   if (!synth || policy === 'off') return [];
@@ -178,12 +217,13 @@ export function setReadAloudCompany(value: BrowserVoices | undefined, member: st
 export function readAloudSupported() { return synth !== null || provider; }
 export function readAloudOffered() { return provider || offeredVoices().length > 0; }
 export function providerVoice() { return provider; }
-/* Voice mode (dictation.tsx) reads each reply too, whatever the member's saved Auto-read choice. */
-let modeReads = false;
+/* Voice mode (dictation.tsx) reads each reply too, whatever the member's saved Auto-read choice, until the member
+ * turns read-back off in it. `voiceOn` is whether voice mode is on; `modeReads` is whether it reads the replies. */
+let voiceOn = false, modeReads = false;
 export function autoRead() { return readAloudOffered() && (modeReads || preferences().auto === true); }
 export function setModeReading(on: boolean) {
-  if (modeReads === on) return;
-  modeReads = on;
+  if (voiceOn === on && modeReads === on) return;
+  voiceOn = on; modeReads = on;
   if (!on && preferences().auto !== true) stopReading();
   changed();
 }
@@ -258,7 +298,7 @@ export function stopReading(byMember = false) {
   queue = [];
   cancelSpeech();
   // The member's Stop reading in voice mode: the microphone listens now, instead of after a reading that ended.
-  if (byMember && modeReads) replyRead();
+  if (byMember && voiceOn) replyRead();
 }
 
 function play(reply: Reply, auto: boolean) {
@@ -297,6 +337,14 @@ export function speak(markdown: string, key: string, conversation = '') {
   play({text: markdown, key, conversation}, false);
 }
 
+/* Re-read the latest completed reply in the open conversation, for `/voice replay`. */
+export function replayLastReply(): boolean {
+  if (!readAloudOffered() || !latestReply || !speechText(latestReply.text)) return false;
+  primeSpeech();
+  speak(latestReply.text, latestReply.key, latestReply.conversation);
+  return true;
+}
+
 /* While the microphone records, no reply is spoken, so none is recorded into a dictation; the queue waits. */
 let held = false;
 export function holdReading(on: boolean) {
@@ -330,7 +378,7 @@ export function primeSpeech() {
 /* A reply that completed in the open conversation; with Auto-read on, it is spoken after the replies that completed
  * before it. */
 export function readCompleted(markdown: string, key: string, conversation = '') {
-  if (!autoRead()) { replyRead(); return; }
+  if (!autoRead()) { if (voiceOn) replyRead(); return; }
   queue.push({text: markdown, key, conversation});
   nextReply();
 }
@@ -348,6 +396,11 @@ if (typeof document !== 'undefined') {
 function useReadAloud() {
   useSyncExternalStore(subscribe, () => version);
   return {offered: readAloudOffered(), speaking, auto: readAloudOffered() && preferences().auto === true, problem};
+}
+
+export function useVoiceReadState() {
+  useSyncExternalStore(subscribe, () => version);
+  return {offered: readAloudOffered(), speaking: speaking !== null, auto: autoRead()};
 }
 
 /* "Listen" on an agent reply; while that reply is spoken it is "Stop reading". It makes no request. */
@@ -380,18 +433,22 @@ export function replyText(turn: SpokenTurn) {
  * (followTurns), so a reply whose row the list has not mounted is followed too. */
 const running = new Set<string>();
 let followed = '';
-export function forgetRunningReplies() { running.clear(); followed = ''; queue = []; }
+export function forgetRunningReplies() { running.clear(); followed = ''; queue = []; latestReply = null; }
 
 /* Speaks each reply once when it completes while its conversation is open: not a reply that was already complete
  * when the conversation opened. */
 export function followTurns(conversation: string, turns: SpokenTurn[]) {
-  if (conversation !== followed) { running.clear(); queue = []; followed = conversation; }
+  if (conversation !== followed) { running.clear(); queue = []; latestReply = null; followed = conversation; }
+  let newest: Reply | null = null;
   for (const turn of turns) {
     if (RUNNING_STATES.includes(turn.state || '') && turn.outcome === 'incomplete') { running.add(turn.message); continue; }
+    const completedText = replyText(turn);
+    if (completedText && speechText(completedText)) newest = {text: completedText, key: turn.message, conversation};
     if (!running.delete(turn.message)) continue;
-    const text = replyText(turn);
-    if (text) readCompleted(text, turn.message, conversation);
+    if (completedText && autoRead()) readCompleted(completedText, turn.message, conversation);
+    else if (voiceOn) replyRead();
   }
+  if (newest) latestReply = newest;
 }
 
 /* The Account page on its own, for the browser tests of its layout. */
@@ -405,10 +462,10 @@ export function mountReadAloudSettings(root: HTMLElement) {
 export function ReadAloudSettings() {
   const {offered, auto} = useReadAloud();
   const autoBox = <label className="check read-aloud-auto"><input type="checkbox" id="read-aloud-auto" checked={auto}
-      onChange={event => { savePreferences({auto: event.target.checked}); if (event.target.checked) primeSpeech(); else stopReading(); }}/>
+      onChange={event => setAutoRead(event.target.checked)}/>
       <span>Auto-read replies<small className="muted"> · reads each new reply in the open conversation when it is complete</small></span></label>;
   const speed = <label className="read-aloud-row"><span>Speed</span>
-      <select id="read-aloud-rate" value={String(preferences().rate || 1)} onChange={event => savePreferences({rate: Number(event.target.value)})}>
+      <select id="read-aloud-rate" value={String(readRate())} onChange={event => setReadRate(Number(event.target.value))}>
         {RATES.map(value => <option key={value} value={String(value)}>{value === 1 ? 'Normal' : `${value}×`}</option>)}</select></label>;
   // Slice 2: the company voice has no voice list here; the company administrator chose it.
   if (provider) return <section className="account-section read-aloud-settings" aria-label="Read aloud">

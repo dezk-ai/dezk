@@ -1764,6 +1764,84 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => (window as any).composer.showDraft('typed draft')); await input.press('Enter');
   await expect.poll(async () => (await sent()).slice(-4)).toEqual(['fix the heater now', 'typed instead', 'kept words', 'typed draft']);
   expect(await page.evaluate(() => (window as any).spoken.slice(-4))).toEqual([true, false, true, false]);
+  // Extended /voice subcommands, inline read-back toggle, playback controls, and configurable timers.
+  const cmdNotice = page.locator('.chat-command-notice:not(.composer-dictation)');
+  await input.fill('/voice read on'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Read-back is on');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).auto)).toBe(true);
+  await input.fill('/voice speed 1.25'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('1.25×');
+  await input.fill('/voice speed faster'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('1.5×');
+  await input.fill('/voice speed slower'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('1.25×');
+  await input.fill('/voice replay'); await input.press('Enter');
+  await expect(page.locator('#voice-stop-reading')).toBeVisible();
+  await page.locator('#voice-stop-reading').click();
+  await expect(page.locator('#voice-stop-reading')).toHaveCount(0);
+  await input.fill('/voice stop'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Stopped reading aloud');
+  await input.fill('/voice read off'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Read-back is off');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).auto)).toBe(false);
+  // Configurable timers in Account -> Voice and via /voice delay, pause, timeout.
+  await page.locator('#dictation-send-delay').selectOption('5');
+  await page.locator('#voice-pause').selectOption('2');
+  await page.locator('#voice-timeout').selectOption('15');
+  expect(await page.evaluate(() => {
+    const p = JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!);
+    return [p.sendDelay, p.pause, p.noSpeech];
+  })).toEqual([5, 2, 15]);
+  // Exercise /voice delay, /voice pause, and /voice timeout slash commands (and extra-token rejection).
+  await input.fill('/voice delay 3'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('3 seconds');
+  await input.fill('/voice pause 3'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('3 seconds');
+  await input.fill('/voice timeout 30'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('30 seconds');
+  await input.fill('/voice timeout 15 minutes'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Choose an idle timeout');
+  expect(await page.evaluate(() => {
+    const p = JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!);
+    return [p.sendDelay, p.pause, p.noSpeech];
+  })).toEqual([3, 3, 30]);
+  await input.fill('/voice delay 5'); await input.press('Enter');
+  await input.fill('/voice pause 2'); await input.press('Enter');
+  await input.fill('/voice timeout 15'); await input.press('Enter');
+  await input.fill('/voice send on'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('sends after 5 s');
+  await input.fill(''); await dictate('wait five seconds');
+  await expect(status).toContainText('Sending in 5 s');
+  await page.clock.runFor(2500);
+  expect((await sent()).at(-1)).not.toBe('wait five seconds');
+  await page.clock.runFor(2700);
+  await expect.poll(async () => (await sent()).at(-1)).toBe('wait five seconds');
+  await input.fill('/voice send off'); await input.press('Enter');
+  // In voice mode, turning read-back off silences playback, and a completed reply still re-arms the microphone;
+  // the configured 15 s idle timeout then ends voice mode cleanly.
+  await page.evaluate(() => document.querySelector('#account')?.remove());
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(page.locator('#voice-read-toggle')).toHaveText('Read-back: On');
+  await page.locator('#voice-read-toggle').click();
+  await expect(page.locator('#voice-read-toggle')).toHaveText('Read-back: Off');
+  // Speak one utterance so voice mode finishes recording and waits for the reply with read-back off.
+  answers.push({status: 200, body: {text: 'quiet reply check'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(status).toContainText('Voice mode · read-back is off');
+  const openedBeforeQuietReply = await page.evaluate(() => (window as any).opened);
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(6), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(6), state: 'completed', outcome: 'completed', chunks: ['Silent reply 6.']}]);
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(openedBeforeQuietReply + 1);
+  await expect(status).toContainText('Listening');
+  await input.fill('/voice status'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Idle timeout: 15 seconds');
+  await page.clock.runFor(15_500);
+  await expect(status).toHaveText('Voice mode is off: no speech for 15 seconds.');
+  await input.fill('/voice bogus'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Unknown /voice option');
 });
 
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {
