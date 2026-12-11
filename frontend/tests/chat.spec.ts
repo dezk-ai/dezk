@@ -4832,6 +4832,68 @@ test('Models Manage separates the company default from other enabled models',asy
   expect(await page.evaluate(()=>(window as any).submitted)).toEqual({action:'/models/select',body:{csrfmiddlewaretoken:'csrf',transport:'endpoint',local_model:'',endpoint:'endpoint-1'}});
   await expect(state('used')).toHaveText('Company default');
   await expect(page.locator('#model-choice option[value="default"]')).toHaveText('Deployment default');
+  // ADR 0310 (2026-12-11): tuning freshness badges, bulk tuning of only untuned/stale enabled models,
+  // and opt-out auto-tune on Add model.
+  const tuneBase={...base,actions:{...base.actions,tune:'/models/tune',apply_tune:'/models/tune/apply'}};
+  await modelsFlowShell(page,true,'manage',[
+    {...tuneBase,id:'tuned-1',label:'Tuned Opus',registration_label:'tuned-opus',enabled:true,
+      tuning_state:{status:'tuned',needs_tuning:false,summary:'Tuned for the current model configuration.',pending_count:0,suite_version:1}},
+    {...tuneBase,id:'stale-1',label:'Stale Sonnet',registration_label:'stale-sonnet',enabled:true,
+      tuning_state:{status:'stale',needs_tuning:true,summary:'Model settings changed since last tuning.',pending_count:0,suite_version:1},
+      tuning:{tested:'earlier by Alice',report:{status:'completed',message:'Completed 4 tuning probes: 1 setting change recommended.',rounds_run:4,elapsed_ms:900,probes:[],advisories:[],
+        recommendations:[{field:'strict_tool_rules',label:'Strict tool rules',current:true,recommended:false,changed:true,reason:'Passed without strict rules.'}]}}},
+    {...tuneBase,id:'untuned-1',label:'New Haiku',registration_label:'new-haiku',enabled:true,
+      tuning_state:{status:'untuned',needs_tuning:true,summary:'This model has not been tuned yet.',pending_count:0,suite_version:1}},
+    {...tuneBase,id:'disabled-1',label:'Off Model',registration_label:'off-model',enabled:false,selectable:false,
+      tuning_state:{status:'untuned',needs_tuning:true,summary:'This model has not been tuned yet.',pending_count:0,suite_version:1}},
+  ]);
+  await expect(state('tuned-1')).toContainText('Tuned');
+  await expect(state('stale-1')).toContainText('Needs re-tuning');
+  await expect(state('untuned-1')).toContainText('Not tuned');
+  await open('stale-1');
+  await expect(card('stale-1')).toContainText('Run Tune settings again before applying changes.');
+  await expect(card('stale-1').getByRole('button',{name:/Apply selected/})).toHaveCount(0);
+  await page.evaluate(()=>{
+    const orig=window.fetch.bind(window);
+    (window as any).tunePosts=[];
+    window.fetch=(async(input:RequestInfo|URL,init?:RequestInit)=>{
+      const url=String(input instanceof Request?input.url:input);
+      if(url.endsWith('/models/tune')&&init?.body instanceof FormData){
+        const body=Object.fromEntries(init.body.entries());
+        (window as any).tunePosts.push({endpoint:String(body.endpoint||''),auto_apply:body.auto_apply??null});
+        return new Response('',{status:200});
+      }
+      return orig(input,init);
+    }) as typeof window.fetch;
+  });
+  await expect(page.getByRole('region',{name:'Untuned models'})).toContainText('2 enabled models need tuning');
+  await page.getByRole('button',{name:'Tune 2 untuned models'}).click();
+  await expect.poll(()=>page.evaluate(()=>(window as any).tunePosts.length)).toBe(2);
+  expect(await page.evaluate(()=>(window as any).tunePosts)).toEqual([
+    {endpoint:'stale-1',auto_apply:'1'},
+    {endpoint:'untuned-1',auto_apply:'1'},
+  ]);
+  // Add a model has "Tune settings automatically" checked by default and runs tune with auto_apply=1 after save.
+  await page.locator('#model-box-add > details > summary').click();
+  const autoBox=page.locator('#model-endpoint-form input[name="auto_tune"]');
+  await expect(autoBox).toBeChecked();
+  await page.evaluate(()=>{
+    const data=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
+    const added={...data.endpoints[0],id:'added-auto-1',label:'Auto Model',registration_label:'auto-model',enabled:true,
+      actions:{...data.endpoints[0].actions,tune:'/models/tune',apply_tune:'/models/tune/apply'},
+      tuning_state:{status:'untuned',needs_tuning:true,summary:'This model has not been tuned yet.',pending_count:0,suite_version:1}};
+    data.endpoints.push(added);
+    (window as any).bootstrapReply={snapshots:{model_setup:data},notices:{settings:'Tuning of Auto Model: Completed 4 tuning probes. Applied 1 recommended setting.'}};
+  });
+  await page.getByLabel('Provider').selectOption('own');
+  await page.getByLabel('Name shown to members').fill('Auto Model');
+  await page.getByLabel('API address',{exact:true}).fill('http://10.0.0.9:8888/v1');
+  await page.getByLabel('Model ID',{exact:true}).fill('qwen-auto');
+  await page.getByLabel('Context window (tokens)').fill('65536');
+  await page.getByLabel('Maximum response (tokens)').fill('4096');
+  await page.locator('#model-endpoint-form').getByRole('button',{name:'Add model',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>(window as any).tunePosts.length)).toBe(3);
+  expect(await page.evaluate(()=>(window as any).tunePosts[2])).toEqual({endpoint:'added-auto-1',auto_apply:'1'});
 });
 
 test('Models Manage edits a registered model as a prefilled replacement revision',async({page})=>{

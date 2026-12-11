@@ -6,6 +6,7 @@ resolves a provider key, starts a Firecracker microVM, runs a connector, or touc
 tenant data. Recommendations are application diagnostics; an administrator must
 explicitly apply them through ``apply_tuned_settings``.
 """
+import hashlib
 import json
 import time
 from uuid import uuid4
@@ -22,6 +23,7 @@ from workspaces.model_endpoint_transport import endpoint_is_loopback
 from workspaces.service_rpc import rpc
 
 # Hard ceilings for one tuning run (ADR 0310).
+TUNING_SUITE_VERSION = 1  # Bump when tuning probes or recommendation rules change.
 TUNING_BUDGET_MICRO_USD = 1_000_000  # $1.00 cumulative reservation ceiling
 TUNING_MAX_ROUNDS = 6
 TUNING_TIME_SECONDS = 45
@@ -51,6 +53,31 @@ def _known_output_limit(model):
     if not matches:
         return None
     return KNOWN_OUTPUT_LIMITS[max(matches, key=len)]
+
+
+def tuning_config_fingerprint(record, *, digest=''):
+    """Deterministic SHA-256 of non-tunable model settings that affect tuning validity.
+
+    Excludes display name, enabled state, key version, and the closed TUNABLE_FIELDS so
+    renaming, toggling, key rotation, or applying tuning recommendations keeps the model tuned.
+    """
+    payload = {
+        'base_url': record.base_url,
+        'compact_at': record.compact_at,
+        'context_tokens': record.context_tokens,
+        'correction_limit': record.correction_limit,
+        'digest': digest or '',
+        'family': record.family,
+        'kind': record.kind,
+        'model': record.model,
+        'prompt_cache': record.prompt_cache,
+        'reads_images': record.reads_images,
+        'round_limit': record.round_limit,
+        'run_seconds': record.run_seconds,
+        'sampling': record.sampling or {},
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    return hashlib.sha256(raw).hexdigest()
 
 _LOOKUP_TOOL = {
     'type': 'function',
@@ -239,7 +266,14 @@ def _default_round_runner(member, record, *, endpoint_override=None, context, ta
     return reply, reserve
 
 
-def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
+def _tuning_unsupported(record):
+    """True when the administrative round broker cannot probe this endpoint (ADR 0076)."""
+    from .model_endpoints import endpoint_answer
+    from .models import ModelEndpoint
+    return record.kind == ModelEndpoint.Kind.OLLAMA and endpoint_is_loopback(endpoint_answer(record))
+
+
+def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, digest=''):
     """Run bounded synthetic probes on ``record`` and return a closed tuning report.
 
     ``runner`` is an optional test double with signature
@@ -249,7 +283,7 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
     from .capabilities import current_member
     from .model_access import allowed
     from .model_endpoints import (_administrator, current_model_endpoints, effort_choices,
-                                  endpoint_answer, platform_default_effort)
+                                  platform_default_effort)
     from .models import ModelEndpoint
 
     member = current_member(member)
@@ -262,8 +296,7 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
     if runner is None and (not settings.ADMIN_ROUND_SOCKET or type(settings.ADMIN_ROUND_UID) is not int):
         return {'status': 'not-run', 'message': 'The prompt test service is unavailable. Try again later.',
                 'rounds_run': 0, 'elapsed_ms': 0, 'probes': [], 'recommendations': [], 'advisories': []}
-    endpoint = endpoint_answer(record)
-    if record.kind == ModelEndpoint.Kind.OLLAMA and endpoint_is_loopback(endpoint):
+    if _tuning_unsupported(record):
         return {'status': 'not-run', 'message': 'Tuning is unavailable for an Ollama server on this host.',
                 'rounds_run': 0, 'elapsed_ms': 0, 'probes': [], 'recommendations': [], 'advisories': []}
 
@@ -565,13 +598,15 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic):
         'probes': probes,
         'recommendations': recommendations,
         'advisories': advisories,
+        'suite_version': TUNING_SUITE_VERSION,
+        'config_fingerprint': tuning_config_fingerprint(record, digest=digest),
     }
 
 
 def tune_model_endpoint(member, *, record, runner=None):
     """Run connectivity preflight, then bounded tuning probes, and store the report in ModelEndpointTest.generation."""
     from .model_access import allowed
-    from .model_endpoints import _administrator, probe_target, record_test, registry_probe
+    from .model_endpoints import _administrator, probe_target, record_test, recorded_digest, registry_probe
     from .models import ModelEndpoint
 
     _administrator(member)
@@ -596,8 +631,9 @@ def tune_model_endpoint(member, *, record, runner=None):
         return record_test(member, record, result, generation)
 
     test = record_test(member, record, result, {})
+    digest = result.get('model_digest', '') or recorded_digest(record)
     try:
-        report = run_tuning_probes(member, record, runner=runner)
+        report = run_tuning_probes(member, record, runner=runner, digest=digest)
     except ValidationError as exc:
         report = {'status': 'failed', 'message': '; '.join(exc.messages),
                   'rounds_run': 0, 'elapsed_ms': 0, 'probes': [], 'recommendations': [], 'advisories': []}
@@ -608,6 +644,98 @@ def tune_model_endpoint(member, *, record, runner=None):
     test.generation = generation
     test.save(update_fields=('generation',))
     return test
+
+
+def endpoint_tuning_state(record, raw_report, *, digest=''):
+    """Closed tuning freshness state for ``record`` against its latest tuning report (ADR 0310)."""
+    if _tuning_unsupported(record):
+        return {
+            'status': 'unsupported',
+            'needs_tuning': False,
+            'summary': 'Tuning is unavailable for a loopback Ollama server on this host.',
+            'pending_count': 0,
+            'suite_version': TUNING_SUITE_VERSION,
+        }
+    if not isinstance(raw_report, dict) or raw_report.get('status') != 'completed':
+        last_status = raw_report.get('status') if isinstance(raw_report, dict) else ''
+        if last_status == 'partial':
+            summary = 'The last tuning run stopped before finishing.'
+        elif last_status == 'failed':
+            summary = 'The last tuning run did not complete.'
+        else:
+            summary = 'This model has not been tuned yet.'
+        return {
+            'status': 'untuned',
+            'needs_tuning': True,
+            'summary': summary,
+            'pending_count': 0,
+            'suite_version': TUNING_SUITE_VERSION,
+        }
+    if raw_report.get('suite_version') != TUNING_SUITE_VERSION:
+        return {
+            'status': 'stale',
+            'needs_tuning': True,
+            'summary': 'Tuning checks were updated since this model was tuned.',
+            'pending_count': 0,
+            'suite_version': TUNING_SUITE_VERSION,
+        }
+    if raw_report.get('config_fingerprint') != tuning_config_fingerprint(record, digest=digest):
+        return {
+            'status': 'stale',
+            'needs_tuning': True,
+            'summary': 'Model settings changed since last tuning.',
+            'pending_count': 0,
+            'suite_version': TUNING_SUITE_VERSION,
+        }
+    reconciled = reconcile_tuning_report(record, raw_report)
+    pending_count = sum(
+        1 for item in (reconciled.get('recommendations') or ())
+        if isinstance(item, dict) and item.get('changed')
+    )
+    if pending_count > 0:
+        noun = 'change is' if pending_count == 1 else 'changes are'
+        return {
+            'status': 'recommendations',
+            'needs_tuning': False,
+            'summary': f'{pending_count} recommended setting {noun} ready to apply.',
+            'pending_count': pending_count,
+            'suite_version': TUNING_SUITE_VERSION,
+        }
+    return {
+        'status': 'tuned',
+        'needs_tuning': False,
+        'summary': 'Tuned for the current model configuration.',
+        'pending_count': 0,
+        'suite_version': TUNING_SUITE_VERSION,
+    }
+
+
+def tune_and_apply_model_endpoint(member, *, record, runner=None):
+    """Run tuning probes and automatically apply safe ergonomic recommendations when probes complete.
+
+    Only applies closed ``TUNABLE_FIELDS`` recommendations when ``report['status'] == 'completed'``.
+    Returns ``(test, final_record, applied_fields, apply_error)``.
+    """
+    test = tune_model_endpoint(member, record=record, runner=runner)
+    if test.outcome != 'reachable':
+        return test, record, [], ''
+    generation = test.generation if isinstance(test.generation, dict) else {}
+    report = generation.get('tuning') if isinstance(generation.get('tuning'), dict) else None
+    if not isinstance(report, dict) or report.get('status') != 'completed':
+        return test, record, [], ''
+    reconciled = reconcile_tuning_report(record, report)
+    changes = {
+        item['field']: item['recommended']
+        for item in (reconciled.get('recommendations') or ())
+        if isinstance(item, dict) and item.get('changed') and item.get('field') in TUNABLE_FIELDS
+    }
+    if not changes:
+        return test, record, [], ''
+    try:
+        revised = apply_tuned_settings(member, record, revision=record.revision, changes=changes)
+    except ValidationError as exc:
+        return test, record, [], '; '.join(exc.messages)
+    return test, revised, list(changes), ''
 
 
 def last_tuning_tests(records):

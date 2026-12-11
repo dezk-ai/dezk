@@ -1474,7 +1474,7 @@ def model_endpoint_update(request):
             'values': {name: request.POST.get(name, '')[:limit] for name, limit in (
                 ('endpoint', 36), ('label', 64), ('kind', 16), ('base_url', 253),
                 ('model', 512), ('context_tokens', 16), ('max_output_tokens', 16),
-                ('use_key', 3), ('enabled', 3), ('model_key', 36), ('new_key_name', 64), ('effort', 8),
+                ('use_key', 3), ('enabled', 3), ('auto_tune', 3), ('model_key', 36), ('new_key_name', 64), ('effort', 8),
                 ('prompt_cache', 3), ('family', 32), ('reads_images', 3), ('round_limit', 4),
                 ('run_seconds', 4), *((f'sampling_{name}', 8) for name in SAMPLING_FIELDS),
                 ('strict_tool_rules', 3), ('skill_list', 16), ('compact_at', 3), ('cache_warmup', 3),
@@ -1497,6 +1497,30 @@ def model_endpoint_update(request):
         request.session['settings_notice'] = (
             f'Saved model {record.name}: {record.get_kind_display()}, '
             f'{record.model} at {record.base_url}, {state}.{note}')
+        if (previous is None and record.enabled and request.POST.get('auto_tune') == 'on'
+                and settings.MODEL_SELECTION_REGISTRY_SOCKET):
+            from .model_endpoint_tuning import _tuning_unsupported, tune_and_apply_model_endpoint
+            if not _tuning_unsupported(record):
+                try:
+                    tune_test, revised, applied, apply_error = tune_and_apply_model_endpoint(member, record=record)
+                except ValidationError as exc:
+                    request.session['settings_notice'] += f' Automatic tuning did not run: {"; ".join(exc.messages)}'
+                else:
+                    if tune_test.outcome != 'reachable':
+                        request.session['settings_notice'] += ' Automatic tuning did not run because connectivity did not pass.'
+                    else:
+                        summary = (tune_test.generation.get('tuning') or {}).get('message') or ''
+                        if applied:
+                            noun = 'setting' if len(applied) == 1 else 'settings'
+                            request.session['settings_notice'] += (
+                                f' {summary} Applied {len(applied)} recommended {noun} (revision {revised.revision}).'
+                            )
+                        elif apply_error:
+                            request.session['settings_notice'] += (
+                                f' {summary} Could not apply recommendations automatically: {apply_error}'
+                            )
+                        elif summary:
+                            request.session['settings_notice'] += f' {summary}'
     request.session['models_task'] = task
     request.session['settings_tab'] = 'models'
     return redirect('home')
@@ -1602,9 +1626,13 @@ def model_endpoint_tune(request):
                                           organization=member.organization).first()
     if record is None:
         raise Http404
-    from .model_endpoint_tuning import tune_model_endpoint
+    from .model_endpoint_tuning import tune_and_apply_model_endpoint, tune_model_endpoint
+    auto_apply = request.POST.get('auto_apply') == '1'
     try:
-        test = tune_model_endpoint(member, record=record)
+        if auto_apply:
+            test, revised, applied, apply_error = tune_and_apply_model_endpoint(member, record=record)
+        else:
+            test, revised, applied, apply_error = tune_model_endpoint(member, record=record), record, [], ''
     except ValidationError as exc:
         request.session['settings_notice'] = '; '.join(exc.messages)
     else:
@@ -1612,7 +1640,12 @@ def model_endpoint_tune(request):
             summary = f'Connectivity failed. {describe_test(test)} Tuning did not run.'
         else:
             summary = (test.generation.get('tuning') or {}).get('message') or test.generation.get('message', '')
-        request.session['settings_notice'] = f'Tuning of {record.name}: {summary}'
+            if applied:
+                noun = 'setting' if len(applied) == 1 else 'settings'
+                summary = f'{summary} Applied {len(applied)} recommended {noun} (revision {revised.revision}).'
+            elif apply_error:
+                summary = f'{summary} Could not apply recommendations automatically: {apply_error}'
+        request.session['settings_notice'] = f'Tuning of {revised.name}: {summary}'
     request.session['models_task'] = 'manage'
     request.session['settings_tab'] = 'models'
     return redirect('home')

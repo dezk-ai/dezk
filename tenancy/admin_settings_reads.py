@@ -48,7 +48,7 @@ def model_endpoints(member, call):
     each one, with the entries of an extension's own model features. Never the address, the key identifier, or the
     custody handle."""
     from .bootstrap_view import extended
-    from .model_endpoint_tuning import last_tuning_tests, reconcile_tuning_report
+    from .model_endpoint_tuning import endpoint_tuning_state, last_tuning_tests, reconcile_tuning_report
     from .model_endpoints import endpoint_summaries
     from .models import ModelKey, ModelProviderKey
     organization = member.organization
@@ -95,6 +95,7 @@ def model_endpoints(member, call):
                 'pending_changes': [item['field'] for item in reconciled.get('recommendations') or ()
                                     if isinstance(item, dict) and item.get('changed')],
             }
+        tuning_state = endpoint_tuning_state(record, raw_tuning, digest=row['digest'])
         rows.append({
             'endpoint': str(record.pk), 'key': key, 'name': record.name, 'label': record.label,
             'kind': record.kind, 'kind_label': record.get_kind_display(), 'model': record.model,
@@ -102,6 +103,7 @@ def model_endpoints(member, call):
             'strict_tool_rules': record.strict_tool_rules, 'check_ending': record.check_ending,
             'skill_list': record.skill_list, 'effort': record.effort, 'cache_warmup': record.cache_warmup,
             'last_tuning': last_tuning,
+            'tuning_state': tuning_state,
             'enabled': record.enabled, 'selectable': row['selectable'], 'unavailable_reason': row['reason'],
             'company_default': key == company_key,
             'model_key': uses_key, 'revision': record.revision, 'registered_at': _when(record.created_at),
@@ -109,10 +111,13 @@ def model_endpoints(member, call):
     # docs/editions.md: an extension adds the entries of its own model features to each row; the open edition has
     # none.
     rows = extended('model_rows', {'rows': rows}, {'records': records, 'rows': rows})['rows']
+    untuned_enabled = sum(1 for item in rows if item['enabled'] and item['tuning_state']['needs_tuning'])
     answer = {'rows': rows,
+              'untuned_enabled_count': untuned_enabled,
               'groups_following_company_catalog': following[:GROUP_NAMES],
               'note': ('A group that follows the company catalog uses the company default model. '
-                       'groups_allowing names the groups whose own model list includes the model.')}
+                       'groups_allowing names the groups whose own model list includes the model. '
+                       'tuning_state shows whether each model is tuned for its current settings and tuning version.')}
     if len(summaries) > ENDPOINT_ROWS:
         answer['truncated'] = True
     return answer

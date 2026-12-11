@@ -1,7 +1,7 @@
 # ADR 0310: Admin-Triggered Model Settings Tuning
 
 - Status: Proposed
-- Date: 2026-12-10
+- Date: 2026-12-10 (amended 2026-12-11)
 - Area: Control plane, Model and agent
 
 ## Context
@@ -13,11 +13,15 @@ It confirms that the model answers, but it cannot show whether the model needs s
 
 ## Decision
 
-1. **Admin-triggered probe and recommendation.**
-   An administrator with `Manage models and provider keys` permission can run **Tune settings** on an enabled registered model in **Admin → Models**, or call `tune_model` in the interactive Admin assistant.
-   Tuning never changes a saved model endpoint by itself.
-   It records a recommendation summary and lets the administrator confirm which recommended ergonomic settings to apply, either directly on the Models page or by confirming a `propose_model_tuning` proposal card.
-   Scheduled Admin assistant routines never offer `tune_model` or `propose_model_tuning`.
+1. **Admin-triggered probe, freshness tracking, and opt-out auto-tuning on add.**
+   An administrator with `Manage models and provider keys` permission can run **Tune settings** on an enabled registered model in **Admin → Models**, run the bulk **Tune untuned models** action for enabled models that need tuning, or call `tune_model` in the interactive Admin assistant.
+   Each completed tuning report records `suite_version` (`TUNING_SUITE_VERSION`) and `config_fingerprint` (a SHA-256 digest of the model's non-tunable configuration and Ollama digest).
+   Applying recommended ergonomic settings keeps `config_fingerprint` unchanged, so the model stays `tuned`.
+   Changing the model's non-tunable configuration or shipping a new `TUNING_SUITE_VERSION` marks the model `stale` (`Needs re-tuning`) and hides the stale apply button until the model is tuned again.
+   Per the owner decision of 2026-12-11, the **Add a model** form offers a checked-by-default **Tune settings automatically** option (`auto_tune`) that runs tuning after the model is saved and automatically applies completed recommendations from the closed `TUNABLE_FIELDS` set as a new immutable revision.
+   The bulk **Tune untuned models** action offers the same opt-out automatic apply toggle and skips already-tuned models.
+   Manual **Tune settings** on one model and interactive Admin assistant `tune_model` calls continue to change nothing until the administrator confirms the recommendations.
+   Scheduled Admin assistant routines never offer `tune_model` or `propose_model_tuning`, though they may read `tuning_state` from `model_endpoints`.
 
 2. **Reuse the administrative round broker boundary.**
    Every tuning prompt runs through `ADMIN_ROUND_SOCKET` (`workspaces/admin_model_round.py`) with per-round `AdminRoundGrant` reservations, company model-origin checks (`tenancy.model_access.allowed`), and audit records under the administrator's identity.
@@ -37,7 +41,7 @@ It confirms that the model answers, but it cannot show whether the model needs s
    Applying recommendations validates an optimistic endpoint `revision` and writes a new immutable `ModelEndpoint` revision through `revise_model_endpoint`.
 
 5. **Zero-migration storage.**
-   The tuning report is stored inside `ModelEndpointTest.generation` under the closed `tuning` key on the same test record that stores connectivity results.
+   The tuning report, including `suite_version` and `config_fingerprint`, is stored inside `ModelEndpointTest.generation` under the closed `tuning` key on the same test record that stores connectivity results.
    This keeps the existing audit trail without adding a database table or migration.
 
 6. **Claim discipline.**

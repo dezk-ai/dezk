@@ -3,7 +3,7 @@ name: dezk-help-admin
 description: Setup and administration for Dezk, covering agent model rules, computer sizes, company models, the Admin assistant and skills. Use for setup and admin questions. For everyday member tasks, use dezk-help.
 license: MIT
 metadata:
-  version: "1.7.7"
+  version: "1.7.8"
   author: Dezk
   dezk:
     edition: open
@@ -79,7 +79,7 @@ Saving an enabled model runs its connection test first.
 If the test fails, nothing is saved; read the reason shown.
 If no test result shows, open its box and run Test connection.
 Test connection checks discovery and auth; Test model also sends a short prompt.
-Tune settings runs up to 6 probes (max $1.00) and recommends behavior settings; nothing saves until Apply.
+New models auto-tune (opt-out); Tune settings or Tune untuned (max $1.00) tunes stale or new models.
 Checks may use provider credits.
 Read the failed stage if a test fails; a local key load error does not mean the provider rejected it.
 Tests do not prove full capacity or answer quality.
@@ -98,7 +98,7 @@ Use its reads for current values; this guide is not live company data.
 A proposal changes nothing until its card is confirmed.
 It can prepare adding a remote MCP server and discovering its tools.
 It can propose a new Anthropic or OpenAI model, off until tested in Admin > Models; web search finds its limits.
-It can run `tune_model` (max $1.00) on an enabled model and propose ergonomic changes with `propose_model_tuning`.
+It checks `tuning_state`, runs `tune_model` (max $1.00) on untuned models, and uses `propose_model_tuning`.
 If `propose_model_price` is offered, it can propose a company price (Confirm only).
 After discovery, enabled tools reach its access group: Read tools run without asking; Write tools ask to approve each use.
 Verification and discovery follow company security permissions.

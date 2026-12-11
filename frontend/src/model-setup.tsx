@@ -10,10 +10,11 @@ import {slotText} from './slots';
 type TuningProbe = {id:string; label:string; status:'passed'|'failed'|'skipped'; elapsed_ms:number; detail:string};
 type TuningRecommendation = {field:string; label:string; current:string|boolean|number; recommended:string|boolean|number; changed:boolean; reason:string};
 type TuningReport = {status:'completed'|'partial'|'failed'|'not-run'; message:string; rounds_run:number; elapsed_ms:number;
-  probes:TuningProbe[]; recommendations:TuningRecommendation[]; advisories:string[]};
+  probes:TuningProbe[]; recommendations:TuningRecommendation[]; advisories:string[]; suite_version?:number; config_fingerprint?:string};
+type TuningState = {status:'tuned'|'recommendations'|'untuned'|'stale'|'unsupported'; needs_tuning:boolean; summary:string; pending_count:number; suite_version:number};
 type PromptResult = {status:'passed'|'failed'|'not-run';response?:string;message?:string;code?:string;connection_error?:string;shortened?:boolean;tuning?:TuningReport};
 type Endpoint = {id: string; label: string; registration_label?:string; kind: string; kind_label: string; base_url: string; model: string;
-  test_ok?:boolean|null; generation?:PromptResult|null; tuning?:{report:TuningReport; tested:string}|null;
+  test_ok?:boolean|null; generation?:PromptResult|null; tuning?:{report:TuningReport; tested:string}|null; tuning_state?:TuningState;
   context_tokens: number; max_output_tokens: number; use_key: boolean; enabled: boolean; revision: number;
   effort?: string; efforts?: string[]; prompt_cache?: boolean; family?: string; families?: [string, string][]; reads_images?: boolean; round_limit?: number; run_seconds?: number; sampling?: Record<string,number>; sampling_offered?: boolean; strict_tool_rules?: boolean; skill_list?: string; compact_at?: number; cache_warmup?: boolean; check_ending?: boolean; correction_limit?: number;
   selectable: boolean; reason: string; selected: boolean; digest: string; test_text: string; tested: string;
@@ -264,6 +265,7 @@ function Registration({data,csrf,openKey,editing,draft,cancel}: {data: SetupSnap
       {editing && editing.kind===kind && <CheckEnding endpoint={editing} drafted={values?.check_ending}/>}
       {editing && editing.kind===kind && <CorrectionLimit endpoint={editing} drafted={values?.correction_limit}/>}
       <label className="check"><input type="checkbox" name="enabled" defaultChecked={values ? values.enabled==='on' : editing?.enabled ?? true}/> Available for selection</label>
+      {!editing && data.tests_offered && <label className="check"><input type="checkbox" name="auto_tune" defaultChecked={values ? values.auto_tune==='on' : true}/> Tune settings automatically (runs up to 6 short prompts, max $1.00, and applies recommended behavior settings)</label>}
       {replacing ? <span className="room-confirm" role="group" aria-label="Confirm replacing a model" onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();setReplacing('');}}}>
         <span className="small">A model named “{replacing}” is already registered. Adding this replaces its registration; agents using it switch to the new settings on their next turn.</span>
         <button type="button" className="secondary small-button danger" autoFocus onClick={event=>{confirmed.current=replacing;const form=event.currentTarget.form;setReplacing('');form?.requestSubmit();}}>Replace {replacing}</button>
@@ -518,9 +520,20 @@ function NamedKeyRow({named,data,csrf,list,reopen}: {named:NamedKey;data:SetupSn
 export function endpointState(endpoint: Pick<Endpoint,'selected'|'enabled'|'selectable'>) {
   return endpoint.selected ? 'Company default' : !endpoint.enabled ? 'Disabled' : !endpoint.selectable ? 'Unavailable' : 'Enabled';
 }
+function tuningStatusLabel(endpoint: Endpoint): string {
+  const state = endpoint.tuning_state;
+  if (!state || state.status === 'unsupported') return '';
+  if (state.status === 'tuned') return 'Tuned';
+  if (state.status === 'stale') return 'Needs re-tuning';
+  if (state.status === 'recommendations') {
+    return state.pending_count === 1 ? '1 tuning suggestion' : `${state.pending_count} tuning suggestions`;
+  }
+  return 'Not tuned';
+}
 const endpointStatus=(endpoint:Endpoint):Status=>{
   const state=endpointState(endpoint),failed=endpoint.enabled&&endpoint.test_ok===false;
-  return {text:[state,badgeText(endpoint, 'label'),...failed?['last test failed']:[]].filter(Boolean).join(' · '),
+  const tuneLabel=tuningStatusLabel(endpoint);
+  return {text:[state,badgeText(endpoint, 'label'),tuneLabel,...failed?['last test failed']:[]].filter(Boolean).join(' · '),
     tone:failed||state==='Unavailable'?'warn':state==='Disabled'?'off':'ok'};
 };
 function formatTunedValue(field: string, value: string | boolean | number): string {
@@ -542,17 +555,19 @@ function wireTunedValue(value: string | boolean | number): string {
 function TuningPanel({endpoint, report, tested, csrf, applying, onApplyStart}: {
   endpoint: Endpoint; report: TuningReport; tested?: string; csrf: string; applying: boolean; onApplyStart: () => void;
 }) {
-  const actionable = report.recommendations.filter(item => item.changed);
+  const stale = endpoint.tuning_state?.status === 'stale';
+  const actionable = stale ? [] : report.recommendations.filter(item => item.changed);
   const [checked, setChecked] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(actionable.map(item => [item.field, true])));
   useEffect(() => {
-    setChecked(Object.fromEntries(report.recommendations.filter(item => item.changed).map(item => [item.field, true])));
-  }, [report, endpoint.revision]);
+    setChecked(Object.fromEntries((stale ? [] : report.recommendations.filter(item => item.changed)).map(item => [item.field, true])));
+  }, [report, endpoint.revision, stale]);
   const selectedCount = actionable.filter(item => checked[item.field]).length;
-  const ok = report.status === 'completed' || report.status === 'partial';
+  const ok = !stale && (report.status === 'completed' || report.status === 'partial');
   return <div className={ok ? 'model-test-passed' : 'model-test-error'} role={ok ? 'status' : 'alert'}>
-    <strong>Model tuning: {report.status === 'completed' ? 'Completed' : report.status === 'partial' ? 'Partial' : report.status === 'failed' ? 'Failed' : 'Not run'}</strong>
+    <strong>Model tuning: {stale ? 'Needs re-tuning' : report.status === 'completed' ? 'Completed' : report.status === 'partial' ? 'Partial' : report.status === 'failed' ? 'Failed' : 'Not run'}</strong>
     {tested && <span className="muted small"> · {tested}</span>}
+    {stale && <p>{endpoint.tuning_state?.summary} Run Tune settings again before applying changes.</p>}
     <p>{report.message}{report.rounds_run > 0 && ` (${report.rounds_run} probe round${report.rounds_run === 1 ? '' : 's'}, ${(report.elapsed_ms / 1000).toFixed(1)} s)`}</p>
     {report.probes.length > 0 && <ul className="muted small">
       {report.probes.map(probe => <li key={probe.id}><strong>{probe.status === 'passed' ? 'Pass' : 'Check'}:</strong> {probe.label} — {probe.detail}</li>)}
@@ -585,11 +600,12 @@ function TuningPanel({endpoint, report, tested, csrf, applying, onApplyStart}: {
     </form>}
   </div>;
 }
-function EndpointCard({endpoint,data,csrf,onEdit,refreshed}: {endpoint:Endpoint;data:SetupSnapshot;csrf:string;onEdit:(id:string)=>void;refreshed:number}) {
+function EndpointCard({endpoint,data,csrf,onEdit,refreshed,busy=false}: {endpoint:Endpoint;data:SetupSnapshot;csrf:string;onEdit:(id:string)=>void;refreshed:number;busy?:boolean}) {
   const [removing,setRemoving]=useState(false);
   const [testing,setTesting]=useState<''|'connection'|'model'|'tune'|'apply'>('');
   useEffect(()=>setTesting(''),[refreshed]);
   const provider=keyProvider(endpoint.kind,endpoint.base_url);
+  const locked=!!testing||busy;
   return <article className="model-endpoint" id={`model-endpoint-${endpoint.id}`}><BoxNotice box={'model-box-endpoint-'+endpoint.id}/><p className="model-card-id">{endpoint.model}</p>
     <p className="muted small">{endpoint.kind_label}</p>
     <p className="small model-card-limits">Context window: {endpoint.context_tokens.toLocaleString('en-US')} tokens · Maximum response: {endpoint.max_output_tokens.toLocaleString('en-US')} tokens{endpoint.effort ? ` · Effort: ${effortNames[endpoint.effort] ?? endpoint.effort}` : ''}{` · Prompt caching: ${cacheText(endpoint)}`}{endpoint.reads_images && endpoint.kind!=='anthropic' ? ' · Reads images' : ''}{endpoint.round_limit ? ` · Step limit: ${endpoint.round_limit}` : ''}{endpoint.run_seconds ? ` · Run time: ${endpoint.run_seconds} s` : ''}{Object.keys(endpoint.sampling ?? {}).length ? ' · Custom sampling' : ''}{endpoint.strict_tool_rules===false ? ' · Strict tool rules: off' : ''}{endpoint.skill_list==='matches' ? ' · Skill list: names plus matches' : ''}{endpoint.compact_at ? ` · Compact at ${endpoint.compact_at}%` : ''}{endpoint.cache_warmup ? ' · Cache warm-up' : ''}{endpoint.check_ending ? ' · Check before ending' : ''}{endpoint.correction_limit ? ` · Corrections: at most ${endpoint.correction_limit}` : ''}{endpoint.family ? ` · Behaves like ${endpoint.families?.find(([key])=>key===endpoint.family)?.[1] ?? endpoint.family}` : ''}</p>
@@ -608,11 +624,14 @@ function EndpointCard({endpoint,data,csrf,onEdit,refreshed}: {endpoint:Endpoint;
           <button type="button" className="secondary" onClick={()=>setRemoving(false)}>Keep model</button>
         </form>
       : <button type="button" className="secondary danger" onClick={()=>setRemoving(true)}>Remove</button>}</div>}
-    <section className="model-test-result" aria-label={`Test results for ${endpoint.label}`} aria-busy={!!testing}>
+    <section className="model-test-result" aria-label={`Test results for ${endpoint.label}`} aria-busy={locked}>
       {testing&&<p role="status">{testing==='tune'?'Running model tuning probes (up to 6 short prompts)…':testing==='apply'?'Applying recommended settings…':testing==='model'?'Testing connectivity and a short model response…':'Testing connectivity…'}</p>}
       <p className={endpoint.test_ok===false?'field-error':'muted small'} role={endpoint.test_ok===false?'alert':undefined}>
         <strong>Connectivity:</strong> {endpoint.generation?.connection_error||endpoint.test_text}{endpoint.tested&&` · ${endpoint.tested}`}
       </p>
+      {endpoint.tuning_state && endpoint.tuning_state.status !== 'unsupported' && <p className="muted small">
+        <strong>Tuning:</strong> {tuningStatusLabel(endpoint)} — {endpoint.tuning_state.summary}{endpoint.tuning?.tested ? ` · ${endpoint.tuning.tested}` : ''}
+      </p>}
       {endpoint.generation && !endpoint.generation.tuning && <div className={endpoint.generation.status==='passed'?'model-test-passed':'model-test-error'}
         role={endpoint.generation.status==='passed'?'status':'alert'}>
         <strong>Test prompt: {endpoint.generation.status==='passed'?'Passed':endpoint.generation.status==='failed'?'Failed':'Not run'}</strong>
@@ -628,16 +647,16 @@ function EndpointCard({endpoint,data,csrf,onEdit,refreshed}: {endpoint:Endpoint;
         applying={testing==='apply'} onApplyStart={()=>setTesting('apply')}/>}
     </section>
     <div className="model-card-tests">
-      <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(testing)event.preventDefault();else setTesting('model');}}>
+      <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(locked)event.preventDefault();else setTesting('model');}}>
         <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/>
-        <input type="hidden" name="prompt" value="1"/><button className="small" type="submit" disabled={!data.tests_offered||!endpoint.enabled||!!testing}>Test model</button>
+        <input type="hidden" name="prompt" value="1"/><button className="small" type="submit" disabled={!data.tests_offered||!endpoint.enabled||locked}>Test model</button>
       </form>
-      {endpoint.actions.tune&&<form method="post" action={endpoint.actions.tune} onSubmit={event=>{if(testing)event.preventDefault();else setTesting('tune');}}>
+      {endpoint.actions.tune&&<form method="post" action={endpoint.actions.tune} onSubmit={event=>{if(locked)event.preventDefault();else setTesting('tune');}}>
         <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/>
-        <button className="secondary small" type="submit" disabled={!data.tests_offered||!endpoint.enabled||!!testing}>Tune settings</button>
+        <button className="secondary small" type="submit" disabled={!data.tests_offered||!endpoint.enabled||locked}>Tune settings</button>
       </form>}
-      <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(testing)event.preventDefault();else setTesting('connection');}}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/><button className="secondary small" type="submit" disabled={!data.tests_offered||!!testing}>Test connection</button></form>
-      <form className="model-card-toggle" method="post" action={endpoint.actions.enable}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>{!endpoint.enabled&&<input type="hidden" name="enabled" value="on"/>}<button className="secondary small" type="submit">{endpoint.enabled?'Disable':'Enable'}</button></form>
+      <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(locked)event.preventDefault();else setTesting('connection');}}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/><button className="secondary small" type="submit" disabled={!data.tests_offered||locked}>Test connection</button></form>
+      <form className="model-card-toggle" method="post" action={endpoint.actions.enable}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>{!endpoint.enabled&&<input type="hidden" name="enabled" value="on"/>}<button className="secondary small" type="submit" disabled={locked}>{endpoint.enabled?'Disable':'Enable'}</button></form>
     </div>
     <p className="muted small">Test model sends “Reply with the single word OK.” after connecting, with up to 1,024 response tokens. Tune settings runs up to 6 short synthetic probes (capped at $1.00) to recommend tool, ending-check, skill-list, and effort settings without changing anything until you apply them. Checks may use provider credits. Neither verifies full context or response capacity.</p>
   </article>;
@@ -672,6 +691,64 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
   const [notice,setNotice]=useState<{text:string;box:string;error:boolean}|null>(null);
   const [refreshed,setRefreshed]=useState(0);
   const [reopen]=useState(reopened);
+  const [autoTuningId,setAutoTuningId]=useState('');
+  const [bulkAutoApply,setBulkAutoApply]=useState(true);
+  const [bulkProgress,setBulkProgress]=useState<{index:number;total:number;label:string}|null>(null);
+  const [bulkNotice,setBulkNotice]=useState<{text:string;error:boolean}|null>(null);
+  const bulkStopRef=useRef(false);
+  const untunedEndpoints=(setup?.endpoints??[]).filter(item=>item.enabled&&item.tuning_state?.needs_tuning&&item.actions.tune);
+  async function runTuneCall(endpoint:Endpoint,autoApply:boolean,currentEndpoints:Endpoint[]){
+    if(!endpoint.actions.tune)return{next:undefined as SetupSnapshot|undefined,text:'',failed:true,targetId:endpoint.id};
+    const tuneBody=new FormData();
+    tuneBody.append('csrfmiddlewaretoken',csrf);
+    tuneBody.append('endpoint',endpoint.id);
+    if(autoApply)tuneBody.append('auto_apply','1');
+    const beforeIds=new Set(currentEndpoints.map(item=>item.id));
+    const posted=await fetch(endpoint.actions.tune,{method:'POST',body:tuneBody,credentials:'same-origin',redirect:'manual'});
+    if(posted.type!=='opaqueredirect'&&!posted.ok)throw new Error(String(posted.status));
+    const fresh=await (await fetch('/api/bootstrap',{credentials:'same-origin',headers:{Accept:'application/json'}})).json();
+    const next:SetupSnapshot|undefined=fresh?.snapshots?.model_setup;
+    if(fresh?.snapshots?.models)setModels(fresh.snapshots.models);
+    if(next)setSetup(next);
+    const text=String(fresh?.notices?.settings||'');
+    const failed=/not saved|refused|failed|could not|couldn't|isn't|not available|did not run/i.test(text);
+    const revised=next?.endpoints.find(item=>!beforeIds.has(item.id)&&(endpoint.registration_label?item.registration_label===endpoint.registration_label:item.label===endpoint.label));
+    return{next,text,failed,targetId:(revised??endpoint).id};
+  }
+  async function runBulkTune(){
+    if(!setup||bulkProgress||autoTuningId||!untunedEndpoints.length)return;
+    bulkStopRef.current=false;
+    setBulkNotice(null);
+    const queue=[...untunedEndpoints];
+    let currentEndpoints=setup.endpoints;
+    let done=0,appliedCount=0,failedCount=0;
+    try{
+      for(let i=0;i<queue.length;i++){
+        if(bulkStopRef.current)break;
+        const item=queue[i];
+        setBulkProgress({index:i+1,total:queue.length,label:item.label});
+        try{
+          const res=await runTuneCall(item,bulkAutoApply,currentEndpoints);
+          if(res.next)currentEndpoints=res.next.endpoints;
+          done+=1;
+          if(res.failed)failedCount+=1;
+          else if(/Applied \d+ recommended/i.test(res.text))appliedCount+=1;
+        }catch{
+          done+=1;
+          failedCount+=1;
+        }
+      }
+      const stopped=bulkStopRef.current&&done<queue.length;
+      const parts=[`Tuned ${done} ${done===1?'model':'models'}`];
+      if(appliedCount)parts.push(`${appliedCount} updated`);
+      if(failedCount)parts.push(`${failedCount} had errors`);
+      const prefix=stopped?`Stopped after ${done} of ${queue.length} models. `:'';
+      setBulkNotice({text:`${prefix}${parts.join(' · ')}.`,error:failedCount>0});
+    }finally{
+      setBulkProgress(null);
+      setRefreshed(value=>value+1);
+    }
+  }
   // The box of a saved model opens after the render that adds it. An animation frame could run first,
   // find no box, and leave the new model closed with its notice hidden.
   const openAfterRender=useRef('');
@@ -710,6 +787,8 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     sessionStorage.removeItem(REOPEN);
     const box=target.closest('.connector')?.id||'';
     const body=new FormData(target,(event.nativeEvent as SubmitEvent).submitter ?? undefined);
+    const wantsAutoTune=box==='model-box-add'&&!form.editing&&body.get('auto_tune')==='on';
+    if(wantsAutoTune)body.delete('auto_tune');
     target.querySelectorAll<HTMLInputElement>('input[type=password]').forEach(input=>{input.value='';});
     const before=new Set(setup.endpoints.map(item=>item.id)),beforeKeys=new Set((setup.model_keys||[]).map(item=>item.id)),editing=form.editing;
     try{
@@ -752,8 +831,24 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         }
         if(saved){
           const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;
-          setNotice({text:`Model ${saved.label} ${editing?'saved':'added'}.`,box:'model-box-endpoint-'+saved.id,error:false});
-          openAfterRender.current='model-box-endpoint-'+saved.id;
+          const shouldAutoTune=wantsAutoTune&&saved.enabled&&!!saved.actions.tune&&!!next?.tests_offered&&saved.tuning_state?.status!=='unsupported';
+          if(shouldAutoTune){
+            setAutoTuningId(saved.id);
+            setNotice({text:`Model ${saved.label} added. Running automatic tuning probes (up to 6 short prompts)…`,box:'model-box-endpoint-'+saved.id,error:false});
+            openAfterRender.current='model-box-endpoint-'+saved.id;
+            try{
+              const tuneRes=await runTuneCall(saved,true,next?.endpoints??[]);
+              setNotice({text:tuneRes.text||`Model ${saved.label} added and tuned.`,box:'model-box-endpoint-'+tuneRes.targetId,error:tuneRes.failed});
+              openAfterRender.current='model-box-endpoint-'+tuneRes.targetId;
+            }catch{
+              setNotice({text:`Model ${saved.label} was added, but automatic tuning could not be confirmed. Reload or run Tune settings.`,box:'model-box-endpoint-'+saved.id,error:true});
+            }finally{
+              setAutoTuningId('');
+            }
+          }else{
+            setNotice({text:`Model ${saved.label} ${editing?'saved':'added'}.`,box:'model-box-endpoint-'+saved.id,error:false});
+            openAfterRender.current='model-box-endpoint-'+saved.id;
+          }
         }else if(revised){
           setNotice({text,box:'model-box-endpoint-'+revised.id,error:false});
           openAfterRender.current='model-box-endpoint-'+revised.id;
@@ -775,13 +870,28 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     <ConnectorRow id="model-box-default" list={list} name="Company default" glyph="★" label="Company default" status={savedStatus} open={savedStatus.tone!=='ok'}>
       {saved}<ModelPicker snapshot={models} csrf={csrf}/></ConnectorRow>
     {setup&&<>{GROUP('Models')}
+      {setup.tests_offered && (untunedEndpoints.length > 0 || bulkProgress || bulkNotice) && <div className="model-bulk-tune" role="region" aria-label="Untuned models">
+        {bulkProgress ? <div className="model-bulk-tune-row">
+          <p role="status" className="small">Tuning {bulkProgress.index} of {bulkProgress.total}: {bulkProgress.label} (up to 6 short prompts each)…</p>
+          <button type="button" className="secondary small" onClick={()=>{bulkStopRef.current=true;}}>Stop</button>
+        </div> : untunedEndpoints.length > 0 && <div className="model-bulk-tune-row">
+          <div className="model-bulk-tune-copy">
+            <p className="small"><strong>{untunedEndpoints.length === 1 ? '1 enabled model needs tuning' : `${untunedEndpoints.length} enabled models need tuning`}</strong> <span className="muted">(skips already-tuned models; up to 6 short prompts and $1.00 max per model).</span></p>
+            <label className="check small"><input type="checkbox" checked={bulkAutoApply} onChange={e=>setBulkAutoApply(e.target.checked)}/> Apply recommended ergonomic settings automatically</label>
+          </div>
+          <button type="button" className="small" disabled={!!autoTuningId} onClick={()=>void runBulkTune()}>
+            {untunedEndpoints.length === 1 ? 'Tune untuned model' : `Tune ${untunedEndpoints.length} untuned models`}
+          </button>
+        </div>}
+        {bulkNotice && !bulkProgress && <p className={bulkNotice.error?'model-choice-warning':'security-message ok'} role={bulkNotice.error?'alert':'status'}>{bulkNotice.text}</p>}
+      </div>}
       <ConnectorRow id="model-box-add" list={list} name={form.editing?`Edit ${form.editing.label}`:'Add a model'} glyph="+" open={setup.task==='add'||!!form.draft}
         status={{text:form.editing?'Not saved yet':setup.endpoints.length?'Connect a provider or a model server':'No models added yet',tone:'off'}}>
         <BoxNotice box="model-box-add"/>
         <Registration key={`${form.editing?.id||'new'}-${form.generation}`} data={setup} csrf={csrf} openKey={openKey} editing={form.editing} draft={form.draft} cancel={cancel}/></ConnectorRow>
       {setup.endpoints.map(endpoint=><ConnectorRow key={endpoint.id} id={'model-box-endpoint-'+endpoint.id} list={list} name={endpoint.label} label={endpoint.label}
         glyph={<ModelLogo kind={endpoint.kind} model={endpoint.model} baseUrl={endpoint.base_url}/>} status={endpointStatus(endpoint)} open={reopen==='model-box-endpoint-'+endpoint.id}>
-        <EndpointCard endpoint={endpoint} data={setup} csrf={csrf} onEdit={edit} refreshed={refreshed}/></ConnectorRow>)}
+        <EndpointCard endpoint={endpoint} data={setup} csrf={csrf} onEdit={edit} refreshed={refreshed} busy={!!bulkProgress||autoTuningId===endpoint.id}/></ConnectorRow>)}
       <div id="model-keys-section" className="connector-list">{GROUP('Company keys')}
         {setup.can_register_keys?<NamedKeys data={setup} csrf={csrf} list={list} reopen={reopen}/>
           :<p className="muted">Saving API keys isn't set up for your company. Ask whoever runs Dezk for your company.</p>}</div></>}

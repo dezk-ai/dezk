@@ -812,8 +812,8 @@ def summary_of(member, held, adapter):
 def _tune_model_read(principal, call):
     """ADR 0310: run bounded tuning probes outside any outer database transaction."""
     from .model_access import allowed
-    from .model_endpoint_tuning import tune_model_endpoint
-    from .model_endpoints import is_current
+    from .model_endpoint_tuning import endpoint_tuning_state, tune_model_endpoint
+    from .model_endpoints import is_current, recorded_digest
     from .models import ModelEndpoint
     member = _member(principal)
     record = ModelEndpoint.objects.filter(
@@ -848,6 +848,9 @@ def _tune_model_read(principal, call):
         'probes': tuning.get('probes', []),
         'recommendations': tuning.get('recommendations', []),
         'advisories': tuning.get('advisories', []),
+        'tuning_state': endpoint_tuning_state(
+            record, tuning or None, digest=getattr(test, 'model_digest', '') or recorded_digest(record),
+        ),
         'note': ('Up to 6 short test prompts ran (capped at $1.00) and saved no setting changes. '
                  'Use propose_model_tuning with this revision to propose any recommended ergonomic changes.'),
     }

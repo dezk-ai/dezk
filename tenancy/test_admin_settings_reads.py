@@ -83,20 +83,25 @@ class SettingsReadTests(SettingsReadFixture):
                     self.assertNotIn(f'"{field}"', text)
 
     def test_reads_show_the_settings_the_pages_show(self):
-        endpoints = read(self.owner, 'model_endpoints')['rows']
+        endpoints_answer = read(self.owner, 'model_endpoints')
+        endpoints = endpoints_answer['rows']
         self.assertEqual([(row['name'], row['company_default'], row['model_key']['name'] != '') for row in endpoints],
                          [('Sonnet', True, True)])
-        # Ergonomic settings and last tuning summary are readable without running tune_model.
+        # Ergonomic settings, tuning_state, and last tuning summary are readable without running tune_model.
         self.assertEqual((endpoints[0]['strict_tool_rules'], endpoints[0]['check_ending'],
                           endpoints[0]['skill_list'], endpoints[0]['effort'], endpoints[0]['cache_warmup'],
-                          endpoints[0]['last_tuning']),
-                         (True, False, 'described', '', False, None))
+                          endpoints[0]['last_tuning'], endpoints[0]['tuning_state']['status'],
+                          endpoints_answer['untuned_enabled_count']),
+                         (True, False, 'described', '', False, None, 'untuned', 1))
+        from .model_endpoint_tuning import TUNING_SUITE_VERSION, tuning_config_fingerprint
         from .models import ModelEndpoint, ModelEndpointTest
         sonnet = ModelEndpoint.objects.get(pk=endpoints[0]['endpoint'])
         ModelEndpointTest.objects.create(
             organization=self.company, endpoint=sonnet, tested_by=self.owner, outcome='reachable',
             generation={'status': 'passed', 'message': 'Completed 4 tuning probes: 1 setting change recommended.',
                         'tuning': {'status': 'completed', 'rounds_run': 4, 'elapsed_ms': 800,
+                                   'suite_version': TUNING_SUITE_VERSION,
+                                   'config_fingerprint': tuning_config_fingerprint(sonnet),
                                    'message': 'Completed 4 tuning probes: 1 setting change recommended.',
                                    'probes': [], 'advisories': [],
                                    'recommendations': [{'field': 'strict_tool_rules', 'label': 'Strict tool rules',
@@ -106,6 +111,8 @@ class SettingsReadTests(SettingsReadFixture):
         self.assertNotIn('"reason"', json.dumps(tuned_read))
         self.assertEqual(tuned_read['rows'][0]['last_tuning']['pending_changes'], ['strict_tool_rules'])
         self.assertEqual(tuned_read['rows'][0]['last_tuning']['status'], 'completed')
+        self.assertEqual(tuned_read['rows'][0]['tuning_state']['status'], 'recommendations')
+        self.assertEqual(tuned_read['untuned_enabled_count'], 0)
         self.assertEqual(read(self.owner, 'model_keys')['rows'][0]['models'], ['Sonnet'])
         self.model_class_checks(endpoints)
         profile = read(self.owner, 'security_profile')
