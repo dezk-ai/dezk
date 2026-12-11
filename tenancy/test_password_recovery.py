@@ -159,24 +159,60 @@ class PasswordRecoveryTests(RecoveryFixture, TestCase):
 
     def test_password_change_ends_previous_password_sessions(self):
         from django.contrib.sessions.models import Session
+        from workspaces.connector_grant_authority import _active_grant
+        from .member_deletion import revoke_deleted_grants
         from .models import ConnectorGrant
         first, second = Client(), Client()
         for client in (first, second):
             self.assertEqual(client.post(reverse('login'), {'username': self.user.email, 'password': OLD}).status_code, 302)
             client.get(reverse('home'))  # The session binds its company.
         keys = [client.session.session_key for client in (first, second)]
-        grant = ConnectorGrant.objects.create(organization=self.company, subject=self.member, provider='research')
+        other_user = User.objects.create_user(username='other_member', email='other@example.test', password=OLD)
+        other_member = Membership.objects.create(organization=self.company, user=other_user)
+        other_grant = ConnectorGrant.objects.create(organization=self.company, subject=other_member, provider='research')
+        failing_grant = ConnectorGrant.objects.create(organization=self.company, subject=self.member, provider='research',
+                                                      grant_version=1)
+        ok_grant = ConnectorGrant.objects.create(organization=self.company, subject=self.member, provider='docs',
+                                                 grant_version=1)
+        ordered = sorted([failing_grant, ok_grant], key=lambda row: row.pk)
+        first_grant, second_grant = ordered
         endpoint = self.open_link()
+        seen_statuses = {}
 
-        def retired(record):
+        def partial_retire(record):
+            seen_statuses[record.pk] = ConnectorGrant.objects.get(pk=record.pk).status
+            if record.pk == first_grant.pk:
+                raise RuntimeError('custody unavailable')
             ConnectorGrant.objects.filter(pk=record.pk).update(status=ConnectorGrant.Status.REVOKED)
             return True
-        with patch('tenancy.views.revoke_token_grant', side_effect=retired) as revoke, \
+        with patch('tenancy.views.revoke_token_grant', side_effect=partial_retire) as revoke, \
                 self.captureOnCommitCallbacks(execute=True):
             self.client.post(endpoint, {'new_password1': NEW, 'new_password2': NEW})
-        # CASA 2.2.2: the sessions end at once, not at their next request, and every connector grant is retired.
+        # CASA 2.2.2: sessions end at once, every grant is persisted as revoking before commit, and an error on one
+        # grant does not stop later grants from retiring.
         self.assertFalse(Session.objects.filter(session_key__in=keys).exists())
-        self.assertEqual([call.args[0].pk for call in revoke.call_args_list], [grant.pk])
+        self.assertEqual([call.args[0].pk for call in revoke.call_args_list], [first_grant.pk, second_grant.pk])
+        self.assertEqual(seen_statuses, {first_grant.pk: ConnectorGrant.Status.REVOKING,
+                                         second_grant.pk: ConnectorGrant.Status.REVOKING})
+        first_grant.refresh_from_db(); second_grant.refresh_from_db(); other_grant.refresh_from_db()
+        self.assertEqual(first_grant.status, ConnectorGrant.Status.REVOKING)
+        self.assertIsNotNone(first_grant.revoked_at)
+        self.assertEqual(second_grant.status, ConnectorGrant.Status.REVOKED)
+        self.assertEqual(other_grant.status, ConnectorGrant.Status.ACTIVE)
+        # While retirement is pending, the grant is already denied by grant authority.
+        owner = {'tenant': str(self.company.pk), 'subject': str(self.member.pk)}
+        self.assertIsNone(_active_grant(owner, first_grant.provider))
+        # The sweep retries pending revoking grants until custody retirement is confirmed.
+        def confirm_retire(record):
+            ConnectorGrant.objects.filter(pk=record.pk).update(status=ConnectorGrant.Status.REVOKED)
+            return True
+        with patch('tenancy.views.revoke_token_grant', side_effect=confirm_retire) as retry_revoke:
+            self.assertEqual(revoke_deleted_grants(), {'grants_revoked': 1, 'grants_pending': 0})
+            self.assertEqual(revoke_deleted_grants(), {'grants_revoked': 0, 'grants_pending': 0})
+        self.assertEqual([call.args[0].pk for call in retry_revoke.call_args_list], [first_grant.pk])
+        first_grant.refresh_from_db(); other_grant.refresh_from_db()
+        self.assertEqual(first_grant.status, ConnectorGrant.Status.REVOKED)
+        self.assertEqual(other_grant.status, ConnectorGrant.Status.ACTIVE)
         for client in (first, second):
             client.get(reverse('security'))
             self.assertNotIn('_auth_user_id', client.session)

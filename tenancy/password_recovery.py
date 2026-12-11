@@ -32,7 +32,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
 from .edition_text import text
-from .models import Membership, Organization, PasswordRecoveryThrottle, User
+from .models import ConnectorGrant, Membership, Organization, PasswordRecoveryThrottle, User
 from .password_identity import recoverable, resolve
 from .recovery_address import recovery_address
 from .sign_in import client_address
@@ -214,27 +214,42 @@ class RecoveryConfirmView(PasswordResetConfirmView):
         if not current_form.is_valid():
             return self.form_invalid(current_form)
         reserve_then_record(composed('password.reset', {'user': str(user.pk)}, composer))
+        # Lock memberships in pk order to serialize with connector grant writes, then persist every
+        # active grant as revoking before commit so it cannot be used even if custody retirement fails.
+        list(Membership.objects.select_for_update().filter(user_id=user.pk).order_by('pk'))
+        grant_ids = list(
+            ConnectorGrant.objects.select_for_update()
+            .filter(subject__user_id=user.pk, status=ConnectorGrant.Status.ACTIVE)
+            .order_by('pk')
+            .values_list('pk', flat=True)
+        )
+        if grant_ids:
+            ConnectorGrant.objects.filter(pk__in=grant_ids).update(
+                status=ConnectorGrant.Status.REVOKING, revoked_at=timezone.now())
         transaction.on_commit(lambda: end_access_after_reset(user.pk))
         return super().form_valid(current_form)
 
 
 def end_access_after_reset(user_id):
-    """CASA 2.2.2: end every web session and connector grant of the user whose password was reset.
-    It runs after the commit, because custody and the connector service check the committed rows. A grant whose
-    retirement is not confirmed stays active and is logged; the member can revoke it under Connections."""
+    """CASA 2.2.2: end every web session and retire every revoking connector grant of the user whose password was
+    reset. It runs after the commit, because custody and the connector service check the committed rows. Grants are
+    already persisted as revoking so use is denied immediately; any grant whose retirement is not confirmed stays
+    revoking and is retried by the member sweep until confirmed."""
     from .member_deletion import retire_grants
-    from .models import ConnectorGrant
     from .session_end import end_web_sessions
     for member in Membership.objects.filter(user_id=user_id):
         end_web_sessions(member)
+    grants = ConnectorGrant.objects.filter(
+        subject__user_id=user_id,
+        status=ConnectorGrant.Status.REVOKING,
+    ).select_related('subject').order_by('pk')
     try:
-        result = retire_grants(ConnectorGrant.objects.filter(subject__user_id=user_id, status=ConnectorGrant.Status.ACTIVE)
-                               .select_related('subject').order_by('pk'))
-    except Exception as exc:  # noqa: BLE001 - the password is already changed; the log names the failure
-        log.warning('Password reset: connector grants not retired: %s', type(exc).__name__)
+        result = retire_grants(grants)
+    except Exception as exc:  # noqa: BLE001 - the password is already changed; the sweep retries revoking grants
+        log.warning('Password reset: connector grants pending retirement: %s', type(exc).__name__)
         return
     if result['grants_pending']:
-        log.warning('Password reset: %d connector grants not retired.', result['grants_pending'])
+        log.warning('Password reset: %d connector grants pending retirement.', result['grants_pending'])
 
 
 @never_cache

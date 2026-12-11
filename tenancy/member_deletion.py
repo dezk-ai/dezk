@@ -192,25 +192,37 @@ def sweep(*, socket=None, limit=SWEEP_LIMIT):
 
 
 def retire_grants(grants):
-    """End each of these active connector grants; an extension may wrap ``grant.retiring`` to also revoke a grant at
-    its provider. A grant that cannot be retired stays active. Shared by the member sweep and password recovery."""
+    """End each of these active or revoking connector grants; an extension may wrap ``grant.retiring`` to also revoke
+    a grant at its provider. A grant that cannot be retired stays pending so the sweep retries it. Shared by the
+    member sweep and password recovery."""
+    from workspaces.edition import EditionRefused
     from workspaces.extensions import required_around
     from .views import revoke_token_grant
     result = {'grants_revoked': 0, 'grants_pending': 0}
     retire = required_around('grant.retiring', revoke_token_grant)
     for grant in grants:
-        done = retire(grant)
+        try:
+            done = retire(grant)
+        except EditionRefused:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one grant's failure must not skip later grants
+            log.warning('Connector grant retirement failed: %s', type(exc).__name__)
+            done = False
         result['grants_revoked' if done else 'grants_pending'] += 1
     return result
 
 
 def revoke_deleted_grants(*, limit=SWEEP_LIMIT):
-    """End each active connector grant of a deleted member (``retire_grants``); the next sweep retries a grant
-    that stays active."""
+    """End each active connector grant of a deleted member and each revoking grant awaiting retirement
+    (``retire_grants``); the next sweep retries any grant that stays unconfirmed."""
+    from django.db.models import Q
     from .models import ConnectorGrant
-    return retire_grants(ConnectorGrant.objects.filter(status=ConnectorGrant.Status.ACTIVE,
-                                                       subject__status=Membership.Status.DELETED)
-                         .select_related('subject').order_by('pk')[:limit])
+    return retire_grants(
+        ConnectorGrant.objects.filter(
+            Q(status=ConnectorGrant.Status.REVOKING)
+            | Q(status=ConnectorGrant.Status.ACTIVE, subject__status=Membership.Status.DELETED)
+        ).select_related('subject').order_by('pk')[:limit]
+    )
 
 
 def erase_deleted_member_records(*, limit=SWEEP_LIMIT):
@@ -288,7 +300,7 @@ def start_hourly_sweep(*, interval=SWEEP_SECONDS, retry=SWEEP_RETRY_SECONDS, fir
                 share_store_reconcile()
             finally:
                 close_old_connections()
-            sleep(retry if result and result.get('pending') else interval)
+            sleep(retry if result and (result.get('pending') or result.get('grants_pending')) else interval)
     thread = threading.Thread(target=loop, name='member-sweep', daemon=True)
     thread.start()
     return thread
