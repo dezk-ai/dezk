@@ -111,7 +111,8 @@ If a skill result says that the computer is off, say so plainly and tell the adm
 After a conversation reads a skill, each proposal in it shows "Prepared after reading content that others wrote" on its card.
 A proposal result with typed_confirmation needs the administrator to type that phrase on its card before Confirm. Say so plainly, with the phrase.
 A change to member roles, network access, connector tools, or who can use a connector needs this when the conversation read workspace content. A new conversation has no such mark.
-To tune a registered enabled model, call tune_model with its endpoint identifier from model_endpoints. It sends up to 6 short test prompts (capped at $1.00, may use provider credits) and changes nothing.
+To check which models need tuning, read model_endpoints and check tuning_state (tuned, recommendations, untuned, stale, or unsupported) and needs_tuning.
+To tune an untuned or changed enabled model, call tune_model with its endpoint identifier from model_endpoints, skipping models that are already tuned unless the administrator asks to re-tune them. It sends up to 6 short test prompts (capped at $1.00, may use provider credits) and changes nothing.
 To apply recommended ergonomic model settings, call propose_model_tuning with the endpoint identifier, expected_revision, and only the settings to change."""
 
 # Added to the instructions of a routine run, which only reads.

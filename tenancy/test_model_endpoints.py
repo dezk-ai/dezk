@@ -1299,15 +1299,81 @@ class ModelEndpointTransactionTests(TransactionTestCase):
                                      changes={'max_output_tokens': 16384})
         # Persisted tuning report carries onto the revised endpoint with reconciled `changed` flags,
         # and resets if the model ID changes on a later revision.
-        from .model_endpoint_tuning import last_tuning_tests, reconcile_tuning_report
+        from .model_endpoint_tuning import (
+            TUNING_SUITE_VERSION, endpoint_tuning_state, last_tuning_tests, reconcile_tuning_report,
+            tune_and_apply_model_endpoint, tuning_config_fingerprint,
+        )
+        self.assertEqual(endpoint_tuning_state(loopback, None)['status'], 'unsupported')
+        self.assertEqual(endpoint_tuning_state(remote, None)['status'], 'untuned')
+        self.assertEqual(endpoint_tuning_state(remote, capped)['status'], 'untuned')
+        self.assertEqual(endpoint_tuning_state(remote, tuned_test.generation['tuning'])['status'], 'recommendations')
         found_tests = last_tuning_tests([updated])
         self.assertIsNotNone(found_tests[updated.pk])
-        reconciled = reconcile_tuning_report(updated, found_tests[updated.pk].generation['tuning'])
+        raw_found = found_tests[updated.pk].generation['tuning']
+        self.assertEqual(raw_found['suite_version'], TUNING_SUITE_VERSION)
+        self.assertEqual(raw_found['config_fingerprint'], tuning_config_fingerprint(updated))
+        self.assertEqual(endpoint_tuning_state(updated, raw_found)['status'], 'tuned')
+        self.assertFalse(endpoint_tuning_state(updated, raw_found)['needs_tuning'])
+        # Bumping suite version or changing non-tunable settings marks the tuned model stale.
+        self.assertEqual(endpoint_tuning_state(updated, {**raw_found, 'suite_version': 0})['status'], 'stale')
+        resized = revise_model_endpoint(
+            self.admin, updated, kind=updated.kind, base_url=updated.base_url, model=updated.model,
+            context_tokens=updated.context_tokens + 4096, max_output_tokens=updated.max_output_tokens,
+            use_key=updated.key_id is not None, enabled=True, probed=False)
+        self.assertEqual(endpoint_tuning_state(resized, raw_found)['status'], 'stale')
+        self.assertTrue(endpoint_tuning_state(resized, raw_found)['needs_tuning'])
+        reconciled = reconcile_tuning_report(updated, raw_found)
         rec_strict = next(item for item in reconciled['recommendations'] if item['field'] == 'strict_tool_rules')
         self.assertEqual((rec_strict['current'], rec_strict['recommended'], rec_strict['changed']), (False, False, False))
         self.assertIn('already match all recommendations', reconciled['message'])
+        # Stale partial reports (older suite or config) return stale so outdated recommendations cannot be applied.
+        self.assertEqual(endpoint_tuning_state(resized, {**capped, 'suite_version': 0})['status'], 'stale')
+        self.assertEqual(endpoint_tuning_state(resized, {**capped, 'suite_version': TUNING_SUITE_VERSION, 'config_fingerprint': 'old'})['status'], 'stale')
+        # Auto-apply helper and POST tune?auto_apply=1 apply completed recommendations, never partial runs.
+        with override_settings(MODEL_SELECTION_REGISTRY_SOCKET='/synthetic/registry'), \
+                patch('tenancy.model_endpoints.registry_probe', return_value=reachable()), \
+                patch('tenancy.model_access.allowed', return_value=True):
+            _, after_partial, partial_applied, _ = tune_and_apply_model_endpoint(
+                self.admin, record=resized, runner=lambda *a, **k: ({'content': 'ok'}, TUNING_BUDGET_MICRO_USD))
+            self.assertEqual((after_partial.pk, partial_applied), (resized.pk, []))
+        resized_auto_report = {
+            **report,
+            'suite_version': TUNING_SUITE_VERSION,
+            'config_fingerprint': tuning_config_fingerprint(resized),
+            'recommendations': [{
+                'field': 'check_ending', 'label': 'Check before ending',
+                'current': False, 'recommended': True, 'changed': True,
+                'reason': 'Stopped early on multi-step prompt.',
+            }],
+        }
+        with override_settings(MODEL_SELECTION_REGISTRY_SOCKET='/synthetic/registry'), \
+                patch('tenancy.model_endpoints.registry_probe', return_value=reachable()), \
+                patch('tenancy.model_access.allowed', return_value=True), \
+                patch('tenancy.model_endpoint_tuning.run_tuning_probes', return_value=resized_auto_report):
+            resp_auto = self.client.post(reverse('model-endpoint-tune'), {
+                'endpoint': str(resized.pk), 'auto_apply': '1',
+            })
+            self.assertEqual(resp_auto.status_code, 302)
+            self.assertIn('Applied 1 recommended setting', notice())
+        resized = ModelEndpoint.objects.filter(organization=self.company, label='tune-remote').order_by('-revision').first()
+        self.assertTrue(resized.check_ending)
+        with override_settings(MODEL_SELECTION_REGISTRY_SOCKET='/synthetic/registry'), \
+                patch('tenancy.model_endpoints.registry_probe', return_value=reachable()), \
+                patch('tenancy.model_access.allowed', return_value=True), \
+                patch('tenancy.model_endpoint_tuning.run_tuning_probes', return_value={
+                    **report, 'suite_version': TUNING_SUITE_VERSION,
+                }):
+            resp_add_auto = self.client.post(reverse('model-endpoint-update'), {
+                'label': 'auto-tuned-new', 'kind': 'llama-server', 'base_url': 'https://gpu.example.test',
+                'model': 'qwen-auto', 'context_tokens': '32768', 'max_output_tokens': '4096',
+                'enabled': 'on', 'auto_tune': 'on',
+            })
+            self.assertEqual(resp_add_auto.status_code, 302)
+            self.assertIn('Applied 1 recommended setting', notice())
+        auto_revisions = list(ModelEndpoint.objects.filter(organization=self.company, label='auto-tuned-new').order_by('revision'))
+        self.assertEqual((len(auto_revisions), auto_revisions[-1].strict_tool_rules), (2, False))
         different_model = revise_model_endpoint(
-            self.admin, updated, kind=updated.kind, base_url=updated.base_url, model='other-model-id',
-            context_tokens=updated.context_tokens, max_output_tokens=updated.max_output_tokens,
-            use_key=updated.key_id is not None, enabled=True, probed=False)
+            self.admin, resized, kind=resized.kind, base_url=resized.base_url, model='other-model-id',
+            context_tokens=resized.context_tokens, max_output_tokens=resized.max_output_tokens,
+            use_key=resized.key_id is not None, enabled=True, probed=False)
         self.assertIsNone(last_tuning_tests([different_model])[different_model.pk])
