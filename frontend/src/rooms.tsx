@@ -19,7 +19,7 @@ import {dayLabel, stamp, timeOfDay} from './time';
 import {saidLabel, YOU} from './speaker';
 import {poll} from './polling';
 import {assistantPanel, VIEW_OPENED} from './assistant-about';
-// docs/editions.md: an extension may add its parts to the room (`room.header`) and text (`text`).
+// ADR 0303: an extension may add its parts to the room (`room.header`) and text (`text`).
 import {slotText, useSlot} from './slots';
 
 /** The places of the room where the `render` part of an extension shows. `facts` and `routine` take `dt` and `dd`
@@ -49,7 +49,7 @@ const roomPart = (place: RoomPlace, state: unknown, item: RoomItem): ReactNode =
 type Person = {handle: string; name: string; removable?: boolean};
 type RoomBot = {id: string; owner_name: string; invited_by: string; invited_by_me?: boolean; state: 'invited' | 'accepted'; bot: string; mine: boolean;
   profile: string[]; profile_version: number};
-/* ADR 0292 amendment 2026-11-17: a skill source names its file prefix and its read-only views. */
+/* #1205 (ADR 0292 amendment 2026-11-17): a skill source names its file prefix and its read-only views. */
 type View = {file: string; title: string};
 type Source = {value: string; label: string; files?: string; views?: View[]};
 export type Room = {id: string; name: string; visibility: 'company' | 'invitation'; created_by: string; joined: boolean;
@@ -111,11 +111,11 @@ async function act(url: string, csrf: string, fields: Record<string, string | st
   return response.json();
 }
 
-// Room-Console: a post's time is 24-hour in the member's zone; its day shows in a divider and in the tooltip.
+// #190 (Room-Console): a post's time is 24-hour in the member's zone; its day shows in a divider and in the tooltip.
 const when = (created: number) => timeOfDay(created * 1000);
 const bytes = (size: number) => size < 1024 ? `${size} B` : size < 1048576 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1048576).toFixed(1)} MB`;
 
-/** The skills that an agent in the room reads, with a file prefix: their files fold, their views show. */
+/** #1205: the skills that an agent in the room reads, with a file prefix: their files fold, their views show. */
 function roomSkills(room: Room, sources: Source[]): Source[] {
   const named = new Set(room.bots.filter(bot => bot.state === 'accepted').flatMap(bot => bot.profile));
   return sources.filter(source => source.files && named.has(source.value));
@@ -124,7 +124,7 @@ const viewsIn = (skills: Source[], folder?: FolderFile[]) =>
   skills.flatMap(skill => (skill.views || []).filter(view => folder?.some(file => file.name === view.file)));
 
 /** The files a post saved to the folder; a chip opens the file's preview under the post. A skill's record
- * files show as that skill's views: a member reads the pipeline, not 26 account files. */
+ * files show as that skill's views (#1205): a member reads the pipeline, not 26 account files. */
 function FileChips({post, room, token, folder, skills = []}: {post: Post; room: string; token: string; folder?: FolderFile[]; skills?: Source[]}) {
   const [open, setOpen] = useState('');
   const file = folder?.find(item => item.name === open);
@@ -187,13 +187,13 @@ function FolderEntry({file, room, token}: {file: FolderFile; room: string; token
   </li>;
 }
 
-/** A skill's record files, folded into one line of the folder that opens to the list. */
+/** #1205: a skill's record files, folded into one line of the folder that opens to the list. */
 function FolderRecords({skill, files, room, token}: {skill: Source; files: FolderFile[]; room: string; token: string}) {
   return <li className="room-folder-records"><details><summary className="small">{skill.value.slice(6)} records · {plural(files.length, 'file')}</summary>
     <ul className="room-folder">{files.map(file => <FolderEntry key={file.name} file={file} room={room} token={token}/>)}</ul></details></li>;
 }
 
-/** ADR 0292 amendment 2026-11-17: the read-only views of the room's skills, first in the panel.
+/** #1205 (ADR 0292 amendment 2026-11-17): the read-only views of the room's skills, first in the panel.
  * A view opens beside the room in the sandboxed file preview, which runs no script, and follows the folder. */
 function Views({views, room, token, folder}: {views: View[]; room: string; token: string; folder: FolderFile[]}) {
   const [open, setOpen] = useState('');
@@ -213,7 +213,7 @@ function Views({views, room, token, folder}: {views: View[]; room: string; token
 
 /* ---------- rail ---------- */
 
-/** The rail search's text, which the bots list announces (GUI sweep). */
+/** The rail search's text, which the bots list announces (GUI sweep #100). */
 function useRailFilter() {
   const [query, setQuery] = useState('');
   useEffect(() => {
@@ -242,23 +242,25 @@ function Rail({data, open, onOpen}: {data: RoomsSnapshot; open: Open; onOpen: (n
         {collapsed && waiting && <span className="bot-attention-dot" aria-hidden="true">!</span>}
         <span className="rail-section-chevron" aria-hidden="true">▾</span></button>
       <button id="new-room" className="icon" type="button" title="New room" aria-label="New room" aria-pressed={open?.kind === 'new'} onClick={() => onOpen({kind: 'new'})}>+</button></div>
-    <ul id="room-list" className="bot-list room-list" aria-label="Your rooms">
-      {mine.map(room => <li key={room.id} className="bot-rail-row">
-        <button className={'bot-item' + (open?.kind === 'room' && open.id === room.id ? ' active' : '')} type="button" data-room={room.id}
-          aria-pressed={open?.kind === 'room' && open.id === room.id} onClick={() => onOpen({kind: 'room', id: room.id})}
-          aria-label={`Room ${room.name}${attention(room) ? ' · an agent request needs you' : ''}`} data-rail-tooltip={room.name}>
-          <span className="bot-avatar-shell"><span className="avatar small room-avatar" aria-hidden="true">{roomInitials(room.name)}</span>{attention(room) && <span className="bot-attention-dot" aria-hidden="true">!</span>}</span>
-          <span className="bot-text"><span className="bot-name"><span className="bot-title">{room.name}</span></span>
-            <span className="bot-preview">{room.members.length} {room.members.length === 1 ? 'person' : 'people'}{accepted(room) ? ` · ${accepted(room)} agent${accepted(room) === 1 ? '' : 's'}` : ''}</span></span>
-        </button></li>)}
-      {joinable.length > 0 && <li className="bot-rail-row">
-        <button className={'bot-item room-browse' + (open?.kind === 'browse' ? ' active' : '')} type="button" aria-pressed={open?.kind === 'browse'} onClick={() => onOpen({kind: 'browse'})}
-          aria-label={`Join a room · ${joinable.length} open in your company`} data-rail-tooltip="Join a room">
-          <span className="bot-text"><span className="bot-name"><span className="bot-title muted">Join a room…</span></span>
-            <span className="bot-preview">{joinable.length} open in your company</span></span></button></li>}
-      {query && !mine.length && <li className="muted small rail-no-match">No rooms match.</li>}
-      {!query && !mine.length && !joinable.length && <li className="muted small room-rail-empty">No rooms yet. Press + to create one.</li>}
-    </ul>
+    {(() => {
+      const empty = !query && !mine.length && !joinable.length;
+      return <ul id="room-list" className="bot-list room-list" aria-label="Your rooms" hidden={empty}>
+        {mine.map(room => <li key={room.id} className="bot-rail-row">
+          <button className={'bot-item' + (open?.kind === 'room' && open.id === room.id ? ' active' : '')} type="button" data-room={room.id}
+            aria-pressed={open?.kind === 'room' && open.id === room.id} onClick={() => onOpen({kind: 'room', id: room.id})}
+            aria-label={`Room ${room.name}${attention(room) ? ' · an agent request needs you' : ''}`} data-rail-tooltip={room.name}>
+            <span className="bot-avatar-shell"><span className="avatar small room-avatar" aria-hidden="true">{roomInitials(room.name)}</span>{attention(room) && <span className="bot-attention-dot" aria-hidden="true">!</span>}</span>
+            <span className="bot-text"><span className="bot-name"><span className="bot-title">{room.name}</span></span>
+              <span className="bot-preview">{room.members.length} {room.members.length === 1 ? 'person' : 'people'}{accepted(room) ? ` · ${accepted(room)} agent${accepted(room) === 1 ? '' : 's'}` : ''}</span></span>
+          </button></li>)}
+        {joinable.length > 0 && <li className="bot-rail-row">
+          <button className={'bot-item room-browse' + (open?.kind === 'browse' ? ' active' : '')} type="button" aria-pressed={open?.kind === 'browse'} onClick={() => onOpen({kind: 'browse'})}
+            aria-label={`Join a room · ${joinable.length} open in your company`} data-rail-tooltip="Join a room">
+            <span className="bot-text"><span className="bot-name"><span className="bot-title muted">Join a room…</span></span>
+              <span className="bot-preview">{joinable.length} open in your company</span></span></button></li>}
+        {query && !mine.length && <li className="muted small rail-no-match">No rooms match.</li>}
+      </ul>;
+    })()}
   </>;
 }
 
@@ -301,7 +303,7 @@ function lastChange(seconds: number) {
     ? {month: 'short', day: 'numeric'} : {year: 'numeric', month: 'short', day: 'numeric'});
 }
 
-/* Rooms open to the member, as compact rows with a search and their counts (GUI sweep). */
+/* Rooms open to the member, as compact rows with a search and their counts (GUI sweep #100). */
 function Browse({data, csrf, onDone, onError}: {data: RoomsSnapshot; csrf: string; onDone: Done; onError: OnError}) {
   const [query, setQuery] = useState(''), [busy, setBusy] = useState('');
   const joinable = data.rooms.filter(room => !room.joined);
@@ -447,7 +449,7 @@ function RoutineApproval({room, item, token, sources, terms, onDone}: {room: Roo
 // ADR 0133: the routines of a room that are not ended; room_store.py ROUTINES_PER_ROOM.
 const ROUTINES_PER_ROOM = 8;
 
-/** Room-Console: the room's routines, as a pane of the room panel. */
+/** #190 (Room-Console): the room's routines, as a pane of the room panel. */
 function Routines({room, items, token, onDone}: {room: Room; items: Routine[]; token: string; onDone: (note: string) => void}) {
   const [confirm, setConfirm] = useState<string | null>(null);
   async function cancel(item: Routine) {
@@ -510,16 +512,16 @@ function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, onThrea
   const accent = useAccents();
   const token = chat.token || '';
   const [thread, setThread] = useState<Thread | null>(null);
-  // An open room file pane follows the live folder.
+  // #1165: an open room file pane follows the live folder.
   useEffect(() => { if (thread?.folder) reportRoomFolder(room.id, thread.folder.files); }, [thread, room.id]);
   const [text, setText] = useState(''), [asks, setAsks] = useState<string[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState('');
   // ADR 0178: "Ask another bot about this" quotes one posted answer to one bot.
   const [quote, setQuote] = useState<Post | null>(null);
   // ADR 0178: a phone shows the chips as an "Ask bots (n)" checklist.
   const [checklist, setChecklist] = useState(false);
-  // The answer whose "Ask another bot" menu is open, and whether the chips are the remembered choice.
+  // #190: the answer whose "Ask another bot" menu is open, and whether the chips are the remembered choice.
   const [handoff, setHandoff] = useState<string | null>(null), [remembered, setRemembered] = useState(false);
-  // The answer whose facts are open.
+  // #836: the answer whose facts are open.
   const [more, setMore] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { setThread(null); setText(''); const last = rememberedAsks(room.id); setAsks(last); setRemembered(last.length > 0);
@@ -527,7 +529,7 @@ function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, onThrea
   useEffect(() => {
     if (!data.chat) { setStatus('Chat unavailable'); return; }
     if (!token) { setStatus(chat.failed ? 'Chat access is not available for this sign-in.' : 'Opening…'); return; }
-    // A room this view already streamed that now answers "not found"
+    // Issue #96: a room this view already streamed that now answers "not found"
     // removed this member; that is said at once, not after half a minute of "Opening…".
     let stopped = false, failures = 0, missing = 0, streamed = false;
     const controller = {current: null as AbortController | null};
@@ -610,21 +612,21 @@ function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, onThrea
   const viewerName = room.members.find(person => person.handle === data.viewer)?.name;
   const named = (thread?.room.members || []).filter(person => person.name === viewerName);
   const me = named.length === 1 ? named[0].subject : null;
-  // The viewer's own bot reads "(yours)", not their own name with an apostrophe (GUI sweep).
+  // The viewer's own bot reads "(yours)", not their own name with an apostrophe (GUI sweep, #100).
   const owned = (bot: ThreadBot) => room.bots.some(item => item.id === bot.id && item.mine);
   const label = (bot: ThreadBot) => owned(bot) ? (bot.name ? `Ask ${bot.name} (yours)` : 'Ask your agent')
     : bot.name ? `Ask ${bot.name} (${bot.owner_name}'s)` : `Ask ${bot.owner_name}'s agent`;
   // A plain post that reads as a question gets no answer, so say so before it is sent.
   const unanswered = !targets.length && bots.length > 0 && text.trim().endsWith('?');
   const pendingFor = (post: string) => (thread?.pending || []).filter(item => item.post === post);
-  /* An answer reads as a message from a recognisable agent: its tile, name, whose agent and time, then the
-   * text. One line keeps what it read in view; the owner, model, state and run facts of an internal change open from that line. */
+  /* #836: an answer reads as a message from a recognisable agent: its tile, name, whose agent and time, then the
+   * text. One line keeps what it read in view; the owner, model, state and run facts of #190 open from that line. */
   const sourceNames = (families: string[]) => families.map(family => data.sources.find(source => source.value === family)?.label || family).join(', ');
   const ownerName = (bot: ThreadBot) => owned(bot) ? 'you' : bot.owner_name;
   const reachOf = (bot: ThreadBot) => room.bots.find(item => item.id === bot.id)?.profile || [];
   const tile = (bot: ThreadBot | undefined, name: string) => <span className="avatar small room-tile" aria-hidden="true"
     data-accent={bot ? accent(bot.bot) : undefined}><BotIcon icon={bot?.icon} name={name}/></span>;
-  /* An internal issue, second pass (owner, 2026-11-05): an answer shows nothing for the usual case, a room-only answer to the
+  /* #836, second pass (owner, 2026-11-05): an answer shows nothing for the usual case, a room-only answer to the
    * viewer's own question. A marker names the sources of a sourced answer, and the owner of another member's agent. */
   const whose = (bot?: ThreadBot) => !bot ? "A former member's agent" : owned(bot) ? '' : `${bot.owner_name}'s agent`;
   const sourced = (text: string) => <span className="room-reach sourced" title="This answer could use sources beyond the room"><span aria-hidden="true">◆</span> {text}</span>;
@@ -682,8 +684,8 @@ function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, onThrea
         <p className="muted small">{slotText('rooms.handoff-help', 'The agent gets this answer as quoted text. An agent never asks another agent.')}</p></div>}
     </article>;
   };
-  // A post that arrived in the last few seconds flashes once when it is drawn.
-  // Room-Console: a post in the thread has its time and author in a left column; an answer
+  // #186: a post that arrived in the last few seconds flashes once when it is drawn.
+  // #190 (Room-Console): a post in the thread has its time and author in a left column; an answer
   // inside a question's group keeps them on its own line.
   const stamped = (created: number) => <time className="muted small num" dateTime={new Date(created * 1000).toISOString()}
     title={stamp(created * 1000)}>{when(created)}</time>;
@@ -752,7 +754,7 @@ function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, onThrea
       {invitations.map(bot => <InvitationCard key={bot.id} room={room} bot={bot} data={data} csrf={csrf} token={chat.token} onDone={onDone} onError={onError}/>)}
       <div ref={end}/>
     </section>
-    {/* A press on a control keeps the text box's focus, so a phone keeps its keyboard and the bottom tabs stay hidden. */}
+    {/* A press on a control keeps the text box's focus, so a phone keeps its keyboard and the bottom tabs stay hidden (#166). */}
     <form id="room-composer" className={'composer room-composer' + (targets.length ? ' asking' : '')} onSubmit={e => { e.preventDefault(); void send(); }}
       onMouseDown={e => { if (document.activeElement?.id === 'room-text' && (e.target as Element).closest('button, .room-ask-option')) e.preventDefault(); }}>
       {quote && <div className="room-quote-draft small" role="status"><span>Asking about {quote.author_name}'s answer: choose one agent.</span>
@@ -796,7 +798,7 @@ function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, onThrea
 /* ---------- right panel ---------- */
 type Shared = {thread: Thread | null; token: string; state: unknown};
 
-/* A section of the room panel. The conversation comes first, so a section with nothing in it starts folded;
+/* #836: a section of the room panel. The conversation comes first, so a section with nothing in it starts folded;
  * its heading keeps the count. React sets `open` only when the value changes, so a member's own fold stays. */
 function Pane({label, title, icon, meta, open, className = '', children}: {label: string; title: string; icon: PaneIconName | PaneIconDrawn; meta?: ReactNode; open: boolean; className?: string; children: ReactNode}) {
   return <section className={'room-panel-section room-pane ' + className} aria-label={label} data-tone={paneIcon(icon).tone}>
@@ -839,12 +841,12 @@ function Panel({room, data, csrf, names, shared, onDone, onError, onLeft, onStat
   const addable = (ownBots.list || []).filter(bot => !inRoom.has(bot.id));
   useEffect(() => { setOwn(addable.length === 1 ? addable[0].id : ''); }, [self, ownBots.list]);
   return <div className="room-panel">
-    {/* The top bar names the room; the panel says only who may join and who made it. */}
+    {/* #836: the top bar names the room; the panel says only who may join and who made it. */}
     <p className="room-panel-head muted small">{room.visibility === 'company' ? 'Open to the company' : 'Invitation only'} · by {room.created_by}</p>
 
     {views.length > 0 && <Views views={views} room={room.id} token={shared.token} folder={folder}/>}
 
-    {/* Room-Console: the viewer's answers that wait for review here; each opens its card in the conversation. */}
+    {/* #190 (Room-Console): the viewer's answers that wait for review here; each opens its card in the conversation. */}
     {mine.length > 0 && <section className="room-panel-section room-pane room-reviews" aria-label="Your reviews in this room" data-tone="rose">
       <h4 className="room-pane-head"><PaneIcon name="reviews"/>Your reviews <span className="room-pane-meta muted num">{mine.length} waiting</span></h4>
       <ul>{mine.map(item => <li key={item.turn}><span className="small">{item.bot_name}'s answer · {plural((item.audience || []).length, 'person', 'people')} would see it</span>
@@ -961,7 +963,7 @@ function BotCard({bot, name, data, run, sourceLabel, room, shared, onError}: {bo
       {live?.turns_limit ? <span className="room-turns-meter" aria-hidden="true" data-accent={accent(bot.bot)}
         data-near={(live.turns_used ?? 0) >= live.turns_limit * 0.8 || undefined}>
         <span style={{width: `${Math.min(100, Math.round(100 * (live.turns_used ?? 0) / live.turns_limit))}%`}}/></span> : null}
-      {/* One control per agent, in place of three loose actions. */}
+      {/* #836: one control per agent, in place of three loose actions. */}
       {bot.mine && <details className="room-bot-manage"><summary className="small">Manage</summary>
         <div className="room-bot-actions">
           {data.sources.length > 0 && <button type="button" className="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Done' : 'Sources…'}</button>}
@@ -1031,7 +1033,7 @@ function ContextEditor({bot, room, shared, onError}: {bot: RoomBot; room: Room; 
   </div>;
 }
 
-/* Room-Console: the breadcrumb row's facts: people, bots, who may join, and the viewer's reviews here. */
+/* #190 (Room-Console): the breadcrumb row's facts: people, bots, who may join, and the viewer's reviews here. */
 function RoomFacts({room, thread}: {room: Room; thread: Thread | null}) {
   const bots = room.bots.filter(bot => bot.state === 'accepted').length;
   const reviews = (thread?.pending || []).filter(item => item.state === 'consent' && item.answer !== undefined).length;
@@ -1056,7 +1058,7 @@ function RoomShell({initial, csrf, targets}: {initial: RoomsSnapshot; csrf: stri
   const [shared, setShared] = useState<Shared>({thread: null, token: '', state: null});
   const onThread = useCallback((thread: Thread | null, token: string, state: unknown) => setShared({thread, token, state}), []);
   // A room in the route reopens on reload; the route follows the open room
-  // without a history entry (GUI sweep).
+  // without a history entry (GUI sweep #100).
   const [open, setOpen] = useState<Open>(() => {
     const linked = parseRoute(location.hash).room;
     return linked && initial.rooms.some(item => item.id === linked && item.joined) ? {kind: 'room', id: linked} : null;
@@ -1066,7 +1068,7 @@ function RoomShell({initial, csrf, targets}: {initial: RoomsSnapshot; csrf: stri
     if (next !== location.hash.replace(/^#/, '')) history.replaceState(null, '', next ? '#' + next : location.pathname + location.search);
   }, [open]);
   const [notice, setNotice] = useState('');
-  // The room's facts sit in the chat header, after its name; on a phone, under it.
+  // #190: the room's facts sit in the chat header, after its name; on a phone, under it.
   const head = document.querySelector<HTMLElement>('#overview .chat-head-sub');
   const [problem, setProblem] = useState<{text: string} | null>(null);
   const room = open?.kind === 'room' ? data.rooms.find(item => item.id === open.id && item.joined) || null : null;
@@ -1076,7 +1078,7 @@ function RoomShell({initial, csrf, targets}: {initial: RoomsSnapshot; csrf: stri
       if (response.ok) setData(await response.json());
     } catch { /* the next poll tries again */ }
   }, []);
-  // A minute keeps an idle page cheap; a rooms notice reads at once and the
+  // A minute keeps an idle page cheap (#482); a rooms notice reads at once and the
   // timer becomes a safety net (ADR 0225).
   useEffect(() => {
     const poller = poll(refresh, {intervalMs: accountInterval(60_000), firstMs: 60_000, wakeOnShow: false, wakeOnFocus: false});
@@ -1103,7 +1105,7 @@ function RoomShell({initial, csrf, targets}: {initial: RoomsSnapshot; csrf: stri
     const roomPanel = open.kind === 'room' && room !== null;
     for (const id of BOT_PANEL) { const element = document.getElementById(id); if (element) element.hidden = roomPanel ? true : element.hidden; }
     targets.panel.hidden = !roomPanel;
-    // A phone opens the room on its conversation; the panel would cover it, and ▥ shows it (ADR 0178).
+    // A phone opens the room on its conversation; the panel would cover it, and ▥ shows it (ADR 0178, #166).
     // The owner (2026-11-16): the panel opens through the app's own state. A class added here behind React's back
     // stayed beside panel-hidden, so Hide could not close the panel and it covered the panes.
     // Only when a room opens: this effect runs again on each room update, which must not undo the member's Hide.
@@ -1176,7 +1178,7 @@ function RoomShell({initial, csrf, targets}: {initial: RoomsSnapshot; csrf: stri
   </>;
 }
 
-/* A room's icon is its initials (the first letters of its first two words), so a folded strip tells rooms apart. */
+/* #907: a room's icon is its initials (the first letters of its first two words), so a folded strip tells rooms apart. */
 export const roomInitials = (name: string) => ((name.match(/[\p{L}\p{N}]+/gu) || ['#']).slice(0, 2).map(word => [...word][0]).join('') || '#').toUpperCase();
 
 export function mountRoomShell(targets: Targets, snapshot: RoomsSnapshot, csrf: string) {

@@ -489,12 +489,13 @@ export function startChat(page: ChatPage) {
     try {
       const items = await request('bot_skills', {bot});
       if (attempt === epoch && !stopped && serial === skillRead && selection === selectedSkillRead
-          && bot === currentBot && Array.isArray(items)) {
-        skillsView?.bot(bot, true, items as Skill[]);
-        publishSkillCommands({selected: items as Skill[]});
-        if (await repairSelections(bot, items)) void refreshSelectedSkills(attempt, bot, serial, showFailure);
+          && bot === currentBot) {
+        const list = Array.isArray(items) ? items as Skill[] : [];
+        skillsView?.bot(bot, true, list);
+        publishSkillCommands({selected: list});
+        if (await repairSelections(bot, list)) void refreshSelectedSkills(attempt, bot, serial, showFailure);
         else {
-          const updates = await skillUpdates(items as Skill[]);
+          const updates = await skillUpdates(list);
           if (attempt === epoch && !stopped && selection === selectedSkillRead && bot === currentBot) {
             skillUpdateTargets = updates;
             skillsView?.updates([...updates.keys()]);

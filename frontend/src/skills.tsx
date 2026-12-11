@@ -271,7 +271,11 @@ function AgentSkills({bot, selected, updates, actions, control}: {bot: string; s
     {failed && <p role="status">Skills Hub is unavailable, so only this agent's skills are listed.</p>}
     {personalFailed && <p role="status">Your own skills could not be loaded.</p>}
     <ul className="agent-skill-list">
-      {selected === null ? <li className="muted">Loading…</li>
+      {selected === null ? <li className="skel-region"><span className="visually-hidden" role="status">Loading…</span>
+          {[0, 1, 2].map(i => <div key={i} className="skel-row" aria-hidden="true">
+            <span className="skel-bar" style={{width: `${50 + i * 12}%`}}/>
+            <span className="skel-bar sm" style={{width: '75%'}}/>
+          </div>)}</li>
         : rows.length === 0 ? <li className="muted">{onOnly ? (lowered ? 'None of the skills that are on match. Choose All to search every skill.'
           : 'No skills are on for this agent. Choose All to add one.') : lowered ? 'No matching skills.'
           : view === 'platform' ? 'No Platform skills to show.' : 'No skills to show.'}</li>
@@ -299,7 +303,7 @@ function AgentSkills({bot, selected, updates, actions, control}: {bot: string; s
             <span className="agent-skill-switch-track" aria-hidden="true"><span className="agent-skill-switch-knob"/></span>
             <span className="agent-skill-switch-state">{row.on ? 'On' : 'Off'}</span></button>}
           {reading?.key === key && <div className="agent-skill-body">{reading.failed ? <p role="status">This skill's text is unavailable. Try again.</p>
-            : reading.text === null ? <p className="muted small">Loading…</p>
+            : reading.text === null ? <div className="skel-region"><span className="visually-hidden" role="status">Loading…</span><span className="skel-bar" style={{width: '70%'}} aria-hidden="true"/><span className="skel-bar sm" style={{width: '50%'}} aria-hidden="true"/></div>
             : <><p className="muted small">Skill text does not change your company's rules.</p><pre tabIndex={0}>{reading.text}</pre></>}</div>}
         </li>; })}
     </ul>

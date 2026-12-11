@@ -5,6 +5,7 @@
  * bordered, so both read as buttons (owner, 2026-10-23).
  * The browser's own confirm() is not used: it blocks the page and looks unlike the app. */
 import {useEffect, useRef, useState, type ReactNode} from 'react';
+import {createPortal} from 'react-dom';
 
 type Props = {
   /** The trigger's text, e.g. "Delete". */
@@ -32,10 +33,14 @@ type Props = {
   id?: string;
   /** The accessible name of the question's group; "Confirm" when omitted. */
   groupLabel?: string;
+  /** Optional headline shown above the question in modal mode. */
+  heading?: string;
+  /** Render the confirmation as a centered modal pop-up instead of replacing the trigger in place. */
+  modal?: boolean;
 };
 
 export function ConfirmButton({label, question, confirm, cancel = 'Keep', onConfirm, submit, className = 'secondary',
-  title, ariaLabel, disabled, danger, id, initiallyOpen = false, groupLabel = 'Confirm', wait = false}: Props) {
+  title, ariaLabel, disabled, danger, id, initiallyOpen = false, groupLabel = 'Confirm', wait = false, heading, modal = false}: Props) {
   const [asking, setAsking] = useState(initiallyOpen);
   const [pending, setPending] = useState(false);
   const yes = useRef<HTMLButtonElement>(null);
@@ -45,8 +50,9 @@ export function ConfirmButton({label, question, confirm, cancel = 'Keep', onConf
     if (asking) yes.current?.focus();
     else if (returnFocus.current) {returnFocus.current = false; trigger.current?.focus();}
   }, [asking]);
-  if (!asking) return <button ref={trigger} id={id} type="button" className={className} title={title} aria-label={ariaLabel}
+  const triggerButton = <button ref={trigger} id={id} type="button" className={className} title={title} aria-label={ariaLabel}
     disabled={disabled} onClick={() => setAsking(true)}>{label}</button>;
+  if (!asking) return triggerButton;
   const keep = () => {if (pending) return; returnFocus.current = true; setAsking(false);};
   const run = () => {
     const result = onConfirm?.();
@@ -54,6 +60,38 @@ export function ConfirmButton({label, question, confirm, cancel = 'Keep', onConf
     setPending(true);
     result.then(() => setAsking(false), () => undefined).finally(() => setPending(false));
   };
+  if (modal) {
+    const submitForm = () => {
+      const form = trigger.current?.form;
+      if (form && submit) {
+        if (submit.name) {
+          const input = document.createElement('input');
+          input.type = 'hidden'; input.name = submit.name; input.value = submit.value ?? '';
+          form.appendChild(input);
+        }
+        setAsking(false);
+        form.requestSubmit();
+        return;
+      }
+      if (!pending) run();
+    };
+    return <>
+      {triggerButton}
+      {createPortal(<div className="confirm-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) keep(); }}
+        onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); keep(); } }}>
+        <div className="room-confirm confirm-modal" role="dialog" aria-modal="true" aria-label={heading || groupLabel}>
+          {heading && <h3 className="confirm-modal-title">{heading}</h3>}
+          <p className="confirm-modal-question">{question}</p>
+          <div className="confirm-modal-actions">
+            <button ref={yes} type="button"
+              className={danger ? 'secondary small-button danger' : 'small-button'} disabled={disabled || pending}
+              onClick={submit ? submitForm : () => { if (!pending) run(); }}>{confirm}</button>
+            <button type="button" className="secondary small-button" disabled={pending} onClick={keep}>{cancel}</button>
+          </div>
+        </div>
+      </div>, document.body)}
+    </>;
+  }
   return <span className="room-confirm" role="group" aria-label={groupLabel}
     onKeyDown={event => {if (event.key === 'Escape') {event.stopPropagation(); keep();}}}>
     <span className="small">{question}</span>

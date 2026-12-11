@@ -1,6 +1,7 @@
 import {createRoot} from 'react-dom/client';
 import {useState} from 'react';
 import {AudienceFieldset, Csrf} from './form-fields';
+import {JsonCodeEditor} from './code-editor';
 
 type Tool = {name: string; action_class: string};
 type Row = {name: string; version: string; description: string; revision: number; enabled: boolean; digest: string;
@@ -18,7 +19,7 @@ function Surface({data, row, csrf}: {data: PluginSnapshot; row?: Row; csrf: stri
   return <>
     <Csrf value={csrf}/>
     <label htmlFor={`company-plugin-tools-${id}`}>Tools the plugin registers (JSON)</label>
-    <textarea id={`company-plugin-tools-${id}`} name="tools" rows={8} maxLength={65536} defaultValue={row ? row.tools_json : ''} placeholder={TOOLS_PLACEHOLDER}/>
+    <JsonCodeEditor id={`company-plugin-tools-${id}`} name="tools" rows={8} maxLength={65536} defaultValue={row ? row.tools_json : ''} placeholder={TOOLS_PLACEHOLDER} filename="tools.json"/>
     <p className="muted small">Declare every tool with its exact parameter schema. Its <code>action_class</code> decides review: <code>shell</code> tools are reviewed like terminal commands; <code>guest-local</code> tools are not reviewed and must stay inside the agent's computer. A tool the plugin registers but you did not declare unloads the plugin.</p>
     <fieldset><legend>Hooks the plugin registers</legend>
       {data.hooks.map(hook => <label className="check" key={hook}><input type="checkbox" name="hooks" value={hook} defaultChecked={row?.hooks.includes(hook)}/> {hook}</label>)}

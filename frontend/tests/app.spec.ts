@@ -14046,8 +14046,8 @@ test(`command outcomes and inline confirmation buttons are readable and look lik
   // The /new question near the composer: a filled confirming button and a bordered cancelling one.
   await page.locator('#chat-text').fill('');
   await page.locator('#reset-bot-context').click();
-  const ask = page.locator('#chat-form .room-confirm');
-  await expect(ask).toContainText("The agent starts fresh. This conversation moves to the agent's Past conversations, where you can reopen it.");
+  const ask = page.locator('.room-confirm');
+  await expect(ask).toContainText('This chat will be archived.');
   const yes = ask.getByRole('button', {name: 'Start new conversation'}), keep = ask.getByRole('button', {name: 'Keep conversation'});
   const filled = await looks(yes), bordered = await looks(keep);
   expect(filled.filled, `${theme} Start new conversation fill`).toBe(true);

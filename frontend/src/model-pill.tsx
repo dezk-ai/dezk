@@ -2,7 +2,8 @@
  * among the models their groups allow. The server rechecks every pick and the published
  * model settings apply it from that bot's next turn, in chats, routines and rooms; a pick
  * the groups no longer allow falls back to the default. */
-import {Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {createPortal} from 'react-dom';
 import {pageCsrf as csrf} from './client';
 import {ModelLogo} from './model-logo';
 import {pollVisible} from './polling';
@@ -13,13 +14,13 @@ import {useSlot, extensionText} from './slots';
 /** The server may send more entries for a model and for a picker; only an extension reads them, through the
  * `model.badge` entries below. */
 export type ModelChoice = {key: string; label: string; name?: string; model?: string; rates: {input: number; output: number} | null;
-  // Whether a member can choose an effort on this model.
+  // #1086: whether a member can choose an effort on this model.
   effort?: boolean;
-  // The cost tier, "$" to "$$$$", from the rate the company pays; '' when not metered.
+  // #1354: the cost tier, "$" to "$$$$", from the rate the company pays; '' when not metered.
   tier?: string};
 export type ModelPicker = {bot: string; choices: ModelChoice[]; current: string; current_label?: string; current_model?: string; current_tier?: string;
   default: string; choice: string; choice_dropped: boolean; no_model?: string;
-  // The bot's own effort, the levels its current model accepts, and the model's own setting.
+  // #984: the bot's own effort, the levels its current model accepts, and the model's own setting.
   effort?: string; efforts?: string[]; effort_default?: string; effort_dropped?: boolean};
 /** Effort level names, shared by Admin › Models and each agent's settings. */
 export {EFFORT_NAMES};
@@ -27,7 +28,7 @@ export {EFFORT_NAMES};
 const API = '/account/model/api/';
 const REFRESH_MS = 60_000;
 // The CSRF cookie is HttpOnly, so the token comes from the page.
-/** The cost tier, then the estimated dollars per million tokens, input and output; "not metered" without rates. */
+/** The cost tier (#1354), then the estimated dollars per million tokens, input and output; "not metered" without rates. */
 export function rateText(rates: ModelChoice['rates'], tier?: string) {
   if (!rates) return 'not metered';
   const usd = (micro: number) => '$' + (micro / 1e6).toFixed(micro % 1e6 ? 2 : 0);
@@ -143,14 +144,14 @@ function usePicker(bot: string | null) {
   return {value, busy, error, pick, pending: pending?.bot === bot ? pending.key : null};
 }
 
-/** The agent's effort among the levels its model accepts, as part of the Edit agent draft.
+/** #984 and #1543: the agent's effort among the levels its model accepts, as part of the Edit agent draft.
  * '' keeps the model's setting; undefined in the draft means unchanged. */
 function EffortField({value, draft, change, disabled}: {value: ModelPicker; draft: ModelDraft; change: (draft: ModelDraft) => void; disabled: boolean}) {
   const dropped = value.effort_dropped ? <p className="muted small" role="status">This agent's effort is not available on this model, so it uses the model's setting.</p> : null;
   if (draft.model !== undefined && draft.model !== value.current)
     return <p className="small effort-fixed"><span className="muted">Effort</span> Choose it after you save the new model.</p>;
   const levels = value.efforts ?? [];
-  // A model with one level or none says so in one line; the models that take an effort are behind a disclosure.
+  // #1086: a model with one level or none says so in one line; the models that take an effort are behind a disclosure.
   if (levels.length < 2) {
     const others = value.choices.filter(choice => choice.effort && choice.key !== value.current).map(choice => choice.name || choice.label);
     const fixed = levels[0] || value.effort_default || '';
@@ -206,7 +207,7 @@ export function useBotPicker(bot: string): ModelPicker | undefined {
   useEffect(() => watchPicker(bot), [bot]);
   return value;
 }
-/** docs/editions.md: an extension may show a badge of a model. A `model.badge` entry gives one render and one text, and
+/** ADR 0303 (#1412): an extension may show a badge of a model. A `model.badge` entry gives one render and one text, and
  * each takes the model as the server sent it (a model of a list, a model of a page, or the picker of an agent for its
  * current model) and the place of the page. The open pages read no entry of the model, and the open edition has no
  * badge entry, so each place shows nothing.
@@ -252,7 +253,7 @@ export function ModelPill() {
   // ADR 0202: /model opens this picker; the detail says whether a picker answered.
   useEffect(() => {
     const opened = (event: Event) => {
-      // /model names a missing model instead of saying there is no other model.
+      // Issue #572: /model names a missing model instead of saying there is no other model.
       if (value && !value.current && value.choices.length < 2) (event as CustomEvent<{missing?: boolean}>).detail.missing = true;
       if (!value || value.choices.length < 2) return;
       (event as CustomEvent<{opened: boolean}>).detail.opened = true;
@@ -285,13 +286,13 @@ export function ModelPill() {
         </label>)}</div>
       {pending && <p role="status">Saving model choice…</p>}
       {error && <p role="alert">{error}</p>}
-      {/* docs/editions.md (amendment of 2026-11-26): an extension may add a note under the choices; the open edition has none. */}
+      {/* ADR 0303 (amendment of 2026-11-26): an extension may add a note under the choices; the open edition has none. */}
       {extensionText('model.picker-note') && <p className="muted">{extensionText('model.picker-note')}</p>}
     </div>}
   </span>;
 }
 
-/** The model and effort a member chose in Edit agent and has not saved; undefined is unchanged. */
+/** #1543: the model and effort a member chose in Edit agent and has not saved; undefined is unchanged. */
 export type ModelDraft = {model?: string; effort?: string};
 /** Whether a draft changes the agent's saved model or effort. */
 export function modelDraftChanged(bot: string, draft: ModelDraft) {
@@ -318,14 +319,183 @@ export async function saveModelDraft(bot: string, draft: ModelDraft) {
     await postPicker(bot, {effort: draft.effort}, 'The effort was not changed.');
 }
 
-/** What Edit agent and /model say when the agent's model does not resolve. */
+/** Issue #572: what Edit agent and /model say when the agent's model does not resolve. */
 export const NO_WORKING_MODEL = 'This agent has no working model. A company admin can change the company model in Admin › Models, or allow more models in People › Groups.';
 
-/** The Model section of Edit agent: the list, one line of facts, and the effort. Changes go into the draft. */
+/** Score and sort model choices by search query (best matches first; non-matches dimmed below, zero height shift). */
+export function rankModelChoices(choices: ModelChoice[], query: string): {item: ModelChoice; matched: boolean}[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return choices.map(item => ({item, matched: true}));
+  const score = (item: ModelChoice) => {
+    const name = (item.name || item.label || '').toLowerCase();
+    const id = `${item.model || ''} ${item.key}`.toLowerCase();
+    if (name.startsWith(q)) return 4;
+    if (name.includes(' ' + q) || name.includes('-' + q) || name.includes('.' + q)) return 3;
+    if (name.includes(q)) return 2;
+    if (id.includes(q)) return 1;
+    return 0;
+  };
+  return choices
+    .map((item, index) => ({item, index, s: score(item)}))
+    .sort((a, b) => b.s - a.s || a.index - b.index)
+    .map(({item, s}) => ({item, matched: s > 0}));
+}
+
+/** Custom model selector matching the PromptBar picker (logo, gliding hover highlight, rates, portal positioning). */
+export function ModelSelect({
+  picker,
+  value,
+  disabled = false,
+  ariaLabel,
+  title,
+  placeholder = 'Choose a model',
+  onChange,
+}: {
+  picker: ModelPicker;
+  value: string;
+  disabled?: boolean;
+  ariaLabel: string;
+  title?: string;
+  placeholder?: string;
+  onChange: (key: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [hovered, setHovered] = useState<number | null>(null);
+  const [box, setBox] = useState<{top: number; height: number} | null>(null);
+  const [pos, setPos] = useState<{left: number; width: number; top?: number; bottom?: number}>({left: 0, width: 260, top: 0});
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const choices = picker.choices;
+  const q = query.trim().toLowerCase();
+  const ranked = rankModelChoices(choices, query);
+  const selected = choices.find(item => item.key === value) ?? null;
+  const selectedRankedIndex = ranked.findIndex(entry => entry.item.key === value);
+  const activeIndex = hovered !== null && hovered < ranked.length
+    ? hovered
+    : (q ? 0 : (selectedRankedIndex >= 0 ? selectedRankedIndex : 0));
+
+  useLayoutEffect(() => {
+    if (!open || !ranked.length) { setBox(null); return; }
+    const target = rowRefs.current[activeIndex];
+    if (target) setBox({top: target.offsetTop, height: target.offsetHeight});
+    else setBox(null);
+  }, [open, activeIndex, ranked.length, q]);
+
+  useLayoutEffect(() => {
+    if (open && listRef.current) listRef.current.scrollTop = 0;
+  }, [open, q]);
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) return;
+    const place = () => {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const estimatedH = Math.min(195, choices.length * 46 + 52);
+      const fitsBelow = rect.bottom + 6 + estimatedH <= window.innerHeight - 12;
+      const width = Math.max(rect.width, 250);
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+      setPos({
+        left,
+        width,
+        ...(fitsBelow ? {top: rect.bottom + 6} : {bottom: window.innerHeight - rect.top + 6}),
+      });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open, choices.length]);
+
+  useEffect(() => {
+    if (!open) { setHovered(null); setQuery(''); return; }
+    requestAnimationFrame(() => searchRef.current?.focus());
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); setOpen(false); triggerRef.current?.focus(); }
+      else if (event.key === 'ArrowDown' && ranked.length) { event.preventDefault(); setHovered(prev => ((prev ?? (selectedRankedIndex >= 0 ? selectedRankedIndex : -1)) + 1) % ranked.length); }
+      else if (event.key === 'ArrowUp' && ranked.length) { event.preventDefault(); setHovered(prev => ((prev ?? (selectedRankedIndex >= 0 ? selectedRankedIndex : 0)) - 1 + ranked.length) % ranked.length); }
+      else if (event.key === 'Enter' && ranked[activeIndex]) { event.preventDefault(); onChange(ranked[activeIndex].item.key); setOpen(false); triggerRef.current?.focus(); }
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open, activeIndex, ranked, selectedRankedIndex, onChange]);
+
+  return <div className="model-select">
+    <button ref={triggerRef} type="button" className={'model-select-trigger' + (open ? ' is-open' : '')}
+      disabled={disabled} aria-label={ariaLabel} title={title} aria-haspopup="listbox" aria-expanded={open}
+      onClick={() => setOpen(v => !v)}>
+      {selected ? <>
+        <PickerModelLogo picker={picker} modelKey={selected.key}/>
+        <span className="model-select-label">
+          <span className="model-select-name">{selected.name || selected.label}</span>
+          {selected.key === picker.default && <span className="model-select-default">default</span>}
+          <Badge model={selected} place="compact"/>
+        </span>
+        {selected.tier && <span className="model-select-tier num">{selected.tier}</span>}
+      </> : <span className="model-select-placeholder">{placeholder}</span>}
+      <svg className={'model-select-chev' + (open ? ' is-open' : '')} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m6 9 6 6 6-6"/>
+      </svg>
+    </button>
+    {open && typeof document !== 'undefined' && createPortal(
+      <div ref={menuRef} className="model-select-menu" role="listbox" aria-label={ariaLabel}
+        style={{left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom}}>
+        {choices.length > 5 && <div className="model-picker-search">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+          </svg>
+          <input ref={searchRef} type="search" value={query} aria-label="Search models" placeholder="Search models…"
+            onChange={e => { setQuery(e.target.value); setHovered(e.target.value.trim() ? 0 : null); }}/>
+        </div>}
+        <div ref={listRef} className="model-select-list" onMouseLeave={() => setHovered(null)}>
+          {box && <div className="model-select-highlight" aria-hidden="true" style={{transform: `translateY(${box.top}px)`, height: box.height}}/>}
+          {ranked.map(({item, matched}, idx) => {
+            const isCurrent = item.key === value;
+            return <button key={item.key} ref={el => { rowRefs.current[idx] = el; }} type="button" role="option"
+              aria-selected={isCurrent} className={'model-select-option' + (isCurrent ? ' is-selected' : '') + (!matched ? ' is-dimmed' : '')}
+              onMouseEnter={() => setHovered(idx)}
+              onClick={() => { onChange(item.key); setOpen(false); triggerRef.current?.focus(); }}>
+              <PickerModelLogo picker={picker} modelKey={item.key}/>
+              <span className="model-select-option-body">
+                <span className="model-select-option-top">
+                  <span className="model-select-option-name">{item.name || item.label}</span>
+                  {item.key === picker.default && <span className="model-select-default">default</span>}
+                  <Badge model={item} place="compact"/>
+                </span>
+                <span className="model-select-option-meta num">{rateText(item.rates, item.tier)}</span>
+              </span>
+              <span className={'model-select-check' + (isCurrent ? ' on' : '')} aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+              </span>
+            </button>;
+          })}
+        </div>
+      </div>,
+      document.body,
+    )}
+  </div>;
+}
+
+/** The Model section of Edit agent (#1543): the list, one line of facts, and the effort. Changes go into the draft. */
 export function BotModelField({bot, draft, change, disabled}: {bot: string; draft: ModelDraft; change: (draft: ModelDraft) => void; disabled: boolean}) {
   const value = useBotPicker(bot) ?? null;
   if (!value) return null;
-  // An unavailable model is when the field matters most; it names the state and who can fix it.
+  // Issue #572: an unavailable model is when the field matters most; it names the state and who can fix it.
   if (!value.current && !value.choices.length) return <div className="bot-model-field">
     <p className="small">No working model</p>
     <p className="muted small" role="status">{NO_WORKING_MODEL}</p>
@@ -343,12 +513,11 @@ export function BotModelField({bot, draft, change, disabled}: {bot: string; draf
     <EffortField value={value} draft={draft} change={change} disabled={disabled}/>
   </div>;
   return <div className="bot-model-field">
-    <span className="model-picker-line"><PickerModelLogo picker={value} modelKey={chosen}/><select aria-label="Model for this agent" value={chosen} disabled={disabled}
+    <ModelSelect picker={value} value={chosen} disabled={disabled}
+      ariaLabel="Model for this agent"
       title="Among the models your groups allow. It applies from this agent's next turn, in chats, routines and rooms."
-      onChange={event => change({model: event.target.value})}>
-      {!chosen && <option value="" disabled>No working model: choose one</option>}
-      {value.choices.map(item => <option key={item.key} value={item.key}>{optionText(item, value.default)}</option>)}
-    </select></span>
+      placeholder="No working model: choose one"
+      onChange={key => change({model: key})}/>
     {facts}
     {!value.current && !draft.model && <p className="muted small" role="status">This agent has no working model. Choose one here.</p>}
     {value.choice_dropped && <p className="muted small" role="status">{DROPPED}</p>}

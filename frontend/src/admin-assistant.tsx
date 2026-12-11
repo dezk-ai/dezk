@@ -10,6 +10,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {createPortal, flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {Answer} from './turn';
+import {ConfirmButton} from './confirm';
 import {NavIcon} from './nav-icons';
 import {pageCsrf as csrf, sleep} from './client';
 import {AssistantAbout, AssistantIntro, assistantPanel, chooseAssistantBot, useAssistantBot, useAssistantPageLink, modelSentence, useAssistantPanel, VIEW_OPENED} from './assistant-about';
@@ -25,8 +26,8 @@ import type {Bootstrap} from './app';
 
 // `at`: when the message was written, for the speaker line; older messages have none.
 type Message = {role: 'user' | 'assistant'; text: string; at?: string};
-// The areas the server says the administrator's current capabilities admit, for the starter prompts.
-// docs/editions.md (amendment of 2026-11-26): an area of an extension comes from its `assistant.starter` entry, with its starter and its name.
+// Issue #236: the areas the server says the administrator's current capabilities admit, for the starter prompts.
+// ADR 0303 (amendment of 2026-11-26): an area of an extension comes from its `assistant.starter` entry, with its starter and its name.
 type Area = 'people' | 'groups' | 'company_model' | 'catalog' | 'network' | 'models' | 'access' | 'computer_sizes'
   | 'security' | 'announcements' | (string & {});
 // `running`: a turn is still running model rounds for this conversation, in this tab or another.
@@ -47,23 +48,23 @@ const ABOUT = 'admin-assistant-about';
 // tenancy/admin_assistant.py RETENTION: a conversation is deleted 30 days after its last change.
 const RETENTION_DAYS = 30;
 type Starter = {area: Area; label: string; prompt: string};
-/** docs/editions.md (amendment of 2026-11-26): the starters of the areas of an extension, each with the plain name of its area. */
+/** ADR 0303 (amendment of 2026-11-26): the starters of the areas of an extension, each with the plain name of its area. */
 const extensionStarters = () => useSlot('assistant.starter')
   .flatMap(entry => entry.data ? [entry.data as Starter & {name: string}] : []);
-// One starter prompt for each area in scope. A chip fills the composer and never sends.
+// Issue #236: one starter prompt for each area in scope. A chip fills the composer and never sends.
 const starters = (): Starter[] => [
   {area: 'people', label: 'Pending invitations', prompt: 'Who has a pending invitation?'},
   {area: 'people', label: 'Invite people', prompt: 'Invite these people as members: '},
   {area: 'groups', label: 'Groups and their models', prompt: 'List our groups and the models each group can use.'},
   {area: 'company_model', label: 'Company model', prompt: 'Which model does the company use, and what are the choices?'},
-  // docs/editions.md (amendment of 2026-11-26): the starter prompts of the areas of an extension.
+  // ADR 0303 (amendment of 2026-11-26): the starter prompts of the areas of an extension.
   ...extensionStarters(),
   {area: 'catalog', label: 'Connectors, plugins, and skills', prompt: 'Which connectors, plugins, and skills are enabled, and who can use them?'},
   {area: 'network', label: 'Network access', prompt: 'Summarize our network access policy.'},
   {area: 'models', label: 'Models and keys', prompt: 'Which models are registered, which key does each use, and which groups can use them?'},
   {area: 'access', label: 'Who has access', prompt: 'Who can use the connector '},
   {area: 'computer_sizes', label: 'Computer sizes', prompt: 'What is the default computer size, and who has a different size?'},
-  // docs/editions.md: an extension that adds more company settings names them in this starter.
+  // ADR 0303 (#1412): an extension that adds more company settings names them in this starter.
   {area: 'security', label: 'Security settings', prompt: slotText('assistant.settings-prompt', 'How are sign-in, retention, and the company security settings set?')},
   {area: 'announcements', label: 'Announcements', prompt: 'Which announcements are active or upcoming?'},
   {area: 'announcements', label: 'Post a banner', prompt: 'Draft an announcement banner for everyone: '},
@@ -96,9 +97,8 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
   const [areas, setAreas] = useState<Area[]>([]);
   // The company model's display name, from the server's page read.
   const [model, setModel] = useState('');
-  // The inline confirmation before a new conversation starts.
-  const [confirming, setConfirming] = useState(false);
-  // An internal issue and the owner (2026-10-23): the routines are in the bot panel's Routines view; a routine's
+  // Issue #236: the inline confirmation before a new conversation starts.
+  // Issue #248 and the owner (2026-10-23): the routines are in the bot panel's Routines view; a routine's
   // results replace the conversation in the main column until Back to conversation.
   const [results, setResults] = useState<string | null>(null);
   useEffect(() => { if (linked) { setResults(linked); assistantPanel({view: 'routines'}); } }, [linked]);
@@ -130,7 +130,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
     return loaded;
   };
 
-  /** Carry a paused or running turn to its end: answer each pause's reads from the chat edge, and
+  /** Carry a paused or running turn to its end (issue #110): answer each pause's reads from the chat edge, and
    * wait while a turn runs elsewhere, in another tab or a request this page lost. A failed read is reported as unavailable. */
   const resume = async (next: View | null): Promise<View | null> => {
     for (let steps = 0, polls = 0; next && alive.current && (next.pending.length || next.running);) {
@@ -187,7 +187,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
     } catch {
       setError('The assistant could not answer. Try again.');
       if (!sent) {
-        // The message never reached the assistant; take it out of the transcript and keep it in the composer.
+        // Issue #110: the message never reached the assistant; take it out of the transcript and keep it in the composer.
         setView(before); setDraft(text);
       } else {
         try { setView(await load()); } catch { /* The transcript stays as last shown. */ }
@@ -195,7 +195,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
     } finally { setBusy(false); }
   };
 
-  /** Close this conversation on the server, which keeps it, and show the empty new one. */
+  /** Issue #236: close this conversation on the server, which keeps it, and show the empty new one. */
   const startNew = async () => {
     if (busy || !view?.conversation) return;
     setBusy(true); setError('');
@@ -203,7 +203,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
       const fresh = await post({conversation: view.conversation, new: true});
       if (!fresh) return;
       if (Array.isArray(fresh.areas)) setAreas(fresh.areas.filter(area => area in areaNames()));
-      setView(fresh); setDraft(''); setConfirming(false);
+      setView(fresh); setDraft('');
     } catch { setError('A new conversation could not be started. Try again.'); }
     finally { setBusy(false); }
   };
@@ -217,14 +217,14 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
     .map(proposal => <ProposalCard key={proposal.url} proposal={proposal} csrf={csrf} onChanged={reread}/>),
     ...(view?.drafts || []).filter(draft => Math.min(draft.after ?? 0, messages.length) === count)
       .map(draft => <RoutineDraftCard key={draft.id} draft={draft} busy={busy}
-        onOpen={focus => { setConfirming(false); setPrefill({draft, focus, key: Date.now()}); assistantPanel({view: 'routines', show: true}); }}/>)];
+        onOpen={focus => { setPrefill({draft, focus, key: Date.now()}); assistantPanel({view: 'routines', show: true}); }}/>)];
   /** A saved routine: read the conversation again, so a saved suggestion says so. */
   const reread = () => { load().then(loaded => { if (alive.current) setView(loaded); }).catch(() => {}); };
   return <>
     <AssistantAbout open={active} id={ABOUT} name={NAME} glyph={<NavIcon name="settings"/>} lookUp={areas.map(area => areaNames()[area]!.replace(/^./, first => first.toUpperCase()))}
       none="It can look up only what your current roles allow." lines={[
         'The Admin assistant helps you manage your company in plain words.',
-        // docs/editions.md: only an extension's slot text names the roles of the extension.
+        // ADR 0303 (#1412): only an extension's slot text names the roles of the extension.
         `${slotText('assistant.who-can-use', 'Administrators and owners can use it, each within what their roles allow.')} Each person sees only their own conversations.`,
         'It never changes anything by itself. It prepares a proposal, and nothing changes until you confirm it on its card.',
         modelSentence(model),
@@ -233,15 +233,11 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
     <AssistantSkillsPanel api="/company/assistant/skills/" open={active}/>
     <AssistantRoutines api={ROUTINES} assistant="admin" open={active} about={ABOUT} prefill={prefill} onSaved={reread}
       onListing={listing => setRoutineCost(listing.cost)}
-      onResults={id => { setConfirming(false); setResults(id); assistantPanel({hide: true}); }}/>
+      onResults={id => { setResults(id); assistantPanel({hide: true}); }}/>
     {active && head && createPortal(<span className="assistant-head-actions">
-      {started && !results && (confirming
-      ? <span className="assistant-new-confirm" role="group" aria-label="Start a new conversation">
-        <span className="small">Start a new conversation? The current one is kept for your records.</span>
-        <button type="button" className="secondary small" disabled={busy} onClick={() => void startNew()}>Start new</button>
-        <button type="button" className="quiet small" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button></span>
-      : <button id="assistant-new" type="button" className="secondary small" disabled={busy}
-        onClick={() => { setError(''); setConfirming(true); }}>New conversation</button>)}</span>, head)}
+      {started && !results && <ConfirmButton id="assistant-new" label="New conversation" heading="Start a new conversation?"
+        question="The current one is kept for your records." confirm="Start new" cancel="Cancel"
+        className="secondary small" disabled={busy} onConfirm={() => { setError(''); return startNew(); }} wait modal/>}</span>, head)}
     {active && results && <RoutineResults api={ROUTINES} assistant="admin" id={results} name={NAME} onBack={() => setResults(null)}/>}
     <section hidden={Boolean(results)} id="assistant-history" className="thread assistant-thread" aria-label={NAME}>
       {!messages.length && <div className="assistant-empty">
@@ -281,7 +277,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
 
 function AssistantShell({targets}: {targets: Targets}) {
   const [open, setOpen] = useState(false);
-  // An alert link opens this assistant at one routine's results.
+  // Issue #248: an alert link opens this assistant at one routine's results.
   const [linked, setLinked] = useState<string | null>(null);
   useEffect(() => {
     // The page's router may rewrite the hash first, so read the link's own URL.

@@ -1,8 +1,8 @@
-/* ADR 0178, Console v2: the chat header's run strip. It names the open conversation's
+/* #182 (ADR 0178, Console v2): the chat header's run strip. It names the open conversation's
  * latest run: its state, its time, its steps, and after it ends its tokens and estimated cost.
  * While a run is in flight, Escape outside a text field asks the chat controller to cancel it.
  * The controller sends the run on RUN_STRIP_EVENT each time it draws the conversation.
- * After it ends, the model it used, as its rounds recorded it. */
+ * #204: after it ends, the model it used, as its rounds recorded it. */
 import {memo, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import type {TurnState} from './turn';
@@ -58,14 +58,14 @@ const RunDetails = memo(function RunDetails({id, state, calls, started, finished
     if (!placed.current) { placed.current = true; follow(); box.current?.focus(); }
   }, [place]);
   useEffect(() => setOpen(false), [id]);
-  const rows: [string, string][] = [['State', WORDS[state]]];
+  const rows: [string, string][] = id === 'none' ? [['State', 'No runs yet']] : [['State', WORDS[state]]];
   if (elapsed !== null) rows.push(['Duration', durationLabel(elapsed) + (live ? ' so far' : '')]);
   if (usage) rows.push(['Model calls', String(usage.rounds)]);
-  rows.push(['Tool calls', String(calls)]);
+  if (id !== 'none') rows.push(['Tool calls', String(calls)]);
   if (usage) rows.push(['Tokens', tokenLabel(usage.input_tokens + usage.output_tokens)], ['Input tokens', usage.input_tokens.toLocaleString()],
     ['Output tokens', usage.output_tokens.toLocaleString()]);
   if (usage && costLabel(usage)) rows.push(['Estimated cost', costLabel(usage)]);
-  // A run with no price has tokens and no cost; no record shows nothing; Loading… only while the read is open.
+  // #1542: a run with no price has tokens and no cost; no record shows nothing; Loading… only while the read is open.
   else if (!live && usage === undefined) rows.push(['Tokens and cost', 'Loading…']);
   const model = usage ? runModelLabel(usage) : '';
   if (model) rows.push(['Model', model]);
@@ -123,7 +123,11 @@ export function RunStrip() {
     return () => window.removeEventListener('keydown', key);
   }, [live]);
   const usage = useRunUsage(run?.run, !!run && !live);
-  if (!run) return null;
+  if (!run) {
+    return <span ref={display} className="run-strip num idle" aria-label="Latest run">
+      <RunDetails id="none" state="done" calls={0} started={null} finished={null} usage={null} live={false} elapsed={null}/>
+    </span>;
+  }
   // The owner (2026-10-21): the header shows the run only. The model and its class are on the
   // composer line below, and every run uses the company's own key, so neither repeats here.
   // The owner (2026-10-22): the line is the state, a clock and the cost; the rest is in Run details.

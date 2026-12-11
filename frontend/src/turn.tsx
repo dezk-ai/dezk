@@ -13,12 +13,13 @@ import {FileCard, sizeLabel, type ShownFile} from './file-preview';
 import {PAGE} from './page-preview';
 import {openBeside, usePaneNumber} from './panes';
 import {artifactState, isArtifact, paneRoom} from './pane-spec';
-import {costLabel, durationLabel, runModelLabel, tokenLabel, useLiveRunUsage, useRunUsage} from './run-usage';
+import {durationLabel, tokenLabel, useLiveRunUsage} from './run-usage';
 import {formatRoute, parseRoute} from './route';
 import {ShareToRoom, type RoomRequest} from './room-share';
 import {RoutineRoomCard} from './routines';
 import type {Turn} from './history';
 import {saidHead, saidLabel, saidTime, YOU} from './speaker';
+import {ToolResultList} from './tool-result';
 // docs/editions.md (amendment of 2026-11-26): an extension adds the cards of a turn (`turn.card`), the status of a turn paused at
 // its limit (`turn.notice`), and the names and the read notices of its connectors (`turn.source`, citation-evidence.tsx).
 import {extensionText, registeredEntries, useSlot} from './slots';
@@ -450,10 +451,10 @@ export function actionArgument(text: string) {
 }
 /* The running box names the step the bot is on and what it works on, in the
  * style of Hermes's tool preview (agent/display.py build_tool_preview, 40 characters). */
-const LIVE_NAMES: Record<string, string> = {
+export const LIVE_NAMES: Record<string, string> = {
   terminal: 'Running a command', 'terminal.run': 'Running a command', read_file: 'Reading a file', write_file: 'Writing a file',
   patch: 'Editing a file', search_files: 'Searching files', execute_code: 'Running code', 'browser.navigate': 'Opening a web page',
-  browser_navigate: 'Opening a web page',
+  browser_navigate: 'Opening a web page', 'browser.extract': 'Extracting page content',
   web_search: 'Searching the web', 'file.show': 'Showing a file', 'page.publish': 'Asking you to share a page', 'app.run': 'Starting an app', todo_list: 'Updating the plan', skill_view: 'Reading a skill'};
 export function liveStep(action: {name: string; text: string}) {
   const [key, preview] = argumentOf(action.text, [...ARGUMENT_KEYS, 'code'], 40);
@@ -538,31 +539,9 @@ function platformLoaded(actions: TurnAction[]) {
 /* Console v2: a turn's steps as a short monospaced table of number, tool and arguments,
  * one row for each recorded call or result. A step record has no time or tokens of its own, so the
  * table has no columns for them. The recorded text stays one click away on each row. */
-type StepRecord = {type?: string; round: number; name: string; origin: string; text: string; truncated?: boolean; omitted_after?: number; preload?: boolean; call_id?: string};
-function StepRow({step, number, current, notes}: {step: StepRecord; number: number; current: boolean; notes: string}) {
-  const [shown, setShown] = useState(false);
-  const result = !!step.type && step.type !== 'tool_call';
-  const argument = result ? '' : notes || actionArgument(step.text);
-  return <>
-    <tr className={'chat-action' + (current ? ' now' : '') + (result ? ' result' : '') + (notes ? ' notes-save' : '')}>
-      <td className="step-number">{String(number).padStart(2, '0')}</td>
-      <td className="step-tool" title={actionName(step.name)}>{step.name}</td>
-      <td className="step-arguments">{result ? <span className="muted">result</span> : argument}{actionOrigin(step as TurnAction)}{step.omitted_after ? ` (${step.omitted_after} more not shown)` : ''}</td>
-      <td className="step-raw">{step.text && <button type="button" className="chat-action-raw" aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? 'Hide details' : 'Show details'}</button>}</td>
-    </tr>
-    {shown && <tr className="step-detail"><td/><td colSpan={3}><code className="chat-action-code">{`${step.name}: ${step.text}${step.truncated ? ' \u2026' : ''}`}</code></td></tr>}
-  </>;
-}
-/* A long turn keeps its first and last steps; a step after a gap keeps its own number. */
-function stepNumber(steps: StepRecord[], index: number) {
-  return steps.slice(0, index).reduce((number, step) => number + 1 + (step.omitted_after || 0), 1);
-}
+export type StepRecord = {type?: string; round: number; name: string; origin: string; text: string; truncated?: boolean; omitted_after?: number; preload?: boolean; call_id?: string};
 export function StepTable({steps, current = -1, foot}: {steps: StepRecord[]; current?: number; foot?: ReactNode}) {
-  return <table className="step-table num">
-    <thead><tr><th scope="col">#</th><th scope="col">Tool</th><th scope="col">Arguments</th><th scope="col"><span className="visually-hidden">Recorded text</span></th></tr></thead>
-    <tbody>{steps.map((step, i) => <StepRow key={i} step={step} number={stepNumber(steps, i)} current={i === current} notes={notesStep(steps, i)}/>)}</tbody>
-    {foot && <tfoot><tr><td colSpan={4}>{foot}</td></tr></tfoot>}
-  </table>;
+  return <ToolResultList steps={steps} active={current >= 0} foot={foot}/>;
 }
 export function running(turn: ChatTurn) {
   return ['queued', 'admitted'].includes(turn.state || '') && turn.outcome === 'incomplete';
@@ -687,7 +666,8 @@ export function TurnView({turn, conversation, actions, offline = false, approval
   const actionRows = turn.actions && <StepTable steps={turn.actions} current={active ? turn.actions.length - 1 : -1}
     foot={uuid(turn.message) && <button type="button" className="quiet small-button chat-action-beside" onClick={() => openBeside({kind: 'steps', message: turn.message})}>Open the steps beside</button>}/>;
   const fromPlatform = turn.actions ? platformLoaded(turn.actions) : () => false;
-  const botActions = turn.actions?.filter(action => !fromPlatform(action)).length ?? 0;
+  const botSteps = turn.actions ? turn.actions.filter(action => !fromPlatform(action)) : [];
+  const botActions = botSteps.length;
   // The bot's latest call is the step it is on; its index restarts the fade-in.
   // The agent's own tool calls, one tick each on the running bar.
   const calls = active ? turn.actions?.filter(action => action.type === 'tool_call' && !fromPlatform(action)).length ?? 0 : 0;
@@ -699,25 +679,12 @@ export function TurnView({turn, conversation, actions, offline = false, approval
   const hidden = turn.actions_omitted || 0;
   const actionCount = !turn.actions ? '' : loadedOnly ? 'No steps by the agent · background information was loaded for it'
     : `${plural(botActions + hidden, 'step')} the agent took${botActions < turn.actions.length ? ' · background information loaded' : ''}${hidden ? ` · ${hidden} not shown` : ''}`;
-  // ADR 0178: one line under each answer: its steps, time, tokens and cost.
-  // A run that ended, answered or not: a failed run's rounds cost the same.
-  const finishedTurn = !active && !['queued', 'admitted', 'canceling', 'unsubmitted'].includes(turn.state || '');
-  const usage = useRunUsage(turn.run, finishedTurn);
   // The owner (2026-11-17): while it runs, the tokens the agent writes in this turn, never the earlier turns that
   // each call sends again as context; and the bar moves when a step, answer text or tokens arrive, not on a timer.
   const written = useLiveRunUsage(turn.run, active, turn.actions?.length || 0)?.output_tokens || 0;
   const pulse = useProgressPulse(active ? `${turn.actions?.length || 0}:${turn.chunks.reduce((sum, chunk) => sum + chunk.length, 0)}:${written}` : '');
   const took = turn.started_at && turn.finished_at ? durationLabel(turn.finished_at - turn.started_at) : '';
-  // The model, as the run's rounds recorded them; nothing for an older run. The owner
-  // (2026-10-21): not whose key paid, because every run now uses the company's own key.
-  const spent = usage ? ['Latest run', tokenLabel(usage.input_tokens + usage.output_tokens), costLabel(usage),
-    runModelLabel(usage)].filter(Boolean).join(' · ') : '';
-  const summary = [actionCount, took, spent].filter(Boolean).join(' · ');
-  // Owner, 2026-11-03: the line under an answer is short; the full line opens with its steps.
-  const shortSummary = loadedOnly ? 'Details' : [plural(botActions + hidden, 'step'), took].filter(Boolean).join(' · ');
-  const stepsLine = !!turn.actions && (!!turn.actions.length || !!turn.actions_omitted);
   const read = uuid(turn.message) && turn.sources?.length ? <ReadLinks sources={turn.sources} message={turn.message}/> : null;
-  const label = simple || !stepsLine ? 'Details' : shortSummary;
   const asked = saidTime(turn.started_at), answered = saidTime(turn.finished_at);
   /* A turn that set up a routine posting to a room has its own card; Share there read as part of it. */
   const share = ['completed', 'unverified'].includes(turn.outcome || '') && uuid(turn.message) && actions.room && turn.chunks.length > 0
@@ -775,6 +742,7 @@ export function TurnView({turn, conversation, actions, offline = false, approval
     {/* Owner, 2026-11-19: the reply stream broke and the agent started the answer again. */}
     {setAside > 0 && turn.answer_restarted && <p className="muted chat-answer-restarted" role="note">The connection to the model dropped, so the agent started this answer again.</p>}
     {banner && <p className="chat-ungrounded" role="note">Not based on your connected data · The agent answered without reading the source this request needed. Nothing below was checked against your data.</p>}
+    {botSteps.length > 0 && <ToolResultList steps={botSteps} active={active} outcome={turn.outcome}/>}
     <Answer text={turn.chunks.slice(setAside).join('')} unverified={turn.outcome === 'unverified' || ungrounded}
       evidence={turn.citation_details} sources={turn.sources} message={turn.message} offset={turn.chunks.slice(0, setAside).join('').length}
       live={['queued', 'admitted'].includes(turn.state || '') && turn.outcome === 'incomplete'}/>
@@ -812,29 +780,35 @@ export function TurnView({turn, conversation, actions, offline = false, approval
           approval cards are inside them (owner, 2026-11-25). One
           Details per turn; a failed turn's support code is inside it, and Simple mode hides the code. */}
       {/* The owner (2026-11-17): the line under an answer is one arrow. The steps, what was read and Share open under it. */}
-      {(stepsLine || setAside > 0 || !!share || !!read || !!asked || !!approvals?.done || (simple && !!turn.plugins?.length) || (!simple && !!supportCode)) && <details className="chat-actions">
-        <summary className="num" title={label}><span className="visually-hidden">{label}</span></summary>
-        {asked && <p className="muted small num chat-turn-times">Asked <time dateTime={asked.iso}>{asked.text}</time>
-          {answered && <> · answered <time dateTime={answered.iso}>{answered.text}</time></>}</p>}
-        {stepsLine && <p className="muted small num chat-actions-summary">{simple ? shortSummary : summary}</p>}
-        {read && <p className="muted chat-no-actions">{read}</p>}{stepsLine && actionRows}{approvals?.done}{simple && diagnostics}
-        {/* Owner 2026-11-18: one arrow under an answer. The earlier draft is a section under the steps, named as
-          * a draft, so that it does not read as a label on the checked answer. */}
-        {setAside > 0 && <section className="chat-set-aside" aria-label={turn.answer_restarted ? 'Interrupted draft' : 'Earlier draft'}>
-          <p className="muted small chat-set-aside-label">{turn.answer_restarted
-            ? 'Interrupted draft, before the connection to the model dropped · not checked against your data'
-            : 'Earlier draft, before the agent used its tools · not checked against your data'}</p>
-          <Answer text={turn.chunks.slice(0, setAside).join('')} unverified evidence={turn.citation_details} sources={turn.sources} message={turn.message}/></section>}
-        {supportCode && <p className="muted small chat-failure-code full-only">Code for support: <code>{supportCode}</code></p>}{share}</details>}
+      {share}
+      {!simple && (asked || took) && (
+        <span className="chat-turn-meta muted num">
+          {asked && <><time dateTime={asked.iso}>{asked.text}</time>{answered && <> – <time dateTime={answered.iso}>{answered.text}</time></>}</>}
+          {took && <>{asked ? ' · ' : ''}{took}</>}
+        </span>
+      )}
+      {read && <span className="muted chat-no-actions">{read}</span>}
       {!!turn.sources?.length && <button type="button" className="quiet small-button chat-sources-beside"
         onClick={() => openBeside({kind: 'sources', message: turn.message})}>Show sources<span className="source-beside-label"> beside</span></button>}
       {!!turn.sources?.length && <details className="chat-sources"><summary>{sourceCount}</summary>{turn.sources.map((source, index) => <SourceRecord key={index} source={source} index={index} message={turn.message} cited={!!turn.citations?.includes(source)}/>)}</details>}
     </div>}
+    {!active && !simple && supportCode && <p className="muted small chat-failure-code full-only">Code for support: <code>{supportCode}</code></p>}
+    {!active && approvals?.done}
+    {!active && loadedOnly && actionRows && <details className="muted small chat-loaded-only"><summary>Background information loaded</summary>{actionRows}</details>}
+    {!active && setAside > 0 && <details className="chat-set-aside-details"><summary className="muted small">{turn.answer_restarted ? 'Interrupted draft' : 'Earlier draft'}</summary>
+      <section className="chat-set-aside" aria-label={turn.answer_restarted ? 'Interrupted draft' : 'Earlier draft'}>
+        <p className="muted small chat-set-aside-label">{turn.answer_restarted
+          ? 'Interrupted draft, before the connection to the model dropped · not checked against your data'
+          : 'Earlier draft, before the agent used its tools · not checked against your data'}</p>
+        <Answer text={turn.chunks.slice(0, setAside).join('')} unverified evidence={turn.citation_details} sources={turn.sources} message={turn.message}/>
+      </section>
+    </details>}
+    {!active && simple && !!turn.plugins?.length && diagnostics}
     {simple && checks}
     {/* The owner (2026-11-17): less clutter, more movement. A running turn is one arrow and a moving bar; the
       * arrow opens the live steps. No box, no Working text, no clock; Stop is only in the composer. */}
     {active ? <div className="run-box"><details className="chat-activity">
-      <summary title={simple ? 'Details' : 'Steps'}><span className="visually-hidden">{simple ? 'Details' : 'Steps'}</span>
+      <summary title={simple ? 'Details' : 'Tool Calls'}><span className="visually-hidden">{simple ? 'Details' : 'Tool Calls'}</span>
         <span className="run-track"><span className="run-bar" role="progressbar" aria-label={turn.state === 'canceling' ? 'Stopping' : 'Working'}
           {...(plan ? {'aria-valuemin': 0, 'aria-valuemax': plan.total, 'aria-valuenow': plan.done} : {})}>
           {plan && <span className="run-bar-done" style={{width: `${Math.max(8, 100 * plan.done / plan.total)}%`}}/>}

@@ -10,6 +10,7 @@ import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
 import {MicButton} from './dictation';
 import {PastNote} from './timeline';
+import {Badge, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, rateText, setBotModel, useModelPicker} from './model-pill';
 import {commands, CommandRefused, type CommandAction, type CommandAnswer, attachSkill, done, parseCommand, runCommand, setCommandHandler, skillCommands, skillMark, skillMessage,
   subscribeSkillCommands, suggestions, type CommandSpec} from './chat-commands';
 
@@ -59,9 +60,45 @@ function rememberSent(value: string) {
   if (sentTexts[sentTexts.length - 1] !== value) sentTexts.push(value);
   if (sentTexts.length > SENT_LIMIT) sentTexts.shift();
 }
+type NewChatState = {canCreate: boolean; creating: boolean; create: (() => Promise<void>) | null};
+let newChatState: NewChatState = {canCreate: false, creating: false, create: null};
+const newChatListeners = new Set<() => void>();
+const subscribeNewChat = (listener: () => void) => { newChatListeners.add(listener); return () => { newChatListeners.delete(listener); }; };
+const setNewChatState = (patch: Partial<NewChatState>) => {
+  newChatState = {...newChatState, ...patch};
+  newChatListeners.forEach(listener => listener());
+};
+export function NewChatButton() {
+  const offline = useServiceUnavailable();
+  const state = useSyncExternalStore(subscribeNewChat, () => newChatState, () => newChatState);
+  return <ConfirmButton id="reset-bot-context" className="icon new-chat-button" modal
+    label={<svg className="composer-icon" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M11 4H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-6"/><path d="M15.5 2.5a1.8 1.8 0 0 1 2.5 2.5L10.5 12.5 7 13.5l1-3.5 7.5-7.5z"/></svg>}
+    title="New conversation (reset context)" ariaLabel="New conversation (reset context)"
+    disabled={!state.canCreate || state.creating || offline || !state.create} confirm="Start new conversation" cancel="Keep conversation"
+    heading="Start a new conversation?"
+    question="This chat will be archived."
+    onConfirm={async () => {
+      if (newChatState.creating || !newChatState.create) return;
+      setNewChatState({creating: true});
+      try { await newChatState.create(); } finally { setNewChatState({creating: false}); }
+    }}/>;
+}
 const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCreate: boolean; running?: RunningTurn}>(({actions, disabled, canCreate, running = null}, ref) => {
   const offline = useServiceUnavailable();
+  const modelPicker = useModelPicker();
   const [text, setText] = useState(''), [busy, setBusy] = useState(false), [creating, setCreating] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
+  const [modelQuery, setModelQuery] = useState('');
+  const [modelBusy, setModelBusy] = useState(false);
+  const [modelHovered, setModelHovered] = useState<number | null>(null);
+  const [modelBox, setModelBox] = useState<{top: number; height: number} | null>(null);
+  const [modelPos, setModelPos] = useState<{left: number; bottom: number}>({left: 0, bottom: 48});
+  const anchorRef = useRef<HTMLDivElement>(null), controlsRef = useRef<HTMLDivElement>(null);
+  const measureRef = useRef<HTMLSpanElement>(null), modelBtnRef = useRef<HTMLButtonElement>(null);
+  const modelSearchRef = useRef<HTMLInputElement>(null);
+  const modelListRef = useRef<HTMLDivElement>(null);
+  const modelRowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // ADR 0305: counts the drafts that the page swaps in (`show`), so a dictation stays with its own draft.
   const [shown, setShown] = useState(0);
   const [stopping, setStopping] = useState(false);
@@ -167,8 +204,66 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     };
   }, [accepting]);
   useLayoutEffect(() => {
-    if (input.current) {input.current.style.height = 'auto'; input.current.style.height = Math.min(input.current.scrollHeight, 180) + 'px';}
-  }, [text]);
+    const field = input.current;
+    if (!field) return;
+    const controls = controlsRef.current, measure = measureRef.current;
+    if (controls && measure) {
+      const modelWidth = modelBtnRef.current ? modelBtnRef.current.offsetWidth + 4 : 0;
+      const fixedControlsWidth = 28 * 3 + modelWidth + 24;
+      const inlineInputWidth = controls.clientWidth - fixedControlsWidth;
+      const needsFullWidth = text.includes('\n') || (inlineInputWidth > 0 && measure.offsetWidth + 12 > inlineInputWidth);
+      if (needsFullWidth !== expanded) setExpanded(needsFullWidth);
+    }
+    field.style.height = '0px';
+    const contentHeight = field.scrollHeight;
+    field.style.height = Math.min(Math.max(contentHeight, 28), 140) + 'px';
+    field.style.overflowY = contentHeight > 140 ? 'auto' : 'hidden';
+  }, [text, expanded, modelPicker?.current]);
+  const modelChoices = modelPicker?.choices ?? [];
+  const mq = modelQuery.trim().toLowerCase();
+  const rankedModels = rankModelChoices(modelChoices, modelQuery);
+  const modelIndex = modelPicker ? rankedModels.findIndex(entry => entry.item.key === modelPicker.current) : -1;
+  useLayoutEffect(() => {
+    if (!modelOpen || !rankedModels.length) { setModelBox(null); return; }
+    const idx = modelHovered !== null && modelHovered < rankedModels.length ? modelHovered : (mq ? 0 : modelIndex);
+    const target = idx >= 0 ? modelRowRefs.current[idx] : null;
+    if (target) setModelBox({top: target.offsetTop, height: target.offsetHeight});
+    else setModelBox(null);
+  }, [modelOpen, modelHovered, modelIndex, rankedModels.length, mq]);
+  useLayoutEffect(() => {
+    if (modelOpen && modelListRef.current) modelListRef.current.scrollTop = 0;
+  }, [modelOpen, mq]);
+  useLayoutEffect(() => {
+    if (!modelOpen || !anchorRef.current || !modelBtnRef.current) return;
+    const anchorRect = anchorRef.current.getBoundingClientRect();
+    const triggerRect = modelBtnRef.current.getBoundingClientRect();
+    const menuWidth = 224;
+    setModelPos({
+      left: Math.max(0, Math.min(triggerRect.left - anchorRect.left, anchorRect.width - menuWidth)),
+      bottom: anchorRect.bottom - triggerRect.top + 8,
+    });
+  }, [modelOpen, expanded, modelPicker?.current]);
+  useEffect(() => {
+    const opened = (event: Event) => {
+      if (modelPicker && !modelPicker.current && modelChoices.length < 2) (event as CustomEvent<{missing?: boolean}>).detail.missing = true;
+      if (!modelPicker || modelChoices.length < 2) return;
+      (event as CustomEvent<{opened: boolean}>).detail.opened = true;
+      setModelOpen(true);
+    };
+    window.addEventListener(OPEN_MODEL_PICKER, opened);
+    return () => window.removeEventListener(OPEN_MODEL_PICKER, opened);
+  }, [modelPicker, modelChoices.length]);
+  useEffect(() => {
+    if (!modelOpen) { setModelHovered(null); setModelQuery(''); return; }
+    requestAnimationFrame(() => modelSearchRef.current?.focus());
+    const close = (event: PointerEvent) => {
+      if (!(event.target as Element | null)?.closest('.promptbar-model-wrap, .promptbar-model-menu')) setModelOpen(false);
+    };
+    const esc = (event: KeyboardEvent) => { if (event.key === 'Escape') { setModelOpen(false); input.current?.focus(); } };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
+  }, [modelOpen]);
   // Each change tells the page, which keeps the unsent text of each conversation; `show` restores one quietly.
   function change(value: string, quiet = false) { draft.current = value; if (!value) dictated.current = false; setText(value); if (!quiet) actions.typed?.(value, dictated.current); }
   // Whether the text was sent, so a Retry that could not send comes back.
@@ -205,6 +300,11 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     });
     return () => { setCommandHandler('help', null); setCommandHandler('attach', null); setCommandHandler('new', null); };
   }, [disabled, offline, canCreate, creating]);
+  useEffect(() => {
+    const onCompact = () => { void submit('/compact'); };
+    window.addEventListener('platform:compact', onCompact);
+    return () => window.removeEventListener('platform:compact', onCompact);
+  }, [disabled, offline]);
   // ADR 0202: only the member's own send from this field reads a command. The
   // imperative submit below (Retry, Continue) never does.
   async function send() {
@@ -266,21 +366,9 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   // Attached files belong to the draft, so an emptied draft does not carry them to the next conversation.
   useImperativeHandle(ref, () => ({draft: value => {dictated.current = false; change(value); if (!value) setFiles([]);}, show: (value, spoken = false) => { dictated.current = spoken && !!value; change(value, true); setShown(count => count + 1); }, clearFiles: () => setFiles([]), focus: () => input.current?.focus(), submit: value => {if (value !== undefined) change(value); return submit(value);},
     start: setStartNote}));
-  return <><PastNote/><form id="chat-form" className={'composer' + (dropping ? ' dropping' : '')} onSubmit={event => {event.preventDefault(); void send();}}>
-    <ConfirmButton id="reset-bot-context" className="icon composer-attach" label={<><span aria-hidden="true">↻</span><span className="composer-attach-word">New chat</span></>} title="New conversation (reset context)" ariaLabel="New conversation (reset context)"
-      disabled={!canCreate || creating || offline} confirm="Start new conversation" cancel="Keep conversation"
-      question="Start a new conversation? The agent starts fresh. This conversation moves to the agent's Past conversations, where you can reopen it."
-      onConfirm={async () => {
-        if (newPending.current) return;
-        newPending.current = true; setCreating(true);
-        try { await actions.create(); } finally { newPending.current = false; setCreating(false); }
-      }}/>
-    <input ref={picker} id="chat-attach" type="file" accept={ATTACHMENT_ACCEPT} multiple hidden onChange={e => attach(e.target.files)}/>
-    <button id="attach-file" className="icon composer-attach" type="button" title="Attach files (up to 64 MiB each)" aria-label="Attach files"
-      disabled={disabled || busy || offline} onClick={() => picker.current?.click()}><span aria-hidden="true">📎</span><span className="composer-attach-word">Attach</span></button>
-    {files.length > 0 && <ul className="composer-attachments" aria-label="Attached files">{files.map(file => <li key={file.name + file.size} className="chip">
-      <span>{file.name}</span> <small className="muted">{sizeLabel(file.size)}</small>
-      <button type="button" className="icon" aria-label={`Remove ${file.name}`} onClick={() => setFiles(files.filter(item => item !== file))}>×</button></li>)}</ul>}
+  const canSend = !disabled && !busy && !offline && !!text.trim();
+  const currentModelName = modelPicker?.current ? (modelPicker.current_label || modelLabel(modelPicker, modelPicker.current)) : '';
+  return <><PastNote/><div ref={anchorRef} className="promptbar-anchor">
     {/* The owner (2026-10-22): the /help note spans the whole composer, on its own row above the field. */}
     {help && <section id="chat-command-help" className="chat-command-help" aria-label="Commands">
       <div className="chat-command-help-head"><strong>Commands</strong>
@@ -290,19 +378,64 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       {skills.length > 0 && <><h3 className="chat-command-help-skills">Skills of this agent</h3>
         <p className="muted">Type / and a skill name, and optionally more text, to ask the agent to use that skill.</p>
         <dl aria-label="Skill commands">{skills.map(spec => <div key={spec.name}><dt>{'/' + spec.name}</dt><dd>{skillMark(spec) + '. '}{spec.summary}</dd></div>)}</dl></>}</section>}
-    {/* The owner (2026-10-19): no caption above the field; the field keeps its own label. */}
-    <div className="composer-field">
-    {listOpen && <ul id="chat-commands" className="chat-commands" role="listbox" aria-label="Commands">
+    {listOpen && <ul id="chat-commands" className="chat-commands promptbar-menu" role="listbox" aria-label="Commands">
       {matches.map(spec => <li key={spec.name} id={'chat-command-' + spec.name} role="option" aria-selected={spec === highlighted}
         className={spec === highlighted ? 'active' : undefined}
         onMouseDown={event => event.preventDefault()} onClick={() => choose(spec)}>
         <span className="chat-command-name">{spec.usage || '/' + spec.name}</span>
         {spec.skill && <span className={'chat-command-tag' + (spec.attaches ? ' attaches' : '')}>{skillMark(spec)}</span>}
         <span className="chat-command-summary" title={summaryText(spec)}>{summaryText(spec)}</span></li>)}</ul>}
+    {modelOpen && modelPicker && modelChoices.length >= 2 && <div id="model-picker" className="promptbar-model-menu" role="listbox" aria-label="Choose a model"
+      style={{left: modelPos.left, bottom: modelPos.bottom}}>
+      {modelChoices.length > 5 && <div className="model-picker-search">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+        </svg>
+        <input ref={modelSearchRef} type="search" value={modelQuery} aria-label="Search models" placeholder="Search models…"
+          onChange={e => { setModelQuery(e.target.value); setModelHovered(e.target.value.trim() ? 0 : null); }}
+          onKeyDown={e => {
+            if (e.key === 'ArrowDown' && rankedModels.length) { e.preventDefault(); setModelHovered(prev => ((prev ?? (modelIndex >= 0 ? modelIndex : -1)) + 1) % rankedModels.length); }
+            else if (e.key === 'ArrowUp' && rankedModels.length) { e.preventDefault(); setModelHovered(prev => ((prev ?? (modelIndex >= 0 ? modelIndex : 0)) - 1 + rankedModels.length) % rankedModels.length); }
+            else if (e.key === 'Enter' && rankedModels.length) {
+              e.preventDefault();
+              const idx = modelHovered !== null && modelHovered < rankedModels.length ? modelHovered : Math.max(0, modelIndex);
+              modelRowRefs.current[idx]?.click();
+            }
+          }}/>
+      </div>}
+      <div ref={modelListRef} className="promptbar-model-list" onMouseLeave={() => setModelHovered(null)}>
+        <span aria-hidden="true" className="promptbar-glide"
+          style={{top: modelBox?.top ?? 0, height: modelBox?.height ?? 0, opacity: modelBox && modelHovered !== null ? 1 : 0}}/>
+        {rankedModels.map(({item: choice, matched}, index) => <button key={choice.key} type="button" role="option" aria-selected={choice.key === modelPicker.current}
+          ref={el => { modelRowRefs.current[index] = el; }} disabled={modelBusy || offline}
+          className={'promptbar-model-row' + (!matched ? ' is-dimmed' : '')}
+          onMouseDown={event => event.preventDefault()} onMouseEnter={() => setModelHovered(index)}
+          onClick={async () => {
+            setModelOpen(false);
+            if (choice.key === modelPicker.current) { input.current?.focus(); return; }
+            setModelBusy(true);
+            try { await setBotModel(modelPicker.bot, choice.key, modelPicker.default); }
+            catch (error) { actions.error(error instanceof Error ? error.message : 'The model was not changed.'); }
+            finally { setModelBusy(false); input.current?.focus(); }
+          }}>
+          <PickerModelLogo picker={modelPicker} modelKey={choice.key}/>
+          <span className="promptbar-model-row-body">
+            <span className="promptbar-model-row-top">
+              <span className="promptbar-model-row-name">{choice.name || choice.label}{choice.key === modelPicker.default ? ' (default)' : ''}</span>
+              <Badge model={choice} place="compact"/>
+            </span>
+            <span className="promptbar-model-row-meta">{rateText(choice.rates, choice.tier)}</span>
+          </span>
+          <span className={'promptbar-model-row-check' + (choice.key === modelPicker.current ? ' on' : '')} aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+          </span>
+        </button>)}
+      </div>
+      {modelPicker.choice_dropped && <p className="promptbar-model-note" role="status">The model you chose for this agent is no longer allowed, so it uses the default.</p>}
+    </div>}
     {notice && <p key={notice.text + notice.tone} className={'chat-command-notice ' + notice.tone} aria-hidden="true"><NoticeMark tone={notice.tone}/>{notice.text}</p>}
     {startNote && <p id="chat-computer-start" className={'chat-command-notice' + (startNote.refused ? ' refused' : '')} role="status">
       <NoticeMark tone={startNote.refused ? 'refused' : 'info'}/>{startNote.text}</p>}
-    {/* A refusal may offer one control, such as Start computer; the member chooses it. */}
     {notice?.action && <button type="button" className="secondary small-button chat-command-action" disabled={busy || offline}
       onClick={async () => {
         const action = notice.action!;
@@ -311,81 +444,143 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         catch (error) { setNotice({text: error instanceof Error && error.message ? error.message : `${action.label} did not work.`, tone: 'refused'}); }
         finally { setBusy(false); }
       }}>{notice.action.label}</button>}
-    <p id="chat-command-status" className="visually-hidden" role="status" aria-live="polite">{(notice && !(notice.tone === 'success' && listOpen) ? notice.text : '') || (listOpen ? `${matches.length} ${matches.length === 1 ? 'command matches' : 'commands match'}. Use the arrow keys to choose.` : '')}</p>
-    <label htmlFor="chat-text" className="visually-hidden">Message</label>
-    <textarea ref={input} id="chat-text" rows={1} maxLength={16384} placeholder={dropping ? 'Drop files to attach' : 'Message your agent'} disabled={disabled} value={text}
-      // ADR 0202: a multi-line field keeps the textbox role; the list is announced through these and the status.
-      aria-autocomplete="list" aria-controls={listOpen ? 'chat-commands' : undefined}
-      aria-activedescendant={highlighted ? 'chat-command-' + highlighted.name : undefined} aria-describedby="chat-command-status"
-      onChange={e => {stopReading(); if (whole.current || replaced(draft.current, e.target.value)) dictated.current = false; whole.current = false; change(e.target.value); recall.current = null; setDismissed(false); setActive(0); if (notice && notice.tone !== 'success') setNotice(null);
-        if (accepting && e.target.value.trim()) actions.warmup?.();}}
-      onPaste={e => {
-        // Files on the clipboard attach; any text on it still pastes as text.
-        const pastedFiles = Array.from(e.clipboardData?.files ?? []);
-        if (!pastedFiles.length || !accepting) return;
-        if (!e.clipboardData.getData('text/plain')) e.preventDefault();
-        attach(pastedFiles.map(pasted));
-      }}
-      onKeyDown={e => {
-        if (e.nativeEvent.isComposing) return;
-        if (listOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-          e.preventDefault();
-          const at = matches.indexOf(highlighted!), step = e.key === 'ArrowDown' ? 1 : -1;
-          setActive((at + step + matches.length) % matches.length);
-          return;
-        }
-        // Up on the first line goes to the message sent before; Down on the last line comes back.
-        if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
-          const field = e.currentTarget, caret = field.selectionStart;
-          if (caret === field.selectionEnd && (e.key === 'ArrowUp' ? !field.value.slice(0, caret).includes('\n')
-              : recall.current && !field.value.slice(caret).includes('\n'))) {
-            e.preventDefault(); recallSent(e.key === 'ArrowUp' ? -1 : 1); return;
-          }
-        }
-        if (listOpen && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setDismissed(true); return; }
-        // Enter or Tab chooses the highlighted command; Enter on a whole command name sends it.
-        if (listOpen && highlighted && (e.key === 'Tab' && !e.shiftKey || e.key === 'Enter' && !e.shiftKey)
-            && ![highlighted.name, ...(highlighted.aliases || [])].some(name => text.trim() === '/' + name)) { e.preventDefault(); choose(highlighted); return; }
-        if (e.key === 'Enter' && !e.shiftKey) {e.preventDefault(); void send();}
-      }}/></div>
-    {/* While a turn runs, Stop is where Send was. A typed next message still sends with
-        Send or Enter, and Stop stays beside it; Enter never stops a turn. */}
-    {running && actions.stop && <button id="stop-chat" type="button" className={text.trim() ? 'secondary' : undefined}
-      disabled={offline || stopping || running === 'canceling'} title="Stop the running turn"
-      // On a phone the tabs come back when the message box loses focus, which moved Stop away before the release.
-      onMouseDown={event => event.preventDefault()}
-      onClick={async () => {
-        setStopping(true);
-        try { await actions.stop!(); }
-        catch (error) { actions.error(error instanceof Error && error.message ? error.message : 'The turn could not be stopped.'); }
-        finally { setStopping(false); }
-      }}>{running === 'canceling' || stopping ? 'Stopping…' : 'Stop'}</button>}
-    {/* ADR 0305: the transcript joins the draft for review. With the member's send on release it is sent after a
-        wait. A transcript that reads as a command waits for Send (ADR 0202). */}
-    <MicButton disabled={disabled || busy || offline} draft={shown} text={text} attached={files} onText={spoken => {
-      const before = draft.current.trimEnd();
-      dictated.current = true; change(before ? before + ' ' + spoken : spoken); input.current?.focus();
-    }} onSend={() => {
-      const value = draft.current;
-      if (commandRunning.current || !value.trim()) return;
-      primeSpeech(); setNotice(null); recall.current = null;
-      void submit(value, value, dictated.current).then(sent => { if (sent) rememberSent(value); });
-    }}/>
-    {(!running || !actions.stop || !!text.trim()) && <button id="send-chat" type="submit" title="Send"
-      aria-label="Send" disabled={disabled || busy || offline || !text.trim()}>Send</button>}
-  </form></>;
+    <form id="chat-form" className={'composer promptbar' + (dropping ? ' dropping' : '') + (expanded ? ' expanded' : '')} onSubmit={event => {event.preventDefault(); void send();}}>
+      <span ref={measureRef} aria-hidden="true" className="promptbar-measure">{text}</span>
+      <input ref={picker} id="chat-attach" type="file" multiple hidden onChange={e => attach(e.target.files)}/>
+      {files.length > 0 && <ul className="composer-attachments" aria-label="Attached files">{files.map(file => <li key={file.name + file.size} className="chip">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+        <span>{file.name}</span> <small className="muted">{sizeLabel(file.size)}</small>
+        <button type="button" className="icon" aria-label={`Remove ${file.name}`} onClick={() => setFiles(files.filter(item => item !== file))}>×</button></li>)}</ul>}
+      <div ref={controlsRef} className="promptbar-controls">
+        <button id="attach-file" className="icon promptbar-btn promptbar-attach" type="button" title="Attach files (up to 64 MiB each)" aria-label="Attach files"
+          disabled={disabled || busy || offline} onClick={() => picker.current?.click()}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <div className="composer-field promptbar-field">
+          <p id="chat-command-status" className="visually-hidden" role="status" aria-live="polite">{(notice && !(notice.tone === 'success' && listOpen) ? notice.text : '') || (listOpen ? `${matches.length} ${matches.length === 1 ? 'command matches' : 'commands match'}. Use the arrow keys to choose.` : '')}</p>
+          <label htmlFor="chat-text" className="visually-hidden">Message</label>
+          <textarea ref={input} id="chat-text" rows={1} maxLength={16384} placeholder={dropping ? 'Drop files to attach' : 'Message your agent'} disabled={disabled} value={text}
+            // ADR 0202: a multi-line field keeps the textbox role; the list is announced through these and the status.
+            aria-autocomplete="list" aria-controls={listOpen ? 'chat-commands' : undefined}
+            aria-activedescendant={highlighted ? 'chat-command-' + highlighted.name : undefined} aria-describedby="chat-command-status"
+            onChange={e => {stopReading(); if (whole.current || replaced(draft.current, e.target.value)) dictated.current = false; whole.current = false; change(e.target.value); recall.current = null; setDismissed(false); setActive(0); if (notice && notice.tone !== 'success') setNotice(null);
+              if (accepting && e.target.value.trim()) actions.warmup?.();}}
+            onPaste={e => {
+              // Files on the clipboard attach; any text on it still pastes as text.
+              const pastedFiles = Array.from(e.clipboardData?.files ?? []);
+              if (!pastedFiles.length || !accepting) return;
+              if (!e.clipboardData.getData('text/plain')) e.preventDefault();
+              attach(pastedFiles.map(pasted));
+            }}
+            onKeyDown={e => {
+              if (e.nativeEvent.isComposing) return;
+              if (listOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                e.preventDefault();
+                const at = matches.indexOf(highlighted!), step = e.key === 'ArrowDown' ? 1 : -1;
+                setActive((at + step + matches.length) % matches.length);
+                return;
+              }
+              // Up on the first line goes to the message sent before; Down on the last line comes back.
+              if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                const field = e.currentTarget, caret = field.selectionStart;
+                if (caret === field.selectionEnd && (e.key === 'ArrowUp' ? !field.value.slice(0, caret).includes('\n')
+                    : recall.current && !field.value.slice(caret).includes('\n'))) {
+                  e.preventDefault(); recallSent(e.key === 'ArrowUp' ? -1 : 1); return;
+                }
+              }
+              if (listOpen && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setDismissed(true); return; }
+              // Enter or Tab chooses the highlighted command; Enter on a whole command name sends it.
+              if (listOpen && highlighted && (e.key === 'Tab' && !e.shiftKey || e.key === 'Enter' && !e.shiftKey)
+                  && ![highlighted.name, ...(highlighted.aliases || [])].some(name => text.trim() === '/' + name)) { e.preventDefault(); choose(highlighted); return; }
+              if (e.key === 'Enter' && !e.shiftKey) {e.preventDefault(); void send();}
+            }}/>
+        </div>
+        {modelPicker?.current && <span className="promptbar-model-wrap">
+          <button ref={modelBtnRef} type="button" className="promptbar-model-btn"
+            aria-expanded={modelChoices.length >= 2 ? modelOpen : undefined}
+            aria-label={modelChoices.length >= 2 ? `Choose model (${currentModelName})` : currentModelName}
+            title={modelChoices.length >= 2 ? `Model: ${currentModelName}. Click to switch.` : `Model: ${currentModelName}`}
+            disabled={disabled || offline || modelBusy}
+            onClick={() => {
+              if (modelChoices.length >= 2) setModelOpen(open => !open);
+              else window.dispatchEvent(new Event('platform:bot-edit'));
+            }}>
+            <PickerModelLogo picker={modelPicker}/>
+            <span className="promptbar-model-name">{currentModelName}</span>
+            <Badge model={modelPicker} place="compact"/>
+            {modelChoices.length >= 2 && <svg className="promptbar-chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>}
+          </button>
+        </span>}
+        {/* ADR 0305: the transcript joins the draft for review. With the member's send on release it is sent after a
+            wait. A transcript that reads as a command waits for Send (ADR 0202). */}
+        <MicButton disabled={disabled || busy || offline} draft={shown} text={text} attached={files} onText={spoken => {
+          const before = draft.current.trimEnd();
+          dictated.current = true; change(before ? before + ' ' + spoken : spoken); input.current?.focus();
+        }} onSend={() => {
+          const value = draft.current;
+          if (commandRunning.current || !value.trim()) return;
+          primeSpeech(); setNotice(null); recall.current = null;
+          void submit(value, value, dictated.current).then(sent => { if (sent) rememberSent(value); });
+        }}/>
+        {/* While a turn runs, Stop morphs in place of Send. If the user types a follow-up,
+            Stop stays beside Send; Enter never stops a turn. */}
+        <span className="promptbar-actions">
+          {running && actions.stop && !!text.trim() && <button id="stop-chat" type="button" className="promptbar-action-btn is-stop secondary"
+            disabled={offline || stopping || running === 'canceling'}
+            title="Stop the running turn" aria-label={running === 'canceling' || stopping ? 'Stopping…' : 'Stop'}
+            onMouseDown={event => event.preventDefault()}
+            onClick={async () => {
+              setStopping(true);
+              try { await actions.stop!(); }
+              catch (error) { actions.error(error instanceof Error && error.message ? error.message : 'The turn could not be stopped.'); }
+              finally { setStopping(false); }
+            }}>
+            <svg className="action-stop-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <rect x="4" y="4" width="16" height="16" rx="2.8" fill="currentColor"/>
+            </svg>
+          </button>}
+          {(() => {
+            const isStop = Boolean((running || busy) && actions.stop && !text.trim());
+            const stopDisabled = offline || stopping || running === 'canceling' || (!running && busy);
+            return <button id={isStop ? 'stop-chat' : 'send-chat'} type={isStop ? 'button' : 'submit'}
+              className={'promptbar-action-btn' + (isStop ? ' is-stop' : canSend ? ' ready' : '')}
+              title={isStop ? 'Stop the running turn' : 'Send'}
+              aria-label={isStop ? (running === 'canceling' || stopping ? 'Stopping…' : 'Stop') : 'Send'}
+              disabled={isStop ? stopDisabled : !canSend}
+              onMouseDown={isStop ? event => event.preventDefault() : undefined}
+              onClick={isStop ? async () => {
+                setStopping(true);
+                try { await actions.stop!(); }
+                catch (error) { actions.error(error instanceof Error && error.message ? error.message : 'The turn could not be stopped.'); }
+                finally { setStopping(false); }
+              } : undefined}>
+              <svg className="action-send-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+                <path d="M21.5 2.5L10.5 13.5M21.5 2.5l-7 19-4-8-8-4 19-7z"/>
+              </svg>
+              <svg className="action-stop-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <rect x="4" y="4" width="16" height="16" rx="2.8" fill="currentColor"/>
+              </svg>
+            </button>;
+          })()}
+        </span>
+      </div>
+    </form>
+  </div></>;
 });
 export function mountComposer(container: HTMLElement, actions: Actions) {
   // Replace the old shell's empty/disabled form as part of matched-asset adoption.
   const host = document.createElement('div'); host.id = 'chat-composer'; container.replaceWith(host);
   const root = createRoot(host), ref = createRef<Handle>();
   let availability: {disabled: boolean; canCreate: boolean; running: RunningTurn} = {disabled: true, canCreate: false, running: null};
+  setNewChatState({canCreate: false, creating: false, create: actions.create});
   const render = () => root.render(<Composer ref={ref} actions={actions} {...availability}/>);
   flushSync(render);
   return {
     setAvailability(next: Partial<typeof availability>) {
       if (Object.entries(next).every(([key, value]) => availability[key as keyof typeof availability] === value)) return;
-      availability = {...availability, ...next}; flushSync(render);
+      availability = {...availability, ...next};
+      if ('canCreate' in next) setNewChatState({canCreate: availability.canCreate});
+      flushSync(render);
     },
     setDraft(text: string) {ref.current!.draft(text);},
     showDraft(text: string, spoken = false) {ref.current!.show(text, spoken);},
