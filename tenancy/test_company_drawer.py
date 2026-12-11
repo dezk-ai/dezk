@@ -262,15 +262,40 @@ class PeopleEditorTests(TestCase):
                 self.assertIn('complete sign-in setup', msg)
                 m.refresh_from_db()
                 self.assertEqual(m.status, pending_status)
-        # Stale company_membership in the session falls back to an active membership instead of returning None.
+        # Stale company_membership fails closed for unknown, suspended, and cross-tenant IDs,
+        # and only recovers when a deleted membership was replaced in the same organization.
+        other_company = Organization.objects.create(name='Other Drawer Co', slug='other-drawer-co')
+        other_membership = Membership.objects.create(organization=other_company, user=self.member_user)
+        deleted_same_org = Membership.objects.create(
+            organization=self.company, user=self.member_user, status=Membership.Status.DELETED)
         stale_browser = Client()
         stale_browser.force_login(self.member_user)
+        # 1. Unknown membership ID fails closed.
         s = stale_browser.session
         s['company_membership'] = '00000000-0000-0000-0000-000000000099'
         s.save()
+        self.assertIsNone(stale_browser.get(reverse('home')).context['selected'])
+        # 2. Suspended membership in one company fails closed (never switches to other_company).
+        self.plain.status = Membership.Status.SUSPENDED
+        self.plain.save(update_fields=['status'])
+        s = stale_browser.session
+        s['company_membership'] = str(self.plain.pk)
+        s.save()
+        self.assertIsNone(stale_browser.get(reverse('home')).context['selected'])
+        # 3. Deleted membership in self.company with no active replacement fails closed (never switches to other_company).
+        s = stale_browser.session
+        s['company_membership'] = str(deleted_same_org.pk)
+        s.save()
+        self.assertIsNone(stale_browser.get(reverse('home')).context['selected'])
+        # 4. Deleted membership in self.company recovers ONLY when an active replacement exists in self.company.
+        self.plain.status = Membership.Status.ACTIVE
+        self.plain.save(update_fields=['status'])
         home_page = stale_browser.get(reverse('home'))
         self.assertEqual(home_page.status_code, 200)
         self.assertEqual(home_page.context['selected'], self.plain)
+        other_membership.delete()
+        deleted_same_org.delete()
+        other_company.delete()
 
     def suspended(self):
         self.post('people-status', membership=str(self.plain.pk), action='suspend')

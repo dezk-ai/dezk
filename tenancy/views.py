@@ -225,8 +225,19 @@ def _assistant_bots(member):
 def selected(request):
     choices = memberships(request)
     identifier = request.session.get('company_membership')
-    found = choices.filter(pk=identifier).first() if identifier else None
-    return found if found is not None else choices.order_by('created_at').first()
+    if identifier:
+        found = choices.filter(pk=identifier).first()
+        if found is not None:
+            return found
+        # A deleted membership replaced by a new active membership in the same organization
+        # may recover a stale session pointer; suspended, unknown, or cross-tenant IDs fail closed.
+        deleted_org = Membership.objects.filter(
+            pk=identifier, user=request.user, status=Membership.Status.DELETED
+        ).values_list('organization_id', flat=True).first()
+        if deleted_org is None:
+            return None
+        return choices.filter(organization_id=deleted_org).order_by('created_at').first()
+    return choices.order_by('created_at').first()
 
 
 def session_digest(request):
