@@ -360,12 +360,20 @@ class BootstrapTests(TestCase):
             self.assertEqual(voice()['dictation'], True)
             self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice']['dictation'], True)
             # The clip is bounded and must be the container it says, all before any audit or registry call.
-            for args, status in (({'kind': 'audio/wav'}, 415), ({'seconds': '121.5'}, 413), ({'seconds': 'nan'}, 413),
+            for args, status in (({'kind': 'audio/ogg'}, 415), ({'seconds': '121.5'}, 413), ({'seconds': 'nan'}, 413),
                                  ({'seconds': 'x'}, 400), ({'body': b'RIFF....WAVE'}, 400),
+                                 ({'kind': 'audio/wav', 'body': clip}, 400),
                                  ({'body': clip[:4] + bytes(4 * 1024 * 1024)}, 413)):
                 with self.subTest(args=list(args)):
                     self.assertEqual(send(**args).status_code, status)
             self.assertEqual((records, called.call_count), ([], 0))
+            # A 16 kHz mono WAV clip (used by voice barge-in with pre-roll) is accepted with RIFF/WAVE validation.
+            wav_clip = b'RIFF\x24\x00\x00\x00WAVEfmt ' + b'\x00' * 32
+            answers.append(lambda request: {'outcome': 'succeeded', 'text': 'Hold on.'})
+            wav_response = send(body=wav_clip, kind='audio/wav', seconds='1.5')
+            self.assertEqual((wav_response.status_code, wav_response.json()), (200, {'text': 'Hold on.'}))
+            self.assertEqual(called.call_args.args[0]['container'], 'wav')
+            records.clear(); made.clear(); emitted.clear(); called.reset_mock()
             # One clip: reserve, then the registry with the endpoint and key reference, then the outcome.
             answers.append(lambda request: {'outcome': 'succeeded', 'text': 'Book the room for Friday.'})
             response = send()

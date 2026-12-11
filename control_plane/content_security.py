@@ -21,7 +21,9 @@ def policy():
     """The default policy of application pages."""
     return '; '.join((
         "default-src 'self'",
-        "script-src 'self'",
+        # 'wasm-unsafe-eval' permits local WebAssembly compilation (e.g. Silero VAD for voice barge-in)
+        # while keeping JavaScript eval() and inline scripts blocked.
+        "script-src 'self' 'wasm-unsafe-eval'",
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob:",
         "font-src 'self' data:",

@@ -16,10 +16,11 @@
 import {createRoot} from 'react-dom/client';
 import {useSyncExternalStore} from 'react';
 import {FENCE_OPEN, fenceCloses} from './markdown';
+import {ensureAecOutput, setReadingDucked} from './voice-aec';
 
 export type BrowserVoices = 'local_and_online' | 'local_only' | 'off';
 type Preferences = {voice?: string; rate?: number; auto?: boolean; send?: boolean;
-  sendDelay?: number; pause?: number; noSpeech?: number};
+  sendDelay?: number; pause?: number; noSpeech?: number; interrupt?: boolean};
 
 const synth: SpeechSynthesis | null = typeof window !== 'undefined' && 'speechSynthesis' in window
   && typeof SpeechSynthesisUtterance !== 'undefined' ? window.speechSynthesis : null;
@@ -31,7 +32,7 @@ export const PAUSE_SECONDS = [1, 1.5, 2, 3, 4];
 export const NO_SPEECH_SECONDS = [15, 30, 60, 120];
 export const DEFAULT_SEND_DELAY = 2, DEFAULT_PAUSE = 1.5, DEFAULT_NO_SPEECH = 30;
 
-let policy: BrowserVoices = 'off', owner = '', generation = 0, speaking: string | null = null;
+let policy: BrowserVoices = 'off', owner = '', generation = 0, speaking: string | null = null, startedAt = 0;
 // Slice 2: the company's provider voice reads replies in place of a browser voice.
 let provider = false;
 // The plain sentence of the last provider reading that failed, shown beside its Listen control.
@@ -149,6 +150,10 @@ export function usePauseSeconds() { useSyncExternalStore(subscribe, () => versio
 export function noSpeechSeconds() { return numericChoice(preferences().noSpeech, NO_SPEECH_SECONDS, DEFAULT_NO_SPEECH); }
 export function setNoSpeechSeconds(seconds: number) { savePreferences({noSpeech: numericChoice(seconds, NO_SPEECH_SECONDS, DEFAULT_NO_SPEECH)}); }
 export function useNoSpeechSeconds() { useSyncExternalStore(subscribe, () => version); return noSpeechSeconds(); }
+export function interruptsReading() { return preferences().interrupt !== false; }
+export function setInterruptsReading(on: boolean) { savePreferences({interrupt: on}); }
+export function useInterruptsReading() { useSyncExternalStore(subscribe, () => version); return interruptsReading(); }
+export function readingStartedAt() { return startedAt; }
 export function setAutoRead(on: boolean) {
   savePreferences({auto: on});
   if (on) {
@@ -235,7 +240,9 @@ function afterAutomatic(auto: boolean) { if (auto && speaking === null && !queue
 
 function cancelSpeech() {
   automatic = null;
+  startedAt = 0;
   generation++;
+  setReadingDucked(false, true);
   stopAudio();
   if (synth && (speaking !== null || synth.speaking || synth.pending)) synth.cancel();
   if (speaking !== null) { speaking = null; changed(); }
@@ -287,7 +294,16 @@ function playProvider(reply: Reply, auto: boolean, mine: number) {
       element.playbackRate = preferences().rate || 1;
       element.onended = () => { if (generation === mine) { if (following) playPart(part + 1, following); else finish(); } };
       element.onerror = () => finish('The reply could not be played. Try again.');
-      element.play().catch(() => finish('Tap Listen to hear the reply.'));
+      const startPlayback = () => {
+        if (generation !== mine) return;
+        startedAt = Date.now();
+        element.play().catch(() => finish('Tap Listen to hear the reply.'));
+      };
+      if (voiceOn && interruptsReading()) {
+        void ensureAecOutput(element).then(startPlayback, startPlayback);
+      } else {
+        startPlayback();
+      }
     }).catch((error: Error) => { if (generation === mine && error?.name !== 'AbortError') finish(error?.message || 'The reply could not be read aloud. Try again.'); });
   };
   playPart(0, ask(0));
@@ -314,7 +330,7 @@ function play(reply: Reply, auto: boolean) {
   const voice = chosenVoice(), parts = speechParts(speechText(reply.text));
   if (!synth || !voice || !parts.length) { if (auto) { nextReply(); afterAutomatic(auto); } return; }
   const mine = ++generation, rate = preferences().rate || 1;
-  speaking = reply.key; automatic = auto ? reply : null; changed();
+  speaking = reply.key; automatic = auto ? reply : null; startedAt = Date.now(); changed();
   parts.forEach((part, index) => {
     const utterance = new SpeechSynthesisUtterance(part);
     utterance.voice = voice; utterance.lang = voice.lang; utterance.rate = rate;
@@ -369,7 +385,11 @@ export function primeSpeech() {
   if (provider) {
     // Slice 2: the same rule for the provider voice: a silent sound in the tap unlocks the audio element.
     const element = audioElement();
-    if (element && autoRead() && speaking === null) { element.src = SILENCE; element.play().catch(() => undefined); }
+    if (element && autoRead() && speaking === null) {
+      if (voiceOn && interruptsReading()) void ensureAecOutput(element);
+      element.src = SILENCE;
+      element.play().catch(() => undefined);
+    }
     return;
   }
   if (synth && autoRead() && speaking === null && !synth.speaking) synth.speak(new SpeechSynthesisUtterance(''));

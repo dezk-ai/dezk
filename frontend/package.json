@@ -3,16 +3,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && vite build --config vite.mermaid.config.ts && vite build --config vite.office.config.ts && vite build --config vite.code.config.ts && vite build && vite build --config vite.security.config.ts && vite build --config vite.page.config.ts && node stage-page-compiler.mjs",
+    "build": "tsc --noEmit && vite build --config vite.mermaid.config.ts && vite build --config vite.office.config.ts && vite build --config vite.code.config.ts && vite build --config vite.vad.config.ts && vite build && vite build --config vite.security.config.ts && vite build --config vite.page.config.ts && node stage-page-compiler.mjs",
     "pretest": "npm run build",
     "test": "playwright test",
     "prescreenshots": "npm run build",
     "screenshots": "playwright test -c playwright.screenshots.config.ts"
   },
   "dependencies": {
+    "@ricky0123/vad-web": "0.0.31",
     "@tanstack/react-virtual": "3.14.13",
     "mammoth": "1.13.0",
     "mermaid": "12.3.0",
+    "onnxruntime-web": "1.31.1",
     "prismjs": "1.30.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",

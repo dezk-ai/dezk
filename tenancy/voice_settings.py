@@ -51,7 +51,7 @@ KEY_KINDS = (ModelProviderKey.Provider.OPENAI_API, ModelProviderKey.Provider.OPE
 # Suggestions only; the administrator names the model that the endpoint serves.
 SUGGESTED_MODELS = {ModelProviderKey.Provider.OPENAI_API: 'gpt-4o-mini-transcribe',
                     ModelProviderKey.Provider.OPENAI: 'whisper-1'}
-CLIP_TYPES = {'audio/webm': 'webm', 'audio/mp4': 'mp4'}
+CLIP_TYPES = {'audio/webm': 'webm', 'audio/mp4': 'mp4', 'audio/wav': 'wav'}
 # The registry's answer comes within the provider deadline; the socket wait covers it.
 TRANSCRIBE_WAIT = 40
 # One plain sentence for each failure class; the member can always type instead.

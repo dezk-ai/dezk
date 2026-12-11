@@ -1570,7 +1570,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   expect([check.x + check.width <= label.x, Math.abs(check.y - label.y) < 12]).toEqual([true, true]);
   // Voice mode, typed as /voice: the microphone listens, a pause after speech ends the recording, the text waits in the
   // message box, the reply is read aloud although Auto-read is off, and then the microphone listens again.
-  await page.evaluate(() => { localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: false}));
+  await page.evaluate(() => { localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: false, interrupt: false}));
     Object.assign(window as any, {utterances: [], deferMic: false}); });
   await page.clock.install();
   await input.fill('/voice');
@@ -1842,6 +1842,101 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(status).toHaveText('Voice mode is off: no speech for 15 seconds.');
   await input.fill('/voice bogus'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Unknown /voice option');
+  // Talk-back interruption (barge-in): /voice interrupt on|off, Account checkbox, grace window, confirmation and WAV capture.
+  await page.evaluate(() => {
+    const drawer = document.createElement('section'); drawer.id = 'account';
+    const root = document.createElement('div'); drawer.append(root); document.body.prepend(drawer);
+    (window as any).PlatformChatView.mountDictationSettings(root);
+  });
+  const interruptCheck = page.locator('#voice-interrupt');
+  await expect(interruptCheck).not.toBeChecked();
+  await interruptCheck.check();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).interrupt)).toBe(true);
+  await input.fill('/voice interrupt off'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Talk-back interruption is off');
+  await expect(interruptCheck).not.toBeChecked();
+  await input.fill('/voice interrupt on'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Talk-back interruption is on');
+  await expect(interruptCheck).toBeChecked();
+  await input.fill('/voice status'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Interrupt: on');
+  await page.evaluate(() => {
+    document.querySelector('#account')?.remove();
+    const w = window as any;
+    w.vadMessages = []; w.workletPort = null; w.vadWorker = null;
+    // Extend fake AudioContext with audioWorklet and fake AudioWorkletNode + Worker for deterministic VAD frames.
+    const BaseCtx = w.AudioContext;
+    w.AudioContext = class extends BaseCtx {
+      get audioWorklet() { return {addModule: async () => undefined}; }
+      resume() { return Promise.resolve(); }
+    };
+    w.AudioWorkletNode = class {
+      port: any = {
+        onmessage: null as any,
+        postMessage() {},
+      };
+      constructor() { w.workletPort = this.port; }
+      disconnect() {}
+    };
+    w.Worker = class {
+      onmessage: any = null; onerror: any = null;
+      constructor() { w.vadWorker = this; }
+      postMessage(msg: any) {
+        w.vadMessages.push(msg.type);
+        if (msg.type === 'init') queueMicrotask(() => this.onmessage?.({data: {type: 'ready', neural: true}}));
+        else if (msg.type === 'capture-stop') {
+          // Valid 44-byte RIFF/WAVE header + 16000 zero samples (1.0 s).
+          const buf = new ArrayBuffer(44 + 32000);
+          const v = new DataView(buf);
+          [0x52, 0x49, 0x46, 0x46].forEach((b, i) => v.setUint8(i, b));
+          v.setUint32(4, 36 + 32000, true);
+          [0x57, 0x41, 0x56, 0x45, 0x66, 0x6d, 0x74, 0x20].forEach((b, i) => v.setUint8(8 + i, b));
+          queueMicrotask(() => this.onmessage?.({data: {type: 'wav', buffer: buf, seconds: 1.0}}));
+        }
+      }
+      terminate() { w.vadMessages.push('terminate'); }
+    };
+  });
+  await input.fill('/voice read on'); await input.press('Enter');
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening');
+  // Finish an initial utterance so voice mode awaits the reply.
+  answers.push({status: 200, body: {text: 'start reading'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  // Reply completes and starts read-aloud; barge-in monitor opens and shows speak-to-interrupt status.
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(7), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(7), state: 'completed', outcome: 'completed', chunks: ['Long reply to interrupt.']}]);
+  await expect(status).toContainText('Reading · speak to interrupt');
+  await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('reset'))).toBe(true);
+  const cancelsBeforeBarge = await page.evaluate(() => (window as any).cancels);
+  // Speech during the 350 ms startup grace window does NOT interrupt.
+  await page.evaluate(() => {
+    const worker = (window as any).vadWorker;
+    for (let i = 0; i < 10; i++) worker.onmessage({data: {type: 'prob', p: 0.95, rms: 0.2, neural: true}});
+  });
+  expect(await page.evaluate(() => (window as any).cancels)).toBe(cancelsBeforeBarge);
+  await expect(status).toContainText('Reading · speak to interrupt');
+  // After the grace window, 7 sustained speech frames confirm barge-in, stop read-aloud and switch to Listening.
+  await page.clock.runFor(400);
+  await page.evaluate(() => {
+    const worker = (window as any).vadWorker;
+    for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
+  });
+  expect(await page.evaluate(() => (window as any).cancels)).toBeGreaterThan(cancelsBeforeBarge);
+  await expect(status).toContainText('Listening · pause when you are done');
+  // Silence past pauseSeconds() (2 s) ends capture and posts an audio/wav RIFF clip to /api/speech/transcribe.
+  await input.fill('');
+  answers.push({status: 200, body: {text: 'hold on stop there'}});
+  await page.clock.runFor(2200);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('hold on stop there');
+  expect(posts.at(-1)?.type).toBe('audio/wav');
+  expect(posts.at(-1)?.body).toEqual([0x52, 0x49, 0x46, 0x46]);
+  await input.fill('/voice off'); await input.press('Enter');
+  expect(await page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
 });
 
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {

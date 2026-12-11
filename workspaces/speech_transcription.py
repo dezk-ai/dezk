@@ -31,7 +31,7 @@ MAX_TEXT_CHARS = 16384
 # Under the endpoint's path prefix, as for its models: /v1/audio/transcriptions, or /openai/v1/... for Groq.
 SUFFIX = 'audio/transcriptions'
 # The recorder containers that the browser sends, with the file name the provider reads the format from.
-CONTAINERS = {'webm': ('audio/webm', 'clip.webm'), 'mp4': ('audio/mp4', 'clip.mp4')}
+CONTAINERS = {'webm': ('audio/webm', 'clip.webm'), 'mp4': ('audio/mp4', 'clip.mp4'), 'wav': ('audio/wav', 'clip.wav')}
 PROVIDERS = ('openai-api', 'openai')
 FAILURES = ('timeout', 'unreachable', 'tls-refused', 'key-refused', 'refused', 'provider-error', 'malformed',
             'key-unavailable', 'busy')
@@ -42,11 +42,13 @@ REQUEST_FIELDS = {'action', 'tenant', 'endpoint', 'clip', 'container', 'language
 
 
 def container_of(data):
-    """The container of a clip from its first bytes: 'webm' (EBML), 'mp4' (an ISO BMFF `ftyp` box), or None."""
+    """The container of a clip from its first bytes: 'webm' (EBML), 'mp4' (an ISO BMFF `ftyp` box), 'wav' (RIFF/WAVE), or None."""
     if data[:4] == b'\x1a\x45\xdf\xa3':
         return 'webm'
     if len(data) >= 12 and data[4:8] == b'ftyp':
         return 'mp4'
+    if len(data) >= 12 and data[:4] == b'RIFF' and data[8:12] == b'WAVE':
+        return 'wav'
     return None
 
 
