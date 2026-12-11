@@ -2454,7 +2454,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         release while the stream and the desktop socket stay open."""
         import os
         from django.test import RequestFactory, override_settings
-        from control_plane.web_templates import publish_templates, release_asset
+        from control_plane.web_templates import TemplateDeploymentError, publish_templates, release_asset
         from scripts.desktop_edge import mount_shell
         root = Path(self.directory.name)
         templates, assets = root / 'templates', root / 'static'
@@ -2462,9 +2462,35 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         (templates / 'home.html').write_text("{% load static %}{% static 'chat.js' %}")
         script = assets / 'chat.js'
         script.write_text('before')
+        # Exact pinned VAD assets (including >2 MiB WASM/ONNX) publish and serve with their content types,
+        # while invalid WASM headers or arbitrary .wasm/.onnx names stay refused.
+        vad_dir = assets / 'tenancy/chat-assets/vad'
+        vad_dir.mkdir(parents=True)
+        (vad_dir / 'ort-wasm-simd-threaded.mjs').write_text('export default {};')
+        (vad_dir / 'ort-wasm-simd-threaded.wasm').write_bytes(b'\x00asm\x01\x00\x00\x00' + b'\x00' * (2 * 1024 * 1024))
+        (vad_dir / 'silero_vad_v5.onnx').write_bytes(b'\x08\x07' + b'\x00' * (2 * 1024 * 1024))
+        bad_assets = root / 'bad-static'
+        (bad_assets / 'tenancy/chat-assets/vad').mkdir(parents=True)
+        (bad_assets / 'tenancy/chat-assets/vad/ort-wasm-simd-threaded.wasm').write_bytes(b'not-wasm')
+        with self.assertRaises(TemplateDeploymentError):
+            publish_templates(templates, root / 'bad-dest', static_source=bad_assets, owner_uid=os.geteuid())
+        (bad_assets / 'tenancy/chat-assets/vad/ort-wasm-simd-threaded.wasm').unlink()
+        (bad_assets / 'other.wasm').write_bytes(b'\x00asm\x01\x00\x00\x00')
+        with self.assertRaises(TemplateDeploymentError):
+            publish_templates(templates, root / 'bad-dest', static_source=bad_assets, owner_uid=os.geteuid())
         destination = root / 'web-templates'
         first = publish_templates(templates, destination, static_source=assets, owner_uid=os.geteuid())
         with override_settings(WEB_TEMPLATE_ROOT=str(destination)):
+            wasm_resp = release_asset(RequestFactory().get('/'), first.name, 'tenancy/chat-assets/vad/ort-wasm-simd-threaded.wasm')
+            try:
+                self.assertEqual(wasm_resp['Content-Type'], 'application/wasm')
+            finally:
+                wasm_resp.close()
+            onnx_resp = release_asset(RequestFactory().get('/'), first.name, 'tenancy/chat-assets/vad/silero_vad_v5.onnx')
+            try:
+                self.assertEqual(onnx_resp['Content-Type'], 'application/octet-stream')
+            finally:
+                onnx_resp.close()
             async def backend(request):
                 parts = request.path.split('/', 3)
                 response = release_asset(RequestFactory().get(request.path), parts[2], parts[3])
