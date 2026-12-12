@@ -40,16 +40,32 @@ export const SEND_DELAY_MS = 2000;
 const SPEECH_LEVEL = 0.02;
 let mode = false, ended = '';
 export function voiceMode() { return mode; }
+/* The cue's audio context. Safari (and every browser on iOS) starts or resumes a context only during a tap or key
+ * press, and an automatic send has none. So the gesture that turns voice mode on unlocks one context, each cue reuses
+ * it, and voice mode off closes it: no audio resources stay open while voice mode is off. */
+let cueContext: AudioContext | null = null;
+function cueAudio(): AudioContext | null {
+  if (cueContext) return cueContext;
+  if (typeof window === 'undefined' || typeof window.AudioContext === 'undefined') return null;
+  try { cueContext = new window.AudioContext(); } catch { return null; }
+  return cueContext;
+}
+/* Call in the gesture that turns voice mode on. */
+function primeVoiceCue() {
+  const context = cueAudio();
+  if (context?.state === 'suspended' && typeof context.resume === 'function') void context.resume().catch(() => undefined);
+}
+function closeVoiceCue() {
+  const context = cueContext;
+  cueContext = null;
+  void context?.close?.().catch(() => undefined);
+}
 /* Play a short, soft synthesized "dink" to acknowledge that a prompt was sent while voice mode is active.
- * Uses a self-closing AudioContext so no audio resources stay open while idle and never throws if audio is unavailable. */
+ * It never throws if audio is unavailable. */
 export function playVoiceSendCue() {
-  if (typeof window === 'undefined' || typeof window.AudioContext === 'undefined') return;
-  let context: AudioContext;
-  try { context = new window.AudioContext(); } catch { return; }
-  if (typeof context.createOscillator !== 'function' || typeof context.createGain !== 'function' || !context.destination) {
-    void context.close?.().catch(() => undefined);
-    return;
-  }
+  const context = cueAudio();
+  if (!context) return;
+  if (typeof context.createOscillator !== 'function' || typeof context.createGain !== 'function' || !context.destination) return;
   let closed = false, guard = 0;
   let fundamental: OscillatorNode | null = null, harmonic: OscillatorNode | null = null;
   let fundamentalGain: GainNode | null = null, harmonicGain: GainNode | null = null;
@@ -59,7 +75,6 @@ export function playVoiceSendCue() {
     if (guard) { window.clearTimeout(guard); guard = 0; }
     try { fundamental?.disconnect(); harmonic?.disconnect(); fundamentalGain?.disconnect(); harmonicGain?.disconnect(); }
     catch { /* ignore */ }
-    void context.close?.().catch(() => undefined);
   };
   const schedule = () => {
     if (closed) return;
@@ -108,6 +123,7 @@ export function playVoiceSendCue() {
 export function setVoiceMode(on: boolean, why = '') {
   if (mode === on) return;
   mode = on; ended = on ? '' : why;
+  if (!on) closeVoiceCue();
   setModeReading(on);
   notify();
 }
@@ -145,7 +161,7 @@ setCommandHandler('voice', async (argument = '') => {
     if (!voiceModeSupported()) throw new CommandRefused('This browser cannot listen for a pause. Hold Talk to dictate instead.');
     setVoiceMode(true);
     // A phone speaks only after a tap; the command's Enter is one.
-    primeSpeech();
+    primeSpeech(); primeVoiceCue();
     return 'Voice mode is on. Speak, then pause: your words go into the message box. Type /voice to turn it off.';
   }
   if (sub === 'on') {
@@ -153,7 +169,7 @@ setCommandHandler('voice', async (argument = '') => {
     if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
     if (!voiceModeSupported()) throw new CommandRefused('This browser cannot listen for a pause. Hold Talk to dictate instead.');
     setVoiceMode(true);
-    primeSpeech();
+    primeSpeech(); primeVoiceCue();
     return done('Voice mode is on. Speak, then pause: your words go into the message box. Type /voice off to turn it off.');
   }
   if (sub === 'off') {

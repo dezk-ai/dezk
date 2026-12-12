@@ -1450,13 +1450,20 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     Object.defineProperty(window, 'speechSynthesis', {value: {speaking: true, pending: false, getVoices: () => voices,
       addEventListener() {}, speak(u: any) { if (u.text) { w.spoken.push(u.text); w.utterances.push(u); } }, cancel() { w.cancels++; }}});
     // Voice mode's level meter: `level` is what the microphone hears now.
-    w.utterances = []; w.level = 0; w.contexts = 0; w.meterFails = false; w.hiddenPage = false; w.cueTones = [];
+    w.utterances = []; w.level = 0; w.contexts = 0; w.audioOpen = 0; w.meterFails = false; w.hiddenPage = false; w.cueTones = [];
     Object.defineProperty(document, 'hidden', {configurable: true, get: () => w.hiddenPage});
+    // With `gestureAudio`, a context works as in Safari: it starts or resumes only within a second of a key press or tap.
+    w.gestureAt = -Infinity; w.gestureAudio = false;
+    for (const name of ['keydown', 'pointerdown']) window.addEventListener(name, () => { w.gestureAt = Date.now(); }, true);
+    const gesture = () => !w.gestureAudio || Date.now() - w.gestureAt < 1000;
     w.AudioContext = class {
-      currentTime = 0; state = 'running'; destination = {};
-      constructor() { if (w.meterFails) throw new Error('no audio'); w.contexts++; }
+      currentTime = 0; state = gesture() ? 'running' : 'suspended'; destination = {};
+      mic = false;
+      // `contexts` counts open microphone contexts; `audioOpen` counts every open context.
+      constructor() { if (w.meterFails) throw new Error('no audio'); w.audioOpen++; }
+      resume() { if (!gesture()) return new Promise(() => undefined); this.state = 'running'; return Promise.resolve(); }
       createAnalyser() { return {fftSize: 32, getFloatTimeDomainData(samples: Float32Array) { samples.fill(w.level); }}; }
-      createMediaStreamSource() { return {connect() {}}; }
+      createMediaStreamSource() { if (!this.mic) { this.mic = true; w.contexts++; } return {connect() {}}; }
       createOscillator() {
         let freq = 0;
         const osc: any = {
@@ -1474,7 +1481,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
           connect() {}, disconnect() {},
         };
       }
-      close() { w.contexts--; return Promise.resolve(); }
+      close() { w.audioOpen--; if (this.mic) w.contexts--; return Promise.resolve(); }
     };
     w.SpeechSynthesisUtterance = class { text: string; voice = null; lang = ''; rate = 1; onend = null; onerror = null; constructor(text: string) { this.text = text; } };
     w.opened = 0; w.deferMic = false; w.pendingMic = [];
@@ -1865,6 +1872,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(status).not.toContainText('Sending in');
   expect((await sent()).length).toBe(already + 1);
   // Voice mode uses the same choice: the pause after speech ends the recording, and the words send after the wait.
+  await page.evaluate(() => { (window as any).gestureAudio = true; });
   await input.fill('/voice'); await input.press('Enter');
   await expect(status).toContainText('Listening');
   answers.push({status: 200, body: {text: 'what is the weather'}});
@@ -1876,10 +1884,13 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(2100);
   await expect.poll(async () => (await sent()).slice(already + 1)).toEqual(['what is the weather']);
   await expect(input).toHaveValue('');
-  // Voice mode plays a short synthesized cue on send and closes its AudioContext right after.
+  // Voice mode plays a short synthesized cue on the automatic send, with no key press near it: the /voice Enter unlocked
+  // the cue's AudioContext. It stays open until voice mode is off.
   await page.clock.runFor(200);
-  expect(await page.evaluate(() => [(window as any).cueTones, (window as any).contexts])).toEqual([[987.77, 1975.53], 0]);
+  expect(await page.evaluate(() => { const w = window as any; return [w.cueTones, w.contexts, w.audioOpen]; }))
+    .toEqual([[987.77, 1975.53], 0, 1]);
   await input.fill('/voice'); await input.press('Enter');
+  expect(await page.evaluate(() => { const w = window as any; w.gestureAudio = false; return w.audioOpen; })).toBe(0);
   // The host tells the model that a dictated message was spoken; a typed one is not (dev, 2026-12-07).
   await input.fill('typed words'); await input.press('Enter');
   await expect.poll(async () => (await sent()).slice(already)).toEqual(['book the meeting room', 'what is the weather', 'typed words']);
