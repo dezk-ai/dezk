@@ -19,9 +19,9 @@ export function normalizeWakePhrase(raw: string): string {
 }
 
 export function isValidWakePhrase(raw: string): boolean {
-  const clean = normalizeWakePhrase(raw);
-  if (clean.length < MIN_WAKE_PHRASE_CHARS || clean.length > MAX_WAKE_PHRASE_CHARS) return false;
-  return (clean.match(/[\p{L}\p{N}]/gu) || []).length >= MIN_WAKE_PHRASE_CHARS;
+  const collapsed = raw.replace(/[^\p{L}\p{N}\s'-]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (collapsed.length < MIN_WAKE_PHRASE_CHARS || collapsed.length > MAX_WAKE_PHRASE_CHARS) return false;
+  return (collapsed.match(/[\p{L}\p{N}]/gu) || []).length >= MIN_WAKE_PHRASE_CHARS;
 }
 
 function wakeRegexFor(phrase: string): RegExp {
@@ -29,7 +29,7 @@ function wakeRegexFor(phrase: string): RegExp {
   if (!clean || clean.toLowerCase() === WAKE_PHRASE.toLowerCase()) return DEFAULT_WAKE_RE;
   const words = clean.split(' ').filter(Boolean).map(escapeRegex);
   if (!words.length) return DEFAULT_WAKE_RE;
-  return new RegExp(`^${words.join('[\\s,.:;!?-]+')}\\b[\\s,.:;!?-]*`, 'i');
+  return new RegExp(`^${words.join('[\\s,.:;!?-]+')}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`, 'iu');
 }
 
 export function matchWakePhrase(transcript: string, phrase = WAKE_PHRASE): {matched: boolean; remainder: string} {

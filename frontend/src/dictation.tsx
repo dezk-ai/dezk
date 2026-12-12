@@ -484,16 +484,17 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         const transcript = stripWake ? stripWakePrefix(raw, wakePhrase()) : raw.trim();
         if (transcript) {
           const empty = !box.current.trim();
+          const autoSend = empty && sendsDictation() && !commandShaped(transcript);
           onText(transcript);
-          // After a wake-word prompt succeeds, enter active voice mode so follow-up turns do not need the wake word
-          // again; when the conversation goes silent for the idle timeout, voice mode returns to wake-word standby.
-          if (fromWake && wakeActive && voiceModeSupported()) {
+          // Only enter active follow-up voice mode when the wake prompt will auto-send; otherwise keep standby
+          // active so a manual-send or command-shaped transcript never leaves voice mode waiting without a timer.
+          if (fromWake && autoSend && wakeActive && !mode && voiceModeSupported()) {
             skipInitialArm.current = true;
             setVoiceMode(true);
           }
           // Only words that went into an empty box send themselves; added to typed text, they wait for Send.
           // Words that read as a command wait for Send: the host reads a command in an ordinary message too.
-          if (empty && sendsDictation() && !commandShaped(transcript)) wait(transcript); else setState({phase: 'idle'});
+          if (autoSend) wait(transcript); else setState({phase: 'idle'});
         } else if (stripWake) {
           setState({phase: 'idle'});
         } else {
