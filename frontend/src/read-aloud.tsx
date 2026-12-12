@@ -521,10 +521,13 @@ function playStream(entry: StreamReply) {
 }
 
 /* Stop: the reply that is spoken now and every automatic reply that waits. */
-export function stopReading(byMember = false) {
+export function stopReading(byMember = false, suppressRunning = false) {
+  if (suppressRunning) {
+    for (const key of running) suppressedRuns.add(key);
+  }
   for (const [key, entry] of Array.from(streams.entries())) {
     if (entry.final) streams.delete(key);
-    else if (activeStream === entry || entry.nextPart > 0) entry.suppressed = true;
+    else if (suppressRunning || activeStream === entry || entry.nextPart > 0) entry.suppressed = true;
   }
   queue = [];
   cancelSpeech();
@@ -676,11 +679,12 @@ export function replyText(turn: SpokenTurn) {
 /* The replies seen running in the open conversation. The chat view gives every update of the whole conversation
  * (followTurns), so a reply whose row the list has not mounted is followed too. */
 const running = new Set<string>();
+const suppressedRuns = new Set<string>();
 const streams = new Map<string, StreamReply>();
 let followed = '';
 export function forgetRunningReplies() {
   if (activeStream) cancelSpeech();
-  running.clear(); streams.clear(); followed = ''; queue = []; latestReply = null;
+  running.clear(); suppressedRuns.clear(); streams.clear(); followed = ''; queue = []; latestReply = null;
 }
 
 /* Speaks each reply as settled sentences stream in while its conversation is open, and flushes any remaining words
@@ -688,13 +692,13 @@ export function forgetRunningReplies() {
 export function followTurns(conversation: string, turns: SpokenTurn[]) {
   if (conversation !== followed) {
     if (activeStream && activeStream.conversation !== conversation) cancelSpeech();
-    running.clear(); streams.clear(); queue = []; latestReply = null; followed = conversation;
+    running.clear(); suppressedRuns.clear(); streams.clear(); queue = []; latestReply = null; followed = conversation;
   }
   let newest: Reply | null = null;
   for (const turn of turns) {
     if (RUNNING_STATES.includes(turn.state || '') && turn.outcome === 'incomplete') {
       running.add(turn.message);
-      if (!autoRead()) continue;
+      if (suppressedRuns.has(turn.message) || !autoRead()) continue;
       const aside = turn.set_aside && turn.set_aside <= turn.chunks.length ? turn.set_aside : 0;
       const markdown = turn.chunks.slice(aside).join('');
       let entry = streams.get(turn.message);
@@ -722,7 +726,7 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
     if (completedText && speechText(completedText)) newest = {text: completedText, key: turn.message, conversation};
     if (!running.delete(turn.message)) continue;
     const entry = streams.get(turn.message);
-    if (entry?.suppressed) {
+    if (suppressedRuns.delete(turn.message) || entry?.suppressed) {
       streams.delete(turn.message);
       continue;
     }
