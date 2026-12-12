@@ -2254,6 +2254,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
           queueMicrotask(() => this.onmessage?.({data: {type: 'wake-result', sessionId: msg.sessionId, requestId: msg.requestId, text}}));
           return;
         }
+        if (msg.type === 'wake-mode') w.vadMessages.push(`wake-mode:${msg.active}`);
+        if (msg.type === 'capture-start') w.vadMessages.push(`capture-start:${msg.useWakeFrames ? 'wake' : 'fresh'}`);
         super.postMessage(msg);
       }
     };
@@ -2290,12 +2292,17 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await input.fill('');
   answers.push({status: 200, body: {text: 'Hey, Dezk, check my calendar'}});
   await page.evaluate(() => {
-    const w = window as any; w.wakeNextText = 'Hey, desk, check my calendar';
+    const w = window as any; w.vadMessages = []; w.wakeNextText = 'Hey, desk, check my calendar';
     for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
   });
   await page.clock.runFor(600);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
   await expect(input).toHaveValue('check my calendar');
+  // Single-breath wake capture copies wakeFrames before disabling standby (wake-mode:false clears wakeFrames).
+  expect(await page.evaluate(() => {
+    const msgs: string[] = (window as any).vadMessages;
+    return msgs.indexOf('capture-start:wake') >= 0 && msgs.indexOf('capture-start:wake') < msgs.indexOf('wake-mode:false');
+  })).toBe(true);
   expect(posts).toHaveLength(postsBeforeWake + 1);
   // Reply completes and finishes reading; returns to wake-word standby instead of unguarded recording.
   await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },

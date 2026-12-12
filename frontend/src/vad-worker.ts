@@ -349,6 +349,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       captured = message.useWakeFrames ? wakeFrames.slice()
         : message.includePreRoll === false ? [] : preRoll.slice();
       capturedSamples = captured.reduce((sum, frame) => sum + frame.length, 0);
+      wakeStandby = false;
       preRoll = [];
       wakeFrames = [];
     });
