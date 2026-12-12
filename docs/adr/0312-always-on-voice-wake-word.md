@@ -37,6 +37,7 @@ No audio may leave the browser while the page waits for the wake phrase.
 4. **Explicit opt-in, visible state, and company policy.**
    Wake-word standby is off by default and requires explicit member opt-in in Account → Voice or via `/voice wake on`.
    While wake-word standby is active, the composer status bar shows a persistent status line (for example, `Listening for "Hey Dezk"`) with a one-click **Turn off** control, alongside the browser and operating system microphone indicator.
+   The wake phrase defaults to `"Hey Dezk"` and can be customized per device in Account → Voice or via `/voice wake phrase <words>` (with `/voice wake phrase reset` restoring the default).
    Turning wake-word standby off, revoking microphone permission, hiding the tab, or closing the tab immediately stops all microphone tracks and terminates the worker.
    An administrator can disable wake-word standby for the company in Admin → Voice (allowed by default when company dictation is on, owner 2026-12-12), and turning company dictation off disables wake-word standby automatically.
 

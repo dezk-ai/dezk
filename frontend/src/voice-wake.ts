@@ -11,7 +11,7 @@
  *  - Turning off, hiding the tab, or revoking mic permission stops every MediaStreamTrack and
  *    terminates the worker. */
 
-import {pauseSeconds} from './read-aloud';
+import {pauseSeconds, wakePhrase} from './read-aloud';
 import {type WorkerHandle, type WorkerOut, bargeInSupported, ensureVadWorker, nextVadSessionId,
   terminateVadWorker, vadDirUrl, vadWorkletUrl} from './voice-barge';
 import {matchWakePhrase} from './wake-match';
@@ -190,7 +190,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       if (msg.requestId !== undefined && msg.requestId !== pendingRequestId) return;
       checking = false;
       if (capturing) return;
-      const match = matchWakePhrase(msg.text || '');
+      const match = matchWakePhrase(msg.text || '', wakePhrase());
       if (match.matched) {
         const now = Date.now();
         capturing = true;
