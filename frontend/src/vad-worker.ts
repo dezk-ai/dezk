@@ -57,6 +57,8 @@ let preRoll: Float32Array[] = [];
 let capturing = false;
 let captured: Float32Array[] = [];
 let capturedSamples = 0;
+let previewQueued = false;
+let captureEpoch = 0;
 let queue: Promise<void> = Promise.resolve();
 
 function newState(): ort.Tensor {
@@ -142,7 +144,11 @@ async function initWakeModels(baseUrl: string) {
   }
 }
 
-async function decodeFramesWithMoonshine(frames: Float32Array[], maxTokens: number): Promise<string> {
+async function decodeFramesWithMoonshine(
+  frames: Float32Array[],
+  maxTokens: number,
+  shouldAbort?: () => boolean,
+): Promise<string> {
   if (!wakeEncoder || !wakeDecoder || !wakeVocab || !frames.length) return '';
   let total = 0;
   for (const frame of frames) total += frame.length;
@@ -175,8 +181,10 @@ async function decodeFramesWithMoonshine(frames: Float32Array[], maxTokens: numb
     for (const tensor of Object.values(map)) { try { tensor.dispose(); } catch { /* ignore */ } }
   };
   try {
+    if (shouldAbort?.()) return '';
     const encOut = await wakeEncoder.run({input_values: inputTensor});
     hidden = encOut.last_hidden_state;
+    if (shouldAbort?.()) return '';
     const empty = () => new ort.Tensor('float32', new Float32Array(0), [1, MOONSHINE_HEADS, 0, MOONSHINE_HEAD_DIM]);
     for (let l = 0; l < MOONSHINE_LAYERS; l++) {
       past[`past_key_values.${l}.decoder.key`] = empty();
@@ -186,6 +194,7 @@ async function decodeFramesWithMoonshine(frames: Float32Array[], maxTokens: numb
     }
     const tokens = [MOONSHINE_BOS];
     for (let step = 0; step < maxTokens; step++) {
+      if (shouldAbort?.()) return '';
       const inputIds = new ort.Tensor('int64', BigInt64Array.from([BigInt(tokens[tokens.length - 1])]), [1, 1]);
       const useCache = new ort.Tensor('bool', [step > 0], [1]);
       let out: ort.InferenceSession.OnnxValueMapType;
@@ -229,6 +238,7 @@ async function decodeFramesWithMoonshine(frames: Float32Array[], maxTokens: numb
       }
       past = nextPast;
     }
+    if (shouldAbort?.()) return '';
     return decodeMoonshineTokens(tokens, wakeVocab);
   } catch {
     return '';
@@ -252,15 +262,14 @@ async function runWakeCheck(reqSessionId: number, requestId: number) {
   self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text});
 }
 
-async function runCapturePreview(reqSessionId: number, requestId: number) {
-  if (reqSessionId !== sessionId) return;
-  if (!capturing || !wakeEncoder || !wakeDecoder || !wakeVocab || !captured.length) {
+async function runCapturePreview(reqSessionId: number, requestId: number, reqEpoch: number) {
+  if (reqSessionId !== sessionId || reqEpoch !== captureEpoch || !capturing || !wakeEncoder || !wakeDecoder || !wakeVocab || !captured.length) {
     self.postMessage({type: 'capture-preview-result', sessionId: reqSessionId, requestId, text: ''});
     return;
   }
   const tail = captured.length > PREVIEW_MAX_FRAMES ? captured.slice(-PREVIEW_MAX_FRAMES) : captured.slice();
-  const text = await decodeFramesWithMoonshine(tail, MOONSHINE_PREVIEW_MAX_TOKENS);
-  self.postMessage({type: 'capture-preview-result', sessionId: reqSessionId, requestId, text});
+  const text = await decodeFramesWithMoonshine(tail, MOONSHINE_PREVIEW_MAX_TOKENS, () => reqEpoch !== captureEpoch);
+  self.postMessage({type: 'capture-preview-result', sessionId: reqSessionId, requestId, text: reqEpoch === captureEpoch ? text : ''});
 }
 
 function computeRms(samples: Float32Array): number {
@@ -408,6 +417,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     return;
   }
   if (message.type === 'reset') {
+    captureEpoch++;
     queue = queue.then(() => { resetVad(message.sessionId); });
     return;
   }
@@ -430,6 +440,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     return;
   }
   if (message.type === 'capture-stop') {
+    captureEpoch++;
     queue = queue.then(() => {
       const frames = captured;
       capturing = false;
@@ -445,6 +456,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     return;
   }
   if (message.type === 'capture-cancel') {
+    captureEpoch++;
     queue = queue.then(() => {
       capturing = false;
       captured = [];
@@ -484,6 +496,18 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     return;
   }
   if (message.type === 'capture-preview') {
-    queue = queue.then(() => runCapturePreview(message.sessionId, message.requestId));
+    if (previewQueued) {
+      self.postMessage({type: 'capture-preview-result', sessionId: message.sessionId, requestId: message.requestId, text: ''});
+      return;
+    }
+    previewQueued = true;
+    const reqEpoch = captureEpoch;
+    queue = queue.then(async () => {
+      try {
+        await runCapturePreview(message.sessionId, message.requestId, reqEpoch);
+      } finally {
+        previewQueued = false;
+      }
+    });
   }
 };

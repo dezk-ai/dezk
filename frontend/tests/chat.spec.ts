@@ -2407,6 +2407,15 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
   await expect(status).toContainText('Listening · “Can you check my calendar and”');
   expect(posts).toHaveLength(postsBeforePreview);
+  // An unpunctuated multi-word fragment without terminal punctuation also stays open past 550 ms.
+  await page.evaluate(() => {
+    const w = window as any; w.previewNextText = 'Set a timer for five';
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(650);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(status).toContainText('Listening · “Set a timer for five”');
+  expect(posts).toHaveLength(postsBeforePreview);
   // Complete the sentence, then pause 650 ms: semantic endpointing finishes early without waiting 2000 ms.
   answers.push({status: 200, body: {text: 'Can you check my calendar and email today?'}});
   await page.evaluate(() => {

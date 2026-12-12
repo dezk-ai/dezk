@@ -29,7 +29,7 @@ export function looksCompleteUtterance(text: string): boolean {
   const hasStop = /[.!?]["')\u201d\u2019]*$/.test(trimmed);
   const last = words[words.length - 1].replace(/^["'(\[]+|["')\].,!?;:\u201d\u2019]+$/g, '').toLowerCase();
   if (!last || INCOMPLETE_ENDINGS.has(last)) return false;
-  return hasStop || words.length >= 4;
+  return hasStop;
 }
 
 export function formatLivePreview(text: string, maxChars = 64): string {

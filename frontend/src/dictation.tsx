@@ -643,12 +643,13 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       };
       if (mediaSource && bargeInSupported() && isWakeModelLoaded()) {
         const handle = ensureVadWorker();
-        if (handle && handle.wakeReady) {
+        if (handle && handle.wakeReady && !handle.onMessage && !barge.current && !wake.current) {
           const ctx = context, src = mediaSource;
           void (async () => {
             try {
               await ctx.audioWorklet.addModule(vadWorkletUrl());
-              if (previewClosed || recorder.current !== media) return;
+              if (previewClosed || recorder.current !== media || !isWakeModelLoaded() || ensureVadWorker() !== handle
+                || handle.onMessage || barge.current || wake.current) return;
               const node = new AudioWorkletNode(ctx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 0});
               src.connect(node);
               previewWorklet = node;
