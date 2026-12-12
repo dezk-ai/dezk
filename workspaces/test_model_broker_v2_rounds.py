@@ -319,6 +319,10 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         """The page joins a turn's parts verbatim, so the host separates rounds, but not mid-sentence."""
         for first, later, expected in (
                 ('Let me check that.', 'There is a stocks skill.', 'Let me check that.\n\nThere is a stocks skill.'),
+                ('Working on that.\n', 'You have two meetings.', 'Working on that.\n\nYou have two meetings.'),
+                ('Working on that. ', 'You have two meetings.', 'Working on that. \n\nYou have two meetings.'),
+                ('Working on that: ', 'You have two meetings.', 'Working on that: \n\nYou have two meetings.'),
+                ('Working on that.) ', 'You have two meetings.', 'Working on that.) \n\nYou have two meetings.'),
                 ('The price is ', '42 dollars.', 'The price is 42 dollars.')):
             self.chunks, self.records = [], []
             self.grant.update(run=str(uuid4()), message=str(uuid4()))

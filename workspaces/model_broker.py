@@ -6367,7 +6367,15 @@ class ModelBroker:
         answered = ''.join(item['record']['content'] for item in prior
                            if item['origin'] == 'host-observed'
                            and item['record']['type'] == 'message')
-        separator = '\n\n' if answered and not answered[-1].isspace() else ''
+        separator = ''
+        if answered:
+            trimmed = answered.rstrip(' \t')
+            if not answered[-1].isspace():
+                separator = '\n\n'
+            elif trimmed.endswith('\n') and not trimmed.endswith('\n\n'):
+                separator = '\n'
+            elif trimmed.rstrip('"\')]\u201d\u2019').endswith(('.', '!', '?', ':')):
+                separator = '\n\n'
         repeated_prose = RepeatedProse(next((item.get('content', '') for item in reversed(
             context['prefix']['messages']) if item.get('role') == 'user'), ''))
         answer_bytes = sum(len(item['record']['content'].encode('utf-8'))

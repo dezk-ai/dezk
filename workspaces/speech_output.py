@@ -213,6 +213,114 @@ def stable_streaming_markdown(markdown):
     return text
 
 
+def _split_paragraphs(text):
+    """Split fenced-code-stripped Markdown on blank lines in O(N) linear time.
+
+    CommonMark links and images cannot cross blank lines, so blank lines always separate paragraphs."""
+    if not text:
+        return [], False
+    n = len(text)
+    paragraphs, start, i = [], 0, 0
+    ended_with_break = False
+    while i < n:
+        if text[i] == '\n':
+            j = i + 1
+            while j < n and text[j] in ' \t':
+                j += 1
+            if j < n and text[j] == '\n':
+                piece = text[start:i]
+                if piece.strip():
+                    paragraphs.append(piece)
+                while j < n and text[j] in ' \t\n':
+                    j += 1
+                start = i = j
+                ended_with_break = True
+                continue
+        if not text[i].isspace():
+            ended_with_break = False
+        i += 1
+    tail = text[start:]
+    if tail.strip():
+        paragraphs.append(tail)
+        ended_with_break = False
+    return paragraphs, ended_with_break
+
+
+def _will_break_on_next_round(text):
+    """Whether ``model_broker`` will separate a later round from ``text`` with a blank line.
+
+    Matches ``ModelBroker.respond_v2``: mid-sentence trailing horizontal space (e.g. ``'The price is '``) stays
+    joined to the next round, so ``flush_tail`` must not flush it early and break part-index invariance."""
+    if not text:
+        return False
+    if not text[-1].isspace():
+        return True
+    trimmed = text.rstrip(' \t')
+    return trimmed.endswith('\n') or trimmed.rstrip('"\')\u201d\u2019]').endswith(('.', '!', '?', ':'))
+
+
+def streaming_markdown_parts(markdown, *, final=False, flush_tail=False, size=STREAM_PART_CHARS,
+                             min_words=STREAM_MIN_WORDS, min_chars=STREAM_MIN_CHARS):
+    """Append-only speech parts from in-flight or completed ``markdown`` (``streamingMarkdownParts`` of the chat page).
+
+    Flushes the first spoken paragraph on its own boundary so a short pre-tool acknowledgment (e.g. ``Working on
+    that.``) starts speaking while a tool runs (``flush_tail=True``) and keeps the exact same part index once the
+    post-tool answer arrives after ``\\n\\n`` or when ``final=True``, while later paragraphs batch together normally."""
+    if not markdown:
+        return []
+    stripped = _without_code(markdown)
+    safe = stripped if final else stable_streaming_markdown(markdown)
+    if not safe:
+        return []
+    tail_held = (not final) and (safe != stripped)
+    paragraphs, ended_with_break = _split_paragraphs(safe)
+    first_idx, first_spoken = None, ''
+    for idx, para in enumerate(paragraphs):
+        spoken = speech_text(para)
+        if spoken:
+            first_idx, first_spoken = idx, spoken
+            break
+    if first_idx is None:
+        return []
+    has_rest = first_idx + 1 < len(paragraphs)
+    first_final = (final or ended_with_break or has_rest
+                   or (flush_tail and not tail_held and _will_break_on_next_round(safe)))
+    parts = streaming_speech_parts(first_spoken, final=first_final, size=size,
+                                   min_words=min_words, min_chars=min_chars)
+    if has_rest:
+        rest_spoken = speech_text('\n\n'.join(paragraphs[first_idx + 1:]))
+        if rest_spoken:
+            parts.extend(streaming_speech_parts(rest_spoken, final=final, size=size,
+                                                min_words=min_words, min_chars=min_chars))
+    return parts
+
+
+def has_running_tool(turn):
+    """Whether an in-flight turn currently has an open tool call without a matching tool result."""
+    if not isinstance(turn, dict) or turn.get('outcome') != 'incomplete':
+        return False
+    actions = turn.get('actions')
+    if not isinstance(actions, list) or not actions:
+        return False
+    open_ids, open_anon = set(), 0
+    for item in actions:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get('type')
+        call_id = item.get('call_id')
+        if kind == 'tool_call':
+            if call_id:
+                open_ids.add(call_id)
+            else:
+                open_anon += 1
+        elif kind == 'tool_result':
+            if call_id:
+                open_ids.discard(call_id)
+            else:
+                open_anon = max(0, open_anon - 1)
+    return bool(open_ids or open_anon)
+
+
 def streaming_speech_parts(text, *, final=False, size=STREAM_PART_CHARS,
                            min_words=STREAM_MIN_WORDS, min_chars=STREAM_MIN_CHARS):
     """Append-only speech parts for a reply that may still be streaming (``streamingSpeechParts`` of the chat page).
