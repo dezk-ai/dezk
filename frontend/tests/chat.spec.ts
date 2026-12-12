@@ -289,6 +289,24 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   await page.evaluate(() => (window as any).player.onended());
   await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio').length)).toBe(2);
   await page.evaluate(() => (window as any).player.onended());
+  // A mid-stream provider speech refusal suppresses the turn so later chunks and completion do not re-fetch part 0.
+  await page.evaluate(() => { const w = window as any;
+    w.reads = [];
+    w.platformSpeechRead = async (values: any) => { w.reads.push(values); throw new Error('Allowance reached.'); };
+  });
+  const providerFail = {...turn(9), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Here is a streaming sentence with enough words to trigger speech now. ', 'More']};
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, providerFail]);
+  await expect.poll(() => page.evaluate(() => (window as any).reads.length)).toBe(1);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...providerFail, chunks: [
+      'Here is a streaming sentence with enough words to trigger speech now. ',
+      'Second sentence also has enough words to settle while still streaming. ', 'Tail']}]);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...providerFail, state: 'completed', outcome: 'completed', chunks: [
+      'Here is a streaming sentence with enough words to trigger speech now. ',
+      'Second sentence also has enough words to settle while still streaming. ', 'Done.']}]);
+  expect(await page.evaluate(() => (window as any).reads.length)).toBe(1);
   expect(requests).toEqual([]);
 });
 

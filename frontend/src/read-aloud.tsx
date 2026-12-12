@@ -379,8 +379,13 @@ function playProviderStream(entry: StreamReply, mine: number) {
   const finish = (failure?: string) => {
     if (generation !== mine) return;
     wakeStream = null;
+    if (failure || inFlight) {
+      inFlight = null;
+      controller.abort();
+    }
     if (failure) problem = {key: entry.key, text: failure};
-    streams.delete(entry.key);
+    if (entry.final) streams.delete(entry.key);
+    else entry.suppressed = true;
     fetching = null; speaking = null; activeStream = null; changed();
     nextReply();
     afterAutomatic(true);
@@ -662,12 +667,18 @@ export function replyText(turn: SpokenTurn) {
 const running = new Set<string>();
 const streams = new Map<string, StreamReply>();
 let followed = '';
-export function forgetRunningReplies() { running.clear(); streams.clear(); followed = ''; queue = []; latestReply = null; }
+export function forgetRunningReplies() {
+  if (activeStream) cancelSpeech();
+  running.clear(); streams.clear(); followed = ''; queue = []; latestReply = null;
+}
 
 /* Speaks each reply as settled sentences stream in while its conversation is open, and flushes any remaining words
  * when it completes; replies already complete when the conversation opened are not spoken automatically. */
 export function followTurns(conversation: string, turns: SpokenTurn[]) {
-  if (conversation !== followed) { running.clear(); streams.clear(); queue = []; latestReply = null; followed = conversation; }
+  if (conversation !== followed) {
+    if (activeStream && activeStream.conversation !== conversation) cancelSpeech();
+    running.clear(); streams.clear(); queue = []; latestReply = null; followed = conversation;
+  }
   let newest: Reply | null = null;
   for (const turn of turns) {
     if (RUNNING_STATES.includes(turn.state || '') && turn.outcome === 'incomplete') {
