@@ -17,13 +17,13 @@ import {type WorkerHandle, type WorkerOut, bargeInSupported, ensureVadWorker, ne
 import {matchWakePhrase} from './wake-match';
 
 const SAMPLE_RATE = 16000;
-const SPEECH_PROB = 0.55;
-const FALLBACK_RMS = 0.04;
+const SPEECH_PROB = 0.45;
+const FALLBACK_RMS = 0.035;
 const CAPTURE_SPEECH_PROB = 0.45;
 const FALLBACK_CAPTURE_RMS = 0.025;
 const MIN_SPEECH_FRAMES = 4; // ~128 ms of speech before arming wake check
-const PAUSE_CHECK_MS = 450; // pause after wake phrase to trigger local decode
-const CONTINUOUS_CHECK_MS = 1600; // mid-utterance check for single-breath "Hey Dezk, ..."
+const PAUSE_CHECK_MS = 380; // pause after wake phrase to trigger local decode
+const CONTINUOUS_CHECK_MS = 1200; // mid-utterance check for single-breath "Hey Dezk, ..."
 const COMMAND_WAIT_MS = 5000; // wait for a follow-up command after wake-only phrase
 const WAKE_INIT_TIMEOUT_MS = 35000;
 
