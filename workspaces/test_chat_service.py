@@ -645,13 +645,18 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         conversation, makes its speech text and parts, and sends one part to the web application; the page names the
         reply and the part, never the text. A reply that is not the login's, not complete, or past its parts is not
         found, with nothing sent."""
-        reply, running = str(uuid4()), str(uuid4())
+        reply, running, streaming = str(uuid4()), str(uuid4()), str(uuid4())
+        streaming_chunks = [
+            'Sure, I checked your calendar and found three meetings scheduled for today. ',
+            'First, you have a standup at nine.',
+        ]
         def history(cookie, conversation):
             if cookie != self.cookie or conversation != self.conversation:
                 raise ProviderDenied('Conversation not found.')
             return [{'message': reply, 'outcome': 'completed',
                      'chunks': ['Read https://example.com/a first. ', 'Then this sentence follows. ' * 20]},
-                    {'message': running, 'outcome': 'incomplete', 'chunks': ['Working.']}]
+                    {'message': running, 'outcome': 'incomplete', 'chunks': ['Working.']},
+                    {'message': streaming, 'outcome': 'incomplete', 'chunks': list(streaming_chunks)}]
         self.coordinator.gateway.history = history
         values = {'conversation': self.conversation, 'message': reply, 'part': 0}
         response = await client.post('/chat/speech', json=values, headers=headers)
@@ -660,9 +665,19 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertTrue(sent[-1]['text'].startswith('Read first. Then this sentence follows. Then this sentence'))
         self.assertEqual({key: sent[-1][key] for key in ('conversation', 'message', 'part')}, values)
         self.assertEqual((await client.post('/chat/speech', json={**values, 'part': 1}, headers=headers)).status, 200)
+        # Streaming read-aloud (`stream: true`) serves settled parts of a running reply from stored chunks only.
+        stream_values = {'conversation': self.conversation, 'message': streaming, 'part': 0, 'stream': True}
+        stream_resp = await client.post('/chat/speech', json=stream_values, headers=headers)
+        self.assertEqual((stream_resp.status, stream_resp.headers['X-Speech-Parts'], stream_resp.headers['X-Speech-Final']),
+                         (200, '1', '0'))
+        self.assertEqual(sent[-1]['text'],
+                         'Sure, I checked your calendar and found three meetings scheduled for today.')
         count = len(sent)
         other_cookie, other_conversation = self.login({**self.owner, 'subject': str(uuid4())})
         for body, extra, status in (({**values, 'part': 2}, {}, 404), ({**values, 'message': running}, {}, 404),
+                                    ({**values, 'message': running, 'stream': True}, {}, 404),
+                                    ({**stream_values, 'part': 1}, {}, 404),
+                                    ({**values, 'stream': 'yes'}, {}, 400),
                                     ({**values, 'conversation': str(uuid4())}, {}, 404),
                                     ({**values, 'conversation': other_conversation},
                                      {'Cookie': 'sessionid=' + other_cookie, 'X-CSRFToken': 'y' * 32}, 404),

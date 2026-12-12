@@ -1663,17 +1663,22 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
         never from the page, so the provider gets only text that the member can read. The web application reserves
         audit, checks the allowance and calls the provider (``tenancy.voice_settings.speech_speak``). These are
         application guards, not a boundary."""
-        from .speech_output import AUDIO_TYPE, MAX_PARTS, reply_text, speech_parts, speech_text
+        from .speech_output import (AUDIO_TYPE, MAX_PARTS, reply_text, speech_parts, speech_text,
+                                    streaming_reply_text, streaming_speech_parts)
         headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
         cookie, source = await authenticate(request)
         if speech is None:
             raise web.HTTPNotFound(headers=headers)
-        values = await body(request, ({'conversation', 'message', 'part'},))
+        values = await body(request, ({'conversation', 'message', 'part'},
+                                      {'conversation', 'message', 'part', 'stream'}))
         try:
             identifier(values['conversation'])
             identifier(values['message'])
             if type(values['part']) is not int or not 0 <= values['part'] < MAX_PARTS:
                 raise ProviderDenied('Invalid speech part.')
+            stream = values.get('stream', False)
+            if type(stream) is not bool:
+                raise ProviderDenied('Invalid speech stream flag.')
         except ProviderDenied:
             raise web.HTTPBadRequest(headers=headers) from None
         try:
@@ -1685,7 +1690,12 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
             raise web.HTTPNotFound(headers=headers) from None
         turn = next((item for item in turns if isinstance(item, dict) and item.get('message') == values['message']),
                     None) if isinstance(turns, list) else None
-        parts = speech_parts(speech_text(reply_text(turn)))[:MAX_PARTS]
+        if stream:
+            text, final = streaming_reply_text(turn)
+            parts = streaming_speech_parts(speech_text(text), final=final)[:MAX_PARTS]
+        else:
+            final = True
+            parts = speech_parts(speech_text(reply_text(turn)))[:MAX_PARTS]
         if values['part'] >= len(parts):
             raise web.HTTPNotFound(headers=headers)
         try:
@@ -1699,8 +1709,10 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
         # The web application's refusal is plain JSON with one sentence for the member.
         if status != 200 and not kind.startswith('application/json'):
             raise web.HTTPBadGateway(headers=headers)
-        return web.Response(status=status, body=data, headers={**headers, 'Content-Type': kind,
-                                                                'X-Speech-Parts': str(len(parts))})
+        extra = {'X-Speech-Parts': str(len(parts))}
+        if stream:
+            extra['X-Speech-Final'] = '1' if final else '0'
+        return web.Response(status=status, body=data, headers={**headers, 'Content-Type': kind, **extra})
 
     async def sweep_attachments(app):
         # ADR 0141: an upload never sent with a message is deleted after an hour.

@@ -22,6 +22,10 @@ from .speech_transcription import DEADLINE_SECONDS, FAILURES, endpoint_checked, 
 # One part of a reply's speech text. A short part starts the audio soon; the browser asks for the next part while
 # this one plays. OpenAI accepts at most 4096 characters, and a part stays far below that.
 PART_CHARS = 400
+# Streaming read-aloud: emit a settled part once a complete sentence reaches these bounds, keeping parts append-only.
+STREAM_PART_CHARS = 240
+STREAM_MIN_WORDS = 8
+STREAM_MIN_CHARS = 40
 # The audio of one part: about 30 seconds of speech is less than 1 MiB of MP3; a larger answer is not that audio.
 MAX_AUDIO_BYTES = 2 * 1024 * 1024
 # The parts of one reply that the edge serves; a reply of 128 KiB is at most about 330 parts.
@@ -125,6 +129,48 @@ def speech_parts(text, size=PART_CHARS):
     return parts
 
 
+def streaming_speech_parts(text, *, final=False, size=STREAM_PART_CHARS,
+                           min_words=STREAM_MIN_WORDS, min_chars=STREAM_MIN_CHARS):
+    """Append-only speech parts for a reply that may still be streaming (``streamingSpeechParts`` of the chat page).
+
+    While ``final`` is False, only complete sentences followed by more text (or a pending buffer over ``size``
+    characters) emit parts, once the buffered text reaches at least ``min_words`` words and ``min_chars`` characters.
+    Earlier parts stay immutable as more text arrives; ``final=True`` flushes the trailing text."""
+    if not text:
+        return []
+    parts, buf, pos = [], '', 0
+
+    def flush_overflow(value):
+        while len(value) > size:
+            cut = value.rfind(' ', 0, size + 1)
+            piece = value[:cut if cut > 0 else size].strip()
+            if piece:
+                parts.append(piece)
+            value = value[cut + 1 if cut > 0 else size:].lstrip()
+        return value
+
+    pattern = r'[.!?]*[^.!?]+(?:[.!?]+|$)\s*' if final else r'[.!?]*[^.!?]+[.!?]+(?=\s+\S)\s*'
+    for match in re.finditer(pattern, text):
+        sentence = match.group(0).strip()
+        pos = match.end()
+        if not sentence:
+            continue
+        buf = flush_overflow(f'{buf} {sentence}' if buf else sentence)
+        if buf and len(buf) >= min_chars and len(buf.split()) >= min_words:
+            parts.append(buf)
+            buf = ''
+
+    if final:
+        if buf:
+            parts.append(buf)
+        return parts
+
+    tail = text[pos:].strip()
+    pending = f'{buf} {tail}' if buf and tail else (buf or tail)
+    flush_overflow(pending)
+    return parts
+
+
 def reply_text(turn):
     """The text that Listen speaks: a completed or unverified reply without a draft that the agent set aside
     (``replyText`` of the chat page), or '' for any other turn."""
@@ -136,6 +182,22 @@ def reply_text(turn):
     aside = turn.get('set_aside')
     aside = aside if type(aside) is int and 0 < aside < len(chunks) else 0
     return ''.join(chunks[aside:])
+
+
+def streaming_reply_text(turn):
+    """The text and completion flag for streaming read-aloud: allows an in-flight (``incomplete``) turn alongside
+    completed/unverified turns, omitting any chunks set aside. Returns ``('', True)`` for any other turn."""
+    if not isinstance(turn, dict):
+        return '', True
+    outcome = turn.get('outcome')
+    if outcome not in ('incomplete', 'completed', 'unverified'):
+        return '', True
+    chunks = turn.get('chunks')
+    if type(chunks) is not list or any(type(chunk) is not str for chunk in chunks):
+        return '', True
+    aside = turn.get('set_aside')
+    aside = aside if type(aside) is int and 0 < aside < len(chunks) else 0
+    return ''.join(chunks[aside:]), outcome in ('completed', 'unverified')
 
 
 def spoken_seconds(text):

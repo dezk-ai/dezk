@@ -138,6 +138,48 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   expect((await said()).length).toBe(listened);
   await page.evaluate(() => (window as any).finish());
   expect((await said()).slice(listened)).toEqual(['local:Third reply.']);
+  await page.evaluate(() => (window as any).finish());
+  // Streaming read-aloud: with Auto-read on, a running reply begins speaking as soon as a complete sentence
+  // has enough words, appends settled sentences without repeating earlier ones, and flushes the tail on completion.
+  const streamA = {...turn(5), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Sure, I checked your calendar and found three meetings scheduled for today. ', 'First']};
+  const beforeStream = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamA]);
+  await expect.poll(async () => (await said()).slice(beforeStream))
+    .toEqual(['local:Sure, I checked your calendar and found three meetings scheduled for today.']);
+  // Second sentence streams in while first is still speaking, then turn completes with a short tail.
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamA, state: 'completed', outcome: 'completed', chunks: [
+      'Sure, I checked your calendar and found three meetings scheduled for today. ',
+      'First, you have a design review at nine with the platform team. ',
+      'All set.']}]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeStream)).toEqual([
+    'local:Sure, I checked your calendar and found three meetings scheduled for today.',
+    'local:First, you have a design review at nine with the platform team.',
+  ]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeStream)).toEqual([
+    'local:Sure, I checked your calendar and found three meetings scheduled for today.',
+    'local:First, you have a design review at nine with the platform team.',
+    'local:All set.',
+  ]);
+  await page.evaluate(() => (window as any).finish());
+  // Stopping mid-stream suppresses the remaining chunks of that same running turn.
+  const streamB = {...turn(6), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Here is the first streaming sentence with enough words to begin speaking now. ', 'Next']};
+  const beforeStop = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamB]);
+  await expect.poll(async () => (await said()).slice(beforeStop))
+    .toEqual(['local:Here is the first streaming sentence with enough words to begin speaking now.']);
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamB, state: 'completed', outcome: 'completed', chunks: [
+      'Here is the first streaming sentence with enough words to begin speaking now. ',
+      'Next sentence should not speak after stop.']}]);
+  expect((await said()).slice(beforeStop)).toEqual([
+    'local:Here is the first streaming sentence with enough words to begin speaking now.',
+  ]);
   await page.evaluate(() => localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: false, voice: 'cloud'})));
   await page.locator('.history-scroll').evaluate(element => { element.scrollTop = element.scrollHeight; });
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-2'));
@@ -180,7 +222,7 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   await expect(company).toHaveText('Stop reading');
   await expect.poll(() => page.evaluate(() => (window as any).reads.map((read: any) => [read.conversation, read.part, 'text' in read])))
     .toEqual([['one', 0, false], ['one', 1, false]]);
-  await expect.poll(() => page.evaluate(() => (window as any).played)).toEqual(['audio']);
+  await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio'))).toEqual(['audio']);
   await page.evaluate(() => (window as any).player.onended());
   await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio').length)).toBe(2);
   await page.evaluate(() => (window as any).player.onended());
@@ -195,6 +237,32 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   await company.click();
   await expect(page.locator('.chat-listen-problem')).toHaveText('The company voice is busy. Try again in a moment.');
   await expect(company).toHaveText('Listen');
+  // Company voice streaming: Auto-read starts fetching part 0 with stream: true while the turn is still running,
+  // prefetches part 1 when the next sentence settles, and finishes cleanly on completion.
+  await page.evaluate(() => { const w = window as any;
+    w.speechFails = ''; w.reads = []; w.played = [];
+    localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true}));
+    w.platformSpeechRead = async (values: any) => { w.reads.push(values);
+      return {audio: new Blob(['ID3'], {type: 'audio/mpeg'}), parts: values.part + 1}; };
+  });
+  const providerStream = {...turn(7), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Sure, I checked your calendar and found three meetings scheduled for today. ', 'Next']};
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, providerStream]);
+  await expect.poll(() => page.evaluate(() => (window as any).reads)).toEqual([
+    {conversation: 'one', message: providerStream.message, part: 0, stream: true},
+  ]);
+  await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio'))).toEqual(['audio']);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...providerStream, state: 'completed', outcome: 'completed', chunks: [
+      'Sure, I checked your calendar and found three meetings scheduled for today. ',
+      'Next, you have a quick sync at noon.']}]);
+  await expect.poll(() => page.evaluate(() => (window as any).reads)).toEqual([
+    {conversation: 'one', message: providerStream.message, part: 0, stream: true},
+    {conversation: 'one', message: providerStream.message, part: 1, stream: true},
+  ]);
+  await page.evaluate(() => (window as any).player.onended());
+  await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio').length)).toBe(2);
+  await page.evaluate(() => (window as any).player.onended());
   expect(requests).toEqual([]);
 });
 
