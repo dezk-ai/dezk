@@ -18,13 +18,13 @@ import {pageCsrf} from './client';
 import {NO_SPEECH_SECONDS, PAUSE_SECONDS, RATES, SEND_DELAYS, autoRead, chosenVoice, holdReading,
   interruptsReading, noSpeechSeconds, onReplyRead, pauseSeconds, primeSpeech, providerVoice, readAloudOffered, readRate,
   replayLastReply, sendDelaySeconds, sendsDictation, setAutoRead, setInterruptsReading, setModeReading,
-  setNoSpeechSeconds, setPauseSeconds, setReadRate, setSendDelaySeconds, setSendsDictation, setWakeWordEnabled,
+  setNoSpeechSeconds, setPauseSeconds, setReadRate, setSendDelaySeconds, setSendsDictation, setWakePhrase, setWakeWordEnabled,
   stopReading, subscribeReadAloud, useInterruptsReading, useNoSpeechSeconds, usePauseSeconds, useSendDelaySeconds,
-  useSendsDictation, useVoiceReadState, wakeWordEnabled} from './read-aloud';
+  useSendsDictation, useVoiceReadState, useWakePhrase, wakePhrase, wakeWordEnabled} from './read-aloud';
 import {teardownAecOutput} from './voice-aec';
 import {type BargeSession, bargeInSupported, startBargeMonitor, terminateVadWorker} from './voice-barge';
 import {type WakeSession, startWakeMonitor, wakeWordSupported} from './voice-wake';
-import {WAKE_PHRASE, stripWakePrefix} from './wake-match';
+import {MAX_WAKE_PHRASE_CHARS, WAKE_PHRASE, isValidWakePhrase, stripWakePrefix} from './wake-match';
 
 export const MAX_SECONDS = 120;
 const MIN_SECONDS = 0.4;
@@ -220,7 +220,8 @@ subscribeReadAloud(updateVoiceCommand);
 updateVoiceCommand();
 
 setCommandHandler('voice', async (argument = '') => {
-  const parts = argument.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const rawParts = argument.trim().split(/\s+/).filter(Boolean);
+  const parts = rawParts.map(item => item.toLowerCase());
   const sub = parts[0] || '';
   if (!sub) {
     if (mode) { setVoiceMode(false); return 'Voice mode is off.'; }
@@ -249,11 +250,26 @@ setCommandHandler('voice', async (argument = '') => {
     if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
     if (!wakeAllowed) throw new CommandRefused('Wake-word standby is off for your company. An administrator can allow it in Admin › Voice.');
     if (!wakeWordSupported()) throw new CommandRefused('This browser cannot run local wake-word standby. Hold Talk to dictate instead.');
-    if (parts.length > 2) throw new CommandRefused('Use /voice wake on or /voice wake off.');
-    const next = parseToggle(parts[1], wakeActive, 'Use /voice wake on or /voice wake off.');
+    if (parts[1] === 'phrase' || parts[1] === 'word') {
+      const phraseArg = rawParts.slice(2).join(' ').trim();
+      if (!phraseArg) {
+        return `Wake phrase is "${wakePhrase()}". Type /voice wake phrase <words> to change it, or /voice wake phrase reset.`;
+      }
+      if (phraseArg.toLowerCase() === 'reset' || phraseArg.toLowerCase() === 'default') {
+        setWakePhrase('');
+        return done(`Wake phrase reset to "${WAKE_PHRASE}".`);
+      }
+      if (!isValidWakePhrase(phraseArg)) {
+        throw new CommandRefused('Choose a wake phrase of 3 to 40 letters or numbers (for example, "Hey Computer").');
+      }
+      const saved = setWakePhrase(phraseArg);
+      return done(`Wake phrase set to "${saved}".`);
+    }
+    if (parts.length > 2) throw new CommandRefused('Use /voice wake on, /voice wake off, or /voice wake phrase <words>.');
+    const next = parseToggle(parts[1], wakeActive, 'Use /voice wake on, /voice wake off, or /voice wake phrase <words>.');
     setWakeStandby(next, '', true);
     return done(next
-      ? `Wake-word standby is on. Say "${WAKE_PHRASE}" to speak a message. Type /voice wake off to turn it off.`
+      ? `Wake-word standby is on. Say "${wakePhrase()}" to speak a message. Type /voice wake off to turn it off.`
       : 'Wake-word standby is off.');
   }
   if (sub === 'read' || sub === 'readback' || sub === 'read-back' || sub === 'auto') {
@@ -343,7 +359,7 @@ setCommandHandler('voice', async (argument = '') => {
       items.push('Read-back: unavailable');
     }
     if (enabled) {
-      items.push(`Wake word: ${wakeAllowed ? (wakeActive ? `on ("${WAKE_PHRASE}")` : 'off') : 'disabled by company'}`);
+      items.push(`Wake word: ${wakeAllowed ? (wakeActive ? `on ("${wakePhrase()}")` : `off ("${wakePhrase()}")`) : 'disabled by company'}`);
       items.push(`Interrupt: ${interruptsReading() ? 'on' : 'off'}`);
       items.push(`Auto-send: ${sendsDictation() ? `on (${sendDelaySeconds()} s)` : 'off'}`);
       items.push(`Pause: ${pauseSeconds()} s · Idle timeout: ${formatDuration(noSpeechSeconds())}`);
@@ -351,7 +367,7 @@ setCommandHandler('voice', async (argument = '') => {
     return items.join(' · ');
   }
   if (sub === 'help') {
-    return 'Voice commands: /voice [on|off], /voice wake [on|off], /voice read [on|off], /voice interrupt [on|off], /voice stop, /voice replay, /voice send [on|off], /voice speed <rate|faster|slower>, /voice pause <sec>, /voice delay <sec>, /voice timeout <sec>, /voice status.';
+    return 'Voice commands: /voice [on|off], /voice wake [on|off|phrase <words>], /voice read [on|off], /voice interrupt [on|off], /voice stop, /voice replay, /voice send [on|off], /voice speed <rate|faster|slower>, /voice pause <sec>, /voice delay <sec>, /voice timeout <sec>, /voice status.';
   }
   throw new CommandRefused('Unknown /voice option. Try: on, off, wake on|off, read on|off, interrupt on|off, stop, replay, send on|off, speed, pause, delay, timeout, or status.');
 });
@@ -413,7 +429,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   const [state, setState] = useState<State>({phase: 'idle'});
   const recorder = useRef<MediaRecorder | null>(null), started = useRef(0), timer = useRef(0), held = useRef(false);
   // Voice mode: whether the microphone may listen now, the level meter of the open recording, and barge-in monitor.
-  const armed = useRef(false), meter = useRef<{context: AudioContext; poll: number} | null>(null);
+  const armed = useRef(false), skipInitialArm = useRef(false), meter = useRef<{context: AudioContext; poll: number} | null>(null);
   const barge = useRef<BargeSession | null>(null);
   const wake = useRef<WakeSession | null>(null);
   const [wakeLoading, setWakeLoading] = useState(false);
@@ -428,6 +444,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   const sends = useSendsDictation();
   const interrupt = useInterruptsReading();
   const voiceRead = useVoiceReadState();
+  const activePhrase = useWakePhrase();
   // The newest render's send, interrupt and box: callbacks act on the latest state, never an older copy.
   const latest = useRef({onSend, disabled, onInterrupt});
   latest.current = {onSend, disabled, onInterrupt};
@@ -458,16 +475,22 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);
   }
 
-  function submitClip(blob: Blob, seconds: number, auto: boolean, stripWake = false) {
+  function submitClip(blob: Blob, seconds: number, auto: boolean, stripWake = false, fromWake = false) {
     setState({phase: 'sending'});
     transcribe(blob, Math.min(seconds, MAX_SECONDS))
       .then(raw => {
         // A transcript belongs to the draft it was spoken in; after a switch it is dropped.
         if (origin.current !== shown.current) { setState({phase: 'idle'}); return; }
-        const transcript = stripWake ? stripWakePrefix(raw) : raw.trim();
+        const transcript = stripWake ? stripWakePrefix(raw, wakePhrase()) : raw.trim();
         if (transcript) {
           const empty = !box.current.trim();
           onText(transcript);
+          // After a wake-word prompt succeeds, enter active voice mode so follow-up turns do not need the wake word
+          // again; when the conversation goes silent for the idle timeout, voice mode returns to wake-word standby.
+          if (fromWake && wakeActive && voiceModeSupported()) {
+            skipInitialArm.current = true;
+            setVoiceMode(true);
+          }
           // Only words that went into an empty box send themselves; added to typed text, they wait for Send.
           // Words that read as a command wait for Send: the host reads a command in an ordinary message too.
           if (empty && sendsDictation() && !commandShaped(transcript)) wait(transcript); else setState({phase: 'idle'});
@@ -673,7 +696,12 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   // Voice mode listens when it turns on, and again after each reply was read.
   useEffect(() => onReplyRead(() => { if (mode) { armed.current = true; notify(); } }), []);
   useEffect(() => {
-    armed.current = mode;
+    if (mode && skipInitialArm.current) {
+      skipInitialArm.current = false;
+      armed.current = false;
+    } else {
+      armed.current = mode;
+    }
     if (mode) setState(current => current.phase === 'notice' ? {phase: 'idle'} : current);
     if (!mode) {
       if (listening.current) { drop.current = true; stop(); } else cancelBarge();
@@ -734,7 +762,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         listening.current = false;
         holdReading(false);
         if (origin.current !== shown.current || drop.current) { drop.current = false; setState({phase: 'idle'}); return; }
-        submitClip(blob, seconds, false, singleBreath);
+        submitClip(blob, seconds, false, singleBreath, true);
       },
       onEnded: reason => {
         if (wake.current !== session) return;
@@ -805,7 +833,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     : state.phase === 'pending' ? `Sending in ${state.seconds} s`
     : handsFree ? (voiceRead.speaking && interrupt && bargeInSupported() ? 'Reading · speak to interrupt'
       : turnRunning && interrupt && bargeInSupported() ? 'Working · speak to interrupt'
-      : wakeActive ? (wakeLoading ? 'Loading wake word…' : `Listening for "${WAKE_PHRASE}"`)
+      : wakeActive ? (wakeLoading ? 'Loading wake word…' : `Listening for "${activePhrase}"`)
       : voiceRead.auto ? 'Voice mode · the microphone listens again after the reply' : 'Voice mode · read-back is off')
     : voiceRead.speaking ? 'Reading reply aloud' : ended;
   return <>
@@ -845,12 +873,33 @@ export function DictationSettings() {
   const sendDelay = useSendDelaySeconds();
   const pause = usePauseSeconds();
   const idleTimeout = useNoSpeechSeconds();
+  const phrase = useWakePhrase();
+  const [phraseDraft, setPhraseDraft] = useState(phrase);
+  useEffect(() => { setPhraseDraft(phrase); }, [phrase]);
+  const commitPhrase = () => {
+    const trimmed = phraseDraft.trim();
+    if (!trimmed) { setPhraseDraft(setWakePhrase('')); return; }
+    if (!isValidWakePhrase(trimmed)) { setPhraseDraft(phrase); return; }
+    setPhraseDraft(setWakePhrase(trimmed));
+  };
   const wakeChecked = wakeActive || (mode && wakeWordEnabled());
   return <section className="account-section dictation-settings" aria-labelledby="dictation-settings-title">
     <h4 id="dictation-settings-title">Dictation</h4>
-    {enabled && wakeAllowed && wakeWordSupported() && <label className="check"><input type="checkbox" id="voice-wake-word" checked={wakeChecked}
-      onChange={event => setWakeStandby(event.target.checked, '', true)}/>
-      <span>Always-on wake word (&ldquo;{WAKE_PHRASE}&rdquo;)<small className="muted"> · listens locally in your browser with no audio sent until you say &ldquo;{WAKE_PHRASE}&rdquo;</small></span></label>}
+    {enabled && wakeAllowed && wakeWordSupported() && <>
+      <label className="check"><input type="checkbox" id="voice-wake-word" checked={wakeChecked}
+        onChange={event => setWakeStandby(event.target.checked, '', true)}/>
+        <span>Always-on wake word (&ldquo;{phrase}&rdquo;)<small className="muted"> · listens locally in your browser with no audio sent until you say &ldquo;{phrase}&rdquo;</small></span></label>
+      <label className="read-aloud-row"><span>Wake phrase</span>
+        <span style={{display: 'inline-flex', gap: '6px', alignItems: 'center'}}>
+          <input type="text" id="voice-wake-phrase" value={phraseDraft} maxLength={MAX_WAKE_PHRASE_CHARS}
+            placeholder={WAKE_PHRASE} aria-label="Wake phrase"
+            onChange={event => setPhraseDraft(event.target.value)}
+            onBlur={commitPhrase}
+            onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commitPhrase(); } }}/>
+          {phrase !== WAKE_PHRASE && <button type="button" className="secondary small-button" id="voice-wake-phrase-reset"
+            onClick={() => setPhraseDraft(setWakePhrase(''))}>Reset</button>}
+        </span></label>
+    </>}
     <label className="check"><input type="checkbox" id="voice-interrupt" checked={interrupt}
       onChange={event => setInterruptsReading(event.target.checked)}/>
       <span>Interrupt talk-back by speaking<small className="muted"> · in voice mode, speaking stops the active reply and read-aloud and records your message (works best with company voice or headphones)</small></span></label>

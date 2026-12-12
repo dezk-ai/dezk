@@ -2305,10 +2305,36 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     return msgs.indexOf('capture-start:wake') >= 0 && msgs.indexOf('capture-start:wake') < msgs.indexOf('wake-mode:false');
   })).toBe(true);
   expect(posts).toHaveLength(postsBeforeWake + 1);
-  // Reply completes and finishes reading; returns to wake-word standby instead of unguarded recording.
+  // Reply completes and finishes reading; stays in active voice listening mode for follow-ups without needing "Hey Dezk",
+  // then returns automatically to wake-word standby after the idle timeout with no speech.
   await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
     [{...turn(12), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(12), state: 'completed', outcome: 'completed', chunks: ['You are free at noon.']}]);
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await expect(status).toContainText('Listening · pause when you are done');
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(31_000);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  // 3b) Custom wake phrase: /voice wake phrase changes status, matches custom ASR output, strips prefix, and resets cleanly.
+  await input.fill('/voice wake phrase Hey Computer'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Wake phrase set to "Hey Computer"');
+  await expect(status).toContainText('Listening for "Hey Computer"');
+  await input.fill('');
+  answers.push({status: 200, body: {text: 'Hey, Computer, open my notes'}});
+  await page.evaluate(() => {
+    const w = window as any; w.vadMessages = []; w.wakeNextText = 'Hey, Computer, open my notes';
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('open my notes');
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(13), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(13), state: 'completed', outcome: 'completed', chunks: ['Opened notes.']}]);
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(31_000);
+  await expect(status).toContainText('Listening for "Hey Computer"');
+  await input.fill('/voice wake phrase reset'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Wake phrase reset to "Hey Dezk"');
   await expect(status).toContainText('Listening for "Hey Dezk"');
   // 4) Revoking mic permission (track.onended), hiding tab, or Turn off stops all tracks and terminates the worker.
   await expect.poll(() => page.evaluate(() => typeof (window as any).lastTracks[0]?.onended)).toBe('function');

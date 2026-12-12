@@ -18,10 +18,11 @@ import {createRoot} from 'react-dom/client';
 import {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {FENCE_OPEN, fenceCloses} from './markdown';
 import {ensureAecOutput, resumeAecOutput, setReadingDucked} from './voice-aec';
+import {WAKE_PHRASE, isValidWakePhrase, normalizeWakePhrase} from './wake-match';
 
 export type BrowserVoices = 'local_and_online' | 'local_only' | 'off';
 type Preferences = {voice?: string; rate?: number; auto?: boolean; send?: boolean;
-  sendDelay?: number; pause?: number; noSpeech?: number; interrupt?: boolean; wake?: boolean};
+  sendDelay?: number; pause?: number; noSpeech?: number; interrupt?: boolean; wake?: boolean; wakePhrase?: string};
 
 const synth: SpeechSynthesis | null = typeof window !== 'undefined' && 'speechSynthesis' in window
   && typeof SpeechSynthesisUtterance !== 'undefined' ? window.speechSynthesis : null;
@@ -334,6 +335,17 @@ export function useSendsDictation() { useSyncExternalStore(subscribe, () => vers
 export function wakeWordEnabled() { return preferences().wake === true; }
 export function setWakeWordEnabled(on: boolean) { savePreferences({wake: on}); }
 export function useWakeWordEnabled() { useSyncExternalStore(subscribe, () => version); return wakeWordEnabled(); }
+export function wakePhrase(): string {
+  const saved = preferences().wakePhrase;
+  return typeof saved === 'string' && isValidWakePhrase(saved) ? normalizeWakePhrase(saved) : WAKE_PHRASE;
+}
+export function setWakePhrase(raw: string): string {
+  const clean = normalizeWakePhrase(raw);
+  const next = !clean || clean.toLowerCase() === WAKE_PHRASE.toLowerCase() || !isValidWakePhrase(clean) ? '' : clean;
+  savePreferences({wakePhrase: next || undefined});
+  return next || WAKE_PHRASE;
+}
+export function useWakePhrase() { useSyncExternalStore(subscribe, () => version); return wakePhrase(); }
 
 function numericChoice(value: unknown, allowed: readonly number[], fallback: number): number {
   return typeof value === 'number' && allowed.includes(value) ? value : fallback;

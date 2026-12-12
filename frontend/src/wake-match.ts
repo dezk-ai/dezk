@@ -1,23 +1,47 @@
 /* Wake-phrase matching and prefix stripping for ADR 0312 always-on voice standby.
  *
- * Matches "Hey Dezk" (and common ASR phonetic spellings of "Dezk" such as "desk", "des", "dex",
- * "disc", "dusk", preceded by "hey" / "ok" / "okay") at the start of a locally decoded utterance.
- * Casual mentions of "desk" without the wake greeting never match. */
+ * Defaults to "Hey Dezk" (with common ASR phonetic spellings such as "desk", "des", "dex",
+ * "disc", "dusk", preceded by "hey" / "hay" / "ok" / "okay") and also supports any custom
+ * user-configured wake phrase (matched case-insensitively across punctuation and whitespace). */
 
 export const WAKE_PHRASE = 'Hey Dezk';
+export const MIN_WAKE_PHRASE_CHARS = 3;
+export const MAX_WAKE_PHRASE_CHARS = 40;
 
-const WAKE_RE = /^(?:hey|ok|okay)[\s,]+(?:dezk|desk|des|dex|disc|dusk|dez|desque)\b[\s,.:;!?-]*/i;
+const DEFAULT_WAKE_RE = /^(?:hey|hay|ok|okay)[\s,]+(?:dezk|desk|desks|desck|desc|dest|dask|des|dez|dezz|dex|desque|disc|disk|dusk|dec|deck|decs)\b[\s,.:;!?-]*/i;
 
-export function matchWakePhrase(transcript: string): {matched: boolean; remainder: string} {
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function normalizeWakePhrase(raw: string): string {
+  return raw.replace(/[^\p{L}\p{N}\s'-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_WAKE_PHRASE_CHARS).trim();
+}
+
+export function isValidWakePhrase(raw: string): boolean {
+  const clean = normalizeWakePhrase(raw);
+  if (clean.length < MIN_WAKE_PHRASE_CHARS || clean.length > MAX_WAKE_PHRASE_CHARS) return false;
+  return (clean.match(/[\p{L}\p{N}]/gu) || []).length >= MIN_WAKE_PHRASE_CHARS;
+}
+
+function wakeRegexFor(phrase: string): RegExp {
+  const clean = normalizeWakePhrase(phrase);
+  if (!clean || clean.toLowerCase() === WAKE_PHRASE.toLowerCase()) return DEFAULT_WAKE_RE;
+  const words = clean.split(' ').filter(Boolean).map(escapeRegex);
+  if (!words.length) return DEFAULT_WAKE_RE;
+  return new RegExp(`^${words.join('[\\s,.:;!?-]+')}\\b[\\s,.:;!?-]*`, 'i');
+}
+
+export function matchWakePhrase(transcript: string, phrase = WAKE_PHRASE): {matched: boolean; remainder: string} {
   const cleaned = transcript.trim().replace(/^[\s"'([{.,!?-]+/, '');
-  const match = WAKE_RE.exec(cleaned);
+  const match = wakeRegexFor(phrase).exec(cleaned);
   if (!match) return {matched: false, remainder: ''};
   return {matched: true, remainder: cleaned.slice(match[0].length).trim()};
 }
 
 /* Strip a leading wake phrase from a transcribed single-breath command (e.g. "Hey Dezk, check my calendar" ->
  * "check my calendar"), keeping non-wake text untouched. */
-export function stripWakePrefix(transcript: string): string {
-  const result = matchWakePhrase(transcript);
+export function stripWakePrefix(transcript: string, phrase = WAKE_PHRASE): string {
+  const result = matchWakePhrase(transcript, phrase);
   return result.matched ? result.remainder : transcript.trim();
 }

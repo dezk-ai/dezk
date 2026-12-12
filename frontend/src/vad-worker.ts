@@ -8,7 +8,11 @@ import * as ort from 'onnxruntime-web/wasm';
 const SAMPLE_RATE = 16000;
 const CONTEXT_SAMPLES = 64;
 const PREROLL_FRAMES = 20; // 20 * 32 ms = 640 ms
-const WAKE_MAX_FRAMES = 80; // 80 * 32 ms = 2.56 s rolling standby speech window
+const WAKE_PREROLL_FRAMES = 8; // 8 * 32 ms = 256 ms pre-roll before VAD speech onset
+const WAKE_POSTROLL_FRAMES = 5; // 5 * 32 ms = 160 ms tail after last speech frame
+const WAKE_MAX_FRAMES = 96; // 96 * 32 ms = 3.07 s max speech burst for local wake check
+const WAKE_SPEECH_PROB = 0.45;
+const WAKE_FALLBACK_RMS = 0.035;
 const MOONSHINE_LAYERS = 6;
 const MOONSHINE_HEADS = 8;
 const MOONSHINE_HEAD_DIM = 36;
@@ -41,6 +45,8 @@ let wakeDecoder: ort.InferenceSession | null = null;
 let wakeVocab: string[] | null = null;
 let wakeStandby = false;
 let wakeFrames: Float32Array[] = [];
+let wakeSpeechActive = false;
+let wakeLastSpeechIdx = 0;
 
 let preRoll: Float32Array[] = [];
 let capturing = false;
@@ -61,6 +67,8 @@ function resetVad(nextSessionId: number) {
   }
   preRoll = [];
   wakeFrames = [];
+  wakeSpeechActive = false;
+  wakeLastSpeechIdx = 0;
   wakeStandby = false;
   capturing = false;
   captured = [];
@@ -135,11 +143,15 @@ async function runWakeCheck(reqSessionId: number, requestId: number) {
     self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: ''});
     return;
   }
+  const endIdx = wakeLastSpeechIdx > 0
+    ? Math.min(wakeFrames.length, wakeLastSpeechIdx + WAKE_POSTROLL_FRAMES)
+    : wakeFrames.length;
+  const trimmed = wakeFrames.slice(0, endIdx);
   let total = 0;
-  for (const frame of wakeFrames) total += frame.length;
+  for (const frame of trimmed) total += frame.length;
   const pcm = new Float32Array(total);
   let pos = 0;
-  for (const frame of wakeFrames) { pcm.set(frame, pos); pos += frame.length; }
+  for (const frame of trimmed) { pcm.set(frame, pos); pos += frame.length; }
   const inputTensor = new ort.Tensor('float32', pcm, [1, pcm.length]);
   let hidden: ort.Tensor | null = null;
   let past: Record<string, ort.Tensor> = {};
@@ -285,46 +297,63 @@ async function initSession(baseUrl: string) {
 }
 
 async function processFrame(samples: Float32Array) {
+  const rms = computeRms(samples);
+  let p: number;
+  let usedNeural = false;
+  if (!session || !state || !sr) {
+    // Graceful non-neural fallback: maps speech-level RMS into [0, 1].
+    p = Math.min(1, Math.max(0, (rms - 0.02) / 0.04));
+  } else {
+    const withContext = new Float32Array(CONTEXT_SAMPLES + samples.length);
+    withContext.set(context, 0);
+    withContext.set(samples, CONTEXT_SAMPLES);
+    context = samples.slice(-CONTEXT_SAMPLES);
+    const input = new ort.Tensor('float32', withContext, [1, withContext.length]);
+    try {
+      const out = await session.run({input, state, sr});
+      input.dispose();
+      const nextState = out.stateN;
+      if (nextState) {
+        state.dispose();
+        state = nextState;
+      }
+      const probData = out.output?.data;
+      p = probData && typeof probData[0] === 'number' ? Number(probData[0]) : 0;
+      out.output?.dispose();
+      usedNeural = true;
+    } catch {
+      input.dispose();
+      p = Math.min(1, Math.max(0, (rms - 0.02) / 0.04));
+    }
+  }
   if (capturing) {
     captured.push(samples);
     capturedSamples += samples.length;
   } else {
+    if (wakeStandby) {
+      // Seed wakeFrames from preRoll at VAD speech onset so Moonshine decodes a tight speech burst
+      // (~256 ms leading pre-roll) instead of multi-second leading silence that suppresses short wake phrases.
+      const isSpeech = usedNeural ? p >= WAKE_SPEECH_PROB : rms >= WAKE_FALLBACK_RMS;
+      if (!wakeSpeechActive) {
+        if (isSpeech) {
+          wakeSpeechActive = true;
+          wakeFrames = preRoll.slice(-WAKE_PREROLL_FRAMES);
+          wakeFrames.push(samples);
+          wakeLastSpeechIdx = wakeFrames.length;
+        }
+      } else {
+        wakeFrames.push(samples);
+        if (isSpeech) wakeLastSpeechIdx = wakeFrames.length;
+        if (wakeFrames.length > WAKE_MAX_FRAMES) {
+          wakeFrames.shift();
+          wakeLastSpeechIdx = Math.max(0, wakeLastSpeechIdx - 1);
+        }
+      }
+    }
     preRoll.push(samples);
     if (preRoll.length > PREROLL_FRAMES) preRoll.shift();
-    if (wakeStandby) {
-      wakeFrames.push(samples);
-      if (wakeFrames.length > WAKE_MAX_FRAMES) wakeFrames.shift();
-    }
   }
-  const rms = computeRms(samples);
-  if (!session || !state || !sr) {
-    // Graceful non-neural fallback: maps speech-level RMS into [0, 1].
-    const p = Math.min(1, Math.max(0, (rms - 0.02) / 0.04));
-    self.postMessage({type: 'prob', p, rms, neural: false, sessionId});
-    return;
-  }
-  const withContext = new Float32Array(CONTEXT_SAMPLES + samples.length);
-  withContext.set(context, 0);
-  withContext.set(samples, CONTEXT_SAMPLES);
-  context = samples.slice(-CONTEXT_SAMPLES);
-  const input = new ort.Tensor('float32', withContext, [1, withContext.length]);
-  try {
-    const out = await session.run({input, state, sr});
-    input.dispose();
-    const nextState = out.stateN;
-    if (nextState) {
-      state.dispose();
-      state = nextState;
-    }
-    const probData = out.output?.data;
-    const p = probData && typeof probData[0] === 'number' ? Number(probData[0]) : 0;
-    out.output?.dispose();
-    self.postMessage({type: 'prob', p, rms, neural: true, sessionId});
-  } catch {
-    input.dispose();
-    const p = Math.min(1, Math.max(0, (rms - 0.02) / 0.04));
-    self.postMessage({type: 'prob', p, rms, neural: false, sessionId});
-  }
+  self.postMessage({type: 'prob', p, rms, neural: usedNeural, sessionId});
 }
 
 self.onmessage = (event: MessageEvent<IncomingMessage>) => {
@@ -351,6 +380,8 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       capturedSamples = captured.reduce((sum, frame) => sum + frame.length, 0);
       preRoll = [];
       wakeFrames = [];
+      wakeSpeechActive = false;
+      wakeLastSpeechIdx = 0;
     });
     return;
   }
@@ -362,6 +393,8 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       capturedSamples = 0;
       preRoll = [];
       wakeFrames = [];
+      wakeSpeechActive = false;
+      wakeLastSpeechIdx = 0;
       const {buffer, seconds} = encodeWav(frames, message.maxSamples);
       (self as unknown as Worker).postMessage({type: 'wav', buffer, seconds, sessionId}, [buffer]);
     });
@@ -374,6 +407,8 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       capturedSamples = 0;
       preRoll = [];
       wakeFrames = [];
+      wakeSpeechActive = false;
+      wakeLastSpeechIdx = 0;
     });
     return;
   }
@@ -384,12 +419,20 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
   if (message.type === 'wake-mode') {
     queue = queue.then(() => {
       wakeStandby = message.active;
-      if (!wakeStandby) wakeFrames = [];
+      if (!wakeStandby) {
+        wakeFrames = [];
+        wakeSpeechActive = false;
+        wakeLastSpeechIdx = 0;
+      }
     });
     return;
   }
   if (message.type === 'wake-clear') {
-    queue = queue.then(() => { wakeFrames = []; });
+    queue = queue.then(() => {
+      wakeFrames = [];
+      wakeSpeechActive = false;
+      wakeLastSpeechIdx = 0;
+    });
     return;
   }
   if (message.type === 'wake-check') {
