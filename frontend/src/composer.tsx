@@ -8,7 +8,7 @@ import {useServiceUnavailable} from './service-health';
 import type {StartNote} from './typing-start';
 import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
-import {MicButton} from './dictation';
+import {MicButton, playVoiceSendCue, voiceMode} from './dictation';
 import {PastNote} from './timeline';
 import {Badge, badgeText, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, rateText, useCurrentModelPicker} from './model-pill';
 import {extensionText} from './slots';
@@ -276,6 +276,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     const attached = overrideFiles ?? files;
     try {
       const sent = await actions.submit(value, attached, spoken);
+      if (sent && voiceMode()) playVoiceSendCue();
       if (sent && !overrideFiles && draft.current === typed) { change(''); setFiles([]); }
       // ADR 0178: a message typed while viewing the past went to now; the page returns to live.
       if (sent && getMoment() !== null) setMoment(null);

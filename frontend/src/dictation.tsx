@@ -40,6 +40,69 @@ export const SEND_DELAY_MS = 2000;
 const SPEECH_LEVEL = 0.02;
 let mode = false, ended = '';
 export function voiceMode() { return mode; }
+/* Play a short, soft synthesized "dink" to acknowledge that a prompt was sent while voice mode is active.
+ * Uses a self-closing AudioContext so no audio resources stay open while idle and never throws if audio is unavailable. */
+export function playVoiceSendCue() {
+  if (typeof window === 'undefined' || typeof window.AudioContext === 'undefined') return;
+  let context: AudioContext;
+  try { context = new window.AudioContext(); } catch { return; }
+  if (typeof context.createOscillator !== 'function' || typeof context.createGain !== 'function' || !context.destination) {
+    void context.close?.().catch(() => undefined);
+    return;
+  }
+  let closed = false, guard = 0;
+  let fundamental: OscillatorNode | null = null, harmonic: OscillatorNode | null = null;
+  let fundamentalGain: GainNode | null = null, harmonicGain: GainNode | null = null;
+  const finish = () => {
+    if (closed) return;
+    closed = true;
+    if (guard) { window.clearTimeout(guard); guard = 0; }
+    try { fundamental?.disconnect(); harmonic?.disconnect(); fundamentalGain?.disconnect(); harmonicGain?.disconnect(); }
+    catch { /* ignore */ }
+    void context.close?.().catch(() => undefined);
+  };
+  const schedule = () => {
+    if (closed) return;
+    try {
+      const now = context.currentTime || 0;
+      // Crisp percussive B5 fundamental with a quiet, fast-decaying octave shimmer.
+      fundamental = context.createOscillator();
+      fundamentalGain = context.createGain();
+      fundamental.type = 'sine';
+      fundamental.frequency.setValueAtTime(987.77, now);
+      fundamentalGain.gain.setValueAtTime(0.0001, now);
+      fundamentalGain.gain.linearRampToValueAtTime(0.14, now + 0.006);
+      fundamentalGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+      fundamental.connect(fundamentalGain);
+      fundamentalGain.connect(context.destination);
+
+      harmonic = context.createOscillator();
+      harmonicGain = context.createGain();
+      harmonic.type = 'sine';
+      harmonic.frequency.setValueAtTime(1975.53, now);
+      harmonicGain.gain.setValueAtTime(0.0001, now);
+      harmonicGain.gain.linearRampToValueAtTime(0.03, now + 0.004);
+      harmonicGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.065);
+      harmonic.connect(harmonicGain);
+      harmonicGain.connect(context.destination);
+
+      fundamental.onended = finish;
+      fundamental.start(now);
+      fundamental.stop(now + 0.15);
+      harmonic.start(now);
+      harmonic.stop(now + 0.075);
+      guard = window.setTimeout(finish, 350);
+    } catch {
+      finish();
+    }
+  };
+  if (context.state === 'suspended' && typeof context.resume === 'function') {
+    guard = window.setTimeout(finish, 350);
+    void context.resume().then(schedule, finish);
+  } else {
+    schedule();
+  }
+}
 /* Turn voice mode on or off; `why` is the notice that an automatic end shows. */
 export function setVoiceMode(on: boolean, why = '') {
   if (mode === on) return;
