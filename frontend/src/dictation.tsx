@@ -63,6 +63,7 @@ export function playVoiceSendCue() {
   };
   const schedule = () => {
     if (closed) return;
+    if (guard) { window.clearTimeout(guard); guard = 0; }
     try {
       const now = context.currentTime || 0;
       // Crisp percussive B5 fundamental with a quiet, fast-decaying octave shimmer.
