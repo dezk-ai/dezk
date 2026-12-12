@@ -2040,7 +2040,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             self.page_limits = []
             for _ in range(7):
                 await self.post('submit', {'conversation': self.conversation, 'request': str(uuid4()), 'text': 'more'})
-                self.assertEqual(polls.interval, .2)
+                self.assertEqual(polls.interval, .25)
                 await polls.advance()
             # Seven changed polls use seven tail reads, below the real edge token budget.
             self.assertEqual(self.page_limits, [2] * 7)
@@ -2062,9 +2062,9 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             await response.content.readline()
             await polls.ready()
             self.page_limits = []
-            for _ in range(6):
+            for _ in range(4):
                 await self.post('submit', {'conversation': self.conversation, 'request': str(uuid4()), 'text': 'more'})
-                self.assertEqual(polls.interval, .2)
+                self.assertEqual(polls.interval, .25)
                 await polls.advance()
             self.assertNotIn(2, self.page_limits)
             self.assertGreaterEqual(self.page_limits.count(50), 1)

@@ -810,8 +810,8 @@ class ChatCoordinator:
             return 'absent' if bot is not None and bot['slot'] != run else 'pending'
 
 
-TAIL_READ_SECONDS = .2
-TAIL_READS_PER_SECOND = 20
+TAIL_READ_SECONDS = .25
+TAIL_READS_PER_SECOND = 16
 
 
 # An upload refusal is shown to the member as it is sent. Only these
@@ -871,7 +871,7 @@ def login_tag(cookie):
 
 
 PUSHED_STREAM_LIFETIME_SECONDS = 900
-WAKE_SPACING = .2
+WAKE_SPACING = .25
 
 
 def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8, idle_poll_seconds=3., read_bound_seconds=30.,
