@@ -811,7 +811,7 @@ class ChatCoordinator:
 
 
 TAIL_READ_SECONDS = .25
-TAIL_READS_PER_SECOND = 16
+TAIL_READS_PER_SECOND = 8
 
 
 # An upload refusal is shown to the member as it is sent. Only these

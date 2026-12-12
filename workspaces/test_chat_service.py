@@ -2042,7 +2042,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                 await self.post('submit', {'conversation': self.conversation, 'request': str(uuid4()), 'text': 'more'})
                 self.assertEqual(polls.interval, .25)
                 await polls.advance()
-            # Seven changed polls use seven tail reads, below the real edge token budget.
+            # Seven changed polls use seven tail reads, below the real eight-token budget.
             self.assertEqual(self.page_limits, [2] * 7)
             frames = []
             while len(frames) < 3:
