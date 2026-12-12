@@ -10,6 +10,7 @@ const CONTEXT_SAMPLES = 64;
 const PREROLL_FRAMES = 20; // 20 * 32 ms = 640 ms
 const WAKE_PREROLL_FRAMES = 8; // 8 * 32 ms = 256 ms pre-roll before VAD speech onset
 const WAKE_POSTROLL_FRAMES = 5; // 5 * 32 ms = 160 ms tail after last speech frame
+const WAKE_SILENCE_RESET_FRAMES = 60; // 60 * 32 ms = 1.92 s trailing silence resets onset state after wake-check/handoff
 const WAKE_MAX_FRAMES = 96; // 96 * 32 ms = 3.07 s max speech burst for local wake check
 const WAKE_SPEECH_PROB = 0.45;
 const WAKE_FALLBACK_RMS = 0.035;
@@ -344,6 +345,11 @@ async function processFrame(samples: Float32Array) {
       } else {
         wakeFrames.push(samples);
         if (isSpeech) wakeLastSpeechIdx = wakeFrames.length;
+        else if (wakeFrames.length - wakeLastSpeechIdx >= WAKE_SILENCE_RESET_FRAMES) {
+          wakeSpeechActive = false;
+          wakeFrames = [];
+          wakeLastSpeechIdx = 0;
+        }
         if (wakeFrames.length > WAKE_MAX_FRAMES) {
           wakeFrames.shift();
           wakeLastSpeechIdx = Math.max(0, wakeLastSpeechIdx - 1);
