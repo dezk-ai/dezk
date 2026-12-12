@@ -1923,8 +1923,9 @@ def sign_out(request):
         return cleared(render(request, 'tenancy/signed_out.html', {
             'auth_snapshot': {'mode': 'signed-out', 'loginUrl': reverse('login')},
         }, status=503))
-    # CASA 6.6.1: the browser deletes this site's cached pages, cookies and stored items (``Clear-Site-Data``), and
-    # the sign-in page clears the stored items itself (``clearStorage``) for a browser that ignores the header.
+    # CASA 6.6.1: the browser deletes this site's cached pages and stored items (``Clear-Site-Data``), the answer
+    # expires each cookie of this site by name (``cleared``), and the sign-in page clears the stored items itself
+    # (``clearStorage``) for a browser that ignores the header.
     # A browser guard, not a security boundary.
     return cleared(redirect(reverse('login') + '?reason=signed-out'))
 

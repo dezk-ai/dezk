@@ -145,7 +145,8 @@ function AuthShell({state}: {state: AuthShellState}) {
 
 // A chat preview holds message text, so it does not stay after the session ends. When the session ended (CASA 6.6.1),
 // every stored item of this site goes, the last sign-in method and name too. The server's sign-out and
-// session-end answers also send `Clear-Site-Data: "cache", "cookies", "storage"`; this covers a browser that ignores it.
+// session-end answers also send `Clear-Site-Data: "cache", "storage"` and expire each cookie of this site by name;
+// this covers a browser that ignores the header.
 function clearStoredItems(ended: boolean) {
   try {
     for (const key of Object.keys(localStorage))
