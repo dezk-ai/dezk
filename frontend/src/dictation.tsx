@@ -180,6 +180,7 @@ export function setVoiceMode(on: boolean, why = '') {
 }
 /* Turn always-on local wake-word standby on or off (ADR 0312). `persist` saves the member's opt-in preference. */
 export function setWakeStandby(on: boolean, why = '', persist = false) {
+  if (on && (!enabled || !wakeAllowed || !wakeWordSupported())) return;
   if (persist) setWakeWordEnabled(on);
   if (wakeActive === on) {
     if (!on && why) { ended = why; notify(); }
@@ -557,7 +558,12 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         setState({phase: 'idle'});
         const timeoutSeconds = noSpeechSeconds();
         if (mode && seconds * 1000 >= timeoutSeconds * 1000 - 250) {
-          setVoiceMode(false, `Voice mode is off: no speech for ${formatDuration(timeoutSeconds)}.`);
+          if (wakeWordEnabled() && wakeAllowed && wakeWordSupported()) {
+            setVoiceMode(false);
+            setWakeStandby(true, '', false);
+          } else {
+            setVoiceMode(false, `Voice mode is off: no speech for ${formatDuration(timeoutSeconds)}.`);
+          }
         }
         return;
       }
@@ -674,6 +680,12 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       if (!wakeActive) terminateVadWorker();
     }
   }, [mode]);
+  const restoredWake = useRef(false);
+  useEffect(() => {
+    if (restoredWake.current || !available || !wakeAllowed || !wakeWordSupported()) return;
+    restoredWake.current = true;
+    if (!mode && !wakeActive && !document.hidden && wakeWordEnabled()) setWakeStandby(true, '', false);
+  }, [available, wakeAllowed]);
   useEffect(() => {
     if (wakeActive) setState(current => current.phase === 'notice' ? {phase: 'idle'} : current);
     else {
@@ -833,10 +845,10 @@ export function DictationSettings() {
   const sendDelay = useSendDelaySeconds();
   const pause = usePauseSeconds();
   const idleTimeout = useNoSpeechSeconds();
-  const wakeChecked = wakeActive;
+  const wakeChecked = wakeActive || (mode && wakeWordEnabled());
   return <section className="account-section dictation-settings" aria-labelledby="dictation-settings-title">
     <h4 id="dictation-settings-title">Dictation</h4>
-    {wakeAllowed && <label className="check"><input type="checkbox" id="voice-wake-word" checked={wakeChecked}
+    {enabled && wakeAllowed && wakeWordSupported() && <label className="check"><input type="checkbox" id="voice-wake-word" checked={wakeChecked}
       onChange={event => setWakeStandby(event.target.checked, '', true)}/>
       <span>Always-on wake word (&ldquo;{WAKE_PHRASE}&rdquo;)<small className="muted"> · listens locally in your browser with no audio sent until you say &ldquo;{WAKE_PHRASE}&rdquo;</small></span></label>}
     <label className="check"><input type="checkbox" id="voice-interrupt" checked={interrupt}

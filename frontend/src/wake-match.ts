@@ -6,7 +6,7 @@
 
 export const WAKE_PHRASE = 'Hey Dezk';
 
-const WAKE_RE = /^(?:hey|ok|okay)\s+(?:dezk|desk|des|dex|disc|dusk|dez|desque)\b[\s,.:;!?-]*/i;
+const WAKE_RE = /^(?:hey|ok|okay)[\s,]+(?:dezk|desk|des|dex|disc|dusk|dez|desque)\b[\s,.:;!?-]*/i;
 
 export function matchWakePhrase(transcript: string): {matched: boolean; remainder: string} {
   const cleaned = transcript.trim().replace(/^[\s"'([{.,!?-]+/, '');
