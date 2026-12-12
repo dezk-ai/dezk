@@ -1,0 +1,62 @@
+# ADR 0312: Always-On Voice Mode with Local Wake Word
+
+- Status: Proposed
+- Date: 2026-12-11
+- Area: Control plane, Model and agent
+
+## Context
+
+ADR 0305 adds push-to-talk dictation, hands-free voice mode (`/voice`), and local Silero VAD talk-back interruption.
+Today, voice mode ends automatically after the configured idle timeout (default 30 seconds, maximum 2 minutes) so the browser does not leave an unattended open recording loop or send ambient room speech to the transcription provider.
+A member who works hands-free throughout the day must re-enable `/voice` before each interaction.
+
+The product needs an always-on voice standby mode that listens locally for a wake phrase (for example, "Hey Dezk") and starts a voice turn only when the member speaks that phrase.
+No audio may leave the browser while the page waits for the wake phrase.
+
+## Decision
+
+1. **Local, zero-network wake-word spotting in the browser.**
+   Wake-word detection runs locally in a dedicated Web Worker using `onnxruntime-web` (MIT, already bundled for Silero VAD in ADR 0305) and an open-licensed ONNX wake-word pipeline (such as `openWakeWord`, Apache-2.0) with a trained wake-phrase classifier.
+   All WASM and ONNX model files are served from `'self'` under the existing `'wasm-unsafe-eval'` Content-Security-Policy and an explicit path-scoped response limit in `scripts/desktop_edge.py`.
+   Dezk uses no proprietary wake-word engine, no per-seat runtime license, and no third-party CDN.
+   No audio leaves the browser during wake-word standby, and standby generates zero transcription requests, zero provider cost, and zero audit noise.
+
+2. **Two-stage capture pipeline with rolling pre-roll.**
+   An `AudioWorklet` captures 16 kHz mono PCM frames from the microphone and maintains a short rolling pre-roll buffer (1.5 to 2.0 seconds).
+   Stage 1 gates wake-word inference with lightweight speech activity detection so idle CPU and battery use remain low in a quiet room.
+   Stage 2 runs the wake-word classifier on active speech frames.
+   When the wake-phrase score stays above threshold across consecutive confirmation frames, the page plays a brief wake acknowledgment cue, cuts any active read-aloud, and transitions into the existing voice-mode capture flow.
+   The spoken command immediately after the wake phrase (or after a short pause) is encoded and sent through `/api/speech/transcribe` under the existing ADR 0305 size, duration, audit, and allowance guards.
+   If the member speaks only the wake phrase and pauses without a command, capture times out cleanly without calling `/api/speech/transcribe` and returns to wake-word standby.
+
+3. **Always-on standby loop instead of idle timeout.**
+   When wake-word standby is enabled, voice mode does not end after the idle silence timeout.
+   After a reply finishes reading aloud (with ADR 0305 talk-back interruption still active during read-aloud), voice mode returns to wake-word standby instead of re-opening an unguarded recording loop.
+   The member can still speak a follow-up immediately during read-aloud via barge-in, or later at any time with the wake phrase.
+
+4. **Explicit opt-in, visible state, and company policy.**
+   Wake-word standby is off by default and requires explicit member opt-in in Account → Voice or via `/voice wake on`.
+   While wake-word standby is active, the composer status bar shows a persistent status line (for example, `Listening for "Hey Dezk"`) with a one-click **Turn off** control, alongside the browser and operating system microphone indicator.
+   Turning wake-word standby off, revoking microphone permission, hiding the tab, or closing the tab immediately stops all microphone tracks and terminates the worker.
+   An administrator can disable wake-word standby for the company in Admin → Voice, and turning company dictation off disables wake-word standby automatically.
+
+5. **Claim discipline.**
+   The browser microphone permission prompt and operating-system microphone indicator are browser and operating-system boundaries.
+   The company Admin → Voice toggle, tab-visibility stop rule, and local-only standby gate are application guards.
+   Wake-word detection is an ergonomic trigger, not a security or speaker-authentication boundary; session authorization remains the authenticated browser session.
+
+## What this document does not cover
+
+- Background or hidden-tab wake-word listening when the tab is hidden or the browser or desktop app is closed.
+- Custom member-recorded or per-company wake phrases; slice 1 ships one default wake phrase evaluated offline for false-accept and false-reject rates.
+- Speaker verification or voice biometrics; any voice near the microphone can trigger the wake phrase while the session is unlocked.
+- Full-duplex realtime speech-to-speech streaming, which remains ADR 0305 slice 4.
+
+## Required behavioral tests
+
+- While wake-word standby is active and the wake phrase has not triggered, ambient audio produces zero requests to `/api/speech/transcribe`.
+- Confirming the wake phrase plays the wake cue, stops active read-aloud, captures the spoken command, submits only the post-wake command to `/api/speech/transcribe`, and returns to wake-word standby after the reply finishes.
+- Speaking only the wake phrase with no follow-up command times out cleanly without calling `/api/speech/transcribe` and returns to wake-word standby.
+- Turning wake-word standby off, hiding the tab, or revoking microphone permission stops every `MediaStreamTrack` and terminates the worker.
+- When company dictation or company wake-word policy is off, activation is refused and any active standby session stops immediately.
+- All wake-word WASM and ONNX assets load from `'self'` with zero external requests and pass the edge response-size allowlist test.
