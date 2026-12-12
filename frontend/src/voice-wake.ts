@@ -17,11 +17,11 @@ import {type WorkerHandle, type WorkerOut, bargeInSupported, ensureVadWorker, ne
 import {matchWakePhrase} from './wake-match';
 
 const SAMPLE_RATE = 16000;
-const SPEECH_PROB = 0.45;
-const FALLBACK_RMS = 0.035;
+const SPEECH_PROB = 0.35;
+const FALLBACK_RMS = 0.025;
 const CAPTURE_SPEECH_PROB = 0.45;
 const FALLBACK_CAPTURE_RMS = 0.025;
-const MIN_SPEECH_FRAMES = 4; // ~128 ms of speech before arming wake check
+const MIN_SPEECH_FRAMES = 3; // ~96 ms of speech before arming wake check
 const PAUSE_CHECK_MS = 380; // pause after wake phrase to trigger local decode
 const CONTINUOUS_CHECK_MS = 1200; // mid-utterance check for single-breath "Hey Dezk, ..."
 const COMMAND_WAIT_MS = 5000; // wait for a follow-up command after wake-only phrase
@@ -191,6 +191,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       checking = false;
       if (capturing) return;
       const match = matchWakePhrase(msg.text || '', wakePhrase());
+      if (msg.text) console.debug('[dezk-wake]', {heard: msg.text, phrase: wakePhrase(), matched: match.matched});
       if (match.matched) {
         const now = Date.now();
         capturing = true;
@@ -301,7 +302,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     let audioCtx: AudioContext;
     let node: AudioWorkletNode;
     try {
-      audioCtx = new AudioContext();
+      try { audioCtx = new AudioContext({sampleRate: SAMPLE_RATE}); } catch { audioCtx = new AudioContext(); }
       context = audioCtx;
       if (audioCtx.state === 'suspended') await audioCtx.resume();
       await audioCtx.audioWorklet.addModule(vadWorkletUrl());

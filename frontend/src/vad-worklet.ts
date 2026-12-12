@@ -51,13 +51,25 @@ class DezkVadCaptureProcessor extends AudioWorkletProcessor {
     }
     const ratio = inputRate / TARGET_RATE;
     let pos = this.phase;
-    while (pos < channel.length) {
-      const idx = Math.floor(pos);
-      const frac = pos - idx;
-      const a = idx < 0 ? this.prev : channel[idx];
-      const b = idx + 1 < channel.length ? channel[idx + 1] : a;
-      this.pushSample(a + (b - a) * frac);
-      pos += ratio;
+    if (ratio > 1) {
+      // Boxcar average across each decimation window to suppress high-frequency aliasing into 16 kHz.
+      while (pos < channel.length) {
+        const start = Math.max(0, Math.floor(pos));
+        const end = Math.min(channel.length, Math.max(start + 1, Math.floor(pos + ratio)));
+        let sum = 0;
+        for (let i = start; i < end; i++) sum += channel[i];
+        this.pushSample(sum / (end - start));
+        pos += ratio;
+      }
+    } else {
+      while (pos < channel.length) {
+        const idx = Math.floor(pos);
+        const frac = pos - idx;
+        const a = idx < 0 ? this.prev : channel[idx];
+        const b = idx + 1 < channel.length ? channel[idx + 1] : a;
+        this.pushSample(a + (b - a) * frac);
+        pos += ratio;
+      }
     }
     this.phase = pos - channel.length;
     this.prev = channel[channel.length - 1];

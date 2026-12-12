@@ -22,10 +22,15 @@ from .speech_transcription import DEADLINE_SECONDS, FAILURES, endpoint_checked, 
 # One part of a reply's speech text. A short part starts the audio soon; the browser asks for the next part while
 # this one plays. OpenAI accepts at most 4096 characters, and a part stays far below that.
 PART_CHARS = 400
-# Streaming read-aloud: emit a settled part once a complete sentence reaches these bounds, keeping parts append-only.
+# Streaming read-aloud: start Part 0 quickly on the first short sentence or clause, then batch later parts.
 STREAM_PART_CHARS = 240
 STREAM_MIN_WORDS = 8
 STREAM_MIN_CHARS = 40
+STREAM_FIRST_PART_CHARS = 120
+STREAM_FIRST_MIN_WORDS = 3
+STREAM_FIRST_MIN_CHARS = 15
+STREAM_FIRST_CLAUSE_WORDS = 6
+STREAM_FIRST_CLAUSE_CHARS = 32
 # The audio of one part: about 30 seconds of speech is less than 1 MiB of MP3; a larger answer is not that audio.
 MAX_AUDIO_BYTES = 2 * 1024 * 1024
 # The parts of one reply that the edge serves; a reply of 128 KiB is at most about 330 parts.
@@ -75,10 +80,8 @@ def _inline_code(match):
     return ' ' if re.search(r'[/\\._:=()<>{}\[\]]|\d{3,}', code) else code
 
 
-def speech_text(markdown):
-    """The speech text of a reply's markdown: the rules of ``speechText`` in the chat page (``read-aloud.tsx``).
-    Code blocks, URLs, file paths, identifiers, hashes and emoji are silent; a link reads as its text; a table reads
-    as its header cells; a colon at the end of a line becomes a stop."""
+def _speech_text_with_trailing_space(markdown):
+    """Speech text of ``markdown`` plus whether whitespace followed the final spoken character before trimming."""
     a, m = re.ASCII, re.MULTILINE
     text = _without_code(markdown)
     text = re.sub(r'^\|.*\|[ \t]*$(?:\n\|.*\|[ \t]*$)*', _table, text, flags=m)
@@ -98,13 +101,23 @@ def speech_text(markdown):
     text = re.sub(r'^[ \t]*(?:[-*+]|>+|#{1,6})[ \t]+', '', text, flags=m)
     text = re.sub(r'^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$', '', text, flags=m)
     text = re.sub(r'(\*\*|__|\*|_|~~)(?=\S)([^\n]*?\S)\1', r'\2', text)
+    # Explicit sentence-ending punctuation followed by whitespace (or stripped tokens like hashes/URLs/emoji),
+    # checked before trimming line-end spaces and before bare '\n' synthesizes a period that '\n\n' would remove.
+    trailing_space = bool(re.search(r'[.!?]["\')\]\u201d\u2019]*\s+\Z', text))
     text = re.sub(r'[ \t]+$', '', text, flags=m)
     text = re.sub(r'([^.!?,;:\n])\n', r'\1.\n', text)
     text = re.sub(r'\s+', ' ', text)
     text = re.sub(r'\s+([.,!?;])', r'\1', text)
     text = re.sub(r'([.!?])(?:\s*[.,])+', r'\1', text)
     text = re.sub(r'^[\s.,;]+', '', text)
-    return text.strip()
+    return text.strip(), trailing_space
+
+
+def speech_text(markdown):
+    """The speech text of a reply's markdown: the rules of ``speechText`` in the chat page (``read-aloud.tsx``).
+    Code blocks, URLs, file paths, identifiers, hashes and emoji are silent; a link reads as its text; a table reads
+    as its header cells; a colon at the end of a line becomes a stop."""
+    return _speech_text_with_trailing_space(markdown)[0]
 
 
 def speech_parts(text, size=PART_CHARS):
@@ -178,7 +191,9 @@ def stable_streaming_markdown(markdown):
     inside_multiline = s < len(spans) and spans[s][0] < line_start
     if not inside_multiline:
         stripped_last = text[line_start:].lstrip(' \t')
-        if stripped_last.startswith('|') or (stripped_last and set(stripped_last) <= {'`', '~'} and len(stripped_last) <= 2):
+        if (stripped_last.startswith('|')
+                or (stripped_last and set(stripped_last) <= {'`', '~'} and len(stripped_last) <= 2)
+                or re.fullmatch(r'(?:[-*+_]+|>+|#{1,6}|\d+[.)]?)[ \t]*', stripped_last)):
             return text[:line_start]
     i, n = (spans[s][1] + 1 if inside_multiline else line_start), len(text)
     if inside_multiline:
@@ -274,24 +289,25 @@ def streaming_markdown_parts(markdown, *, final=False, flush_tail=False, size=ST
         return []
     tail_held = (not final) and (safe != stripped)
     paragraphs, ended_with_break = _split_paragraphs(safe)
-    first_idx, first_spoken = None, ''
+    first_idx, first_spoken, first_trailing_space = None, '', False
     for idx, para in enumerate(paragraphs):
-        spoken = speech_text(para)
+        spoken, trailing_space = _speech_text_with_trailing_space(para)
         if spoken:
-            first_idx, first_spoken = idx, spoken
+            first_idx, first_spoken, first_trailing_space = idx, spoken, trailing_space
             break
     if first_idx is None:
         return []
     has_rest = first_idx + 1 < len(paragraphs)
     first_final = (final or ended_with_break or has_rest
                    or (flush_tail and not tail_held and _will_break_on_next_round(safe)))
-    parts = streaming_speech_parts(first_spoken, final=first_final, size=size,
-                                   min_words=min_words, min_chars=min_chars)
+    parts = streaming_speech_parts(first_spoken, final=first_final, trailing_space=first_trailing_space,
+                                   size=size, min_words=min_words, min_chars=min_chars)
     if has_rest:
-        rest_spoken = speech_text('\n\n'.join(paragraphs[first_idx + 1:]))
+        rest_spoken, rest_trailing_space = _speech_text_with_trailing_space('\n\n'.join(paragraphs[first_idx + 1:]))
         if rest_spoken:
-            parts.extend(streaming_speech_parts(rest_spoken, final=final, size=size,
-                                                min_words=min_words, min_chars=min_chars))
+            parts.extend(streaming_speech_parts(rest_spoken, final=final, trailing_space=rest_trailing_space,
+                                                size=size, min_words=min_words, min_chars=min_chars,
+                                                first_part=not parts))
     return parts
 
 
@@ -321,44 +337,79 @@ def has_running_tool(turn):
     return bool(open_ids or open_anon)
 
 
-def streaming_speech_parts(text, *, final=False, size=STREAM_PART_CHARS,
-                           min_words=STREAM_MIN_WORDS, min_chars=STREAM_MIN_CHARS):
+def streaming_speech_parts(text, *, final=False, trailing_space=False, size=STREAM_PART_CHARS,
+                           min_words=STREAM_MIN_WORDS, min_chars=STREAM_MIN_CHARS, first_part=True,
+                           first_size=STREAM_FIRST_PART_CHARS, first_min_words=STREAM_FIRST_MIN_WORDS,
+                           first_min_chars=STREAM_FIRST_MIN_CHARS, first_clause_words=STREAM_FIRST_CLAUSE_WORDS,
+                           first_clause_chars=STREAM_FIRST_CLAUSE_CHARS):
     """Append-only speech parts for a reply that may still be streaming (``streamingSpeechParts`` of the chat page).
 
-    While ``final`` is False, only complete sentences followed by more text (or a pending buffer over ``size``
-    characters) emit parts, once the buffered text reaches at least ``min_words`` words and ``min_chars`` characters.
-    Earlier parts stay immutable as more text arrives; ``final=True`` flushes the trailing text."""
+    Starts Part 0 quickly once a short sentence closes (followed by whitespace) or a long opening sentence reaches a
+    clause boundary (``,``, ``;``, ``:``, ``—``, ``–``) followed by more text, then batches later parts to
+    ``min_words`` / ``min_chars`` (capped at ``size``). Earlier parts stay immutable as more text arrives;
+    ``final=True`` flushes the trailing text."""
     if not text:
         return []
     parts, buf, pos = [], '', 0
+    fast_first = first_part
+    first_cap = min(size, first_size)
+    first_words = min(min_words, first_min_words)
+    first_chars = min(min_chars, first_min_chars)
+
+    def current_size():
+        return first_cap if fast_first and not parts else size
 
     def flush_overflow(value):
-        while len(value) > size:
-            cut = value.rfind(' ', 0, size + 1)
-            piece = value[:cut if cut > 0 else size].strip()
+        while len(value) > current_size():
+            cap = current_size()
+            cut = value.rfind(' ', 0, cap + 1)
+            piece = value[:cut if cut > 0 else cap].strip()
             if piece:
                 parts.append(piece)
-            value = value[cut + 1 if cut > 0 else size:].lstrip()
+            value = value[cut + 1 if cut > 0 else cap:].lstrip()
         return value
 
     n = len(text)
-    for match in re.finditer(r'[.!?]+', text):
+    for match in re.finditer(r'[.!?]+|[,;:\u2014\u2013]', text):
+        if match.start() < pos:
+            continue
+        is_sentence = text[match.start()] in '.!?'
+        if not is_sentence and (not fast_first or parts):
+            continue
         end = match.end()
-        while end < n and text[end] in '"\')]':
+        while end < n and text[end] in '"\')]\u201d\u2019':
             end += 1
         ws_end = end
         while ws_end < n and text[ws_end].isspace():
             ws_end += 1
-        if ws_end == end or ws_end >= n:
-            continue
-        sentence = text[pos:end].strip()
-        pos = ws_end
-        if not sentence:
-            continue
-        buf = flush_overflow(f'{buf} {sentence}' if buf else sentence)
-        if buf and len(buf) >= min_chars and len(buf.split()) >= min_words:
-            parts.append(buf)
-            buf = ''
+        if is_sentence:
+            if ws_end == end and not (trailing_space and end == n):
+                continue
+            sentence = text[pos:end].strip()
+            pos = ws_end
+            if not sentence:
+                continue
+            buf = flush_overflow(f'{buf} {sentence}' if buf else sentence)
+            need_words = first_words if fast_first and not parts else min_words
+            need_chars = first_chars if fast_first and not parts else min_chars
+            if buf and len(buf) >= need_chars and len(buf.split()) >= need_words:
+                parts.append(buf)
+                buf = ''
+        else:
+            if ws_end == end or ws_end >= n:
+                continue
+            clause = text[pos:end].strip()
+            if not clause:
+                continue
+            candidate = f'{buf} {clause}' if buf else clause
+            if len(candidate) > current_size():
+                buf = flush_overflow(candidate)
+                pos = ws_end
+                continue
+            if len(candidate) >= first_clause_chars and len(candidate.split()) >= first_clause_words:
+                parts.append(candidate)
+                buf = ''
+                pos = ws_end
 
     tail = text[pos:].strip()
     pending = f'{buf} {tail}' if buf and tail else (buf or tail)

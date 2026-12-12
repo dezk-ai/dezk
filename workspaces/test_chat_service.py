@@ -2030,7 +2030,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
 
 
     async def test_paged_stream_reads_only_the_newest_turns_while_a_turn_is_in_flight(self):
-        """Changed in-flight turns use tail pages at half-second poll boundaries."""
+        """Changed in-flight turns use tail pages at active poll boundaries."""
         polls = StreamPolls()
         with patch('workspaces.chat_service.asyncio', polls):
             await self.post('submit', {'conversation': self.conversation, 'request': str(uuid4()), 'text': 'first'})
@@ -2040,7 +2040,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             self.page_limits = []
             for _ in range(7):
                 await self.post('submit', {'conversation': self.conversation, 'request': str(uuid4()), 'text': 'more'})
-                self.assertEqual(polls.interval, .5)
+                self.assertEqual(polls.interval, .2)
                 await polls.advance()
             # Seven changed polls use seven tail reads, below the real eight-token budget.
             self.assertEqual(self.page_limits, [2] * 7)
@@ -2062,9 +2062,9 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             await response.content.readline()
             await polls.ready()
             self.page_limits = []
-            for _ in range(4):
+            for _ in range(6):
                 await self.post('submit', {'conversation': self.conversation, 'request': str(uuid4()), 'text': 'more'})
-                self.assertEqual(polls.interval, .5)
+                self.assertEqual(polls.interval, .2)
                 await polls.advance()
             self.assertNotIn(2, self.page_limits)
             self.assertGreaterEqual(self.page_limits.count(50), 1)

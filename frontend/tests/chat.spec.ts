@@ -219,6 +219,34 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
     'local:Trailing',
   ]);
   await page.evaluate(() => (window as any).finish());
+  // A short opening sentence speaks as soon as trailing whitespace arrives, and a long opening sentence starts at its first clause break.
+  const streamFast = {...turn(12), state: 'admitted', outcome: 'incomplete', chunks: ['You have three meetings today. ']};
+  const beforeFast = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamFast]);
+  await expect.poll(async () => (await said()).slice(beforeFast)).toEqual(['local:You have three meetings today.']);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamFast, state: 'completed', outcome: 'completed', chunks: ['You have three meetings today. ', 'First is at 9 AM.']}]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeFast)).toEqual([
+    'local:You have three meetings today.',
+    'local:First is at 9 AM.',
+  ]);
+  await page.evaluate(() => (window as any).finish());
+  const streamClause = {...turn(13), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Here is a quick breakdown of the latest updates, starting']};
+  const beforeClause = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamClause]);
+  await expect.poll(async () => (await said()).slice(beforeClause))
+    .toEqual(['local:Here is a quick breakdown of the latest updates,']);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamClause, state: 'completed', outcome: 'completed',
+      chunks: ['Here is a quick breakdown of the latest updates, starting with the deploy.']}]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeClause)).toEqual([
+    'local:Here is a quick breakdown of the latest updates,',
+    'local:starting with the deploy.',
+  ]);
+  await page.evaluate(() => (window as any).finish());
   // A short pre-tool acknowledgment flushes immediately while a tool call is running, then continues with the answer.
   const streamAck = {...turn(11), state: 'admitted', outcome: 'incomplete',
     chunks: ['Working on that.'], actions: [{type: 'tool_call', call_id: 'c1', round: 1, name: 'calendar', origin: 'host', text: ''}]};
@@ -2277,9 +2305,9 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(35_000);
   expect(posts).toHaveLength(postsBeforeWake);
   await expect(status).toContainText('Listening for "Hey Dezk"');
-  // 2) Speaking only "Hey Dezk" with no follow-up command times out cleanly without calling /api/speech/transcribe.
+  // 2) Speaking only "Hey Dezk" (even with a short leading filler like "Um,") with no follow-up command times out cleanly without calling /api/speech/transcribe.
   await page.evaluate(() => {
-    const w = window as any; w.wakeNextText = 'Hey desk.'; w.cueTones = [];
+    const w = window as any; w.wakeNextText = 'Um, hey desk.'; w.cueTones = [];
     for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
   });
   await page.clock.runFor(600);

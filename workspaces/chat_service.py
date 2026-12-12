@@ -810,7 +810,7 @@ class ChatCoordinator:
             return 'absent' if bot is not None and bot['slot'] != run else 'pending'
 
 
-TAIL_READ_SECONDS = .5
+TAIL_READ_SECONDS = .2
 TAIL_READS_PER_SECOND = 8
 
 
@@ -871,7 +871,7 @@ def login_tag(cookie):
 
 
 PUSHED_STREAM_LIFETIME_SECONDS = 900
-WAKE_SPACING = .5
+WAKE_SPACING = .2
 
 
 def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8, idle_poll_seconds=3., read_bound_seconds=30.,
@@ -1052,7 +1052,7 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
             self.reader = coordinator.gateway.history_page if self.paged else coordinator.gateway.history
             self.values = ({'conversation': conversation, 'before': None, 'limit': limit} if self.paged
                            else {'conversation': conversation})
-            self.interval, self.index, self.first = .5, -1, None
+            self.interval, self.index, self.first = TAIL_READ_SECONDS, -1, None
             self.signature, self.last_read, self.last_tail = None, 0., -TAIL_READ_SECONDS
 
         def token(self, signature):
@@ -1083,7 +1083,7 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
                 # page proved it holds that state.
                 result, self.first = self.first, None
                 self.last_read = elapsed
-                self.interval = .5 if self.active else idle_poll_seconds
+                self.interval = TAIL_READ_SECONDS if self.active else idle_poll_seconds
                 return result
             if quiet:
                 # No notice since the last read and no turn in flight.
@@ -1131,9 +1131,9 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
             self.pending = current != self.signature
             if result is not None:
                 self.active = in_flight(result)
-                self.interval = .5 if self.active else idle_poll_seconds
+                self.interval = TAIL_READ_SECONDS if self.active else idle_poll_seconds
             elif self.pending:
-                self.interval = .5
+                self.interval = TAIL_READ_SECONDS
             return result
 
     class ActivityPoller:
