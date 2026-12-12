@@ -891,8 +891,9 @@ class RegistryTestActionTests(TestCase):
         """ADR 0305 slice 2: the control plane's identity sends one part of a reply's speech text, the voice and the
         company's speech endpoint; the registry resolves the key under `speech.speak`, posts JSON to /v1/audio/speech
         with a bearer key, and answers MP3 audio or a fixed failure class. The speech text follows the page's rules."""
-        from .speech_output import (MAX_AUDIO_BYTES, PART_CHARS, answer_checked, reply_text, speak, speech_parts,
-                                    speech_text, spoken_seconds)
+        from .speech_output import (MAX_AUDIO_BYTES, PART_CHARS, STREAM_PART_CHARS, answer_checked, reply_text, speak,
+                                    speech_parts, speech_text, spoken_seconds, streaming_reply_text,
+                                    streaming_speech_parts)
         # The page's own example reply (frontend/tests/chat.spec.ts) gives the same speech text here.
         reply = ('Your **Q3 invoice run** finished:\n\n```python\ntotal += Decimal(row["amount"])\n```\n\n~~~sh\n'
                  'rm -rf build_dir\n~~~\n\n| Region | Orders |\n|---|---|\n| North | 1,204 |\n\nSaved as '
@@ -904,10 +905,39 @@ class RegistryTestActionTests(TestCase):
         parts = speech_parts(text)
         self.assertEqual((len(parts), max(map(len, parts)) <= PART_CHARS, ' '.join(parts)), (2, True, text))
         self.assertEqual((spoken_seconds('a' * 31), spoken_seconds('Hi.')), (3, 1))
+        # Streaming speech parts stay append-only as words arrive, never exceeding STREAM_PART_CHARS,
+        # and keep inline decimals, filenames, and quoted endings intact.
+        stream_sample = (
+            'Sure! The total is $12.50 in config.yaml (v1.5) for all three items today. '
+            'He said, "Check your calendar for the nine o\'clock review." '
+            'Let me know if you want changes.'
+        )
+        words, previous = stream_sample.split(), []
+        for idx in range(1, len(words) + 1):
+            so_far = streaming_speech_parts(' '.join(words[:idx]), final=False)
+            self.assertEqual(so_far[:len(previous)], previous)
+            self.assertTrue(all(len(p) <= STREAM_PART_CHARS for p in so_far))
+            previous = so_far
+        self.assertTrue(len(previous) >= 2)
+        self.assertIn('$12.50', previous[0])
+        self.assertIn('config.yaml', previous[0])
+        final_parts = streaming_speech_parts(stream_sample, final=True)
+        self.assertEqual(final_parts[:len(previous)], previous)
+        self.assertEqual(' '.join(final_parts), stream_sample)
+        self.assertEqual(streaming_speech_parts('Working.', final=False), [])
+        # Linear-time scanning handles pathological punctuation runs and unpunctuated tails without stalling.
+        self.assertEqual(streaming_speech_parts('.' * 4000, final=False)[0], '.' * STREAM_PART_CHARS)
+        self.assertTrue(len(streaming_speech_parts('word ' * 200, final=False)) >= 4)
         # Only a completed or unverified reply is spoken, without the draft the agent set aside.
         self.assertEqual([reply_text(turn) for turn in ({'outcome': 'completed', 'chunks': ['draft ', 'Answer.'], 'set_aside': 1},
                                                        {'outcome': 'incomplete', 'chunks': ['Working.']}, None)],
                          ['Answer.', '', ''])
+        self.assertEqual([streaming_reply_text(turn) for turn in (
+            {'outcome': 'incomplete', 'chunks': ['Working ', 'now.']},
+            {'outcome': 'incomplete', 'chunks': ['draft '], 'set_aside': 1},
+            {'outcome': 'completed', 'chunks': ['draft ', 'Answer.'], 'set_aside': 1},
+            {'outcome': 'canceled', 'chunks': ['Stopped.']},
+        )], [('Working now.', False), ('', False), ('Answer.', True), ('', True)])
         audio = b'ID3\x04' + b'\x00' * 64
         speak_request = {'action': 'speak', 'tenant': self.tenant, 'endpoint': endpoint, 'text': parts[0], 'voice': 'nova'}
         Speech.answers.append((200, audio))

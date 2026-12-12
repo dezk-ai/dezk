@@ -138,6 +138,74 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   expect((await said()).length).toBe(listened);
   await page.evaluate(() => (window as any).finish());
   expect((await said()).slice(listened)).toEqual(['local:Third reply.']);
+  await page.evaluate(() => (window as any).finish());
+  // Streaming read-aloud: with Auto-read on, a running reply begins speaking as soon as a complete sentence
+  // has enough words (keeping decimals and filenames intact), appends settled sentences, and flushes the tail.
+  const streamA = {...turn(5), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Sure, the total is $12.50 for all three items in your order today. ', 'First']};
+  const beforeStream = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamA]);
+  await expect.poll(async () => (await said()).slice(beforeStream))
+    .toEqual(['local:Sure, the total is $12.50 for all three items in your order today.']);
+  // Second sentence streams in while first is still speaking, then turn completes with a short tail.
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamA, state: 'completed', outcome: 'completed', chunks: [
+      'Sure, the total is $12.50 for all three items in your order today. ',
+      'First, you have a design review at nine with the platform team. ',
+      'All set.']}]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeStream)).toEqual([
+    'local:Sure, the total is $12.50 for all three items in your order today.',
+    'local:First, you have a design review at nine with the platform team.',
+  ]);
+  // Stopping after the turn already finalized removes it from streams so it is never replayed later.
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await page.evaluate(() => (window as any).hide(false));
+  expect((await said()).slice(beforeStream)).toEqual([
+    'local:Sure, the total is $12.50 for all three items in your order today.',
+    'local:First, you have a design review at nine with the platform team.',
+  ]);
+  // Mid-stream set_aside resets playback from part 0 of the replacement chunks.
+  const streamReset = {...turn(8), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Initial draft sentence with enough words to start speaking right away. ', 'More']};
+  const beforeReset = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamReset]);
+  await expect.poll(async () => (await said()).slice(beforeReset))
+    .toEqual(['local:Initial draft sentence with enough words to start speaking right away.']);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamReset, set_aside: 2, chunks: [
+      'Initial draft sentence with enough words to start speaking right away. ', 'More',
+      'Corrected answer sentence with enough words to begin speaking cleanly now. ', 'Tail']}]);
+  await expect.poll(async () => (await said()).slice(beforeReset)).toEqual([
+    'local:Initial draft sentence with enough words to start speaking right away.',
+    'local:Corrected answer sentence with enough words to begin speaking cleanly now.',
+  ]);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamReset, state: 'completed', outcome: 'completed', set_aside: 2, chunks: [
+      'Initial draft sentence with enough words to start speaking right away. ', 'More',
+      'Corrected answer sentence with enough words to begin speaking cleanly now. ', 'Done.']}]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeReset)).toEqual([
+    'local:Initial draft sentence with enough words to start speaking right away.',
+    'local:Corrected answer sentence with enough words to begin speaking cleanly now.',
+    'local:Done.',
+  ]);
+  await page.evaluate(() => (window as any).finish());
+  // Stopping mid-stream suppresses the remaining chunks of that same running turn.
+  const streamB = {...turn(6), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Here is the first streaming sentence with enough words to begin speaking now. ', 'Next']};
+  const beforeStop = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamB]);
+  await expect.poll(async () => (await said()).slice(beforeStop))
+    .toEqual(['local:Here is the first streaming sentence with enough words to begin speaking now.']);
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamB, state: 'completed', outcome: 'completed', chunks: [
+      'Here is the first streaming sentence with enough words to begin speaking now. ',
+      'Next sentence should not speak after stop.']}]);
+  expect((await said()).slice(beforeStop)).toEqual([
+    'local:Here is the first streaming sentence with enough words to begin speaking now.',
+  ]);
   await page.evaluate(() => localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: false, voice: 'cloud'})));
   await page.locator('.history-scroll').evaluate(element => { element.scrollTop = element.scrollHeight; });
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-2'));
@@ -180,7 +248,7 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   await expect(company).toHaveText('Stop reading');
   await expect.poll(() => page.evaluate(() => (window as any).reads.map((read: any) => [read.conversation, read.part, 'text' in read])))
     .toEqual([['one', 0, false], ['one', 1, false]]);
-  await expect.poll(() => page.evaluate(() => (window as any).played)).toEqual(['audio']);
+  await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio'))).toEqual(['audio']);
   await page.evaluate(() => (window as any).player.onended());
   await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio').length)).toBe(2);
   await page.evaluate(() => (window as any).player.onended());
@@ -195,6 +263,50 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   await company.click();
   await expect(page.locator('.chat-listen-problem')).toHaveText('The company voice is busy. Try again in a moment.');
   await expect(company).toHaveText('Listen');
+  // Company voice streaming: Auto-read starts fetching part 0 with stream: true while the turn is still running,
+  // prefetches part 1 when the next sentence settles, and finishes cleanly on completion.
+  await page.evaluate(() => { const w = window as any;
+    w.speechFails = ''; w.reads = []; w.played = [];
+    localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true}));
+    w.platformSpeechRead = async (values: any) => { w.reads.push(values);
+      return {audio: new Blob(['ID3'], {type: 'audio/mpeg'}), parts: values.part + 1}; };
+  });
+  const providerStream = {...turn(7), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Sure, I checked your calendar and found three meetings scheduled for today. ', 'Next']};
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, providerStream]);
+  await expect.poll(() => page.evaluate(() => (window as any).reads)).toEqual([
+    {conversation: 'one', message: providerStream.message, part: 0, stream: true},
+  ]);
+  await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio'))).toEqual(['audio']);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...providerStream, state: 'completed', outcome: 'completed', chunks: [
+      'Sure, I checked your calendar and found three meetings scheduled for today. ',
+      'Next, you have a quick sync at noon.']}]);
+  await expect.poll(() => page.evaluate(() => (window as any).reads)).toEqual([
+    {conversation: 'one', message: providerStream.message, part: 0, stream: true},
+    {conversation: 'one', message: providerStream.message, part: 1, stream: true},
+  ]);
+  await page.evaluate(() => (window as any).player.onended());
+  await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio').length)).toBe(2);
+  await page.evaluate(() => (window as any).player.onended());
+  // A mid-stream provider speech refusal suppresses the turn so later chunks and completion do not re-fetch part 0.
+  await page.evaluate(() => { const w = window as any;
+    w.reads = [];
+    w.platformSpeechRead = async (values: any) => { w.reads.push(values); throw new Error('Allowance reached.'); };
+  });
+  const providerFail = {...turn(9), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Here is a streaming sentence with enough words to trigger speech now. ', 'More']};
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, providerFail]);
+  await expect.poll(() => page.evaluate(() => (window as any).reads.length)).toBe(1);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...providerFail, chunks: [
+      'Here is a streaming sentence with enough words to trigger speech now. ',
+      'Second sentence also has enough words to settle while still streaming. ', 'Tail']}]);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...providerFail, state: 'completed', outcome: 'completed', chunks: [
+      'Here is a streaming sentence with enough words to trigger speech now. ',
+      'Second sentence also has enough words to settle while still streaming. ', 'Done.']}]);
+  expect(await page.evaluate(() => (window as any).reads.length)).toBe(1);
   expect(requests).toEqual([]);
 });
 

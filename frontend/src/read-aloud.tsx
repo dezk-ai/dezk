@@ -27,6 +27,8 @@ const synth: SpeechSynthesis | null = typeof window !== 'undefined' && 'speechSy
   && typeof SpeechSynthesisUtterance !== 'undefined' ? window.speechSynthesis : null;
 // Some browsers stop a long utterance, so the text is spoken in sentence parts of about this many characters.
 export const PART_CHARS = 200;
+// Streaming read-aloud: emit a settled part once a complete sentence reaches these bounds, keeping parts append-only.
+export const STREAM_PART_CHARS = 240, STREAM_MIN_WORDS = 8, STREAM_MIN_CHARS = 40;
 export const RATES = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
 export const SEND_DELAYS = [1, 2, 3, 5];
 export const PAUSE_SECONDS = [1, 1.5, 2, 3, 4];
@@ -39,9 +41,12 @@ let provider = false;
 // The plain sentence of the last provider reading that failed, shown beside its Listen control.
 let problem: {key: string; text: string} | null = null;
 type Reply = {text: string; key: string; conversation: string};
+type StreamReply = {key: string; conversation: string; markdown: string; aside: number; final: boolean; nextPart: number; suppressed: boolean};
 // The automatic replies of the open conversation, in the order they completed, and the one that is spoken now.
 let queue: Reply[] = [];
 let automatic: Reply | null = null;
+let activeStream: StreamReply | null = null;
+let wakeStream: (() => void) | null = null;
 let latestReply: Reply | null = null;
 let version = 0;
 const listeners = new Set<() => void>();
@@ -112,6 +117,47 @@ export function speechParts(text: string, size = PART_CHARS): string[] {
     current += sentence;
   }
   push(current);
+  return parts;
+}
+
+/* Append-only speech parts for a reply that may still be streaming (matches workspaces/speech_output.py).
+ * While `final` is false, only complete sentences followed by more text (or a pending buffer over `size` characters)
+ * emit parts, once the buffered text reaches at least `minWords` words and `minChars` characters. Earlier parts stay
+ * immutable as more text arrives; `final = true` flushes the trailing text. */
+export function streamingSpeechParts(text: string, final = false, size = STREAM_PART_CHARS,
+  minWords = STREAM_MIN_WORDS, minChars = STREAM_MIN_CHARS): string[] {
+  if (!text) return [];
+  const parts: string[] = [];
+  let buf = '', pos = 0;
+  const flushOverflow = (value: string) => {
+    while (value.length > size) {
+      const cut = value.lastIndexOf(' ', size);
+      const piece = value.slice(0, cut > 0 ? cut : size).trim();
+      if (piece) parts.push(piece);
+      value = value.slice(cut > 0 ? cut + 1 : size).trimStart();
+    }
+    return value;
+  };
+  const n = text.length;
+  for (const match of text.matchAll(/[.!?]+/g)) {
+    let end = (match.index ?? 0) + match[0].length;
+    while (end < n && '"\')]'.includes(text[end])) end++;
+    let wsEnd = end;
+    while (wsEnd < n && /\s/.test(text[wsEnd])) wsEnd++;
+    if (wsEnd === end || wsEnd >= n) continue;
+    const sentence = text.slice(pos, end).trim();
+    pos = wsEnd;
+    if (!sentence) continue;
+    buf = flushOverflow(buf ? `${buf} ${sentence}` : sentence);
+    if (buf && buf.length >= minChars && buf.split(/\s+/).filter(Boolean).length >= minWords) {
+      parts.push(buf);
+      buf = '';
+    }
+  }
+  const tail = text.slice(pos).trim();
+  const pending = buf && tail ? `${buf} ${tail}` : (buf || tail);
+  const remainder = flushOverflow(pending);
+  if (final && remainder) parts.push(remainder);
   return parts;
 }
 
@@ -241,6 +287,8 @@ function afterAutomatic(auto: boolean) { if (auto && speaking === null && !queue
 
 function cancelSpeech() {
   automatic = null;
+  activeStream = null;
+  wakeStream = null;
   startedAt = 0;
   generation++;
   setReadingDucked(false, true);
@@ -266,8 +314,8 @@ function stopAudio() {
     player.removeAttribute('src');
   }
 }
-type SpeechRead = (values: {conversation: string; message: string; part: number}, signal?: AbortSignal) =>
-  Promise<{audio: Blob; parts: number}>;
+type SpeechRead = (values: {conversation: string; message: string; part: number; stream?: boolean}, signal?: AbortSignal) =>
+  Promise<{audio: Blob; parts: number; final?: boolean}>;
 
 /* The parts of a reply in the provider voice, one after another; the next part is asked for while one plays. */
 function playProvider(reply: Reply, auto: boolean, mine: number) {
@@ -311,8 +359,173 @@ function playProvider(reply: Reply, auto: boolean, mine: number) {
   playPart(0, ask(0));
 }
 
+/* Stream settled parts of a running reply in the provider voice, prefetching the next part as soon as it settles. */
+function playProviderStream(entry: StreamReply, mine: number) {
+  const read = (window as any).platformSpeechRead as SpeechRead | undefined, element = audioElement();
+  const controller = new AbortController();
+  fetching = controller;
+  const ask = (part: number) => read
+    ? read({conversation: entry.conversation, message: entry.key, part, stream: true}, controller.signal)
+    : Promise.reject(new Error('Listen is unavailable. Reload this page.'));
+  let inFlight: {part: number; promise: ReturnType<typeof ask>; streaming: boolean} | null = null;
+  let playing = false;
+  let retriedFinalPart = -1;
+  let serverKnownParts = 0;
+  let serverFinalParts: number | null = null;
+  const availableCount = () => serverFinalParts !== null
+    ? serverFinalParts
+    : Math.max(serverKnownParts, streamingSpeechParts(speechText(entry.markdown), entry.final).length);
+  const prefetch = (part: number) => {
+    if (inFlight || availableCount() <= part) return;
+    const streaming = !entry.final;
+    const promise = ask(part);
+    // Clear a transient streaming 404 so later updates can re-prefetch; other failures show when this part plays.
+    promise.catch((error: Error & {status?: number}) => {
+      if (inFlight?.promise === promise && streaming && error?.status === 404) inFlight = null;
+    });
+    inFlight = {part, promise, streaming};
+  };
+  const finish = (failure?: string) => {
+    if (generation !== mine) return;
+    wakeStream = null;
+    if (failure || inFlight) {
+      inFlight = null;
+      controller.abort();
+    }
+    if (failure) problem = {key: entry.key, text: failure};
+    if (entry.final) streams.delete(entry.key);
+    else entry.suppressed = true;
+    fetching = null; speaking = null; activeStream = null; changed();
+    nextReply();
+    afterAutomatic(true);
+  };
+  const advance = () => {
+    if (generation !== mine || !element) return;
+    if (playing) { prefetch(entry.nextPart + 1); return; }
+    if (entry.nextPart >= availableCount()) {
+      if (entry.final || serverFinalParts !== null) finish();
+      return;
+    }
+    playing = true;
+    const part = entry.nextPart;
+    const reused = inFlight && inFlight.part === part ? inFlight : null;
+    if (reused) inFlight = null;
+    const sentWhileStreaming = reused ? reused.streaming : !entry.final;
+    const pending = reused ? reused.promise : ask(part);
+    pending.then(({audio, parts, final}) => {
+      if (generation !== mine || !element) return;
+      if (parts > serverKnownParts) serverKnownParts = parts;
+      if (final === true) serverFinalParts = parts;
+      if (availableCount() > part + 1) prefetch(part + 1);
+      if (element.src.startsWith('blob:')) URL.revokeObjectURL(element.src);
+      element.src = URL.createObjectURL(audio);
+      element.playbackRate = preferences().rate || 1;
+      element.onended = () => {
+        if (generation !== mine) return;
+        playing = false;
+        entry.nextPart = part + 1;
+        advance();
+      };
+      element.onerror = () => finish('The reply could not be played. Try again.');
+      const startPlayback = () => {
+        if (generation !== mine) return;
+        startedAt = Date.now();
+        element.play().catch(() => finish('Tap Listen to hear the reply.'));
+      };
+      if (voiceOn && interruptsReading()) {
+        void ensureAecOutput(element).then(startPlayback, startPlayback);
+      } else {
+        resumeAecOutput(element);
+        startPlayback();
+      }
+    }).catch((error: Error & {status?: number}) => {
+      if (generation !== mine || error?.name === 'AbortError') return;
+      // While the turn was still running when sent, a 404 means the edge had not observed this part yet;
+      // wait for the next update, or retry once if the turn completed while this request was in flight.
+      if (sentWhileStreaming && error?.status === 404) {
+        playing = false;
+        if (entry.final && retriedFinalPart !== part) {
+          retriedFinalPart = part;
+          advance();
+        }
+        return;
+      }
+      finish(error?.message || 'The reply could not be read aloud. Try again.');
+    });
+  };
+  wakeStream = advance;
+  advance();
+}
+
+/* Stream settled parts of a running reply in a browser voice, speaking each part as soon as it settles. */
+function playBrowserStream(entry: StreamReply, mine: number) {
+  const voice = chosenVoice();
+  if (!synth || !voice) {
+    if (entry.final) {
+      streams.delete(entry.key);
+      speaking = null; activeStream = null; changed();
+      nextReply(); afterAutomatic(true);
+    }
+    return;
+  }
+  let playing = false;
+  const finish = () => {
+    if (generation !== mine) return;
+    wakeStream = null;
+    streams.delete(entry.key);
+    speaking = null; activeStream = null; changed();
+    nextReply();
+    afterAutomatic(true);
+  };
+  const advance = () => {
+    if (generation !== mine || playing) return;
+    const parts = streamingSpeechParts(speechText(entry.markdown), entry.final);
+    if (entry.nextPart >= parts.length) {
+      if (entry.final) finish();
+      return;
+    }
+    playing = true;
+    const partIndex = entry.nextPart;
+    const utterance = new SpeechSynthesisUtterance(parts[partIndex]);
+    utterance.voice = voice; utterance.lang = voice.lang; utterance.rate = preferences().rate || 1;
+    startedAt = Date.now();
+    utterance.onend = utterance.onerror = () => {
+      if (generation !== mine) return;
+      playing = false;
+      entry.nextPart = partIndex + 1;
+      advance();
+    };
+    synth.speak(utterance);
+  };
+  wakeStream = advance;
+  advance();
+}
+
+function playStream(entry: StreamReply) {
+  cancelSpeech();
+  if (problem) { problem = null; changed(); }
+  if (provider) {
+    const mine = generation;
+    speaking = entry.key; activeStream = entry; changed();
+    playProviderStream(entry, mine);
+    return;
+  }
+  const voice = chosenVoice();
+  if (!synth || !voice) {
+    if (entry.final) { streams.delete(entry.key); nextReply(); afterAutomatic(true); }
+    return;
+  }
+  const mine = ++generation;
+  speaking = entry.key; activeStream = entry; startedAt = Date.now(); changed();
+  playBrowserStream(entry, mine);
+}
+
 /* Stop: the reply that is spoken now and every automatic reply that waits. */
 export function stopReading(byMember = false) {
+  for (const [key, entry] of Array.from(streams.entries())) {
+    if (entry.final) streams.delete(key);
+    else if (activeStream === entry || entry.nextPart > 0) entry.suppressed = true;
+  }
   queue = [];
   cancelSpeech();
   // The member's Stop reading in voice mode: the microphone listens now, instead of after a reading that ended.
@@ -378,7 +591,16 @@ function nextReply() {
   if (held || speaking !== null || (typeof document !== 'undefined' && document.hidden)) return;
   if (!autoRead()) { queue = []; return; }
   const reply = queue.shift();
-  if (reply) play(reply, true);
+  if (reply) { play(reply, true); return; }
+  for (const entry of streams.values()) {
+    if (entry.suppressed) continue;
+    const ready = streamingSpeechParts(speechText(entry.markdown), entry.final).length;
+    if (ready > entry.nextPart) { playStream(entry); return; }
+    if (entry.final) {
+      streams.delete(entry.key);
+      if (voiceOn && !queue.length && !held) replyRead();
+    }
+  }
 }
 
 /* A phone speaks only after a tap on the page, also for a reply that arrives later: an empty utterance in the tap
@@ -454,21 +676,87 @@ export function replyText(turn: SpokenTurn) {
 /* The replies seen running in the open conversation. The chat view gives every update of the whole conversation
  * (followTurns), so a reply whose row the list has not mounted is followed too. */
 const running = new Set<string>();
+const streams = new Map<string, StreamReply>();
 let followed = '';
-export function forgetRunningReplies() { running.clear(); followed = ''; queue = []; latestReply = null; }
+export function forgetRunningReplies() {
+  if (activeStream) cancelSpeech();
+  running.clear(); streams.clear(); followed = ''; queue = []; latestReply = null;
+}
 
-/* Speaks each reply once when it completes while its conversation is open: not a reply that was already complete
- * when the conversation opened. */
+/* Speaks each reply as settled sentences stream in while its conversation is open, and flushes any remaining words
+ * when it completes; replies already complete when the conversation opened are not spoken automatically. */
 export function followTurns(conversation: string, turns: SpokenTurn[]) {
-  if (conversation !== followed) { running.clear(); queue = []; latestReply = null; followed = conversation; }
+  if (conversation !== followed) {
+    if (activeStream && activeStream.conversation !== conversation) cancelSpeech();
+    running.clear(); streams.clear(); queue = []; latestReply = null; followed = conversation;
+  }
   let newest: Reply | null = null;
   for (const turn of turns) {
-    if (RUNNING_STATES.includes(turn.state || '') && turn.outcome === 'incomplete') { running.add(turn.message); continue; }
+    if (RUNNING_STATES.includes(turn.state || '') && turn.outcome === 'incomplete') {
+      running.add(turn.message);
+      if (!autoRead()) continue;
+      const aside = turn.set_aside && turn.set_aside <= turn.chunks.length ? turn.set_aside : 0;
+      const markdown = turn.chunks.slice(aside).join('');
+      let entry = streams.get(turn.message);
+      if (!entry) {
+        entry = {key: turn.message, conversation, markdown, aside, final: false, nextPart: 0, suppressed: false};
+        streams.set(turn.message, entry);
+      } else {
+        if (aside !== entry.aside) {
+          if (activeStream === entry) cancelSpeech();
+          entry.nextPart = 0;
+        }
+        entry.markdown = markdown;
+        entry.aside = aside;
+      }
+      if (entry.suppressed) continue;
+      const ready = streamingSpeechParts(speechText(markdown), false).length;
+      if (activeStream === entry) {
+        wakeStream?.();
+      } else if (ready > entry.nextPart && speaking === null && !held && !(typeof document !== 'undefined' && document.hidden)) {
+        playStream(entry);
+      }
+      continue;
+    }
     const completedText = replyText(turn);
     if (completedText && speechText(completedText)) newest = {text: completedText, key: turn.message, conversation};
     if (!running.delete(turn.message)) continue;
-    if (completedText && autoRead()) readCompleted(completedText, turn.message, conversation);
-    else if (voiceOn) replyRead();
+    const entry = streams.get(turn.message);
+    if (entry?.suppressed) {
+      streams.delete(turn.message);
+      continue;
+    }
+    if (completedText && autoRead()) {
+      const aside = turn.set_aside && turn.set_aside < turn.chunks.length ? turn.set_aside : 0;
+      const startedStreaming = !!entry && (entry.nextPart > 0 || activeStream === entry);
+      if (startedStreaming && aside === entry.aside) {
+        entry.markdown = completedText;
+        entry.final = true;
+        if (activeStream === entry) {
+          wakeStream?.();
+        } else {
+          const ready = streamingSpeechParts(speechText(completedText), true).length;
+          if (ready > entry.nextPart) nextReply();
+          else {
+            streams.delete(turn.message);
+            if (voiceOn && speaking === null && !queue.length && !held) replyRead();
+          }
+        }
+      } else {
+        if (entry && activeStream === entry) cancelSpeech();
+        streams.delete(turn.message);
+        readCompleted(completedText, turn.message, conversation);
+      }
+    } else {
+      const wasActive = !!entry && activeStream === entry;
+      if (entry) {
+        entry.markdown = '';
+        entry.final = true;
+        if (wasActive) wakeStream?.();
+        else streams.delete(turn.message);
+      }
+      if (!wasActive && voiceOn && speaking === null && !queue.length && !held) replyRead();
+    }
   }
   if (newest) latestReply = newest;
 }

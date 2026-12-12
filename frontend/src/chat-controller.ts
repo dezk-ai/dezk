@@ -1677,16 +1677,21 @@ export function startChat(page: ChatPage) {
   };
   // ADR 0305 slice 2: the company voice's audio of one part of a reply, read by the chat edge from this member's own
   // conversation. The edge answers the number of parts beside the audio, and a plain sentence when it refuses.
-  (window as any).platformSpeechRead = async (values: {conversation: string; message: string; part: number}, signal?: AbortSignal) => {
+  (window as any).platformSpeechRead = async (values: {conversation: string; message: string; part: number; stream?: boolean}, signal?: AbortSignal) => {
     if (stopped) throw new Error('Listen is unavailable. Reload this page.');
     if (!token) await authorize();
     const response = await fetch('/chat/speech', {method: 'POST', credentials: 'same-origin', signal,
       headers: {'Content-Type': 'application/json', 'X-CSRFToken': token, 'X-Client-Version': clientVersion},
       body: JSON.stringify(values)});
-    if (response.ok) return {audio: await response.blob(), parts: Number(response.headers.get('X-Speech-Parts')) || 1};
+    if (response.ok) return {
+      audio: await response.blob(),
+      parts: Number(response.headers.get('X-Speech-Parts')) || 1,
+      final: response.headers.get('X-Speech-Final') === '1',
+    };
     const body = await response.json().catch(() => ({}));
-    throw new Error(typeof body.error === 'string' ? body.error
-      : response.status === 404 ? 'This reply cannot be read aloud now.' : 'The reply could not be read aloud. Try again.');
+    throw Object.assign(new Error(typeof body.error === 'string' ? body.error
+      : response.status === 404 ? 'This reply cannot be read aloud now.' : 'The reply could not be read aloud. Try again.'),
+      {status: response.status});
   };
   // ADR 0202: the commands whose controls this controller owns. Each calls the
   // function its control calls; the chat edge checks every request as before.
