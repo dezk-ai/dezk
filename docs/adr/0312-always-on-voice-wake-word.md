@@ -29,10 +29,10 @@ No audio may leave the browser while the page waits for the wake phrase.
    The spoken command immediately after the wake phrase (or after a short pause) is encoded and sent through `/api/speech/transcribe` under the existing ADR 0305 size, duration, audit, and allowance guards.
    If the member speaks only the wake phrase and pauses without a command, capture times out cleanly without calling `/api/speech/transcribe` and returns to wake-word standby.
 
-3. **Always-on standby loop instead of idle timeout.**
-   When wake-word standby is enabled, voice mode does not end after the idle silence timeout.
-   After a reply finishes reading aloud (with ADR 0305 talk-back interruption still active during read-aloud), voice mode returns to wake-word standby instead of re-opening an unguarded recording loop.
-   The member can still speak a follow-up immediately during read-aloud via barge-in, or later at any time with the wake phrase.
+3. **Always-on standby loop with active follow-up conversation.**
+   When wake-word standby is enabled, voice mode does not turn off after the idle silence timeout.
+   After a wake-triggered prompt completes and its reply finishes reading aloud (with ADR 0305 talk-back interruption active during read-aloud), the page stays in active voice listening mode so follow-up turns do not require repeating the wake phrase.
+   When active voice mode hears no speech for the configured idle timeout, it returns automatically to wake-word standby instead of turning voice off.
 
 4. **Explicit opt-in, visible state, and company policy.**
    Wake-word standby is off by default and requires explicit member opt-in in Account → Voice or via `/voice wake on`.

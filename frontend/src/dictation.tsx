@@ -413,7 +413,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   const [state, setState] = useState<State>({phase: 'idle'});
   const recorder = useRef<MediaRecorder | null>(null), started = useRef(0), timer = useRef(0), held = useRef(false);
   // Voice mode: whether the microphone may listen now, the level meter of the open recording, and barge-in monitor.
-  const armed = useRef(false), meter = useRef<{context: AudioContext; poll: number} | null>(null);
+  const armed = useRef(false), skipInitialArm = useRef(false), meter = useRef<{context: AudioContext; poll: number} | null>(null);
   const barge = useRef<BargeSession | null>(null);
   const wake = useRef<WakeSession | null>(null);
   const [wakeLoading, setWakeLoading] = useState(false);
@@ -458,7 +458,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);
   }
 
-  function submitClip(blob: Blob, seconds: number, auto: boolean, stripWake = false) {
+  function submitClip(blob: Blob, seconds: number, auto: boolean, stripWake = false, fromWake = false) {
     setState({phase: 'sending'});
     transcribe(blob, Math.min(seconds, MAX_SECONDS))
       .then(raw => {
@@ -468,6 +468,12 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         if (transcript) {
           const empty = !box.current.trim();
           onText(transcript);
+          // After a wake-word prompt succeeds, enter active voice mode so follow-up turns do not need the wake word
+          // again; when the conversation goes silent for the idle timeout, voice mode returns to wake-word standby.
+          if (fromWake && wakeActive && voiceModeSupported()) {
+            skipInitialArm.current = true;
+            setVoiceMode(true);
+          }
           // Only words that went into an empty box send themselves; added to typed text, they wait for Send.
           // Words that read as a command wait for Send: the host reads a command in an ordinary message too.
           if (empty && sendsDictation() && !commandShaped(transcript)) wait(transcript); else setState({phase: 'idle'});
@@ -673,7 +679,12 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   // Voice mode listens when it turns on, and again after each reply was read.
   useEffect(() => onReplyRead(() => { if (mode) { armed.current = true; notify(); } }), []);
   useEffect(() => {
-    armed.current = mode;
+    if (mode && skipInitialArm.current) {
+      skipInitialArm.current = false;
+      armed.current = false;
+    } else {
+      armed.current = mode;
+    }
     if (mode) setState(current => current.phase === 'notice' ? {phase: 'idle'} : current);
     if (!mode) {
       if (listening.current) { drop.current = true; stop(); } else cancelBarge();
@@ -734,7 +745,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         listening.current = false;
         holdReading(false);
         if (origin.current !== shown.current || drop.current) { drop.current = false; setState({phase: 'idle'}); return; }
-        submitClip(blob, seconds, false, singleBreath);
+        submitClip(blob, seconds, false, singleBreath, true);
       },
       onEnded: reason => {
         if (wake.current !== session) return;
