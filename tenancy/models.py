@@ -2674,6 +2674,8 @@ class SpeechSetting(models.Model):
     voice_base_url = models.CharField(max_length=256, blank=True, default="", db_default="")
     voice_model = models.CharField(max_length=128, blank=True, default="", db_default="")
     voice_name = models.CharField(max_length=64, blank=True, default="", db_default="")
+    # ADR 0312: always-on local wake-word standby is allowed by default when dictation is on; an admin can turn it off.
+    wake_word = models.BooleanField(default=True, db_default=True)
     updated_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="speech_settings")
     updated_at = models.DateTimeField(auto_now=True)
 

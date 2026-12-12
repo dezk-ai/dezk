@@ -22,12 +22,14 @@ const FALLBACK_CONFIRM_FRAMES = 9; // ~288 ms
 const FALLBACK_RMS = 0.05;
 const FALLBACK_CAPTURE_RMS = 0.03;
 
-type WorkerOut =
+export type WorkerOut =
   | {type: 'ready'; neural: boolean}
   | {type: 'prob'; p: number; rms: number; neural: boolean; sessionId?: number}
-  | {type: 'wav'; buffer: ArrayBuffer; seconds: number; sessionId?: number};
+  | {type: 'wav'; buffer: ArrayBuffer; seconds: number; sessionId?: number}
+  | {type: 'wake-ready'; ok: boolean}
+  | {type: 'wake-result'; sessionId?: number; requestId?: number; text: string};
 
-type WorkerHandle = {
+export type WorkerHandle = {
   worker: Worker;
   /** true: neural VAD ready; false: RMS fallback ready; null: the worker failed and cannot be used. */
   ready: Promise<boolean | null>;
@@ -40,7 +42,11 @@ type WorkerHandle = {
 let sharedWorker: WorkerHandle | null = null;
 let nextSessionId = 0;
 
-function ensureWorker(): WorkerHandle | null {
+export function nextVadSessionId(): number { return ++nextSessionId; }
+export function vadWorkletUrl(): string { return chatAsset(__VAD_WORKLET__); }
+export function vadDirUrl(): string { return new URL(chatAsset(__VAD_DIR__), window.location.href).href; }
+
+export function ensureVadWorker(): WorkerHandle | null {
   if (sharedWorker) return sharedWorker;
   if (typeof Worker === 'undefined') return null;
   let worker: Worker;
@@ -136,7 +142,7 @@ export type BargeOptions = {
  * interrupts playback, records from the 640 ms pre-roll ring buffer until pauseSeconds() of
  * silence (or maxSeconds), and delivers a 16 kHz mono WAV clip. */
 export function startBargeMonitor(options: BargeOptions): BargeSession {
-  const sessionId = ++nextSessionId;
+  const sessionId = nextVadSessionId();
   let closed = false;
   let capturing = false;
   let finishing = false;
@@ -256,7 +262,7 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
   };
 
   void (async () => {
-    const workerHandle = ensureWorker();
+    const workerHandle = ensureVadWorker();
     if (!workerHandle) { endWithoutClip(); return; }
     if (closed) return;
     let mediaStream: MediaStream;

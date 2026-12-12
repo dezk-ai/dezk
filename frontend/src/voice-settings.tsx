@@ -17,7 +17,7 @@ export type VoiceSnapshot = {browser_voices: BrowserVoices; browser_voice_choice
   dictation: boolean; key: string; base_url: string; model: string; working: boolean; keys: KeyChoice[]; openai_api_base: string;
   suggested_models: Record<string, string>; provider_voice: boolean; voice_key: string; voice_base_url: string;
   voice_model: string; voice_name: string; voice_working: boolean; suggested_voice_models: Record<string, string>;
-  suggested_voice: string};
+  suggested_voice: string; wake_word?: boolean};
 
 function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) {
   const [data, setData] = useState(initial), [busy, setBusy] = useState(false), [status, setStatus] = useState({text: '', row: ''});
@@ -181,6 +181,20 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
           <span><strong>{choice.label}</strong> <span className="muted">· {choice.help}</span></span></label>)}
       </fieldset>
       {notice('voices')}
+    </ConnectorRow>
+    <ConnectorRow id="voice-wake-policy" list={list} name="Wake word" glyph="W"
+      status={!data.dictation ? {text: 'Off · requires dictation', tone: 'off'}
+        : data.wake_word !== false ? {text: 'Allowed', tone: 'ok'} : {text: 'Off', tone: 'off'}}>
+      <p className="muted small">Members can opt into local always-on wake-word standby (&ldquo;Hey Dezk&rdquo;) in their browser.
+        Standby runs locally in WebAssembly with no network calls until the wake phrase is heard. Turning dictation off disables wake-word standby automatically.</p>
+      <div className="voice-settings-actions">
+        {data.wake_word !== false
+          ? <button type="button" className="secondary" id="voice-wake-policy-off" disabled={busy}
+              onClick={() => save({wake_word: false}, 'Saved. Wake-word standby is disabled for your company.', 'wake')}>Disable wake word</button>
+          : <button type="button" id="voice-wake-policy-on" disabled={busy}
+              onClick={() => save({wake_word: true}, 'Saved. Members can opt into wake-word standby when dictation is on.', 'wake')}>Allow wake word</button>}
+      </div>
+      {notice('wake')}
     </ConnectorRow>
   </section>;
 }

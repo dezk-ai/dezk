@@ -1,0 +1,341 @@
+/* Always-on local wake-word standby controller (ADR 0312).
+ *
+ * Reuses the local Silero VAD AudioWorklet + onnxruntime-web Web Worker (serving all assets from 'self')
+ * with lazy-loaded MIT Moonshine Tiny INT8 ONNX decoding:
+ *  - Stage 1 (Silero VAD): quiet audio never invokes Moonshine and sends zero network requests.
+ *  - Stage 2 (Moonshine Tiny): decodes active speech bursts locally to spot "Hey Dezk".
+ *  - On wake confirmation: plays wake cue, invokes onWake() (cutting any active read-aloud), captures
+ *    the follow-up command into a 16 kHz mono WAV clip, and delivers it to /api/speech/transcribe.
+ *  - If only the wake phrase is spoken with no command within COMMAND_WAIT_MS, times out cleanly
+ *    without calling /api/speech/transcribe and returns to standby.
+ *  - Turning off, hiding the tab, or revoking mic permission stops every MediaStreamTrack and
+ *    terminates the worker. */
+
+import {pauseSeconds} from './read-aloud';
+import {type WorkerHandle, type WorkerOut, bargeInSupported, ensureVadWorker, nextVadSessionId,
+  terminateVadWorker, vadDirUrl, vadWorkletUrl} from './voice-barge';
+import {matchWakePhrase} from './wake-match';
+
+const SAMPLE_RATE = 16000;
+const SPEECH_PROB = 0.55;
+const FALLBACK_RMS = 0.04;
+const CAPTURE_SPEECH_PROB = 0.45;
+const FALLBACK_CAPTURE_RMS = 0.025;
+const MIN_SPEECH_FRAMES = 4; // ~128 ms of speech before arming wake check
+const PAUSE_CHECK_MS = 450; // pause after wake phrase to trigger local decode
+const CONTINUOUS_CHECK_MS = 1600; // mid-utterance check for single-breath "Hey Dezk, ..."
+const COMMAND_WAIT_MS = 5000; // wait for a follow-up command after wake-only phrase
+const WAKE_INIT_TIMEOUT_MS = 35000;
+
+export function wakeWordSupported(): boolean { return bargeInSupported(); }
+
+export type WakeSession = {
+  /** Whether the wake phrase already triggered and we are capturing the user's command. */
+  isCapturing(): boolean;
+  /** Manually finish an active command capture and deliver the WAV clip. */
+  finishCapture(): void;
+  /** Immediately abort standby or capture, stop every microphone track, and optionally terminate the worker. */
+  cancel(terminate?: boolean): void;
+};
+
+export type WakeOptions = {
+  maxSeconds: number;
+  /** Called once Moonshine wake-word assets have loaded (ok=false means unavailable). */
+  onReady?: (ok: boolean) => void;
+  /** Called the instant the wake phrase confirms: play wake cue, cut read-aloud, switch UI to Listening. */
+  onWake: () => void;
+  /** Called periodically while capturing the post-wake command. */
+  onTick?: (seconds: number) => void;
+  /** Called once the post-wake command finishes with the encoded 16 kHz mono WAV clip. */
+  onClip: (blob: Blob, seconds: number, singleBreath: boolean) => void;
+  /** Called when the member spoke only the wake phrase and paused with no command; session returns to standby. */
+  onCommandTimeout?: () => void;
+  /** Called if standby could not start or the microphone was revoked. */
+  onEnded: (reason?: string) => void;
+};
+
+export function startWakeMonitor(options: WakeOptions): WakeSession {
+  const sessionId = nextVadSessionId();
+  let closed = false;
+  let wakeReady = false;
+  let capturing = false;
+  let finishing = false;
+  let singleBreath = false;
+  let commandHeard = false;
+  let stream: MediaStream | null = null;
+  let context: AudioContext | null = null;
+  let worklet: AudioWorkletNode | null = null;
+  let tickTimer = 0;
+  let wakeInitTimer = 0;
+  let activeWorker: WorkerHandle | null = null;
+
+  // Stage 1 standby tracking.
+  let speechFrames = 0;
+  let speechStartedAt = 0;
+  let lastSpeechAt = 0;
+  let checkedContinuous = false;
+  let checking = false;
+  let checkWasPause = false;
+  let nextRequestId = 0;
+  let pendingRequestId = 0;
+
+  // Command capture tracking.
+  let captureStartedAt = 0;
+  let captureLastSpeechAt = 0;
+
+  const clearTimers = () => {
+    if (tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    if (wakeInitTimer) { clearTimeout(wakeInitTimer); wakeInitTimer = 0; }
+  };
+
+  const releaseAudio = () => {
+    clearTimers();
+    if (worklet) {
+      try { worklet.port.postMessage({type: 'stop'}); worklet.port.onmessage = null; worklet.disconnect(); } catch { /* ignore */ }
+      worklet = null;
+    }
+    if (stream) {
+      stream.getTracks().forEach(track => { track.onended = null; track.stop(); });
+      stream = null;
+    }
+    if (context) {
+      void context.close().catch(() => undefined);
+      context = null;
+    }
+  };
+
+  const resetStandby = () => {
+    speechFrames = 0;
+    speechStartedAt = 0;
+    lastSpeechAt = 0;
+    checkedContinuous = false;
+    checking = false;
+    pendingRequestId = 0;
+    activeWorker?.worker.postMessage({type: 'wake-clear'});
+  };
+
+  const returnToStandby = () => {
+    if (tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    capturing = false;
+    finishing = false;
+    singleBreath = false;
+    commandHeard = false;
+    activeWorker?.worker.postMessage({type: 'capture-cancel'});
+    activeWorker?.worker.postMessage({type: 'wake-mode', active: true});
+    resetStandby();
+  };
+
+  const finishCapture = () => {
+    if (closed || !capturing || finishing) return;
+    if (!commandHeard && !singleBreath) {
+      returnToStandby();
+      options.onCommandTimeout?.();
+      return;
+    }
+    finishing = true;
+    releaseAudio();
+    if (activeWorker) {
+      activeWorker.worker.postMessage({type: 'capture-stop', maxSamples: options.maxSeconds * SAMPLE_RATE});
+    } else {
+      closed = true;
+      options.onEnded();
+    }
+  };
+
+  const cancel = (terminate = false) => {
+    if (closed) { if (terminate) terminateVadWorker(); return; }
+    closed = true;
+    capturing = false;
+    finishing = false;
+    releaseAudio();
+    if (activeWorker) {
+      activeWorker.onMessage = activeWorker.onFatal = null;
+      activeWorker.worker.postMessage({type: 'wake-mode', active: false});
+      activeWorker.worker.postMessage({type: 'capture-cancel'});
+      activeWorker = null;
+    }
+    if (terminate) terminateVadWorker();
+  };
+
+  const endWithReason = (reason?: string, terminate = false) => {
+    if (closed) return;
+    cancel(terminate);
+    queueMicrotask(() => options.onEnded(reason));
+  };
+
+  const requestWakeCheck = (wasPause: boolean) => {
+    if (closed || !wakeReady || capturing || checking || !activeWorker) return;
+    checking = true;
+    checkWasPause = wasPause;
+    pendingRequestId = ++nextRequestId;
+    activeWorker.worker.postMessage({type: 'wake-check', sessionId, requestId: pendingRequestId});
+  };
+
+  const handleMessage = (msg: WorkerOut) => {
+    if (closed) return;
+    if (msg.type === 'wake-ready') {
+      if (wakeInitTimer) { clearTimeout(wakeInitTimer); wakeInitTimer = 0; }
+      if (!msg.ok) {
+        options.onReady?.(false);
+        endWithReason('Wake-word standby could not load its local model. Try again, or use /voice.', true);
+        return;
+      }
+      wakeReady = true;
+      activeWorker?.worker.postMessage({type: 'wake-mode', active: true});
+      options.onReady?.(true);
+      return;
+    }
+    if (msg.type === 'wake-result') {
+      if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
+      if (msg.requestId !== undefined && msg.requestId !== pendingRequestId) return;
+      checking = false;
+      if (capturing) return;
+      const match = matchWakePhrase(msg.text || '');
+      if (match.matched) {
+        const now = Date.now();
+        capturing = true;
+        finishing = false;
+        // If the member already paused right after the wake phrase with no remainder, capture only post-wake speech.
+        const hasRemainder = match.remainder.length > 0;
+        singleBreath = !checkWasPause || hasRemainder;
+        commandHeard = singleBreath;
+        captureStartedAt = now;
+        captureLastSpeechAt = now;
+        activeWorker?.worker.postMessage({type: 'wake-mode', active: false});
+        activeWorker?.worker.postMessage({type: 'capture-start', includePreRoll: false, useWakeFrames: singleBreath});
+        options.onWake();
+        if (checkWasPause && hasRemainder) {
+          finishCapture();
+          return;
+        }
+        tickTimer = window.setInterval(() => {
+          if (closed || !capturing || finishing) return;
+          const t = Date.now();
+          const elapsed = Math.floor((t - captureStartedAt) / 1000);
+          options.onTick?.(elapsed);
+          if (!commandHeard && t - captureStartedAt >= COMMAND_WAIT_MS) {
+            returnToStandby();
+            options.onCommandTimeout?.();
+            return;
+          }
+          if (t - captureStartedAt >= options.maxSeconds * 1000) finishCapture();
+        }, 250);
+      } else if (checkWasPause) {
+        resetStandby();
+      }
+      return;
+    }
+    if (msg.type === 'wav') {
+      if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
+      const wasSingleBreath = singleBreath;
+      closed = true;
+      capturing = false;
+      finishing = false;
+      if (activeWorker) { activeWorker.onMessage = activeWorker.onFatal = null; activeWorker = null; }
+      const blob = new Blob([msg.buffer], {type: 'audio/wav'});
+      options.onClip(blob, Math.min(options.maxSeconds, Math.max(0.1, msg.seconds)), wasSingleBreath);
+      return;
+    }
+    if (msg.type !== 'prob') return;
+    if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
+    const now = Date.now();
+    if (!capturing) {
+      if (!wakeReady) return;
+      const isSpeech = msg.neural ? msg.p >= SPEECH_PROB : msg.rms >= FALLBACK_RMS;
+      if (isSpeech) {
+        if (speechFrames === 0) { speechStartedAt = now; checkedContinuous = false; }
+        speechFrames++;
+        lastSpeechAt = now;
+        if (!checkedContinuous && speechFrames >= MIN_SPEECH_FRAMES && now - speechStartedAt >= CONTINUOUS_CHECK_MS) {
+          checkedContinuous = true;
+          requestWakeCheck(false);
+        }
+      } else if (speechFrames > 0) {
+        if (now - lastSpeechAt >= PAUSE_CHECK_MS) {
+          if (speechFrames >= MIN_SPEECH_FRAMES) requestWakeCheck(true);
+          else resetStandby();
+        }
+      }
+      return;
+    }
+    if (finishing) return;
+    const stillSpeaking = msg.neural ? msg.p >= CAPTURE_SPEECH_PROB : msg.rms >= FALLBACK_CAPTURE_RMS;
+    if (stillSpeaking) {
+      commandHeard = true;
+      captureLastSpeechAt = now;
+    }
+    if (!commandHeard) {
+      if (now - captureStartedAt >= COMMAND_WAIT_MS) {
+        returnToStandby();
+        options.onCommandTimeout?.();
+      }
+      return;
+    }
+    if (now - captureLastSpeechAt >= pauseSeconds() * 1000 || now - captureStartedAt >= options.maxSeconds * 1000) {
+      finishCapture();
+    }
+  };
+
+  void (async () => {
+    const workerHandle = ensureVadWorker();
+    if (!workerHandle) { endWithReason('This browser cannot run local wake-word standby.'); return; }
+    if (closed) return;
+    let mediaStream: MediaStream;
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true},
+      });
+    } catch {
+      endWithReason('The microphone is blocked. Allow it in your browser settings, or type your message.');
+      return;
+    }
+    if (closed) { mediaStream.getTracks().forEach(t => t.stop()); return; }
+    stream = mediaStream;
+    // ADR 0312: revoking microphone permission stops all tracks and terminates the worker immediately.
+    for (const track of mediaStream.getTracks()) {
+      track.onended = () => {
+        if (!closed) endWithReason('Wake-word standby is off: microphone access ended.', true);
+      };
+    }
+    let audioCtx: AudioContext;
+    let node: AudioWorkletNode;
+    try {
+      audioCtx = new AudioContext();
+      context = audioCtx;
+      if (audioCtx.state === 'suspended') await audioCtx.resume();
+      await audioCtx.audioWorklet.addModule(vadWorkletUrl());
+      if (closed) { releaseAudio(); return; }
+      node = new AudioWorkletNode(audioCtx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 0});
+      worklet = node;
+      const source = audioCtx.createMediaStreamSource(mediaStream);
+      source.connect(node);
+    } catch {
+      endWithReason('Wake-word standby could not start audio capture.', true);
+      return;
+    }
+    const ready = await workerHandle.ready;
+    if (closed) { releaseAudio(); return; }
+    if (ready === null) { endWithReason('Wake-word standby could not start its local worker.', true); return; }
+    activeWorker = workerHandle;
+    workerHandle.worker.postMessage({type: 'reset', sessionId});
+    workerHandle.onMessage = handleMessage;
+    workerHandle.onFatal = () => endWithReason('Wake-word standby stopped unexpectedly.', true);
+    wakeInitTimer = window.setTimeout(() => {
+      if (!closed && !wakeReady) endWithReason('Wake-word standby timed out loading its local model.', true);
+    }, WAKE_INIT_TIMEOUT_MS);
+    workerHandle.worker.postMessage({type: 'wake-init', baseUrl: vadDirUrl()});
+    node.port.onmessage = (event: MessageEvent<Float32Array>) => {
+      if (closed || finishing || !activeWorker) return;
+      const frame = event.data;
+      if (frame instanceof Float32Array && frame.length > 0) {
+        activeWorker.worker.postMessage({type: 'frame', samples: frame}, [frame.buffer]);
+      }
+    };
+  })();
+
+  return {
+    isCapturing: () => capturing,
+    finishCapture,
+    cancel,
+  };
+}

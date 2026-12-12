@@ -8,14 +8,26 @@ import * as ort from 'onnxruntime-web/wasm';
 const SAMPLE_RATE = 16000;
 const CONTEXT_SAMPLES = 64;
 const PREROLL_FRAMES = 20; // 20 * 32 ms = 640 ms
+const WAKE_MAX_FRAMES = 80; // 80 * 32 ms = 2.56 s rolling standby speech window
+const MOONSHINE_LAYERS = 6;
+const MOONSHINE_HEADS = 8;
+const MOONSHINE_HEAD_DIM = 36;
+const MOONSHINE_BOS = 1;
+const MOONSHINE_EOS = 2;
+const MOONSHINE_MAX_TOKENS = 16;
 
 type InitMessage = {type: 'init'; baseUrl: string};
 type ResetMessage = {type: 'reset'; sessionId: number};
 type FrameMessage = {type: 'frame'; samples: Float32Array};
-type CaptureStartMessage = {type: 'capture-start'};
+type CaptureStartMessage = {type: 'capture-start'; includePreRoll?: boolean; useWakeFrames?: boolean};
 type CaptureStopMessage = {type: 'capture-stop'; maxSamples: number};
 type CaptureCancelMessage = {type: 'capture-cancel'};
-type IncomingMessage = InitMessage | ResetMessage | FrameMessage | CaptureStartMessage | CaptureStopMessage | CaptureCancelMessage;
+type WakeInitMessage = {type: 'wake-init'; baseUrl: string};
+type WakeModeMessage = {type: 'wake-mode'; active: boolean};
+type WakeClearMessage = {type: 'wake-clear'};
+type WakeCheckMessage = {type: 'wake-check'; sessionId: number; requestId: number};
+type IncomingMessage = InitMessage | ResetMessage | FrameMessage | CaptureStartMessage | CaptureStopMessage
+  | CaptureCancelMessage | WakeInitMessage | WakeModeMessage | WakeClearMessage | WakeCheckMessage;
 
 let session: ort.InferenceSession | null = null;
 let state: ort.Tensor | null = null;
@@ -23,6 +35,12 @@ let sr: ort.Tensor | null = null;
 let context = new Float32Array(CONTEXT_SAMPLES);
 let neural = false;
 let sessionId = 0;
+
+let wakeEncoder: ort.InferenceSession | null = null;
+let wakeDecoder: ort.InferenceSession | null = null;
+let wakeVocab: string[] | null = null;
+let wakeStandby = false;
+let wakeFrames: Float32Array[] = [];
 
 let preRoll: Float32Array[] = [];
 let capturing = false;
@@ -42,9 +60,156 @@ function resetVad(nextSessionId: number) {
     state = newState();
   }
   preRoll = [];
+  wakeFrames = [];
+  wakeStandby = false;
   capturing = false;
   captured = [];
   capturedSamples = 0;
+}
+
+const utf8Decoder = new TextDecoder('utf-8');
+const utf8Encoder = new TextEncoder();
+
+function decodeMoonshineTokens(ids: number[], vocab: string[]): string {
+  const bytes: number[] = [];
+  for (const id of ids) {
+    const piece = vocab[id] || '';
+    if (piece === '<s>' || piece === '</s>' || piece === '<unk>') continue;
+    const hex = /^<0x([0-9A-Fa-f]{2})>$/.exec(piece);
+    if (hex) { bytes.push(parseInt(hex[1], 16)); continue; }
+    for (const b of utf8Encoder.encode(piece.replace(/\u2581/g, ' '))) bytes.push(b);
+  }
+  return utf8Decoder.decode(new Uint8Array(bytes)).trim();
+}
+
+async function initWakeModels(baseUrl: string) {
+  if (wakeEncoder && wakeDecoder && wakeVocab) {
+    self.postMessage({type: 'wake-ready', ok: true});
+    return;
+  }
+  const controller = new AbortController();
+  const fetchTimeout = setTimeout(() => controller.abort(), 30000);
+  try {
+    const prefix = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
+    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.proxy = false;
+    ort.env.wasm.wasmPaths = {
+      mjs: prefix + 'ort-wasm-simd-threaded.mjs',
+      wasm: prefix + 'ort-wasm-simd-threaded.wasm',
+    };
+    const [encRes, decRes, vocRes] = await Promise.all([
+      fetch(prefix + 'moonshine-tiny-encoder-int8.onnx', {credentials: 'same-origin', signal: controller.signal}),
+      fetch(prefix + 'moonshine-tiny-decoder-int8.onnx', {credentials: 'same-origin', signal: controller.signal}),
+      fetch(prefix + 'moonshine-vocab.json', {credentials: 'same-origin', signal: controller.signal}),
+    ]);
+    if (!encRes.ok || !decRes.ok || !vocRes.ok) throw new Error('Wake model HTTP error');
+    const [encBytes, decBytes, vocabJson] = await Promise.all([
+      encRes.arrayBuffer(),
+      decRes.arrayBuffer(),
+      vocRes.json(),
+    ]);
+    if (!Array.isArray(vocabJson) || vocabJson.length < 1000) throw new Error('Invalid Moonshine vocab');
+    wakeEncoder = await ort.InferenceSession.create(new Uint8Array(encBytes), {
+      executionProviders: ['wasm'],
+      graphOptimizationLevel: 'all',
+    });
+    wakeDecoder = await ort.InferenceSession.create(new Uint8Array(decBytes), {
+      executionProviders: ['wasm'],
+      graphOptimizationLevel: 'all',
+    });
+    wakeVocab = vocabJson as string[];
+    self.postMessage({type: 'wake-ready', ok: true});
+  } catch {
+    wakeEncoder = null;
+    wakeDecoder = null;
+    wakeVocab = null;
+    self.postMessage({type: 'wake-ready', ok: false});
+  } finally {
+    clearTimeout(fetchTimeout);
+  }
+}
+
+async function runWakeCheck(reqSessionId: number, requestId: number) {
+  if (reqSessionId !== sessionId) return;
+  if (!wakeEncoder || !wakeDecoder || !wakeVocab || !wakeFrames.length) {
+    self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: ''});
+    return;
+  }
+  let total = 0;
+  for (const frame of wakeFrames) total += frame.length;
+  const pcm = new Float32Array(total);
+  let pos = 0;
+  for (const frame of wakeFrames) { pcm.set(frame, pos); pos += frame.length; }
+  const inputTensor = new ort.Tensor('float32', pcm, [1, pcm.length]);
+  let hidden: ort.Tensor | null = null;
+  let past: Record<string, ort.Tensor> = {};
+  const disposeMap = (map: Record<string, ort.Tensor>) => {
+    for (const tensor of Object.values(map)) { try { tensor.dispose(); } catch { /* ignore */ } }
+  };
+  try {
+    const encOut = await wakeEncoder.run({input_values: inputTensor});
+    hidden = encOut.last_hidden_state;
+    const empty = () => new ort.Tensor('float32', new Float32Array(0), [1, MOONSHINE_HEADS, 0, MOONSHINE_HEAD_DIM]);
+    for (let l = 0; l < MOONSHINE_LAYERS; l++) {
+      past[`past_key_values.${l}.decoder.key`] = empty();
+      past[`past_key_values.${l}.decoder.value`] = empty();
+      past[`past_key_values.${l}.encoder.key`] = empty();
+      past[`past_key_values.${l}.encoder.value`] = empty();
+    }
+    const tokens = [MOONSHINE_BOS];
+    for (let step = 0; step < MOONSHINE_MAX_TOKENS; step++) {
+      const inputIds = new ort.Tensor('int64', BigInt64Array.from([BigInt(tokens[tokens.length - 1])]), [1, 1]);
+      const useCache = new ort.Tensor('bool', [step > 0], [1]);
+      let out: ort.InferenceSession.OnnxValueMapType;
+      try {
+        out = await wakeDecoder.run({
+          input_ids: inputIds,
+          encoder_hidden_states: hidden,
+          use_cache_branch: useCache,
+          ...past,
+        });
+      } finally {
+        inputIds.dispose();
+        useCache.dispose();
+      }
+      const logits = out.logits.data as Float32Array;
+      let best = 0, bestVal = -Infinity;
+      for (let i = 0; i < logits.length; i++) if (logits[i] > bestVal) { bestVal = logits[i]; best = i; }
+      out.logits.dispose();
+      if (best === MOONSHINE_EOS) {
+        for (const [k, tensor] of Object.entries(out)) if (k !== 'logits') tensor.dispose();
+        break;
+      }
+      tokens.push(best);
+      const nextPast: Record<string, ort.Tensor> = {};
+      for (let l = 0; l < MOONSHINE_LAYERS; l++) {
+        past[`past_key_values.${l}.decoder.key`].dispose();
+        past[`past_key_values.${l}.decoder.value`].dispose();
+        nextPast[`past_key_values.${l}.decoder.key`] = out[`present.${l}.decoder.key`];
+        nextPast[`past_key_values.${l}.decoder.value`] = out[`present.${l}.decoder.value`];
+        if (step === 0) {
+          past[`past_key_values.${l}.encoder.key`].dispose();
+          past[`past_key_values.${l}.encoder.value`].dispose();
+          nextPast[`past_key_values.${l}.encoder.key`] = out[`present.${l}.encoder.key`];
+          nextPast[`past_key_values.${l}.encoder.value`] = out[`present.${l}.encoder.value`];
+        } else {
+          out[`present.${l}.encoder.key`].dispose();
+          out[`present.${l}.encoder.value`].dispose();
+          nextPast[`past_key_values.${l}.encoder.key`] = past[`past_key_values.${l}.encoder.key`];
+          nextPast[`past_key_values.${l}.encoder.value`] = past[`past_key_values.${l}.encoder.value`];
+        }
+      }
+      past = nextPast;
+    }
+    const text = decodeMoonshineTokens(tokens, wakeVocab);
+    self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text});
+  } catch {
+    self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: ''});
+  } finally {
+    inputTensor.dispose();
+    if (hidden) { try { hidden.dispose(); } catch { /* ignore */ } }
+    disposeMap(past);
+  }
 }
 
 function computeRms(samples: Float32Array): number {
@@ -126,6 +291,10 @@ async function processFrame(samples: Float32Array) {
   } else {
     preRoll.push(samples);
     if (preRoll.length > PREROLL_FRAMES) preRoll.shift();
+    if (wakeStandby) {
+      wakeFrames.push(samples);
+      if (wakeFrames.length > WAKE_MAX_FRAMES) wakeFrames.shift();
+    }
   }
   const rms = computeRms(samples);
   if (!session || !state || !sr) {
@@ -177,9 +346,11 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     queue = queue.then(() => {
       if (capturing) return;
       capturing = true;
-      captured = preRoll.slice();
+      captured = message.useWakeFrames ? wakeFrames.slice()
+        : message.includePreRoll === false ? [] : preRoll.slice();
       capturedSamples = captured.reduce((sum, frame) => sum + frame.length, 0);
       preRoll = [];
+      wakeFrames = [];
     });
     return;
   }
@@ -190,6 +361,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       captured = [];
       capturedSamples = 0;
       preRoll = [];
+      wakeFrames = [];
       const {buffer, seconds} = encodeWav(frames, message.maxSamples);
       (self as unknown as Worker).postMessage({type: 'wav', buffer, seconds, sessionId}, [buffer]);
     });
@@ -201,6 +373,26 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       captured = [];
       capturedSamples = 0;
       preRoll = [];
+      wakeFrames = [];
     });
+    return;
+  }
+  if (message.type === 'wake-init') {
+    queue = queue.then(() => initWakeModels(message.baseUrl));
+    return;
+  }
+  if (message.type === 'wake-mode') {
+    queue = queue.then(() => {
+      wakeStandby = message.active;
+      if (!wakeStandby) wakeFrames = [];
+    });
+    return;
+  }
+  if (message.type === 'wake-clear') {
+    queue = queue.then(() => { wakeFrames = []; });
+    return;
+  }
+  if (message.type === 'wake-check') {
+    queue = queue.then(() => runWakeCheck(message.sessionId, message.requestId));
   }
 };

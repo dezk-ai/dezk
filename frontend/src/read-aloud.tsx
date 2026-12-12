@@ -21,7 +21,7 @@ import {ensureAecOutput, resumeAecOutput, setReadingDucked} from './voice-aec';
 
 export type BrowserVoices = 'local_and_online' | 'local_only' | 'off';
 type Preferences = {voice?: string; rate?: number; auto?: boolean; send?: boolean;
-  sendDelay?: number; pause?: number; noSpeech?: number; interrupt?: boolean};
+  sendDelay?: number; pause?: number; noSpeech?: number; interrupt?: boolean; wake?: boolean};
 
 const synth: SpeechSynthesis | null = typeof window !== 'undefined' && 'speechSynthesis' in window
   && typeof SpeechSynthesisUtterance !== 'undefined' ? window.speechSynthesis : null;
@@ -264,6 +264,11 @@ function savePreferences(change: Preferences) {
 export function sendsDictation() { return preferences().send === true; }
 export function setSendsDictation(on: boolean) { savePreferences({send: on}); }
 export function useSendsDictation() { useSyncExternalStore(subscribe, () => version); return sendsDictation(); }
+
+/* ADR 0312: always-on local wake-word standby preference, per member on this device; off until explicitly enabled. */
+export function wakeWordEnabled() { return preferences().wake === true; }
+export function setWakeWordEnabled(on: boolean) { savePreferences({wake: on}); }
+export function useWakeWordEnabled() { useSyncExternalStore(subscribe, () => version); return wakeWordEnabled(); }
 
 function numericChoice(value: unknown, allowed: readonly number[], fallback: number): number {
   return typeof value === 'number' && allowed.includes(value) ? value : fallback;

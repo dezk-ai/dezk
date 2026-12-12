@@ -28,11 +28,15 @@ ANNOUNCEMENT_FEED_PATH = '/api/announcements'
 # (2026-09-28). The body is streamed, so aiohttp's 1 MiB read cap does not apply.
 BODY_LIMIT = 65536
 SHELL_RESPONSE_LIMIT = 2 * 1024 * 1024
-# Exact lazy-loaded voice barge-in VAD assets (ADR 0305, kept equal to control_plane.web_templates.VAD_ASSETS by test).
+# Exact lazy-loaded voice barge-in VAD and wake-word assets (ADR 0305, ADR 0312, kept equal to
+# control_plane.web_templates.VAD_ASSETS by test).
 VAD_ASSET_RESPONSE_LIMITS = {
     'tenancy/chat-assets/vad/ort-wasm-simd-threaded.mjs': 256 * 1024,
     'tenancy/chat-assets/vad/ort-wasm-simd-threaded.wasm': 20 * 1024 * 1024,
     'tenancy/chat-assets/vad/silero_vad_v5.onnx': 4 * 1024 * 1024,
+    'tenancy/chat-assets/vad/moonshine-tiny-encoder-int8.onnx': 10 * 1024 * 1024,
+    'tenancy/chat-assets/vad/moonshine-tiny-decoder-int8.onnx': 24 * 1024 * 1024,
+    'tenancy/chat-assets/vad/moonshine-vocab.json': 1024 * 1024,
 }
 _VAD_ASSET_PATH = re.compile(
     r'^/(?:static|web-assets/release-[0-9a-f]{32})/(tenancy/chat-assets/vad/[A-Za-z0-9._-]+)\Z'

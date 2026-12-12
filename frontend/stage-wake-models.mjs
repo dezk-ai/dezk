@@ -1,0 +1,94 @@
+/* Stage pinned MIT Moonshine Tiny INT8 ONNX assets for local browser wake-word spotting (ADR 0312).
+ * Downloads each file once into a local cache directory, verifies its exact SHA-256 digest (fail-closed),
+ * extracts a compact vocabulary JSON (~252 KB), and copies the assets into tenancy/static/tenancy/chat-assets/vad/. */
+import {createHash} from 'node:crypto';
+import {copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {dirname, join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const OUT_DIR = resolve(HERE, '../tenancy/static/tenancy/chat-assets/vad');
+const HF_REV = 'a6da1241cd305dcd64eab1edbd615f2bb9aabb95';
+const HF_BASE = `https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/${HF_REV}`;
+
+const FILES = [
+  {
+    remote: 'onnx/encoder_model_int8.onnx',
+    cacheName: 'moonshine-tiny-encoder-int8.onnx',
+    outName: 'moonshine-tiny-encoder-int8.onnx',
+    sha256: '2981b85cfd6a4647ec37fe139e268cbc2c8a24102bf1fbb70dedeb7964995be8',
+  },
+  {
+    remote: 'onnx/decoder_model_merged_int8.onnx',
+    cacheName: 'moonshine-tiny-decoder-int8.onnx',
+    outName: 'moonshine-tiny-decoder-int8.onnx',
+    sha256: 'bd126e9e95c62b2236116f676f80877ddde488599631014149f92196cd8ae3a7',
+  },
+  {
+    remote: 'tokenizer.json',
+    cacheName: 'moonshine-tokenizer.json',
+    outName: null,
+    sha256: '7b913404bdd039af4756783218af4440bc07fb7d6d8258d677e34f95b3ec416f',
+  },
+];
+
+function sha256File(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+function resolveCacheDir() {
+  const candidates = [
+    process.env.DEZK_WAKE_MODEL_CACHE,
+    join(homedir(), '.cache', 'dezk-wake-models'),
+    resolve(HERE, 'node_modules/.cache/agent-platform/wake-models'),
+  ].filter(Boolean);
+  for (const dir of candidates) {
+    try {
+      mkdirSync(dir, {recursive: true});
+      return dir;
+    } catch {
+      /* try next */
+    }
+  }
+  throw new Error('Could not create a cache directory for Moonshine wake-word assets.');
+}
+
+async function ensureFile(cacheDir, spec) {
+  const dest = join(cacheDir, spec.cacheName);
+  if (existsSync(dest) && sha256File(dest) === spec.sha256) return dest;
+  const url = `${HF_BASE}/${spec.remote}`;
+  const response = await fetch(url, {redirect: 'follow'});
+  if (!response.ok) throw new Error(`Failed to fetch ${url}: HTTP ${response.status}`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const actual = createHash('sha256').update(bytes).digest('hex');
+  if (actual !== spec.sha256) {
+    throw new Error(`SHA-256 mismatch for ${spec.remote}: expected ${spec.sha256}, got ${actual}`);
+  }
+  const tmp = `${dest}.tmp.${process.pid}`;
+  writeFileSync(tmp, bytes);
+  renameSync(tmp, dest);
+  return dest;
+}
+
+export async function stageWakeModels() {
+  const cacheDir = resolveCacheDir();
+  mkdirSync(OUT_DIR, {recursive: true});
+  let tokenizerPath = '';
+  for (const spec of FILES) {
+    const cached = await ensureFile(cacheDir, spec);
+    if (spec.outName) copyFileSync(cached, join(OUT_DIR, spec.outName));
+    else tokenizerPath = cached;
+  }
+  const tok = JSON.parse(readFileSync(tokenizerPath, 'utf8'));
+  const rawVocab = tok?.model?.vocab;
+  const vocab = Array.isArray(rawVocab)
+    ? rawVocab.map(entry => String(entry[0]))
+    : Object.entries(rawVocab || {}).sort((a, b) => Number(a[1]) - Number(b[1])).map(entry => entry[0]);
+  if (vocab.length < 1000) throw new Error(`Unexpected Moonshine vocab size: ${vocab.length}`);
+  writeFileSync(join(OUT_DIR, 'moonshine-vocab.json'), JSON.stringify(vocab));
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await stageWakeModels();
+}
