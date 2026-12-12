@@ -40,7 +40,8 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
             return web.Response(text='private page', content_type='text/html',
                                 headers={'Cache-Control': RELEASE_ASSET_CACHE, 'Permissions-Policy': 'camera=()',
                                          'Cross-Origin-Opener-Policy': 'same-origin',
-                                         'Cross-Origin-Resource-Policy': 'same-origin'})
+                                         'Cross-Origin-Resource-Policy': 'same-origin',
+                                         'Clear-Site-Data': '"cache", "storage"'})
 
         async def typed(request):
             # Django's own sharing headers are replaced by the edge's.
@@ -123,11 +124,11 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
             '/web-assets/release-1/tenancy/desktop.css': (200, None, 'cross-origin'),
             '/web-assets/release-1/tenancy/html-frame.js': (200, None, 'cross-origin'),
             '/web-assets/release-1/tenancy/app.js': (200, None, 'same-origin')})
-        # CASA F6: the browser policies that Django sets on a page pass the edge.
+        # CASA F6 and 6.6.1: the browser policies and the sign-out Clear-Site-Data that Django sets pass the edge.
         page = await self.client.get('/')
         self.assertEqual([page.headers.get(name) for name in (
-            'Permissions-Policy', 'Cross-Origin-Opener-Policy', 'Cross-Origin-Resource-Policy')],
-            ['camera=()', 'same-origin', 'same-origin'])
+            'Permissions-Policy', 'Cross-Origin-Opener-Policy', 'Cross-Origin-Resource-Policy', 'Clear-Site-Data')],
+            ['camera=()', 'same-origin', 'same-origin', '"cache", "storage"'])
         # ADR 0305 & ADR 0312: named VAD and wake-word assets over 2 MiB pass the edge within their exact allowlist bounds; other paths stay 502.
         self.assertEqual(VAD_ASSET_RESPONSE_LIMITS, {name: limit for name, (_, limit, _) in VAD_ASSETS.items()})
         self.assertIn('tenancy/chat-assets/vad/moonshine-tiny-encoder-int8.onnx', VAD_ASSET_RESPONSE_LIMITS)

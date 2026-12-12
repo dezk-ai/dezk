@@ -288,7 +288,8 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
             for key, value in upstream.headers.items():
                 if key.lower() in ('content-type', 'set-cookie', 'location', 'cache-control', 'retry-after', 'vary', 'x-frame-options',
                                    'content-security-policy', 'permissions-policy', 'cross-origin-opener-policy',
-                                   'cross-origin-resource-policy'):
+                                   'cross-origin-resource-policy', 'clear-site-data'):
+                    # CASA 6.6.1: Clear-Site-Data of the sign-out and session-end answers (tenancy.sign_in.cleared).
                     outgoing.add(key, value)
                 elif key.lower() == 'referrer-policy' and value in ('same-origin', 'no-referrer'):
                     outgoing.add(key, value)
