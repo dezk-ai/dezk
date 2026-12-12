@@ -2305,17 +2305,30 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(35_000);
   expect(posts).toHaveLength(postsBeforeWake);
   await expect(status).toContainText('Listening for "Hey Dezk"');
-  // 2) Speaking only "Hey Dezk" (even with a short leading filler like "Um,") with no follow-up command times out cleanly without calling /api/speech/transcribe.
-  await page.evaluate(() => {
-    const w = window as any; w.wakeNextText = 'Um, hey desk.'; w.cueTones = [];
-    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
-  });
-  await page.clock.runFor(600);
-  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
-  await expect(status).toContainText('Listening · pause when you are done');
-  expect(await page.evaluate(() => (window as any).cueTones)).toEqual([587.33, 880]);
-  await page.clock.runFor(5200);
-  await expect(status).toContainText('Listening for "Hey Dezk"');
+  // 1b) Ordinary phrases like "Okay, does..." and "Hey, does..." stay in standby without false-waking.
+  for (const nonWake of ['Okay, does the meeting start at 3?', 'Hey, does it work?']) {
+    await page.evaluate(text => {
+      const w = window as any; w.wakeNextText = text;
+      for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+    }, nonWake);
+    await page.clock.runFor(600);
+    await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+    await expect(status).toContainText('Listening for "Hey Dezk"');
+  }
+  expect(posts).toHaveLength(postsBeforeWake);
+  // 2) Speaking only "Hey Dezk" (plain or with a short leading filler like "Um,") with no follow-up command times out cleanly without calling /api/speech/transcribe.
+  for (const wakeOnly of ['Hey desk.', 'Um, hey desk.']) {
+    await page.evaluate(text => {
+      const w = window as any; w.wakeNextText = text; w.cueTones = [];
+      for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+    }, wakeOnly);
+    await page.clock.runFor(600);
+    await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+    await expect(status).toContainText('Listening · pause when you are done');
+    expect(await page.evaluate(() => (window as any).cueTones)).toEqual([587.33, 880]);
+    await page.clock.runFor(5200);
+    await expect(status).toContainText('Listening for "Hey Dezk"');
+  }
   expect(posts).toHaveLength(postsBeforeWake);
   // 3) Wake phrase + command with auto-send on enters active follow-up voice mode after the reply, then returns to standby on idle.
   await input.fill('/voice send on'); await input.press('Enter');

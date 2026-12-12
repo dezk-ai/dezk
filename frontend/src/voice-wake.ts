@@ -191,7 +191,6 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       checking = false;
       if (capturing) return;
       const match = matchWakePhrase(msg.text || '', wakePhrase());
-      if (msg.text) console.debug('[dezk-wake]', {heard: msg.text, phrase: wakePhrase(), matched: match.matched});
       if (match.matched) {
         const now = Date.now();
         capturing = true;
@@ -302,7 +301,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     let audioCtx: AudioContext;
     let node: AudioWorkletNode;
     try {
-      try { audioCtx = new AudioContext({sampleRate: SAMPLE_RATE}); } catch { audioCtx = new AudioContext(); }
+      audioCtx = new AudioContext();
       context = audioCtx;
       if (audioCtx.state === 'suspended') await audioCtx.resume();
       await audioCtx.audioWorklet.addModule(vadWorkletUrl());
