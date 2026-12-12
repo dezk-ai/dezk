@@ -1774,6 +1774,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     Object.assign(window as any, {utterances: [], deferMic: false}); });
   await page.clock.install();
   await input.fill('/voice');
+  await expect(page.locator('#chat-commands')).toContainText('wake on|off');
   await input.press('Enter');
   await expect(status).toContainText('Listening · pause when you are done');
   await expect(page.locator('#voice-mode-off')).toBeVisible();
