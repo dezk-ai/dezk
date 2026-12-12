@@ -891,9 +891,10 @@ class RegistryTestActionTests(TestCase):
         """ADR 0305 slice 2: the control plane's identity sends one part of a reply's speech text, the voice and the
         company's speech endpoint; the registry resolves the key under `speech.speak`, posts JSON to /v1/audio/speech
         with a bearer key, and answers MP3 audio or a fixed failure class. The speech text follows the page's rules."""
-        from .speech_output import (MAX_AUDIO_BYTES, PART_CHARS, STREAM_PART_CHARS, answer_checked, reply_text, speak,
-                                    speech_parts, speech_text, spoken_seconds, stable_streaming_markdown,
-                                    streaming_reply_text, streaming_speech_parts)
+        from .speech_output import (MAX_AUDIO_BYTES, PART_CHARS, STREAM_PART_CHARS, answer_checked, has_running_tool,
+                                    reply_text, speak, speech_parts, speech_text, spoken_seconds,
+                                    stable_streaming_markdown, streaming_markdown_parts, streaming_reply_text,
+                                    streaming_speech_parts)
         # The page's own example reply (frontend/tests/chat.spec.ts) gives the same speech text here.
         reply = ('Your **Q3 invoice run** finished:\n\n```python\ntotal += Decimal(row["amount"])\n```\n\n~~~sh\n'
                  'rm -rf build_dir\n~~~\n\n| Region | Orders |\n|---|---|\n| North | 1,204 |\n\nSaved as '
@@ -946,6 +947,34 @@ class RegistryTestActionTests(TestCase):
         closed_img = 'See ![sales < target](https://example.com/my__chart.png) and `arr[` done.'
         self.assertEqual(stable_streaming_markdown(closed_img), closed_img)
         self.assertNotIn('sales', speech_text(stable_streaming_markdown(closed_img)))
+        # A short pre-tool acknowledgment flushes immediately while a tool runs and keeps its exact part index
+        # across the tool_result gap and once the post-tool answer arrives after the cross-round blank line,
+        # while later short paragraphs batch together and stray brackets never swallow blank lines or stall.
+        self.assertEqual(streaming_markdown_parts('Working on that.', final=False, flush_tail=False), [])
+        self.assertEqual(streaming_markdown_parts('Working on that.', final=False, flush_tail=True), ['Working on that.'])
+        self.assertEqual(streaming_markdown_parts('Working on that: ', final=False, flush_tail=True), ['Working on that.'])
+        self.assertEqual(streaming_markdown_parts('Working on that.\n', final=False, flush_tail=True), ['Working on that.'])
+        # Mid-sentence trailing horizontal space stays joined by the broker, so flush_tail must not emit it early.
+        self.assertEqual(streaming_markdown_parts('The price is ', final=False, flush_tail=True), [])
+        self.assertEqual(streaming_markdown_parts('Let me check ', final=False, flush_tail=True), [])
+        self.assertEqual(streaming_markdown_parts('Working on that.\n\nYou have two meetings today.', final=True),
+                         ['Working on that.', 'You have two meetings today.'])
+        self.assertEqual(streaming_markdown_parts('Intro.\n\nShort one.\n\nShort two.\n\nShort three.', final=True),
+                         ['Intro.', 'Short one. Short two. Short three.'])
+        self.assertEqual(streaming_markdown_parts('Press [1.\n\nSee [docs](https://example.com).', final=True),
+                         ['Press [1.', 'See docs.'])
+        self.assertEqual(streaming_markdown_parts('[' * 4000, final=True)[0], '[' * STREAM_PART_CHARS)
+        self.assertTrue(has_running_tool({'outcome': 'incomplete', 'actions': [{'type': 'tool_call', 'call_id': 'c1'}]}))
+        self.assertFalse(has_running_tool({'outcome': 'incomplete', 'actions': [
+            {'type': 'tool_call', 'call_id': 'c1'}, {'type': 'tool_result', 'call_id': 'c1'}]}))
+        # A round-2 single-paragraph stream after a tool_result (with no pre-tool ack) must not flush early on '.'.
+        no_ack_turn = {'outcome': 'incomplete', 'chunks': ['Your meeting is at 3.'], 'actions': [
+            {'type': 'tool_call', 'call_id': 'c1'}, {'type': 'tool_result', 'call_id': 'c1'}]}
+        self.assertFalse(has_running_tool(no_ack_turn))
+        self.assertEqual(streaming_markdown_parts('Your meeting is at 3.', final=False,
+                                                  flush_tail=has_running_tool(no_ack_turn)), [])
+        self.assertEqual(streaming_markdown_parts('Your meeting is at 3. It is in room B.', final=True),
+                         ['Your meeting is at 3. It is in room B.'])
         # Only a completed or unverified reply is spoken, without the draft the agent set aside.
         self.assertEqual([reply_text(turn) for turn in ({'outcome': 'completed', 'chunks': ['draft ', 'Answer.'], 'set_aside': 1},
                                                        {'outcome': 'incomplete', 'chunks': ['Working.']}, None)],

@@ -219,6 +219,22 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
     'local:Trailing',
   ]);
   await page.evaluate(() => (window as any).finish());
+  // A short pre-tool acknowledgment flushes immediately while a tool call is running, then continues with the answer.
+  const streamAck = {...turn(11), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Working on that.'], actions: [{type: 'tool_call', call_id: 'c1', round: 1, name: 'calendar', origin: 'host', text: ''}]};
+  const beforeAck = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamAck]);
+  await expect.poll(async () => (await said()).slice(beforeAck)).toEqual(['local:Working on that.']);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamAck, state: 'completed', outcome: 'completed',
+      chunks: ['Working on that.', '\n\nYou have two meetings today.'],
+      actions: [...streamAck.actions, {type: 'tool_result', call_id: 'c1', round: 1, name: 'calendar', origin: 'host', text: 'ok'}]}]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeAck)).toEqual([
+    'local:Working on that.',
+    'local:You have two meetings today.',
+  ]);
+  await page.evaluate(() => (window as any).finish());
   // Stopping mid-stream suppresses the remaining chunks of that same running turn.
   const streamB = {...turn(6), state: 'admitted', outcome: 'incomplete',
     chunks: ['Here is the first streaming sentence with enough words to begin speaking now. ', 'Next']};

@@ -24,8 +24,11 @@ ATTACHMENT_NOTE = _ATTACHMENT_NOTE = re.compile(r'\s*\[Attached files on this me
 # Without this note a model answered a spoken message that it cannot hear or speak (dev, 2026-12-07).
 SPOKEN_NOTE = ('\n\n[The member spoke this message. The page wrote it from speech, so some words can be wrong: '
                'read it for its meaning. The page can read your answer aloud, so you do not need to hear or speak. '
-               'Answer in short spoken sentences, without tables, code blocks or long lists, unless the member '
-               'asks for them.]')
+               'If you need to run tools or look something up before answering, start with one short spoken '
+               'sentence saying what you are doing (for example, "Working on that." or "Let me check your '
+               'calendar."), then run the tools and continue with your answer; skip the preamble when you can '
+               'answer right away. Answer in short spoken sentences, without tables, code blocks or long lists, '
+               'unless the member asks for them.]')
 
 
 # ADR 0052 amendment 2026-10-08: the fixed sentences that come before the owner's next message

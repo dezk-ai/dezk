@@ -42,18 +42,19 @@ let provider = false;
 let problem: {key: string; text: string} | null = null;
 type Reply = {text: string; key: string; conversation: string};
 type StreamReply = {
-  key: string; conversation: string; markdown: string; aside: number; final: boolean;
+  key: string; conversation: string; markdown: string; aside: number; final: boolean; toolRunning: boolean;
   nextPart: number; suppressed: boolean;
-  cachedMarkdown?: string; cachedFinal?: boolean; cachedParts?: string[];
+  cachedMarkdown?: string; cachedFinal?: boolean; cachedToolRunning?: boolean; cachedParts?: string[];
 };
 function streamParts(entry: StreamReply): string[] {
-  if (entry.cachedParts && entry.cachedMarkdown === entry.markdown && entry.cachedFinal === entry.final) {
+  if (entry.cachedParts && entry.cachedMarkdown === entry.markdown
+      && entry.cachedFinal === entry.final && entry.cachedToolRunning === entry.toolRunning) {
     return entry.cachedParts;
   }
-  const safe = entry.final ? entry.markdown : stableStreamingMarkdown(entry.markdown);
-  const parts = streamingSpeechParts(speechText(safe), entry.final);
+  const parts = streamingMarkdownParts(entry.markdown, entry.final, entry.toolRunning);
   entry.cachedMarkdown = entry.markdown;
   entry.cachedFinal = entry.final;
+  entry.cachedToolRunning = entry.toolRunning;
   entry.cachedParts = parts;
   return parts;
 }
@@ -204,6 +205,70 @@ export function stableStreamingMarkdown(markdown: string): string {
     i++;
   }
   return text;
+}
+
+/* Split fenced-code-stripped Markdown on blank lines in O(N) linear time (CommonMark links never cross blank lines).
+ * Mirrors _split_paragraphs in workspaces/speech_output.py. */
+function splitParagraphs(text: string): {paragraphs: string[]; endedWithBreak: boolean} {
+  if (!text) return {paragraphs: [], endedWithBreak: false};
+  const n = text.length;
+  const paragraphs: string[] = [];
+  let start = 0, endedWithBreak = false, i = 0;
+  while (i < n) {
+    if (text[i] === '\n') {
+      let j = i + 1;
+      while (j < n && (text[j] === ' ' || text[j] === '\t')) j++;
+      if (j < n && text[j] === '\n') {
+        const piece = text.slice(start, i);
+        if (piece.trim()) paragraphs.push(piece);
+        while (j < n && (text[j] === ' ' || text[j] === '\t' || text[j] === '\n')) j++;
+        start = i = j;
+        endedWithBreak = true;
+        continue;
+      }
+    }
+    if (!/\s/.test(text[i])) endedWithBreak = false;
+    i++;
+  }
+  const tail = text.slice(start);
+  if (tail.trim()) { paragraphs.push(tail); endedWithBreak = false; }
+  return {paragraphs, endedWithBreak};
+}
+
+/* Whether model_broker will separate a later round from `text` with a blank line (matches _will_break_on_next_round). */
+function willBreakOnNextRound(text: string): boolean {
+  if (!text) return false;
+  if (!/\s/.test(text[text.length - 1])) return true;
+  const trimmed = text.replace(/[ \t]+$/, '');
+  return trimmed.endsWith('\n') || /[.!?:]["')\]\u201d\u2019]*$/.test(trimmed);
+}
+
+/* Append-only speech parts from in-flight or completed markdown (matches workspaces/speech_output.py).
+ * Flushes the first spoken paragraph on its own boundary so a short pre-tool acknowledgment starts speaking while a
+ * tool runs (`flushTail = true`) and keeps the exact same part index once the post-tool answer arrives after `\n\n`
+ * or when `final = true`, while later paragraphs batch together normally. */
+export function streamingMarkdownParts(markdown: string, final = false, flushTail = false, size = STREAM_PART_CHARS,
+  minWords = STREAM_MIN_WORDS, minChars = STREAM_MIN_CHARS): string[] {
+  if (!markdown) return [];
+  const stripped = withoutCode(markdown);
+  const safe = final ? stripped : stableStreamingMarkdown(markdown);
+  if (!safe) return [];
+  const tailHeld = !final && safe !== stripped;
+  const {paragraphs, endedWithBreak} = splitParagraphs(safe);
+  let firstIdx = -1, firstSpoken = '';
+  for (let idx = 0; idx < paragraphs.length; idx++) {
+    const spoken = speechText(paragraphs[idx]);
+    if (spoken) { firstIdx = idx; firstSpoken = spoken; break; }
+  }
+  if (firstIdx < 0) return [];
+  const hasRest = firstIdx + 1 < paragraphs.length;
+  const firstFinal = final || endedWithBreak || hasRest || (flushTail && !tailHeld && willBreakOnNextRound(safe));
+  const parts = streamingSpeechParts(firstSpoken, firstFinal, size, minWords, minChars);
+  if (hasRest) {
+    const restSpoken = speechText(paragraphs.slice(firstIdx + 1).join('\n\n'));
+    if (restSpoken) parts.push(...streamingSpeechParts(restSpoken, final, size, minWords, minChars));
+  }
+  return parts;
 }
 
 /* Append-only speech parts for a reply that may still be streaming (matches workspaces/speech_output.py).
@@ -759,8 +824,28 @@ export function ListenButton({text, message, conversation = ''}: {text: string; 
 }
 
 /* The fields of a turn that read-aloud uses. */
-export type SpokenTurn = {message: string; state?: string; outcome?: string; chunks: string[]; set_aside?: number};
+export type SpokenTurn = {
+  message: string; state?: string; outcome?: string; chunks: string[]; set_aside?: number;
+  actions?: {type?: string; call_id?: string}[];
+};
 const RUNNING_STATES = ['queued', 'admitted', 'canceling'];
+
+function hasRunningTool(turn: SpokenTurn): boolean {
+  if (turn.outcome !== 'incomplete' || !Array.isArray(turn.actions) || !turn.actions.length) return false;
+  const openIds = new Set<string>();
+  let openAnon = 0;
+  for (const item of turn.actions) {
+    if (!item) continue;
+    if (item.type === 'tool_call') {
+      if (item.call_id) openIds.add(item.call_id);
+      else openAnon++;
+    } else if (item.type === 'tool_result') {
+      if (item.call_id) openIds.delete(item.call_id);
+      else openAnon = Math.max(0, openAnon - 1);
+    }
+  }
+  return openIds.size > 0 || openAnon > 0;
+}
 
 /* The text that Listen and Auto-read speak: the answer without a draft that the agent set aside, and only for a
  * completed or unverified reply. */
@@ -795,9 +880,10 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
       if (suppressedRuns.has(turn.message) || !autoRead()) continue;
       const aside = turn.set_aside && turn.set_aside <= turn.chunks.length ? turn.set_aside : 0;
       const markdown = turn.chunks.slice(aside).join('');
+      const toolRunning = hasRunningTool(turn);
       let entry = streams.get(turn.message);
       if (!entry) {
-        entry = {key: turn.message, conversation, markdown, aside, final: false, nextPart: 0, suppressed: false};
+        entry = {key: turn.message, conversation, markdown, aside, final: false, toolRunning, nextPart: 0, suppressed: false};
         streams.set(turn.message, entry);
       } else {
         if (aside !== entry.aside) {
@@ -806,6 +892,7 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
         }
         entry.markdown = markdown;
         entry.aside = aside;
+        entry.toolRunning = toolRunning;
       }
       if (entry.suppressed) continue;
       const ready = streamParts(entry).length;
@@ -829,6 +916,7 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
       const startedStreaming = !!entry && (entry.nextPart > 0 || activeStream === entry);
       if (startedStreaming && aside === entry.aside) {
         entry.markdown = completedText;
+        entry.toolRunning = false;
         entry.final = true;
         if (activeStream === entry) {
           wakeStream?.();
@@ -849,6 +937,7 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
       const wasActive = !!entry && activeStream === entry;
       if (entry) {
         entry.markdown = '';
+        entry.toolRunning = false;
         entry.final = true;
         if (wasActive) wakeStream?.();
         else streams.delete(turn.message);
