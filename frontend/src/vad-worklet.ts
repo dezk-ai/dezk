@@ -21,6 +21,7 @@ class DezkVadCaptureProcessor extends AudioWorkletProcessor {
   private offset = 0;
   private phase = 0;
   private prev = 0;
+  private boxSum = 0;
 
   constructor() {
     super();
@@ -50,16 +51,34 @@ class DezkVadCaptureProcessor extends AudioWorkletProcessor {
       return true;
     }
     const ratio = inputRate / TARGET_RATE;
-    let pos = this.phase;
-    while (pos < channel.length) {
-      const idx = Math.floor(pos);
-      const frac = pos - idx;
-      const a = idx < 0 ? this.prev : channel[idx];
-      const b = idx + 1 < channel.length ? channel[idx + 1] : a;
-      this.pushSample(a + (b - a) * frac);
-      pos += ratio;
+    if (ratio > 1) {
+      // Boxcar average across each decimation window, carrying partial window state across
+      // render-quantum boundaries to suppress aliasing into 16 kHz without block-edge artifacts.
+      for (let i = 0; i < channel.length; i++) {
+        const x = channel[i];
+        if (this.phase + 1 < ratio) {
+          this.boxSum += x;
+          this.phase += 1;
+        } else {
+          const take = Math.max(0, Math.min(1, ratio - this.phase));
+          this.pushSample((this.boxSum + x * take) / ratio);
+          const rem = 1 - take;
+          this.boxSum = x * rem;
+          this.phase = rem;
+        }
+      }
+    } else {
+      let pos = this.phase;
+      while (pos < channel.length) {
+        const idx = Math.floor(pos);
+        const frac = pos - idx;
+        const a = idx < 0 ? this.prev : channel[idx];
+        const b = idx + 1 < channel.length ? channel[idx + 1] : a;
+        this.pushSample(a + (b - a) * frac);
+        pos += ratio;
+      }
+      this.phase = pos - channel.length;
     }
-    this.phase = pos - channel.length;
     this.prev = channel[channel.length - 1];
     return true;
   }

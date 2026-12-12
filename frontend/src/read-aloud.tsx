@@ -28,8 +28,10 @@ const synth: SpeechSynthesis | null = typeof window !== 'undefined' && 'speechSy
   && typeof SpeechSynthesisUtterance !== 'undefined' ? window.speechSynthesis : null;
 // Some browsers stop a long utterance, so the text is spoken in sentence parts of about this many characters.
 export const PART_CHARS = 200;
-// Streaming read-aloud: emit a settled part once a complete sentence reaches these bounds, keeping parts append-only.
+// Streaming read-aloud: start Part 0 quickly on the first short sentence or clause, then batch later parts.
 export const STREAM_PART_CHARS = 240, STREAM_MIN_WORDS = 8, STREAM_MIN_CHARS = 40;
+export const STREAM_FIRST_PART_CHARS = 120, STREAM_FIRST_MIN_WORDS = 3, STREAM_FIRST_MIN_CHARS = 15;
+export const STREAM_FIRST_CLAUSE_WORDS = 6, STREAM_FIRST_CLAUSE_CHARS = 32;
 export const RATES = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
 export const SEND_DELAYS = [1, 2, 3, 5];
 export const PAUSE_SECONDS = [1, 1.5, 2, 3, 4];
@@ -75,8 +77,8 @@ export function subscribeReadAloud(listener: () => void) { return subscribe(list
  * Code blocks, URLs, file paths, identifiers, hashes and emoji are silent; a link reads as its text; a table reads as
  * its header cells; a colon at the end of a line becomes a stop. Silence, not an English placeholder word, keeps the
  * speech right for a voice in another language. */
-export function speechText(markdown: string): string {
-  return withoutCode(markdown)
+function speechTextWithTrailingSpace(markdown: string): {text: string; trailingSpace: boolean} {
+  const sanitized = withoutCode(markdown)
     .replace(/^\|.*\|[ \t]*$(?:\n^\|.*\|[ \t]*$)*/gm, block => {
       const head = block.split('\n')[0].split('|').map(cell => cell.trim()).filter(Boolean);
       return '\n' + head.join(', ') + '.\n';
@@ -95,7 +97,9 @@ export function speechText(markdown: string): string {
     .replace(/^[ \t]*(\d+)[.)][ \t]+/gm, '$1, ')
     .replace(/^[ \t]*(?:[-*+]|>+|#{1,6})[ \t]+/gm, '')
     .replace(/^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/gm, '')
-    .replace(/(\*\*|__|\*|_|~~)(?=\S)([^\n]*?\S)\1/g, '$2')
+    .replace(/(\*\*|__|\*|_|~~)(?=\S)([^\n]*?\S)\1/g, '$2');
+  const trailingSpace = /[.!?]["')\]\u201d\u2019]*\s+$/.test(sanitized);
+  const text = sanitized
     .replace(/[ \t]+$/gm, '')
     .replace(/([^.!?,;:\n])\n/g, '$1.\n')
     .replace(/\s+/g, ' ')
@@ -103,6 +107,11 @@ export function speechText(markdown: string): string {
     .replace(/([.!?])(?:\s*[.,])+/g, '$1')
     .replace(/^[\s.,;]+/, '')
     .trim();
+  return {text, trailingSpace};
+}
+
+export function speechText(markdown: string): string {
+  return speechTextWithTrailingSpace(markdown).text;
 }
 
 /* The text without its fenced code blocks, by the rules of the chat's own renderer (markdown.js): backtick and tilde
@@ -174,7 +183,9 @@ export function stableStreamingMarkdown(markdown: string): string {
   const insideMultiline = s < spans.length && spans[s][0] < lineStart;
   if (!insideMultiline) {
     const strippedLast = text.slice(lineStart).replace(/^[ \t]+/, '');
-    if (strippedLast.startsWith('|') || (/^[`~]{1,2}$/.test(strippedLast))) return text.slice(0, lineStart);
+    if (strippedLast.startsWith('|')
+        || (/^[`~]{1,2}$/.test(strippedLast))
+        || /^(?:[-*+_]+|>+|#{1,6}|\d+[.)]?)[ \t]*$/.test(strippedLast)) return text.slice(0, lineStart);
   }
   i = insideMultiline ? spans[s++][1] + 1 : lineStart;
   const n = text.length;
@@ -256,54 +267,85 @@ export function streamingMarkdownParts(markdown: string, final = false, flushTai
   if (!safe) return [];
   const tailHeld = !final && safe !== stripped;
   const {paragraphs, endedWithBreak} = splitParagraphs(safe);
-  let firstIdx = -1, firstSpoken = '';
+  let firstIdx = -1, firstSpoken = '', firstTrailingSpace = false;
   for (let idx = 0; idx < paragraphs.length; idx++) {
-    const spoken = speechText(paragraphs[idx]);
-    if (spoken) { firstIdx = idx; firstSpoken = spoken; break; }
+    const {text: spoken, trailingSpace} = speechTextWithTrailingSpace(paragraphs[idx]);
+    if (spoken) { firstIdx = idx; firstSpoken = spoken; firstTrailingSpace = trailingSpace; break; }
   }
   if (firstIdx < 0) return [];
   const hasRest = firstIdx + 1 < paragraphs.length;
   const firstFinal = final || endedWithBreak || hasRest || (flushTail && !tailHeld && willBreakOnNextRound(safe));
-  const parts = streamingSpeechParts(firstSpoken, firstFinal, size, minWords, minChars);
+  const parts = streamingSpeechParts(firstSpoken, firstFinal, size, minWords, minChars, firstTrailingSpace, true);
   if (hasRest) {
-    const restSpoken = speechText(paragraphs.slice(firstIdx + 1).join('\n\n'));
-    if (restSpoken) parts.push(...streamingSpeechParts(restSpoken, final, size, minWords, minChars));
+    const {text: restSpoken, trailingSpace: restTrailingSpace} = speechTextWithTrailingSpace(paragraphs.slice(firstIdx + 1).join('\n\n'));
+    if (restSpoken) parts.push(...streamingSpeechParts(restSpoken, final, size, minWords, minChars, restTrailingSpace, parts.length === 0));
   }
   return parts;
 }
 
 /* Append-only speech parts for a reply that may still be streaming (matches workspaces/speech_output.py).
- * While `final` is false, only complete sentences followed by more text (or a pending buffer over `size` characters)
- * emit parts, once the buffered text reaches at least `minWords` words and `minChars` characters. Earlier parts stay
+ * Starts Part 0 quickly on the first short sentence (closed by whitespace) or clause boundary (`,`, `;`, `:`, `—`, `–`)
+ * followed by more text, then batches later parts to `minWords` / `minChars` (capped at `size`). Earlier parts stay
  * immutable as more text arrives; `final = true` flushes the trailing text. */
 export function streamingSpeechParts(text: string, final = false, size = STREAM_PART_CHARS,
-  minWords = STREAM_MIN_WORDS, minChars = STREAM_MIN_CHARS): string[] {
+  minWords = STREAM_MIN_WORDS, minChars = STREAM_MIN_CHARS, trailingSpace = false, firstPart = true,
+  firstSize = STREAM_FIRST_PART_CHARS, firstMinWords = STREAM_FIRST_MIN_WORDS,
+  firstMinChars = STREAM_FIRST_MIN_CHARS, firstClauseWords = STREAM_FIRST_CLAUSE_WORDS,
+  firstClauseChars = STREAM_FIRST_CLAUSE_CHARS): string[] {
   if (!text) return [];
   const parts: string[] = [];
   let buf = '', pos = 0;
+  const firstCap = Math.min(size, firstSize);
+  const firstWords = Math.min(minWords, firstMinWords);
+  const firstChars = Math.min(minChars, firstMinChars);
+  const currentSize = () => (firstPart && parts.length === 0 ? firstCap : size);
   const flushOverflow = (value: string) => {
-    while (value.length > size) {
-      const cut = value.lastIndexOf(' ', size);
-      const piece = value.slice(0, cut > 0 ? cut : size).trim();
+    while (value.length > currentSize()) {
+      const cap = currentSize();
+      const cut = value.lastIndexOf(' ', cap);
+      const piece = value.slice(0, cut > 0 ? cut : cap).trim();
       if (piece) parts.push(piece);
-      value = value.slice(cut > 0 ? cut + 1 : size).trimStart();
+      value = value.slice(cut > 0 ? cut + 1 : cap).trimStart();
     }
     return value;
   };
   const n = text.length;
-  for (const match of text.matchAll(/[.!?]+/g)) {
-    let end = (match.index ?? 0) + match[0].length;
-    while (end < n && '"\')]'.includes(text[end])) end++;
+  for (const match of text.matchAll(/[.!?]+|[,;:\u2014\u2013]/g)) {
+    const start = match.index ?? 0;
+    if (start < pos) continue;
+    const isSentence = '.!?'.includes(text[start]);
+    if (!isSentence && (!firstPart || parts.length > 0)) continue;
+    let end = start + match[0].length;
+    while (end < n && '"\')]\u201d\u2019'.includes(text[end])) end++;
     let wsEnd = end;
     while (wsEnd < n && /\s/.test(text[wsEnd])) wsEnd++;
-    if (wsEnd === end || wsEnd >= n) continue;
-    const sentence = text.slice(pos, end).trim();
-    pos = wsEnd;
-    if (!sentence) continue;
-    buf = flushOverflow(buf ? `${buf} ${sentence}` : sentence);
-    if (buf && buf.length >= minChars && buf.split(/\s+/).filter(Boolean).length >= minWords) {
-      parts.push(buf);
-      buf = '';
+    if (isSentence) {
+      if (wsEnd === end && !(trailingSpace && end === n)) continue;
+      const sentence = text.slice(pos, end).trim();
+      pos = wsEnd;
+      if (!sentence) continue;
+      buf = flushOverflow(buf ? `${buf} ${sentence}` : sentence);
+      const needWords = firstPart && parts.length === 0 ? firstWords : minWords;
+      const needChars = firstPart && parts.length === 0 ? firstChars : minChars;
+      if (buf && buf.length >= needChars && buf.split(/\s+/).filter(Boolean).length >= needWords) {
+        parts.push(buf);
+        buf = '';
+      }
+    } else {
+      if (wsEnd === end || wsEnd >= n) continue;
+      const clause = text.slice(pos, end).trim();
+      if (!clause) continue;
+      const candidate = buf ? `${buf} ${clause}` : clause;
+      if (candidate.length > currentSize()) {
+        buf = flushOverflow(candidate);
+        pos = wsEnd;
+        continue;
+      }
+      if (candidate.length >= firstClauseChars && candidate.split(/\s+/).filter(Boolean).length >= firstClauseWords) {
+        parts.push(candidate);
+        buf = '';
+        pos = wsEnd;
+      }
     }
   }
   const tail = text.slice(pos).trim();
@@ -490,6 +532,7 @@ function playProvider(reply: Reply, auto: boolean, mine: number) {
   const read = (window as any).platformSpeechRead as SpeechRead | undefined, element = audioElement();
   const controller = new AbortController();
   fetching = controller;
+  if (element && voiceOn && interruptsReading()) void ensureAecOutput(element).catch(() => {});
   const ask = (part: number) => read
     ? read({conversation: reply.conversation, message: reply.key, part}, controller.signal)
     : Promise.reject(new Error('Listen is unavailable. Reload this page.'));
@@ -532,6 +575,7 @@ function playProviderStream(entry: StreamReply, mine: number) {
   const read = (window as any).platformSpeechRead as SpeechRead | undefined, element = audioElement();
   const controller = new AbortController();
   fetching = controller;
+  if (element && voiceOn && interruptsReading()) void ensureAecOutput(element).catch(() => {});
   const ask = (part: number) => read
     ? read({conversation: entry.conversation, message: entry.key, part, stream: true}, controller.signal)
     : Promise.reject(new Error('Listen is unavailable. Reload this page.'));

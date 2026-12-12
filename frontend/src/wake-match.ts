@@ -8,7 +8,11 @@ export const WAKE_PHRASE = 'Hey Dezk';
 export const MIN_WAKE_PHRASE_CHARS = 3;
 export const MAX_WAKE_PHRASE_CHARS = 40;
 
-const DEFAULT_WAKE_RE = /^(?:hey|hay|ok|okay)[\s,]+(?:dezk|desk|desks|desck|desc|dest|dask|des|dez|dezz|dex|desque|disc|disk|dusk|dec|deck|decs)\b[\s,.:;!?-]*/i;
+const LEADING_FILLER = '(?:(?:um|uh|ah|oh|er|well)[\\s,]+)?';
+const DEFAULT_WAKE_RE = new RegExp(
+  `^${LEADING_FILLER}(?:hey|hay|he|ok|okay)[\\s,]+(?:dezk|desk|desks|desck|desc|dest|dask|das|daz|des|dez|dezz|dex|desque|disc|disk|dusk|dec|deck|decs)(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`,
+  'iu',
+);
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -33,7 +37,7 @@ function wakeRegexFor(phrase: string): RegExp {
   if (!clean || clean.toLowerCase() === WAKE_PHRASE.toLowerCase()) return DEFAULT_WAKE_RE;
   const words = clean.split(' ').filter(Boolean).map(escapeRegex);
   if (!words.length) return DEFAULT_WAKE_RE;
-  return new RegExp(`^${words.join('[\\s,.:;!?-]+')}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`, 'iu');
+  return new RegExp(`^${LEADING_FILLER}${words.join('[\\s,.:;!?-]+')}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`, 'iu');
 }
 
 export function matchWakePhrase(transcript: string, phrase = WAKE_PHRASE): {matched: boolean; remainder: string} {

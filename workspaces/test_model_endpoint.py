@@ -891,10 +891,10 @@ class RegistryTestActionTests(TestCase):
         """ADR 0305 slice 2: the control plane's identity sends one part of a reply's speech text, the voice and the
         company's speech endpoint; the registry resolves the key under `speech.speak`, posts JSON to /v1/audio/speech
         with a bearer key, and answers MP3 audio or a fixed failure class. The speech text follows the page's rules."""
-        from .speech_output import (MAX_AUDIO_BYTES, PART_CHARS, STREAM_PART_CHARS, answer_checked, has_running_tool,
-                                    reply_text, speak, speech_parts, speech_text, spoken_seconds,
-                                    stable_streaming_markdown, streaming_markdown_parts, streaming_reply_text,
-                                    streaming_speech_parts)
+        from .speech_output import (MAX_AUDIO_BYTES, PART_CHARS, STREAM_FIRST_PART_CHARS, STREAM_PART_CHARS,
+                                    answer_checked, has_running_tool, reply_text, speak, speech_parts, speech_text,
+                                    spoken_seconds, stable_streaming_markdown, streaming_markdown_parts,
+                                    streaming_reply_text, streaming_speech_parts)
         # The page's own example reply (frontend/tests/chat.spec.ts) gives the same speech text here.
         reply = ('Your **Q3 invoice run** finished:\n\n```python\ntotal += Decimal(row["amount"])\n```\n\n~~~sh\n'
                  'rm -rf build_dir\n~~~\n\n| Region | Orders |\n|---|---|\n| North | 1,204 |\n\nSaved as '
@@ -926,9 +926,30 @@ class RegistryTestActionTests(TestCase):
         self.assertEqual(final_parts[:len(previous)], previous)
         self.assertEqual(' '.join(final_parts), stream_sample)
         self.assertEqual(streaming_speech_parts('Working.', final=False), [])
-        # Linear-time scanning handles pathological punctuation runs and unpunctuated tails without stalling.
-        self.assertEqual(streaming_speech_parts('.' * 4000, final=False)[0], '.' * STREAM_PART_CHARS)
+        # Linear-time scanning handles pathological punctuation runs and unpunctuated tails without stalling,
+        # using the shorter STREAM_FIRST_PART_CHARS cap for Part 0 and STREAM_PART_CHARS for later parts.
+        dots_parts = streaming_speech_parts('.' * 4000, final=False)
+        self.assertEqual((dots_parts[0], dots_parts[1]), ('.' * STREAM_FIRST_PART_CHARS, '.' * STREAM_PART_CHARS))
         self.assertTrue(len(streaming_speech_parts('word ' * 200, final=False)) >= 4)
+        # Fast Part 0: a short opening sentence emits on trailing space and a long opening sentence emits on a clause
+        # break while preserving decimals, thousands commas, and bare Markdown block prefixes without losing prefix invariance.
+        self.assertEqual(streaming_markdown_parts('You have three meetings today. ', final=False),
+                         ['You have three meetings today.'])
+        self.assertEqual(streaming_markdown_parts('Here is a quick breakdown of the latest updates, s', final=False),
+                         ['Here is a quick breakdown of the latest updates,'])
+        self.assertEqual(streaming_markdown_parts('The budget is 1,250,000 dollars at 10:30 AM', final=False), [])
+        for sample in (
+            'You have three meetings today. Your first meeting is at 9 AM with Sarah.',
+            'Here is a quick breakdown of the latest updates, starting with the deployment. Everything looks green.',
+            '### Summary of your day\n- First item at 9:00 AM\n- Second item at 2:00 PM\n\nLet me know.',
+            'Working on that:\n- First item\n\nAll done now.',
+        ):
+            seen = []
+            for idx in range(1, len(sample) + 1):
+                cur = streaming_markdown_parts(sample[:idx], final=False)
+                self.assertEqual(cur[:len(seen)], seen)
+                seen = cur
+            self.assertEqual(streaming_markdown_parts(sample, final=True)[:len(seen)], seen)
         # Unclosed Markdown constructs (long image alt text, inline code, tables) stay buffered until closed
         # so completing them never removes already-emitted speech text or shifts later part indices.
         long_alt = 'chart description ' * 20
@@ -963,18 +984,18 @@ class RegistryTestActionTests(TestCase):
                          ['Intro.', 'Short one. Short two. Short three.'])
         self.assertEqual(streaming_markdown_parts('Press [1.\n\nSee [docs](https://example.com).', final=True),
                          ['Press [1.', 'See docs.'])
-        self.assertEqual(streaming_markdown_parts('[' * 4000, final=True)[0], '[' * STREAM_PART_CHARS)
+        self.assertEqual(streaming_markdown_parts('[' * 4000, final=True)[0], '[' * STREAM_FIRST_PART_CHARS)
         self.assertTrue(has_running_tool({'outcome': 'incomplete', 'actions': [{'type': 'tool_call', 'call_id': 'c1'}]}))
         self.assertFalse(has_running_tool({'outcome': 'incomplete', 'actions': [
             {'type': 'tool_call', 'call_id': 'c1'}, {'type': 'tool_result', 'call_id': 'c1'}]}))
-        # A round-2 single-paragraph stream after a tool_result (with no pre-tool ack) must not flush early on '.'.
+        # A round-2 single-paragraph stream after a tool_result (with no pre-tool ack) must not flush early on bare '.'.
         no_ack_turn = {'outcome': 'incomplete', 'chunks': ['Your meeting is at 3.'], 'actions': [
             {'type': 'tool_call', 'call_id': 'c1'}, {'type': 'tool_result', 'call_id': 'c1'}]}
         self.assertFalse(has_running_tool(no_ack_turn))
         self.assertEqual(streaming_markdown_parts('Your meeting is at 3.', final=False,
                                                   flush_tail=has_running_tool(no_ack_turn)), [])
         self.assertEqual(streaming_markdown_parts('Your meeting is at 3. It is in room B.', final=True),
-                         ['Your meeting is at 3. It is in room B.'])
+                         ['Your meeting is at 3.', 'It is in room B.'])
         # Only a completed or unverified reply is spoken, without the draft the agent set aside.
         self.assertEqual([reply_text(turn) for turn in ({'outcome': 'completed', 'chunks': ['draft ', 'Answer.'], 'set_aside': 1},
                                                        {'outcome': 'incomplete', 'chunks': ['Working.']}, None)],

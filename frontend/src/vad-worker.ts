@@ -8,12 +8,12 @@ import * as ort from 'onnxruntime-web/wasm';
 const SAMPLE_RATE = 16000;
 const CONTEXT_SAMPLES = 64;
 const PREROLL_FRAMES = 20; // 20 * 32 ms = 640 ms
-const WAKE_PREROLL_FRAMES = 8; // 8 * 32 ms = 256 ms pre-roll before VAD speech onset
-const WAKE_POSTROLL_FRAMES = 5; // 5 * 32 ms = 160 ms tail after last speech frame
+const WAKE_PREROLL_FRAMES = 12; // 12 * 32 ms = 384 ms pre-roll before VAD speech onset so soft "H" in "Hey" is kept
+const WAKE_POSTROLL_FRAMES = 7; // 7 * 32 ms = 224 ms tail after last speech frame so quiet trailing "sk" is kept
 const WAKE_SILENCE_RESET_FRAMES = 60; // 60 * 32 ms = 1.92 s trailing silence resets onset state after wake-check/handoff
-const WAKE_MAX_FRAMES = 96; // 96 * 32 ms = 3.07 s max speech burst for local wake check
-const WAKE_SPEECH_PROB = 0.45;
-const WAKE_FALLBACK_RMS = 0.035;
+const WAKE_MAX_FRAMES = 128; // 128 * 32 ms = 4.10 s max speech burst for local wake check
+const WAKE_SPEECH_PROB = 0.35;
+const WAKE_FALLBACK_RMS = 0.025;
 const MOONSHINE_LAYERS = 6;
 const MOONSHINE_HEADS = 8;
 const MOONSHINE_HEAD_DIM = 36;
@@ -152,7 +152,27 @@ async function runWakeCheck(reqSessionId: number, requestId: number) {
   for (const frame of trimmed) total += frame.length;
   const pcm = new Float32Array(total);
   let pos = 0;
-  for (const frame of trimmed) { pcm.set(frame, pos); pos += frame.length; }
+  let mean = 0;
+  for (const frame of trimmed) {
+    pcm.set(frame, pos);
+    for (let i = 0; i < frame.length; i++) mean += frame[i];
+    pos += frame.length;
+  }
+  // Remove DC offset and peak-normalize quiet microphone bursts so Moonshine Tiny INT8 gets full dynamic range.
+  if (total > 0) {
+    mean /= total;
+    let peak = 0;
+    for (let i = 0; i < total; i++) {
+      const v = pcm[i] - mean;
+      pcm[i] = v;
+      const a = Math.abs(v);
+      if (a > peak) peak = a;
+    }
+    if (peak > 0.005 && peak < 0.75) {
+      const scale = Math.min(10, 0.85 / peak);
+      for (let i = 0; i < total; i++) pcm[i] = Math.max(-1, Math.min(1, pcm[i] * scale));
+    }
+  }
   const inputTensor = new ort.Tensor('float32', pcm, [1, pcm.length]);
   let hidden: ort.Tensor | null = null;
   let past: Record<string, ort.Tensor> = {};
