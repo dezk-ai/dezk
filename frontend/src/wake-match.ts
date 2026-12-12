@@ -14,12 +14,16 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function collapseWakePhrase(raw: string): string {
+  return raw.replace(/[^\p{L}\p{N}\s'-]+/gu, ' ').replace(/\s+/g, ' ').trim();
+}
+
 export function normalizeWakePhrase(raw: string): string {
-  return raw.replace(/[^\p{L}\p{N}\s'-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_WAKE_PHRASE_CHARS).trim();
+  return collapseWakePhrase(raw).slice(0, MAX_WAKE_PHRASE_CHARS).trim();
 }
 
 export function isValidWakePhrase(raw: string): boolean {
-  const collapsed = raw.replace(/[^\p{L}\p{N}\s'-]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  const collapsed = collapseWakePhrase(raw);
   if (collapsed.length < MIN_WAKE_PHRASE_CHARS || collapsed.length > MAX_WAKE_PHRASE_CHARS) return false;
   return (collapsed.match(/[\p{L}\p{N}]/gu) || []).length >= MIN_WAKE_PHRASE_CHARS;
 }

@@ -2291,6 +2291,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   expect(posts).toHaveLength(postsBeforeWake);
   // 3) Wake phrase + command with auto-send on enters active follow-up voice mode after the reply, then returns to standby on idle.
   await input.fill('/voice send on'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Auto-send is on');
   await input.fill('');
   answers.push({status: 200, body: {text: 'Hey, Dezk, check my calendar'}});
   await page.evaluate(() => {
@@ -2316,21 +2317,22 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => { (window as any).level = 0; });
   await page.clock.runFor(31_000);
   await expect(status).toContainText('Listening for "Hey Dezk"');
-  // 3b) Custom Unicode wake phrase + manual send: matches "Hey café", strips prefix, and stays in standby when auto-send is off.
+  // 3b) Custom Unicode + hyphenated wake phrase with manual send: matches "Hey café-1", strips prefix, and stays in standby when auto-send is off.
   await input.fill('/voice send off'); await input.press('Enter');
-  await input.fill('/voice wake phrase Hey café'); await input.press('Enter');
-  await expect(cmdNotice).toContainText('Wake phrase set to "Hey café"');
-  await expect(status).toContainText('Listening for "Hey café"');
+  await expect(cmdNotice).toContainText('Auto-send is off');
+  await input.fill('/voice wake phrase Hey café-1'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Wake phrase set to "Hey café-1"');
+  await expect(status).toContainText('Listening for "Hey café-1"');
   await input.fill('');
-  answers.push({status: 200, body: {text: 'Hey, café, open my notes'}});
+  answers.push({status: 200, body: {text: 'Hey, café-1, open my notes'}});
   await page.evaluate(() => {
-    const w = window as any; w.vadMessages = []; w.wakeNextText = 'Hey, café, open my notes';
+    const w = window as any; w.vadMessages = []; w.wakeNextText = 'Hey, café-1, open my notes';
     for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
   });
   await page.clock.runFor(600);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
   await expect(input).toHaveValue('open my notes');
-  await expect(status).toContainText('Listening for "Hey café"');
+  await expect(status).toContainText('Listening for "Hey café-1"');
   await input.fill('/voice wake phrase reset'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Wake phrase reset to "Hey Dezk"');
   await expect(status).toContainText('Listening for "Hey Dezk"');
