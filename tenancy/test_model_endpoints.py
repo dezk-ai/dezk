@@ -1314,10 +1314,32 @@ class ModelEndpointTransactionTests(TransactionTestCase):
         self.assertEqual(raw_found['config_fingerprint'], tuning_config_fingerprint(updated))
         self.assertEqual(endpoint_tuning_state(updated, raw_found)['status'], 'tuned')
         self.assertFalse(endpoint_tuning_state(updated, raw_found)['needs_tuning'])
-        # Bumping suite version or changing non-tunable settings marks the tuned model stale.
+        # Bumping suite version, changing non-tunable settings, or changing the effective probe output cap
+        # marks the tuned model stale; applying a recommended max_output_tokens preserves freshness.
         self.assertEqual(endpoint_tuning_state(updated, {**raw_found, 'suite_version': 0})['status'], 'stale')
-        resized = revise_model_endpoint(
+        low_cap_report = {
+            **raw_found,
+            'probe_output_cap': 512,
+            'config_fingerprint': tuning_config_fingerprint(updated_ant, output_cap=512),
+            'recommendations': [{
+                'field': 'max_output_tokens', 'label': 'Maximum response',
+                'current': 512, 'recommended': updated_ant.max_output_tokens, 'changed': True,
+                'reason': 'Raised to avoid truncation.',
+            }],
+        }
+        self.assertEqual(endpoint_tuning_state(updated_ant, low_cap_report)['status'], 'tuned')
+        lowered_cap = revise_model_endpoint(
             self.admin, updated, kind=updated.kind, base_url=updated.base_url, model=updated.model,
+            context_tokens=updated.context_tokens, max_output_tokens=256,
+            use_key=updated.key_id is not None, enabled=True, probed=False)
+        self.assertEqual(endpoint_tuning_state(lowered_cap, raw_found)['status'], 'stale')
+        raised_above_cap = revise_model_endpoint(
+            self.admin, lowered_cap, kind=updated.kind, base_url=updated.base_url, model=updated.model,
+            context_tokens=updated.context_tokens, max_output_tokens=updated.max_output_tokens + 4096,
+            use_key=updated.key_id is not None, enabled=True, probed=False)
+        self.assertEqual(endpoint_tuning_state(raised_above_cap, raw_found)['status'], 'tuned')
+        resized = revise_model_endpoint(
+            self.admin, raised_above_cap, kind=updated.kind, base_url=updated.base_url, model=updated.model,
             context_tokens=updated.context_tokens + 4096, max_output_tokens=updated.max_output_tokens,
             use_key=updated.key_id is not None, enabled=True, probed=False)
         self.assertEqual(endpoint_tuning_state(resized, raw_found)['status'], 'stale')
