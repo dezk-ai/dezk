@@ -94,32 +94,52 @@ export function speechText(markdown: string): string {
  * image without its closing `)`, and on the last line, which is still being written, inline code, a tag, or bold or
  * strikethrough without their closing marks. The complete reply is spoken as it is. */
 export function settledMarkdown(markdown: string): string {
-  let cut = markdown.length;
-  for (const open of markdown.matchAll(/!?\[/g)) {
-    const at = open.index ?? 0;
-    const close = markdown.indexOf(']', at + open[0].length);
-    const linked = close >= 0 && markdown[close + 1] === '(';
-    if (close < 0 || close === markdown.length - 1 || (linked && markdown.indexOf(')', close + 2) < 0)) { cut = at; break; }
+  // Fenced code is silent, so a mark inside it opens nothing; the mask keeps every index.
+  const masked: string[] = [];
+  let fence: string | null = null;
+  for (const line of markdown.split('\n')) {
+    if (fence !== null) { if (fenceCloses(line, fence)) fence = null; masked.push(' '.repeat(line.length)); continue; }
+    const open = FENCE_OPEN.exec(line);
+    if (open) fence = open[2];
+    masked.push(open ? ' '.repeat(line.length) : line);
   }
-  const lineStart = markdown.lastIndexOf('\n') + 1;
-  const line = markdown.slice(lineStart);
-  const unpaired = (mark: string) => {
-    const at: number[] = [];
-    for (let i = line.indexOf(mark); i >= 0; i = line.indexOf(mark, i + mark.length)) at.push(i);
-    return at.length % 2 ? lineStart + at[at.length - 1] : markdown.length;
-  };
-  const tag = line.lastIndexOf('<');
-  if (tag >= 0 && line.indexOf('>', tag) < 0) cut = Math.min(cut, lineStart + tag);
-  for (const mark of ['`', '**', '~~']) cut = Math.min(cut, unpaired(mark));
+  const text = masked.join('\n');
+  let cut = text.length;
+  for (let at = text.indexOf('['); at >= 0; at = text.indexOf('[', at + 1)) {
+    let close = -1;
+    for (let i = at, depth = 0; i < text.length; i++) {
+      if (text[i] === '[') depth++;
+      else if (text[i] === ']' && --depth === 0) { close = i; break; }
+    }
+    if (close < 0 || close === text.length - 1 || (text[close + 1] === '(' && text.indexOf(')', close + 2) < 0)) {
+      cut = at > 0 && text[at - 1] === '!' ? at - 1 : at;
+      break;
+    }
+  }
+  // The last line is still being written. A cut inside a closed span leaves its opening mark open, so check again
+  // up to the new cut until it stays.
+  const lineStart = text.lastIndexOf('\n') + 1;
+  for (let previous = -1; cut > lineStart && cut !== previous;) {
+    previous = cut;
+    const line = text.slice(lineStart, cut);
+    const tag = line.lastIndexOf('<');
+    if (tag >= 0 && line.indexOf('>', tag) < 0) cut = lineStart + tag;
+    for (const mark of ['`', '**', '~~']) {
+      const at: number[] = [];
+      for (let i = line.indexOf(mark); i >= 0; i = line.indexOf(mark, i + mark.length)) at.push(i);
+      if (at.length % 2) cut = Math.min(cut, lineStart + at[at.length - 1]);
+    }
+  }
   return markdown.slice(0, cut);
 }
 
-/* The speech text of a reply that may still be streaming. After a cut, an ellipsis stands for the open construct: the
- * sentence before it is complete, and the ellipsis stays in the unsettled tail, which is never spoken. */
+/* The speech text of a reply that may still be streaming. After a cut, an ellipsis stands for the open construct: a
+ * sentence that ends before it with a space is complete, and the ellipsis stays in the unsettled tail, which is never
+ * spoken. It takes no space of its own, so `v3.` before `**1**` is not a sentence end. */
 export function streamingSpeechText(markdown: string, final: boolean): string {
   if (final) return speechText(markdown);
   const settled = settledMarkdown(markdown);
-  return speechText(settled.length < markdown.length ? settled + ' \u2026' : settled);
+  return speechText(settled.length < markdown.length ? settled + '\u2026' : settled);
 }
 
 /* The text without its fenced code blocks, by the rules of the chat's own renderer (markdown.js): backtick and tilde

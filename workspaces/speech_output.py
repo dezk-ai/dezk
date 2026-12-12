@@ -113,35 +113,63 @@ def settled_markdown(markdown):
     ``](url)`` arrives. So a reply that is still streaming is cut before the first construct that is still open: a
     link or image without its closing ``)``, and on the last line, which is still being written, inline code, a tag,
     or bold or strikethrough without their closing marks. The complete reply is spoken as it is."""
-    cut = len(markdown)
-    for match in re.finditer(r'!?\[', markdown):
-        close = markdown.find(']', match.end())
-        linked = close >= 0 and markdown[close + 1:close + 2] == '('
-        if close < 0 or close == len(markdown) - 1 or (linked and markdown.find(')', close + 2) < 0):
-            cut = match.start()
+    # Fenced code is silent, so a mark inside it opens nothing; the mask keeps every index.
+    masked, fence = [], None
+    for line in markdown.split('\n'):
+        if fence is not None:
+            close = _FENCE_CLOSE.match(line)
+            if close and close.group(1)[0] == fence[0] and len(close.group(1)) >= len(fence):
+                fence = None
+            masked.append(' ' * len(line))
+            continue
+        opened = _FENCE_OPEN.match(line)
+        if opened:
+            fence = opened.group(2)
+        masked.append(' ' * len(line) if opened else line)
+    text = '\n'.join(masked)
+    cut = len(text)
+    at = text.find('[')
+    while at >= 0:
+        close, depth = -1, 0
+        for index in range(at, len(text)):
+            if text[index] == '[':
+                depth += 1
+            elif text[index] == ']':
+                depth -= 1
+                if depth == 0:
+                    close = index
+                    break
+        if close < 0 or close == len(text) - 1 or (text[close + 1] == '(' and text.find(')', close + 2) < 0):
+            cut = at - 1 if at > 0 and text[at - 1] == '!' else at
             break
-    line_start = markdown.rfind('\n') + 1
-    line = markdown[line_start:]
-    tag = line.rfind('<')
-    if tag >= 0 and line.find('>', tag) < 0:
-        cut = min(cut, line_start + tag)
-    for mark in ('`', '**', '~~'):
-        found, at = [], line.find(mark)
-        while at >= 0:
-            found.append(at)
-            at = line.find(mark, at + len(mark))
-        if len(found) % 2:
-            cut = min(cut, line_start + found[-1])
+        at = text.find('[', at + 1)
+    # The last line is still being written. A cut inside a closed span leaves its opening mark open, so check again
+    # up to the new cut until it stays.
+    line_start, previous = text.rfind('\n') + 1, -1
+    while cut > line_start and cut != previous:
+        previous = cut
+        line = text[line_start:cut]
+        tag = line.rfind('<')
+        if tag >= 0 and line.find('>', tag) < 0:
+            cut = line_start + tag
+        for mark in ('`', '**', '~~'):
+            found, index = [], line.find(mark)
+            while index >= 0:
+                found.append(index)
+                index = line.find(mark, index + len(mark))
+            if len(found) % 2:
+                cut = min(cut, line_start + found[-1])
     return markdown[:cut]
 
 
 def streaming_speech_text(markdown, final):
     """The speech text of a reply that may still be streaming. After a cut, an ellipsis stands for the open construct:
-    the sentence before it is complete, and the ellipsis stays in the unsettled tail, which is never spoken."""
+    a sentence that ends before it with a space is complete, and the ellipsis stays in the unsettled tail, which is
+    never spoken. It takes no space of its own, so ``v3.`` before ``**1**`` is not a sentence end."""
     if final:
         return speech_text(markdown)
     settled = settled_markdown(markdown)
-    return speech_text(settled + ' \u2026' if len(settled) < len(markdown) else settled)
+    return speech_text(settled + '\u2026' if len(settled) < len(markdown) else settled)
 
 
 def speech_parts(text, size=PART_CHARS):

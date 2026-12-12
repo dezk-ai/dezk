@@ -940,8 +940,22 @@ class RegistryTestActionTests(TestCase):
                     for idx in range(1, len(words) + 1)]
         self.assertEqual([parts for parts in streamed if parts != final_parts[:len(parts)]], [])
         self.assertEqual(max(map(len, streamed)), 1)
-        self.assertEqual([settled_markdown(text) for text in ('Run `make', 'A **bold', 'See [the', 'x <b', 'A `b` [c](d) e')],
-                         ['Run ', 'A ', 'See ', 'x ', 'A `b` [c](d) e'])
+        self.assertEqual([settled_markdown(text) for text in ('Run `make', 'A **bold', 'See [the', 'x <b', 'A `b` [c](d) e',
+                                                               '[![a](b)](c', '**a < b** c', '```\ns = "["\n```\nok')],
+                         ['Run ', 'A ', 'See ', 'x ', 'A `b` [c](d) e', '', '', '```\ns = "["\n```\nok'])
+        # Streamed one character at a time, a reply with marks after a full stop, a cut inside a closed span, a linked
+        # image and a bracket in fenced code is spoken in parts of the complete reply only, and none waits for the end.
+        marked = ('First sentence with enough words to begin speaking right now. Please upgrade every server in the cluster to v3.**1** and restart '
+                  'the service before the review today. The details of this change are in section 2.[1](https://example.com) of the '
+                  'guide. Before the next deploy please open the file named app.`yaml` and set the port. **Note that 1 < 2 always '
+                  'holds in this short example sentence.** [![Chart](https://example.com/c.png)](https://example.com/'
+                  'long) The chart shows the totals.\n\n```\ns = "["\n```\n\nAfter the code there is one more '
+                  'sentence to speak. Done.')
+        final_parts = streaming_speech_parts(streaming_speech_text(marked, True), final=True)
+        streamed = [streaming_speech_parts(streaming_speech_text(marked[:end], False), final=False)
+                    for end in range(1, len(marked) + 1)]
+        self.assertEqual([parts for parts in streamed if parts != final_parts[:len(parts)]], [])
+        self.assertEqual(max(map(len, streamed)), len(final_parts) - 1)
         # Only a completed or unverified reply is spoken, without the draft the agent set aside.
         self.assertEqual([reply_text(turn) for turn in ({'outcome': 'completed', 'chunks': ['draft ', 'Answer.'], 'set_aside': 1},
                                                        {'outcome': 'incomplete', 'chunks': ['Working.']}, None)],
