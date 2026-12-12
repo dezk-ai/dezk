@@ -316,7 +316,7 @@ def release_asset(request, release, name):
     except (OSError, TemplateDeploymentError):
         raise Http404 from None
     response['Cache-Control'] = 'public, max-age=31536000, immutable'
-    for header, value in asset_sharing(200, content_type).items():
+    for header, value in asset_sharing(200, content_type, name).items():
         response[header] = value
     response['X-Content-Type-Options'] = 'nosniff'
     return response

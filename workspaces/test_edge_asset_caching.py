@@ -7,6 +7,7 @@ from unittest import IsolatedAsyncioTestCase
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
+from control_plane.content_security import PERMISSIONS_POLICY
 from control_plane.web_templates import VAD_ASSETS
 from testing.edition_test_support import edge_route_part
 
@@ -47,6 +48,10 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
             return web.Response(body=b'x', content_type=kind, headers={'Access-Control-Allow-Origin': '*',
                                                                        'Cross-Origin-Resource-Policy': 'cross-origin'})
 
+        async def named(request):
+            kind = 'text/css' if request.path.endswith('.css') else 'text/javascript'
+            return web.Response(body=b'x', content_type=kind)
+
         async def large_asset(request):
             return web.Response(body=LARGE_VAD, content_type='application/octet-stream',
                                 headers={'Cache-Control': RELEASE_ASSET_CACHE})
@@ -60,6 +65,7 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         upstream.router.add_get('/web-assets/release-1/chat.js', asset)
         upstream.router.add_get('/web-assets/release-1/gone.js', missing)
         upstream.router.add_get('/web-assets/release-1/style.{kind}', typed)
+        upstream.router.add_get('/web-assets/release-1/tenancy/{name:.*}', named)
         upstream.router.add_get(f'/web-assets/{RELEASE}/tenancy/chat-assets/vad/silero_vad_v5.onnx', large_asset)
         upstream.router.add_get(f'/web-assets/{RELEASE}/other.bin', large_asset)
         upstream.router.add_get('/', page)
@@ -88,21 +94,35 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         missing = await self.client.get('/desktop/vendor/missing.js')
         self.assertEqual(missing.status, 404)
         self.assertEqual(missing.headers['Strict-Transport-Security'], 'max-age=31536000')
-        # CASA F2: the opaque-origin frames import a 200 script with CORS and load a 200 stylesheet without it.
-        # Any other answer is this site's only.
+        # CASA F6: an answer of the edge itself, and a proxied answer without them, carry the browser policies.
+        echoed = await self.client.post('/company/echo', data=b'{}', headers={'Content-Type': 'application/json'})
+        for answer in (missing, echoed):
+            self.assertEqual([answer.headers.get(name) for name in ('Permissions-Policy', 'Cross-Origin-Resource-Policy')],
+                             [PERMISSIONS_POLICY, 'same-origin'])
+        # CASA F2 and F3: the opaque-origin frames import their 200 module scripts with CORS and load their 200
+        # stylesheets and classic script without it. Any other answer, the page's own scripts too, is this site's only.
         shared = {}
+        frame_assets = ('desktop.js', 'chat-assets/page/frame-a1.js', 'chat-assets/page/style-a1.css', 'desktop.css',
+                        'html-frame.js', 'app.js')
         for path in ('/web-assets/release-1/chat.js', '/web-assets/release-1/style.css', '/web-assets/release-1/style.png',
-                     '/web-assets/release-1/gone.js', '/desktop/vendor/rfb.js', '/desktop/vendor/package.json'):
+                     '/web-assets/release-1/gone.js', '/desktop/vendor/rfb.js', '/desktop/vendor/package.json',
+                     *(f'/web-assets/release-1/tenancy/{name}' for name in frame_assets)):
             answer = await self.client.get(path)
             shared[path] = (answer.status, answer.headers.get('Access-Control-Allow-Origin'),
                             answer.headers.get('Cross-Origin-Resource-Policy'))
         self.assertEqual(shared, {
-            '/web-assets/release-1/chat.js': (200, '*', 'cross-origin'),
-            '/web-assets/release-1/style.css': (200, None, 'cross-origin'),
+            '/web-assets/release-1/chat.js': (200, None, 'same-origin'),
+            '/web-assets/release-1/style.css': (200, None, 'same-origin'),
             '/web-assets/release-1/style.png': (200, None, 'same-origin'),
             '/web-assets/release-1/gone.js': (404, None, 'same-origin'),
             '/desktop/vendor/rfb.js': (200, '*', 'cross-origin'),
-            '/desktop/vendor/package.json': (200, None, 'same-origin')})
+            '/desktop/vendor/package.json': (200, None, 'same-origin'),
+            '/web-assets/release-1/tenancy/desktop.js': (200, '*', 'cross-origin'),
+            '/web-assets/release-1/tenancy/chat-assets/page/frame-a1.js': (200, '*', 'cross-origin'),
+            '/web-assets/release-1/tenancy/chat-assets/page/style-a1.css': (200, None, 'cross-origin'),
+            '/web-assets/release-1/tenancy/desktop.css': (200, None, 'cross-origin'),
+            '/web-assets/release-1/tenancy/html-frame.js': (200, None, 'cross-origin'),
+            '/web-assets/release-1/tenancy/app.js': (200, None, 'same-origin')})
         # CASA F6: the browser policies that Django sets on a page pass the edge.
         page = await self.client.get('/')
         self.assertEqual([page.headers.get(name) for name in (

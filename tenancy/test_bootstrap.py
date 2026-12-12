@@ -210,6 +210,11 @@ class BootstrapTests(TestCase):
                 self.assertEqual(shell['Permissions-Policy'], PERMISSIONS_POLICY)
                 self.assertTrue(PERMISSIONS_POLICY.startswith('microphone=(self), camera=(), '))
                 self.assertEqual(shell['Cross-Origin-Resource-Policy'], 'same-origin')
+                # CASA F6: a JSON answer carries the same policies, without the page's CSP.
+                answer = self.bootstrap()[0]
+                self.assertEqual([answer.get(name) for name in (
+                    'Permissions-Policy', 'Cross-Origin-Resource-Policy', 'Content-Security-Policy')],
+                    [PERMISSIONS_POLICY, 'same-origin', None])
                 # CASA F4: frames reach this site, blob: and the install's app origin, not any HTTPS origin.
                 self.assertIn("frame-src 'self' blob:;", shell['Content-Security-Policy'])
                 from unittest.mock import patch
@@ -591,3 +596,24 @@ class BootstrapTests(TestCase):
         for directive in ("connect-src 'none'", "frame-src 'none'", "frame-ancestors 'self'", "form-action 'none'", "base-uri 'none'", "default-src 'none'"):
             self.assertIn(directive, html['Content-Security-Policy'])
         self.assertEqual(html.content.decode().count('<script'), 1)
+        # CASA F3: only the assets that these frames name, read from their documents, are shared with another
+        # origin. A module script and its imports load with CORS; a stylesheet or a classic script loads without it.
+        from control_plane.content_security import asset_name, asset_sharing
+        documents = body + html.content.decode() + Client().get(reverse('desktop-frame')).content.decode()
+        modules = (set(json.loads(importmap)['imports'].values())
+                   | set(re.findall(r'<script type="module" src="([^"]+)"', documents)))
+        plain = set(re.findall(r'<script src="([^"]+)"|<link rel="stylesheet" href="([^"]+)"', documents))
+        plain = {url for pair in plain for url in pair if url}
+        self.assertEqual((len(modules), len(plain)), (5, 3))
+        kind = lambda url: 'text/css' if url.endswith('.css') else 'text/javascript'
+        expected = {'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin'}
+        for url in modules:
+            self.assertEqual(asset_sharing(200, kind(url), asset_name(url)), expected, url)
+        for url in plain:
+            self.assertEqual(asset_sharing(200, kind(url), asset_name(url)),
+                             {'Cross-Origin-Resource-Policy': 'cross-origin'}, url)
+        # The page's own scripts, and an error, stay this site's only.
+        for status, name in ((200, 'tenancy/app.js'), (200, 'tenancy/downloads-page.js'),
+                             (404, 'tenancy/desktop.js')):
+            self.assertEqual(asset_sharing(status, 'text/javascript', name),
+                             {'Cross-Origin-Resource-Policy': 'same-origin'})
