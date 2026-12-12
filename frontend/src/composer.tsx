@@ -534,6 +534,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         <MicButton disabled={disabled || busy || offline} draft={shown} text={text} attached={files}
           turnRunning={Boolean((running === 'queued' || running === 'admitted') && actions.stop)}
           onInterrupt={() => { void stopTurn(); }}
+          onWarmup={() => { if (accepting) actions.warmup?.(); }}
           onText={spoken => {
             const before = draft.current.trimEnd();
             dictated.current = true; change(before ? before + ' ' + spoken : spoken); input.current?.focus();
