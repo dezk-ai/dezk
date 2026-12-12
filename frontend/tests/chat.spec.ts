@@ -140,29 +140,55 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   expect((await said()).slice(listened)).toEqual(['local:Third reply.']);
   await page.evaluate(() => (window as any).finish());
   // Streaming read-aloud: with Auto-read on, a running reply begins speaking as soon as a complete sentence
-  // has enough words, appends settled sentences without repeating earlier ones, and flushes the tail on completion.
+  // has enough words (keeping decimals and filenames intact), appends settled sentences, and flushes the tail.
   const streamA = {...turn(5), state: 'admitted', outcome: 'incomplete',
-    chunks: ['Sure, I checked your calendar and found three meetings scheduled for today. ', 'First']};
+    chunks: ['Sure, the total is $12.50 for all three items in your order today. ', 'First']};
   const beforeStream = (await said()).length;
   await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamA]);
   await expect.poll(async () => (await said()).slice(beforeStream))
-    .toEqual(['local:Sure, I checked your calendar and found three meetings scheduled for today.']);
+    .toEqual(['local:Sure, the total is $12.50 for all three items in your order today.']);
   // Second sentence streams in while first is still speaking, then turn completes with a short tail.
   await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
     {...streamA, state: 'completed', outcome: 'completed', chunks: [
-      'Sure, I checked your calendar and found three meetings scheduled for today. ',
+      'Sure, the total is $12.50 for all three items in your order today. ',
       'First, you have a design review at nine with the platform team. ',
       'All set.']}]);
   await page.evaluate(() => (window as any).finish());
   await expect.poll(async () => (await said()).slice(beforeStream)).toEqual([
-    'local:Sure, I checked your calendar and found three meetings scheduled for today.',
+    'local:Sure, the total is $12.50 for all three items in your order today.',
     'local:First, you have a design review at nine with the platform team.',
   ]);
-  await page.evaluate(() => (window as any).finish());
-  await expect.poll(async () => (await said()).slice(beforeStream)).toEqual([
-    'local:Sure, I checked your calendar and found three meetings scheduled for today.',
+  // Stopping after the turn already finalized removes it from streams so it is never replayed later.
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await page.evaluate(() => (window as any).hide(false));
+  expect((await said()).slice(beforeStream)).toEqual([
+    'local:Sure, the total is $12.50 for all three items in your order today.',
     'local:First, you have a design review at nine with the platform team.',
-    'local:All set.',
+  ]);
+  // Mid-stream set_aside resets playback from part 0 of the replacement chunks.
+  const streamReset = {...turn(8), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Initial draft sentence with enough words to start speaking right away. ', 'More']};
+  const beforeReset = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamReset]);
+  await expect.poll(async () => (await said()).slice(beforeReset))
+    .toEqual(['local:Initial draft sentence with enough words to start speaking right away.']);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamReset, set_aside: 2, chunks: [
+      'Initial draft sentence with enough words to start speaking right away. ', 'More',
+      'Corrected answer sentence with enough words to begin speaking cleanly now. ', 'Tail']}]);
+  await expect.poll(async () => (await said()).slice(beforeReset)).toEqual([
+    'local:Initial draft sentence with enough words to start speaking right away.',
+    'local:Corrected answer sentence with enough words to begin speaking cleanly now.',
+  ]);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamReset, state: 'completed', outcome: 'completed', set_aside: 2, chunks: [
+      'Initial draft sentence with enough words to start speaking right away. ', 'More',
+      'Corrected answer sentence with enough words to begin speaking cleanly now. ', 'Done.']}]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeReset)).toEqual([
+    'local:Initial draft sentence with enough words to start speaking right away.',
+    'local:Corrected answer sentence with enough words to begin speaking cleanly now.',
+    'local:Done.',
   ]);
   await page.evaluate(() => (window as any).finish());
   // Stopping mid-stream suppresses the remaining chunks of that same running turn.

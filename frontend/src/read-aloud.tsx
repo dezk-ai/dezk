@@ -138,7 +138,7 @@ export function streamingSpeechParts(text: string, final = false, size = STREAM_
     }
     return value;
   };
-  const pattern = final ? /[.!?]*[^.!?]+(?:[.!?]+|$)\s*/g : /[.!?]*[^.!?]+[.!?]+(?=\s+\S)\s*/g;
+  const pattern = /.+?[.!?]+["')\]]*(?=\s+\S)\s*/gs;
   for (const match of text.matchAll(pattern)) {
     const sentence = match[0].trim();
     pos = (match.index ?? 0) + match[0].length;
@@ -149,13 +149,10 @@ export function streamingSpeechParts(text: string, final = false, size = STREAM_
       buf = '';
     }
   }
-  if (final) {
-    if (buf) parts.push(buf);
-    return parts;
-  }
   const tail = text.slice(pos).trim();
   const pending = buf && tail ? `${buf} ${tail}` : (buf || tail);
-  flushOverflow(pending);
+  const remainder = flushOverflow(pending);
+  if (final && remainder) parts.push(remainder);
   return parts;
 }
 
@@ -365,15 +362,19 @@ function playProviderStream(entry: StreamReply, mine: number) {
   const ask = (part: number) => read
     ? read({conversation: entry.conversation, message: entry.key, part, stream: true}, controller.signal)
     : Promise.reject(new Error('Listen is unavailable. Reload this page.'));
-  let inFlight: {part: number; promise: ReturnType<typeof ask>} | null = null;
+  let inFlight: {part: number; promise: ReturnType<typeof ask>; streaming: boolean} | null = null;
   let playing = false;
+  let retriedFinalPart = -1;
   const readyCount = () => streamingSpeechParts(speechText(entry.markdown), entry.final).length;
   const prefetch = (part: number) => {
     if (inFlight || readyCount() <= part) return;
+    const streaming = !entry.final;
     const promise = ask(part);
-    // A failure of the prefetched part shows only when its turn comes.
-    promise.catch(() => undefined);
-    inFlight = {part, promise};
+    // Clear a transient streaming 404 so later updates can re-prefetch; other failures show when this part plays.
+    promise.catch((error: Error & {status?: number}) => {
+      if (inFlight?.promise === promise && streaming && error?.status === 404) inFlight = null;
+    });
+    inFlight = {part, promise, streaming};
   };
   const finish = (failure?: string) => {
     if (generation !== mine) return;
@@ -393,8 +394,10 @@ function playProviderStream(entry: StreamReply, mine: number) {
     }
     playing = true;
     const part = entry.nextPart;
-    const pending = inFlight && inFlight.part === part ? inFlight.promise : ask(part);
-    if (inFlight && inFlight.part === part) inFlight = null;
+    const reused = inFlight && inFlight.part === part ? inFlight : null;
+    if (reused) inFlight = null;
+    const sentWhileStreaming = reused ? reused.streaming : !entry.final;
+    const pending = reused ? reused.promise : ask(part);
     pending.then(({audio, parts}) => {
       if (generation !== mine || !element) return;
       if (parts > part + 1 || readyCount() > part + 1) prefetch(part + 1);
@@ -421,8 +424,16 @@ function playProviderStream(entry: StreamReply, mine: number) {
       }
     }).catch((error: Error & {status?: number}) => {
       if (generation !== mine || error?.name === 'AbortError') return;
-      // While the turn is still running, a 404 means the edge has not observed this part yet; wait for the next update.
-      if (!entry.final && error?.status === 404) { playing = false; return; }
+      // While the turn was still running when sent, a 404 means the edge had not observed this part yet;
+      // wait for the next update, or retry once if the turn completed while this request was in flight.
+      if (sentWhileStreaming && error?.status === 404) {
+        playing = false;
+        if (entry.final && retriedFinalPart !== part) {
+          retriedFinalPart = part;
+          advance();
+        }
+        return;
+      }
       finish(error?.message || 'The reply could not be read aloud. Try again.');
     });
   };
@@ -495,10 +506,9 @@ function playStream(entry: StreamReply) {
 
 /* Stop: the reply that is spoken now and every automatic reply that waits. */
 export function stopReading(byMember = false) {
-  if (activeStream && !activeStream.final) activeStream.suppressed = true;
-  if (speaking !== null) {
-    const entry = streams.get(speaking);
-    if (entry && !entry.final) entry.suppressed = true;
+  for (const [key, entry] of Array.from(streams.entries())) {
+    if (entry.final) streams.delete(key);
+    else if (activeStream === entry || entry.nextPart > 0) entry.suppressed = true;
   }
   queue = [];
   cancelSpeech();
@@ -663,13 +673,17 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
     if (RUNNING_STATES.includes(turn.state || '') && turn.outcome === 'incomplete') {
       running.add(turn.message);
       if (!autoRead()) continue;
-      const aside = turn.set_aside && turn.set_aside < turn.chunks.length ? turn.set_aside : 0;
+      const aside = turn.set_aside && turn.set_aside <= turn.chunks.length ? turn.set_aside : 0;
       const markdown = turn.chunks.slice(aside).join('');
       let entry = streams.get(turn.message);
       if (!entry) {
         entry = {key: turn.message, conversation, markdown, aside, final: false, nextPart: 0, suppressed: false};
         streams.set(turn.message, entry);
       } else {
+        if (aside !== entry.aside) {
+          if (activeStream === entry) cancelSpeech();
+          entry.nextPart = 0;
+        }
         entry.markdown = markdown;
         entry.aside = aside;
       }

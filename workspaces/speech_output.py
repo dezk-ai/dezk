@@ -149,8 +149,8 @@ def streaming_speech_parts(text, *, final=False, size=STREAM_PART_CHARS,
             value = value[cut + 1 if cut > 0 else size:].lstrip()
         return value
 
-    pattern = r'[.!?]*[^.!?]+(?:[.!?]+|$)\s*' if final else r'[.!?]*[^.!?]+[.!?]+(?=\s+\S)\s*'
-    for match in re.finditer(pattern, text):
+    pattern = r'.+?[.!?]+["\')\]]*(?=\s+\S)\s*'
+    for match in re.finditer(pattern, text, flags=re.DOTALL):
         sentence = match.group(0).strip()
         pos = match.end()
         if not sentence:
@@ -160,14 +160,11 @@ def streaming_speech_parts(text, *, final=False, size=STREAM_PART_CHARS,
             parts.append(buf)
             buf = ''
 
-    if final:
-        if buf:
-            parts.append(buf)
-        return parts
-
     tail = text[pos:].strip()
     pending = f'{buf} {tail}' if buf and tail else (buf or tail)
-    flush_overflow(pending)
+    remainder = flush_overflow(pending)
+    if final and remainder:
+        parts.append(remainder)
     return parts
 
 
@@ -196,7 +193,7 @@ def streaming_reply_text(turn):
     if type(chunks) is not list or any(type(chunk) is not str for chunk in chunks):
         return '', True
     aside = turn.get('set_aside')
-    aside = aside if type(aside) is int and 0 < aside < len(chunks) else 0
+    aside = aside if type(aside) is int and 0 < aside <= len(chunks) else 0
     return ''.join(chunks[aside:]), outcome in ('completed', 'unverified')
 
 
