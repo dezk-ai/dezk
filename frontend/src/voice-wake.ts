@@ -201,8 +201,9 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
         commandHeard = singleBreath;
         captureStartedAt = now;
         captureLastSpeechAt = now;
-        activeWorker?.worker.postMessage({type: 'wake-mode', active: false});
+        // Copy buffered wake frames into capture before disabling standby (wake-mode:false clears wakeFrames).
         activeWorker?.worker.postMessage({type: 'capture-start', includePreRoll: false, useWakeFrames: singleBreath});
+        activeWorker?.worker.postMessage({type: 'wake-mode', active: false});
         options.onWake();
         if (checkWasPause && hasRemainder) {
           finishCapture();
