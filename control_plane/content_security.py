@@ -11,8 +11,10 @@ public app's link to that origin (workspaces.app_edge). An extension's settings 
 The Permissions-Policy lets only this site use the microphone, for chat dictation (ADR 0305); a frame of another
 origin does not get it. The browser still asks the member before the first recording.
 The policy turns off the other device and sensor features, which no page uses.
-An application page has ``Cross-Origin-Resource-Policy: same-origin``, so another site cannot load it as a resource.
-``asset_sharing`` gives the cross-origin headers of a public asset (CASA scan finding F2, 2026-12-11).
+Every answer has the Permissions-Policy and ``Cross-Origin-Resource-Policy: same-origin``, so another site cannot
+load it as a resource. The Content-Security-Policy is for pages only.
+``asset_sharing`` gives the cross-origin headers of a public asset: only the assets that the opaque-origin frames load
+are shared with another origin (CASA scan findings F2 and F3, 2026-12-11).
 """
 import re
 
@@ -68,21 +70,39 @@ def policy():
 PERMISSIONS_POLICY = ('microphone=(self), camera=(), display-capture=(), geolocation=(), payment=(), usb=(), '
                       'serial=(), hid=(), midi=(), accelerometer=(), gyroscope=(), magnetometer=()')
 
-# The opaque-origin frames (/desktop/frame/, /pages/frame/, /files/run-frame/) load public assets from this site.
-# A module script loads with CORS, so a script needs Access-Control-Allow-Origin. A stylesheet and a classic
-# script load without CORS, so they need only Cross-Origin-Resource-Policy: cross-origin. The frames load no other
-# type: their policies allow only data: and blob: images and fonts.
+# The opaque-origin frames (/desktop/frame/, /pages/frame/, /files/run-frame/) load some public assets from this
+# site. A module script, and each module that it imports, loads with CORS, so it needs Access-Control-Allow-Origin.
+# A stylesheet and a classic script load without CORS, so they need only Cross-Origin-Resource-Policy: cross-origin.
+# The frames load no other type: their policies allow only data: and blob: images and fonts.
+# Each name is a logical asset name: the path under /static/ or under /web-assets/<release>/.
+# The frame templates name these assets (tenancy/templates/tenancy/desktop_frame.html, html_frame.html, and the
+# generated page_runtime.html and page_frame_assets.html); tenancy.test_bootstrap checks that each one is here.
+# The page runtime build (frontend/vite.page.config.ts) writes only the page frame's modules, with content-hashed
+# names, to its own folder, so the folder names them. /desktop/vendor/ holds only the noVNC modules of desktop.js.
+FRAME_MODULES = frozenset({'tenancy/desktop.js'})
+FRAME_MODULE_FOLDERS = ('tenancy/chat-assets/page/', 'desktop/vendor/')
+FRAME_NO_CORS = frozenset({'tenancy/desktop.css', 'tenancy/html-frame.js'})
 SCRIPT_TYPES = frozenset({'text/javascript', 'application/javascript'})
 STYLE_TYPES = frozenset({'text/css'})
+_ASSET_PATH = re.compile(r'/(?:static|web-assets/[^/]+)/(.+)\Z')
 
 
-def asset_sharing(status, content_type):
-    """The cross-origin headers of a public asset answer: CORS for a 200 script, a cross-origin resource policy for
-    a 200 stylesheet, and same-origin for any other answer (another type, an error or a directory listing)."""
+def asset_name(path):
+    """The logical asset name of a /static/ or /web-assets/<release>/ request path, or None."""
+    found = _ASSET_PATH.match(path)
+    return found.group(1) if found else None
+
+
+def asset_sharing(status, content_type, name):
+    """The cross-origin headers of a public asset answer. A 200 module script of an opaque-origin frame gets CORS;
+    a 200 stylesheet or classic script of such a frame gets a cross-origin resource policy. Every other answer
+    (another script, another type, an error or a directory listing) is this site's only."""
     media = (content_type or '').split(';')[0].strip().lower()
-    if status == 200 and media in SCRIPT_TYPES:
+    name = name or ''
+    if status == 200 and media in SCRIPT_TYPES and (name in FRAME_MODULES or name.startswith(FRAME_MODULE_FOLDERS)):
         return {'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin'}
-    if status == 200 and media in STYLE_TYPES:
+    if status == 200 and (name in FRAME_NO_CORS
+                          or (media in STYLE_TYPES and name.startswith(FRAME_MODULE_FOLDERS))):
         return {'Cross-Origin-Resource-Policy': 'cross-origin'}
     return {'Cross-Origin-Resource-Policy': 'same-origin'}
 
@@ -96,6 +116,8 @@ class ContentSecurityMiddleware:
         response = self.get_response(request)
         if response.get('Content-Type', '').startswith('text/html'):
             response.headers.setdefault('Content-Security-Policy', self.policy)
-            response.headers.setdefault('Permissions-Policy', PERMISSIONS_POLICY)
-            response.headers.setdefault('Cross-Origin-Resource-Policy', 'same-origin')
+        # Every answer: a script or JSON answer carries the same policies as a page. A public asset view sets its own
+        # resource policy (asset_sharing).
+        response.headers.setdefault('Permissions-Policy', PERMISSIONS_POLICY)
+        response.headers.setdefault('Cross-Origin-Resource-Policy', 'same-origin')
         return response

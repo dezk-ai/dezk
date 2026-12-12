@@ -944,6 +944,8 @@ test('real turns retain expanded details across snapshots and show the newest an
   });
   await page.addScriptTag({content: harness('chat.js')});
   await expect(page.getByText('Question 9', {exact: true})).toBeInViewport();
+  // Wait for the rows to settle: a click on a covered toggle makes Playwright scroll the list away from its end.
+  await expect(page.getByRole('button', {name: 'Jump to latest'})).not.toBeVisible();
   const toggle = page.locator('.toolchips-header').last();
   await toggle.click();
   const before = snapshots;

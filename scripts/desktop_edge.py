@@ -15,7 +15,7 @@ from aiohttp import ClientConnectionError, ClientSession, ClientTimeout, DummyCo
 from multidict import CIMultiDict
 
 from control_plane import dezk_env
-from control_plane.content_security import asset_sharing
+from control_plane.content_security import PERMISSIONS_POLICY, asset_name, asset_sharing
 from tenancy.recovery_address import (CLIENT_ADDRESS_HEADER, CLIENT_ADDRESS_SETTING, edge_client_address,
                                       trusted_client_address_header)
 
@@ -196,9 +196,17 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
     routes = edge_routes()
     shared = {}
 
-    async def transport_policy(_request, response):
+    from workspaces.app_edge import AppEdge
+
+    async def transport_policy(request, response):
         # The edge serves only TLS. Each response carries the policy, including an edge error.
         response.headers['Strict-Transport-Security'] = TRANSPORT_POLICY
+        # The platform's browser policies, on an answer of the edge itself (chat, desktop, files, an edge error) too.
+        # A published app (ADR 0138) keeps its own Permissions-Policy and the resource policy its edge forces.
+        handler = getattr(request.match_info, 'handler', None)
+        if not isinstance(getattr(handler, '__self__', None), AppEdge):
+            response.headers.setdefault('Permissions-Policy', PERMISSIONS_POLICY)
+            response.headers.setdefault('Cross-Origin-Resource-Policy', 'same-origin')
 
     app.on_response_prepare.append(transport_policy)
 
@@ -220,7 +228,8 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
         if not target.is_relative_to(root) or not target.is_file() or target.suffix not in ('.js', '.json', '.txt'):
             raise web.HTTPNotFound()
         # The desktop frame imports the noVNC modules with CORS; the other files keep this site only.
-        sharing = asset_sharing(200, 'text/javascript' if target.suffix == '.js' else 'text/plain')
+        sharing = asset_sharing(200, 'text/javascript' if target.suffix == '.js' else 'text/plain',
+                                'desktop/vendor/' + relative)
         return web.FileResponse(target, headers={**sharing, 'X-Content-Type-Options': 'nosniff'})
 
     async def forward(request):
@@ -314,7 +323,8 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                 return response
             if request.path.startswith(('/static/', '/web-assets/')):
                 # Only a script or a stylesheet that the opaque-origin frames load is shared with another origin.
-                outgoing.update(asset_sharing(upstream.status, upstream.headers.get('Content-Type')))
+                outgoing.update(asset_sharing(upstream.status, upstream.headers.get('Content-Type'),
+                                              asset_name(request.path)))
             outgoing['X-Content-Type-Options'] = 'nosniff'
             response_limit = shell_response_limit(request.path)
             content = bytearray()
