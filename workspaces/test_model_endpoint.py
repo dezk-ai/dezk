@@ -925,6 +925,9 @@ class RegistryTestActionTests(TestCase):
         self.assertEqual(final_parts[:len(previous)], previous)
         self.assertEqual(' '.join(final_parts), stream_sample)
         self.assertEqual(streaming_speech_parts('Working.', final=False), [])
+        # Linear-time scanning handles pathological punctuation runs and unpunctuated tails without stalling.
+        self.assertEqual(streaming_speech_parts('.' * 4000, final=False)[0], '.' * STREAM_PART_CHARS)
+        self.assertTrue(len(streaming_speech_parts('word ' * 200, final=False)) >= 4)
         # Only a completed or unverified reply is spoken, without the draft the agent set aside.
         self.assertEqual([reply_text(turn) for turn in ({'outcome': 'completed', 'chunks': ['draft ', 'Answer.'], 'set_aside': 1},
                                                        {'outcome': 'incomplete', 'chunks': ['Working.']}, None)],

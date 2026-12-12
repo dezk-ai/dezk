@@ -149,10 +149,18 @@ def streaming_speech_parts(text, *, final=False, size=STREAM_PART_CHARS,
             value = value[cut + 1 if cut > 0 else size:].lstrip()
         return value
 
-    pattern = r'.+?[.!?]+["\')\]]*(?=\s+\S)\s*'
-    for match in re.finditer(pattern, text, flags=re.DOTALL):
-        sentence = match.group(0).strip()
-        pos = match.end()
+    n = len(text)
+    for match in re.finditer(r'[.!?]+', text):
+        end = match.end()
+        while end < n and text[end] in '"\')]':
+            end += 1
+        ws_end = end
+        while ws_end < n and text[ws_end].isspace():
+            ws_end += 1
+        if ws_end == end or ws_end >= n:
+            continue
+        sentence = text[pos:end].strip()
+        pos = ws_end
         if not sentence:
             continue
         buf = flush_overflow(f'{buf} {sentence}' if buf else sentence)

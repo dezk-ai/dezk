@@ -138,10 +138,15 @@ export function streamingSpeechParts(text: string, final = false, size = STREAM_
     }
     return value;
   };
-  const pattern = /.+?[.!?]+["')\]]*(?=\s+\S)\s*/gs;
-  for (const match of text.matchAll(pattern)) {
-    const sentence = match[0].trim();
-    pos = (match.index ?? 0) + match[0].length;
+  const n = text.length;
+  for (const match of text.matchAll(/[.!?]+/g)) {
+    let end = (match.index ?? 0) + match[0].length;
+    while (end < n && '"\')]'.includes(text[end])) end++;
+    let wsEnd = end;
+    while (wsEnd < n && /\s/.test(text[wsEnd])) wsEnd++;
+    if (wsEnd === end || wsEnd >= n) continue;
+    const sentence = text.slice(pos, end).trim();
+    pos = wsEnd;
     if (!sentence) continue;
     buf = flushOverflow(buf ? `${buf} ${sentence}` : sentence);
     if (buf && buf.length >= minChars && buf.split(/\s+/).filter(Boolean).length >= minWords) {
@@ -310,7 +315,7 @@ function stopAudio() {
   }
 }
 type SpeechRead = (values: {conversation: string; message: string; part: number; stream?: boolean}, signal?: AbortSignal) =>
-  Promise<{audio: Blob; parts: number}>;
+  Promise<{audio: Blob; parts: number; final?: boolean}>;
 
 /* The parts of a reply in the provider voice, one after another; the next part is asked for while one plays. */
 function playProvider(reply: Reply, auto: boolean, mine: number) {
@@ -365,9 +370,13 @@ function playProviderStream(entry: StreamReply, mine: number) {
   let inFlight: {part: number; promise: ReturnType<typeof ask>; streaming: boolean} | null = null;
   let playing = false;
   let retriedFinalPart = -1;
-  const readyCount = () => streamingSpeechParts(speechText(entry.markdown), entry.final).length;
+  let serverKnownParts = 0;
+  let serverFinalParts: number | null = null;
+  const availableCount = () => serverFinalParts !== null
+    ? serverFinalParts
+    : Math.max(serverKnownParts, streamingSpeechParts(speechText(entry.markdown), entry.final).length);
   const prefetch = (part: number) => {
-    if (inFlight || readyCount() <= part) return;
+    if (inFlight || availableCount() <= part) return;
     const streaming = !entry.final;
     const promise = ask(part);
     // Clear a transient streaming 404 so later updates can re-prefetch; other failures show when this part plays.
@@ -393,8 +402,8 @@ function playProviderStream(entry: StreamReply, mine: number) {
   const advance = () => {
     if (generation !== mine || !element) return;
     if (playing) { prefetch(entry.nextPart + 1); return; }
-    if (entry.nextPart >= readyCount()) {
-      if (entry.final) finish();
+    if (entry.nextPart >= availableCount()) {
+      if (entry.final || serverFinalParts !== null) finish();
       return;
     }
     playing = true;
@@ -403,9 +412,11 @@ function playProviderStream(entry: StreamReply, mine: number) {
     if (reused) inFlight = null;
     const sentWhileStreaming = reused ? reused.streaming : !entry.final;
     const pending = reused ? reused.promise : ask(part);
-    pending.then(({audio, parts}) => {
+    pending.then(({audio, parts, final}) => {
       if (generation !== mine || !element) return;
-      if (parts > part + 1 || readyCount() > part + 1) prefetch(part + 1);
+      if (parts > serverKnownParts) serverKnownParts = parts;
+      if (final === true) serverFinalParts = parts;
+      if (availableCount() > part + 1) prefetch(part + 1);
       if (element.src.startsWith('blob:')) URL.revokeObjectURL(element.src);
       element.src = URL.createObjectURL(audio);
       element.playbackRate = preferences().rate || 1;

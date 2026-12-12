@@ -1683,7 +1683,11 @@ export function startChat(page: ChatPage) {
     const response = await fetch('/chat/speech', {method: 'POST', credentials: 'same-origin', signal,
       headers: {'Content-Type': 'application/json', 'X-CSRFToken': token, 'X-Client-Version': clientVersion},
       body: JSON.stringify(values)});
-    if (response.ok) return {audio: await response.blob(), parts: Number(response.headers.get('X-Speech-Parts')) || 1};
+    if (response.ok) return {
+      audio: await response.blob(),
+      parts: Number(response.headers.get('X-Speech-Parts')) || 1,
+      final: response.headers.get('X-Speech-Final') === '1',
+    };
     const body = await response.json().catch(() => ({}));
     throw Object.assign(new Error(typeof body.error === 'string' ? body.error
       : response.status === 404 ? 'This reply cannot be read aloud now.' : 'The reply could not be read aloud. Try again.'),
