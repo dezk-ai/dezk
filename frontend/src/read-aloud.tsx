@@ -140,10 +140,16 @@ export function speechParts(text: string, size = PART_CHARS): string[] {
 export function stableStreamingMarkdown(markdown: string): string {
   if (!markdown) return '';
   let text = withoutCode(markdown);
+  const spans: [number, number][] = [];
   let i = 0;
   const len = text.length;
   while (i < len) {
     const ch = text[i];
+    if (ch === '`') {
+      const nl = text.indexOf('\n', i + 1);
+      const close = text.indexOf('`', i + 1);
+      if (close !== -1 && (nl === -1 || close < nl)) { i = close + 1; continue; }
+    }
     if (ch === '[' || (ch === '!' && i + 1 < len && text[i + 1] === '[')) {
       const openEnd = ch === '!' ? i + 2 : i + 1;
       const close = text.indexOf(']', openEnd);
@@ -151,6 +157,7 @@ export function stableStreamingMarkdown(markdown: string): string {
       if (text[close + 1] === '(') {
         const end = text.indexOf(')', close + 2);
         if (end === -1) { text = text.slice(0, i); break; }
+        spans.push([i, end]);
         i = end + 1;
         continue;
       }
@@ -160,11 +167,21 @@ export function stableStreamingMarkdown(markdown: string): string {
     i++;
   }
   const lineStart = text.lastIndexOf('\n') + 1;
-  const strippedLast = text.slice(lineStart).replace(/^[ \t]+/, '');
-  if (strippedLast.startsWith('|') || (/^[`~]{1,2}$/.test(strippedLast))) return text.slice(0, lineStart);
-  i = lineStart;
+  let s = 0;
+  while (s < spans.length && spans[s][1] < lineStart) s++;
+  const insideMultiline = s < spans.length && spans[s][0] < lineStart;
+  if (!insideMultiline) {
+    const strippedLast = text.slice(lineStart).replace(/^[ \t]+/, '');
+    if (strippedLast.startsWith('|') || (/^[`~]{1,2}$/.test(strippedLast))) return text.slice(0, lineStart);
+  }
+  i = insideMultiline ? spans[s++][1] + 1 : lineStart;
   const n = text.length;
   while (i < n) {
+    while (s < spans.length && spans[s][1] < i) s++;
+    if (s < spans.length && spans[s][0] <= i && i <= spans[s][1]) {
+      i = spans[s++][1] + 1;
+      continue;
+    }
     const ch = text[i];
     if (ch === '`') {
       const close = text.indexOf('`', i + 1);

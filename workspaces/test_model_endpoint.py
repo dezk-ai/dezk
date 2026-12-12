@@ -942,6 +942,10 @@ class RegistryTestActionTests(TestCase):
         self.assertIn('closing summary explains the result clearly', ' '.join(parts_done))
         self.assertEqual(stable_streaming_markdown('Intro.\n| Col A | Col B'), 'Intro.\n')
         self.assertEqual(stable_streaming_markdown('Intro `reports/very_long_path'), 'Intro ')
+        # Closed links/images whose URL or alt text contains '__' or '<' stay intact, and '[' inside `...` does not stall.
+        closed_img = 'See ![sales < target](https://example.com/my__chart.png) and `arr[` done.'
+        self.assertEqual(stable_streaming_markdown(closed_img), closed_img)
+        self.assertNotIn('sales', speech_text(stable_streaming_markdown(closed_img)))
         # Only a completed or unverified reply is spoken, without the draft the agent set aside.
         self.assertEqual([reply_text(turn) for turn in ({'outcome': 'completed', 'chunks': ['draft ', 'Answer.'], 'set_aside': 1},
                                                        {'outcome': 'incomplete', 'chunks': ['Working.']}, None)],

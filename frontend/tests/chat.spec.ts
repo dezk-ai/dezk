@@ -200,13 +200,23 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   await expect.poll(async () => (await said()).slice(beforeMd))
     .toEqual(['local:Here is the opening summary with enough words to speak now.']);
   await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...streamMd, state: 'completed', outcome: 'completed', chunks: [
-      `Here is the opening summary with enough words to speak now. Look: ![${longAlt}](https://example.com/chart.png) `,
-      'Now the closing summary explains the result clearly.']}]);
+    {...streamMd, chunks: [
+      `Here is the opening summary with enough words to speak now. Look: ![sales < target ${longAlt}](https://example.com/my__chart.png) `,
+      'Use `arr[` for the array index right here now. Trailing']}]);
   await page.evaluate(() => (window as any).finish());
   await expect.poll(async () => (await said()).slice(beforeMd)).toEqual([
     'local:Here is the opening summary with enough words to speak now.',
-    'local:Look: Now the closing summary explains the result clearly.',
+    'local:Look: Use for the array index right here now.',
+  ]);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamMd, state: 'completed', outcome: 'completed', chunks: [
+      `Here is the opening summary with enough words to speak now. Look: ![sales < target ${longAlt}](https://example.com/my__chart.png) `,
+      'Use `arr[` for the array index right here now. Trailing']}]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeMd)).toEqual([
+    'local:Here is the opening summary with enough words to speak now.',
+    'local:Look: Use for the array index right here now.',
+    'local:Trailing',
   ]);
   await page.evaluate(() => (window as any).finish());
   // Stopping mid-stream suppresses the remaining chunks of that same running turn.
