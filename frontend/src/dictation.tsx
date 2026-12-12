@@ -558,7 +558,12 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         setState({phase: 'idle'});
         const timeoutSeconds = noSpeechSeconds();
         if (mode && seconds * 1000 >= timeoutSeconds * 1000 - 250) {
-          setVoiceMode(false, `Voice mode is off: no speech for ${formatDuration(timeoutSeconds)}.`);
+          if (wakeWordEnabled() && wakeAllowed && wakeWordSupported()) {
+            setVoiceMode(false);
+            setWakeStandby(true, '', false);
+          } else {
+            setVoiceMode(false, `Voice mode is off: no speech for ${formatDuration(timeoutSeconds)}.`);
+          }
         }
         return;
       }
@@ -840,7 +845,7 @@ export function DictationSettings() {
   const sendDelay = useSendDelaySeconds();
   const pause = usePauseSeconds();
   const idleTimeout = useNoSpeechSeconds();
-  const wakeChecked = wakeActive;
+  const wakeChecked = wakeActive || (mode && wakeWordEnabled());
   return <section className="account-section dictation-settings" aria-labelledby="dictation-settings-title">
     <h4 id="dictation-settings-title">Dictation</h4>
     {enabled && wakeAllowed && wakeWordSupported() && <label className="check"><input type="checkbox" id="voice-wake-word" checked={wakeChecked}

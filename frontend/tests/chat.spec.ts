@@ -2299,9 +2299,15 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
   expect(await page.evaluate(() => (window as any).opened - (window as any).tracksStopped)).toBe(0);
   await page.evaluate(() => { (window as any).hiddenPage = false; });
-  // 5) Company wake-word policy off refuses activation and stops active standby immediately.
+  // 4b) With wake word enabled, hitting the /voice idle timeout returns to wake-word standby instead of turning voice off.
   await input.fill('/voice wake on'); await input.press('Enter');
   await expect(status).toContainText('Listening for "Hey Dezk"');
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening · pause when you are done');
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(31_000);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  // 5) Company wake-word policy off refuses activation and stops active standby immediately.
   await page.evaluate(() => { (window as any).vadMessages = []; (window as any).PlatformChatView.setWakeWordPolicy(false); });
   await expect(status).toContainText('Wake-word standby is off: disabled by your company.');
   await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
