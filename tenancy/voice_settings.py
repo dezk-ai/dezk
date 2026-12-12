@@ -156,11 +156,13 @@ def voice_endpoint(organization_id, row=None):
 def shell(member):
     """What the chat page of this member may offer; display data only. The route checks again."""
     if member is None:
-        return {'browser_voices': BROWSER_VOICES.OFF, 'dictation': False, 'provider_voice': False}
+        return {'browser_voices': BROWSER_VOICES.OFF, 'dictation': False, 'provider_voice': False, 'wake_word': False}
     row = _row(member.organization_id)
+    dictation_on = dictation_endpoint(member.organization_id, row) is not None
     return {'browser_voices': row.browser_voices if row else BROWSER_VOICES.LOCAL_AND_ONLINE,
-            'dictation': dictation_endpoint(member.organization_id, row) is not None,
-            'provider_voice': voice_endpoint(member.organization_id, row) is not None}
+            'dictation': dictation_on,
+            'provider_voice': voice_endpoint(member.organization_id, row) is not None,
+            'wake_word': bool(dictation_on and (row is None or row.wake_word))}
 
 
 def snapshot(member):
@@ -184,7 +186,9 @@ def snapshot(member):
             'voice_base_url': row.voice_base_url if row else '', 'voice_model': row.voice_model if row else '',
             'voice_name': row.voice_name if row else '',
             'voice_working': voice_endpoint(member.organization_id, row) is not None,
-            'suggested_voice_models': dict(VOICE_MODELS), 'suggested_voice': SUGGESTED_VOICE}
+            'suggested_voice_models': dict(VOICE_MODELS), 'suggested_voice': SUGGESTED_VOICE,
+            # ADR 0312: always-on local wake-word standby, allowed by default when dictation is on.
+            'wake_word': bool(row.wake_word) if row is not None else True}
 
 
 def set_browser_voices(actor, value):
@@ -282,11 +286,23 @@ def set_provider_voice(actor, enabled, key, base_url, model, voice):
     row.save()
 
 
+def set_wake_word(actor, enabled):
+    """ADR 0312: save whether members of this company may opt into local wake-word standby."""
+    if type(enabled) is not bool:
+        raise ValidationError('Choose on or off.')
+    row = _locked_row(actor)
+    if row.pk is not None and row.wake_word == enabled:
+        return False
+    row.wake_word, row.updated_by = enabled, actor
+    row.save()
+    return True
+
+
 @never_cache
 @login_required
 @require_POST
 def company_voice_settings(request):
-    """A company administrator with the Models capability changes the voice settings (ADR 0305)."""
+    """A company administrator with the Models capability changes the voice settings (ADR 0305, ADR 0312)."""
     from .views import _people_editor, _people_locked_actor
     actor = _people_editor(request, C.MODELS)
     try:
@@ -295,7 +311,8 @@ def company_voice_settings(request):
         return JsonResponse({'error': 'The request was not understood.'}, status=400)
     dictation = {'dictation', 'key', 'base_url', 'model'}
     provider_voice = {'provider_voice', 'voice_key', 'voice_base_url', 'voice_model', 'voice_name'}
-    if (not isinstance(body, dict) or not body or not body.keys() <= {'browser_voices', *dictation, *provider_voice}
+    if (not isinstance(body, dict) or not body
+            or not body.keys() <= {'browser_voices', 'wake_word', *dictation, *provider_voice}
             or (body.keys() & dictation and not dictation <= body.keys())
             or (body.keys() & provider_voice and not provider_voice <= body.keys())):
         return JsonResponse({'error': 'The request was not understood.'}, status=400)
@@ -309,6 +326,8 @@ def company_voice_settings(request):
             if 'provider_voice' in body:
                 set_provider_voice(actor, body['provider_voice'], body['voice_key'], body['voice_base_url'],
                                    body['voice_model'], body['voice_name'])
+            if 'wake_word' in body:
+                set_wake_word(actor, body['wake_word'])
     except ValidationError as exc:
         return JsonResponse({'error': '; '.join(exc.messages)}, status=400)
     return JsonResponse(snapshot(actor))

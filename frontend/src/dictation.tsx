@@ -18,18 +18,20 @@ import {pageCsrf} from './client';
 import {NO_SPEECH_SECONDS, PAUSE_SECONDS, RATES, SEND_DELAYS, autoRead, chosenVoice, holdReading,
   interruptsReading, noSpeechSeconds, onReplyRead, pauseSeconds, primeSpeech, providerVoice, readAloudOffered, readRate,
   replayLastReply, sendDelaySeconds, sendsDictation, setAutoRead, setInterruptsReading, setModeReading,
-  setNoSpeechSeconds, setPauseSeconds, setReadRate, setSendDelaySeconds, setSendsDictation, stopReading,
-  subscribeReadAloud, useInterruptsReading, useNoSpeechSeconds, usePauseSeconds, useSendDelaySeconds, useSendsDictation,
-  useVoiceReadState} from './read-aloud';
+  setNoSpeechSeconds, setPauseSeconds, setReadRate, setSendDelaySeconds, setSendsDictation, setWakeWordEnabled,
+  stopReading, subscribeReadAloud, useInterruptsReading, useNoSpeechSeconds, usePauseSeconds, useSendDelaySeconds,
+  useSendsDictation, useVoiceReadState, wakeWordEnabled} from './read-aloud';
 import {teardownAecOutput} from './voice-aec';
 import {type BargeSession, bargeInSupported, startBargeMonitor, terminateVadWorker} from './voice-barge';
+import {type WakeSession, startWakeMonitor, wakeWordSupported} from './voice-wake';
+import {WAKE_PHRASE, stripWakePrefix} from './wake-match';
 
 export const MAX_SECONDS = 120;
 const MIN_SECONDS = 0.4;
 // The recorder types in order of preference; the host takes WebM and MP4.
 const TYPES = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'];
 
-let enabled = false, version = 0;
+let enabled = false, wakeAllowed = true, version = 0;
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const notify = () => { version++; listeners.forEach(listener => listener()); };
@@ -38,8 +40,9 @@ export const PAUSE_MS = 1500, NO_SPEECH_MS = 30000;
 // Send on release: the time to read the words, and to stop the send, before they go.
 export const SEND_DELAY_MS = 2000;
 const SPEECH_LEVEL = 0.02;
-let mode = false, ended = '';
-export function voiceMode() { return mode; }
+let mode = false, wakeActive = false, ended = '';
+export function voiceMode() { return mode || wakeActive; }
+export function wakeStandby() { return wakeActive; }
 /* The cue's audio context. Safari (and every browser on iOS) starts or resumes a context only during a tap or key
  * press, and an automatic send has none. So the gesture that turns voice mode on unlocks one context, each cue reuses
  * it, and voice mode off closes it: no audio resources stay open while voice mode is off. */
@@ -119,12 +122,75 @@ export function playVoiceSendCue() {
     schedule();
   }
 }
+/* Play a short rising two-tone wake acknowledgment cue when the wake phrase confirms (ADR 0312). */
+export function playVoiceWakeCue() {
+  const context = cueAudio();
+  if (!context) return;
+  if (typeof context.createOscillator !== 'function' || typeof context.createGain !== 'function' || !context.destination) return;
+  let closed = false, guard = 0;
+  let osc1: OscillatorNode | null = null, osc2: OscillatorNode | null = null;
+  let gain1: GainNode | null = null, gain2: GainNode | null = null;
+  const finish = () => {
+    if (closed) return;
+    closed = true;
+    if (guard) { window.clearTimeout(guard); guard = 0; }
+    try { osc1?.disconnect(); osc2?.disconnect(); gain1?.disconnect(); gain2?.disconnect(); } catch { /* ignore */ }
+  };
+  const schedule = () => {
+    if (closed) return;
+    if (guard) { window.clearTimeout(guard); guard = 0; }
+    try {
+      const now = context.currentTime || 0;
+      osc1 = context.createOscillator(); gain1 = context.createGain();
+      osc1.type = 'sine'; osc1.frequency.setValueAtTime(587.33, now); // D5
+      gain1.gain.setValueAtTime(0.0001, now);
+      gain1.gain.linearRampToValueAtTime(0.12, now + 0.008);
+      gain1.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+      osc1.connect(gain1); gain1.connect(context.destination);
+
+      osc2 = context.createOscillator(); gain2 = context.createGain();
+      osc2.type = 'sine'; osc2.frequency.setValueAtTime(880.0, now + 0.075); // A5
+      gain2.gain.setValueAtTime(0.0001, now + 0.075);
+      gain2.gain.linearRampToValueAtTime(0.14, now + 0.085);
+      gain2.gain.exponentialRampToValueAtTime(0.0001, now + 0.21);
+      osc2.connect(gain2); gain2.connect(context.destination);
+
+      osc2.onended = finish;
+      osc1.start(now); osc1.stop(now + 0.12);
+      osc2.start(now + 0.075); osc2.stop(now + 0.22);
+      guard = window.setTimeout(finish, 400);
+    } catch { finish(); }
+  };
+  if (context.state === 'suspended' && typeof context.resume === 'function') {
+    guard = window.setTimeout(finish, 400);
+    void context.resume().then(schedule, finish);
+  } else {
+    schedule();
+  }
+}
 /* Turn voice mode on or off; `why` is the notice that an automatic end shows. */
 export function setVoiceMode(on: boolean, why = '') {
   if (mode === on) return;
-  mode = on; ended = on ? '' : why;
-  if (!on) closeVoiceCue();
-  setModeReading(on);
+  mode = on;
+  if (on && wakeActive) wakeActive = false;
+  ended = on ? '' : why;
+  if (!mode && !wakeActive) closeVoiceCue();
+  setModeReading(mode || wakeActive);
+  notify();
+}
+/* Turn always-on local wake-word standby on or off (ADR 0312). `persist` saves the member's opt-in preference. */
+export function setWakeStandby(on: boolean, why = '', persist = false) {
+  if (persist) setWakeWordEnabled(on);
+  if (wakeActive === on) {
+    if (!on && why) { ended = why; notify(); }
+    return;
+  }
+  wakeActive = on;
+  if (on && mode) mode = false;
+  ended = on ? '' : why;
+  if (on) { primeSpeech(); primeVoiceCue(); }
+  else if (!mode) closeVoiceCue();
+  setModeReading(mode || wakeActive);
   notify();
 }
 function formatDuration(seconds: number): string {
@@ -173,16 +239,28 @@ setCommandHandler('voice', async (argument = '') => {
     return done('Voice mode is on. Speak, then pause: your words go into the message box. Type /voice off to turn it off.');
   }
   if (sub === 'off') {
-    if (!mode) return 'Voice mode is already off.';
-    setVoiceMode(false);
+    if (!mode && !wakeActive) return 'Voice mode is already off.';
+    if (mode) setVoiceMode(false);
+    if (wakeActive) setWakeStandby(false, '', true);
     return done('Voice mode is off.');
+  }
+  if (sub === 'wake' || sub === 'wake-word' || sub === 'standby') {
+    if (!enabled) throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
+    if (!wakeAllowed) throw new CommandRefused('Wake-word standby is off for your company. An administrator can allow it in Admin › Voice.');
+    if (!wakeWordSupported()) throw new CommandRefused('This browser cannot run local wake-word standby. Hold Talk to dictate instead.');
+    if (parts.length > 2) throw new CommandRefused('Use /voice wake on or /voice wake off.');
+    const next = parseToggle(parts[1], wakeActive, 'Use /voice wake on or /voice wake off.');
+    setWakeStandby(next, '', true);
+    return done(next
+      ? `Wake-word standby is on. Say "${WAKE_PHRASE}" to speak a message. Type /voice wake off to turn it off.`
+      : 'Wake-word standby is off.');
   }
   if (sub === 'read' || sub === 'readback' || sub === 'read-back' || sub === 'auto') {
     if (!readAloudOffered()) throw new CommandRefused('Read-aloud is off for your company or browser.');
     if (parts.length > 2) throw new CommandRefused('Use /voice read on or /voice read off.');
     const next = parseToggle(parts[1], autoRead(), 'Use /voice read on or /voice read off.');
     setAutoRead(next);
-    if (next && mode) setModeReading(true);
+    if (next && (mode || wakeActive)) setModeReading(true);
     return done(next ? 'Read-back is on. Replies will be read aloud.' : 'Read-back is off. Replies will not be read aloud.');
   }
   if (sub === 'interrupt' || sub === 'barge' || sub === 'barge-in') {
@@ -264,6 +342,7 @@ setCommandHandler('voice', async (argument = '') => {
       items.push('Read-back: unavailable');
     }
     if (enabled) {
+      items.push(`Wake word: ${wakeAllowed ? (wakeActive ? `on ("${WAKE_PHRASE}")` : 'off') : 'disabled by company'}`);
       items.push(`Interrupt: ${interruptsReading() ? 'on' : 'off'}`);
       items.push(`Auto-send: ${sendsDictation() ? `on (${sendDelaySeconds()} s)` : 'off'}`);
       items.push(`Pause: ${pauseSeconds()} s · Idle timeout: ${formatDuration(noSpeechSeconds())}`);
@@ -271,9 +350,9 @@ setCommandHandler('voice', async (argument = '') => {
     return items.join(' · ');
   }
   if (sub === 'help') {
-    return 'Voice commands: /voice [on|off], /voice read [on|off], /voice interrupt [on|off], /voice stop, /voice replay, /voice send [on|off], /voice speed <rate|faster|slower>, /voice pause <sec>, /voice delay <sec>, /voice timeout <sec>, /voice status.';
+    return 'Voice commands: /voice [on|off], /voice wake [on|off], /voice read [on|off], /voice interrupt [on|off], /voice stop, /voice replay, /voice send [on|off], /voice speed <rate|faster|slower>, /voice pause <sec>, /voice delay <sec>, /voice timeout <sec>, /voice status.';
   }
-  throw new CommandRefused('Unknown /voice option. Try: on, off, read on|off, interrupt on|off, stop, replay, send on|off, speed, pause, delay, timeout, or status.');
+  throw new CommandRefused('Unknown /voice option. Try: on, off, wake on|off, read on|off, interrupt on|off, stop, replay, send on|off, speed, pause, delay, timeout, or status.');
 });
 
 /* Whether this browser can record a clip at all. */
@@ -290,7 +369,21 @@ export function setDictation(on: boolean | undefined) {
   if (enabled === !!on) return;
   enabled = !!on;
   updateVoiceCommand();
-  if (!enabled) setVoiceMode(false);
+  if (!enabled) {
+    setVoiceMode(false);
+    if (wakeActive) setWakeStandby(false, 'Wake-word standby is off: dictation was turned off for your company.');
+  }
+  notify();
+}
+/* ADR 0312: the company's wake-word policy from the shell; turning it off stops any active standby session at once. */
+export function setWakeWordPolicy(on: boolean | undefined) {
+  const next = on !== false;
+  if (wakeAllowed === next) return;
+  wakeAllowed = next;
+  if (!wakeAllowed && wakeActive) {
+    setWakeStandby(false, 'Wake-word standby is off: disabled by your company.');
+    terminateVadWorker();
+  }
   notify();
 }
 
@@ -321,6 +414,8 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   // Voice mode: whether the microphone may listen now, the level meter of the open recording, and barge-in monitor.
   const armed = useRef(false), meter = useRef<{context: AudioContext; poll: number} | null>(null);
   const barge = useRef<BargeSession | null>(null);
+  const wake = useRef<WakeSession | null>(null);
+  const [wakeLoading, setWakeLoading] = useState(false);
   // Whether the open recording is voice mode's own, and whether its audio is dropped (voice mode turned off).
   const listening = useRef(false), drop = useRef(false);
   const shown = useRef(draft), origin = useRef(draft);
@@ -350,20 +445,34 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);
   }
 
-  function submitClip(blob: Blob, seconds: number, auto: boolean) {
+  function cancelWake(terminate = false) {
+    if (!wake.current) { if (terminate && !mode) terminateVadWorker(); return; }
+    const wasCapturing = wake.current.isCapturing();
+    wake.current.cancel(terminate);
+    wake.current = null;
+    setWakeLoading(false);
+    if (!wasCapturing) return;
+    listening.current = false; drop.current = false;
+    holdReading(false);
+    setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);
+  }
+
+  function submitClip(blob: Blob, seconds: number, auto: boolean, stripWake = false) {
     setState({phase: 'sending'});
     transcribe(blob, Math.min(seconds, MAX_SECONDS))
-      .then(transcript => {
+      .then(raw => {
         // A transcript belongs to the draft it was spoken in; after a switch it is dropped.
-        if (origin.current !== shown.current) setState({phase: 'idle'});
-        else if (transcript.trim()) {
+        if (origin.current !== shown.current) { setState({phase: 'idle'}); return; }
+        const transcript = stripWake ? stripWakePrefix(raw) : raw.trim();
+        if (transcript) {
           const empty = !box.current.trim();
-          onText(transcript.trim());
+          onText(transcript);
           // Only words that went into an empty box send themselves; added to typed text, they wait for Send.
           // Words that read as a command wait for Send: the host reads a command in an ordinary message too.
-          if (empty && sendsDictation() && !commandShaped(transcript)) wait(transcript.trim()); else setState({phase: 'idle'});
-        }
-        else {
+          if (empty && sendsDictation() && !commandShaped(transcript)) wait(transcript); else setState({phase: 'idle'});
+        } else if (stripWake) {
+          setState({phase: 'idle'});
+        } else {
           setState({phase: 'notice', error: false, text: 'No speech was heard. Try again closer to the microphone.'});
           // Voice mode listens again for the words it did not hear.
           if (auto) armed.current = true;
@@ -374,8 +483,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   }
 
   async function start(auto = false) {
-    if (recorder.current || barge.current?.isCapturing() || disabled || state.phase === 'sending') return;
+    if (recorder.current || barge.current?.isCapturing() || wake.current?.isCapturing() || disabled || state.phase === 'sending') return;
     cancelBarge();
+    cancelWake(false);
     // A new recording stops a send that waits: its words stay in the box, and the new words join them for Send.
     stopWaiting();
     const mine = ++press.current;
@@ -512,6 +622,10 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       if (barge.current.isCapturing() && !drop.current) barge.current.finishCapture();
       else cancelBarge();
     }
+    if (wake.current) {
+      if (wake.current.isCapturing() && !drop.current) wake.current.finishCapture();
+      else cancelWake(false);
+    }
   }
   // Hold Space on a desktop, when no text field, button or menu has focus; a hidden page ends the recording.
   useEffect(() => {
@@ -523,13 +637,15 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       event.preventDefault(); void start();
     };
     const up = (event: KeyboardEvent) => { if (event.code === 'Space' && held.current) { event.preventDefault(); stop(); } };
-    // A hidden page ends a recording; voice mode ends too and drops its recording, so a background tab never listens.
+    // A hidden page ends a recording; voice mode and wake standby end too, so a background tab never listens.
     const hide = () => {
       if (!document.hidden) return;
-      if (listening.current) drop.current = true;
+      if (listening.current || wake.current?.isCapturing()) drop.current = true;
       stop();
+      cancelWake(true);
       terminateVadWorker();
       if (mode) setVoiceMode(false, 'Voice mode is off: Dezk went to the background. Type /voice to start it again.');
+      if (wakeActive) setWakeStandby(false, 'Wake-word standby is off: Dezk went to the background. Type /voice wake on to start it again.');
     };
     document.addEventListener('keydown', down); document.addEventListener('keyup', up);
     document.addEventListener('visibilitychange', hide);
@@ -543,11 +659,11 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   useEffect(() => { if (disabled || !sends || !available) stopWaiting(); }, [disabled, sends, available]);
   useEffect(() => () => clearInterval(waiting.current), []);
   useEffect(() => {
-    if (listening.current || barge.current?.isCapturing()) drop.current = true;
+    if (listening.current || barge.current?.isCapturing() || wake.current?.isCapturing()) drop.current = true;
     stop(); stopWaiting(); stopReading(); setVoiceMode(false);
     setState(current => current.phase === 'notice' ? {phase: 'idle'} : current);
   }, [draft]);
-  useEffect(() => () => { drop.current = true; stop(); setVoiceMode(false); holdReading(false); terminateVadWorker(); teardownAecOutput(); }, []);
+  useEffect(() => () => { drop.current = true; stop(); cancelWake(true); setVoiceMode(false); setWakeStandby(false); holdReading(false); terminateVadWorker(); teardownAecOutput(); }, []);
   // Voice mode listens when it turns on, and again after each reply was read.
   useEffect(() => onReplyRead(() => { if (mode) { armed.current = true; notify(); } }), []);
   useEffect(() => {
@@ -555,13 +671,75 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     if (mode) setState(current => current.phase === 'notice' ? {phase: 'idle'} : current);
     if (!mode) {
       if (listening.current) { drop.current = true; stop(); } else cancelBarge();
-      terminateVadWorker();
+      if (!wakeActive) terminateVadWorker();
     }
   }, [mode]);
-  // Voice barge-in: monitor with local Silero VAD during read-aloud or an in-flight turn when voice mode and interrupt are on.
   useEffect(() => {
-    const wantBarge = mode && available && interrupt && (voiceRead.speaking || turnRunning) && !document.hidden && !disabled
-      && state.phase === 'idle' && !recorder.current && bargeInSupported();
+    if (wakeActive) setState(current => current.phase === 'notice' ? {phase: 'idle'} : current);
+    else {
+      if (wake.current?.isCapturing()) drop.current = true;
+      cancelWake(true);
+    }
+  }, [wakeActive]);
+  // ADR 0312: local always-on wake-word standby when explicitly enabled and neither reading nor running a turn.
+  useEffect(() => {
+    const wantWake = wakeActive && wakeAllowed && available && !mode && !voiceRead.speaking && !turnRunning
+      && !document.hidden && !disabled && state.phase === 'idle' && !recorder.current && !barge.current?.isCapturing() && wakeWordSupported();
+    if (!wantWake) {
+      if (wake.current && !wake.current.isCapturing()) cancelWake(!wakeActive || !wakeAllowed || !available);
+      return;
+    }
+    if (barge.current) cancelBarge();
+    if (wake.current) return;
+    setWakeLoading(true);
+    const session = startWakeMonitor({
+      maxSeconds: MAX_SECONDS,
+      onReady: ok => { if (wake.current === session) setWakeLoading(!ok); },
+      onWake: () => {
+        if (wake.current !== session) return;
+        armed.current = false;
+        stopWaiting();
+        origin.current = shown.current;
+        listening.current = true;
+        drop.current = false;
+        ended = '';
+        playVoiceWakeCue();
+        stopReading(false, true);
+        holdReading(true);
+        latest.current.onInterrupt?.();
+        setState({phase: 'recording', seconds: 0});
+      },
+      onTick: seconds => setState(current => current.phase === 'recording' ? {...current, seconds} : current),
+      onCommandTimeout: () => {
+        if (wake.current !== session) return;
+        listening.current = false;
+        holdReading(false);
+        setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);
+      },
+      onClip: (blob, seconds, singleBreath) => {
+        wake.current = null;
+        setWakeLoading(false);
+        listening.current = false;
+        holdReading(false);
+        if (origin.current !== shown.current || drop.current) { drop.current = false; setState({phase: 'idle'}); return; }
+        submitClip(blob, seconds, false, singleBreath);
+      },
+      onEnded: reason => {
+        if (wake.current !== session) return;
+        wake.current = null;
+        setWakeLoading(false);
+        listening.current = false;
+        holdReading(false);
+        setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);
+        if (reason) setWakeStandby(false, reason);
+      },
+    });
+    wake.current = session;
+  }, [wakeActive, wakeAllowed, available, mode, voiceRead.speaking, turnRunning, disabled, state.phase]);
+  // Voice barge-in: monitor with local Silero VAD during read-aloud or an in-flight turn when voice mode or wake standby and interrupt are on.
+  useEffect(() => {
+    const wantBarge = (mode || wakeActive) && available && interrupt && (voiceRead.speaking || turnRunning) && !document.hidden && !disabled
+      && state.phase === 'idle' && !recorder.current && !wake.current && bargeInSupported();
     if (!wantBarge) {
       if (barge.current && !barge.current.isCapturing()) cancelBarge();
       return;
@@ -587,7 +765,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         listening.current = false;
         holdReading(false);
         if (origin.current !== shown.current || drop.current) { drop.current = false; setState({phase: 'idle'}); return; }
-        submitClip(blob, seconds, true);
+        submitClip(blob, seconds, mode);
       },
       onEnded: () => {
         // A session that was cancelled or replaced leaves the newer recording's state alone.
@@ -599,25 +777,27 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       },
     });
     barge.current = session;
-  }, [mode, available, interrupt, voiceRead.speaking, turnRunning, disabled, state.phase]);
+  }, [mode, wakeActive, available, interrupt, voiceRead.speaking, turnRunning, disabled, state.phase]);
   useEffect(() => {
     if (!mode || !available || !armed.current || document.hidden || disabled || state.phase === 'sending' || state.phase === 'recording'
       || state.phase === 'pending' || voiceRead.speaking || turnRunning
-      || recorder.current || barge.current?.isCapturing()) return;
+      || recorder.current || barge.current?.isCapturing() || wake.current?.isCapturing()) return;
     armed.current = false;
     void start(true);
   });
   if (!available && !voiceRead.speaking) return null;
   const recording = state.phase === 'recording';
+  const handsFree = mode || wakeActive;
   const status = state.phase === 'recording' ? (listening.current ? 'Listening · pause when you are done' : `Recording · ${state.seconds} s of ${MAX_SECONDS}`)
     : state.phase === 'sending' ? 'Turning speech into text…' : state.phase === 'notice' ? state.text
     : state.phase === 'pending' ? `Sending in ${state.seconds} s`
-    : mode ? (voiceRead.speaking && interrupt && bargeInSupported() ? 'Reading · speak to interrupt'
+    : handsFree ? (voiceRead.speaking && interrupt && bargeInSupported() ? 'Reading · speak to interrupt'
       : turnRunning && interrupt && bargeInSupported() ? 'Working · speak to interrupt'
+      : wakeActive ? (wakeLoading ? 'Loading wake word…' : `Listening for "${WAKE_PHRASE}"`)
       : voiceRead.auto ? 'Voice mode · the microphone listens again after the reply' : 'Voice mode · read-back is off')
     : voiceRead.speaking ? 'Reading reply aloud' : ended;
   return <>
-    {available && <button type="button" id="dictate" className={'icon promptbar-btn composer-mic' + (recording ? ' recording' : '') + (mode ? ' voice-on' : '')}
+    {available && <button type="button" id="dictate" className={'icon promptbar-btn composer-mic' + (recording ? ' recording' : '') + (handsFree ? ' voice-on' : '')}
       aria-pressed={recording} aria-label={recording ? 'Recording. Click to stop' : 'Start dictation'}
       title={recording ? 'Click to stop dictating.' : 'Click to dictate, or hold Space. The text goes into the message box for you to check.'}
       disabled={disabled || state.phase === 'sending'}
@@ -629,14 +809,16 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       role="status" aria-live="polite" hidden={!status}>
       {status}{state.phase === 'pending' && <> <button type="button" id="dictation-edit" className="secondary small-button"
         onClick={stopWaiting}>Edit</button></>}
-      {mode && state.phase !== 'pending' && voiceRead.offered && <> <button type="button" id="voice-read-toggle"
+      {handsFree && state.phase !== 'pending' && voiceRead.offered && <> <button type="button" id="voice-read-toggle"
         className="secondary small-button" aria-pressed={voiceRead.auto}
         onClick={() => { const next = !voiceRead.auto; setAutoRead(next); if (next) setModeReading(true); }}>
         {voiceRead.auto ? 'Read-back: On' : 'Read-back: Off'}</button></>}
       {voiceRead.speaking && state.phase === 'idle' && <> <button type="button" id="voice-stop-reading"
         className="secondary small-button" onClick={() => stopReading(true)}>Stop audio</button></>}
       {mode && state.phase !== 'pending' && <> <button type="button" id="voice-mode-off" className="secondary small-button"
-        onClick={() => setVoiceMode(false)}>Turn off voice mode</button></>}</p>
+        onClick={() => setVoiceMode(false)}>Turn off voice mode</button></>}
+      {wakeActive && state.phase !== 'pending' && <> <button type="button" id="voice-wake-off" className="secondary small-button"
+        onClick={() => setWakeStandby(false, '', true)}>Turn off</button></>}</p>
   </>;
 }
 
@@ -645,13 +827,18 @@ function commandShaped(text: string) { return text.trimStart().startsWith('/'); 
 
 /* The Account page choices for dictation and voice mode, for a member whose company has dictation on. */
 export function DictationSettings() {
+  useSyncExternalStore(subscribe, () => version);
   const send = useSendsDictation();
   const interrupt = useInterruptsReading();
   const sendDelay = useSendDelaySeconds();
   const pause = usePauseSeconds();
   const idleTimeout = useNoSpeechSeconds();
+  const wakeChecked = wakeActive;
   return <section className="account-section dictation-settings" aria-labelledby="dictation-settings-title">
     <h4 id="dictation-settings-title">Dictation</h4>
+    {wakeAllowed && <label className="check"><input type="checkbox" id="voice-wake-word" checked={wakeChecked}
+      onChange={event => setWakeStandby(event.target.checked, '', true)}/>
+      <span>Always-on wake word (&ldquo;{WAKE_PHRASE}&rdquo;)<small className="muted"> · listens locally in your browser with no audio sent until you say &ldquo;{WAKE_PHRASE}&rdquo;</small></span></label>}
     <label className="check"><input type="checkbox" id="voice-interrupt" checked={interrupt}
       onChange={event => setInterruptsReading(event.target.checked)}/>
       <span>Interrupt talk-back by speaking<small className="muted"> · in voice mode, speaking stops the active reply and read-aloud and records your message (works best with company voice or headphones)</small></span></label>

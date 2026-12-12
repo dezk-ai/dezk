@@ -1512,8 +1512,13 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
       close() { w.audioOpen--; if (this.mic) w.contexts--; return Promise.resolve(); }
     };
     w.SpeechSynthesisUtterance = class { text: string; voice = null; lang = ''; rate = 1; onend = null; onerror = null; constructor(text: string) { this.text = text; } };
-    w.opened = 0; w.deferMic = false; w.pendingMic = [];
-    const stream = () => { w.opened++; return {getTracks: () => [{stop() { w.tracksStopped++; }}]}; };
+    w.opened = 0; w.deferMic = false; w.pendingMic = []; w.lastTracks = [];
+    const stream = () => {
+      w.opened++;
+      const tracks = [{onended: null as any, stop() { w.tracksStopped++; }}];
+      w.lastTracks = tracks;
+      return {getTracks: () => tracks};
+    };
     Object.defineProperty(navigator, 'mediaDevices', {value: {getUserMedia: async () => {
       if (w.micDenied) throw new DOMException('denied', 'NotAllowedError');
       // A permission prompt that the test answers later.
@@ -1649,7 +1654,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const change = route.request().postDataJSON(); saves.push(change);
     await route.fulfill({json: {...snapshot, ...change, dictation: true, working: true, voice_working: Boolean(change.provider_voice)}});
   });
-  const snapshot = {browser_voices: 'local_and_online', dictation: false, key: '', base_url: '', model: '', working: false,
+  const snapshot = {browser_voices: 'local_and_online', dictation: false, wake_word: true, key: '', base_url: '', model: '', working: false,
     provider_voice: false, voice_key: '', voice_base_url: '', voice_model: '', voice_name: '', voice_working: false,
     suggested_voice_models: {'openai-api': 'gpt-4o-mini-tts', openai: 'tts-1'}, suggested_voice: 'alloy',
     browser_voice_choices: [{value: 'local_and_online', label: 'Local and online', help: 'Any voice of the browser.'},
@@ -1730,6 +1735,13 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(companyVoice.locator('.connector-status')).toHaveText('On · OPENAI 2 · gpt-4o-mini-tts · nova');
   expect(saves[2]).toEqual({provider_voice: true, voice_key: 'k1', voice_base_url: '', voice_model: 'gpt-4o-mini-tts', voice_name: 'nova'});
   await expect(page.locator('#voice-browser-unused')).toHaveCount(1);
+  // ADR 0312: Admin -> Voice wake-word policy row defaults to Allowed and toggles cleanly.
+  const wakePolicyRow = page.locator('#voice-wake-policy');
+  await expect(wakePolicyRow.locator('.connector-status')).toHaveText('Allowed');
+  await wakePolicyRow.locator('> details > summary').click();
+  await wakePolicyRow.getByRole('button', {name: 'Disable wake word'}).click();
+  await expect(wakePolicyRow.locator('.connector-status')).toHaveText('Off');
+  expect(saves[3]).toEqual({wake_word: false});
   await page.locator('#voice-read-aloud summary').click();
   const [radio, words] = [(await page.getByRole('radio', {name: /Local only/}).boundingBox())!, (await page.getByText('Local only', {exact: true}).boundingBox())!];
   expect([Math.abs(radio.y + radio.height / 2 - (words.y + words.height / 2)) < 12, radio.x + radio.width <= words.x]).toEqual([true, true]);
@@ -2208,6 +2220,94 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
   expect(await page.evaluate(() => (window as any).opened - (window as any).tracksStopped)).toBe(0);
   await input.fill('/voice off'); await input.press('Enter');
+  // ADR 0312: Always-on local wake-word standby ("Hey Dezk").
+  await page.evaluate(() => {
+    const w = window as any;
+    w.hangWorkerInit = false; w.vadMessages = []; w.wakeNextText = '';
+    const PrevWorker = w.Worker;
+    w.Worker = class extends PrevWorker {
+      postMessage(msg: any) {
+        if (msg.type === 'wake-init') {
+          w.vadMessages.push('wake-init');
+          queueMicrotask(() => this.onmessage?.({data: {type: 'wake-ready', ok: true}}));
+          return;
+        }
+        if (msg.type === 'wake-check') {
+          w.vadMessages.push('wake-check');
+          const text = w.wakeNextText;
+          queueMicrotask(() => this.onmessage?.({data: {type: 'wake-result', sessionId: msg.sessionId, requestId: msg.requestId, text}}));
+          return;
+        }
+        super.postMessage(msg);
+      }
+    };
+  });
+  // 1) Enable wake-word standby: shows persistent status line and never sends ambient speech to /api/speech/transcribe.
+  const postsBeforeWake = posts.length;
+  await input.fill('/voice wake on'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Wake-word standby is on');
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  await expect(page.locator('#voice-wake-off')).toBeVisible();
+  // Ambient speech that does not contain the wake phrase produces zero /api/speech/transcribe requests (even past idle timeout).
+  await page.evaluate(() => {
+    const w = window as any; w.wakeNextText = 'just talking about my desk later';
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await page.clock.runFor(35_000);
+  expect(posts).toHaveLength(postsBeforeWake);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  // 2) Speaking only "Hey Dezk" with no follow-up command times out cleanly without calling /api/speech/transcribe.
+  await page.evaluate(() => {
+    const w = window as any; w.wakeNextText = 'Hey desk.'; w.cueTones = [];
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(status).toContainText('Listening · pause when you are done');
+  expect(await page.evaluate(() => (window as any).cueTones)).toEqual([587.33, 880]);
+  await page.clock.runFor(5200);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  expect(posts).toHaveLength(postsBeforeWake);
+  // 3) Wake phrase + command captures only the command, submits to /api/speech/transcribe, and returns to standby after reply.
+  await input.fill('');
+  answers.push({status: 200, body: {text: 'Hey Dezk, check my calendar'}});
+  await page.evaluate(() => {
+    const w = window as any; w.wakeNextText = 'Hey desk, check my calendar';
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('check my calendar');
+  expect(posts).toHaveLength(postsBeforeWake + 1);
+  // Reply completes and finishes reading; returns to wake-word standby instead of unguarded recording.
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(12), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(12), state: 'completed', outcome: 'completed', chunks: ['You are free at noon.']}]);
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  // 4) Revoking mic permission (track.onended), hiding tab, or Turn off stops all tracks and terminates the worker.
+  await expect.poll(() => page.evaluate(() => typeof (window as any).lastTracks[0]?.onended)).toBe('function');
+  await page.evaluate(() => { (window as any).vadMessages = []; (window as any).lastTracks[0].onended?.(); });
+  await expect(status).toContainText('Wake-word standby is off: microphone access ended.');
+  await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
+  expect(await page.evaluate(() => (window as any).opened - (window as any).tracksStopped)).toBe(0);
+  await input.fill('/voice wake on'); await input.press('Enter');
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  await page.evaluate(() => { (window as any).vadMessages = []; (window as any).hiddenPage = true; document.dispatchEvent(new Event('visibilitychange')); });
+  await expect(status).toContainText('Wake-word standby is off: Dezk went to the background.');
+  await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
+  expect(await page.evaluate(() => (window as any).opened - (window as any).tracksStopped)).toBe(0);
+  await page.evaluate(() => { (window as any).hiddenPage = false; });
+  // 5) Company wake-word policy off refuses activation and stops active standby immediately.
+  await input.fill('/voice wake on'); await input.press('Enter');
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  await page.evaluate(() => { (window as any).vadMessages = []; (window as any).PlatformChatView.setWakeWordPolicy(false); });
+  await expect(status).toContainText('Wake-word standby is off: disabled by your company.');
+  await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
+  await input.fill('/voice wake on'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Wake-word standby is off for your company');
+  await page.evaluate(() => (window as any).PlatformChatView.setWakeWordPolicy(true));
 });
 
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {

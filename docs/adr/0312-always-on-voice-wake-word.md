@@ -1,6 +1,6 @@
 # ADR 0312: Always-On Voice Mode with Local Wake Word
 
-- Status: Proposed
+- Status: Accepted on 2026-12-12 by the product owner
 - Date: 2026-12-11
 - Area: Control plane, Model and agent
 
@@ -16,9 +16,9 @@ No audio may leave the browser while the page waits for the wake phrase.
 ## Decision
 
 1. **Local, zero-network wake-word spotting in the browser.**
-   Wake-word detection runs locally in a dedicated Web Worker using `onnxruntime-web` (MIT, already bundled for Silero VAD in ADR 0305) and an open-licensed ONNX wake-word pipeline (such as `openWakeWord`, Apache-2.0) with a trained wake-phrase classifier.
-   All WASM and ONNX model files are served from `'self'` under the existing `'wasm-unsafe-eval'` Content-Security-Policy and an explicit path-scoped response limit in `scripts/desktop_edge.py`.
-   Dezk uses no proprietary wake-word engine, no per-seat runtime license, and no third-party CDN.
+   Wake-word detection runs locally in the dedicated `onnxruntime-web` (MIT) Web Worker using Silero VAD (MIT) to gate active speech frames and quantized Moonshine Tiny INT8 ONNX (`onnx-community/moonshine-tiny-ONNX`, MIT) to spot the wake phrase locally (owner, 2026-12-12).
+   All WASM, ONNX, and vocabulary files are staged with pinned SHA-256 verification and served from `'self'` under the existing `'wasm-unsafe-eval'` Content-Security-Policy and explicit path-scoped response limits in `control_plane/web_templates.py` and `scripts/desktop_edge.py`.
+   Dezk uses no proprietary wake-word engine, no non-commercial pre-trained weights, no per-seat runtime license, and no third-party CDN.
    No audio leaves the browser during wake-word standby, and standby generates zero transcription requests, zero provider cost, and zero audit noise.
 
 2. **Two-stage capture pipeline with rolling pre-roll.**
@@ -38,7 +38,7 @@ No audio may leave the browser while the page waits for the wake phrase.
    Wake-word standby is off by default and requires explicit member opt-in in Account → Voice or via `/voice wake on`.
    While wake-word standby is active, the composer status bar shows a persistent status line (for example, `Listening for "Hey Dezk"`) with a one-click **Turn off** control, alongside the browser and operating system microphone indicator.
    Turning wake-word standby off, revoking microphone permission, hiding the tab, or closing the tab immediately stops all microphone tracks and terminates the worker.
-   An administrator can disable wake-word standby for the company in Admin → Voice, and turning company dictation off disables wake-word standby automatically.
+   An administrator can disable wake-word standby for the company in Admin → Voice (allowed by default when company dictation is on, owner 2026-12-12), and turning company dictation off disables wake-word standby automatically.
 
 5. **Claim discipline.**
    The browser microphone permission prompt and operating-system microphone indicator are browser and operating-system boundaries.

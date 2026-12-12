@@ -1,6 +1,7 @@
 import {defineConfig} from 'vite';
 import {copyFileSync, mkdirSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {stageWakeModels} from './stage-wake-models.mjs';
 
 /* Voice barge-in Silero VAD worker, AudioWorklet processor, and local WASM/ONNX assets (ADR 0305).
  * Built as lazy ES modules under chat-assets/vad/ so normal chat loads pay zero bytes until
@@ -27,7 +28,7 @@ export default defineConfig({
       },
     },
   },
-  plugins: [{name: 'vad-assets', writeBundle(_, bundle) {
+  plugins: [{name: 'vad-assets', async writeBundle(_, bundle) {
     const entries: Record<string, string> = {};
     for (const asset of Object.values(bundle)) {
       if (asset.type === 'chunk' && asset.isEntry) entries[asset.name] = asset.fileName;
@@ -39,6 +40,7 @@ export default defineConfig({
     copyFileSync(resolve(ortDist, 'ort-wasm-simd-threaded.mjs'), resolve(vadDir, 'ort-wasm-simd-threaded.mjs'));
     copyFileSync(resolve(ortDist, 'ort-wasm-simd-threaded.wasm'), resolve(vadDir, 'ort-wasm-simd-threaded.wasm'));
     copyFileSync(resolve(vadDist, 'silero_vad_v5.onnx'), resolve(vadDir, 'silero_vad_v5.onnx'));
+    await stageWakeModels();
     mkdirSync(resolve(VAD_ENTRY, '..'), {recursive: true});
     writeFileSync(VAD_ENTRY, JSON.stringify({worker: entries.worker, worklet: entries.worklet, dir: 'vad/'}) + '\n');
   }}],

@@ -233,7 +233,7 @@ export {startApp} from './app';
 export {setPagesAllowed} from './page-preview';
 // ADR 0305: the shell's company browser voice setting; app.tsx sets it at start.
 export {setReadAloudCompany, mountReadAloudSettings} from './read-aloud';
-export {setDictation, mountDictationSettings} from './dictation';
+export {setDictation, setWakeWordPolicy, mountDictationSettings} from './dictation';
 export {mountVoiceSettings} from './voice-settings';
 export {mountAlertCenter} from './alert-center';
 export {mountAlertSettings} from './alert-settings';

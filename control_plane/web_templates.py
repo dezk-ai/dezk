@@ -178,12 +178,15 @@ PUBLIC_TYPES = {'.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg
                 '.ttf': 'font/ttf'}
 FONT_LICENSES = frozenset({'tenancy/operator-fonts/plex-OFL.txt', 'tenancy/operator-fonts/jetbrains-OFL.txt',
                            'tenancy/operator-fonts/noto-OFL.txt'})
-# Exact lazy-loaded voice barge-in VAD assets (ADR 0305, 2026-12-11): named explicitly so
+# Exact lazy-loaded voice barge-in VAD and wake-word assets (ADR 0305, ADR 0312): named explicitly so
 # general static assets keep the 2 MiB and PUBLIC_TYPES bounds.
 VAD_ASSETS = {
     'tenancy/chat-assets/vad/ort-wasm-simd-threaded.mjs': ('text/javascript', 256 * 1024, None),
     'tenancy/chat-assets/vad/ort-wasm-simd-threaded.wasm': ('application/wasm', 20 * 1024 * 1024, b'\x00asm'),
     'tenancy/chat-assets/vad/silero_vad_v5.onnx': ('application/octet-stream', 4 * 1024 * 1024, None),
+    'tenancy/chat-assets/vad/moonshine-tiny-encoder-int8.onnx': ('application/octet-stream', 10 * 1024 * 1024, None),
+    'tenancy/chat-assets/vad/moonshine-tiny-decoder-int8.onnx': ('application/octet-stream', 24 * 1024 * 1024, None),
+    'tenancy/chat-assets/vad/moonshine-vocab.json': ('application/json', 1024 * 1024, None),
 }
 
 

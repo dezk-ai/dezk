@@ -294,20 +294,23 @@ class BootstrapTests(TestCase):
         voice = lambda: self.bootstrap()[1]['shell']['voice']
         save = lambda value, client=self.client: client.post(
             reverse('company-voice-settings'), json.dumps({'browser_voices': value}), content_type='application/json')
-        self.assertEqual(voice(), {'browser_voices': 'local_and_online', 'dictation': False, 'provider_voice': False})
+        self.assertEqual(voice(), {'browser_voices': 'local_and_online', 'dictation': False,
+                                   'provider_voice': False, 'wake_word': False})
         plain = Client()
         plain.force_login(Membership.objects.create(user=User.objects.create_user(username='bob'),
                                                     organization=self.company).user)
         self.assertEqual(save('off', plain).status_code, 404)
         self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice'],
-                         {'browser_voices': 'local_and_online', 'dictation': False, 'provider_voice': False})
+                         {'browser_voices': 'local_and_online', 'dictation': False,
+                          'provider_voice': False, 'wake_word': False})
         self.assertIn('voice', self.bootstrap()[1]['snapshots'])
         self.assertEqual(save('everything').status_code, 400)
         for value in ('local_only', 'off', 'local_and_online', 'off'):
             with self.subTest(browser_voices=value):
                 response = save(value)
                 self.assertEqual((response.status_code, response.json()['browser_voices']), (200, value))
-                self.assertEqual(voice(), {'browser_voices': value, 'dictation': False, 'provider_voice': False})
+                self.assertEqual(voice(), {'browser_voices': value, 'dictation': False,
+                                           'provider_voice': False, 'wake_word': False})
         from .voice_settings import browser_voices
         self.assertEqual(browser_voices(self.stranger.organization_id), 'local_and_online')
         self.check_dictation(plain, voice)
@@ -374,7 +377,15 @@ class BootstrapTests(TestCase):
             self.assertEqual((response.status_code, response.json()['base_url'], response.json()['working']),
                              (200, OPENAI_API_BASE, True))
             self.assertEqual(voice()['dictation'], True)
+            self.assertEqual(voice()['wake_word'], True)
             self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice']['dictation'], True)
+            self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice']['wake_word'], True)
+            # ADR 0312: an administrator can disable wake-word standby for the company, and re-allow it.
+            self.assertEqual(settings_of(wake_word='yes').status_code, 400)
+            self.assertEqual(plain.post(reverse('company-voice-settings'), json.dumps({'wake_word': False}),
+                                        content_type='application/json').status_code, 404)
+            self.assertEqual((settings_of(wake_word=False).status_code, voice()['wake_word']), (200, False))
+            self.assertEqual((settings_of(wake_word=True).status_code, voice()['wake_word']), (200, True))
             # The clip is bounded and must be the container it says, all before any audit or registry call.
             for args, status in (({'kind': 'audio/ogg'}, 415), ({'seconds': '121.5'}, 413), ({'seconds': 'nan'}, 413),
                                  ({'seconds': 'x'}, 400), ({'body': b'RIFF....WAVE'}, 400),
