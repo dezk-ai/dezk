@@ -2270,11 +2270,11 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(5200);
   await expect(status).toContainText('Listening for "Hey Dezk"');
   expect(posts).toHaveLength(postsBeforeWake);
-  // 3) Wake phrase + command captures only the command, submits to /api/speech/transcribe, and returns to standby after reply.
+  // 3) Wake phrase + command (including comma-punctuated ASR output) captures only the command, submits to /api/speech/transcribe, and returns to standby after reply.
   await input.fill('');
-  answers.push({status: 200, body: {text: 'Hey Dezk, check my calendar'}});
+  answers.push({status: 200, body: {text: 'Hey, Dezk, check my calendar'}});
   await page.evaluate(() => {
-    const w = window as any; w.wakeNextText = 'Hey desk, check my calendar';
+    const w = window as any; w.wakeNextText = 'Hey, desk, check my calendar';
     for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
   });
   await page.clock.runFor(600);
