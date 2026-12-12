@@ -892,8 +892,8 @@ class RegistryTestActionTests(TestCase):
         company's speech endpoint; the registry resolves the key under `speech.speak`, posts JSON to /v1/audio/speech
         with a bearer key, and answers MP3 audio or a fixed failure class. The speech text follows the page's rules."""
         from .speech_output import (MAX_AUDIO_BYTES, PART_CHARS, STREAM_PART_CHARS, answer_checked, reply_text, speak,
-                                    speech_parts, speech_text, spoken_seconds, streaming_reply_text,
-                                    streaming_speech_parts)
+                                    speech_parts, speech_text, spoken_seconds, stable_streaming_markdown,
+                                    streaming_reply_text, streaming_speech_parts)
         # The page's own example reply (frontend/tests/chat.spec.ts) gives the same speech text here.
         reply = ('Your **Q3 invoice run** finished:\n\n```python\ntotal += Decimal(row["amount"])\n```\n\n~~~sh\n'
                  'rm -rf build_dir\n~~~\n\n| Region | Orders |\n|---|---|\n| North | 1,204 |\n\nSaved as '
@@ -928,6 +928,20 @@ class RegistryTestActionTests(TestCase):
         # Linear-time scanning handles pathological punctuation runs and unpunctuated tails without stalling.
         self.assertEqual(streaming_speech_parts('.' * 4000, final=False)[0], '.' * STREAM_PART_CHARS)
         self.assertTrue(len(streaming_speech_parts('word ' * 200, final=False)) >= 4)
+        # Unclosed Markdown constructs (long image alt text, inline code, tables) stay buffered until closed
+        # so completing them never removes already-emitted speech text or shifts later part indices.
+        long_alt = 'chart description ' * 20
+        md_mid = f'Here is the opening summary with enough words to speak now. Look: ![{long_alt}'
+        md_done = (f'{md_mid}](https://example.com/chart.png) '
+                   'Now the closing summary explains the result clearly.')
+        parts_mid = streaming_speech_parts(speech_text(stable_streaming_markdown(md_mid)), final=False)
+        parts_done = streaming_speech_parts(speech_text(md_done), final=True)
+        self.assertEqual(parts_mid, ['Here is the opening summary with enough words to speak now.'])
+        self.assertEqual(parts_done[:len(parts_mid)], parts_mid)
+        self.assertNotIn('chart description', ' '.join(parts_mid))
+        self.assertIn('closing summary explains the result clearly', ' '.join(parts_done))
+        self.assertEqual(stable_streaming_markdown('Intro.\n| Col A | Col B'), 'Intro.\n')
+        self.assertEqual(stable_streaming_markdown('Intro `reports/very_long_path'), 'Intro ')
         # Only a completed or unverified reply is spoken, without the draft the agent set aside.
         self.assertEqual([reply_text(turn) for turn in ({'outcome': 'completed', 'chunks': ['draft ', 'Answer.'], 'set_aside': 1},
                                                        {'outcome': 'incomplete', 'chunks': ['Working.']}, None)],
