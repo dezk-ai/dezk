@@ -191,8 +191,8 @@ setCommandHandler('voice', async (argument = '') => {
     const next = parseToggle(parts[1], interruptsReading(), 'Use /voice interrupt on or /voice interrupt off.');
     setInterruptsReading(next);
     return done(next
-      ? 'Talk-back interruption is on. Speaking in voice mode stops read-aloud and records your message.'
-      : 'Talk-back interruption is off. Voice mode waits until read-aloud finishes.');
+      ? 'Talk-back interruption is on. Speaking in voice mode stops the active reply and records your message.'
+      : 'Talk-back interruption is off. Voice mode waits until the reply finishes.');
   }
   if (sub === 'stop' || sub === 'mute' || sub === 'quiet') {
     stopReading(true);
@@ -311,8 +311,10 @@ async function transcribe(blob: Blob, seconds: number): Promise<string> {
  * the message box text, `attached` its files, and `onSend` sends it: with send on release, words that went into an
  * empty box are sent after SEND_DELAY_MS, unless the member changes the text or the files, selects Edit, turns the
  * choice off, or dictation goes away first. */
-export function MicButton({disabled, draft, onText, text, attached, onSend}: {disabled: boolean; draft: number;
-  onText: (text: string) => void; text: string; attached: unknown; onSend: () => void}) {
+export function MicButton({disabled, draft, onText, text, attached, onSend, turnRunning = false, onInterrupt}: {
+  disabled: boolean; draft: number; onText: (text: string) => void; text: string; attached: unknown;
+  onSend: () => void; turnRunning?: boolean; onInterrupt?: () => void;
+}) {
   useSyncExternalStore(subscribe, () => version);
   const [state, setState] = useState<State>({phase: 'idle'});
   const recorder = useRef<MediaRecorder | null>(null), started = useRef(0), timer = useRef(0), held = useRef(false);
@@ -330,9 +332,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
   const sends = useSendsDictation();
   const interrupt = useInterruptsReading();
   const voiceRead = useVoiceReadState();
-  // The newest render's send and box: the wait sends what the composer holds at its end, never an older copy.
-  const latest = useRef({onSend, disabled});
-  latest.current = {onSend, disabled};
+  // The newest render's send, interrupt and box: callbacks act on the latest state, never an older copy.
+  const latest = useRef({onSend, disabled, onInterrupt});
+  latest.current = {onSend, disabled, onInterrupt};
   shown.current = draft;
   const available = enabled && dictationSupported();
 
@@ -556,9 +558,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
       terminateVadWorker();
     }
   }, [mode]);
-  // Voice barge-in: monitor with local Silero VAD during read-aloud when voice mode and interrupt are on.
+  // Voice barge-in: monitor with local Silero VAD during read-aloud or an in-flight turn when voice mode and interrupt are on.
   useEffect(() => {
-    const wantBarge = mode && available && interrupt && voiceRead.speaking && !document.hidden && !disabled
+    const wantBarge = mode && available && interrupt && (voiceRead.speaking || turnRunning) && !document.hidden && !disabled
       && state.phase === 'idle' && !recorder.current && bargeInSupported();
     if (!wantBarge) {
       if (barge.current && !barge.current.isCapturing()) cancelBarge();
@@ -574,8 +576,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
         listening.current = true;
         drop.current = false;
         ended = '';
-        stopReading(false);
+        stopReading(false, true);
         holdReading(true);
+        latest.current.onInterrupt?.();
         setState({phase: 'recording', seconds: 0});
       },
       onTick: seconds => setState(current => current.phase === 'recording' ? {...current, seconds} : current),
@@ -596,10 +599,10 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
       },
     });
     barge.current = session;
-  }, [mode, available, interrupt, voiceRead.speaking, disabled, state.phase]);
+  }, [mode, available, interrupt, voiceRead.speaking, turnRunning, disabled, state.phase]);
   useEffect(() => {
     if (!mode || !available || !armed.current || document.hidden || disabled || state.phase === 'sending' || state.phase === 'recording'
-      || state.phase === 'pending' || voiceRead.speaking
+      || state.phase === 'pending' || voiceRead.speaking || turnRunning
       || recorder.current || barge.current?.isCapturing()) return;
     armed.current = false;
     void start(true);
@@ -610,6 +613,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend}: {di
     : state.phase === 'sending' ? 'Turning speech into text…' : state.phase === 'notice' ? state.text
     : state.phase === 'pending' ? `Sending in ${state.seconds} s`
     : mode ? (voiceRead.speaking && interrupt && bargeInSupported() ? 'Reading · speak to interrupt'
+      : turnRunning && interrupt && bargeInSupported() ? 'Working · speak to interrupt'
       : voiceRead.auto ? 'Voice mode · the microphone listens again after the reply' : 'Voice mode · read-back is off')
     : voiceRead.speaking ? 'Reading reply aloud' : ended;
   return <>
@@ -650,7 +654,7 @@ export function DictationSettings() {
     <h4 id="dictation-settings-title">Dictation</h4>
     <label className="check"><input type="checkbox" id="voice-interrupt" checked={interrupt}
       onChange={event => setInterruptsReading(event.target.checked)}/>
-      <span>Interrupt talk-back by speaking<small className="muted"> · in voice mode, speaking stops read-aloud and records your message (works best with company voice or headphones)</small></span></label>
+      <span>Interrupt talk-back by speaking<small className="muted"> · in voice mode, speaking stops the active reply and read-aloud and records your message (works best with company voice or headphones)</small></span></label>
     <label className="check"><input type="checkbox" id="dictation-send" checked={send}
       onChange={event => setSendsDictation(event.target.checked)}/>
       <span>Send dictation when I release<small className="muted"> · words that go into an empty message box send after {formatDuration(sendDelay)}; Edit or typing stops the send</small></span></label>

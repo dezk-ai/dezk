@@ -1,6 +1,6 @@
 # ADR 0305: Voice Dictation on the Host and Read-Aloud in the Browser
 
-- Status: Accepted on 2026-12-09 by the product owner; the owner answered its open decisions on 2026-12-05 (section "Owner decisions"), and amended by the owner decisions of 2026-12-06 (section "Owner decisions of 2026-12-06")
+- Status: Accepted on 2026-12-09 by the product owner; the owner answered its open decisions on 2026-12-05 (section "Owner decisions"), and amended by the owner decisions of 2026-12-06, 2026-12-11 and 2026-12-12
 - Implementation: slices 1 and 2 are merged; slice 3 is dropped (owner, 2026-12-10); slice 4 is not built (section "Slices")
 - Date: 2026-12-05
 - Decision owners: Product owner, model and agent lane, control plane lane
@@ -335,7 +335,8 @@ In voice mode (`/voice`), a member can interrupt talk-back by speaking.
 
 - Talk-back interruption is on by default in voice mode.
   A member can turn it off in Account settings or with `/voice interrupt off`.
-- Speaking during read-aloud interrupts read-aloud only; it does not cancel an in-flight agent run.
+- Speaking during read-aloud or an in-flight turn stops read-aloud and cancels the active in-flight turn in the open conversation through the existing cancel route (amended by the owner on 2026-12-12; previously read-aloud only).
+  Suppressed interrupted turns do not resume read-aloud or re-arm voice mode when their canceled state arrives.
 - A lazy-loaded local Web Worker runs Silero VAD (MIT) via single-threaded `onnxruntime-web` (MIT) with all WASM and model assets served from `'self'`.
   The default page `Content-Security-Policy` adds `'wasm-unsafe-eval'` to `script-src` while keeping JavaScript `eval()` blocked.
 - For the company voice, playback routes through a local `RTCPeerConnection` loopback and a `GainNode` so browser acoustic echo cancellation receives a clean reference signal and can duck playback while confirming speech.

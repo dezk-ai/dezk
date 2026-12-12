@@ -1517,9 +1517,10 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     await route.fulfill({status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body)});
   });
   await page.evaluate(() => {
-    const w = window as any; w.sent = []; w.spoken = [];
+    const w = window as any; w.sent = []; w.spoken = []; w.stopCalls = 0;
     w.composer = w.PlatformChatView.mountComposer(document.querySelector('#chat-form'), {
       submit: async (text: string, files?: File[], spoken?: boolean) => { w.sent.push(text); w.spoken.push(spoken === true); return true; }, create: async () => {}, error: () => {},
+      stop: async () => { w.stopCalls++; },
       typed: (text: string, spoken: boolean) => { w.typed = [text, spoken]; },
     });
     w.composer.setAvailability({disabled: false, canCreate: true});
@@ -2065,26 +2066,30 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(600);
   await page.evaluate(() => { (window as any).level = 0; });
   await page.clock.runFor(2200);
-  // Reply completes and starts read-aloud; barge-in monitor opens and shows speak-to-interrupt status.
-  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
-    [{...turn(7), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(7), state: 'completed', outcome: 'completed', chunks: ['Long reply to interrupt.']}]);
+  // Reply streams while the turn is still running; barge-in stops read-aloud AND cancels the running turn.
+  await page.evaluate(running => {
+    (window as any).composer.setAvailability({running: 'admitted'});
+    (window as any).view.update('one', [running], false);
+  }, {...turn(7), state: 'admitted', outcome: 'incomplete', chunks: ['Long reply to interrupt while the turn is still running. More words are still arriving']});
   await expect(status).toContainText('Reading · speak to interrupt');
   await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('reset'))).toBe(true);
   const cancelsBeforeBarge = await page.evaluate(() => (window as any).cancels);
-  // Speech during the 350 ms startup grace window does NOT interrupt.
+  const stopsBeforeBarge = await page.evaluate(() => (window as any).stopCalls);
+  // Speech during the 350 ms startup grace window does NOT interrupt or cancel the turn.
   await page.evaluate(() => {
     const worker = (window as any).vadWorker;
     for (let i = 0; i < 10; i++) worker.onmessage({data: {type: 'prob', p: 0.95, rms: 0.2, neural: true}});
   });
-  expect(await page.evaluate(() => (window as any).cancels)).toBe(cancelsBeforeBarge);
+  expect(await page.evaluate(() => [(window as any).cancels, (window as any).stopCalls])).toEqual([cancelsBeforeBarge, stopsBeforeBarge]);
   await expect(status).toContainText('Reading · speak to interrupt');
-  // After the grace window, 7 sustained speech frames confirm barge-in, stop read-aloud and switch to Listening.
+  // After the grace window, 7 sustained speech frames confirm barge-in, stop read-aloud, cancel the turn and switch to Listening.
   await page.clock.runFor(400);
   await page.evaluate(() => {
     const worker = (window as any).vadWorker;
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
   expect(await page.evaluate(() => (window as any).cancels)).toBeGreaterThan(cancelsBeforeBarge);
+  expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeBarge + 1);
   await expect(status).toContainText('Listening · pause when you are done');
   // Silence past pauseSeconds() (2 s) ends capture and posts an audio/wav RIFF clip to /api/speech/transcribe.
   await input.fill('');
@@ -2094,6 +2099,39 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(input).toHaveValue('hold on stop there');
   expect(posts.at(-1)?.type).toBe('audio/wav');
   expect(posts.at(-1)?.body).toEqual([0x52, 0x49, 0x46, 0x46]);
+  // When the canceled turn finishes transitioning, it neither speaks nor spuriously re-arms the microphone.
+  const openedAfterCancel = await page.evaluate(() => (window as any).opened);
+  await page.evaluate(canceled => {
+    (window as any).composer.setAvailability({running: null});
+    (window as any).view.update('one', [canceled], false);
+  }, {...turn(7), state: 'canceled', outcome: 'incomplete', chunks: ['Long reply to interrupt while the turn is still running.']});
+  await page.clock.runFor(300);
+  expect(await page.evaluate(() => (window as any).opened)).toBe(openedAfterCancel);
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  // Barge-in also works while a turn is running silently (before read-aloud starts): shows Working and cancels the turn.
+  const stopsBeforeSilent = await page.evaluate(() => (window as any).stopCalls);
+  await page.evaluate(running => {
+    (window as any).vadMessages = [];
+    (window as any).composer.setAvailability({running: 'admitted'});
+    (window as any).view.update('one', [running], false);
+  }, {...turn(11), state: 'admitted', outcome: 'incomplete', chunks: ['…']});
+  await expect(status).toContainText('Working · speak to interrupt');
+  await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('reset'))).toBe(true);
+  await page.evaluate(() => {
+    const worker = (window as any).vadWorker;
+    for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
+  });
+  expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeSilent + 1);
+  await expect(status).toContainText('Listening · pause when you are done');
+  await input.fill('');
+  answers.push({status: 200, body: {text: 'check staging instead'}});
+  await page.clock.runFor(2200);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('check staging instead');
+  await page.evaluate(canceled => {
+    (window as any).composer.setAvailability({running: null});
+    (window as any).view.update('one', [canceled], false);
+  }, {...turn(11), state: 'canceled', outcome: 'incomplete', chunks: ['…']});
   // Turning voice mode off mid-barge-in capture resets the recording state, drops the clip, and releases holdReading.
   const postsBeforeCancel = posts.length;
   await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },

@@ -102,6 +102,14 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   // ADR 0305: counts the drafts that the page swaps in (`show`), so a dictation stays with its own draft.
   const [shown, setShown] = useState(0);
   const [stopping, setStopping] = useState(false);
+  const stoppingRef = useRef(false);
+  async function stopTurn() {
+    if (!running || running === 'canceling' || offline || stoppingRef.current || !actions.stop) return;
+    stoppingRef.current = true; setStopping(true);
+    try { await actions.stop(); }
+    catch (error) { actions.error(error instanceof Error && error.message ? error.message : 'The turn could not be stopped.'); }
+    finally { stoppingRef.current = false; setStopping(false); }
+  }
   const [files, setFiles] = useState<File[]>([]), [dropping, setDropping] = useState(false);
   const current = useRef<File[]>([]);
   current.current = files;
@@ -523,15 +531,18 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         </span>}
         {/* ADR 0305: the transcript joins the draft for review. With the member's send on release it is sent after a
             wait. A transcript that reads as a command waits for Send (ADR 0202). */}
-        <MicButton disabled={disabled || busy || offline} draft={shown} text={text} attached={files} onText={spoken => {
-          const before = draft.current.trimEnd();
-          dictated.current = true; change(before ? before + ' ' + spoken : spoken); input.current?.focus();
-        }} onSend={() => {
-          const value = draft.current;
-          if (commandRunning.current || !value.trim()) return;
-          primeSpeech(); setNotice(null); recall.current = null;
-          void submit(value, value, dictated.current).then(sent => { if (sent) rememberSent(value); });
-        }}/>
+        <MicButton disabled={disabled || busy || offline} draft={shown} text={text} attached={files}
+          turnRunning={Boolean((running === 'queued' || running === 'admitted') && actions.stop)}
+          onInterrupt={() => { void stopTurn(); }}
+          onText={spoken => {
+            const before = draft.current.trimEnd();
+            dictated.current = true; change(before ? before + ' ' + spoken : spoken); input.current?.focus();
+          }} onSend={() => {
+            const value = draft.current;
+            if (commandRunning.current || !value.trim()) return;
+            primeSpeech(); setNotice(null); recall.current = null;
+            void submit(value, value, dictated.current).then(sent => { if (sent) rememberSent(value); });
+          }}/>
         {/* While a turn runs, Stop morphs in place of Send. If the user types a follow-up,
             Stop stays beside Send; Enter never stops a turn. */}
         <span className="promptbar-actions">
@@ -539,12 +550,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
             disabled={offline || stopping || running === 'canceling'}
             title="Stop the running turn" aria-label={running === 'canceling' || stopping ? 'Stopping…' : 'Stop'}
             onMouseDown={event => event.preventDefault()}
-            onClick={async () => {
-              setStopping(true);
-              try { await actions.stop!(); }
-              catch (error) { actions.error(error instanceof Error && error.message ? error.message : 'The turn could not be stopped.'); }
-              finally { setStopping(false); }
-            }}>
+            onClick={() => { void stopTurn(); }}>
             <svg className="action-stop-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <rect x="4" y="4" width="16" height="16" rx="2.8" fill="currentColor"/>
             </svg>
@@ -558,12 +564,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
               aria-label={isStop ? (running === 'canceling' || stopping ? 'Stopping…' : 'Stop') : 'Send'}
               disabled={isStop ? stopDisabled : !canSend}
               onMouseDown={isStop ? event => event.preventDefault() : undefined}
-              onClick={isStop ? async () => {
-                setStopping(true);
-                try { await actions.stop!(); }
-                catch (error) { actions.error(error instanceof Error && error.message ? error.message : 'The turn could not be stopped.'); }
-                finally { setStopping(false); }
-              } : undefined}>
+              onClick={isStop ? () => { void stopTurn(); } : undefined}>
               <svg className="action-send-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
                 <path d="M21.5 2.5L10.5 13.5M21.5 2.5l-7 19-4-8-8-4 19-7z"/>
               </svg>
