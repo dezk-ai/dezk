@@ -1336,12 +1336,30 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     Object.defineProperty(window, 'speechSynthesis', {value: {speaking: true, pending: false, getVoices: () => voices,
       addEventListener() {}, speak(u: any) { if (u.text) { w.spoken.push(u.text); w.utterances.push(u); } }, cancel() { w.cancels++; }}});
     // Voice mode's level meter: `level` is what the microphone hears now.
-    w.utterances = []; w.level = 0; w.contexts = 0; w.meterFails = false; w.hiddenPage = false;
+    w.utterances = []; w.level = 0; w.contexts = 0; w.meterFails = false; w.hiddenPage = false; w.cueTones = [];
     Object.defineProperty(document, 'hidden', {configurable: true, get: () => w.hiddenPage});
     w.AudioContext = class {
+      currentTime = 0; state = 'running'; destination = {};
       constructor() { if (w.meterFails) throw new Error('no audio'); w.contexts++; }
       createAnalyser() { return {fftSize: 32, getFloatTimeDomainData(samples: Float32Array) { samples.fill(w.level); }}; }
       createMediaStreamSource() { return {connect() {}}; }
+      createOscillator() {
+        let freq = 0;
+        const osc: any = {
+          type: 'sine', onended: null,
+          frequency: {setValueAtTime(v: number) { freq = v; }},
+          connect() {}, disconnect() {},
+          start() { w.cueTones.push(freq); },
+          stop() { window.setTimeout(() => osc.onended?.(), 150); },
+        };
+        return osc;
+      }
+      createGain() {
+        return {
+          gain: {setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}},
+          connect() {}, disconnect() {},
+        };
+      }
       close() { w.contexts--; return Promise.resolve(); }
     };
     w.SpeechSynthesisUtterance = class { text: string; voice = null; lang = ''; rate = 1; onend = null; onerror = null; constructor(text: string) { this.text = text; } };
@@ -1686,6 +1704,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(2100);
   await expect.poll(sent).toEqual([...(await sent()).slice(0, already), 'book the meeting room']);
   await expect(input).toHaveValue('');
+  // Voice mode is off: sending dictated text plays no acknowledgment cue.
+  expect(await page.evaluate(() => (window as any).cueTones)).toEqual([]);
   // Edit, typing, or typed text before the words stop the send: the words wait for Send.
   await dictate('call the bank');
   await expect(status).toContainText('Sending in');
@@ -1742,11 +1762,15 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(2100);
   await expect.poll(async () => (await sent()).slice(already + 1)).toEqual(['what is the weather']);
   await expect(input).toHaveValue('');
+  // Voice mode plays a short synthesized cue on send and closes its AudioContext right after.
+  await page.clock.runFor(200);
+  expect(await page.evaluate(() => [(window as any).cueTones, (window as any).contexts])).toEqual([[987.77, 1975.53], 0]);
   await input.fill('/voice'); await input.press('Enter');
   // The host tells the model that a dictated message was spoken; a typed one is not (dev, 2026-12-07).
   await input.fill('typed words'); await input.press('Enter');
   await expect.poll(async () => (await sent()).slice(already)).toEqual(['book the meeting room', 'what is the weather', 'typed words']);
   expect(await page.evaluate(() => (window as any).spoken.slice(-3))).toEqual([true, true, false]);
+  expect(await page.evaluate(() => (window as any).cueTones)).toEqual([987.77, 1975.53]);
   // The page keeps the mark with the draft it saves and restores. A correction keeps the mark; a replacement of the
   // whole draft is typed.
   await choice.uncheck();
