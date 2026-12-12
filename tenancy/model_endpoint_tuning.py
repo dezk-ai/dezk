@@ -55,11 +55,20 @@ def _known_output_limit(model):
     return KNOWN_OUTPUT_LIMITS[max(matches, key=len)]
 
 
-def tuning_config_fingerprint(record, *, digest=''):
-    """Deterministic SHA-256 of non-tunable model settings that affect tuning validity.
+def probe_output_cap(record):
+    """Output token cap that tuning probes send for ``record``."""
+    from .model_endpoints import effort_choices
+    limit = TUNING_THINKING_OUTPUT_LIMIT if effort_choices(record) else TUNING_NON_THINKING_OUTPUT_LIMIT
+    return min(record.max_output_tokens, limit)
+
+
+def tuning_config_fingerprint(record, *, digest='', output_cap=None):
+    """Deterministic SHA-256 of model settings that affect tuning validity.
 
     Excludes display name, enabled state, key version, and the closed TUNABLE_FIELDS so
     renaming, toggling, key rotation, or applying tuning recommendations keeps the model tuned.
+    The effective probe output cap is included because the probes ran with it; ``output_cap``
+    overrides it when an applied tuning recommendation changed ``max_output_tokens``.
     """
     payload = {
         'base_url': record.base_url,
@@ -70,6 +79,7 @@ def tuning_config_fingerprint(record, *, digest=''):
         'family': record.family,
         'kind': record.kind,
         'model': record.model,
+        'probe_output_cap': probe_output_cap(record) if output_cap is None else output_cap,
         'prompt_cache': record.prompt_cache,
         'reads_images': record.reads_images,
         'round_limit': record.round_limit,
@@ -303,8 +313,7 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
     run_round = runner or _default_round_runner
     efforts = list(effort_choices(record))
     is_thinking = bool(efforts)
-    output_cap = min(record.max_output_tokens,
-                     TUNING_THINKING_OUTPUT_LIMIT if is_thinking else TUNING_NON_THINKING_OUTPUT_LIMIT)
+    output_cap = probe_output_cap(record)
     is_self_hosted = sampling_kind(record.kind, record.base_url)
 
     started = clock()
@@ -599,7 +608,8 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
         'recommendations': recommendations,
         'advisories': advisories,
         'suite_version': TUNING_SUITE_VERSION,
-        'config_fingerprint': tuning_config_fingerprint(record, digest=digest),
+        'probe_output_cap': output_cap,
+        'config_fingerprint': tuning_config_fingerprint(record, digest=digest, output_cap=output_cap),
     }
 
 
@@ -675,7 +685,15 @@ def endpoint_tuning_state(record, raw_report, *, digest=''):
             'pending_count': 0,
             'suite_version': TUNING_SUITE_VERSION,
         }
-    if raw_report.get('config_fingerprint') != tuning_config_fingerprint(record, digest=digest):
+    # An applied max_output_tokens recommendation changes the probe cap without invalidating the tuning result.
+    applied_cap = None
+    if type(raw_report.get('probe_output_cap')) is int and any(
+            isinstance(item, dict) and item.get('field') == 'max_output_tokens'
+            and item.get('recommended') == record.max_output_tokens
+            for item in raw_report.get('recommendations') or ()):
+        applied_cap = raw_report['probe_output_cap']
+    if raw_report.get('config_fingerprint') != tuning_config_fingerprint(
+            record, digest=digest, output_cap=applied_cap):
         return {
             'status': 'stale',
             'needs_tuning': True,
