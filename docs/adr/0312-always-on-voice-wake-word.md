@@ -37,7 +37,7 @@ No audio may leave the browser while the page waits for the wake phrase.
 4. **Explicit opt-in, visible state, and company policy.**
    Wake-word standby is off by default and requires explicit member opt-in in Account → Voice or via `/voice wake on`.
    While wake-word standby is active, the composer status bar shows a persistent status line (for example, `Listening for "Hey Dezk"`) with a one-click **Turn off** control, alongside the browser and operating system microphone indicator.
-   Turning wake-word standby off, revoking microphone permission, switching away when background listening is off, or closing the tab immediately stops all microphone tracks and terminates the worker.
+   Turning wake-word standby off, revoking microphone permission, hiding the tab, or closing the tab immediately stops all microphone tracks and terminates the worker.
    An administrator can disable wake-word standby for the company in Admin → Voice, and turning company dictation off disables wake-word standby automatically.
 
 5. **Claim discipline.**
@@ -47,7 +47,7 @@ No audio may leave the browser while the page waits for the wake phrase.
 
 ## What this document does not cover
 
-- Background wake-word listening when the browser tab or desktop app is closed.
+- Background or hidden-tab wake-word listening when the tab is hidden or the browser or desktop app is closed.
 - Custom member-recorded or per-company wake phrases; slice 1 ships one default wake phrase evaluated offline for false-accept and false-reject rates.
 - Speaker verification or voice biometrics; any voice near the microphone can trigger the wake phrase while the session is unlocked.
 - Full-duplex realtime speech-to-speech streaming, which remains ADR 0305 slice 4.
@@ -57,6 +57,6 @@ No audio may leave the browser while the page waits for the wake phrase.
 - While wake-word standby is active and the wake phrase has not triggered, ambient audio produces zero requests to `/api/speech/transcribe`.
 - Confirming the wake phrase plays the wake cue, stops active read-aloud, captures the spoken command, submits only the post-wake command to `/api/speech/transcribe`, and returns to wake-word standby after the reply finishes.
 - Speaking only the wake phrase with no follow-up command times out cleanly without calling `/api/speech/transcribe` and returns to wake-word standby.
-- Turning wake-word standby off, hiding the tab (when background listening is off), or revoking microphone permission stops every `MediaStreamTrack` and terminates the worker.
+- Turning wake-word standby off, hiding the tab, or revoking microphone permission stops every `MediaStreamTrack` and terminates the worker.
 - When company dictation or company wake-word policy is off, activation is refused and any active standby session stops immediately.
 - All wake-word WASM and ONNX assets load from `'self'` with zero external requests and pass the edge response-size allowlist test.
