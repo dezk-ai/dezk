@@ -191,6 +191,21 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
     'local:Done.',
   ]);
   await page.evaluate(() => (window as any).finish());
+  // An image description streams before its `](url)`: it is never spoken, and the words after the image are not
+  // skipped when the image completes (Enterprise !7553).
+  const image = 'First sentence with enough words to begin speaking right now. ![' + 'a long description word '.repeat(15);
+  const streamImage = {...turn(10), state: 'admitted', outcome: 'incomplete', chunks: [image]};
+  const beforeImage = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamImage]);
+  await expect.poll(async () => (await said()).slice(beforeImage))
+    .toEqual(['local:First sentence with enough words to begin speaking right now.']);
+  await page.evaluate(() => (window as any).finish());
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamImage, state: 'completed', outcome: 'completed', chunks: [image, '](https://example.com/chart.png) The answer is here.']}]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeImage)).toEqual([
+    'local:First sentence with enough words to begin speaking right now.', 'local:The answer is here.']);
+  await page.evaluate(() => (window as any).finish());
   // Stopping mid-stream suppresses the remaining chunks of that same running turn.
   const streamB = {...turn(6), state: 'admitted', outcome: 'incomplete',
     chunks: ['Here is the first streaming sentence with enough words to begin speaking now. ', 'Next']};

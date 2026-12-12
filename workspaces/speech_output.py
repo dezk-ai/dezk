@@ -107,6 +107,43 @@ def speech_text(markdown):
     return text.strip()
 
 
+def settled_markdown(markdown):
+    """The part of a streaming reply whose speech text can no longer change (``settledMarkdown`` of the chat page).
+    Completing a Markdown construct can remove text that was already there: an image's description goes once its
+    ``](url)`` arrives. So a reply that is still streaming is cut before the first construct that is still open: a
+    link or image without its closing ``)``, and on the last line, which is still being written, inline code, a tag,
+    or bold or strikethrough without their closing marks. The complete reply is spoken as it is."""
+    cut = len(markdown)
+    for match in re.finditer(r'!?\[', markdown):
+        close = markdown.find(']', match.end())
+        linked = close >= 0 and markdown[close + 1:close + 2] == '('
+        if close < 0 or close == len(markdown) - 1 or (linked and markdown.find(')', close + 2) < 0):
+            cut = match.start()
+            break
+    line_start = markdown.rfind('\n') + 1
+    line = markdown[line_start:]
+    tag = line.rfind('<')
+    if tag >= 0 and line.find('>', tag) < 0:
+        cut = min(cut, line_start + tag)
+    for mark in ('`', '**', '~~'):
+        found, at = [], line.find(mark)
+        while at >= 0:
+            found.append(at)
+            at = line.find(mark, at + len(mark))
+        if len(found) % 2:
+            cut = min(cut, line_start + found[-1])
+    return markdown[:cut]
+
+
+def streaming_speech_text(markdown, final):
+    """The speech text of a reply that may still be streaming. After a cut, an ellipsis stands for the open construct:
+    the sentence before it is complete, and the ellipsis stays in the unsettled tail, which is never spoken."""
+    if final:
+        return speech_text(markdown)
+    settled = settled_markdown(markdown)
+    return speech_text(settled + ' \u2026' if len(settled) < len(markdown) else settled)
+
+
 def speech_parts(text, size=PART_CHARS):
     """The text in sentence parts of at most ``size`` characters; a longer sentence is cut at a space
     (``speechParts`` of the chat page)."""

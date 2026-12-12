@@ -892,8 +892,8 @@ class RegistryTestActionTests(TestCase):
         company's speech endpoint; the registry resolves the key under `speech.speak`, posts JSON to /v1/audio/speech
         with a bearer key, and answers MP3 audio or a fixed failure class. The speech text follows the page's rules."""
         from .speech_output import (MAX_AUDIO_BYTES, PART_CHARS, STREAM_PART_CHARS, answer_checked, reply_text, speak,
-                                    speech_parts, speech_text, spoken_seconds, streaming_reply_text,
-                                    streaming_speech_parts)
+                                    settled_markdown, speech_parts, speech_text, spoken_seconds,
+                                    streaming_reply_text, streaming_speech_parts, streaming_speech_text)
         # The page's own example reply (frontend/tests/chat.spec.ts) gives the same speech text here.
         reply = ('Your **Q3 invoice run** finished:\n\n```python\ntotal += Decimal(row["amount"])\n```\n\n~~~sh\n'
                  'rm -rf build_dir\n~~~\n\n| Region | Orders |\n|---|---|\n| North | 1,204 |\n\nSaved as '
@@ -928,6 +928,20 @@ class RegistryTestActionTests(TestCase):
         # Linear-time scanning handles pathological punctuation runs and unpunctuated tails without stalling.
         self.assertEqual(streaming_speech_parts('.' * 4000, final=False)[0], '.' * STREAM_PART_CHARS)
         self.assertTrue(len(streaming_speech_parts('word ' * 200, final=False)) >= 4)
+        # Completing a Markdown construct removes text that was already there; an open construct waits for its end,
+        # so every part streamed so far is a part of the complete reply, and none is skipped. An image description
+        # over STREAM_PART_CHARS is never spoken (Enterprise !7553).
+        image_reply = ('First sentence with enough words to begin speaking right now. !['
+                       + 'a long description word ' * 15 + '](https://example.com/chart.png) The answer is here.')
+        final_parts = streaming_speech_parts(streaming_speech_text(image_reply, True), final=True)
+        self.assertEqual(final_parts, ['First sentence with enough words to begin speaking right now.', 'The answer is here.'])
+        words = image_reply.split(' ')
+        streamed = [streaming_speech_parts(streaming_speech_text(' '.join(words[:idx]), False), final=False)
+                    for idx in range(1, len(words) + 1)]
+        self.assertEqual([parts for parts in streamed if parts != final_parts[:len(parts)]], [])
+        self.assertEqual(max(map(len, streamed)), 1)
+        self.assertEqual([settled_markdown(text) for text in ('Run `make', 'A **bold', 'See [the', 'x <b', 'A `b` [c](d) e')],
+                         ['Run ', 'A ', 'See ', 'x ', 'A `b` [c](d) e'])
         # Only a completed or unverified reply is spoken, without the draft the agent set aside.
         self.assertEqual([reply_text(turn) for turn in ({'outcome': 'completed', 'chunks': ['draft ', 'Answer.'], 'set_aside': 1},
                                                        {'outcome': 'incomplete', 'chunks': ['Working.']}, None)],

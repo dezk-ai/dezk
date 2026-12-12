@@ -88,6 +88,40 @@ export function speechText(markdown: string): string {
     .trim();
 }
 
+/* The part of a streaming reply whose speech text can no longer change (matches workspaces/speech_output.py).
+ * Completing a Markdown construct can remove text that was already there: an image's description goes once its
+ * `](url)` arrives. So a reply that is still streaming is cut before the first construct that is still open: a link or
+ * image without its closing `)`, and on the last line, which is still being written, inline code, a tag, or bold or
+ * strikethrough without their closing marks. The complete reply is spoken as it is. */
+export function settledMarkdown(markdown: string): string {
+  let cut = markdown.length;
+  for (const open of markdown.matchAll(/!?\[/g)) {
+    const at = open.index ?? 0;
+    const close = markdown.indexOf(']', at + open[0].length);
+    const linked = close >= 0 && markdown[close + 1] === '(';
+    if (close < 0 || close === markdown.length - 1 || (linked && markdown.indexOf(')', close + 2) < 0)) { cut = at; break; }
+  }
+  const lineStart = markdown.lastIndexOf('\n') + 1;
+  const line = markdown.slice(lineStart);
+  const unpaired = (mark: string) => {
+    const at: number[] = [];
+    for (let i = line.indexOf(mark); i >= 0; i = line.indexOf(mark, i + mark.length)) at.push(i);
+    return at.length % 2 ? lineStart + at[at.length - 1] : markdown.length;
+  };
+  const tag = line.lastIndexOf('<');
+  if (tag >= 0 && line.indexOf('>', tag) < 0) cut = Math.min(cut, lineStart + tag);
+  for (const mark of ['`', '**', '~~']) cut = Math.min(cut, unpaired(mark));
+  return markdown.slice(0, cut);
+}
+
+/* The speech text of a reply that may still be streaming. After a cut, an ellipsis stands for the open construct: the
+ * sentence before it is complete, and the ellipsis stays in the unsettled tail, which is never spoken. */
+export function streamingSpeechText(markdown: string, final: boolean): string {
+  if (final) return speechText(markdown);
+  const settled = settledMarkdown(markdown);
+  return speechText(settled.length < markdown.length ? settled + ' \u2026' : settled);
+}
+
 /* The text without its fenced code blocks, by the rules of the chat's own renderer (markdown.js): backtick and tilde
  * fences, closed by at least as many of the same mark, or open to the end of the reply. */
 function withoutCode(markdown: string) {
@@ -374,7 +408,7 @@ function playProviderStream(entry: StreamReply, mine: number) {
   let serverFinalParts: number | null = null;
   const availableCount = () => serverFinalParts !== null
     ? serverFinalParts
-    : Math.max(serverKnownParts, streamingSpeechParts(speechText(entry.markdown), entry.final).length);
+    : Math.max(serverKnownParts, streamingSpeechParts(streamingSpeechText(entry.markdown, entry.final), entry.final).length);
   const prefetch = (part: number) => {
     if (inFlight || availableCount() <= part) return;
     const streaming = !entry.final;
@@ -479,7 +513,7 @@ function playBrowserStream(entry: StreamReply, mine: number) {
   };
   const advance = () => {
     if (generation !== mine || playing) return;
-    const parts = streamingSpeechParts(speechText(entry.markdown), entry.final);
+    const parts = streamingSpeechParts(streamingSpeechText(entry.markdown, entry.final), entry.final);
     if (entry.nextPart >= parts.length) {
       if (entry.final) finish();
       return;
@@ -597,7 +631,7 @@ function nextReply() {
   if (reply) { play(reply, true); return; }
   for (const entry of streams.values()) {
     if (entry.suppressed) continue;
-    const ready = streamingSpeechParts(speechText(entry.markdown), entry.final).length;
+    const ready = streamingSpeechParts(streamingSpeechText(entry.markdown, entry.final), entry.final).length;
     if (ready > entry.nextPart) { playStream(entry); return; }
     if (entry.final) {
       streams.delete(entry.key);
@@ -714,7 +748,7 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
         entry.aside = aside;
       }
       if (entry.suppressed) continue;
-      const ready = streamingSpeechParts(speechText(markdown), false).length;
+      const ready = streamingSpeechParts(streamingSpeechText(markdown, false), false).length;
       if (activeStream === entry) {
         wakeStream?.();
       } else if (ready > entry.nextPart && speaking === null && !held && !(typeof document !== 'undefined' && document.hidden)) {
