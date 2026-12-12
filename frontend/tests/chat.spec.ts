@@ -2427,6 +2427,30 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(input).toHaveValue('Can you check my calendar and email today?');
   expect(posts).toHaveLength(postsBeforePreview + 1);
   await expect(status).toContainText('Listening for "Hey Dezk"');
+  // 3d) Switching from wake standby into plain /voice mode keeps the loaded worker alive for warmup, live preview,
+  // holding on an unpunctuated mid-thought pause, and finishing early once punctuated.
+  await input.fill('');
+  const warmupsBeforeVoice = await page.evaluate(() => (window as any).warmups);
+  const postsBeforeVoicePreview = posts.length;
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening · pause when you are done');
+  await page.evaluate(() => { (window as any).previewNextText = 'set a timer for five'; (window as any).level = 0.2; });
+  await page.clock.runFor(250);
+  expect(await page.evaluate(() => (window as any).warmups)).toBeGreaterThan(warmupsBeforeVoice);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(700);
+  await expect(status).toContainText('Listening · “set a timer for five”');
+  expect(posts).toHaveLength(postsBeforeVoicePreview);
+  answers.push({status: 200, body: {text: 'Set a timer for five minutes.'}});
+  await page.evaluate(() => { (window as any).previewNextText = 'Set a timer for five minutes.'; (window as any).level = 0.2; });
+  await page.clock.runFor(250);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(700);
+  await expect(input).toHaveValue('Set a timer for five minutes.');
+  expect(posts).toHaveLength(postsBeforeVoicePreview + 1);
+  await page.locator('#voice-mode-off').click();
+  await input.fill('/voice wake on'); await input.press('Enter');
+  await expect(status).toContainText('Listening for "Hey Dezk"');
   // 4) Revoking mic permission (track.onended), hiding tab, or Turn off stops all tracks and terminates the worker.
   await expect.poll(() => page.evaluate(() => typeof (window as any).lastTracks[0]?.onended)).toBe('function');
   await page.evaluate(() => { (window as any).vadMessages = []; (window as any).lastTracks[0].onended?.(); });

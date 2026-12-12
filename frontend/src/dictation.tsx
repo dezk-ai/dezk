@@ -641,6 +641,8 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         pendingPreviewId = ++previewSeq;
         previewWorker.worker.postMessage({type: 'capture-preview', sessionId: previewSessionId, requestId: pendingPreviewId});
       };
+      // Only attach when no other monitor owns the shared worker; dezk-vad-capture (vad-worklet.ts) resamples the
+      // default-rate AudioContext to 16 kHz via boxcar integration, matching voice-wake.ts and voice-barge.ts.
       if (mediaSource && bargeInSupported() && isWakeModelLoaded()) {
         const handle = ensureVadWorker();
         if (handle && handle.wakeReady && !handle.onMessage && !barge.current && !wake.current) {
@@ -812,7 +814,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     if (wakeActive) setState(current => current.phase === 'notice' ? {phase: 'idle'} : current);
     else {
       if (wake.current?.isCapturing()) drop.current = true;
-      cancelWake(true);
+      cancelWake(!mode);
     }
   }, [wakeActive]);
   // ADR 0312: local always-on wake-word standby when explicitly enabled and neither reading nor running a turn.
@@ -820,7 +822,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     const wantWake = wakeActive && wakeAllowed && available && !mode && !voiceRead.speaking && !turnRunning
       && !document.hidden && !disabled && state.phase === 'idle' && !recorder.current && !barge.current?.isCapturing() && wakeWordSupported();
     if (!wantWake) {
-      if (wake.current && !wake.current.isCapturing()) cancelWake(!wakeActive || !wakeAllowed || !available);
+      if (wake.current && !wake.current.isCapturing()) cancelWake((!wakeActive && !mode) || !wakeAllowed || !available);
       return;
     }
     if (barge.current) cancelBarge();
