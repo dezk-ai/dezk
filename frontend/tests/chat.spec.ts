@@ -191,6 +191,34 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
     'local:Done.',
   ]);
   await page.evaluate(() => (window as any).finish());
+  // An unclosed Markdown image with long (>240 char) alt text is held back until closed so later text is not skipped.
+  const longAlt = 'chart description '.repeat(20);
+  const streamMd = {...turn(10), state: 'admitted', outcome: 'incomplete',
+    chunks: [`Here is the opening summary with enough words to speak now. Look: ![${longAlt}`]};
+  const beforeMd = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamMd]);
+  await expect.poll(async () => (await said()).slice(beforeMd))
+    .toEqual(['local:Here is the opening summary with enough words to speak now.']);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamMd, chunks: [
+      `Here is the opening summary with enough words to speak now. Look: ![sales < target ${longAlt}](https://example.com/my__chart.png) `,
+      'Use `arr[` for the array index right here now. Trailing']}]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeMd)).toEqual([
+    'local:Here is the opening summary with enough words to speak now.',
+    'local:Look: Use for the array index right here now.',
+  ]);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamMd, state: 'completed', outcome: 'completed', chunks: [
+      `Here is the opening summary with enough words to speak now. Look: ![sales < target ${longAlt}](https://example.com/my__chart.png) `,
+      'Use `arr[` for the array index right here now. Trailing']}]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeMd)).toEqual([
+    'local:Here is the opening summary with enough words to speak now.',
+    'local:Look: Use for the array index right here now.',
+    'local:Trailing',
+  ]);
+  await page.evaluate(() => (window as any).finish());
   // Stopping mid-stream suppresses the remaining chunks of that same running turn.
   const streamB = {...turn(6), state: 'admitted', outcome: 'incomplete',
     chunks: ['Here is the first streaming sentence with enough words to begin speaking now. ', 'Next']};

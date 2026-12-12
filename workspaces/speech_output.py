@@ -129,6 +129,90 @@ def speech_parts(text, size=PART_CHARS):
     return parts
 
 
+def stable_streaming_markdown(markdown):
+    """Prefix of in-flight ``markdown`` with no unclosed Markdown constructs that later tokens could remove.
+
+    Mirrors ``stableStreamingMarkdown`` in ``frontend/src/read-aloud.tsx`` and runs in O(N) linear time.
+    Holds back unclosed fenced code blocks, partial fence openers, incomplete trailing table lines, unclosed
+    links/images (``[...](...)`` / ``![...](...)``), and unclosed single-line code/HTML/emphasis spans on the last line.
+    """
+    if not markdown:
+        return ''
+    text = _without_code(markdown)
+    n = len(text)
+    # Linear scan across the whole prefix for unclosed link/image constructs (which may span newlines),
+    # skipping closed single-line inline code spans so an unmatched '[' inside `...` does not stall streaming.
+    spans = []
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch == '`':
+            nl = text.find('\n', i + 1)
+            close = text.find('`', i + 1, nl if nl != -1 else n)
+            if close != -1:
+                i = close + 1
+                continue
+        if ch == '[' or (ch == '!' and i + 1 < n and text[i + 1] == '['):
+            open_end = i + 2 if ch == '!' else i + 1
+            close = text.find(']', open_end)
+            if close == -1 or close + 1 >= n:
+                text = text[:i]
+                break
+            if text[close + 1] == '(':
+                end = text.find(')', close + 2)
+                if end == -1:
+                    text = text[:i]
+                    break
+                spans.append((i, end))
+                i = end + 1
+                continue
+            i = close + 1
+            continue
+        i += 1
+    # On the final (unterminated) line, hold back partial fence openers, table lines, and unclosed inline spans,
+    # skipping already-closed link/image constructs so characters inside their alt text or URL never slice them.
+    line_start = text.rfind('\n') + 1
+    s = 0
+    while s < len(spans) and spans[s][1] < line_start:
+        s += 1
+    inside_multiline = s < len(spans) and spans[s][0] < line_start
+    if not inside_multiline:
+        stripped_last = text[line_start:].lstrip(' \t')
+        if stripped_last.startswith('|') or (stripped_last and set(stripped_last) <= {'`', '~'} and len(stripped_last) <= 2):
+            return text[:line_start]
+    i, n = (spans[s][1] + 1 if inside_multiline else line_start), len(text)
+    if inside_multiline:
+        s += 1
+    while i < n:
+        while s < len(spans) and spans[s][1] < i:
+            s += 1
+        if s < len(spans) and spans[s][0] <= i <= spans[s][1]:
+            i = spans[s][1] + 1
+            s += 1
+            continue
+        ch = text[i]
+        if ch == '`':
+            close = text.find('`', i + 1)
+            if close == -1:
+                return text[:i]
+            i = close + 1
+            continue
+        if ch == '<':
+            close = text.find('>', i + 1)
+            if close == -1:
+                return text[:i]
+            i = close + 1
+            continue
+        if ch in ('*', '_', '~') and i + 1 < n and text[i + 1] == ch:
+            close = text.find(ch + ch, i + 2)
+            if close == -1:
+                return text[:i]
+            i = close + 2
+            continue
+        i += 1
+    return text
+
+
 def streaming_speech_parts(text, *, final=False, size=STREAM_PART_CHARS,
                            min_words=STREAM_MIN_WORDS, min_chars=STREAM_MIN_CHARS):
     """Append-only speech parts for a reply that may still be streaming (``streamingSpeechParts`` of the chat page).
@@ -201,6 +285,7 @@ def streaming_reply_text(turn):
     if type(chunks) is not list or any(type(chunk) is not str for chunk in chunks):
         return '', True
     aside = turn.get('set_aside')
+    # Streaming permits set_aside == len(chunks) when all draft chunks were set aside before replacement text arrives.
     aside = aside if type(aside) is int and 0 < aside <= len(chunks) else 0
     return ''.join(chunks[aside:]), outcome in ('completed', 'unverified')
 

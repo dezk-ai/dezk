@@ -1664,7 +1664,7 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
         audit, checks the allowance and calls the provider (``tenancy.voice_settings.speech_speak``). These are
         application guards, not a boundary."""
         from .speech_output import (AUDIO_TYPE, MAX_PARTS, reply_text, speech_parts, speech_text,
-                                    streaming_reply_text, streaming_speech_parts)
+                                    stable_streaming_markdown, streaming_reply_text, streaming_speech_parts)
         headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
         cookie, source = await authenticate(request)
         if speech is None:
@@ -1692,7 +1692,8 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
                     None) if isinstance(turns, list) else None
         if stream:
             text, final = streaming_reply_text(turn)
-            parts = streaming_speech_parts(speech_text(text), final=final)[:MAX_PARTS]
+            safe_text = text if final else stable_streaming_markdown(text)
+            parts = streaming_speech_parts(speech_text(safe_text), final=final)[:MAX_PARTS]
         else:
             final = True
             parts = speech_parts(speech_text(reply_text(turn)))[:MAX_PARTS]

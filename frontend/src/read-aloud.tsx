@@ -41,7 +41,22 @@ let provider = false;
 // The plain sentence of the last provider reading that failed, shown beside its Listen control.
 let problem: {key: string; text: string} | null = null;
 type Reply = {text: string; key: string; conversation: string};
-type StreamReply = {key: string; conversation: string; markdown: string; aside: number; final: boolean; nextPart: number; suppressed: boolean};
+type StreamReply = {
+  key: string; conversation: string; markdown: string; aside: number; final: boolean;
+  nextPart: number; suppressed: boolean;
+  cachedMarkdown?: string; cachedFinal?: boolean; cachedParts?: string[];
+};
+function streamParts(entry: StreamReply): string[] {
+  if (entry.cachedParts && entry.cachedMarkdown === entry.markdown && entry.cachedFinal === entry.final) {
+    return entry.cachedParts;
+  }
+  const safe = entry.final ? entry.markdown : stableStreamingMarkdown(entry.markdown);
+  const parts = streamingSpeechParts(speechText(safe), entry.final);
+  entry.cachedMarkdown = entry.markdown;
+  entry.cachedFinal = entry.final;
+  entry.cachedParts = parts;
+  return parts;
+}
 // The automatic replies of the open conversation, in the order they completed, and the one that is spoken now.
 let queue: Reply[] = [];
 let automatic: Reply | null = null;
@@ -118,6 +133,77 @@ export function speechParts(text: string, size = PART_CHARS): string[] {
   }
   push(current);
   return parts;
+}
+
+/* Prefix of in-flight markdown with no unclosed Markdown constructs that later tokens could remove.
+ * Mirrors stable_streaming_markdown in workspaces/speech_output.py and runs in O(N) linear time. */
+export function stableStreamingMarkdown(markdown: string): string {
+  if (!markdown) return '';
+  let text = withoutCode(markdown);
+  const spans: [number, number][] = [];
+  let i = 0;
+  const len = text.length;
+  while (i < len) {
+    const ch = text[i];
+    if (ch === '`') {
+      const nl = text.indexOf('\n', i + 1);
+      const close = text.indexOf('`', i + 1);
+      if (close !== -1 && (nl === -1 || close < nl)) { i = close + 1; continue; }
+    }
+    if (ch === '[' || (ch === '!' && i + 1 < len && text[i + 1] === '[')) {
+      const openEnd = ch === '!' ? i + 2 : i + 1;
+      const close = text.indexOf(']', openEnd);
+      if (close === -1 || close + 1 >= len) { text = text.slice(0, i); break; }
+      if (text[close + 1] === '(') {
+        const end = text.indexOf(')', close + 2);
+        if (end === -1) { text = text.slice(0, i); break; }
+        spans.push([i, end]);
+        i = end + 1;
+        continue;
+      }
+      i = close + 1;
+      continue;
+    }
+    i++;
+  }
+  const lineStart = text.lastIndexOf('\n') + 1;
+  let s = 0;
+  while (s < spans.length && spans[s][1] < lineStart) s++;
+  const insideMultiline = s < spans.length && spans[s][0] < lineStart;
+  if (!insideMultiline) {
+    const strippedLast = text.slice(lineStart).replace(/^[ \t]+/, '');
+    if (strippedLast.startsWith('|') || (/^[`~]{1,2}$/.test(strippedLast))) return text.slice(0, lineStart);
+  }
+  i = insideMultiline ? spans[s++][1] + 1 : lineStart;
+  const n = text.length;
+  while (i < n) {
+    while (s < spans.length && spans[s][1] < i) s++;
+    if (s < spans.length && spans[s][0] <= i && i <= spans[s][1]) {
+      i = spans[s++][1] + 1;
+      continue;
+    }
+    const ch = text[i];
+    if (ch === '`') {
+      const close = text.indexOf('`', i + 1);
+      if (close === -1) return text.slice(0, i);
+      i = close + 1;
+      continue;
+    }
+    if (ch === '<') {
+      const close = text.indexOf('>', i + 1);
+      if (close === -1) return text.slice(0, i);
+      i = close + 1;
+      continue;
+    }
+    if ((ch === '*' || ch === '_' || ch === '~') && i + 1 < n && text[i + 1] === ch) {
+      const close = text.indexOf(ch + ch, i + 2);
+      if (close === -1) return text.slice(0, i);
+      i = close + 2;
+      continue;
+    }
+    i++;
+  }
+  return text;
 }
 
 /* Append-only speech parts for a reply that may still be streaming (matches workspaces/speech_output.py).
@@ -372,9 +458,12 @@ function playProviderStream(entry: StreamReply, mine: number) {
   let retriedFinalPart = -1;
   let serverKnownParts = 0;
   let serverFinalParts: number | null = null;
-  const availableCount = () => serverFinalParts !== null
-    ? serverFinalParts
-    : Math.max(serverKnownParts, streamingSpeechParts(speechText(entry.markdown), entry.final).length);
+  const availableCount = () => {
+    if (entry.final && !entry.markdown) return 0;
+    return serverFinalParts !== null
+      ? serverFinalParts
+      : Math.max(serverKnownParts, streamParts(entry).length);
+  };
   const prefetch = (part: number) => {
     if (inFlight || availableCount() <= part) return;
     const streaming = !entry.final;
@@ -479,7 +568,7 @@ function playBrowserStream(entry: StreamReply, mine: number) {
   };
   const advance = () => {
     if (generation !== mine || playing) return;
-    const parts = streamingSpeechParts(speechText(entry.markdown), entry.final);
+    const parts = streamParts(entry);
     if (entry.nextPart >= parts.length) {
       if (entry.final) finish();
       return;
@@ -597,7 +686,7 @@ function nextReply() {
   if (reply) { play(reply, true); return; }
   for (const entry of streams.values()) {
     if (entry.suppressed) continue;
-    const ready = streamingSpeechParts(speechText(entry.markdown), entry.final).length;
+    const ready = streamParts(entry).length;
     if (ready > entry.nextPart) { playStream(entry); return; }
     if (entry.final) {
       streams.delete(entry.key);
@@ -714,7 +803,7 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
         entry.aside = aside;
       }
       if (entry.suppressed) continue;
-      const ready = streamingSpeechParts(speechText(markdown), false).length;
+      const ready = streamParts(entry).length;
       if (activeStream === entry) {
         wakeStream?.();
       } else if (ready > entry.nextPart && speaking === null && !held && !(typeof document !== 'undefined' && document.hidden)) {
@@ -739,7 +828,7 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
         if (activeStream === entry) {
           wakeStream?.();
         } else {
-          const ready = streamingSpeechParts(speechText(completedText), true).length;
+          const ready = streamParts(entry).length;
           if (ready > entry.nextPart) nextReply();
           else {
             streams.delete(turn.message);
