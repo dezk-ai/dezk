@@ -29,7 +29,7 @@ export type WorkerOut =
   | {type: 'wav'; buffer: ArrayBuffer; seconds: number; sessionId?: number}
   | {type: 'wake-ready'; ok: boolean}
   | {type: 'wake-result'; sessionId?: number; requestId?: number; text: string}
-  | {type: 'capture-preview-result'; sessionId?: number; requestId?: number; text: string};
+  | {type: 'capture-preview-result'; sessionId?: number; requestId?: number; text: string; resumed?: boolean};
 
 export type WorkerHandle = {
   worker: Worker;
@@ -166,6 +166,7 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
   let previewInFlight = false;
   let previewForPause = false;
   let previewPauseCheckedAt = 0;
+  let previewRequestSpeechAt = 0;
   let lastPreviewAt = 0;
   let previewSeq = 0;
   let pendingPreviewId = 0;
@@ -175,10 +176,11 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
     if (closed || !capturing || finishing || previewInFlight || !activeWorker?.wakeReady) return;
     previewInFlight = true;
     previewForPause = forPause;
+    previewRequestSpeechAt = lastSpeechAt;
     lastPreviewAt = now;
     if (forPause) previewPauseCheckedAt = lastSpeechAt;
     pendingPreviewId = ++previewSeq;
-    activeWorker.worker.postMessage({type: 'capture-preview', sessionId, requestId: pendingPreviewId});
+    activeWorker.worker.postMessage({type: 'capture-preview', sessionId, requestId: pendingPreviewId, forPause});
   };
 
   const releaseAudio = () => {
@@ -247,12 +249,14 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
       if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
       if (msg.requestId !== undefined && msg.requestId !== pendingPreviewId) return;
       const wasPauseCheck = previewForPause;
+      const speechAtRequest = previewRequestSpeechAt;
       previewInFlight = false;
       previewForPause = false;
       if (!capturing || finishing) return;
       const preview = (msg.text || '').trim();
       if (preview) options.onPreview?.(preview);
-      if (wasPauseCheck && Date.now() - lastSpeechAt >= EARLY_PAUSE_MS && looksCompleteUtterance(preview)) {
+      if (wasPauseCheck && !msg.resumed && lastSpeechAt === speechAtRequest
+          && Date.now() - lastSpeechAt >= EARLY_PAUSE_MS && looksCompleteUtterance(preview)) {
         finishCapture();
       }
       return;

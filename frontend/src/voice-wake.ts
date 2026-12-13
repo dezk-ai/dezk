@@ -88,6 +88,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
   let previewInFlight = false;
   let previewForPause = false;
   let previewPauseCheckedAt = 0;
+  let previewRequestSpeechAt = 0;
   let lastPreviewAt = 0;
   let previewSeq = 0;
   let pendingPreviewId = 0;
@@ -96,10 +97,11 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     if (closed || !wakeReady || !capturing || finishing || previewInFlight || !activeWorker) return;
     previewInFlight = true;
     previewForPause = forPause;
+    previewRequestSpeechAt = captureLastSpeechAt;
     lastPreviewAt = now;
     if (forPause) previewPauseCheckedAt = captureLastSpeechAt;
     pendingPreviewId = ++previewSeq;
-    activeWorker.worker.postMessage({type: 'capture-preview', sessionId, requestId: pendingPreviewId});
+    activeWorker.worker.postMessage({type: 'capture-preview', sessionId, requestId: pendingPreviewId, forPause});
   };
 
   const clearTimers = () => {
@@ -270,14 +272,15 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
       if (msg.requestId !== undefined && msg.requestId !== pendingPreviewId) return;
       const wasPauseCheck = previewForPause;
+      const speechAtRequest = previewRequestSpeechAt;
       previewInFlight = false;
       previewForPause = false;
       if (!capturing || finishing) return;
       const raw = (msg.text || '').trim();
       const preview = singleBreath ? stripWakePrefix(raw, wakePhrase()) : raw;
       if (preview) options.onPreview?.(preview);
-      if (wasPauseCheck && commandHeard && Date.now() - captureLastSpeechAt >= EARLY_PAUSE_MS
-          && looksCompleteUtterance(preview)) {
+      if (wasPauseCheck && !msg.resumed && commandHeard && captureLastSpeechAt === speechAtRequest
+          && Date.now() - captureLastSpeechAt >= EARLY_PAUSE_MS && looksCompleteUtterance(preview)) {
         finishCapture();
       }
       return;
