@@ -12,7 +12,7 @@ from django.test import SimpleTestCase, override_settings
 from django.urls import path
 import psycopg
 
-from control_plane.availability import HANDLER_HEADER, MESSAGE, counted, database_unavailable
+from control_plane.availability import HANDLER_HEADER, MESSAGE, counted, database_unavailable, log_path
 
 
 def wrapped(cause, wrapper=OperationalError):
@@ -77,6 +77,14 @@ class AvailabilityHttpTests(SimpleTestCase):
         self.assertEqual(response['Retry-After'], '5')
         self.assertEqual(response['Cache-Control'], 'no-store')
         operation.assert_called_once_with()
+        # The line keeps the route words of a path and no value of the request: a recovery link, a public
+        # link and a record identifier lose their values, and the longest route word stays.
+        self.assertEqual([log_path(path) for path in (
+            '/accounts/password/recovery/Mg/d1x2y3-0123456789abcdef0123456789abcdef/', '/p/Zk3vQ0aBcDeFgHiJkLmNoP/file',
+            '/p/abcdefghijklmnopqrstu/', '/connectors/6f1c2d3e-0000-4000-8000-000000000001/revoke',
+            '/manifest.webmanifest', '/company/sign-in-sessions/api/')], [
+            '/accounts/password/recovery/*/*/', '/p/*/file', '/p/*/', '/connectors/*/revoke',
+            '/manifest.webmanifest', '/company/sign-in-sessions/api/'])
 
 
     @override_settings(MIDDLEWARE=[__name__+'.FailingMiddleware'])

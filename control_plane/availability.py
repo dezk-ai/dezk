@@ -6,6 +6,7 @@ Mutation outcome reconciliation and database failover are outside its scope.
 """
 import contextvars
 import logging
+import re
 import sqlite3
 import sys
 import traceback
@@ -160,10 +161,26 @@ def failure_summary(exception):
     return '<-'.join(chain) or '-', state or '-', where
 
 
+# A path part that a log line keeps: a word of a route, such as `sign-in-sessions`.
+ROUTE_WORD = re.compile(r'[a-z]+(?:[-._][a-z]+)*')
+# The longest route word of this application has 20 characters; a link secret has more.
+ROUTE_WORD_LENGTH = 20
+
+
+def log_path(path):
+    """The path for a log line, at most 80 characters: each part that is not a route word becomes `*`.
+
+    A recovery link, an invitation link, a proposal link and a public link hold their secret as a part of
+    the path. A part with a digit, an upper-case letter or more than 20 characters is a value of the
+    request, so the line never holds it."""
+    return '/'.join(part if not part or len(part) <= ROUTE_WORD_LENGTH and ROUTE_WORD.fullmatch(part) else '*'
+                    for part in path.split('/'))[:80]
+
+
 def log_server_error(request, exception):
     """One line for each uncaught failure, which Django logs only with DEBUG on."""
     logging.getLogger(__name__).error('Server error: method=%s path=%s exception=%s sqlstate=%s at=%s',
-                                      request.method, request.path[:80], *failure_summary(exception))
+                                      request.method, log_path(request.path), *failure_summary(exception))
 
 
 def server_error(request):

@@ -110,13 +110,14 @@ def log_edge_answer(request, status, layer, exception=None):
     """One line for each 5xx answer that the edge makes or passes on.
 
     It names the layer that failed (edge, django, or upstream for an answer that Django's
-    error handler did not make), the method, the path without its query,
+    error handler did not make), the method, the route words of the path without its query
+    (`control_plane.availability.log_path`),
     and for an edge failure the exception classes of the chain and the innermost line of this
-    application's code. It logs no body, cookie, token or exception message."""
-    from control_plane.availability import failure_summary
+    application's code. It logs no body, cookie, token, link secret or exception message."""
+    from control_plane.availability import failure_summary, log_path
     chain, _state, where = failure_summary(exception) if exception is not None else ('-', '-', '-')
     logging.getLogger(__name__).error('Edge answer: status=%s layer=%s method=%s path=%s exception=%s at=%s',
-                                      status, layer, request.method, request.path[:80], chain, where)
+                                      status, layer, request.method, log_path(request.path), chain, where)
 
 
 def edge_routes():
