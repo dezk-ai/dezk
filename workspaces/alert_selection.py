@@ -15,7 +15,7 @@ from psycopg.pq import TransactionStatus
 
 from .alert_database import AlertConnectionFactory, alert_descriptor_for_service, read_alert_profile
 from .alert_source import AlertSourceGuard, private
-from .operator_records import BINDING, binding_checked, canonical, digest, identifier, read_record
+from .operator_records import BINDING, binding_checked, canonical, digest, identifier, is_fresh_creation, read_record
 from .firecracker import ProviderDenied
 from .network_observation_selection import publish_record, sync_directory, _pairs, absolute_syntax
 from .boot_identity import inodes
@@ -250,7 +250,7 @@ def _fresh_record(path,value,uid=0):
 @contextmanager
 def _fresh_alert_database(operator,profile):
     """Lock the fixed current model set; never accept caller SQL or table names."""
-    from scripts.current_database_snapshot import authority
+    from schema_authority.snapshot import authority
     from .runtime_postgresql_schema import schema_fingerprint
     from .service_schema_current import CurrentAlertStore
     if (not isinstance(operator,psycopg.Connection) or not operator.autocommit
@@ -296,7 +296,7 @@ def select_fresh_alert_source(state,profile_path,operator,attempt,*,service_uid,
     record=None
     try:
         # Note: the composer of the operator record, resolved before any effect.
-        from scripts.desktop_runtime import launch_record, launch_records
+        from .launch_records import launch_record, launch_records
         records=launch_records()
         if os.geteuid()!=0 or type(reconcile) is not bool:raise ValueError
         actor(operator_identity)
@@ -306,8 +306,7 @@ def select_fresh_alert_source(state,profile_path,operator,attempt,*,service_uid,
         if attempt.resolve(strict=True)!=attempt or attempt.lstat().st_uid!=0:raise ValueError
         source=state/'alerts/alerts.sqlite3';uid=service_uid
         if (type(uid) is not int or not 0<uid<2**32-1 or private(source.parent,uid,directory=True).st_uid!=uid):raise ValueError
-        from scripts.current_database_creation import FreshCurrentDatabaseCreation
-        creation = exclusion if type(exclusion) is FreshCurrentDatabaseCreation else None
+        creation = exclusion if is_fresh_creation(exclusion) else None
         if creation is not None and creation.operator != operator_identity:raise ValueError
         if creation is not None:
             lease=creation.selection_lease('alert-notifier', state, profile_path, service_uid=uid)
