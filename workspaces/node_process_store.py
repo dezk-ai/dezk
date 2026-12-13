@@ -47,7 +47,7 @@ class NodeProcessQueries:
             ' FROM {schema}authorities WHERE tenant=? AND store=?', (self._id(tenant), self.store)).fetchone()
         if row is None:
             raise ProviderDenied('Current node owner is unavailable.')
-        result = dict(zip(AUTHORITY_COLUMNS, row))
+        result = dict(zip(AUTHORITY_COLUMNS, row, strict=True))
         result['tenant'] = self._uuid(result['tenant'])
         if result['candidate'] is not None:
             result['candidate'] = bytes(result['candidate'])
@@ -68,7 +68,7 @@ class NodeProcessQueries:
                           'WHERE role=? AND store=?', (role, self.store)).fetchone()
         if row is None:
             raise ProviderDenied('Original node service group required.')
-        result = dict(zip(GROUP_COLUMNS, row))
+        result = dict(zip(GROUP_COLUMNS, row, strict=True))
         for key in ('identity', 'incarnation', 'drain'):
             result[key] = self._uuid(result[key])
         return result
@@ -82,7 +82,7 @@ class NodeProcessQueries:
                           (self._id(run),)).fetchone()
         if row is None:
             return None
-        result = dict(zip(RUN_COLUMNS, row));result['run'] = self._uuid(result['run'])
+        result = dict(zip(RUN_COLUMNS, row, strict=True));result['run'] = self._uuid(result['run'])
         result['retired'] = bool(result['retired'])
         return result
 
@@ -158,7 +158,9 @@ class NodeProcessQueries:
         rows=self._page('runs',RUN_COLUMNS,'run',after,128,predicate='NOT retired')
         result=[]
         for row in rows:
-            value=dict(zip(RUN_COLUMNS,row));value['run']=self._uuid(value['run']);value['retired']=bool(value['retired'])
+            value = dict(zip(RUN_COLUMNS, row, strict=True))
+            value['run'] = self._uuid(value['run'])
+            value['retired'] = bool(value['retired'])
             result.append(value)
         return result
 

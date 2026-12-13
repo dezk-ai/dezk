@@ -99,7 +99,7 @@ class OrdinaryTopologySelector:
         bindings = tuple(self.bind(member) for member in sorted(members))
         namespaces = [('public' if binding.schema_instance is None
                        else binding.schema_instance.target_schema) for binding in bindings]
-        if len(set(zip((binding.group for binding in bindings), namespaces))) != len(bindings):
+        if len(set(zip((binding.group for binding in bindings), namespaces, strict=True))) != len(bindings):
             raise ValueError(_REFUSAL)
         groups = (DatabaseGroup('stack', tuple(binding.member for binding in bindings)),)
         return TopologyLayout(1, groups, bindings)

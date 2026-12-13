@@ -137,7 +137,7 @@ class AddressEgressAuditStore:
             "policy_digest", "address", "address_class", "protocol", "port",
             "rule", "decision", "reason", "started_at", "outcome", "bytes",
         )
-        records = [dict(zip(keys, row)) for row in rows]
+        records = [dict(zip(keys, row, strict=True)) for row in rows]
         for record in records:
             if record["rule"] is not None:
                 record["rule"] = json.loads(record["rule"])

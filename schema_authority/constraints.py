@@ -40,7 +40,7 @@ class CompositeForeignKey(models.BaseConstraint):
         if any(value is None for value in values):
             return
         parent = model._meta.apps.get_model(self.to)
-        if not parent._default_manager.using(using).filter(**dict(zip(self.to_fields, values))).exists():
+        if not parent._default_manager.using(using).filter(**dict(zip(self.to_fields, values, strict=True))).exists():
             raise ValidationError(self.get_violation_error_message(), code=self.violation_error_code)
 
     def _check(self, model, connection):

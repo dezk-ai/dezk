@@ -75,8 +75,10 @@ def prepare_search_selection(providers, uid, configuration, *, initialize):
                     or str(Path(item).resolve()) != item):
                 raise ValueError
         binding = tuple(getattr(profile, name) for name in FIELDS)
-        expected = canonical(dict(schema=1, service='web-search', quota=quota, call_log=call_log,
-            service_uid=uid, profile_sha256=configuration['profile_sha256'], binding=dict(zip(FIELDS, binding))))
+        expected = canonical(dict(
+            schema=1, service='web-search', quota=quota, call_log=call_log,
+            service_uid=uid, profile_sha256=configuration['profile_sha256'],
+            binding=dict(zip(FIELDS, binding, strict=True))))
         if not os.path.lexists(marker):
             import json
             publish_record(marker, json.loads(expected))
@@ -225,8 +227,10 @@ def prepare_connector_selections(providers, uid, configurations, *, initialize):
             if provider == 'web-search':
                 result[provider] = prepare_search_selection(providers, uid, value, initialize=initialize)
                 continue
-            expected = canonical(dict(schema=1, service='connector-bookkeeping', provider=provider,
-                paths=paths, service_uid=uid, profile_sha256=value['profile_sha256'], binding=dict(zip(FIELDS, binding))))
+            expected = canonical(dict(
+                schema=1, service='connector-bookkeeping', provider=provider,
+                paths=paths, service_uid=uid, profile_sha256=value['profile_sha256'],
+                binding=dict(zip(FIELDS, binding, strict=True))))
             if not os.path.lexists(marker):
                 import json
                 publish_record(marker, json.loads(expected))

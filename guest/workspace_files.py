@@ -748,7 +748,7 @@ class Files:
         try:
             while True:
                 with os.scandir(child) as listing:
-                    names = [item.name for _, item in zip(range(256), listing)]
+                    names = [item.name for _, item in zip(range(256), listing, strict=False)]
                 if not names:
                     break
                 for each in names:
@@ -768,7 +768,7 @@ class Files:
         try:
             self._remove(entry, 'item', deadline, device)
             with os.scandir(entry) as listing:
-                rest = [item.name for _, item in zip(range(256), listing)]
+                rest = [item.name for _, item in zip(range(256), listing, strict=False)]
             for each in rest:
                 self._remove(entry, each, deadline, device)
         finally:
@@ -1099,7 +1099,7 @@ class Files:
             try:
                 self._remove(root, removed, deadline, device)
                 with os.scandir(root) as listing:
-                    rest = [item.name for _, item in zip(range(SCAN_LIMIT), listing)
+                    rest = [item.name for _, item in zip(range(SCAN_LIMIT), listing, strict=False)
                             if item.name.startswith('.removed-')]
                 for each in rest:
                     self._remove(root, each, deadline, device)

@@ -364,7 +364,7 @@ def _environment_edition(node):
         if isinstance(item, ast.Dict) and any(
                 key is not None and ((isinstance(key, ast.Constant) and key.value in EDITION_KEYS) or _name(key) in
                                      EDITION_KEYS) and not _tree_edition(value)
-                for key, value in zip(item.keys, item.values)):
+                for key, value in zip(item.keys, item.values, strict=True)):
             return True
     return _name(node.func) == 'audit_sink' and any(
         keyword.arg == 'edition' and not _tree_edition(keyword.value) for keyword in node.keywords)
@@ -380,7 +380,7 @@ def _tree_environment(node, top=True):
         return _tree_environment(node.body, False) and _tree_environment(node.orelse, False)
     return isinstance(node, ast.Dict) and None not in node.keys and (top or all(
         ((isinstance(key, ast.Constant) and key.value in EDITION_KEYS) or _name(key) in EDITION_KEYS)
-        and _tree_edition(value) for key, value in zip(node.keys, node.values)))
+        and _tree_edition(value) for key, value in zip(node.keys, node.values, strict=True)))
 
 
 def _part_lookup_names(tree):

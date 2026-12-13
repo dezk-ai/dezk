@@ -715,7 +715,7 @@ class MemoryHostnameRecords:
             elif name == 'GATEWAY_AUDIT_RESERVE_EVENTS_INSERT':
                 unique(a[0], 'connection_id', a[1])
                 rows[a[0]] = dict(zip(_EVENT_FIELDS, (a[1], a[2], a[3], a[4], None, None, 'reserved',
-                                                      None, None)))
+                                                      None, None), strict=True))
                 changed = 1
             elif name == 'GATEWAY_AUDIT_RESERVE_EVENTS_ATTEMPT_ID_CONNECTION_ID_RESERVATION_RESERVATION_DIG':
                 result = [(key, row['connection_id'], row['reservation'], row['reservation_digest'])
@@ -1369,7 +1369,10 @@ class HostnameParent:
     def _configurations(self,records,namespace):
         rows=self._sql(records,'SELECT kind,capacity,ipv4_network,ipv6_network,allocator_context_digest FROM hostname_state.store_configuration WHERE namespace=? ORDER BY kind',
                        (namespace,)).fetchall()
-        return [dict(zip(('kind','capacity','ipv4_network','ipv6_network','allocator_context_digest'),r)) for r in rows]
+        return [
+            dict(zip(('kind','capacity','ipv4_network','ipv6_network','allocator_context_digest'),r,strict=True))
+            for r in rows
+        ]
 
     def _floors(self,records,context):
         owner=context['owner'];workspace=owner['workspace'];generation=context['generation']

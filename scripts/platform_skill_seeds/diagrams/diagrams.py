@@ -380,7 +380,7 @@ def layout(spec):
                     and one['y'] < other['y'] + other['h'] and other['y'] < one['y'] + one['h']):
                 problems.append({'problem': 'two boxes overlap', 'nodes': [one.get('id'), other.get('id')]})
     for line in lines:
-        for (x1, y1), (x2, y2) in zip(line['points'], line['points'][1:]):
+        for (x1, y1), (x2, y2) in zip(line['points'], line['points'][1:], strict=False):
             for box in boxes:
                 if box.get('id') in line.get('ends', ()):
                     continue
@@ -551,7 +551,7 @@ def pptx(spec, drawn, path):
     kinds = {'box': MSO_SHAPE.RECTANGLE, 'round': MSO_SHAPE.ROUNDED_RECTANGLE, 'pill': MSO_SHAPE.ROUNDED_RECTANGLE,
              'diamond': MSO_SHAPE.DIAMOND}
     for line in drawn['lines']:
-        for (x1, y1), (x2, y2) in zip(line['points'], line['points'][1:]):
+        for (x1, y1), (x2, y2) in zip(line['points'], line['points'][1:], strict=False):
             connector = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, e(x1), e(y1), e(x2), e(y2))
             connector.line.color.rgb, connector.line.width = rgb('line'), Pt(1.25)
         if line['arrow']:
@@ -777,7 +777,7 @@ def _labelled_files(spec, targets, slide):
         e = lambda v: Emu(int(v * k))
         sheet.shapes.add_picture(io.BytesIO(data.getvalue()), e(px), e(py), e(pw), e(ph))
         for label in drawn['labels']:
-            for (x1, y1), (x2, y2) in zip(label['points'], label['points'][1:]):
+            for (x1, y1), (x2, y2) in zip(label['points'], label['points'][1:], strict=False):
                 line = sheet.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, e(x1), e(y1), e(x2), e(y2))
                 line.line.color.rgb, line.line.width = RGBColor.from_string(theme['text']), Pt(0.75)
             frame = sheet.shapes.add_textbox(e(label['x']), e(label['y'] - 4), e(COL_W), e(label['h'] + 8)).text_frame

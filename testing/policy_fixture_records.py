@@ -46,7 +46,7 @@ class FixturePolicyRecords:
             try:
                 yield
             except BaseException:
-                for table, rows in zip((self.rows, self.attempts, self.turns), saved):
+                for table, rows in zip((self.rows, self.attempts, self.turns), saved, strict=True):
                     table.clear()
                     table.update(rows)
                 raise

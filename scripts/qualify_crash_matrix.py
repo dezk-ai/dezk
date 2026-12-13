@@ -606,7 +606,10 @@ def bystanders_after_recovery(args, access, bystanders, result):
         state = journal(args.state_root, each['workspace']) or {}
         turns.append(completed.get(each['name'], 'not sampled'))
         generations.append((each['workspace'], state.get('generation')))
-    result['bystanders_after'] = [{'name': b['name'], 'turn': t, 'generation': g[1]} for b, t, g in zip(bystanders, turns, generations)]
+    result['bystanders_after'] = [
+        {'name': b['name'], 'turn': t, 'generation': g[1]}
+        for b, t, g in zip(bystanders, turns, generations, strict=True)
+    ]
     result['checks']['bystander_fresh_turn_completes'] = completed[sample['name']].startswith('Completed')
     # Every owner's generation is its own: no two owners share one.
     result['checks']['no_cross_owner_generation'] = len({g for g in generations}) == len(generations)

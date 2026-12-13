@@ -67,7 +67,7 @@ def configure_service(parameters, host, directory):
         data = Path(db.execute('SHOW data_directory').fetchone()[0])
         token = 'ci-schema-' + uuid4().hex
         server_files = [data / (token + suffix) for suffix in ('.crt', '.key')]
-        for content, target in zip(pem, server_files):
+        for content, target in zip(pem, server_files, strict=True):
             # install keeps synthetic server-side private keys mode 0600.
             program = 'install -m 600 /dev/stdin ' + shlex.quote(str(target))
             db.execute(sql.SQL('COPY (SELECT unnest({}::text[])) TO PROGRAM {}').format(

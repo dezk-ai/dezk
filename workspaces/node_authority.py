@@ -573,7 +573,7 @@ class NodeAuthorityDocument:
             (fields is not None and any(name in item and name not in dict(policy.further) for name in fields.names))
             or (policy.hostname_policy is not None
                 and policy.hostname_policy != _canonical(item['hostname_policy']))
-            for policy, item in zip(policies, body['policies'])
+            for policy, item in zip(policies, body['policies'], strict=True)
         )
         sessions = [SessionEligibility.from_value(item) for item in body['sessions']]
         result = cls(

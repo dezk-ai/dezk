@@ -3109,7 +3109,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             {'role': 'assistant', 'content': CANCELED_REQUEST + '\n\n[Host note: the earlier turn on this message '
              'recorded these tool calls: terminal x1. ' + CALL_NOTE_ENDING + ']'}])
         # Roles alternate, so no earlier request reads as still waiting.
-        self.assertTrue(all(a['role'] != b['role'] for a, b in zip(messages, messages[1:])))
+        self.assertTrue(all(a['role'] != b['role'] for a, b in zip(messages, messages[1:], strict=False)))
         self.assertEqual(messages[-1], {'role': 'user', 'content': 'First question'})
 
     def test_a_completed_turn_with_no_reply_text_is_not_called_unanswered(self):
@@ -5246,7 +5246,7 @@ class SeveralBotsTests(ContentServiceFixture, TestCase):
         strip = lambda items: [{k: v for k, v in item.items() if k != 'id'} for item in items]
         self.assertEqual(strip(after), strip(before))
         self.assertEqual([item['name'] for item in after], ['pdf', 'docx'])
-        self.assertTrue(all(a['id'] != b['id'] for a, b in zip(after, before)))
+        self.assertTrue(all(a['id'] != b['id'] for a, b in zip(after, before, strict=True)))
         # Detaching in the new conversation leaves the old one's record.
         self.user('skill_detach', conversation=reset, name='pdf')
         self.assertEqual([item['name'] for item in self.user('skills', conversation=reset)], ['docx'])

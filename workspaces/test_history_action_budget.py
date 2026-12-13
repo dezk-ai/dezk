@@ -53,7 +53,7 @@ class HistoryActionBudgetTests(TestCase):
         self.assertEqual(sum(len(turn['actions']) + turn.get('actions_omitted', 0)
                              for turn in result), 20 * 64 + 8)
         self.assertTrue(any(not turn['actions'] and turn['actions_omitted'] for turn in result))
-        for before, after in zip(history, result):
+        for before, after in zip(history, result, strict=True):
             for key in ('message', 'request', 'text', 'chunks', 'outcome', 'alignment'):
                 self.assertEqual(before[key], after[key])
 

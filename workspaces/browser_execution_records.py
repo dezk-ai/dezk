@@ -112,11 +112,11 @@ class BrowserExecutionRecords:
                 blockers.append('live')
             cursor = self._execute('SELECT request,state,outcome,abandoned,policy_input_digest,result_digest,decision FROM browser_execution.policy_decisions WHERE namespace=%s', (self.namespace,))
             names = [column.name if hasattr(column,'name') else column[0] for column in cursor.description]
-            policies = {values[0]:dict(zip(names,values)) for values in cursor.fetchall()}
+            policies = {values[0]:dict(zip(names,values,strict=True)) for values in cursor.fetchall()}
             cursor = self._execute('SELECT * FROM browser_execution.reviews WHERE namespace=%s', (self.namespace,))
             names = [column.name if hasattr(column,'name') else column[0] for column in cursor.description]
             for values in cursor.fetchall():
-                review = dict(zip(names,values))
+                review = dict(zip(names,values,strict=True))
                 if review['state'] not in ('created','denied','abandoned'):
                     blockers.append('unresolved')
                 elif review['state'] == 'abandoned':
@@ -286,7 +286,9 @@ class BrowserExecutionRecords:
     def _row(self, table, request):
         cursor = self._execute('SELECT * FROM browser_execution.' + table + ' WHERE namespace=%s AND request=%s', (self.namespace,request))
         row = cursor.fetchone()
-        return None if row is None else dict(zip((column.name if hasattr(column,'name') else column[0] for column in cursor.description),row))
+        return None if row is None else dict(
+            zip((column.name if hasattr(column, 'name') else column[0] for column in cursor.description),
+                row, strict=True))
 
     def _review(self, request):
         return self._row('reviews',request)

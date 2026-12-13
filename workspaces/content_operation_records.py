@@ -15,7 +15,7 @@ class ContentRow:
     """Detached values with the named and positional access of SQLite rows."""
     def __init__(self, names, values):
         self._names, self._values = tuple(names), tuple(values)
-        self._mapping = dict(zip(names, values))
+        self._mapping = dict(zip(names, values, strict=True))
 
     def __getitem__(self, key):
         return self._values[key] if isinstance(key, (int, slice)) else self._mapping[key]

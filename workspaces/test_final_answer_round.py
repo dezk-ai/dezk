@@ -68,7 +68,7 @@ class FinalAnswerRoundTests(ModelBrokerV2Fixture):
         # Each round's request begins with the whole request before it, earlier runtime blocks
         # included, so a server that resumes only from the end of a cached prompt (Gemma on llama.cpp) reuses
         # it. Replacing the block made every round of a live run read 13,800 tokens again.
-        for earlier, later in zip(contexts, contexts[1:]):
+        for earlier, later in zip(contexts, contexts[1:], strict=False):
             self.assertEqual(later['messages'][:len(earlier['messages'])], earlier['messages'])
         blocks = [message['content'] for message in contexts[2]['messages'] if '<platform_runtime>' in message.get('content', '')]
         self.assertEqual((len(blocks), blocks[-1]), (3, contexts[2]['messages'][-1]['content']))

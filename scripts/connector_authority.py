@@ -96,7 +96,7 @@ def start(config, name='connector-authority'):
     servers = [serve(path, core, group) for path, core, group in cores]
     threads = [threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .1}, daemon=True,
                                 name=f'{name}:{Path(path).name}')
-               for server, (path, _, _) in zip(servers, cores)]
+               for server, (path, _, _) in zip(servers, cores, strict=True)]
     for thread in threads:
         thread.start()
     # An extension may run a cleanup of its own beside the sockets; this gives its stop.

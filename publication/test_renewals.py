@@ -447,7 +447,7 @@ class BatchRenewalTests(BatchFixture, TestCase):
         refresh_eligibilities(self.issuer, [n.binding.tenant for n in networks], now=self.now,
                              renew_below=ELIGIBILITY_RENEW_BELOW, due_only=True, coalesce=True)
         self.assertEqual(renew_nodes(networks, now=self.now, coalesce=True), {n.binding.tenant for n in networks})
-        for network, prior in zip(networks, before):
+        for network, prior in zip(networks, before, strict=True):
             self.assertTrue(network.document.renews(prior))
             self.assertEqual(network.document.issued_at_ms, int(self.now.timestamp() * 1000))
             self.assertEqual(network.document.expires_at_ms - network.document.issued_at_ms, 30_000)

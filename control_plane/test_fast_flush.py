@@ -19,7 +19,7 @@ class FastFlushTests(TransactionTestCase):
     def setUp(self):
         saved = dict(flush._SEEDED), dict(flush._REPLICA_DELETE)
         self.addCleanup(lambda: [(state.clear(), state.update(copy))
-                                 for state, copy in zip((flush._SEEDED, flush._REPLICA_DELETE), saved)])
+                                 for state, copy in zip((flush._SEEDED, flush._REPLICA_DELETE), saved, strict=True)])
         flush._SEEDED.clear()
         call_command('flush', verbosity=0, interactive=False, reset_sequences=False, inhibit_post_migrate=False)
         flush.record_seed(connection)

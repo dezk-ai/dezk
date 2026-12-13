@@ -59,7 +59,7 @@ def require_distinct_connector_profiles(profiles):
             values=(member,(profile.host,profile.port,profile.user),profile.password,
                 profile.database_identity,profile.store,profile.budget_directory,
                 (budget.st_dev,budget.st_ino))
-            for group,value in zip(seen,values):
+            for group,value in zip(seen,values,strict=True):
                 if value in group:raise ValueError
                 group.add(value)
     except (OSError,ValueError,TypeError,AttributeError):

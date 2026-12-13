@@ -409,7 +409,7 @@ def build_docx(spec, output, scratch):
         elif kind == 'kpis':
             cards = document.add_table(rows=1, cols=len(block['items']))
             cards.alignment = WD_TABLE_ALIGNMENT.CENTER
-            for cell, item in zip(cards.rows[0].cells, block['items']):
+            for cell, item in zip(cards.rows[0].cells, block['items'], strict=True):
                 _shade(cell, theme['soft'])
                 value = cell.paragraphs[0].add_run(item['value'])
                 value.bold, value.font.size, value.font.color.rgb = True, Pt(20), RGBColor(*_rgb(theme['accent']))
@@ -428,7 +428,7 @@ def build_docx(spec, output, scratch):
             numeric = _numeric_columns(rows)
             for index, row in enumerate(rows):
                 cells = table.add_row().cells
-                for column, (cell, value) in enumerate(zip(cells, row)):
+                for column, (cell, value) in enumerate(zip(cells, row, strict=True)):
                     cell.text = _shown(value)
                     run = cell.paragraphs[0].runs[0] if cell.paragraphs[0].runs else None
                     if run is not None:
