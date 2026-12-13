@@ -2276,7 +2276,30 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
       postMessage(msg: any) {
         if (msg.type === 'wake-init') {
           w.vadMessages.push('wake-init');
-          queueMicrotask(() => this.onmessage?.({data: {type: 'wake-ready', ok: true}}));
+          queueMicrotask(() => this.onmessage?.({data: {
+            type: 'wake-ready',
+            ok: true,
+            owwReady: !!w.fakeOwwReady,
+            heyDezkReady: !!w.fakeOwwReady,
+            asrReady: true,
+          }}));
+          return;
+        }
+        if (msg.type === 'wake-config') {
+          w.vadMessages.push(`wake-config:${msg.mode}:${Array.isArray(msg.templates) ? msg.templates.length : 0}`);
+          return;
+        }
+        if (msg.type === 'wake-enroll-extract') {
+          w.vadMessages.push('wake-enroll-extract');
+          const tmpl = new Array(12 * 96).fill(0);
+          tmpl[0] = 1;
+          queueMicrotask(() => this.onmessage?.({data: {
+            type: 'wake-enroll-result',
+            sessionId: msg.sessionId,
+            requestId: msg.requestId,
+            ok: true,
+            template: tmpl,
+          }}));
           return;
         }
         if (msg.type === 'wake-check') {
@@ -2414,17 +2437,28 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     await expect(input).toHaveValue('open my notes');
     await expect(status).toContainText('Listening for "Hey café-1"');
   }
-  // Custom "Yo <word>" phrase: guarded near-homophone "Your <word>" wakes on end-of-utterance/punctuation,
-  // while an ordinary sentence "Your baby is sleeping" stays in standby.
+  // Custom "Yo <word>" phrase: guarded near-homophones "Your <word>" / "You're <word>" wake on end-of-utterance/punctuation,
+  // while an ordinary sentence "Your baby is sleeping" / "You're baby is sleeping" stays in standby.
   await input.fill('/voice wake phrase Yo Baby'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Wake phrase set to "Yo Baby"');
+  for (const nonYo of ['Your baby is sleeping', "You're baby is sleeping"]) {
+    await page.evaluate(text => {
+      const w = window as any; w.wakeNextText = text;
+      for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+    }, nonYo);
+    await page.clock.runFor(600);
+    await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+    await expect(status).toContainText('Listening for "Yo Baby"');
+  }
+  await input.fill('');
+  answers.push({status: 200, body: {text: "You're baby, open my notes"}});
   await page.evaluate(() => {
-    const w = window as any; w.wakeNextText = 'Your baby is sleeping';
+    const w = window as any; w.wakeNextText = "You're baby, open my notes";
     for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
   });
   await page.clock.runFor(600);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
-  await expect(status).toContainText('Listening for "Yo Baby"');
+  await expect(input).toHaveValue('open my notes');
   await input.fill('');
   answers.push({status: 200, body: {text: 'Your baby, open my notes'}});
   await page.evaluate(() => {
@@ -2722,8 +2756,69 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     w.wakeNextStartSeq = undefined; w.wakeNextEndSeq = undefined; w.deferWake = false;
   });
   await input.fill('/voice wake off'); await input.press('Enter');
+  // 3g) Tier-2 openWakeWord neural spotting ("Hey Dezk") + 3-sample local custom phrase enrollment ("Yo Baby").
   await page.evaluate(() => {
     const w = window as any;
+    w.fakeOwwReady = true; w.vadMessages = []; w.streamHoldReady = false;
+  });
+  await input.fill('/voice wake on'); await input.press('Enter');
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  expect(await page.evaluate(() => (window as any).vadMessages)).toContain('wake-config:hey_dezk:0');
+  await input.fill('/voice status'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('neural');
+  // When neural openWakeWord is active, speech bursts do NOT run Moonshine wake-check, and wake-spot triggers immediately.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.vadMessages = []; w.streamSentBinary = 0; w.streamCommitSegments = ['Open my', 'tasks.'];
+    for (let i = 0; i < 25; i++) w.workletPort?.onmessage?.({data: new Float32Array(512).fill(0.1)});
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true, seq: i + 1}});
+  });
+  await page.clock.runFor(700);
+  expect(await page.evaluate(() => (window as any).vadMessages.includes('wake-check'))).toBe(false);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.vadWorker.onmessage({data: {type: 'wake-spot', seq: 25, score: 0.99, source: 'hey_dezk'}});
+  });
+  await expect(status).toContainText('Listening · pause when you are done');
+  expect(await page.evaluate(() => (window as any).vadMessages)).toContain('capture-start:fresh:after20');
+  await page.evaluate(() => {
+    (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(2100);
+  await page.evaluate(() => {
+    (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}});
+  });
+  await expect(input).toHaveValue('Open my tasks.');
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  // Custom phrase switches to local ASR until trained with 3 local samples via /voice wake train, then activates custom neural spotting.
+  await input.fill('/voice wake phrase Yo Baby'); await input.press('Enter');
+  await expect(status).toContainText('Listening for "Yo Baby"');
+  expect(await page.evaluate(() => (window as any).vadMessages)).toContain('wake-config:asr:0');
+  await input.fill('/voice wake train'); await input.press('Enter');
+  await expect(status).toContainText('Say "Yo Baby" (1 of 3)');
+  for (let sample = 1; sample <= 3; sample++) {
+    await page.evaluate(() => {
+      const w = window as any;
+      for (let i = 0; i < 8; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+    });
+    await page.clock.runFor(500);
+    await page.evaluate(() => {
+      (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}});
+    });
+    if (sample < 3) await expect(status).toContainText(`Got ${sample} of 3`);
+  }
+  // Automatically resumes wake standby using the 3 locally saved templates.
+  await expect(status).toContainText('Listening for "Yo Baby"');
+  expect(await page.evaluate(() => (window as any).vadMessages)).toContain('wake-config:custom:3');
+  await input.fill('/voice status'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('trained (3 samples)');
+  await input.fill('/voice wake train clear'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Cleared local wake-phrase training for "Yo Baby"');
+  await input.fill('/voice wake phrase reset'); await input.press('Enter');
+  await input.fill('/voice wake off'); await input.press('Enter');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.fakeOwwReady = false;
     w.streamHoldReady = false;
     w.PlatformChatView.setStreamingDictation(false);
   });

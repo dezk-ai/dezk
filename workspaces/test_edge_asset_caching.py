@@ -136,6 +136,9 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         self.assertIn('tenancy/chat-assets/vad/moonshine-tiny-encoder-int8.onnx', VAD_ASSET_RESPONSE_LIMITS)
         self.assertIn('tenancy/chat-assets/vad/moonshine-tiny-decoder-int8.onnx', VAD_ASSET_RESPONSE_LIMITS)
         self.assertIn('tenancy/chat-assets/vad/moonshine-vocab.json', VAD_ASSET_RESPONSE_LIMITS)
+        self.assertIn('tenancy/chat-assets/vad/melspectrogram.onnx', VAD_ASSET_RESPONSE_LIMITS)
+        self.assertIn('tenancy/chat-assets/vad/embedding_model.onnx', VAD_ASSET_RESPONSE_LIMITS)
+        self.assertIn('tenancy/chat-assets/vad/hey_dezk.onnx', VAD_ASSET_RESPONSE_LIMITS)
         vad = await self.client.get(f'/web-assets/{RELEASE}/tenancy/chat-assets/vad/silero_vad_v5.onnx',
                                     headers={'Accept-Encoding': 'gzip'})
         self.assertEqual((vad.status, vad.headers.get('Content-Encoding'), len(await vad.read())),

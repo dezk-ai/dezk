@@ -5,6 +5,7 @@
  * Every asset (WASM binary and silero_vad_v5.onnx) loads from the same origin ('self'). */
 import * as ort from 'onnxruntime-web/wasm';
 import {matchWakePhrase} from './wake-match';
+import {CUSTOM_WAKE_THRESHOLD, EMBEDDING_DIM, buildTemplateBank, normalizeWakeTemplate, scoreEmbeddingWindow} from './wake-templates';
 
 const SAMPLE_RATE = 16000;
 const CONTEXT_SAMPLES = 64;
@@ -29,6 +30,16 @@ const MAX_PENDING_FRAMES = 96; // cap queued standby frames (~3 s) so slow model
 const MAX_CAPTURE_PENDING_FRAMES = 3840; // hard ceiling (~120 s, matching MAX_SECONDS) so stalled capture cannot grow memory unboundedly
 const WAKE_HANDOFF_TIMEOUT_MS = 2000; // max window to hold expanded wakeFrames across postMessage waiting for capture-start
 const FRAME_DRAIN_SLICE = 16; // yield back to control commands on queue every 16 frames (~512 ms) so wake-check never starves
+const OWW_STEP_SAMPLES = 1280; // 80 ms at 16 kHz
+const OWW_OVERLAP_SAMPLES = 480; // 30 ms overlap -> 1760 samples yield 8 exact mel frames per 80 ms step
+const OWW_MEL_BINS = 32;
+const OWW_MEL_WINDOW = 76;
+const OWW_EMB_WINDOW = 16;
+const OWW_HEY_DEZK_THRESHOLD = 0.65;
+const OWW_DEBOUNCE_FRAMES = 2;
+const OWW_COOLDOWN_FRAMES = 25; // 2.0 s cooldown after a neural wake trigger
+
+type WakeEngineMode = 'hey_dezk' | 'custom' | 'asr';
 
 type InitMessage = {type: 'init'; baseUrl: string};
 type ResetMessage = {type: 'reset'; sessionId: number};
@@ -38,12 +49,14 @@ type CaptureStopMessage = {type: 'capture-stop'; maxSamples: number};
 type CaptureCancelMessage = {type: 'capture-cancel'};
 type WakeInitMessage = {type: 'wake-init'; baseUrl: string; activate?: boolean};
 type WakeModeMessage = {type: 'wake-mode'; active: boolean};
+type WakeConfigMessage = {type: 'wake-config'; mode: WakeEngineMode; templates?: number[][]};
+type WakeEnrollExtractMessage = {type: 'wake-enroll-extract'; sessionId: number; requestId: number};
 type WakeClearMessage = {type: 'wake-clear'; upToSeq?: number};
 type WakeCheckMessage = {type: 'wake-check'; sessionId: number; requestId: number; phrase?: string};
 type CapturePreviewMessage = {type: 'capture-preview'; sessionId: number; requestId: number; forPause?: boolean};
 type IncomingMessage = InitMessage | ResetMessage | FrameMessage | CaptureStartMessage | CaptureStopMessage
-  | CaptureCancelMessage | WakeInitMessage | WakeModeMessage | WakeClearMessage | WakeCheckMessage
-  | CapturePreviewMessage;
+  | CaptureCancelMessage | WakeInitMessage | WakeModeMessage | WakeConfigMessage | WakeEnrollExtractMessage
+  | WakeClearMessage | WakeCheckMessage | CapturePreviewMessage;
 
 let session: ort.InferenceSession | null = null;
 let state: ort.Tensor | null = null;
@@ -57,6 +70,18 @@ type StoredFrame = {samples: Float32Array; seq: number; isSpeech: boolean};
 let wakeEncoder: ort.InferenceSession | null = null;
 let wakeDecoder: ort.InferenceSession | null = null;
 let wakeVocab: string[] | null = null;
+let owwMel: ort.InferenceSession | null = null;
+let owwEmb: ort.InferenceSession | null = null;
+let owwHeyDezk: ort.InferenceSession | null = null;
+let owwMode: WakeEngineMode = 'hey_dezk';
+let owwCustomBank: Float32Array[] = [];
+let owwOverlap = new Float32Array(OWW_OVERLAP_SAMPLES);
+let owwPcmBuf = new Float32Array(OWW_STEP_SAMPLES * 4);
+let owwPcmLen = 0;
+let owwMelBuf: Float32Array[] = [];
+let owwEmbBuf: Float32Array[] = [];
+let owwConsecHits = 0;
+let owwCooldownFrames = 0;
 let wakeStandby = false;
 let wakeFrames: StoredFrame[] = [];
 let lastWakeSnapshot: StoredFrame[] = [];
@@ -64,6 +89,15 @@ let wakeCheckInFlight = false;
 let wakeHandoffTimer: ReturnType<typeof setTimeout> | null = null;
 let wakeSpeechActive = false;
 let wakeLastSpeechIdx = 0;
+
+function resetOwwState() {
+  owwOverlap = new Float32Array(OWW_OVERLAP_SAMPLES);
+  owwPcmLen = 0;
+  owwMelBuf = [];
+  owwEmbBuf = [];
+  owwConsecHits = 0;
+  owwCooldownFrames = 0;
+}
 
 function trimWakeFramesToStandbyCap() {
   if (wakeFrames.length > WAKE_MAX_FRAMES) {
@@ -109,6 +143,7 @@ function resetVad(nextSessionId: number) {
   fallbackSeq = 0;
   wakeFrames = [];
   clearWakeHandoff();
+  resetOwwState();
   wakeSpeechActive = false;
   wakeLastSpeechIdx = 0;
   wakeStandby = false;
@@ -133,9 +168,12 @@ function decodeMoonshineTokens(ids: number[], vocab: string[]): string {
 }
 
 async function initWakeModels(baseUrl: string, activate = false) {
-  if (wakeEncoder && wakeDecoder && wakeVocab) {
+  const hasAsr = Boolean(wakeEncoder && wakeDecoder && wakeVocab);
+  const hasOww = Boolean(owwMel && owwEmb);
+  const hasHeyDezk = Boolean(hasOww && owwHeyDezk);
+  if (hasAsr && hasHeyDezk) {
     if (activate) wakeStandby = true;
-    self.postMessage({type: 'wake-ready', ok: true});
+    self.postMessage({type: 'wake-ready', ok: true, owwReady: true, heyDezkReady: true, asrReady: true});
     return;
   }
   const controller = new AbortController();
@@ -148,36 +186,248 @@ async function initWakeModels(baseUrl: string, activate = false) {
       mjs: prefix + 'ort-wasm-simd-threaded.mjs',
       wasm: prefix + 'ort-wasm-simd-threaded.wasm',
     };
-    const [encRes, decRes, vocRes] = await Promise.all([
-      fetch(prefix + 'moonshine-tiny-encoder-int8.onnx', {credentials: 'same-origin', signal: controller.signal}),
-      fetch(prefix + 'moonshine-tiny-decoder-int8.onnx', {credentials: 'same-origin', signal: controller.signal}),
-      fetch(prefix + 'moonshine-vocab.json', {credentials: 'same-origin', signal: controller.signal}),
-    ]);
-    if (!encRes.ok || !decRes.ok || !vocRes.ok) throw new Error('Wake model HTTP error');
-    const [encBytes, decBytes, vocabJson] = await Promise.all([
-      encRes.arrayBuffer(),
-      decRes.arrayBuffer(),
-      vocRes.json(),
-    ]);
-    if (!Array.isArray(vocabJson) || vocabJson.length < 1000) throw new Error('Invalid Moonshine vocab');
-    wakeEncoder = await ort.InferenceSession.create(new Uint8Array(encBytes), {
+    const opts: ort.InferenceSession.SessionOptions = {
       executionProviders: ['wasm'],
       graphOptimizationLevel: 'all',
-    });
-    wakeDecoder = await ort.InferenceSession.create(new Uint8Array(decBytes), {
-      executionProviders: ['wasm'],
-      graphOptimizationLevel: 'all',
-    });
-    wakeVocab = vocabJson as string[];
-    if (activate) wakeStandby = true;
-    self.postMessage({type: 'wake-ready', ok: true});
+    };
+    const loadOww = async () => {
+      if (owwMel && owwEmb && owwHeyDezk) return;
+      try {
+        const [melRes, embRes, clfRes] = await Promise.all([
+          fetch(prefix + 'melspectrogram.onnx', {credentials: 'same-origin', signal: controller.signal}),
+          fetch(prefix + 'embedding_model.onnx', {credentials: 'same-origin', signal: controller.signal}),
+          fetch(prefix + 'hey_dezk.onnx', {credentials: 'same-origin', signal: controller.signal}),
+        ]);
+        if (melRes.ok && embRes.ok) {
+          const [melBytes, embBytes] = await Promise.all([melRes.arrayBuffer(), embRes.arrayBuffer()]);
+          owwMel = await ort.InferenceSession.create(new Uint8Array(melBytes), opts);
+          owwEmb = await ort.InferenceSession.create(new Uint8Array(embBytes), opts);
+          if (clfRes.ok) {
+            const clfBytes = await clfRes.arrayBuffer();
+            owwHeyDezk = await ort.InferenceSession.create(new Uint8Array(clfBytes), opts);
+          }
+        }
+      } catch {
+        owwMel = null;
+        owwEmb = null;
+        owwHeyDezk = null;
+      }
+    };
+    const loadAsr = async () => {
+      if (wakeEncoder && wakeDecoder && wakeVocab) return;
+      try {
+        const [encRes, decRes, vocRes] = await Promise.all([
+          fetch(prefix + 'moonshine-tiny-encoder-int8.onnx', {credentials: 'same-origin', signal: controller.signal}),
+          fetch(prefix + 'moonshine-tiny-decoder-int8.onnx', {credentials: 'same-origin', signal: controller.signal}),
+          fetch(prefix + 'moonshine-vocab.json', {credentials: 'same-origin', signal: controller.signal}),
+        ]);
+        if (!encRes.ok || !decRes.ok || !vocRes.ok) return;
+        const [encBytes, decBytes, vocabJson] = await Promise.all([
+          encRes.arrayBuffer(),
+          decRes.arrayBuffer(),
+          vocRes.json(),
+        ]);
+        if (!Array.isArray(vocabJson) || vocabJson.length < 1000) return;
+        wakeEncoder = await ort.InferenceSession.create(new Uint8Array(encBytes), opts);
+        wakeDecoder = await ort.InferenceSession.create(new Uint8Array(decBytes), opts);
+        wakeVocab = vocabJson as string[];
+      } catch {
+        wakeEncoder = null;
+        wakeDecoder = null;
+        wakeVocab = null;
+      }
+    };
+    await Promise.all([loadOww(), loadAsr()]);
+    const owwReady = Boolean(owwMel && owwEmb);
+    const heyDezkReady = Boolean(owwReady && owwHeyDezk);
+    const asrReady = Boolean(wakeEncoder && wakeDecoder && wakeVocab);
+    const ok = owwReady || asrReady;
+    if (ok && activate) wakeStandby = true;
+    self.postMessage({type: 'wake-ready', ok, owwReady, heyDezkReady, asrReady});
   } catch {
-    wakeEncoder = null;
-    wakeDecoder = null;
-    wakeVocab = null;
-    self.postMessage({type: 'wake-ready', ok: false});
+    self.postMessage({type: 'wake-ready', ok: false, owwReady: false, heyDezkReady: false, asrReady: false});
   } finally {
     clearTimeout(fetchTimeout);
+  }
+}
+
+async function runOwwMelChunk(samples1760: Float32Array): Promise<Float32Array[]> {
+  if (!owwMel) return [];
+  const scaled = new Float32Array(samples1760.length);
+  for (let i = 0; i < samples1760.length; i++) {
+    scaled[i] = Math.max(-32768, Math.min(32767, samples1760[i] * 32767));
+  }
+  const input = new ort.Tensor('float32', scaled, [1, scaled.length]);
+  let out: ort.InferenceSession.OnnxValueMapType | null = null;
+  try {
+    out = await owwMel.run({input});
+    const tensor = out.output || Object.values(out)[0];
+    const data = tensor.data as Float32Array;
+    const nFrames = Math.floor(data.length / OWW_MEL_BINS);
+    const frames: Float32Array[] = [];
+    for (let t = 0; t < nFrames; t++) {
+      const f = new Float32Array(OWW_MEL_BINS);
+      const base = t * OWW_MEL_BINS;
+      for (let b = 0; b < OWW_MEL_BINS; b++) f[b] = data[base + b] / 10.0 + 2.0;
+      frames.push(f);
+    }
+    return frames;
+  } finally {
+    input.dispose();
+    if (out) for (const t of Object.values(out)) { try { t.dispose(); } catch { /* ignore */ } }
+  }
+}
+
+async function runOwwEmbedding(melFrames76: Float32Array[]): Promise<Float32Array | null> {
+  if (!owwEmb || melFrames76.length !== OWW_MEL_WINDOW) return null;
+  const packed = new Float32Array(OWW_MEL_WINDOW * OWW_MEL_BINS);
+  for (let t = 0; t < OWW_MEL_WINDOW; t++) packed.set(melFrames76[t], t * OWW_MEL_BINS);
+  const input = new ort.Tensor('float32', packed, [1, OWW_MEL_WINDOW, OWW_MEL_BINS, 1]);
+  let out: ort.InferenceSession.OnnxValueMapType | null = null;
+  try {
+    out = await owwEmb.run({input_1: input});
+    const tensor = out.conv2d_19 || Object.values(out)[0];
+    const data = tensor.data as Float32Array;
+    if (data.length < EMBEDDING_DIM) return null;
+    return new Float32Array(data.subarray(0, EMBEDDING_DIM));
+  } finally {
+    input.dispose();
+    if (out) for (const t of Object.values(out)) { try { t.dispose(); } catch { /* ignore */ } }
+  }
+}
+
+async function runOwwStep(samples: Float32Array, frameSeq: number): Promise<void> {
+  if (!owwMel || !owwEmb || owwMode === 'asr' || wakeCheckInFlight) return;
+  if (owwMode === 'hey_dezk' && !owwHeyDezk) return;
+  if (owwMode === 'custom' && !owwCustomBank.length) return;
+  if (owwPcmLen + samples.length > owwPcmBuf.length) {
+    const grown = new Float32Array((owwPcmLen + samples.length) * 2);
+    grown.set(owwPcmBuf.subarray(0, owwPcmLen), 0);
+    owwPcmBuf = grown;
+  }
+  owwPcmBuf.set(samples, owwPcmLen);
+  owwPcmLen += samples.length;
+  while (owwPcmLen >= OWW_STEP_SAMPLES) {
+    const chunk = owwPcmBuf.subarray(0, OWW_STEP_SAMPLES);
+    const melIn = new Float32Array(OWW_OVERLAP_SAMPLES + OWW_STEP_SAMPLES);
+    melIn.set(owwOverlap, 0);
+    melIn.set(chunk, OWW_OVERLAP_SAMPLES);
+    owwOverlap.set(chunk.subarray(OWW_STEP_SAMPLES - OWW_OVERLAP_SAMPLES));
+    const remaining = owwPcmLen - OWW_STEP_SAMPLES;
+    if (remaining > 0) owwPcmBuf.copyWithin(0, OWW_STEP_SAMPLES, owwPcmLen);
+    owwPcmLen = remaining;
+    try {
+      const mels = await runOwwMelChunk(melIn);
+      for (const m of mels) owwMelBuf.push(m);
+      if (owwMelBuf.length > OWW_MEL_WINDOW) owwMelBuf.splice(0, owwMelBuf.length - OWW_MEL_WINDOW);
+      if (owwMelBuf.length < OWW_MEL_WINDOW) continue;
+      const emb = await runOwwEmbedding(owwMelBuf);
+      if (!emb) continue;
+      owwEmbBuf.push(emb);
+      if (owwEmbBuf.length > OWW_EMB_WINDOW) owwEmbBuf.splice(0, owwEmbBuf.length - OWW_EMB_WINDOW);
+      if (owwEmbBuf.length < OWW_EMB_WINDOW) continue;
+      if (owwCooldownFrames > 0) {
+        owwCooldownFrames--;
+        owwConsecHits = 0;
+        continue;
+      }
+      let score = 0;
+      let threshold = OWW_HEY_DEZK_THRESHOLD;
+      if (owwMode === 'hey_dezk' && owwHeyDezk) {
+        const packed = new Float32Array(OWW_EMB_WINDOW * EMBEDDING_DIM);
+        for (let t = 0; t < OWW_EMB_WINDOW; t++) packed.set(owwEmbBuf[t], t * EMBEDDING_DIM);
+        const clfIn = new ort.Tensor('float32', packed, [1, OWW_EMB_WINDOW, EMBEDDING_DIM]);
+        let clfOut: ort.InferenceSession.OnnxValueMapType | null = null;
+        try {
+          clfOut = await owwHeyDezk.run({input: clfIn});
+          const outTensor = clfOut.output || Object.values(clfOut)[0];
+          score = Number((outTensor.data as Float32Array)[0] ?? 0);
+        } finally {
+          clfIn.dispose();
+          if (clfOut) for (const t of Object.values(clfOut)) { try { t.dispose(); } catch { /* ignore */ } }
+        }
+      } else if (owwMode === 'custom' && owwCustomBank.length) {
+        threshold = CUSTOM_WAKE_THRESHOLD;
+        score = scoreEmbeddingWindow(owwEmbBuf, owwCustomBank);
+      }
+      if (score >= threshold) owwConsecHits++;
+      else owwConsecHits = 0;
+      if (owwConsecHits >= OWW_DEBOUNCE_FRAMES) {
+        owwConsecHits = 0;
+        owwCooldownFrames = OWW_COOLDOWN_FRAMES;
+        wakeCheckInFlight = true;
+        if (wakeHandoffTimer !== null) clearTimeout(wakeHandoffTimer);
+        wakeHandoffTimer = setTimeout(() => { clearWakeHandoff(true); }, WAKE_HANDOFF_TIMEOUT_MS);
+        self.postMessage({type: 'wake-spot', sessionId, seq: frameSeq, score, source: owwMode});
+        break;
+      }
+    } catch {
+      /* keep audio loop alive if a single inference step throws */
+    }
+  }
+}
+
+async function runEnrollExtract(reqSessionId: number, requestId: number, reqEpoch: number) {
+  await drainPendingFrames(reqEpoch, MAX_PENDING_FRAMES);
+  if (reqEpoch !== captureEpoch || reqSessionId !== sessionId || capturing) {
+    self.postMessage({type: 'wake-enroll-result', sessionId: reqSessionId, requestId, ok: false, reason: 'cancelled'});
+    return;
+  }
+  if (!owwMel || !owwEmb) {
+    self.postMessage({type: 'wake-enroll-result', sessionId: reqSessionId, requestId, ok: false, reason: 'Speech embedding model is not loaded.'});
+    return;
+  }
+  const endIdx = wakeLastSpeechIdx > 0 ? Math.min(wakeFrames.length, wakeLastSpeechIdx + WAKE_POSTROLL_FRAMES) : wakeFrames.length;
+  const clipFrames = wakeFrames.slice(0, endIdx).map(f => f.samples);
+  wakeFrames = [];
+  wakeSpeechActive = false;
+  wakeLastSpeechIdx = 0;
+  let speechSamples = 0;
+  for (const f of clipFrames) speechSamples += f.length;
+  if (speechSamples < 4000) {
+    self.postMessage({type: 'wake-enroll-result', sessionId: reqSessionId, requestId, ok: false, reason: 'Sample was too short. Speak your wake phrase clearly.'});
+    return;
+  }
+  // Prepend 1.2 s leading silence so the utterance produces >= 16 embeddings aligned at the right end,
+  // matching the exact streaming context during live wake standby.
+  const leadPad = 19200;
+  const combined = new Float32Array(leadPad + speechSamples);
+  let pos = leadPad;
+  for (const f of clipFrames) {
+    combined.set(f, pos);
+    pos += f.length;
+  }
+  try {
+    const melFrames: Float32Array[] = [];
+    const overlap = new Float32Array(OWW_OVERLAP_SAMPLES);
+    for (let offset = 0; offset + OWW_STEP_SAMPLES <= combined.length; offset += OWW_STEP_SAMPLES) {
+      const chunk = combined.subarray(offset, offset + OWW_STEP_SAMPLES);
+      const melIn = new Float32Array(OWW_OVERLAP_SAMPLES + OWW_STEP_SAMPLES);
+      melIn.set(overlap, 0);
+      melIn.set(chunk, OWW_OVERLAP_SAMPLES);
+      overlap.set(chunk.subarray(OWW_STEP_SAMPLES - OWW_OVERLAP_SAMPLES));
+      const mels = await runOwwMelChunk(melIn);
+      for (const m of mels) melFrames.push(m);
+    }
+    const embs: Float32Array[] = [];
+    for (let i = 0; i + OWW_MEL_WINDOW <= melFrames.length; i += 8) {
+      const emb = await runOwwEmbedding(melFrames.slice(i, i + OWW_MEL_WINDOW));
+      if (emb) embs.push(emb);
+    }
+    const tmpl = normalizeWakeTemplate(embs);
+    if (!tmpl) {
+      self.postMessage({type: 'wake-enroll-result', sessionId: reqSessionId, requestId, ok: false, reason: 'Could not extract speech features. Try speaking slightly louder.'});
+      return;
+    }
+    self.postMessage({type: 'wake-enroll-result', sessionId: reqSessionId, requestId, ok: true, template: Array.from(tmpl)});
+  } catch (err) {
+    self.postMessage({
+      type: 'wake-enroll-result',
+      sessionId: reqSessionId,
+      requestId,
+      ok: false,
+      reason: err instanceof Error ? err.message : 'Enrollment failed.',
+    });
   }
 }
 
@@ -574,6 +824,9 @@ async function processFrame(samples: Float32Array, seq?: number): Promise<boolea
     }
     preRoll.push(stored);
     if (preRoll.length > PREROLL_FRAMES) preRoll.shift();
+    self.postMessage({type: 'prob', p, rms, neural: usedNeural, sessionId, ...(typeof emittedSeq === 'number' ? {seq: emittedSeq} : {})});
+    if (wakeStandby && owwMode !== 'asr') await runOwwStep(samples, frameSeq);
+    return usedNeural ? p >= CAPTURE_SPEECH_PROB : rms >= CAPTURE_FALLBACK_RMS;
   }
   self.postMessage({type: 'prob', p, rms, neural: usedNeural, sessionId, ...(typeof emittedSeq === 'number' ? {seq: emittedSeq} : {})});
   return usedNeural ? p >= CAPTURE_SPEECH_PROB : rms >= CAPTURE_FALLBACK_RMS;
@@ -628,6 +881,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       preRoll = [];
       wakeFrames = [];
       clearWakeHandoff();
+      resetOwwState();
       wakeSpeechActive = false;
       wakeLastSpeechIdx = 0;
     });
@@ -645,6 +899,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       preRoll = [];
       wakeFrames = [];
       clearWakeHandoff();
+      resetOwwState();
       wakeSpeechActive = false;
       wakeLastSpeechIdx = 0;
       const {buffer, seconds} = encodeWav(frames, message.maxSamples);
@@ -662,6 +917,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       preRoll = [];
       wakeFrames = [];
       clearWakeHandoff();
+      resetOwwState();
       wakeSpeechActive = false;
       wakeLastSpeechIdx = 0;
     });
@@ -678,10 +934,26 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       if (!wakeStandby) {
         wakeFrames = [];
         clearWakeHandoff();
+        resetOwwState();
         wakeSpeechActive = false;
         wakeLastSpeechIdx = 0;
       }
     });
+    return;
+  }
+  if (message.type === 'wake-config') {
+    queue = queue.then(() => {
+      owwMode = message.mode;
+      owwCustomBank = message.mode === 'custom' && Array.isArray(message.templates)
+        ? buildTemplateBank(message.templates)
+        : [];
+      resetOwwState();
+    });
+    return;
+  }
+  if (message.type === 'wake-enroll-extract') {
+    const enrollEpoch = captureEpoch;
+    queue = queue.then(() => runEnrollExtract(message.sessionId, message.requestId, enrollEpoch));
     return;
   }
   if (message.type === 'wake-clear') {

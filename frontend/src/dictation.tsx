@@ -26,8 +26,9 @@ import {type SpeechStreamSession, startSpeechStream, streamingDictationEnabled} 
 import {teardownAecOutput} from './voice-aec';
 import {type BargeSession, type WorkerHandle, bargeInSupported, ensureVadWorker, ensureWakeModelLoaded,
   nextVadSessionId, startBargeMonitor, terminateVadWorker, vadWorkletUrl} from './voice-barge';
-import {type WakeSession, startWakeMonitor, wakeWordSupported} from './voice-wake';
+import {type WakeEnrollSession, type WakeSession, startWakeEnrollment, startWakeMonitor, wakeWordSupported} from './voice-wake';
 import {MAX_WAKE_PHRASE_CHARS, WAKE_PHRASE, isValidWakePhrase, stripWakePrefix} from './wake-match';
+import {REQUIRED_ENROLL_SAMPLES, clearWakeTemplates, hasWakeTemplates, subscribeWakeTemplates, wakeTemplateCount} from './wake-templates';
 
 export const MAX_SECONDS = 120;
 const MIN_SECONDS = 0.4;
@@ -45,6 +46,88 @@ export const SEND_DELAY_MS = 2000;
 const SPEECH_LEVEL = 0.02;
 let mode = false, wakeActive = false, ended = '';
 let activeWakeSession: WakeSession | null = null;
+let activeEnrollSession: WakeEnrollSession | null = null;
+let enrollStatus = '';
+let enrollResumeWake = false;
+
+function stopEnrollSession(resumeWake: boolean, nextStatus = '') {
+  const session = activeEnrollSession;
+  activeEnrollSession = null;
+  const shouldResume = resumeWake && enrollResumeWake;
+  enrollResumeWake = false;
+  enrollStatus = nextStatus;
+  if (session) session.cancel();
+  if (shouldResume && enabled && wakeAllowed && wakeWordSupported()) {
+    wakeActive = true;
+    ended = nextStatus;
+    setModeReading(true);
+  } else if (nextStatus) {
+    ended = nextStatus;
+  }
+  notify();
+}
+
+export function cancelWakeTraining() {
+  if (!activeEnrollSession) return;
+  stopEnrollSession(true, 'Wake-phrase training cancelled.');
+}
+
+export function beginWakeTraining(targetPhrase = wakePhrase()) {
+  if (!enabled || !wakeAllowed || !wakeWordSupported()) return;
+  if (activeEnrollSession) {
+    activeEnrollSession.cancel();
+    activeEnrollSession = null;
+  }
+  const resume = wakeActive;
+  enrollResumeWake = resume;
+  if (mode) mode = false;
+  if (wakeActive) wakeActive = false;
+  setModeReading(false);
+  enrollStatus = `Loading local model to train "${targetPhrase}"…`;
+  ended = '';
+  notify();
+  let session: WakeEnrollSession | null = null;
+  session = startWakeEnrollment(targetPhrase, {
+    onReady: () => {
+      if (activeEnrollSession !== session) return;
+      enrollStatus = `Say "${targetPhrase}" (1 of ${REQUIRED_ENROLL_SAMPLES})…`;
+      notify();
+    },
+    onSample: (count, total) => {
+      if (activeEnrollSession !== session) return;
+      if (count < total) {
+        enrollStatus = `Got ${count} of ${total} — say "${targetPhrase}" again…`;
+        notify();
+      }
+    },
+    onRetry: reason => {
+      if (activeEnrollSession !== session) return;
+      enrollStatus = `${reason} Say "${targetPhrase}" again…`;
+      notify();
+    },
+    onDone: (savedPhrase, count) => {
+      if (activeEnrollSession !== session) return;
+      activeEnrollSession = null;
+      const shouldResume = enrollResumeWake;
+      enrollResumeWake = false;
+      const doneText = `Trained "${savedPhrase}" (${count} samples saved locally).`;
+      enrollStatus = doneText;
+      if (shouldResume && enabled && wakeAllowed && wakeWordSupported()) {
+        wakeActive = true;
+        ended = '';
+        setModeReading(true);
+      } else {
+        ended = doneText;
+      }
+      notify();
+    },
+    onEnded: reason => {
+      if (activeEnrollSession !== session) return;
+      stopEnrollSession(true, reason || '');
+    },
+  });
+  activeEnrollSession = session;
+}
 export function voiceMode() { return mode || wakeActive; }
 export function wakeStandby() { return wakeActive; }
 /* The cue's audio context. Safari (and every browser on iOS) starts or resumes a context only during a tap or key
@@ -174,6 +257,7 @@ export function playVoiceWakeCue() {
 }
 /* Turn voice mode on or off; `why` is the notice that an automatic end shows. */
 export function setVoiceMode(on: boolean, why = '') {
+  if (on && activeEnrollSession) stopEnrollSession(false);
   if (mode === on) return;
   mode = on;
   if (on && wakeActive) wakeActive = false;
@@ -185,6 +269,7 @@ export function setVoiceMode(on: boolean, why = '') {
 /* Turn always-on local wake-word standby on or off (ADR 0312). `persist` saves the member's opt-in preference. */
 export function setWakeStandby(on: boolean, why = '', persist = false) {
   if (on && (!enabled || !wakeAllowed || !wakeWordSupported())) return;
+  if (on && activeEnrollSession) stopEnrollSession(false);
   if (persist) setWakeWordEnabled(on);
   if (wakeActive === on) {
     if (!on && why) { ended = why; notify(); }
@@ -269,8 +354,25 @@ setCommandHandler('voice', async (argument = '') => {
       const saved = setWakePhrase(phraseArg);
       return done(`Wake phrase set to "${saved}".`);
     }
-    if (parts.length > 2) throw new CommandRefused('Use /voice wake on, /voice wake off, or /voice wake phrase <words>.');
-    const next = parseToggle(parts[1], wakeActive, 'Use /voice wake on, /voice wake off, or /voice wake phrase <words>.');
+    if (parts[1] === 'train' || parts[1] === 'enroll') {
+      const action = parts[2] || '';
+      if (action === 'cancel' || action === 'stop') {
+        if (!activeEnrollSession) return 'Wake-phrase training is not running.';
+        cancelWakeTraining();
+        return done('Wake-phrase training cancelled.');
+      }
+      if (action === 'clear' || action === 'reset') {
+        const phraseNow = wakePhrase();
+        clearWakeTemplates(phraseNow);
+        return done(`Cleared local wake-phrase training for "${phraseNow}".`);
+      }
+      if (parts.length > 2) throw new CommandRefused('Use /voice wake train, /voice wake train clear, or /voice wake train cancel.');
+      const phraseNow = wakePhrase();
+      beginWakeTraining(phraseNow);
+      return `Say "${phraseNow}" ${REQUIRED_ENROLL_SAMPLES} times to train local wake detection. Type /voice wake train cancel to stop.`;
+    }
+    if (parts.length > 2) throw new CommandRefused('Use /voice wake on, /voice wake off, /voice wake phrase <words>, or /voice wake train.');
+    const next = parseToggle(parts[1], wakeActive, 'Use /voice wake on, /voice wake off, /voice wake phrase <words>, or /voice wake train.');
     setWakeStandby(next, '', true);
     return done(next
       ? `Wake-word standby is on. Say "${wakePhrase()}" to speak a message. Type /voice wake off to turn it off.`
@@ -363,13 +465,19 @@ setCommandHandler('voice', async (argument = '') => {
       items.push('Read-back: unavailable');
     }
     if (enabled) {
-      let wakeSummary = wakeAllowed ? (wakeActive ? `on ("${wakePhrase()}")` : `off ("${wakePhrase()}")`) : 'disabled by company';
+      const phraseNow = wakePhrase();
+      const trained = hasWakeTemplates(phraseNow);
+      let wakeSummary = wakeAllowed ? (wakeActive ? `on ("${phraseNow}")` : `off ("${phraseNow}")`) : 'disabled by company';
       if (wakeActive && activeWakeSession) {
         const d = activeWakeSession.diagnostics();
-        const detail = [`audio ${d.audioState}`, `${d.frames} frames`, `VAD ${d.maxProb.toFixed(2)}`];
+        const engineLabel = d.engine === 'hey_dezk' ? 'neural' : d.engine === 'custom' ? `trained (${wakeTemplateCount(phraseNow)} samples)` : 'local ASR';
+        const detail = [engineLabel, `audio ${d.audioState}`, `${d.frames} frames`, `VAD ${d.maxProb.toFixed(2)}`];
+        if (d.lastScore > 0) detail.push(`score ${d.lastScore.toFixed(2)}`);
         if (d.lastHeard) detail.push(`last heard "${d.lastHeard}"`);
         if (d.lastError) detail.push(`error: ${d.lastError}`);
-        wakeSummary = `on ("${wakePhrase()}", ${detail.join(', ')})`;
+        wakeSummary = `on ("${phraseNow}", ${detail.join(', ')})`;
+      } else if (wakeAllowed && trained) {
+        wakeSummary = `off ("${phraseNow}", trained ${wakeTemplateCount(phraseNow)} samples)`;
       }
       items.push(`Wake word: ${wakeSummary}`);
       items.push(`Interrupt: ${interruptsReading() ? 'on' : 'off'}`);
@@ -379,7 +487,7 @@ setCommandHandler('voice', async (argument = '') => {
     return items.join(' · ');
   }
   if (sub === 'help') {
-    return 'Voice commands: /voice [on|off], /voice wake [on|off|phrase <words>], /voice read [on|off], /voice interrupt [on|off], /voice stop, /voice replay, /voice send [on|off], /voice speed <rate|faster|slower>, /voice pause <sec>, /voice delay <sec>, /voice timeout <sec>, /voice status.';
+    return 'Voice commands: /voice [on|off], /voice wake [on|off|phrase <words>|train [clear|cancel]], /voice read [on|off], /voice interrupt [on|off], /voice stop, /voice replay, /voice send [on|off], /voice speed <rate|faster|slower>, /voice pause <sec>, /voice delay <sec>, /voice timeout <sec>, /voice status.';
   }
   throw new CommandRefused('Unknown /voice option. Try: on, off, wake on|off, read on|off, interrupt on|off, stop, replay, send on|off, speed, pause, delay, timeout, or status.');
 });
@@ -399,6 +507,7 @@ export function setDictation(on: boolean | undefined) {
   enabled = !!on;
   updateVoiceCommand();
   if (!enabled) {
+    if (activeEnrollSession) stopEnrollSession(false);
     setVoiceMode(false);
     if (wakeActive) setWakeStandby(false, 'Wake-word standby is off: dictation was turned off for your company.');
   }
@@ -409,9 +518,12 @@ export function setWakeWordPolicy(on: boolean | undefined) {
   const next = on !== false;
   if (wakeAllowed === next) return;
   wakeAllowed = next;
-  if (!wakeAllowed && wakeActive) {
-    setWakeStandby(false, 'Wake-word standby is off: disabled by your company.');
-    terminateVadWorker();
+  if (!wakeAllowed) {
+    if (activeEnrollSession) stopEnrollSession(false, 'Wake-word training stopped: disabled by your company.');
+    if (wakeActive) {
+      setWakeStandby(false, 'Wake-word standby is off: disabled by your company.');
+      terminateVadWorker();
+    }
   }
   notify();
 }
@@ -1088,7 +1200,8 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   const handsFree = mode || wakeActive;
   const previewText = state.phase === 'recording' && state.preview ? formatLivePreview(state.preview) : '';
   const listenLabel = state.phase === 'recording' && state.live ? 'Listening (live)' : 'Listening';
-  const status = state.phase === 'recording'
+  const status = activeEnrollSession ? enrollStatus
+    : state.phase === 'recording'
     ? (previewText ? `${listenLabel} · “${previewText}”`
       : listening.current ? `${listenLabel} · pause when you are done` : `Recording · ${state.seconds} s of ${MAX_SECONDS}`)
     : state.phase === 'sending' ? 'Turning speech into text…' : state.phase === 'notice' ? state.text
@@ -1111,17 +1224,19 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>}</button>}
     <p id="dictation-status" className={'chat-command-notice composer-dictation' + (state.phase === 'notice' && state.error ? ' refused' : '')}
       role="status" aria-live="polite" hidden={!status}>
-      {status}{state.phase === 'pending' && <> <button type="button" id="dictation-edit" className="secondary small-button"
+      {status}{activeEnrollSession && <> <button type="button" id="voice-wake-train-cancel-bar" className="secondary small-button"
+        onClick={cancelWakeTraining}>Cancel</button></>}
+      {!activeEnrollSession && state.phase === 'pending' && <> <button type="button" id="dictation-edit" className="secondary small-button"
         onClick={stopWaiting}>Edit</button></>}
-      {handsFree && state.phase !== 'pending' && voiceRead.offered && <> <button type="button" id="voice-read-toggle"
+      {!activeEnrollSession && handsFree && state.phase !== 'pending' && voiceRead.offered && <> <button type="button" id="voice-read-toggle"
         className="secondary small-button" aria-pressed={voiceRead.auto}
         onClick={() => { const next = !voiceRead.auto; setAutoRead(next); if (next) setModeReading(true); }}>
         {voiceRead.auto ? 'Read-back: On' : 'Read-back: Off'}</button></>}
-      {voiceRead.speaking && state.phase === 'idle' && <> <button type="button" id="voice-stop-reading"
+      {!activeEnrollSession && voiceRead.speaking && state.phase === 'idle' && <> <button type="button" id="voice-stop-reading"
         className="secondary small-button" onClick={() => stopReading(true)}>Stop audio</button></>}
-      {mode && state.phase !== 'pending' && <> <button type="button" id="voice-mode-off" className="secondary small-button"
+      {!activeEnrollSession && mode && state.phase !== 'pending' && <> <button type="button" id="voice-mode-off" className="secondary small-button"
         onClick={() => setVoiceMode(false)}>Turn off voice mode</button></>}
-      {wakeActive && state.phase !== 'pending' && <> <button type="button" id="voice-wake-off" className="secondary small-button"
+      {!activeEnrollSession && wakeActive && state.phase !== 'pending' && <> <button type="button" id="voice-wake-off" className="secondary small-button"
         onClick={() => setWakeStandby(false, '', true)}>Turn off</button></>}</p>
   </>;
 }
@@ -1138,6 +1253,10 @@ export function DictationSettings() {
   const pause = usePauseSeconds();
   const idleTimeout = useNoSpeechSeconds();
   const phrase = useWakePhrase();
+  const trainedCount = useSyncExternalStore(subscribeWakeTemplates, () => wakeTemplateCount(phrase));
+  const isDefaultPhrase = phrase.toLowerCase() === WAKE_PHRASE.toLowerCase();
+  const isTrained = trainedCount >= REQUIRED_ENROLL_SAMPLES;
+  const enrolling = activeEnrollSession !== null;
   const [phraseDraft, setPhraseDraft] = useState(phrase);
   useEffect(() => { setPhraseDraft(phrase); }, [phrase]);
   const commitPhrase = () => {
@@ -1163,6 +1282,29 @@ export function DictationSettings() {
           {phrase !== WAKE_PHRASE && <button type="button" className="secondary small-button" id="voice-wake-phrase-reset"
             onClick={() => setPhraseDraft(setWakePhrase(''))}>Reset</button>}
         </span></label>
+      <div className="read-aloud-row"><span>Wake training</span>
+        <span style={{display: 'inline-flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap'}}>
+          {enrolling
+            ? <>
+                <span id="voice-wake-train-status" className="muted small">{enrollStatus}</span>
+                <button type="button" className="secondary small-button" id="voice-wake-train-cancel"
+                  onClick={cancelWakeTraining}>Cancel</button>
+              </>
+            : isDefaultPhrase
+              ? <span id="voice-wake-train-status" className="muted small">Built-in neural model</span>
+              : <>
+                  <span id="voice-wake-train-status" className="muted small">
+                    {isTrained ? `Trained (${trainedCount} samples)` : 'Not trained (uses local ASR)'}
+                  </span>
+                  <button type="button" className="secondary small-button" id="voice-wake-train"
+                    onClick={() => { commitPhrase(); beginWakeTraining(wakePhrase()); }}>
+                    {isTrained ? 'Retrain' : `Train (${REQUIRED_ENROLL_SAMPLES} samples)`}
+                  </button>
+                  {isTrained && <button type="button" className="secondary small-button" id="voice-wake-train-clear"
+                    onClick={() => clearWakeTemplates(phrase)}>Clear</button>}
+                </>}
+        </span></div>
+      {!enrolling && enrollStatus && <p className="muted small" role="status">{enrollStatus}</p>}
     </>}
     <label className="check"><input type="checkbox" id="voice-interrupt" checked={interrupt}
       onChange={event => setInterruptsReading(event.target.checked)}/>
