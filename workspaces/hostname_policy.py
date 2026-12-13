@@ -19,7 +19,7 @@ import ipaddress
 import re
 import unicodedata
 
-from .identifiers import MAX_TIMESTAMP, validators
+from .identifiers import MAX_TIMESTAMP as MAX_TIMESTAMP, validators
 
 
 SCHEMA = 1  # The record schema of the hostname policy and of the egress stores.

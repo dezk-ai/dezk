@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from .alert_source import AlertSourceGuard, private
+from .alert_source import AlertSourceGuard, private as private
 from .errors import ProviderDenied
 
 REFUSAL = 'Model ledger source unavailable, selected or in transition.'

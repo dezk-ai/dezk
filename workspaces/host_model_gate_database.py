@@ -3,7 +3,6 @@
 This module does not create a gate, migrate its source or select a live backend.
 """
 from dataclasses import dataclass
-import fcntl
 import os
 
 

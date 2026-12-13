@@ -10,116 +10,95 @@ Domain method groups live under ``workspaces.conversation_store`` and compose
 ``ConversationStore`` here.
 """
 
-from contextlib import ExitStack, contextmanager
-import base64
-import functools
-import bisect
-import contextvars
-from guest.hermes.protocol import single_tool_search_call
-import hashlib
-import html
+from contextlib import contextmanager
 import json
-import math
 import os
-import re
-import threading
 import time
-import unicodedata
-from types import MappingProxyType
-from uuid import UUID, uuid4
-from urllib.parse import unquote, urlsplit
+from uuid import uuid4 as uuid4
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .errors import ProviderDenied
 from .metric_hooks import turn_events_staged
-from .tool_provenance import (BROWSER_NAVIGATE_TOOLS, BROWSER_PAGE_CONTENT_TOOLS, BROWSER_TOOL_NAMES,
-                              browser_page_result, provider_read_tools)
-from .web_search_contract import DESCRIPTION_BYTES, TITLE_BYTES, plain_text
-from .citation_evidence import (citation_details, details_checked,
-                                has_unread_citations)
-from .conversation_records import ConversationConflict, ConversationOperation as Op
-from .connector_completion import verification_codes
-from .model_follow_through import ROUTINE_RESULT
-from .model_protocol import (MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_RECORD_BYTES, MAX_ROUNDS, MAX_SEGMENT_RECORDS,
-                             NAME, validate_text)
+from .tool_provenance import provider_read_tools as provider_read_tools
+from .conversation_records import ConversationOperation as Op
 
 from .conversation_validators import (
-    MESSAGE_LIMIT,
-    cut_chunks,
-    AgentMessageLimit,
-    AgentMessageBusy,
-    READ_ONLY_ORIGINS,
-    ANSWER_LIMIT,
-    CHUNK_OVERHEAD,
-    FINISH_KINDS,
-    TRANSCRIPT_KINDS,
-    CONTEXT_PERCENT_LIMIT,
-    CONTEXT_TOKEN_FIELDS,
-    CONTEXT_TOKENS_LIMIT,
-    context_tokens_checked,
-    AGENT_GUEST_CONTENT_LIMIT,
-    AGENT_RECORD_LIMIT,
+    MESSAGE_LIMIT as MESSAGE_LIMIT,
+    cut_chunks as cut_chunks,
+    AgentMessageLimit as AgentMessageLimit,
+    AgentMessageBusy as AgentMessageBusy,
+    READ_ONLY_ORIGINS as READ_ONLY_ORIGINS,
+    ANSWER_LIMIT as ANSWER_LIMIT,
+    CHUNK_OVERHEAD as CHUNK_OVERHEAD,
+    FINISH_KINDS as FINISH_KINDS,
+    TRANSCRIPT_KINDS as TRANSCRIPT_KINDS,
+    CONTEXT_PERCENT_LIMIT as CONTEXT_PERCENT_LIMIT,
+    CONTEXT_TOKEN_FIELDS as CONTEXT_TOKEN_FIELDS,
+    CONTEXT_TOKENS_LIMIT as CONTEXT_TOKENS_LIMIT,
+    context_tokens_checked as context_tokens_checked,
+    AGENT_GUEST_CONTENT_LIMIT as AGENT_GUEST_CONTENT_LIMIT,
+    AGENT_RECORD_LIMIT as AGENT_RECORD_LIMIT,
     DELIVERY_ENTRY,
-    AGENT_RECORD_BYTE_LIMIT,
-    AGENT_TOOL_VALUE_LIMIT,
-    ALIGNMENT_FIELDS,
-    ALIGNMENT_DECISIONS,
-    ALIGNMENT_REASON_LIMIT,
-    ALIGNMENT_ROUND_LIMIT,
-    ACTION_HISTORY_LIMIT,
-    ACTION_TEXT_LIMIT,
-    published_answer,
-    clarification_alert_preview,
-    BROWSER_MARKDOWN_LINK,
-    PLAIN_URL,
-    browser_link_key,
-    FEEDBACK_RATINGS,
-    FEEDBACK_COMMENT_LIMIT,
-    TERMINAL_OUTCOMES,
-    CONNECTOR_HEALTH_OUTCOMES,
-    connector_health_outcomes,
-    _health_outcomes,
-    connector_read_details,
-    _read_details,
-    SOURCE_LIMIT,
-    CITATION_LIMIT,
-    SOURCE_FIELDS,
-    WEB_SOURCE_PROVIDER,
-    WEB_SOURCE_TEXT,
-    resolved_agent_record,
-    _bridged_result,
-    resolved_agent_records,
-    verification_checked,
-    source_checked,
-    source_details,
-    plugins_checked,
-    plugin_loads_checked,
-    turn_usage_checked,
-    citations_checked,
-    alignment_checked,
+    AGENT_RECORD_BYTE_LIMIT as AGENT_RECORD_BYTE_LIMIT,
+    AGENT_TOOL_VALUE_LIMIT as AGENT_TOOL_VALUE_LIMIT,
+    ALIGNMENT_FIELDS as ALIGNMENT_FIELDS,
+    ALIGNMENT_DECISIONS as ALIGNMENT_DECISIONS,
+    ALIGNMENT_REASON_LIMIT as ALIGNMENT_REASON_LIMIT,
+    ALIGNMENT_ROUND_LIMIT as ALIGNMENT_ROUND_LIMIT,
+    ACTION_HISTORY_LIMIT as ACTION_HISTORY_LIMIT,
+    ACTION_TEXT_LIMIT as ACTION_TEXT_LIMIT,
+    published_answer as published_answer,
+    clarification_alert_preview as clarification_alert_preview,
+    BROWSER_MARKDOWN_LINK as BROWSER_MARKDOWN_LINK,
+    PLAIN_URL as PLAIN_URL,
+    browser_link_key as browser_link_key,
+    FEEDBACK_RATINGS as FEEDBACK_RATINGS,
+    FEEDBACK_COMMENT_LIMIT as FEEDBACK_COMMENT_LIMIT,
+    TERMINAL_OUTCOMES as TERMINAL_OUTCOMES,
+    CONNECTOR_HEALTH_OUTCOMES as CONNECTOR_HEALTH_OUTCOMES,
+    connector_health_outcomes as connector_health_outcomes,
+    _health_outcomes as _health_outcomes,
+    connector_read_details as connector_read_details,
+    _read_details as _read_details,
+    SOURCE_LIMIT as SOURCE_LIMIT,
+    CITATION_LIMIT as CITATION_LIMIT,
+    SOURCE_FIELDS as SOURCE_FIELDS,
+    WEB_SOURCE_PROVIDER as WEB_SOURCE_PROVIDER,
+    WEB_SOURCE_TEXT as WEB_SOURCE_TEXT,
+    resolved_agent_record as resolved_agent_record,
+    _bridged_result as _bridged_result,
+    resolved_agent_records as resolved_agent_records,
+    verification_checked as verification_checked,
+    source_checked as source_checked,
+    source_details as source_details,
+    plugins_checked as plugins_checked,
+    plugin_loads_checked as plugin_loads_checked,
+    turn_usage_checked as turn_usage_checked,
+    citations_checked as citations_checked,
+    alignment_checked as alignment_checked,
     identifier,
-    bounded_text,
-    CONVERSATION_TITLE_CHARACTERS,
-    CONVERSATION_TITLE_INPUT_LIMIT,
-    UNPRINTABLE_CATEGORIES,
-    conversation_title_checked,
-    SEARCH_QUERY_CHARACTERS,
-    SEARCH_SNIPPET_CHARACTERS,
-    SEARCH_SNIPPET_BEFORE,
-    SEARCH_CURSOR_TOP,
-    SEARCH_CURSOR,
-    conversation_query_checked,
-    search_cursor_checked,
-    search_snippet,
-    assistant_scope,
-    _CORRECTION_ABSENT,
+    bounded_text as bounded_text,
+    CONVERSATION_TITLE_CHARACTERS as CONVERSATION_TITLE_CHARACTERS,
+    CONVERSATION_TITLE_INPUT_LIMIT as CONVERSATION_TITLE_INPUT_LIMIT,
+    UNPRINTABLE_CATEGORIES as UNPRINTABLE_CATEGORIES,
+    conversation_title_checked as conversation_title_checked,
+    SEARCH_QUERY_CHARACTERS as SEARCH_QUERY_CHARACTERS,
+    SEARCH_SNIPPET_CHARACTERS as SEARCH_SNIPPET_CHARACTERS,
+    SEARCH_SNIPPET_BEFORE as SEARCH_SNIPPET_BEFORE,
+    SEARCH_CURSOR_TOP as SEARCH_CURSOR_TOP,
+    SEARCH_CURSOR as SEARCH_CURSOR,
+    conversation_query_checked as conversation_query_checked,
+    search_cursor_checked as search_cursor_checked,
+    search_snippet as search_snippet,
+    assistant_scope as assistant_scope,
+    _CORRECTION_ABSENT as _CORRECTION_ABSENT,
     KEY_PAIR,
-    agent_record_bytes,
+    agent_record_bytes as agent_record_bytes,
     KeyChecks,
-    TranscriptState,
-    TranscriptChecks,
+    TranscriptState as TranscriptState,
+    TranscriptChecks as TranscriptChecks,
 )
 
 from .conversation_store.evidence_and_finish import EvidenceFinishMixin as _EvidenceFinishMixin

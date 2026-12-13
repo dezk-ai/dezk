@@ -172,7 +172,8 @@ class CurrentFileAuthority:
         try:
             self.admit(current)
         except Exception as exc:
-            raise tagged(exc, 'sign-in')
+            tagged(exc, 'sign-in')
+            raise
         return current
 
     def describe(self):
@@ -247,7 +248,8 @@ class HostFilesStart:
             result = host.request_files_start({'owner': deepcopy(owner), 'session_digest': login['session_digest']})
         except ProviderDenied as exc:
             reason = getattr(exc, 'reason', None)
-            raise tagged(exc, reason if reason in START_REASONS else 'start-refused')
+            tagged(exc, reason if reason in START_REASONS else 'start-refused')
+            raise
         except Exception as exc:
             # An unexpected host failure is still a refused start, never a server error.
             LOG.warning('Files start host failure: class=%s', type(exc).__name__)
@@ -380,7 +382,8 @@ class WorkspaceFileEdge:
         except Exception as exc:
             cause = exc.__cause__ if exc.__cause__ is not None else exc
             slow = isinstance(cause, TimeoutError) or getattr(cause, 'rpc_error_class', None) == 'TimeoutError'
-            raise tagged(exc, 'audit-timeout' if slow else 'audit-unavailable')
+            tagged(exc, 'audit-timeout' if slow else 'audit-unavailable')
+            raise
         if type(reservation) is not str or not reservation:
             raise tagged(ProviderDenied('Workspace files unavailable.'), 'audit-unavailable')
         with self.start_lock:

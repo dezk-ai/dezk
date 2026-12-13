@@ -326,7 +326,6 @@ class SpawnServiceProfile:
 @contextmanager
 def checked_spawn_profile(path, profile_sha256, binding, build_factory, refusal, *, profile_check=None):
     """Common root preflight for an existing protected service spawn profile."""
-    from .operator_records import canonical
     descriptor = factory = None
     try:
         try:

@@ -12,7 +12,8 @@ from .errors import ProviderDenied
 from .node_authority import _closed
 
 # The drain and seal reads of a node service group.
-from .node_group_checks import ServiceGenerationSeals as NodeGenerationSeals, require_group_open
+from .node_group_checks import ServiceGenerationSeals as NodeGenerationSeals  # noqa: F401
+from .node_group_checks import require_group_open
 
 
 def _migration_checked(core):
@@ -138,7 +139,7 @@ def _admit(core, request, claim, run):
             # Only the owner's runs that can change this admit; a run that retired in this generation cannot.
             # ADR 0300: several runs of different agents may be active in one generation; admission decides how
             # many. A run of a later generation still makes this claim stale.
-            for prior,generation,inactive in core.records.owner_runs(owner_checked(claim['owner']),claim['generation']):
+            for prior,generation,_inactive in core.records.owner_runs(owner_checked(claim['owner']),claim['generation']):
                 if type(generation) is not int:raise ProviderDenied('Node dispatch journal binding conflicts.')
                 if generation>claim['generation']:
                     raise ProviderDenied('Node workspace generation is stale.')

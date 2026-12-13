@@ -215,8 +215,8 @@ def expire_company(conversations, schedules, bots, *, tenant, days, now, spool_r
     more = more or also
     for fired in (False, True):
         forgotten, also = _pages(
-            lambda after: schedules.expired_schedule_links_page(tenant, cutoff, fired=fired, after=after, limit=PAGE),
-            lambda row: schedules.forget_schedule_link(tenant, row[0], row[1], row[2], cutoff, fired=fired),
+            lambda after, *, fired=fired: schedules.expired_schedule_links_page(tenant, cutoff, fired=fired, after=after, limit=PAGE),
+            lambda row, *, fired=fired: schedules.forget_schedule_link(tenant, row[0], row[1], row[2], cutoff, fired=fired),
             lambda row: (row[3], row[2]))
         counts['schedule_links'] += forgotten
         more = more or also

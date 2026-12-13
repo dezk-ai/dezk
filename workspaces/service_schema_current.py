@@ -12,12 +12,7 @@ from .reviewer_store_postgresql import PostgreSQLReviewerRecords, REFUSAL as REV
 from .host_model_gate_postgresql import PostgreSQLHostGateRecords, REFUSAL as HOST_GATE_REFUSAL
 from .alert_postgresql import PostgreSQLAlertStore, REFUSAL as ALERT_REFUSAL
 from .network_observation import PostgreSQLNetworkObservationStore, REFUSAL as OBSERVATION_REFUSAL
-from .runtime_postgresql_schema import verify_service_schema_once
-from . import model_ledger_schema_generated, reviewer_execution_schema_generated
-from . import host_model_gate_schema_generated, alert_notifier_schema_generated
-from . import network_observation_schema_generated
-
-from .runtime_postgresql_schema import generated_service_policy
+from .runtime_postgresql_schema import generated_service_policy, verify_service_schema_once
 
 REFUSALS = {'model_ledger': MODEL_LEDGER_REFUSAL,
             'reviewer_execution': REVIEWER_REFUSAL,

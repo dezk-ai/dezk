@@ -26,7 +26,7 @@ def new_key():
 
 
 def accept_for(key):
-    return base64.b64encode(hashlib.sha1(key.encode('ascii') + GUID).digest()).decode('ascii')
+    return base64.b64encode(hashlib.sha1(key.encode('ascii') + GUID, usedforsecurity=False).digest()).decode('ascii')
 
 
 def encode(opcode, payload=b'', *, mask=True):

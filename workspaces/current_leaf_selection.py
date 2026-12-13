@@ -15,7 +15,7 @@ from .errors import ProviderDenied
 from .network_observation_fence import (
     ObservationSourceGuard, fresh_pending_path, marker_path, private, recovery_pending_path, source_path,
 )
-from .network_observation_selection import absolute_syntax, canonical, sync_directory
+from .network_observation_selection import absolute_syntax, sync_directory
 from .boot_identity import same_binding
 
 REFUSAL = 'Genuine fresh current leaf selection required.'

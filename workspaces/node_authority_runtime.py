@@ -3,7 +3,6 @@
 This adapter does not fetch from Django, authenticate remote publication, or
 implement kernel egress enforcement. Restart requires confirmed re-enforcement.
 """
-from contextlib import ExitStack
 from dataclasses import asdict
 import fcntl
 import json

@@ -26,7 +26,6 @@ from .conversations import bounded_text
 from .denials import DiagnosticDenied, metadata_refusal, model_preflight_denied
 from .errors import ProviderDenied
 from .local_model import PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS, TOOL_CALL_NAMESPACE, TextBatcher
-from .model_broker import ModelNotAttempted
 from .model_family import resolve as resolve_family
 from .completion_policy import CORRECTION
 from .model_protocol import (MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_CONTEXT_MESSAGES, MAX_TOOL_CALLS, NAME,

@@ -746,7 +746,6 @@ class WorkspaceAdmission(FleetAdmissionMixin):
 
     def _name_member_cancellation(self, binding, turn, *, replace, code='canceled-by-member'):
         from .denials import diagnostic
-        verb = 'INSERT OR REPLACE' if replace else 'INSERT OR IGNORE'
         return self._execute((AdmissionOperation.DIAGNOSTIC_REPLACE_INSERT if replace else AdmissionOperation.DIAGNOSTIC_IGNORE_INSERT),
                                (turn, binding, json.dumps(diagnostic(code)))).rowcount == 1
 
@@ -836,7 +835,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         """
         with self.workspace_lock(claim['owner']):
             with self.transaction():
-                row = self.workspace(claim['owner'])
+                self.workspace(claim['owner'])
                 turn = self._execute(AdmissionOperation.PREPARE_SELECT, (claim['slot'],)).fetchone()
                 channel = self._claim_channel(claim)
                 if (channel is None or channel['slot'] != claim['slot']
@@ -848,7 +847,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                 self.check(claim['owner'], action, claim['context'])
             generation = prepare(dict(claim))
             with self.transaction():
-                row = self.workspace(claim['owner'])
+                self.workspace(claim['owner'])
                 turn = self._execute(AdmissionOperation.PREPARE_SELECT, (claim['slot'],)).fetchone()
                 channel = self._claim_channel(claim)
                 if (channel is None or channel['slot'] != claim['slot']

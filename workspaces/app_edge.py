@@ -26,7 +26,6 @@ import contextlib
 import hashlib
 import ipaddress
 import logging
-import os
 import re
 import time
 from pathlib import Path

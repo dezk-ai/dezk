@@ -51,7 +51,7 @@ def frontmatter(text):
     if len(head.encode('utf-8')) > FRONTMATTER_LIMIT:
         raise SkillFormatError('The SKILL.md frontmatter is longer than 8 KiB.')
     try:
-        value = yaml.load(head, Loader=_Loader)
+        value = yaml.load(head, Loader=_Loader)  # noqa: S506  # _Loader subclasses yaml.SafeLoader
     except SkillFormatError:
         raise
     except yaml.YAMLError:

@@ -50,7 +50,6 @@ RUN_SECONDS = DEFAULT_RUN_SECONDS  # A multi-round tool turn on a slow provider 
 # default; a host that is short of memory stops an idle computer sooner (scripts/chat_host.py).
 def _idle_seconds(default=3600, ceiling=3600):
     """A held bot session's idle bound on a host with enough free memory; an install may set 30 to 3600 s."""
-    import os
     try:
         value = int(dezk_env.get('DEZK_BOT_IDLE_SECONDS', default))
     except ValueError:
