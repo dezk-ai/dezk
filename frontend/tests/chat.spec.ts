@@ -2280,8 +2280,19 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
         }
         if (msg.type === 'wake-check') {
           w.vadMessages.push('wake-check');
-          const text = w.wakeNextText;
-          queueMicrotask(() => this.onmessage?.({data: {type: 'wake-result', sessionId: msg.sessionId, requestId: msg.requestId, text}}));
+          const reply = {data: {
+            type: 'wake-result',
+            sessionId: msg.sessionId,
+            requestId: msg.requestId,
+            text: w.wakeNextText,
+            ...(typeof w.wakeNextStartSeq === 'number' ? {startSeq: w.wakeNextStartSeq} : {}),
+            ...(typeof w.wakeNextEndSeq === 'number' ? {checkedEndSeq: w.wakeNextEndSeq} : {}),
+          }};
+          if (w.deferWake) {
+            w.flushWake = () => { w.deferWake = false; this.onmessage?.(reply); };
+          } else {
+            queueMicrotask(() => this.onmessage?.(reply));
+          }
           return;
         }
         if (msg.type === 'capture-preview') {
@@ -2296,7 +2307,10 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
           return;
         }
         if (msg.type === 'wake-mode') w.vadMessages.push(`wake-mode:${msg.active}`);
-        if (msg.type === 'capture-start') w.vadMessages.push(`capture-start:${msg.useWakeFrames ? 'wake' : 'fresh'}`);
+        if (msg.type === 'wake-clear') w.vadMessages.push(typeof msg.upToSeq === 'number' ? `wake-clear:${msg.upToSeq}` : 'wake-clear');
+        if (msg.type === 'capture-start') {
+          w.vadMessages.push(`capture-start:${msg.useWakeFrames ? 'wake' : 'fresh'}${typeof msg.afterSeq === 'number' ? `:after${msg.afterSeq}` : ''}`);
+        }
         super.postMessage(msg);
       }
     };
@@ -2317,8 +2331,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(35_000);
   expect(posts).toHaveLength(postsBeforeWake);
   await expect(status).toContainText('Listening for "Hey Dezk"');
-  // 1b) Ordinary phrases like "Okay, does...", "Okay, test...", "A test...", "A dev...", "A disk...", "A desk lamp...", "Hi Dev..." and "Hey, does..." stay in standby without false-waking.
-  for (const nonWake of ['Okay, does the meeting start at 3?', 'Okay, test the build', 'A test of the build', 'A dev build failed', 'A disk is full', 'A desk lamp fell over', 'Hi Dev, how are you?', 'Hey, does it work?']) {
+  // 1b) Ordinary phrases like "Okay, does...", "Okay, test...", "A test...", "A dev...", "A disk...", "A desk lamp...", "Hi Dev...", "He put a desk...", "They desk..." and "Hey, does..." stay in standby without false-waking.
+  for (const nonWake of ['Okay, does the meeting start at 3?', 'Okay, test the build', 'A test of the build', 'A dev build failed', 'A disk is full', 'A desk lamp fell over', 'Hi Dev, how are you?', 'He put a desk in the corner', 'They desk is messy', 'I said hey test', 'Hey, does it work?']) {
     await page.evaluate(text => {
       const w = window as any; w.wakeNextText = text;
       for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
@@ -2331,8 +2345,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(cmdNotice).toContainText('VAD 0.90');
   await expect(cmdNotice).toContainText('last heard "Hey, does it work?"');
   expect(posts).toHaveLength(postsBeforeWake);
-  // 2) Speaking only "Hey Dezk" (plain, punctuated, or with a short leading filler) with no follow-up command times out cleanly without calling /api/speech/transcribe.
-  for (const wakeOnly of ['Hey desk.', 'Hey. Desk.', 'A desk.', 'Um, hey desk.', 'So, hey desk.']) {
+  // 2) Speaking only "Hey Dezk" (plain, punctuated, with a leading filler, or mid-utterance) with no follow-up command times out cleanly without calling /api/speech/transcribe.
+  for (const wakeOnly of ['Hey desk.', 'Hey. Desk.', 'A desk.', 'Um, hey desk.', 'So, hey desk.', 'Wait, hey desk.']) {
     await page.evaluate(text => {
       const w = window as any; w.wakeNextText = text; w.cueTones = [];
       for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
@@ -2387,7 +2401,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(600);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
   await expect(status).toContainText('Listening for "Hey café-1"');
-  for (const customWake of ['Hey, café-1, open my notes', 'A café-1, open my notes']) {
+  for (const customWake of ['Hey, café-1, open my notes', 'A café-1, open my notes', 'Sorry, hey café-1, open my notes']) {
     await input.fill('');
     answers.push({status: 200, body: {text: customWake}});
     await page.evaluate(text => {
@@ -2399,6 +2413,27 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     await expect(input).toHaveValue('open my notes');
     await expect(status).toContainText('Listening for "Hey café-1"');
   }
+  // Custom "Yo <word>" phrase: guarded near-homophone "Your <word>" wakes on end-of-utterance/punctuation,
+  // while an ordinary sentence "Your baby is sleeping" stays in standby.
+  await input.fill('/voice wake phrase Yo Baby'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Wake phrase set to "Yo Baby"');
+  await page.evaluate(() => {
+    const w = window as any; w.wakeNextText = 'Your baby is sleeping';
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(status).toContainText('Listening for "Yo Baby"');
+  await input.fill('');
+  answers.push({status: 200, body: {text: 'Your baby, open my notes'}});
+  await page.evaluate(() => {
+    const w = window as any; w.wakeNextText = 'Your baby, open my notes';
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('open my notes');
+  await expect(status).toContainText('Listening for "Yo Baby"');
   await input.fill('/voice wake phrase reset'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Wake phrase reset to "Hey Dezk"');
   await expect(status).toContainText('Listening for "Hey Dezk"');
@@ -2584,6 +2619,79 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(input).toHaveValue('Fallback full clip.');
   expect(posts).toHaveLength(postsBeforeStream + 1);
   await page.locator('#voice-mode-off').click();
+  // 3f) Tier-1 wake resilience: quick retry during a non-wake decode preserves post-check frames (`wake-clear:<seq>`),
+  // post-wake speech spoken during decode is kept (`capture-start:fresh:after<seq>`) and replayed to streaming STT,
+  // and single-breath mid-utterance wake streams over /chat/speech/stream without HTTP upload.
+  await page.evaluate(() => { (window as any).streamHoldReady = false; (window as any).previewNextText = ''; });
+  await input.fill('');
+  await input.fill('/voice wake on'); await input.press('Enter');
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  const postsBeforeTier1 = posts.length;
+  // Retry during non-wake decode: deferred non-wake check returns while user already spoke "Hey desk.".
+  await page.evaluate(() => {
+    const w = window as any;
+    w.vadMessages = []; w.deferWake = true; w.wakeNextText = 'random background noise'; w.wakeNextEndSeq = 10;
+    for (let i = 0; i < 4; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(300);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  expect(await page.evaluate(() => (window as any).vadMessages)).toContain('wake-check');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.wakeNextText = 'Hey desk.'; w.wakeNextEndSeq = 20;
+    for (let i = 0; i < 4; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+    w.flushWake?.();
+  });
+  expect(await page.evaluate(() => (window as any).vadMessages)).toContain('wake-clear:10');
+  // Now pause on the retry AND start speaking the command while the wake decode is in flight.
+  await page.evaluate(() => { (window as any).deferWake = true; });
+  await page.clock.runFor(300);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await page.evaluate(() => {
+    const w = window as any;
+    w.streamSentBinary = 0; w.streamCommitSegments = ['Summarize my inbox', 'now.'];
+    // Send 25 standby frames (seqs 1..25) so seqs 21..25 are strictly after checkedEndSeq=20.
+    for (let i = 0; i < 25; i++) w.workletPort?.onmessage?.({data: new Float32Array(512).fill(0.1)});
+    for (let i = 0; i < 3; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+    w.flushWake?.();
+  });
+  await expect(status).toContainText('Listening · pause when you are done');
+  expect(await page.evaluate(() => (window as any).vadMessages)).toContain('capture-start:fresh:after20');
+  await expect.poll(() => page.evaluate(() => (window as any).streamSentBinary)).toBe(5 * 768 * 2);
+  // Pause past pauseSeconds() (2 s): completes via streaming STT with ZERO HTTP uploads.
+  await page.clock.runFor(2100);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('Summarize my inbox now.');
+  expect(posts).toHaveLength(postsBeforeTier1);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  // Single-breath continuous wake (650 ms mid-utterance check) streams over /chat/speech/stream and strips wake prefix.
+  await input.fill('');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.vadMessages = []; w.streamSentBinary = 0;
+    w.wakeNextText = 'Hey desk, check'; w.wakeNextStartSeq = 1; w.wakeNextEndSeq = 3;
+    w.streamCommitSegments = ['Hey desk, check my', 'calendar today.'];
+    for (let i = 0; i < 4; i++) w.workletPort?.onmessage?.({data: new Float32Array(512).fill(0.1)});
+    for (let i = 0; i < 3; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(700);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}}); });
+  await expect(status).toContainText('Listening · “check”');
+  await expect.poll(() => page.evaluate(() => (window as any).streamSentBinary)).toBe(4 * 768 * 2);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.streamSockets.at(-1).onmessage({data: JSON.stringify({type: 'delta', item_id: 's1', text: 'Hey desk, check my'})});
+  });
+  await expect(status).toContainText('Listening (live) · “check my”');
+  await page.clock.runFor(2100);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('check my calendar today.');
+  expect(posts).toHaveLength(postsBeforeTier1);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.wakeNextStartSeq = undefined; w.wakeNextEndSeq = undefined; w.deferWake = false;
+  });
+  await input.fill('/voice wake off'); await input.press('Enter');
   await page.evaluate(() => {
     const w = window as any;
     w.streamHoldReady = false;

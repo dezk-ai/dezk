@@ -24,8 +24,10 @@ const FALLBACK_RMS = 0.025;
 const CAPTURE_SPEECH_PROB = 0.45;
 const FALLBACK_CAPTURE_RMS = 0.025;
 const MIN_SPEECH_FRAMES = 3; // ~96 ms of speech before arming wake check
-const PAUSE_CHECK_MS = 380; // pause after wake phrase to trigger local decode
-const CONTINUOUS_CHECK_MS = 900; // mid-utterance check for single-breath "Hey Dezk, ..."
+const PAUSE_CHECK_MS = 250; // pause after wake phrase to trigger local decode
+const CONTINUOUS_CHECK_MS = 650; // mid-utterance check for single-breath "Hey Dezk, ..."
+const MAX_STANDBY_STREAM_FRAMES = 160; // ~5.1 s rolling standby PCM mirror for post-wake & single-breath streaming
+const MAX_SINGLE_BREATH_REPLAY_FRAMES = 120; // leave headroom inside speech-stream's pre-handshake buffer
 const COMMAND_WAIT_MS = 5000; // wait for a follow-up command after wake-only phrase
 const WAKE_INIT_TIMEOUT_MS = 35000;
 const WAKE_CHECK_TIMEOUT_MS = 8000;
@@ -65,8 +67,8 @@ export type WakeOptions = {
   onWake: () => void;
   /** Called periodically while capturing the post-wake command. */
   onTick?: (seconds: number) => void;
-  /** Called with a local live preview transcript while capturing the command. */
-  onPreview?: (text: string) => void;
+  /** Called with a local or live-streaming preview transcript while capturing the command. */
+  onPreview?: (text: string, live?: boolean) => void;
   /** Called once the post-wake command finishes with the encoded 16 kHz mono WAV clip. */
   onClip: (blob: Blob, seconds: number, singleBreath: boolean) => void;
   /** Called directly when real-time streaming STT produces the final transcript without a WAV upload. */
@@ -111,6 +113,11 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
   let lastContinuousCheckAt = 0;
   let checking = false;
   let checkWasPause = false;
+  let postCheckSpeechFrames = 0;
+  let postCheckSpeechStartedAt = 0;
+  let postCheckLastSpeechAt = 0;
+  let sentFrameSeq = 0;
+  let standbyFrames: {seq: number; samples: Float32Array}[] = [];
   let nextRequestId = 0;
   let pendingRequestId = 0;
 
@@ -177,6 +184,10 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     lastContinuousCheckAt = 0;
     checking = false;
     pendingRequestId = 0;
+    postCheckSpeechFrames = 0;
+    postCheckSpeechStartedAt = 0;
+    postCheckLastSpeechAt = 0;
+    standbyFrames = [];
     activeWorker?.worker.postMessage({type: 'wake-clear'});
   };
 
@@ -214,7 +225,9 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     if (activeStream && activeStream.isHealthy() && options.onTranscript) {
       void activeStream.commit().then(text => {
         if (closed) return;
-        if (text && text.trim()) {
+        const trimmed = text ? text.trim() : '';
+        const usable = wasSingleBreath ? stripWakePrefix(trimmed, wakePhrase()) : trimmed;
+        if (usable) {
           closed = true;
           capturing = false;
           finishing = false;
@@ -223,7 +236,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
             activeWorker.worker.postMessage({type: 'capture-cancel'});
             activeWorker = null;
           }
-          options.onTranscript?.(text.trim(), wasSingleBreath);
+          options.onTranscript?.(trimmed, wasSingleBreath);
           return;
         }
         if (activeWorker) {
@@ -251,6 +264,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     finishing = false;
     speechStream?.close();
     speechStream = null;
+    standbyFrames = [];
     releaseAudio();
     if (activeWorker) {
       activeWorker.onMessage = activeWorker.onFatal = null;
@@ -271,6 +285,9 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     if (closed || !wakeReady || capturing || checking || !activeWorker) return;
     checking = true;
     checkWasPause = wasPause;
+    postCheckSpeechFrames = 0;
+    postCheckSpeechStartedAt = 0;
+    postCheckLastSpeechAt = 0;
     pendingRequestId = ++nextRequestId;
     diagChecks++;
     if (wakeCheckTimer) clearTimeout(wakeCheckTimer);
@@ -283,7 +300,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       diagLastError = 'wake check timed out';
       if (checkWasPause) resetStandby();
     }, WAKE_CHECK_TIMEOUT_MS);
-    activeWorker.worker.postMessage({type: 'wake-check', sessionId, requestId: pendingRequestId});
+    activeWorker.worker.postMessage({type: 'wake-check', sessionId, requestId: pendingRequestId, phrase: wakePhrase()});
   };
 
   const handleMessage = (msg: WorkerOut) => {
@@ -315,36 +332,64 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
         const now = Date.now();
         capturing = true;
         finishing = false;
-        // If the member already paused right after the wake phrase with no remainder, capture only post-wake speech.
+        // If the member already paused right after the wake phrase with no remainder, capture only post-wake speech
+        // (including any words already spoken while Moonshine was decoding the wake phrase).
         const hasRemainder = match.remainder.length > 0;
         singleBreath = !checkWasPause || hasRemainder;
-        commandHeard = singleBreath;
+        const hadPostCheckSpeech = !singleBreath && postCheckSpeechFrames > 0;
+        commandHeard = singleBreath || hadPostCheckSpeech;
         captureStartedAt = now;
-        captureLastSpeechAt = now;
+        captureLastSpeechAt = hadPostCheckSpeech ? postCheckLastSpeechAt : now;
+        postCheckSpeechFrames = 0;
+        postCheckSpeechStartedAt = 0;
+        postCheckLastSpeechAt = 0;
         previewInFlight = false;
         previewForPause = false;
         previewPauseCheckedAt = 0;
         lastPreviewAt = now;
-        // Copy buffered wake frames into capture before disabling standby (wake-mode:false clears wakeFrames).
-        activeWorker?.worker.postMessage({type: 'capture-start', includePreRoll: false, useWakeFrames: singleBreath});
+        // Copy buffered wake frames (or post-wake frames spoken during decode) before disabling standby.
+        const captureMsg: {type: 'capture-start'; includePreRoll: boolean; useWakeFrames: boolean; afterSeq?: number} = {
+          type: 'capture-start',
+          includePreRoll: false,
+          useWakeFrames: singleBreath,
+          ...(!singleBreath && typeof msg.checkedEndSeq === 'number' ? {afterSeq: msg.checkedEndSeq} : {}),
+        };
+        activeWorker?.worker.postMessage(captureMsg);
         activeWorker?.worker.postMessage({type: 'wake-mode', active: false});
-        if (!singleBreath && streamingDictationEnabled() && options.onTranscript) {
-          streamHasText = false;
-          speechStream = startSpeechStream({
-            onText: preview => { if (!closed && capturing && !finishing) { streamHasText = true; options.onPreview?.(preview); } },
-            onSegmentComplete: fullText => {
-              if (!closed && capturing && !finishing) {
-                streamHasText = true;
-                if (commandHeard && Date.now() - captureLastSpeechAt >= EARLY_PAUSE_MS
-                    && looksCompleteUtterance(fullText)) finishCapture();
-              }
-            },
-            onError: () => { streamHasText = false; },
-          });
+        const willFinishNow = checkWasPause && hasRemainder;
+        if (!willFinishNow && streamingDictationEnabled() && options.onTranscript) {
+          const replay = !singleBreath
+            ? (typeof msg.checkedEndSeq === 'number' ? standbyFrames.filter(f => f.seq > msg.checkedEndSeq!) : [])
+            : (typeof msg.startSeq === 'number' ? standbyFrames.filter(f => f.seq >= msg.startSeq!) : standbyFrames.slice());
+          if (replay.length <= MAX_SINGLE_BREATH_REPLAY_FRAMES) {
+            streamHasText = false;
+            const opened = startSpeechStream({
+              onText: preview => {
+                if (closed || !capturing || finishing) return;
+                const cleaned = singleBreath ? stripWakePrefix(preview, wakePhrase()) : preview.trim();
+                if (cleaned) { streamHasText = true; options.onPreview?.(cleaned, true); }
+              },
+              onSegmentComplete: fullText => {
+                if (closed || !capturing || finishing) return;
+                const cleaned = singleBreath ? stripWakePrefix(fullText, wakePhrase()) : fullText.trim();
+                if (cleaned) {
+                  streamHasText = true;
+                  if (commandHeard && Date.now() - captureLastSpeechAt >= EARLY_PAUSE_MS
+                      && looksCompleteUtterance(cleaned)) finishCapture();
+                }
+              },
+              onError: () => { streamHasText = false; },
+            });
+            if (opened) {
+              speechStream = opened;
+              for (const item of replay) opened.sendAudio(item.samples);
+            }
+          }
         }
+        standbyFrames = [];
         options.onWake();
         if (hasRemainder) options.onPreview?.(match.remainder);
-        if (checkWasPause && hasRemainder) {
+        if (willFinishNow) {
           finishCapture();
           return;
         }
@@ -361,7 +406,30 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
           if (t - captureStartedAt >= options.maxSeconds * 1000) finishCapture();
         }, 250);
       } else if (checkWasPause) {
-        resetStandby();
+        const carryFrames = postCheckSpeechFrames;
+        const carryStart = postCheckSpeechStartedAt;
+        const carryLast = postCheckLastSpeechAt;
+        postCheckSpeechFrames = 0;
+        postCheckSpeechStartedAt = 0;
+        postCheckLastSpeechAt = 0;
+        if (typeof msg.checkedEndSeq === 'number') {
+          activeWorker?.worker.postMessage({type: 'wake-clear', upToSeq: msg.checkedEndSeq});
+          standbyFrames = standbyFrames.filter(f => f.seq > msg.checkedEndSeq!);
+        } else {
+          activeWorker?.worker.postMessage({type: 'wake-clear'});
+          standbyFrames = [];
+        }
+        if (carryFrames > 0) {
+          speechFrames = carryFrames;
+          speechStartedAt = carryStart;
+          lastSpeechAt = carryLast;
+          lastContinuousCheckAt = 0;
+        } else {
+          speechFrames = 0;
+          speechStartedAt = 0;
+          lastSpeechAt = 0;
+          lastContinuousCheckAt = 0;
+        }
       }
       return;
     }
@@ -403,6 +471,11 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       if (!wakeReady) return;
       const isSpeech = msg.neural ? msg.p >= SPEECH_PROB : msg.rms >= FALLBACK_RMS;
       if (isSpeech) {
+        if (checking) {
+          if (postCheckSpeechFrames === 0) postCheckSpeechStartedAt = now;
+          postCheckSpeechFrames++;
+          postCheckLastSpeechAt = now;
+        }
         if (speechFrames === 0) { speechStartedAt = now; lastContinuousCheckAt = 0; }
         speechFrames++;
         lastSpeechAt = now;
@@ -436,8 +509,9 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       return;
     }
     if (!stillSpeaking && speechStream && speechStream.isHealthy() && streamHasText) {
+      const streamText = singleBreath ? stripWakePrefix(speechStream.currentText(), wakePhrase()) : speechStream.currentText();
       if (now - captureLastSpeechAt >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
-          && looksCompleteUtterance(speechStream.currentText())) {
+          && looksCompleteUtterance(streamText)) {
         finishCapture();
       }
     } else if (!stillSpeaking && now - captureLastSpeechAt >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
@@ -514,8 +588,14 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       const frame = event.data;
       if (frame instanceof Float32Array && frame.length > 0) {
         diagFrames++;
-        if (capturing && speechStream && speechStream.isHealthy()) speechStream.sendAudio(frame);
-        activeWorker.worker.postMessage({type: 'frame', samples: frame}, [frame.buffer]);
+        const seq = ++sentFrameSeq;
+        if (capturing) {
+          if (speechStream && speechStream.isHealthy()) speechStream.sendAudio(frame);
+        } else if (streamingDictationEnabled()) {
+          standbyFrames.push({seq, samples: frame.slice()});
+          if (standbyFrames.length > MAX_STANDBY_STREAM_FRAMES) standbyFrames.shift();
+        }
+        activeWorker.worker.postMessage({type: 'frame', samples: frame, seq}, [frame.buffer]);
       }
     };
   })();

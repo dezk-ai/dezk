@@ -4,6 +4,7 @@
  * Single-threaded WASM (numThreads = 1) avoids SharedArrayBuffer / COOP / COEP requirements.
  * Every asset (WASM binary and silero_vad_v5.onnx) loads from the same origin ('self'). */
 import * as ort from 'onnxruntime-web/wasm';
+import {matchWakePhrase} from './wake-match';
 
 const SAMPLE_RATE = 16000;
 const CONTEXT_SAMPLES = 64;
@@ -21,7 +22,7 @@ const MOONSHINE_HEADS = 8;
 const MOONSHINE_HEAD_DIM = 36;
 const MOONSHINE_BOS = 1;
 const MOONSHINE_EOS = 2;
-const MOONSHINE_MAX_TOKENS = 16;
+const MOONSHINE_MAX_TOKENS = 12;
 const MOONSHINE_PREVIEW_MAX_TOKENS = 32;
 const PREVIEW_MAX_FRAMES = 160; // 160 * 32 ms = 5.12 s trailing capture window for live preview & endpointing
 const MAX_PENDING_FRAMES = 96; // cap queued standby frames (~3 s) so slow model init or busy CPU never builds unbounded lag
@@ -30,14 +31,14 @@ const FRAME_DRAIN_SLICE = 16; // yield back to control commands on queue every 1
 
 type InitMessage = {type: 'init'; baseUrl: string};
 type ResetMessage = {type: 'reset'; sessionId: number};
-type FrameMessage = {type: 'frame'; samples: Float32Array};
-type CaptureStartMessage = {type: 'capture-start'; includePreRoll?: boolean; useWakeFrames?: boolean};
+type FrameMessage = {type: 'frame'; samples: Float32Array; seq?: number};
+type CaptureStartMessage = {type: 'capture-start'; includePreRoll?: boolean; useWakeFrames?: boolean; afterSeq?: number};
 type CaptureStopMessage = {type: 'capture-stop'; maxSamples: number};
 type CaptureCancelMessage = {type: 'capture-cancel'};
 type WakeInitMessage = {type: 'wake-init'; baseUrl: string; activate?: boolean};
 type WakeModeMessage = {type: 'wake-mode'; active: boolean};
-type WakeClearMessage = {type: 'wake-clear'};
-type WakeCheckMessage = {type: 'wake-check'; sessionId: number; requestId: number};
+type WakeClearMessage = {type: 'wake-clear'; upToSeq?: number};
+type WakeCheckMessage = {type: 'wake-check'; sessionId: number; requestId: number; phrase?: string};
 type CapturePreviewMessage = {type: 'capture-preview'; sessionId: number; requestId: number; forPause?: boolean};
 type IncomingMessage = InitMessage | ResetMessage | FrameMessage | CaptureStartMessage | CaptureStopMessage
   | CaptureCancelMessage | WakeInitMessage | WakeModeMessage | WakeClearMessage | WakeCheckMessage
@@ -50,19 +51,22 @@ let context = new Float32Array(CONTEXT_SAMPLES);
 let neural = false;
 let sessionId = 0;
 
+type StoredFrame = {samples: Float32Array; seq: number; isSpeech: boolean};
+
 let wakeEncoder: ort.InferenceSession | null = null;
 let wakeDecoder: ort.InferenceSession | null = null;
 let wakeVocab: string[] | null = null;
 let wakeStandby = false;
-let wakeFrames: Float32Array[] = [];
+let wakeFrames: StoredFrame[] = [];
 let wakeSpeechActive = false;
 let wakeLastSpeechIdx = 0;
 
-let preRoll: Float32Array[] = [];
+let preRoll: StoredFrame[] = [];
+let fallbackSeq = 0;
 let capturing = false;
 let captured: Float32Array[] = [];
 let capturedSamples = 0;
-let pendingFrames: {samples: Float32Array; epoch: number}[] = [];
+let pendingFrames: {samples: Float32Array; seq?: number; epoch: number}[] = [];
 let scheduledDrainEpoch = -1;
 let previewQueued = false;
 let captureEpoch = 0;
@@ -80,6 +84,7 @@ function resetVad(nextSessionId: number) {
     state = newState();
   }
   preRoll = [];
+  fallbackSeq = 0;
   wakeFrames = [];
   wakeSpeechActive = false;
   wakeLastSpeechIdx = 0;
@@ -159,6 +164,7 @@ async function decodeFramesWithMoonshine(
   shouldAbort?: () => boolean,
   onYield?: () => Promise<void>,
   onError?: (reason: string) => void,
+  shouldStop?: (partialText: string) => boolean,
 ): Promise<string> {
   if (!wakeEncoder || !wakeDecoder || !wakeVocab || !frames.length) return '';
   let total = 0;
@@ -249,6 +255,7 @@ async function decodeFramesWithMoonshine(
         }
       }
       past = nextPast;
+      if (shouldStop && step >= 2 && shouldStop(decodeMoonshineTokens(tokens, wakeVocab))) break;
       await onYield?.();
       if (shouldAbort?.()) return '';
     }
@@ -270,7 +277,7 @@ async function drainPendingFrames(maxEpoch: number, maxCount = Infinity): Promis
   while (processed < maxCount && pendingFrames.length > 0 && pendingFrames[0].epoch <= maxEpoch) {
     const item = pendingFrames.shift()!;
     processed++;
-    if (await processFrame(item.samples)) sawSpeech = true;
+    if (await processFrame(item.samples, item.seq)) sawSpeech = true;
   }
   return sawSpeech;
 }
@@ -287,9 +294,9 @@ function scheduleFrameDrain(epoch: number) {
   });
 }
 
-async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch: number) {
+async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch: number, phrase?: string) {
   await drainPendingFrames(checkEpoch, MAX_PENDING_FRAMES);
-  if (reqSessionId !== sessionId) return;
+  if (reqSessionId !== sessionId || checkEpoch !== captureEpoch) return;
   if (!wakeEncoder || !wakeDecoder || !wakeVocab || !wakeFrames.length) {
     self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: ''});
     return;
@@ -297,15 +304,41 @@ async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch:
   const endIdx = wakeLastSpeechIdx > 0
     ? Math.min(wakeFrames.length, wakeLastSpeechIdx + WAKE_POSTROLL_FRAMES)
     : wakeFrames.length;
+  const slice = wakeFrames.slice(0, endIdx);
+  const startSeq = slice[0].seq;
+  const checkedEndSeq = slice[slice.length - 1].seq;
   let error = '';
+  const shouldAbort = () => reqSessionId !== sessionId || checkEpoch !== captureEpoch;
+  const onYield = async () => {
+    if (shouldAbort()) return;
+    await drainPendingFrames(checkEpoch, FRAME_DRAIN_SLICE);
+  };
+  // Stop decoding as soon as the wake phrase plus at least one remainder word is confirmed,
+  // avoiding wasted decoder steps on single-breath commands without cutting off dropped-H checks.
+  const shouldStop = phrase
+    ? (partial: string) => {
+      const m = matchWakePhrase(partial, phrase);
+      return m.matched && m.remainder.length >= 3;
+    }
+    : undefined;
   const text = await decodeFramesWithMoonshine(
-    wakeFrames.slice(0, endIdx),
+    slice.map(f => f.samples),
     MOONSHINE_MAX_TOKENS,
-    undefined,
-    undefined,
+    shouldAbort,
+    onYield,
     reason => { error = reason; },
+    shouldStop,
   );
-  self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text, ...(error ? {error} : {})});
+  if (shouldAbort()) return;
+  self.postMessage({
+    type: 'wake-result',
+    sessionId: reqSessionId,
+    requestId,
+    text,
+    startSeq,
+    checkedEndSeq,
+    ...(error ? {error} : {}),
+  });
 }
 
 async function runCapturePreview(reqSessionId: number, requestId: number, reqEpoch: number, forPause: boolean) {
@@ -416,7 +449,7 @@ async function initSession(baseUrl: string) {
   self.postMessage({type: 'ready', neural});
 }
 
-async function processFrame(samples: Float32Array): Promise<boolean> {
+async function processFrame(samples: Float32Array, seq?: number): Promise<boolean> {
   const rms = computeRms(samples);
   let p: number;
   let usedNeural = false;
@@ -450,20 +483,22 @@ async function processFrame(samples: Float32Array): Promise<boolean> {
     captured.push(samples);
     capturedSamples += samples.length;
   } else {
+    const frameSeq = typeof seq === 'number' ? seq : ++fallbackSeq;
+    const isWakeSpeech = usedNeural ? p >= WAKE_SPEECH_PROB : rms >= WAKE_FALLBACK_RMS;
+    const stored: StoredFrame = {samples, seq: frameSeq, isSpeech: isWakeSpeech};
     if (wakeStandby) {
       // Seed wakeFrames from preRoll at VAD speech onset so Moonshine decodes a tight speech burst
-      // (~256 ms leading pre-roll) instead of multi-second leading silence that suppresses short wake phrases.
-      const isSpeech = usedNeural ? p >= WAKE_SPEECH_PROB : rms >= WAKE_FALLBACK_RMS;
+      // (~512 ms leading pre-roll) instead of multi-second leading silence that suppresses short wake phrases.
       if (!wakeSpeechActive) {
-        if (isSpeech) {
+        if (isWakeSpeech) {
           wakeSpeechActive = true;
           wakeFrames = preRoll.slice(-WAKE_PREROLL_FRAMES);
-          wakeFrames.push(samples);
+          wakeFrames.push(stored);
           wakeLastSpeechIdx = wakeFrames.length;
         }
       } else {
-        wakeFrames.push(samples);
-        if (isSpeech) wakeLastSpeechIdx = wakeFrames.length;
+        wakeFrames.push(stored);
+        if (isWakeSpeech) wakeLastSpeechIdx = wakeFrames.length;
         else if (wakeFrames.length - wakeLastSpeechIdx >= WAKE_SILENCE_RESET_FRAMES) {
           wakeSpeechActive = false;
           wakeFrames = [];
@@ -475,7 +510,7 @@ async function processFrame(samples: Float32Array): Promise<boolean> {
         }
       }
     }
-    preRoll.push(samples);
+    preRoll.push(stored);
     if (preRoll.length > PREROLL_FRAMES) preRoll.shift();
   }
   self.postMessage({type: 'prob', p, rms, neural: usedNeural, sessionId});
@@ -497,7 +532,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
   }
   if (message.type === 'frame') {
     const epoch = captureEpoch;
-    pendingFrames.push({samples: message.samples, epoch});
+    pendingFrames.push({samples: message.samples, seq: message.seq, epoch});
     const cap = capturing ? MAX_CAPTURE_PENDING_FRAMES : MAX_PENDING_FRAMES;
     if (pendingFrames.length > cap) {
       pendingFrames.splice(0, pendingFrames.length - cap);
@@ -511,8 +546,15 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       await drainPendingFrames(startEpoch);
       if (capturing) return;
       capturing = true;
-      captured = message.useWakeFrames ? wakeFrames.slice()
-        : message.includePreRoll === false ? [] : preRoll.slice();
+      if (message.useWakeFrames) {
+        captured = wakeFrames.map(f => f.samples);
+      } else if (typeof message.afterSeq === 'number') {
+        const after = message.afterSeq;
+        const fromWake = wakeFrames.filter(f => f.seq > after);
+        captured = (fromWake.length > 0 ? fromWake : preRoll.filter(f => f.seq > after)).map(f => f.samples);
+      } else {
+        captured = message.includePreRoll === false ? [] : preRoll.map(f => f.samples);
+      }
       capturedSamples = captured.reduce((sum, frame) => sum + frame.length, 0);
       preRoll = [];
       wakeFrames = [];
@@ -570,7 +612,33 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     return;
   }
   if (message.type === 'wake-clear') {
-    queue = queue.then(() => {
+    const upToSeq = message.upToSeq;
+    const clearEpoch = captureEpoch;
+    queue = queue.then(async () => {
+      if (typeof upToSeq === 'number') {
+        await drainPendingFrames(clearEpoch, MAX_PENDING_FRAMES);
+        if (clearEpoch !== captureEpoch || capturing || !wakeStandby) return;
+        // Preserve any retry speech spoken while Moonshine was decoding the previous burst,
+        // plus leading non-speech frames before it so soft /h/ onsets stay intact.
+        const firstAfter = wakeFrames.findIndex(f => f.seq > upToSeq);
+        if (firstAfter >= 0) {
+          const firstSpeechRel = wakeFrames.slice(firstAfter).findIndex(f => f.isSpeech);
+          if (firstSpeechRel >= 0) {
+            const firstSpeechAbs = firstAfter + firstSpeechRel;
+            let startAbs = firstSpeechAbs;
+            const minStart = Math.max(0, firstSpeechAbs - WAKE_PREROLL_FRAMES);
+            while (startAbs > minStart && !wakeFrames[startAbs - 1].isSpeech) startAbs--;
+            wakeFrames = wakeFrames.slice(startAbs);
+            wakeSpeechActive = true;
+            let lastSpeech = 0;
+            for (let i = 0; i < wakeFrames.length; i++) {
+              if (wakeFrames[i].isSpeech) lastSpeech = i + 1;
+            }
+            wakeLastSpeechIdx = lastSpeech;
+            return;
+          }
+        }
+      }
       wakeFrames = [];
       wakeSpeechActive = false;
       wakeLastSpeechIdx = 0;
@@ -579,7 +647,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
   }
   if (message.type === 'wake-check') {
     const checkEpoch = captureEpoch;
-    queue = queue.then(() => runWakeCheck(message.sessionId, message.requestId, checkEpoch));
+    queue = queue.then(() => runWakeCheck(message.sessionId, message.requestId, checkEpoch, message.phrase));
     return;
   }
   if (message.type === 'capture-preview') {
