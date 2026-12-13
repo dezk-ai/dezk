@@ -1,9 +1,10 @@
 """ADR 0133 first slice: rooms, membership, and bot invitation and acceptance."""
 from contextlib import contextmanager
 from copy import copy
-from unittest import skipUnless
+from unittest import mock, skipUnless
 from uuid import uuid4
 
+from django.db.models import QuerySet
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -78,6 +79,9 @@ class RoomTests(TestCase):
         self.assertEqual((room.name, room.created_by, room.instructions_version), ('Deals desk', self.sales, 0))
         self.assertEqual([row.membership for row in room.members.all()], [self.sales])
         self.assertIn('already exists', self.notice(self.post('create', name='deals DESK')))
+        # A concurrent request with the same name passes the name check; the constraint refuses it with the same notice.
+        with mock.patch.object(QuerySet, 'exists', return_value=False):
+            self.assertIn('already exists', self.notice(self.post('create', name='Deals desk')))
         self.assertIn('name of up to 64', self.notice(self.post('create', name='x' * 65)))
         self.assertIn('who may join', self.notice(self.post('create', name='Other', visibility='public')))
         self.assertEqual(Room.objects.count(), 1)

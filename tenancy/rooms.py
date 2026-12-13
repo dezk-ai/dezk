@@ -22,7 +22,7 @@ from uuid import UUID
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -139,9 +139,14 @@ def create_room(member, name, visibility, instructions=''):
         raise ValidationError('This company has reached its limit of rooms.')
     if live.filter(name__iexact=name).exists():
         raise ValidationError('A room with that name already exists.')
-    room = Room.objects.create(organization_id=member.organization_id, name=name, visibility=visibility,
-                               created_by=member, instructions=instructions.strip(),
-                               instructions_version=1 if instructions.strip() else 0)
+    try:
+        # Two requests with one name can both pass the check above; the unique constraint refuses the second.
+        with transaction.atomic():
+            room = Room.objects.create(organization_id=member.organization_id, name=name, visibility=visibility,
+                                       created_by=member, instructions=instructions.strip(),
+                                       instructions_version=1 if instructions.strip() else 0)
+    except IntegrityError:
+        raise ValidationError('A room with that name already exists.') from None
     RoomMember.objects.create(room=room, membership=member)
     return room
 
