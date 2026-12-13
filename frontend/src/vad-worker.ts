@@ -341,13 +341,28 @@ async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch:
       reason => { error = reason; },
       shouldStop,
     );
-  } finally {
+  } catch (err) {
     wakeCheckInFlight = false;
+    lastWakeSnapshot = [];
+    throw err;
   }
-  if (reqSessionId !== sessionId) return;
+  if (reqSessionId !== sessionId) {
+    wakeCheckInFlight = false;
+    lastWakeSnapshot = [];
+    return;
+  }
   if (checkEpoch !== captureEpoch) {
+    wakeCheckInFlight = false;
+    lastWakeSnapshot = [];
     self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: '', aborted: true});
     return;
+  }
+  // Keep wakeCheckInFlight + lastWakeSnapshot alive across the postMessage handoff when matched so
+  // frames arriving before capture-start cannot trim wakeFrames back to 128; clear immediately on non-match.
+  const matched = !phrase || matchWakePhrase(text, phrase).matched;
+  if (!matched) {
+    wakeCheckInFlight = false;
+    lastWakeSnapshot = [];
   }
   self.postMessage({
     type: 'wake-result',
@@ -589,6 +604,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       preRoll = [];
       wakeFrames = [];
       lastWakeSnapshot = [];
+      wakeCheckInFlight = false;
       wakeSpeechActive = false;
       wakeLastSpeechIdx = 0;
     });
@@ -606,6 +622,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       preRoll = [];
       wakeFrames = [];
       lastWakeSnapshot = [];
+      wakeCheckInFlight = false;
       wakeSpeechActive = false;
       wakeLastSpeechIdx = 0;
       const {buffer, seconds} = encodeWav(frames, message.maxSamples);
@@ -623,6 +640,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       preRoll = [];
       wakeFrames = [];
       lastWakeSnapshot = [];
+      wakeCheckInFlight = false;
       wakeSpeechActive = false;
       wakeLastSpeechIdx = 0;
     });
@@ -639,6 +657,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       if (!wakeStandby) {
         wakeFrames = [];
         lastWakeSnapshot = [];
+        wakeCheckInFlight = false;
         wakeSpeechActive = false;
         wakeLastSpeechIdx = 0;
       }
@@ -650,6 +669,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     const clearEpoch = captureEpoch;
     queue = queue.then(async () => {
       lastWakeSnapshot = [];
+      wakeCheckInFlight = false;
       if (typeof upToSeq === 'number') {
         await drainPendingFrames(clearEpoch, MAX_PENDING_FRAMES);
         if (clearEpoch !== captureEpoch || capturing || !wakeStandby) return;

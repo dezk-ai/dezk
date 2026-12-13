@@ -113,6 +113,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
   let lastContinuousCheckAt = 0;
   let checking = false;
   let checkWasPause = false;
+  let checkedPhrase = '';
   let postCheckSpeech: {seq?: number; at: number}[] = [];
   let sentFrameSeq = 0;
   let standbyFrames: {seq: number; samples: Float32Array}[] = [];
@@ -282,6 +283,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     if (closed || !wakeReady || capturing || checking || !activeWorker) return;
     checking = true;
     checkWasPause = wasPause;
+    checkedPhrase = wakePhrase();
     postCheckSpeech = [];
     pendingRequestId = ++nextRequestId;
     diagChecks++;
@@ -295,7 +297,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       diagLastError = 'wake check timed out';
       if (checkWasPause) resetStandby();
     }, WAKE_CHECK_TIMEOUT_MS);
-    activeWorker.worker.postMessage({type: 'wake-check', sessionId, requestId: pendingRequestId, phrase: wakePhrase()});
+    activeWorker.worker.postMessage({type: 'wake-check', sessionId, requestId: pendingRequestId, phrase: checkedPhrase});
   };
 
   const handleMessage = (msg: WorkerOut) => {
@@ -330,7 +332,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
         : postCheckSpeech;
       postCheckSpeech = [];
       if (capturing) return;
-      const match = matchWakePhrase(msg.text || '', wakePhrase());
+      const match = matchWakePhrase(msg.text || '', checkedPhrase || wakePhrase());
       if (match.matched) {
         const now = Date.now();
         capturing = true;
