@@ -1543,205 +1543,315 @@ class ConversationService:
         with scope() if scope is not None else nullcontext():
             return self._handle_once(request, uid)
 
+    _CONTENT_ACTION_FIELDS = MappingProxyType({
+        'create': (frozenset({'action', 'cookie'}), frozenset({'action', 'cookie', 'bot'}),
+                   frozenset({'action', 'cookie', 'previous'}), frozenset({'action', 'cookie', 'bot', 'previous'})),
+        'ensure': (frozenset({'action', 'cookie'}), frozenset({'action', 'cookie', 'bot'})),
+        'submit': (frozenset({'action', 'cookie', 'conversation', 'request', 'text'}),
+                   frozenset({'action', 'cookie', 'conversation', 'request', 'text', 'attachments'}),
+                   frozenset({'action', 'cookie', 'conversation', 'request', 'text', 'spoken'}),
+                   frozenset({'action', 'cookie', 'conversation', 'request', 'text', 'attachments', 'spoken'})),
+        'history': (frozenset({'action', 'cookie', 'conversation'}),),
+        # ADR 0145: one stored part of a file a turn showed, for its owner.
+        'shown_file': (frozenset({'action', 'cookie', 'conversation', 'message', 'file', 'part'}),
+                       frozenset({'action', 'cookie', 'conversation', 'message', 'file', 'part', 'read'})),
+        # ADR 0178: the versions of one workspace file the conversation showed.
+        'shown_versions': (frozenset({'action', 'cookie', 'conversation', 'path'}),),
+        # ADR 0189: the home files the conversation's bots read or wrote, as labels.
+        'conversation_files': (frozenset({'action', 'cookie', 'conversation'}),),
+        # ADR 0141: keep a new file's data key under the member's key, and
+        # release it for the member's own preview.
+        'attachment_wrap': (frozenset({'action', 'cookie', 'attachment', 'key', 'size', 'sha256'}),),
+        'attachment_key': (frozenset({'action', 'cookie', 'attachment'}),),
+        'history_page': (frozenset({'action', 'cookie', 'conversation', 'before', 'limit'}),),
+        'feedback': (frozenset({'action', 'cookie', 'conversation', 'message', 'rating', 'comment'}),),
+        # ADR 0202 amendment of 2026-10-21: the owner's title for their own conversation.
+        'rename': (frozenset({'action', 'cookie', 'conversation', 'title'}),),
+        # ADR 0204: the owner's search of their own current private conversations.
+        'conversation_search': (frozenset({'action', 'cookie', 'query'}),
+                                frozenset({'action', 'cookie', 'query', 'cursor'})),
+        'learn_draft': (frozenset({'action', 'cookie', 'conversation', 'draft'}),),
+        'learn_draft_close': (frozenset({'action', 'cookie', 'conversation', 'draft'}),),
+        'changes': (frozenset({'action', 'cookie', 'conversation'}),),
+        # The owner's earlier conversations with one bot, and reopening one.
+        'past_conversations': (frozenset({'action', 'cookie', 'bot'}),
+                               frozenset({'action', 'cookie', 'bot', 'before'})),
+        'reopen_conversation': (frozenset({'action', 'cookie', 'conversation'}),),
+        'conversations': (frozenset({'action', 'cookie'}), frozenset({'action', 'cookie', 'before'}),
+                          frozenset({'action', 'cookie', 'bot'}), frozenset({'action', 'cookie', 'before', 'bot'})),
+        'active': (frozenset({'action', 'cookie'}),),
+        'schedules': (frozenset({'action', 'cookie', 'conversation'}),),
+        'schedule_cancel': (frozenset({'action', 'cookie', 'conversation', 'schedule'}),),
+        'schedule_pause': (frozenset({'action', 'cookie', 'conversation', 'schedule', 'paused'}),),
+        # The owner edits a routine in place, after a preview.
+        'schedule_preview': (frozenset({'action', 'cookie', 'conversation', 'schedule', 'spec', 'timezone'}),),
+        'schedule_edit': (frozenset({'action', 'cookie', 'conversation', 'schedule', 'revision', 'spec', 'timezone'}),),
+        'cancel': (frozenset({'action', 'cookie', 'conversation', 'message'}),),
+        'bots': (frozenset({'action', 'cookie'}), frozenset({'action', 'cookie', 'assistants'})),
+        # ADR 0209 phase 2: the run owner's page lists, answers, and fails its assistant calls.
+        'assistant_calls': (frozenset({'action', 'cookie'}),),
+        'assistant_result': (frozenset({'action', 'cookie', 'answer'}),),
+        'assistant_unavailable': (frozenset({'action', 'cookie', 'call'}),),
+        'bot_create': (frozenset({'action', 'cookie', 'name', 'instructions'}),
+                       frozenset({'action', 'cookie', 'name', 'instructions', 'tools'}),
+                       frozenset({'action', 'cookie', 'name', 'instructions', 'icon'}),
+                       frozenset({'action', 'cookie', 'name', 'instructions', 'tools', 'icon'})),
+        'bot_update': (frozenset({'action', 'cookie', 'bot', 'name', 'instructions'}),
+                       frozenset({'action', 'cookie', 'bot', 'name', 'instructions', 'tools'}),
+                       frozenset({'action', 'cookie', 'bot', 'name', 'instructions', 'icon'}),
+                       frozenset({'action', 'cookie', 'bot', 'name', 'instructions', 'tools', 'icon'})),
+        'bot_delete': (frozenset({'action', 'cookie', 'bot'}),),
+        'bot_catalog_skills': (frozenset({'action', 'cookie', 'bot', 'on'}),),
+        'bot_own_browser': (frozenset({'action', 'cookie', 'bot', 'on'}),),
+        'bot_proposal': (frozenset({'action', 'cookie', 'proposal'}),),
+        'bot_proposal_decide': (frozenset({'action', 'cookie', 'proposal', 'decision'}),),
+        'bot_share': (frozenset({'action', 'cookie', 'bot', 'subject'}),),
+        'bot_unshare': (frozenset({'action', 'cookie', 'bot', 'subject'}),),
+        'turn_bot': (frozenset({'action', 'cookie', 'conversation'}),),
+        'skill_install_prepare': (frozenset({'action', 'cookie', 'conversation', 'identifier'}),),
+        # ADR 0133: the rooms the login's member is in.
+        'rooms': (frozenset({'action', 'cookie'}),),
+        'room_reviews': (frozenset({'action', 'cookie'}),),
+        'room_history': (frozenset({'action', 'cookie', 'room'}), frozenset({'action', 'cookie', 'room', 'limit'})),
+        'room_post': (frozenset({'action', 'cookie', 'room', 'request', 'text'}),
+                      frozenset({'action', 'cookie', 'room', 'request', 'text', 'ask'}),
+                      frozenset({'action', 'cookie', 'room', 'request', 'text', 'asks'}),
+                      frozenset({'action', 'cookie', 'room', 'request', 'text', 'ask', 'quote'}),
+                      frozenset({'action', 'cookie', 'room', 'request', 'text', 'asks', 'quote'})),
+        'room_changes': (frozenset({'action', 'cookie', 'room'}),),
+        'room_consent': (frozenset({'action', 'cookie', 'room', 'turn', 'decision'}),),
+        'room_routine': (frozenset({'action', 'cookie', 'room', 'routine', 'decision'}),),
+        # ADR 0133, 2026-10-10: sharing an answer, the room folder, owner context.
+        'room_share_preview': (frozenset({'action', 'cookie', 'room', 'conversation', 'message'}),),
+        'room_share': (frozenset({'action', 'cookie', 'room', 'conversation', 'message', 'request', 'digest'}),),
+        # ADR 0133, 2026-10-11: the room a private routine posts to.
+        'schedule_room': (frozenset({'action', 'cookie', 'conversation', 'schedule', 'decision'}),
+                          frozenset({'action', 'cookie', 'conversation', 'schedule', 'decision', 'digest'})),
+        'room_folder': (frozenset({'action', 'cookie', 'room'}),),
+        'room_file': (frozenset({'action', 'cookie', 'room', 'name', 'part'}),
+                      frozenset({'action', 'cookie', 'room', 'name', 'part', 'post'})),
+        'room_context': (frozenset({'action', 'cookie', 'room', 'room_bot', 'notes'}),),
+        'room_context_chunk': (frozenset({'action', 'cookie', 'room', 'room_bot', 'upload', 'offset', 'data'}),),
+        'room_context_file': (frozenset({'action', 'cookie', 'room', 'room_bot', 'upload', 'name', 'size', 'sha256'}),),
+        'room_context_file_remove': (frozenset({'action', 'cookie', 'room', 'room_bot', 'name'}),),
+        'bot_skills': (frozenset({'action', 'cookie', 'bot'}),),
+        'bot_skill_select': (frozenset({'action', 'cookie', 'bot', 'conversation', 'name'}),),
+        'bot_skill_remove': (frozenset({'action', 'cookie', 'bot', 'name'}),),
+        'bot_skill_catalog_select': (frozenset({'action', 'cookie', 'bot', 'scope', 'catalog_id', 'revision'}),
+                                     frozenset({'action', 'cookie', 'bot', 'scope', 'catalog_id', 'revision',
+                                                'replace'})),
+        'bot_skill_catalog_remove': (frozenset({'action', 'cookie', 'bot', 'name'}),),
+        # ADR 0202: the bot owner's personal selections; no bot_authoring.
+        'bot_personal_skills': (frozenset({'action', 'cookie', 'bot'}),),
+        'bot_personal_select': (frozenset({'action', 'cookie', 'bot', 'name', 'description'}),),
+        'bot_personal_remove': (frozenset({'action', 'cookie', 'bot', 'name'}),),
+        'personal_skill_forget': (frozenset({'action', 'cookie', 'name'}),),
+        'skills': (frozenset({'action', 'cookie', 'conversation'}),),
+        'skill_attach': (frozenset({'action', 'cookie', 'conversation', 'bundle'}),),
+        'skill_detach': (frozenset({'action', 'cookie', 'conversation', 'name'}),),
+        # ADR 0202 note 2026-10-21: a skill command attaches a personal skill name.
+        'skill_personal_attach': (frozenset({'action', 'cookie', 'conversation', 'name', 'description'}),),
+        'skill_personal_detach': (frozenset({'action', 'cookie', 'conversation', 'name'}),),
+        # ADR 0178: the company activity view, for a login with its standing.
+        'activity_state': (frozenset({'action', 'cookie'}), frozenset({'action', 'cookie', 'range'})),
+        'activity_ack': (frozenset({'action', 'cookie', 'owner', 'bot', 'at'}),),
+        # ADR 0195: the live run an administrator's Stop names, for the edge.
+        'activity_stop_target': (frozenset({'action', 'cookie', 'owner', 'bot', 'since'}),),
+        # docs/editions.md decision 2g: the open per-turn usage of the login's own runs.
+        'run_usage': (frozenset({'action', 'cookie', 'runs'}),),
+    })
+
+    _HOST_ACTION_HANDLERS = MappingProxyType({
+        **{name: 'wake' for name in (
+            'schedule.due', 'schedule.wake', 'schedule.standing', 'schedule.bind', 'schedule.continue')},
+        'message.due': '_handle_message_due',
+        'message.wake': '_handle_message_wake',
+        **{name: 'room_turns' for name in (
+            'room.due', 'room.wake', 'room.ended', 'room.turn', 'room.payer', 'room.finished')},
+        'run.bot': '_handle_run_bot',
+    })
+
+    _REQUEST_ONLY_CONTENT_HANDLERS = MappingProxyType({
+        'activity_state': 'activity_read',
+        'activity_ack': 'activity_ack',
+        'activity_stop_target': 'activity_stop_target',
+        'run_usage': 'run_usage',
+    })
+
+    _CONTENT_ACTION_HANDLERS = MappingProxyType({
+        'changes': '_handle_changes',
+        'skill_install_prepare': '_handle_skill_install_prepare',
+        **{name: 'room_action' for name in (
+            'rooms', 'room_reviews', 'room_history', 'room_post', 'room_changes', 'room_consent', 'room_routine',
+            'room_folder', 'room_file', 'room_context', 'room_context_chunk', 'room_context_file',
+            'room_context_file_remove')},
+        **{name: 'assistant_page_action' for name in (
+            'assistant_calls', 'assistant_result', 'assistant_unavailable')},
+        **{name: '_handle_bot_action' for name in (
+            'bots', 'bot_create', 'bot_update', 'bot_catalog_skills', 'bot_own_browser', 'bot_delete',
+            'bot_share', 'bot_unshare', 'turn_bot', 'bot_proposal', 'bot_proposal_decide')},
+        **{name: '_handle_schedule_action' for name in (
+            'schedules', 'schedule_cancel', 'schedule_pause', 'schedule_room',
+            'schedule_preview', 'schedule_edit')},
+        **{name: '_handle_bot_personal_skill_action' for name in (
+            'bot_personal_skills', 'bot_personal_select', 'bot_personal_remove', 'personal_skill_forget')},
+        **{name: '_handle_bot_skill_action' for name in (
+            'bot_skills', 'bot_skill_select', 'bot_skill_remove',
+            'bot_skill_catalog_select', 'bot_skill_catalog_remove')},
+        **{name: '_handle_personal_skill_attachment' for name in (
+            'skill_personal_attach', 'skill_personal_detach')},
+        **{name: '_handle_conversation_skill_action' for name in (
+            'skills', 'skill_attach', 'skill_detach')},
+    })
+
+    _ACTIVE_CONVERSATION_ACTIONS = frozenset({
+        'submit', 'cancel', 'feedback', 'rename', 'history', 'history_page',
+        'shown_file', 'shown_versions', 'conversation_files', 'learn_draft', 'learn_draft_close',
+    })
+
+    _STORE_ACTION_HANDLERS = MappingProxyType({
+        'create': '_handle_store_create',
+        'ensure': '_handle_store_ensure',
+        'submit': '_handle_store_submit',
+        'cancel': '_handle_store_cancel',
+        'feedback': '_handle_store_feedback',
+        'rename': '_handle_store_rename',
+        'conversation_search': 'conversation_search',
+        'learn_draft': '_handle_store_learn_draft',
+        'learn_draft_close': '_handle_store_learn_draft_close',
+        'past_conversations': '_handle_store_past_conversations',
+        'reopen_conversation': '_handle_store_reopen_conversation',
+        'conversations': '_handle_store_conversations',
+        'active': '_handle_store_active',
+        'attachment_wrap': '_handle_store_attachment_wrap',
+        'attachment_key': '_handle_store_attachment_key',
+        'shown_file': 'shown_file_part',
+        'shown_versions': '_handle_store_shown_versions',
+        'conversation_files': '_handle_store_conversation_files',
+        'history_page': '_handle_store_history_page',
+        'history': '_handle_store_history',
+    })
+
     def _handle_once(self, request, uid):
         if not isinstance(request, dict):
             raise ProviderDenied('Invalid service request.')
         action = request.get('action')
         if uid == self.publisher_uid:
-            # Node-backed content accepts no consumer session, snapshot or lease publication.
-            added = publisher_request(action)
-            if added is None and action == FORMER_RETENTION_SYNC:
-                return self.former_retention_sync(request)
-            if action not in PUBLISHER_ACTIONS and added is None:
-                raise ProviderDenied('Node-backed content does not accept consumer publications.')
-            if added is not None:
-                return added(self, request)
-            if self.role == 'content' and action in ('schedule.standing', 'schedule.bind'):
-                return self.wake(action, request)
-            if self.role == 'content' and action == 'room.sync':
-                # ADR 0133: the publisher's copy of a company's rooms and members.
-                # ADR 0178: and the company's activity history reach, sent with them.
-                if set(request) - {'activity_reach_days'} != {'action', 'tenant', 'rooms'}:
-                    raise ProviderDenied('Room publication unavailable.')
-                if 'activity_reach_days' in request:
-                    if request['activity_reach_days'] not in REACH_DAYS:
-                        raise ProviderDenied('Invalid activity reach.')
-                    self.activity_reach[identifier(request['tenant'])] = request['activity_reach_days']
-                if self.rooms is None:
-                    if request['rooms']:
-                        raise ProviderDenied('Room publication unavailable.')
-                    return {'rooms': 0}
-                result = self.rooms.sync(request['tenant'], request['rooms'], now=self.wall())
-                # An open room re-reads its members and its routines' states (ADR 0133, 2026-10-10).
-                for room in request['rooms']:
-                    self.room_changed(request['tenant'], room['id'])
-                return result
-            if self.role == 'content' and action in ('room.standing', 'room.bind'):
-                return self.room_turns(action, request)
-            raise ProviderDenied('Publisher operation denied.')
+            return self._handle_publisher_request(action, request)
         alerts_uid = getattr(self, 'alerts_uid', None)
         if alerts_uid is not None and uid == alerts_uid:
-            if isinstance(request, dict) and request.get('action') == 'alerts.changes':
-                return alert_changes(self.role == 'content', request)
-            return self.alerts_since(request)
+            return self._handle_alerts_request(action, request)
         if uid != self.caller_uid:
             raise ProviderDenied('Service caller denied.')
-        if action in ('schedule.due', 'schedule.wake', 'schedule.standing', 'schedule.bind', 'schedule.continue'):
+        if isinstance(action, str) and (host_handler := self._HOST_ACTION_HANDLERS.get(action)) is not None:
+            return getattr(self, host_handler)(action, request)
+        extension = self._validate_content_request(action, request)
+        content, custody, owner, keys = self._admit_content_caller(request['cookie'])
+        if extension is not None:
+            return extension[1](self, request)
+        if (request_handler := self._REQUEST_ONLY_CONTENT_HANDLERS.get(action)) is not None:
+            return getattr(self, request_handler)(request)
+        if (handler := self._CONTENT_ACTION_HANDLERS.get(action)) is not None:
+            return getattr(self, handler)(action, request, owner, content)
+        return self._handle_store_action(action, request, owner, content, custody, keys)
+
+    def _default_bot_if_enabled(self, owner):
+        if self.bots is not None and self.platform_bot_version is not None:
+            return self.default_bot(owner)
+        return None
+
+    def _handle_publisher_request(self, action, request):
+        # Node-backed content accepts no consumer session, snapshot or lease publication.
+        added = publisher_request(action)
+        if added is None and action == FORMER_RETENTION_SYNC:
+            return self.former_retention_sync(request)
+        if action not in PUBLISHER_ACTIONS and added is None:
+            raise ProviderDenied('Node-backed content does not accept consumer publications.')
+        if added is not None:
+            return added(self, request)
+        if self.role == 'content' and action in ('schedule.standing', 'schedule.bind'):
             return self.wake(action, request)
-        if action == 'message.due':
-            if set(request) != {'action'} or self.schedules is None:
-                raise ProviderDenied('Content operation denied.')
-            return self.agent_messages_due()
-        if action == 'message.wake':
-            if set(request) != {'action', 'id', 'request'} or self.schedules is None or self.bots is None:
-                raise ProviderDenied('Content operation denied.')
-            identifier(request['id'])
-            identifier(request['request'])
-            return self.agent_message_wake(request)
-        if action in ('room.due', 'room.wake', 'room.ended', 'room.turn', 'room.payer', 'room.finished'):
+        if self.role == 'content' and action == 'room.sync':
+            return self._handle_room_sync(request)
+        if self.role == 'content' and action in ('room.standing', 'room.bind'):
             return self.room_turns(action, request)
-        if action == 'run.bot':
-            # ADR 0083 amendment 2026-10-11: the host reads the bot an
-            # authorized run's conversation runs under, to select its model.
-            if set(request) != {'action', 'owner', 'conversation'}:
-                raise ProviderDenied('Content operation denied.')
-            from .admission_owner import owner_checked
-            owner_checked(request['owner'])
-            identifier(request['conversation'])
-            bot = self.conversation_bot(request['owner'], request['conversation'])
-            # ADR 0209 phase 2: the host builds an assistant turn from the bot's reserved kind.
-            # The same read of the bot's row gives the owner's choice of an own browser session.
-            kind, own_browser, name = (self.bots.run_facts(request['owner'], bot)
-                                       if self.bots is not None and bot is not None else (None, False, None))
-            from .skill_store import deferred_turn_selected
-            deferred = bot is not None and deferred_turn_selected(self.consumer, request['owner'], bot)
-            # An extension may add fields of its own from the same read of the bot (its display name); the open
-            # edition adds none.
-            from .extensions import contribute
-            added = contribute('run.bot', bot=bot, name=name)
-            if set(added) & {'bot', 'kind', 'deferred', 'own_browser'}:
-                raise ProviderDenied('Content operation denied.')
-            return {'bot': bot, **({'kind': kind} if kind is not None else {}),
-                    **({'deferred': True} if deferred else {}), **({'own_browser': True} if own_browser else {}),
-                    **added}
-        fields = {'create': ({'action', 'cookie'}, {'action', 'cookie', 'bot'}, {'action', 'cookie', 'previous'},
-                             {'action', 'cookie', 'bot', 'previous'}),
-                  'ensure': ({'action', 'cookie'}, {'action', 'cookie', 'bot'}),
-                  'submit': ({'action', 'cookie', 'conversation', 'request', 'text'},
-                             {'action', 'cookie', 'conversation', 'request', 'text', 'attachments'},
-                             {'action', 'cookie', 'conversation', 'request', 'text', 'spoken'},
-                             {'action', 'cookie', 'conversation', 'request', 'text', 'attachments', 'spoken'}),
-                  'history': ({'action', 'cookie', 'conversation'},),
-                  # ADR 0145: one stored part of a file a turn showed, for its owner.
-                  'shown_file': ({'action', 'cookie', 'conversation', 'message', 'file', 'part'},
-                                 {'action', 'cookie', 'conversation', 'message', 'file', 'part', 'read'}),
-                  # ADR 0178: the versions of one workspace file the conversation showed.
-                  'shown_versions': ({'action', 'cookie', 'conversation', 'path'},),
-                  # ADR 0189: the home files the conversation's bots read or wrote, as labels.
-                  'conversation_files': ({'action', 'cookie', 'conversation'},),
-                  # ADR 0141: keep a new file's data key under the member's key, and
-                  # release it for the member's own preview.
-                  'attachment_wrap': ({'action', 'cookie', 'attachment', 'key', 'size', 'sha256'},),
-                  'attachment_key': ({'action', 'cookie', 'attachment'},),
-                  'history_page': ({'action', 'cookie', 'conversation', 'before', 'limit'},),
-                  'feedback': ({'action', 'cookie', 'conversation', 'message', 'rating', 'comment'},),
-                  # ADR 0202 amendment of 2026-10-21: the owner's title for their own conversation.
-                  'rename': ({'action', 'cookie', 'conversation', 'title'},),
-                  # ADR 0204: the owner's search of their own current private conversations.
-                  'conversation_search': ({'action', 'cookie', 'query'}, {'action', 'cookie', 'query', 'cursor'}),
-                  'learn_draft': ({'action', 'cookie', 'conversation', 'draft'},),
-                  'learn_draft_close': ({'action', 'cookie', 'conversation', 'draft'},),
-                  'changes': ({'action', 'cookie', 'conversation'},),
-                  # The owner's earlier conversations with one bot, and reopening one.
-                  'past_conversations': ({'action', 'cookie', 'bot'}, {'action', 'cookie', 'bot', 'before'}),
-                  'reopen_conversation': ({'action', 'cookie', 'conversation'},),
-                  'conversations': ({'action', 'cookie'}, {'action', 'cookie', 'before'},
-                                    {'action', 'cookie', 'bot'}, {'action', 'cookie', 'before', 'bot'}),
-                  'active': ({'action', 'cookie'},),
-                  'schedules': ({'action', 'cookie', 'conversation'},),
-                  'schedule_cancel': ({'action', 'cookie', 'conversation', 'schedule'},),
-                  'schedule_pause': ({'action', 'cookie', 'conversation', 'schedule', 'paused'},),
-                  # The owner edits a routine in place, after a preview.
-                  'schedule_preview': ({'action', 'cookie', 'conversation', 'schedule', 'spec', 'timezone'},),
-                  'schedule_edit': ({'action', 'cookie', 'conversation', 'schedule', 'revision', 'spec', 'timezone'},),
-                  'cancel': ({'action', 'cookie', 'conversation', 'message'},),
-                  'bots': ({'action', 'cookie'}, {'action', 'cookie', 'assistants'}),
-                  # ADR 0209 phase 2: the run owner's page lists, answers, and fails its assistant calls.
-                  'assistant_calls': ({'action', 'cookie'},),
-                  'assistant_result': ({'action', 'cookie', 'answer'},),
-                  'assistant_unavailable': ({'action', 'cookie', 'call'},),
-                  'bot_create': ({'action', 'cookie', 'name', 'instructions'}, {'action', 'cookie', 'name', 'instructions', 'tools'},
-                                 {'action', 'cookie', 'name', 'instructions', 'icon'}, {'action', 'cookie', 'name', 'instructions', 'tools', 'icon'}),
-                  'bot_update': ({'action', 'cookie', 'bot', 'name', 'instructions'}, {'action', 'cookie', 'bot', 'name', 'instructions', 'tools'},
-                                 {'action', 'cookie', 'bot', 'name', 'instructions', 'icon'}, {'action', 'cookie', 'bot', 'name', 'instructions', 'tools', 'icon'}),
-                  'bot_delete': ({'action', 'cookie', 'bot'},),
-                  'bot_catalog_skills': ({'action', 'cookie', 'bot', 'on'},),
-                  'bot_own_browser': ({'action', 'cookie', 'bot', 'on'},),
-                  'bot_proposal': ({'action', 'cookie', 'proposal'},),
-                  'bot_proposal_decide': ({'action', 'cookie', 'proposal', 'decision'},),
-                  'bot_share': ({'action', 'cookie', 'bot', 'subject'},),
-                  'bot_unshare': ({'action', 'cookie', 'bot', 'subject'},),
-                  'turn_bot': ({'action', 'cookie', 'conversation'},),
-                  'skill_install_prepare': ({'action', 'cookie', 'conversation', 'identifier'},),
-                  # ADR 0133: the rooms the login's member is in.
-                  'rooms': ({'action', 'cookie'},),
-                  'room_reviews': ({'action', 'cookie'},),
-                  'room_history': ({'action', 'cookie', 'room'}, {'action', 'cookie', 'room', 'limit'}),
-                  'room_post': ({'action', 'cookie', 'room', 'request', 'text'},
-                                {'action', 'cookie', 'room', 'request', 'text', 'ask'},
-                                {'action', 'cookie', 'room', 'request', 'text', 'asks'},
-                                {'action', 'cookie', 'room', 'request', 'text', 'ask', 'quote'},
-                                {'action', 'cookie', 'room', 'request', 'text', 'asks', 'quote'}),
-                  'room_changes': ({'action', 'cookie', 'room'},),
-                  'room_consent': ({'action', 'cookie', 'room', 'turn', 'decision'},),
-                  'room_routine': ({'action', 'cookie', 'room', 'routine', 'decision'},),
-                  # ADR 0133, 2026-10-10: sharing an answer, the room folder, owner context.
-                  'room_share_preview': ({'action', 'cookie', 'room', 'conversation', 'message'},),
-                  'room_share': ({'action', 'cookie', 'room', 'conversation', 'message', 'request', 'digest'},),
-                  # ADR 0133, 2026-10-11: the room a private routine posts to.
-                  'schedule_room': ({'action', 'cookie', 'conversation', 'schedule', 'decision'},
-                                    {'action', 'cookie', 'conversation', 'schedule', 'decision', 'digest'}),
-                  'room_folder': ({'action', 'cookie', 'room'},),
-                  'room_file': ({'action', 'cookie', 'room', 'name', 'part'},
-                                {'action', 'cookie', 'room', 'name', 'part', 'post'}),
-                  'room_context': ({'action', 'cookie', 'room', 'room_bot', 'notes'},),
-                  'room_context_chunk': ({'action', 'cookie', 'room', 'room_bot', 'upload', 'offset', 'data'},),
-                  'room_context_file': ({'action', 'cookie', 'room', 'room_bot', 'upload', 'name', 'size', 'sha256'},),
-                  'room_context_file_remove': ({'action', 'cookie', 'room', 'room_bot', 'name'},),
-                  'bot_skills': ({'action', 'cookie', 'bot'},),
-                  'bot_skill_select': ({'action', 'cookie', 'bot', 'conversation', 'name'},),
-                  'bot_skill_remove': ({'action', 'cookie', 'bot', 'name'},),
-                  'bot_skill_catalog_select': ({'action', 'cookie', 'bot', 'scope',
-                                                'catalog_id', 'revision'},
-                                               {'action', 'cookie', 'bot', 'scope',
-                                                'catalog_id', 'revision', 'replace'}),
-                  'bot_skill_catalog_remove': ({'action', 'cookie', 'bot', 'name'},),
-                  # ADR 0202: the bot owner's personal selections; no bot_authoring.
-                  'bot_personal_skills': ({'action', 'cookie', 'bot'},),
-                  'bot_personal_select': ({'action', 'cookie', 'bot', 'name', 'description'},),
-                  'bot_personal_remove': ({'action', 'cookie', 'bot', 'name'},),
-                  'personal_skill_forget': ({'action', 'cookie', 'name'},),
-                  'skills': ({'action', 'cookie', 'conversation'},),
-                  'skill_attach': ({'action', 'cookie', 'conversation', 'bundle'},),
-                  'skill_detach': ({'action', 'cookie', 'conversation', 'name'},),
-                  # ADR 0202 note 2026-10-21: a skill command attaches a personal skill name.
-                  'skill_personal_attach': ({'action', 'cookie', 'conversation', 'name', 'description'},),
-                  'skill_personal_detach': ({'action', 'cookie', 'conversation', 'name'},),
-                  # ADR 0178: the company activity view, for a login with its standing.
-                  'activity_state': ({'action', 'cookie'}, {'action', 'cookie', 'range'}),
-                  'activity_ack': ({'action', 'cookie', 'owner', 'bot', 'at'},),
-                  # ADR 0195: the live run an administrator's Stop names, for the edge.
-                  'activity_stop_target': ({'action', 'cookie', 'owner', 'bot', 'since'},),
-                  # docs/editions.md decision 2g: the open per-turn usage of the login's own runs.
-                  'run_usage': ({'action', 'cookie', 'runs'},)}
+        raise ProviderDenied('Publisher operation denied.')
+
+    def _handle_room_sync(self, request):
+        # ADR 0133: the publisher's copy of a company's rooms and members.
+        # ADR 0178: and the company's activity history reach, sent with them.
+        if set(request) - {'activity_reach_days'} != {'action', 'tenant', 'rooms'}:
+            raise ProviderDenied('Room publication unavailable.')
+        if 'activity_reach_days' in request:
+            if request['activity_reach_days'] not in REACH_DAYS:
+                raise ProviderDenied('Invalid activity reach.')
+            self.activity_reach[identifier(request['tenant'])] = request['activity_reach_days']
+        if self.rooms is None:
+            if request['rooms']:
+                raise ProviderDenied('Room publication unavailable.')
+            return {'rooms': 0}
+        result = self.rooms.sync(request['tenant'], request['rooms'], now=self.wall())
+        # An open room re-reads its members and its routines' states (ADR 0133, 2026-10-10).
+        for room in request['rooms']:
+            self.room_changed(request['tenant'], room['id'])
+        return result
+
+    def _handle_alerts_request(self, action, request):
+        if action == 'alerts.changes':
+            return alert_changes(self.role == 'content', request)
+        return self.alerts_since(request)
+
+    def _handle_message_due(self, action, request):
+        if set(request) != {'action'} or self.schedules is None:
+            raise ProviderDenied('Content operation denied.')
+        return self.agent_messages_due()
+
+    def _handle_message_wake(self, action, request):
+        if set(request) != {'action', 'id', 'request'} or self.schedules is None or self.bots is None:
+            raise ProviderDenied('Content operation denied.')
+        identifier(request['id'])
+        identifier(request['request'])
+        return self.agent_message_wake(request)
+
+    def _handle_run_bot(self, action, request):
+        # ADR 0083 amendment 2026-10-11: the host reads the bot an
+        # authorized run's conversation runs under, to select its model.
+        if set(request) != {'action', 'owner', 'conversation'}:
+            raise ProviderDenied('Content operation denied.')
+        from .admission_owner import owner_checked
+        owner_checked(request['owner'])
+        identifier(request['conversation'])
+        bot = self.conversation_bot(request['owner'], request['conversation'])
+        # ADR 0209 phase 2: the host builds an assistant turn from the bot's reserved kind.
+        # The same read of the bot's row gives the owner's choice of an own browser session.
+        kind, own_browser, name = (self.bots.run_facts(request['owner'], bot)
+                                   if self.bots is not None and bot is not None else (None, False, None))
+        from .skill_store import deferred_turn_selected
+        deferred = bot is not None and deferred_turn_selected(self.consumer, request['owner'], bot)
+        # An extension may add fields of its own from the same read of the bot (its display name); the open
+        # edition adds none.
+        from .extensions import contribute
+        added = contribute('run.bot', bot=bot, name=name)
+        if set(added) & {'bot', 'kind', 'deferred', 'own_browser'}:
+            raise ProviderDenied('Content operation denied.')
+        return {'bot': bot, **({'kind': kind} if kind is not None else {}),
+                **({'deferred': True} if deferred else {}), **({'own_browser': True} if own_browser else {}),
+                **added}
+
+    def _validate_content_request(self, action, request):
         # docs/editions.md: a content request of an extension's chat action has its shapes and handler from the
         # ``chat_actions`` registry (:func:`extension_requests`); the open edition has none. An open request keeps
         # its own shapes.
-        extension = None if action in fields else extension_requests().get(action)
-        if (extension is None and action not in fields
-                or set(request) not in (extension[0] if extension is not None else fields[action])):
+        if not isinstance(action, str):
             raise ProviderDenied('Content operation denied.')
-        content = self.consumer.lookup(request['cookie'])
+        extension = None if action in self._CONTENT_ACTION_FIELDS else extension_requests().get(action)
+        if (extension is None and action not in self._CONTENT_ACTION_FIELDS
+                or set(request) not in (extension[0] if extension is not None else self._CONTENT_ACTION_FIELDS[action])):
+            raise ProviderDenied('Content operation denied.')
+        return extension
+
+    def _admit_content_caller(self, cookie):
+        content = self.consumer.lookup(cookie)
         value = content['payload']
         custody = self.consumer.custody_access(content)
         owner = value['owner']
@@ -1755,510 +1865,397 @@ class ConversationService:
         if custody is None or keys is None:
             raise ProviderDenied('Content unavailable.')
         self.tenant_store(owner['tenant'])
-        if action == 'changes':
-            # The current login only; no key, no store, no audit: a number.
-            identifier(request['conversation'])
-            self.consumer.check(content)
-            return {'version': self.version(owner, request['conversation'])}
-        if extension is not None:
-            return extension[1](self, request)
-        if action == 'activity_state':
-            return self.activity_read(request)
-        if action == 'activity_ack':
-            return self.activity_ack(request)
-        if action == 'activity_stop_target':
-            return self.activity_stop_target(request)
-        if action == 'run_usage':
-            return self.run_usage(request)
-        if action in ('rooms', 'room_reviews', 'room_history', 'room_post', 'room_changes', 'room_consent', 'room_routine',
-                      'room_folder', 'room_file', 'room_context', 'room_context_chunk', 'room_context_file',
-                      'room_context_file_remove'):
-            return self.room_action(action, request, owner, content)
-        if action in ('assistant_calls', 'assistant_result', 'assistant_unavailable'):
-            return self.assistant_page_action(action, request, owner, content)
-        if action == 'skill_install_prepare':
-            from .skill_install_contract import install_identifier_checked, install_request_text
-            from .skill_store import hub_install_offered
-            install_identifier_checked(request['identifier'])
-            identifier(request['conversation'])
-            bot = self.conversation_bot(owner, request['conversation'])
-            if self.bots is None:
-                raise ProviderDenied('Skill installation is unavailable for this agent.')
-            self.bots.require_owner(owner, bot)
-            current = self.bots.current(owner, bot)
-            if (not {'tool:terminal', 'tool:file'} <= set(self.skill_runtime_tools)
-                    or not hub_install_offered(self.consumer, owner)):
-                raise ProviderDenied('Public skill installation is unavailable for this company or computer.')
-            if current['tools'] is not None and 'skill_install' not in current['tools']:
-                raise ProviderDenied('This agent does not offer public skill installation.')
-            self.consumer.check(content)
-            return {'text': install_request_text(request['identifier'])}
-        if action in ('bots', 'bot_create', 'bot_update', 'bot_catalog_skills', 'bot_own_browser', 'bot_delete', 'bot_share',
-                      'bot_unshare', 'turn_bot', 'bot_proposal', 'bot_proposal_decide'):
-            # The owner's bots (ADR 0052): host records, no conversation key.
-            if (action in ('bot_share', 'bot_unshare') and self.capabilities is not None
-                    and not self.capabilities['shared_publication']):
-                raise ProviderDenied('Agent sharing is unavailable in this profile.')
-            if self.bots is None:
-                if action == 'turn_bot':
-                    # A service without bots: the pinned version is every turn's.
-                    # A refusal below (suspended, deleted, unshared) is a denial the
-                    # host must not confuse with this, so it is an answer, not an error.
-                    return {'bot': None, 'bot_version': None, 'name': None}
-                raise ProviderDenied('Agents unavailable.')
-            self.default_bot(owner)
-            if action == 'bots':
-                # ADR 0209 phase 2: the trusted chat edge names the assistant kinds that the
-                # control plane published for this member; each is created once, here.
-                assistants = request.get('assistants', [])
-                if assistants:
-                    self.bots.ensure_assistants(owner, assistants)
-                result = self.bots.list(owner, assistants=tuple(assistants))
-            elif action == 'bot_create':
-                result = self.bots.create(owner, name=request['name'], instructions=request['instructions'],
-                                          tools=request.get('tools'), icon=request.get('icon'))
-            elif action == 'bot_update':
-                result = self.bots.update(owner, request['bot'], name=request['name'], instructions=request['instructions'],
-                                          **({'tools': request['tools']} if 'tools' in request else {}),
-                                          **({'icon': request['icon']} if 'icon' in request else {}))
-            elif action == 'bot_catalog_skills':
-                # ADR 0270 amendment: a new version; its turns match unselected catalog skills.
-                result = self.bots.update(owner, request['bot'], catalog_skills=request['on'])
-            elif action == 'bot_own_browser':
-                # ADR 0300 amendment, rule A4: the agent's later automated turns use its own session.
-                result = self.bots.set_own_browser(owner, request['bot'], request['on'])
-            elif action == 'bot_delete':
-                result = self.bots.delete(owner, request['bot'])
-                if self.schedules is not None:
-                    self.schedules.expire_bot(owner, request['bot'], 'bot-deleted')
-            elif action == 'bot_share':
-                # ADR 0010 row 3: the definition only, with a named subject of the
-                # tenant; the recipient runs it on their own computer.
-                result = self.bots.share(owner, request['bot'], request['subject'])
-            elif action == 'bot_unshare':
-                result = self.bots.unshare(owner, request['bot'], request['subject'])
-            elif action == 'bot_proposal':
-                # ADR 0052 amendment 2026-10-08: only the bot's owner sees or applies it.
-                result = self.bots.instruction_proposal(owner, request['proposal'])
-            elif action == 'bot_proposal_decide':
-                if request['decision'] not in ('approve', 'decline'):
-                    raise ProviderDenied('Invalid proposal decision.')
-                result = self.bots.decide_instruction_proposal(owner, request['proposal'],
-                                                               request['decision'] == 'approve')
-            else:
-                identifier(request['conversation'])
-                result = self.turn_bot_version(owner, request['conversation'])
-                from .skill_store import deferred_turn_selected
-                if deferred_turn_selected(self.consumer, owner, result['bot']):
-                    # ADR 0243: the page must not start this agent's computer while the member types.
-                    result = {**result, 'computer_on_demand': True}
-            self.consumer.check(content)
-            return result
-        if action in ('schedules', 'schedule_cancel', 'schedule_pause', 'schedule_room',
-                      'schedule_preview', 'schedule_edit'):
-            # The owner's view of the bot's pending schedules (ADR 0042): host
-            # records, no conversation key. A cancel moves the change counter so
-            # an open page refreshes.
-            identifier(request['conversation'])
-            if self.schedules is None:
-                raise ProviderDenied('Scheduling unavailable.')
-            # A foreign or missing conversation is refused as history refuses
-            # it, not answered with an empty list.
-            store = self.open_conversation(owner['tenant'], authorize=lambda *args: False, resolve_key=lambda *args: None)
-            try:
-                default = (self.default_bot(owner)
-                           if self.bots is not None and self.platform_bot_version is not None else None)
-                if not store.active(owner['subject'], request['conversation'], default_bot=default):
-                    raise ProviderDenied('Content access denied.')
-                self.reconcile_schedules(owner, store)
-                if action == 'schedules':
-                    result = self.schedules.list(owner, request['conversation'])
-                    fired = self.schedules.latest_messages(owner, request['conversation'])
-                    if fired:
-                        problems = store.routine_problems(owner['subject'], request['conversation'],
-                                                          list(fired.values()))
-                        for item in result:
-                            message = fired.get(item['id'])
-                            if message is not None and message in problems:
-                                item['problem'] = problems[message]
-                    if self.rooms is not None:
-                        # ADR 0133, 2026-10-11: where a routine posts, and whether its owner approved it.
-                        for item in result:
-                            if (room := self.rooms.relay_view(owner['tenant'], owner['subject'], item['id'])) is not None:
-                                item['room'] = room
-            finally:
-                store.close()
-            if action == 'schedules':
-                pass
-            elif action == 'schedule_room':
-                result = self.schedule_room(owner, request)
-            elif action in ('schedule_preview', 'schedule_edit'):
-                # Only the owner's page edits a routine. A bound the
-                # edit breaks is answered with its reason and field, for the form.
-                try:
-                    if action == 'schedule_preview':
-                        result = {'routine': self.schedules.preview(
-                            owner, request['conversation'], request['schedule'], request['spec'],
-                            request['timezone'], now=self.wall())}
-                    else:
-                        result = self.schedules.edit(
-                            owner, request['conversation'], request['schedule'], request['revision'],
-                            request['spec'], request['timezone'], now=self.wall())
-                except ScheduleRefused as exc:
-                    result = {'saved': False, 'refused': exc.member or SCHEDULE_EDIT_REFUSALS.get(
-                        exc.field, 'Check the routine settings.'), 'field': exc.field}
-                if result.get('saved'):
-                    if self.rooms is not None:
-                        # The room posts and alerts name the routine as its owner does.
-                        self.rooms.relay_named(request['schedule'], result['routine'].get('name'))
-                    self.changed(owner, request['conversation'])
-            elif action == 'schedule_pause':
-                # ADR 0042, 2026-10-12: only the owner pauses or resumes a routine.
-                result = self.schedules.pause(owner, request['conversation'], request['schedule'], request['paused'],
-                                              now=self.wall())
-                if result['state'] != 'pending' and self.rooms is not None:
-                    self.rooms.end_relay(request['schedule'], 'ended-while-paused', now=self.wall())
-                self.changed(owner, request['conversation'])
-            else:
-                result = self.schedules.cancel(owner, request['conversation'], request['schedule'], reason='owner')
-                if self.rooms is not None:
-                    self.rooms.end_relay(request['schedule'], 'canceled', now=self.wall())
-                self.changed(owner, request['conversation'])
-            self.consumer.check(content)
-            return result
-        if action in ('bot_personal_skills', 'bot_personal_select', 'bot_personal_remove', 'personal_skill_forget'):
-            # ADR 0202: personal skills are files on the owner's computer; the host keeps
-            # only the owner's per-bot selection. They are allowed under every profile.
-            if self.skills is None or self.bots is None:
-                raise ProviderDenied('Skills unavailable.')
-            if action == 'personal_skill_forget':
-                result = {'removed': self.skills.personal_forget(owner, request['name'])}
-            else:
-                self.bots.require_owner(owner, request['bot'])
-                if action == 'bot_personal_skills':
-                    result = self.skills.bot_personal_list(owner, request['bot'])
-                elif action == 'bot_personal_select':
-                    try:
-                        result = self.skills.bot_personal_select(owner, request['bot'], request['name'],
-                                                                 request['description'])
-                    except SkillRefused as exc:
-                        result = {'refused': str(exc)}
-                else:
-                    result = self.skills.bot_personal_remove(owner, request['bot'], request['name'])
-            self.consumer.check(content)
-            return result
-        if action in ('bot_skills', 'bot_skill_select', 'bot_skill_remove',
-                      'bot_skill_catalog_select', 'bot_skill_catalog_remove'):
-            if self.skills is None or self.bots is None:
-                raise ProviderDenied('Skills unavailable.')
-            self.bots.require_owner(owner, request['bot'])
-            assistant = self.bots.kind_of(owner, request['bot'])
-            if assistant is not None and action == 'bot_skills':
-                result = self._assistant_bot_skills(owner, request['bot'])
-            elif assistant is not None:
-                # ADR 0241 amendment 2026-11-05: the assistant's Skills view holds these choices.
-                result = {'refused': ASSISTANT_SKILLS_REFUSED}
-            elif action == 'bot_skills':
-                result = self.skills.bot_list(owner, request['bot'])
-                catalog_rows = self.skills.bot_catalog_list(owner, request['bot'])
-                if catalog_rows:
-                    try:
-                        from .tool_catalog import RunOwner
-                        catalog = self.catalog_for(owner, request['bot'])
-                        effective = catalog.effective_skills(
-                            RunOwner(owner['tenant'], owner['subject'], str(uuid4())), request['bot'],
-                            None, self.skill_runtime_profile)
-                        available = {(item.scope, item.catalog_id, item.revision, item.digest): item
-                                     for item in effective if item.available}
-                        unread = False
-                        # A platform selection shows the newest revision it follows, so the page
-                        # offers no Update for it.
-                        from .skill_catalog_contract import BotSkillSelection
+        return content, custody, owner, keys
 
-                        def shown(row):
-                            stored = (row['scope'], row['catalog_id'], row['revision'], row['digest'])
-                            used = catalog.follow(BotSkillSelection(bot=request['bot'], scope=row['scope'],
-                                catalog_id=row['catalog_id'], revision=row['revision'], digest=row['digest']),
-                                self.skill_runtime_profile)
-                            followed = (used.scope, used.catalog_id, used.revision, used.digest)
-                            return followed if followed in available else stored
-                    except (ProviderDenied, OSError, ValueError, TypeError):
-                        # A failed read says nothing about a revision. Only a read that
-                        # marks a selection unavailable lets the page select the current revision.
-                        available, unread = {}, True
-                        shown = lambda row: (row['scope'], row['catalog_id'], row['revision'], row['digest'])
-                    result += [{'name': row['name'], 'description': (
-                        available[key].description if key in available else
-                        'Skill details are temporarily unavailable.' if unread else 'Selected revision unavailable.'),
-                                'identifier': f"{key[0]}:{key[1]}@{key[2]}",
-                                'source': row['scope'], 'trust_level': 'verified' if key in available else 'unavailable',
-                                'scan_verdict': 'safe' if key in available else 'unavailable',
-                                'digest': key[3], 'selected': row['selected'],
-                                'unavailable': key not in available and not unread}
-                               for row in catalog_rows
-                               for key in [shown(row)]]
-            elif action == 'bot_skill_select':
-                identifier(request['conversation'])
-                store = self.open_conversation(owner['tenant'], authorize=lambda *args: False,
-                                          resolve_key=lambda *args: None)
+    def _handle_changes(self, action, request, owner, content):
+        # The current login only; no key, no store, no audit: a number.
+        identifier(request['conversation'])
+        self.consumer.check(content)
+        return {'version': self.version(owner, request['conversation'])}
+
+    def _handle_skill_install_prepare(self, action, request, owner, content):
+        from .skill_install_contract import install_identifier_checked, install_request_text
+        from .skill_store import hub_install_offered
+        install_identifier_checked(request['identifier'])
+        identifier(request['conversation'])
+        bot = self.conversation_bot(owner, request['conversation'])
+        if self.bots is None:
+            raise ProviderDenied('Skill installation is unavailable for this agent.')
+        self.bots.require_owner(owner, bot)
+        current = self.bots.current(owner, bot)
+        if (not {'tool:terminal', 'tool:file'} <= set(self.skill_runtime_tools)
+                or not hub_install_offered(self.consumer, owner)):
+            raise ProviderDenied('Public skill installation is unavailable for this company or computer.')
+        if current['tools'] is not None and 'skill_install' not in current['tools']:
+            raise ProviderDenied('This agent does not offer public skill installation.')
+        self.consumer.check(content)
+        return {'text': install_request_text(request['identifier'])}
+
+    def _handle_bot_action(self, action, request, owner, content):
+        # The owner's bots (ADR 0052): host records, no conversation key.
+        if (action in ('bot_share', 'bot_unshare') and self.capabilities is not None
+                and not self.capabilities['shared_publication']):
+            raise ProviderDenied('Agent sharing is unavailable in this profile.')
+        if self.bots is None:
+            if action == 'turn_bot':
+                # A service without bots: the pinned version is every turn's.
+                # A refusal below (suspended, deleted, unshared) is a denial the
+                # host must not confuse with this, so it is an answer, not an error.
+                return {'bot': None, 'bot_version': None, 'name': None}
+            raise ProviderDenied('Agents unavailable.')
+        self.default_bot(owner)
+        if action == 'bots':
+            # ADR 0209 phase 2: the trusted chat edge names the assistant kinds that the
+            # control plane published for this member; each is created once, here.
+            assistants = request.get('assistants', [])
+            if assistants:
+                self.bots.ensure_assistants(owner, assistants)
+            result = self.bots.list(owner, assistants=tuple(assistants))
+        elif action == 'bot_create':
+            result = self.bots.create(owner, name=request['name'], instructions=request['instructions'],
+                                      tools=request.get('tools'), icon=request.get('icon'))
+        elif action == 'bot_update':
+            result = self.bots.update(owner, request['bot'], name=request['name'], instructions=request['instructions'],
+                                      **({'tools': request['tools']} if 'tools' in request else {}),
+                                      **({'icon': request['icon']} if 'icon' in request else {}))
+        elif action == 'bot_catalog_skills':
+            # ADR 0270 amendment: a new version; its turns match unselected catalog skills.
+            result = self.bots.update(owner, request['bot'], catalog_skills=request['on'])
+        elif action == 'bot_own_browser':
+            # ADR 0300 amendment, rule A4: the agent's later automated turns use its own session.
+            result = self.bots.set_own_browser(owner, request['bot'], request['on'])
+        elif action == 'bot_delete':
+            result = self.bots.delete(owner, request['bot'])
+            if self.schedules is not None:
+                self.schedules.expire_bot(owner, request['bot'], 'bot-deleted')
+        elif action == 'bot_share':
+            # ADR 0010 row 3: the definition only, with a named subject of the
+            # tenant; the recipient runs it on their own computer.
+            result = self.bots.share(owner, request['bot'], request['subject'])
+        elif action == 'bot_unshare':
+            result = self.bots.unshare(owner, request['bot'], request['subject'])
+        elif action == 'bot_proposal':
+            # ADR 0052 amendment 2026-10-08: only the bot's owner sees or applies it.
+            result = self.bots.instruction_proposal(owner, request['proposal'])
+        elif action == 'bot_proposal_decide':
+            if request['decision'] not in ('approve', 'decline'):
+                raise ProviderDenied('Invalid proposal decision.')
+            result = self.bots.decide_instruction_proposal(owner, request['proposal'],
+                                                           request['decision'] == 'approve')
+        else:
+            identifier(request['conversation'])
+            result = self.turn_bot_version(owner, request['conversation'])
+            from .skill_store import deferred_turn_selected
+            if deferred_turn_selected(self.consumer, owner, result['bot']):
+                # ADR 0243: the page must not start this agent's computer while the member types.
+                result = {**result, 'computer_on_demand': True}
+        self.consumer.check(content)
+        return result
+
+    def _handle_schedule_action(self, action, request, owner, content):
+        # The owner's view of the bot's pending schedules (ADR 0042): host
+        # records, no conversation key. A cancel moves the change counter so
+        # an open page refreshes.
+        identifier(request['conversation'])
+        if self.schedules is None:
+            raise ProviderDenied('Scheduling unavailable.')
+        # A foreign or missing conversation is refused as history refuses
+        # it, not answered with an empty list.
+        store = self.open_conversation(owner['tenant'], authorize=lambda *args: False, resolve_key=lambda *args: None)
+        try:
+            default = self._default_bot_if_enabled(owner)
+            if not store.active(owner['subject'], request['conversation'], default_bot=default):
+                raise ProviderDenied('Content access denied.')
+            self.reconcile_schedules(owner, store)
+            if action == 'schedules':
+                result = self._list_schedules(store, owner, request['conversation'])
+        finally:
+            store.close()
+        if action == 'schedules':
+            pass
+        elif action == 'schedule_room':
+            result = self.schedule_room(owner, request)
+        elif action in ('schedule_preview', 'schedule_edit'):
+            result = self._edit_schedule(action, owner, request)
+        elif action == 'schedule_pause':
+            # ADR 0042, 2026-10-12: only the owner pauses or resumes a routine.
+            result = self.schedules.pause(owner, request['conversation'], request['schedule'], request['paused'],
+                                          now=self.wall())
+            if result['state'] != 'pending' and self.rooms is not None:
+                self.rooms.end_relay(request['schedule'], 'ended-while-paused', now=self.wall())
+            self.changed(owner, request['conversation'])
+        else:
+            result = self.schedules.cancel(owner, request['conversation'], request['schedule'], reason='owner')
+            if self.rooms is not None:
+                self.rooms.end_relay(request['schedule'], 'canceled', now=self.wall())
+            self.changed(owner, request['conversation'])
+        self.consumer.check(content)
+        return result
+
+    def _list_schedules(self, store, owner, conversation):
+        result = self.schedules.list(owner, conversation)
+        fired = self.schedules.latest_messages(owner, conversation)
+        if fired:
+            problems = store.routine_problems(owner['subject'], conversation, list(fired.values()))
+            for item in result:
+                message = fired.get(item['id'])
+                if message is not None and message in problems:
+                    item['problem'] = problems[message]
+        if self.rooms is not None:
+            # ADR 0133, 2026-10-11: where a routine posts, and whether its owner approved it.
+            for item in result:
+                if (room := self.rooms.relay_view(owner['tenant'], owner['subject'], item['id'])) is not None:
+                    item['room'] = room
+        return result
+
+    def _edit_schedule(self, action, owner, request):
+        # Only the owner's page edits a routine. A bound the
+        # edit breaks is answered with its reason and field, for the form.
+        try:
+            if action == 'schedule_preview':
+                result = {'routine': self.schedules.preview(
+                    owner, request['conversation'], request['schedule'], request['spec'],
+                    request['timezone'], now=self.wall())}
+            else:
+                result = self.schedules.edit(
+                    owner, request['conversation'], request['schedule'], request['revision'],
+                    request['spec'], request['timezone'], now=self.wall())
+        except ScheduleRefused as exc:
+            result = {'saved': False, 'refused': exc.member or SCHEDULE_EDIT_REFUSALS.get(
+                exc.field, 'Check the routine settings.'), 'field': exc.field}
+        if result.get('saved'):
+            if self.rooms is not None:
+                # The room posts and alerts name the routine as its owner does.
+                self.rooms.relay_named(request['schedule'], result['routine'].get('name'))
+            self.changed(owner, request['conversation'])
+        return result
+
+    def _handle_bot_personal_skill_action(self, action, request, owner, content):
+        # ADR 0202: personal skills are files on the owner's computer; the host keeps
+        # only the owner's per-bot selection. They are allowed under every profile.
+        if self.skills is None or self.bots is None:
+            raise ProviderDenied('Skills unavailable.')
+        if action == 'personal_skill_forget':
+            result = {'removed': self.skills.personal_forget(owner, request['name'])}
+        else:
+            self.bots.require_owner(owner, request['bot'])
+            if action == 'bot_personal_skills':
+                result = self.skills.bot_personal_list(owner, request['bot'])
+            elif action == 'bot_personal_select':
                 try:
-                    if not store.owned(owner['subject'], request['conversation']):
-                        raise ProviderDenied('Content access denied.')
-                finally:
-                    store.close()
-                try:
-                    if not hub_skills_offered(self.consumer, owner):
-                        # ADR 0157 item 4: no hub skill is selected for a bot under the profile.
-                        raise SkillRefused(HUB_SKILLS_OFF)
-                    result = self.skills.bot_select(owner, request['bot'], request['conversation'], request['name'])
+                    result = self.skills.bot_personal_select(owner, request['bot'], request['name'],
+                                                             request['description'])
                 except SkillRefused as exc:
                     result = {'refused': str(exc)}
-            elif action == 'bot_skill_catalog_select':
-                if 'replace' in request and type(request['replace']) is not bool:
-                    raise ProviderDenied('Invalid skill selection.')
-                try:
-                    from .tool_catalog import RunOwner
-                    catalog = (self.skill_catalog_authoring(owner, request['scope'], request['catalog_id'],
-                                                             request['revision'])
-                               if self.skill_catalog_authoring is not None
-                               else self.catalog_for(owner, request['bot']))
-                    revision = catalog.available_revision(
-                        RunOwner(owner['tenant'], owner['subject'], str(uuid4())), request['bot'],
-                        None, self.skill_runtime_profile,
-                        request['scope'], request['catalog_id'], request['revision'])
-                    result = self.skills.bot_catalog_select(owner, request['bot'], revision,
-                                                            replace=request.get('replace', False))
-                    # Readable at once, until the publisher's next snapshot holds it.
-                    if self.skill_catalog_authoring is not None:
-                        self.fresh_selections.record(owner, revision)
-                except (ProviderDenied, SkillRefused, OSError, ValueError, TypeError) as exc:
-                    result = {'refused': str(exc) if isinstance(exc, SkillRefused) else 'Skill not available.'}
-            elif action == 'bot_skill_catalog_remove':
-                result = self.skills.bot_catalog_remove(owner, request['bot'], request['name'])
             else:
-                result = self.skills.bot_remove(owner, request['bot'], request['name'])
-            self.consumer.check(content)
+                result = self.skills.bot_personal_remove(owner, request['bot'], request['name'])
+        self.consumer.check(content)
+        return result
+
+    def _handle_bot_skill_action(self, action, request, owner, content):
+        if self.skills is None or self.bots is None:
+            raise ProviderDenied('Skills unavailable.')
+        self.bots.require_owner(owner, request['bot'])
+        assistant = self.bots.kind_of(owner, request['bot'])
+        if assistant is not None and action == 'bot_skills':
+            result = self._assistant_bot_skills(owner, request['bot'])
+        elif assistant is not None:
+            # ADR 0241 amendment 2026-11-05: the assistant's Skills view holds these choices.
+            result = {'refused': ASSISTANT_SKILLS_REFUSED}
+        elif action == 'bot_skills':
+            result = self._list_bot_skills(owner, request['bot'])
+        elif action == 'bot_skill_select':
+            result = self._select_bot_skill(owner, request)
+        elif action == 'bot_skill_catalog_select':
+            result = self._select_bot_catalog_skill(owner, request)
+        elif action == 'bot_skill_catalog_remove':
+            result = self.skills.bot_catalog_remove(owner, request['bot'], request['name'])
+        else:
+            result = self.skills.bot_remove(owner, request['bot'], request['name'])
+        self.consumer.check(content)
+        return result
+
+    def _list_bot_skills(self, owner, bot):
+        result = self.skills.bot_list(owner, bot)
+        catalog_rows = self.skills.bot_catalog_list(owner, bot)
+        if not catalog_rows:
             return result
-        if action in ('skill_personal_attach', 'skill_personal_detach'):
-            # ADR 0202 note 2026-10-21: a personal skill attached to the owner's own current
-            # conversation with a bot that the owner created. The host keeps the name and the
-            # description only; the bot reads the file with skill_view. An application guard.
-            identifier(request['conversation'])
-            if self.skills is None or self.bots is None:
-                raise ProviderDenied('Skills unavailable.')
-            store = self.open_conversation(owner['tenant'], authorize=lambda *args: False, resolve_key=lambda *args: None)
-            try:
-                if action == 'skill_personal_detach':
-                    if not store.owned(owner['subject'], request['conversation']):
-                        raise ProviderDenied('Content access denied.')
-                    bot = None
-                else:
-                    # Only the owner's current private context: a retired context, a room
-                    # record, and another member's conversation are not found.
-                    default = (self.default_bot(owner) if self.platform_bot_version is not None else None)
-                    bot = next((current_bot for current_bot, current, _ in store.active_rows(
-                        owner['subject'], default_bot=default) if current == request['conversation']), None)
-                    if bot is None:
-                        raise ProviderDenied('Conversation not found.')
-            finally:
-                store.close()
+        try:
+            from .tool_catalog import RunOwner
+            catalog = self.catalog_for(owner, bot)
+            effective = catalog.effective_skills(
+                RunOwner(owner['tenant'], owner['subject'], str(uuid4())), bot,
+                None, self.skill_runtime_profile)
+            available = {(item.scope, item.catalog_id, item.revision, item.digest): item
+                         for item in effective if item.available}
+            unread = False
+            # A platform selection shows the newest revision it follows, so the page
+            # offers no Update for it.
+            from .skill_catalog_contract import BotSkillSelection
+
+            def shown(row):
+                stored = (row['scope'], row['catalog_id'], row['revision'], row['digest'])
+                used = catalog.follow(BotSkillSelection(bot=bot, scope=row['scope'],
+                    catalog_id=row['catalog_id'], revision=row['revision'], digest=row['digest']),
+                    self.skill_runtime_profile)
+                followed = (used.scope, used.catalog_id, used.revision, used.digest)
+                return followed if followed in available else stored
+        except (ProviderDenied, OSError, ValueError, TypeError):
+            # A failed read says nothing about a revision. Only a read that
+            # marks a selection unavailable lets the page select the current revision.
+            available, unread = {}, True
+            shown = lambda row: (row['scope'], row['catalog_id'], row['revision'], row['digest'])
+        result += [{'name': row['name'], 'description': (
+            available[key].description if key in available else
+            'Skill details are temporarily unavailable.' if unread else 'Selected revision unavailable.'),
+                    'identifier': f"{key[0]}:{key[1]}@{key[2]}",
+                    'source': row['scope'], 'trust_level': 'verified' if key in available else 'unavailable',
+                    'scan_verdict': 'safe' if key in available else 'unavailable',
+                    'digest': key[3], 'selected': row['selected'],
+                    'unavailable': key not in available and not unread}
+                   for row in catalog_rows
+                   for key in [shown(row)]]
+        return result
+
+    def _select_bot_skill(self, owner, request):
+        identifier(request['conversation'])
+        store = self.open_conversation(owner['tenant'], authorize=lambda *args: False,
+                                       resolve_key=lambda *args: None)
+        try:
+            if not store.owned(owner['subject'], request['conversation']):
+                raise ProviderDenied('Content access denied.')
+        finally:
+            store.close()
+        try:
+            if not hub_skills_offered(self.consumer, owner):
+                # ADR 0157 item 4: no hub skill is selected for a bot under the profile.
+                raise SkillRefused(HUB_SKILLS_OFF)
+            return self.skills.bot_select(owner, request['bot'], request['conversation'], request['name'])
+        except SkillRefused as exc:
+            return {'refused': str(exc)}
+
+    def _select_bot_catalog_skill(self, owner, request):
+        if 'replace' in request and type(request['replace']) is not bool:
+            raise ProviderDenied('Invalid skill selection.')
+        try:
+            from .tool_catalog import RunOwner
+            catalog = (self.skill_catalog_authoring(owner, request['scope'], request['catalog_id'],
+                                                     request['revision'])
+                       if self.skill_catalog_authoring is not None
+                       else self.catalog_for(owner, request['bot']))
+            revision = catalog.available_revision(
+                RunOwner(owner['tenant'], owner['subject'], str(uuid4())), request['bot'],
+                None, self.skill_runtime_profile,
+                request['scope'], request['catalog_id'], request['revision'])
+            result = self.skills.bot_catalog_select(owner, request['bot'], revision,
+                                                    replace=request.get('replace', False))
+            # Readable at once, until the publisher's next snapshot holds it.
+            if self.skill_catalog_authoring is not None:
+                self.fresh_selections.record(owner, revision)
+            return result
+        except (ProviderDenied, SkillRefused, OSError, ValueError, TypeError) as exc:
+            return {'refused': str(exc) if isinstance(exc, SkillRefused) else 'Skill not available.'}
+
+    def _handle_personal_skill_attachment(self, action, request, owner, content):
+        # ADR 0202 note 2026-10-21: a personal skill attached to the owner's own current
+        # conversation with a bot that the owner created. The host keeps the name and the
+        # description only; the bot reads the file with skill_view. An application guard.
+        identifier(request['conversation'])
+        if self.skills is None or self.bots is None:
+            raise ProviderDenied('Skills unavailable.')
+        store = self.open_conversation(owner['tenant'], authorize=lambda *args: False, resolve_key=lambda *args: None)
+        try:
             if action == 'skill_personal_detach':
-                result = self.skills.personal_detach(owner, request['conversation'], request['name'])
-            else:
-                # A shared bot's recipient is refused here as for a foreign bot.
-                self.bots.require_owner(owner, bot)
-                try:
-                    result = self.skills.personal_attach(owner, request['conversation'], bot,
-                                                         request['name'], request['description'])
-                except SkillRefused as exc:
-                    result = {'refused': str(exc)}
-            if not (isinstance(result, dict) and 'refused' in result):
-                self.changed(owner, request['conversation'])
-            self.consumer.check(content)
-            return result
-        if action in ('skills', 'skill_attach', 'skill_detach'):
-            # The owner's attached skills (ADR 0091): host records, no
-            # conversation key; a change moves the counter so the page refreshes.
-            identifier(request['conversation'])
-            if self.skills is None:
-                raise ProviderDenied('Skills unavailable.')
-            store = self.open_conversation(owner['tenant'], authorize=lambda *args: False, resolve_key=lambda *args: None)
-            try:
                 if not store.owned(owner['subject'], request['conversation']):
                     raise ProviderDenied('Content access denied.')
-            finally:
-                store.close()
-            if action == 'skills':
-                result = self.skills.list(owner, request['conversation'])
-                # ADR 0202 note 2026-10-21: then the personal skills attached by a skill command.
-                hub = {item['name'] for item in result}
-                result += [{'id': '', 'name': item['name'], 'description': item['description'], 'identifier': '',
-                            'source': 'personal', 'trust_level': '', 'scan_verdict': '', 'digest': '',
-                            'attached': item['attached']}
-                           for item in self.skills.personal_attached(owner, request['conversation'])
-                           if item['name'] not in hub]
-            elif action == 'skill_attach':
-                try:
-                    if not hub_skills_offered(self.consumer, owner):
-                        # ADR 0157 item 4: no hub skill is attached under the profile.
-                        raise SkillRefused(HUB_SKILLS_OFF)
-                    result = self.skills.attach(owner, request['conversation'], request['bundle'])
-                except SkillRefused as exc:
-                    # A bound (already attached, too many): the page's own
-                    # message, as a schedule proposal's refusal is the model's.
-                    result = {'refused': str(exc)}
-                else:
-                    self.changed(owner, request['conversation'])
+                bot = None
             else:
-                result = self.skills.detach(owner, request['conversation'], request['name'])
+                # Only the owner's current private context: a retired context, a room
+                # record, and another member's conversation are not found.
+                default = (self.default_bot(owner) if self.platform_bot_version is not None else None)
+                bot = next((current_bot for current_bot, current, _ in store.active_rows(
+                    owner['subject'], default_bot=default) if current == request['conversation']), None)
+                if bot is None:
+                    raise ProviderDenied('Conversation not found.')
+        finally:
+            store.close()
+        if action == 'skill_personal_detach':
+            result = self.skills.personal_detach(owner, request['conversation'], request['name'])
+        else:
+            # A shared bot's recipient is refused here as for a foreign bot.
+            self.bots.require_owner(owner, bot)
+            try:
+                result = self.skills.personal_attach(owner, request['conversation'], bot,
+                                                     request['name'], request['description'])
+            except SkillRefused as exc:
+                result = {'refused': str(exc)}
+        if not (isinstance(result, dict) and 'refused' in result):
+            self.changed(owner, request['conversation'])
+        self.consumer.check(content)
+        return result
+
+    def _handle_conversation_skill_action(self, action, request, owner, content):
+        # The owner's attached skills (ADR 0091): host records, no
+        # conversation key; a change moves the counter so the page refreshes.
+        identifier(request['conversation'])
+        if self.skills is None:
+            raise ProviderDenied('Skills unavailable.')
+        store = self.open_conversation(owner['tenant'], authorize=lambda *args: False, resolve_key=lambda *args: None)
+        try:
+            if not store.owned(owner['subject'], request['conversation']):
+                raise ProviderDenied('Content access denied.')
+        finally:
+            store.close()
+        if action == 'skills':
+            result = self.skills.list(owner, request['conversation'])
+            # ADR 0202 note 2026-10-21: then the personal skills attached by a skill command.
+            hub = {item['name'] for item in result}
+            result += [{'id': '', 'name': item['name'], 'description': item['description'], 'identifier': '',
+                        'source': 'personal', 'trust_level': '', 'scan_verdict': '', 'digest': '',
+                        'attached': item['attached']}
+                       for item in self.skills.personal_attached(owner, request['conversation'])
+                       if item['name'] not in hub]
+        elif action == 'skill_attach':
+            try:
+                if not hub_skills_offered(self.consumer, owner):
+                    # ADR 0157 item 4: no hub skill is attached under the profile.
+                    raise SkillRefused(HUB_SKILLS_OFF)
+                result = self.skills.attach(owner, request['conversation'], request['bundle'])
+            except SkillRefused as exc:
+                # A bound (already attached, too many): the page's own
+                # message, as a schedule proposal's refusal is the model's.
+                result = {'refused': str(exc)}
+            else:
                 self.changed(owner, request['conversation'])
-            self.consumer.check(content)
-            return result
+        else:
+            result = self.skills.detach(owner, request['conversation'], request['name'])
+            self.changed(owner, request['conversation'])
+        self.consumer.check(content)
+        return result
+
+    def _handle_store_action(self, action, request, owner, content, custody, keys):
         access = ConversationAccess(self.consumer, content, custody, keys, self.key_windows)
+
         def authorize(tenant, subject, operation, conversation, message=None):
             if action == 'cancel' and operation == 'finish' and message == request['message']:
                 operation = 'history'
             return access.authorize(tenant, subject, operation, conversation, message)
+
         store = self.open_conversation(owner['tenant'], authorize=authorize, resolve_key=access.resolve_key,
-                                  owner=owner)
+                                       owner=owner)
         try:
             if action in ('room_share_preview', 'room_share'):
                 # ADR 0133, 2026-10-10: a member shares one of their own bot's
                 # answers; the room store decides membership and audience.
                 return self.room_share(action, request, owner, content, store)
-            if action in ('submit', 'cancel', 'feedback', 'rename', 'history', 'history_page', 'shown_file', 'shown_versions',
-                          'conversation_files', 'learn_draft', 'learn_draft_close'):
-                default = (self.default_bot(owner)
-                           if self.bots is not None and self.platform_bot_version is not None else None)
+            if action in self._ACTIVE_CONVERSATION_ACTIONS:
+                default = self._default_bot_if_enabled(owner)
                 if not store.active(owner['subject'], request['conversation'], default_bot=default):
                     raise ProviderDenied('Conversation not found.')
-            if action in ('create', 'ensure'):
-                bot = request.get('bot')
-                if bot is not None:
-                    identifier(bot)
-                    if self.bots is None:
-                        raise ProviderDenied('Agents unavailable.')
-                    self.bots.current(owner, bot)  # the owner's or shared with them, not suspended or deleted
-                elif self.bots is not None and self.platform_bot_version is not None:
-                    bot = self.default_bot(owner)
-                if 'previous' in request:
-                    identifier(request['previous'])
-                result = store.create(owner['subject'], bot, if_absent=action == 'ensure',
-                                      default_bot=(self.default_bot(owner) if self.bots is not None
-                                                   and self.platform_bot_version is not None else None))
-                try:
-                    self.reconcile_schedules(owner, store)
-                except (ProviderDenied, sqlite3.Error) as exc:
-                    # The content pointer has already committed. Let the owner
-                    # see the successful reset; standing/due reads repair the
-                    # second store before any old routine can wake.
-                    logging.getLogger(__name__).warning('Routine transfer pending: %s', type(exc).__name__)
-                if 'previous' in request:
-                    try:
-                        self.carry_skills(owner, store, request['previous'], result, bot)
-                    except (ProviderDenied, sqlite3.Error) as exc:
-                        # The reset has committed; the person reattaches.
-                        logging.getLogger(__name__).warning('Skill carry-over failed: %s', type(exc).__name__)
-            elif action == 'submit':
-                if 'spoken' in request and request['spoken'] is not True:
-                    raise ProviderDenied('Invalid spoken mark.')  # ADR 0305: true or absent
-                result = store.submit(owner['subject'], request['conversation'], request['request'], request['text'],
-                                      attachments=request.get('attachments'), spoken=request.get('spoken', False))
-                self.changed(owner, request['conversation'])
-            elif action == 'cancel':
-                store.finish(owner['subject'], request['conversation'], request['message'], 'canceled')
-                if self.schedules is not None:
-                    self.schedules.agent_messages_cancel(request['message'])  # ADR 0260 section 5
-                self.changed(owner, request['conversation'])
-                result = True
-            elif action == 'feedback':
-                result = store.record_feedback(owner['subject'], request['conversation'], request['message'],
-                                               request['rating'], request['comment'])
-                self.changed(owner, request['conversation'])
-            elif action == 'rename':
-                # Only the owner's current private context: a room record, a retired
-                # context, and another member's conversation are not found above.
-                result = store.rename(owner['subject'], request['conversation'], request['title'])
-                self.changed(owner, request['conversation'])
-            elif action == 'conversation_search':
-                result = self.conversation_search(store, owner, request)
-            elif action == 'learn_draft':
-                # ADR 0202 /learn: the owner's inactive draft, for the card under the reply.
-                result = store.skill_draft(owner['subject'], request['conversation'], request['draft'])
-            elif action == 'learn_draft_close':
-                # After the member's Save or Cancel. Closing saves nothing on the computer.
-                result = store.close_skill_draft(owner['subject'], request['conversation'], request['draft'])
-                self.changed(owner, request['conversation'])
-            elif action == 'past_conversations':
-                # Owner, 2026-11-03: the owner's own earlier conversations with one bot, which
-                # New chat replaced; the store lists only this owner's records and skips room records.
-                identifier(request['bot'])
-                default = (self.default_bot(owner)
-                           if self.bots is not None and self.platform_bot_version is not None else None)
-                result = store.past_conversations(owner['subject'], request['bot'], default_bot=default,
-                                                  before=request.get('before'))
-            elif action == 'reopen_conversation':
-                # The reopened conversation becomes its bot's current context; the one it replaces
-                # stays the owner's record. Routines and selected skills move with the context, as a reset moves them.
-                default = (self.default_bot(owner)
-                           if self.bots is not None and self.platform_bot_version is not None else None)
-                bot = store.bot_of(owner['subject'], request['conversation']) or default
-                previous = next((current for current_bot, current, _ in store.active_rows(owner['subject'], default_bot=default)
-                                 if current_bot == bot), None)
-                result = store.reopen(owner['subject'], request['conversation'], default_bot=default)
-                try:
-                    self.reconcile_schedules(owner, store)
-                except (ProviderDenied, sqlite3.Error) as exc:
-                    logging.getLogger(__name__).warning('Routine transfer pending: %s', type(exc).__name__)
-                if previous is not None and previous != result:
-                    try:
-                        self.carry_skills(owner, store, previous, result, bot)
-                    except (ProviderDenied, sqlite3.Error) as exc:
-                        logging.getLogger(__name__).warning('Skill carry-over failed: %s', type(exc).__name__)
-                self.changed(owner, result)
-            elif action == 'conversations':
-                # Chat lists only current contexts.
-                default = (self.default_bot(owner)
-                           if self.bots is not None and self.platform_bot_version is not None else None)
-                result = [dict(item, bot=item['bot'] or default)
-                          for item in store.conversation_list(owner['subject'], before=request.get('before'),
-                                                              bot=request.get('bot'), default_bot=default)]
-            elif action == 'active':
-                default = (self.default_bot(owner)
-                           if self.bots is not None and self.platform_bot_version is not None else None)
-                result = [{'bot': bot, 'conversation': conversation}
-                          for bot, conversation, _ in store.active_rows(owner['subject'], default_bot=default)]
-            elif action == 'attachment_wrap':
-                from .chat_attachments import key_bytes
-                result = store.wrap_attachment_key(owner['subject'], request['attachment'], key_bytes(request['key']),
-                                                   request['size'], request['sha256'])
-            elif action == 'attachment_key':
-                from .chat_attachments import key_value
-                result = {'key': key_value(store.own_attachment_key(owner['subject'], request['attachment']))}
-            elif action == 'shown_file':
-                result = self.shown_file_part(store, owner, request)
-            elif action == 'shown_versions':
-                result = store.shown_versions(owner['subject'], request['conversation'], request['path'])
-            elif action == 'conversation_files':
-                from .conversation_files import checked
-                result = checked(store.conversation_files(owner['subject'], request['conversation']))
-            elif action == 'history_page':
-                # ADR 0061: the owner's own read is the one read that carries feedback.
-                result = bounded_history_page(store.history_page(
-                    owner['subject'], request['conversation'], before=request['before'], limit=request['limit'],
-                    include_feedback=True), response_limit=RPC_HISTORY_RESPONSE_LIMIT)
-            else:
-                history = store.history(owner['subject'], request['conversation'], include_requests=True,
-                                        include_feedback=True)
-                try:
-                    result = bounded_history_response(history, response_limit=RPC_HISTORY_RESPONSE_LIMIT)
-                except ProviderDenied:
-                    # The whole conversation no longer fits one reply: answer
-                    # with the newest turns that do, the last cut for display,
-                    # as the paged read does (a client on the unpaged read saw
-                    # "chat unavailable" for a long conversation, 2026-09-21).
-                    result = bounded_history_page({'turns': history, 'next_before': None},
-                                                  response_limit=RPC_HISTORY_RESPONSE_LIMIT)['turns']
+            handler = self._STORE_ACTION_HANDLERS.get(action)
+            if handler is None:
+                raise ProviderDenied('Content operation denied.')
+            result = getattr(self, handler)(store, owner, request)
             self.consumer.check(content)
             # Bound the private transport response; a shown file's part is the
             # one reply sized to the caller's largest frame (ADR 0145).
@@ -2268,3 +2265,146 @@ class ConversationService:
             return result
         finally:
             store.close()
+
+    def _transfer_context_state(self, owner, store, conversation, bot, *, previous=None):
+        try:
+            self.reconcile_schedules(owner, store)
+        except (ProviderDenied, sqlite3.Error) as exc:
+            # The content pointer has already committed. Let the owner
+            # see the successful reset; standing/due reads repair the
+            # second store before any old routine can wake.
+            logging.getLogger(__name__).warning('Routine transfer pending: %s', type(exc).__name__)
+        if previous is not None:
+            try:
+                self.carry_skills(owner, store, previous, conversation, bot)
+            except (ProviderDenied, sqlite3.Error) as exc:
+                # The reset has committed; the person reattaches.
+                logging.getLogger(__name__).warning('Skill carry-over failed: %s', type(exc).__name__)
+
+    def _create_or_ensure_conversation(self, store, owner, request, *, if_absent):
+        bot = request.get('bot')
+        if bot is not None:
+            identifier(bot)
+            if self.bots is None:
+                raise ProviderDenied('Agents unavailable.')
+            self.bots.current(owner, bot)  # the owner's or shared with them, not suspended or deleted
+        elif self.bots is not None and self.platform_bot_version is not None:
+            bot = self.default_bot(owner)
+        if 'previous' in request:
+            identifier(request['previous'])
+        result = store.create(owner['subject'], bot, if_absent=if_absent,
+                              default_bot=self._default_bot_if_enabled(owner))
+        self._transfer_context_state(owner, store, result, bot, previous=request.get('previous'))
+        return result
+
+    def _handle_store_create(self, store, owner, request):
+        return self._create_or_ensure_conversation(store, owner, request, if_absent=False)
+
+    def _handle_store_ensure(self, store, owner, request):
+        return self._create_or_ensure_conversation(store, owner, request, if_absent=True)
+
+    def _handle_store_submit(self, store, owner, request):
+        if 'spoken' in request and request['spoken'] is not True:
+            raise ProviderDenied('Invalid spoken mark.')  # ADR 0305: true or absent
+        result = store.submit(owner['subject'], request['conversation'], request['request'], request['text'],
+                              attachments=request.get('attachments'), spoken=request.get('spoken', False))
+        self.changed(owner, request['conversation'])
+        return result
+
+    def _handle_store_cancel(self, store, owner, request):
+        store.finish(owner['subject'], request['conversation'], request['message'], 'canceled')
+        if self.schedules is not None:
+            self.schedules.agent_messages_cancel(request['message'])  # ADR 0260 section 5
+        self.changed(owner, request['conversation'])
+        return True
+
+    def _handle_store_feedback(self, store, owner, request):
+        result = store.record_feedback(owner['subject'], request['conversation'], request['message'],
+                                       request['rating'], request['comment'])
+        self.changed(owner, request['conversation'])
+        return result
+
+    def _handle_store_rename(self, store, owner, request):
+        # Only the owner's current private context: a room record, a retired
+        # context, and another member's conversation are not found above.
+        result = store.rename(owner['subject'], request['conversation'], request['title'])
+        self.changed(owner, request['conversation'])
+        return result
+
+    def _handle_store_learn_draft(self, store, owner, request):
+        # ADR 0202 /learn: the owner's inactive draft, for the card under the reply.
+        return store.skill_draft(owner['subject'], request['conversation'], request['draft'])
+
+    def _handle_store_learn_draft_close(self, store, owner, request):
+        # After the member's Save or Cancel. Closing saves nothing on the computer.
+        result = store.close_skill_draft(owner['subject'], request['conversation'], request['draft'])
+        self.changed(owner, request['conversation'])
+        return result
+
+    def _handle_store_past_conversations(self, store, owner, request):
+        # Owner, 2026-11-03: the owner's own earlier conversations with one bot, which
+        # New chat replaced; the store lists only this owner's records and skips room records.
+        identifier(request['bot'])
+        default = self._default_bot_if_enabled(owner)
+        return store.past_conversations(owner['subject'], request['bot'], default_bot=default,
+                                        before=request.get('before'))
+
+    def _handle_store_reopen_conversation(self, store, owner, request):
+        # The reopened conversation becomes its bot's current context; the one it replaces
+        # stays the owner's record. Routines and selected skills move with the context, as a reset moves them.
+        default = self._default_bot_if_enabled(owner)
+        bot = store.bot_of(owner['subject'], request['conversation']) or default
+        previous = next((current for current_bot, current, _ in store.active_rows(owner['subject'], default_bot=default)
+                         if current_bot == bot), None)
+        result = store.reopen(owner['subject'], request['conversation'], default_bot=default)
+        carry_from = previous if previous is not None and previous != result else None
+        self._transfer_context_state(owner, store, result, bot, previous=carry_from)
+        self.changed(owner, result)
+        return result
+
+    def _handle_store_conversations(self, store, owner, request):
+        # Chat lists only current contexts.
+        default = self._default_bot_if_enabled(owner)
+        return [dict(item, bot=item['bot'] or default)
+                for item in store.conversation_list(owner['subject'], before=request.get('before'),
+                                                    bot=request.get('bot'), default_bot=default)]
+
+    def _handle_store_active(self, store, owner, request):
+        default = self._default_bot_if_enabled(owner)
+        return [{'bot': bot, 'conversation': conversation}
+                for bot, conversation, _ in store.active_rows(owner['subject'], default_bot=default)]
+
+    def _handle_store_attachment_wrap(self, store, owner, request):
+        from .chat_attachments import key_bytes
+        return store.wrap_attachment_key(owner['subject'], request['attachment'], key_bytes(request['key']),
+                                         request['size'], request['sha256'])
+
+    def _handle_store_attachment_key(self, store, owner, request):
+        from .chat_attachments import key_value
+        return {'key': key_value(store.own_attachment_key(owner['subject'], request['attachment']))}
+
+    def _handle_store_shown_versions(self, store, owner, request):
+        return store.shown_versions(owner['subject'], request['conversation'], request['path'])
+
+    def _handle_store_conversation_files(self, store, owner, request):
+        from .conversation_files import checked
+        return checked(store.conversation_files(owner['subject'], request['conversation']))
+
+    def _handle_store_history_page(self, store, owner, request):
+        # ADR 0061: the owner's own read is the one read that carries feedback.
+        return bounded_history_page(store.history_page(
+            owner['subject'], request['conversation'], before=request['before'], limit=request['limit'],
+            include_feedback=True), response_limit=RPC_HISTORY_RESPONSE_LIMIT)
+
+    def _handle_store_history(self, store, owner, request):
+        history = store.history(owner['subject'], request['conversation'], include_requests=True,
+                                include_feedback=True)
+        try:
+            return bounded_history_response(history, response_limit=RPC_HISTORY_RESPONSE_LIMIT)
+        except ProviderDenied:
+            # The whole conversation no longer fits one reply: answer
+            # with the newest turns that do, the last cut for display,
+            # as the paged read does (a client on the unpaged read saw
+            # "chat unavailable" for a long conversation, 2026-09-21).
+            return bounded_history_page({'turns': history, 'next_before': None},
+                                        response_limit=RPC_HISTORY_RESPONSE_LIMIT)['turns']
