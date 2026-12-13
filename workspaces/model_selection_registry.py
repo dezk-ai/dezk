@@ -328,35 +328,11 @@ def registry_client(socket_path, expected_uid):
     return current
 
 
-def django_current_model_selection():
-    """The control plane's answer, imported lazily so runtime processes never load Django."""
-    def current(tenant, subject=None, bot=None):
-        from tenancy.model_selection import current_model_selection
-        from tenancy.models import Membership, Organization
-        organization = Organization.objects.filter(pk=UUID(tenant)).first()
-        if organization is None:
-            return None
-        if subject is not None:
-            from tenancy.group_model_policy import effective_group_model
-            member = Membership.objects.filter(
-                pk=UUID(subject), organization=organization, status=Membership.Status.ACTIVE
-            ).first()
-            if member is None:
-                raise ProviderDenied('Effective group model is unavailable.')
-            effective = effective_group_model(member)
-            if not effective['available']:
-                raise DiagnosticDenied('model-unavailable')
-            if bot is not None:
-                from tenancy.group_model_policy import bot_selections
-                return bot_selections(member, effective).get(bot, effective['selection'])
-            return effective['selection']
-        record = current_model_selection(organization)
-        if record is None or record.transport != 'endpoint':
-            return None  # ADR 0200: a removed built-in selection is no selection.
-        from tenancy.model_endpoints import endpoint_answer
-        return {'tenant': tenant, 'revision': record.revision, 'transport': 'endpoint',
-                'local_model': None, 'endpoint': endpoint_answer(record.endpoint)}
-    return current
+def __getattr__(name):
+    if name == 'django_current_model_selection':
+        from tenancy.registry_adapters import django_current_model_selection
+        return django_current_model_selection
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
 def launch_model(*, key_store=False):

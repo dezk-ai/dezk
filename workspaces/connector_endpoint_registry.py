@@ -943,176 +943,6 @@ def registry_client(socket_path, expected_uid):
     return RegistryClient(socket_path, expected_uid)
 
 
-def django_current_connector_endpoint():
-    """The control plane's answer, imported lazily so runtime processes never load Django."""
-    def current(tenant, provider):
-        from tenancy.connector_endpoints import current_connector, served_answer
-        from tenancy.models import Organization
-        organization = Organization.objects.filter(pk=UUID(tenant)).first()
-        if organization is None:
-            return None
-        return served_answer(organization, current_connector(organization, provider), tenant)
-    return current
-
-
-def django_connector_catalog():
-    """The control plane's answer to `catalog`: the tenant's current remote
-    MCP connectors, one answer per label, enabled or not."""
-    def catalog(tenant):
-        from tenancy.connector_endpoints import current_connectors, served_answer
-        from tenancy.models import Organization
-        organization = Organization.objects.filter(pk=UUID(tenant)).first()
-        if organization is None:
-            return []
-        # docs/editions.md (amendment of 2026-11-26): a connector on a route that no transport takes is not listed.
-        from .connector_manifest import route_transports
-        routes = route_transports()
-        return [served_answer(organization, record, tenant) for record in current_connectors(organization)
-                if record.kind == 'mcp' and record.route in routes]
-    return catalog
-
-
-def django_company_skills():
-    """Retired wire actions answer empty during a rolling service upgrade."""
-    def skills(tenant, subject):
-        return []
-
-    def skill(tenant, name, revision):
-        return None
-    return skills, skill
-
-
-def django_catalog_skill():
-    """One current exact curated revision for a signed-in bot authoring action."""
-    def answer(tenant, subject, scope, catalog_id, revision, profile):
-        from publication.skill_catalog import exact_for_subject
-        from tenancy.models import Membership
-        member = Membership.objects.filter(pk=UUID(subject), organization_id=UUID(tenant)).first()
-        teams, item = exact_for_subject(member, scope=scope, catalog_id=catalog_id,
-                                        revision=revision, profile=profile)
-        return {'tenant': tenant, 'subject': subject, 'teams': list(teams), 'revision': asdict(item)}
-    return answer
-
-
-def django_company_plugins():
-    """The control plane's answers to `company_plugins` and `company_plugin`
-    (ADR 0096): the enabled current plugins a subject receives, and one
-    plugin's files by name and revision."""
-    def plugins(tenant, subject):
-        from tenancy.company_plugins import plugin_answer, plugins_for_subject
-        from tenancy.models import Membership, Organization
-        organization = Organization.objects.filter(pk=UUID(tenant)).first()
-        member = Membership.objects.filter(pk=UUID(subject), organization_id=UUID(tenant)).first()
-        if organization is None or member is None or member.status != Membership.Status.ACTIVE:
-            return []
-        return [plugin_answer(record, tenant) for record in plugins_for_subject(organization, member)]
-
-    def plugin(tenant, name, revision):
-        from tenancy.company_plugins import plugin_answer
-        from tenancy.models import CompanyPlugin
-        record = CompanyPlugin.objects.filter(organization_id=UUID(tenant), name=name, revision=revision).first()
-        # ADR 0157 item 4: a caution revision's files are not served under the company control that refuses them.
-        from tenancy.company_controls import settings_for
-        if record is not None and record.scan_verdict != 'safe' and settings_for(UUID(tenant))['safe_plugins_only']:
-            return None
-        return plugin_answer(record, tenant, files=True) if record is not None else None
-    return plugins, plugin
-
-
-def django_egress_requests():
-    """The control plane's answers to `egress_propose` and `egress_list`
-    (ADR 0120): the organization and the active membership are re-derived
-    from the identifiers the content service took from the dispatch grant,
-    and the service's closed refusals become `{'refused': code}` answers."""
-    def _subject(tenant, subject):
-        from tenancy.models import Membership, Organization
-        organization = Organization.objects.filter(pk=UUID(tenant)).first()
-        member = Membership.objects.filter(pk=UUID(subject), organization_id=UUID(tenant)).first()
-        if organization is None or member is None or member.status != Membership.Status.ACTIVE:
-            return None, None
-        return organization, member
-
-    def propose(tenant, subject, *, bot, run, destination, reason):
-        from django.core.exceptions import ValidationError
-        from tenancy.egress_requests import EgressRefused, propose as service_propose
-        organization, member = _subject(tenant, subject)
-        if organization is None:
-            return {'refused': 'unavailable'}
-        try:
-            return service_propose(organization, member, bot=bot, run=run, destination=destination, reason=reason)
-        except EgressRefused as exc:
-            return {'refused': exc.code}
-        except ValidationError:
-            return {'refused': 'invalid-arguments'}
-
-    def listing(tenant, subject):
-        from tenancy.egress_requests import list_for_subject
-        organization, member = _subject(tenant, subject)
-        if organization is None:
-            return []
-        return list_for_subject(organization, member)
-    return propose, listing
-
-
-def django_inbound_apps():
-    """The control plane's answers to `app_propose` and `app_list` (ADR 0138), for an
-    active member of the tenant re-derived from the dispatch grant's identifiers."""
-    def _member(tenant, subject):
-        from tenancy.models import Membership
-        member = Membership.objects.filter(pk=UUID(subject), organization_id=UUID(tenant)).first()
-        return member if member is not None and member.status == Membership.Status.ACTIVE else None
-
-    def propose(tenant, subject, *, bot, run, name, port, command, cwd):
-        from tenancy.inbound_apps import AppRefused, bot_propose
-        member = _member(tenant, subject)
-        if member is None:
-            return {'refused': 'unavailable'}
-        try:
-            return bot_propose(member, bot=bot, name=name, port=port, command=command, cwd=cwd)
-        except AppRefused as exc:
-            return {'refused': exc.code}
-
-    def listing(tenant, subject):
-        from tenancy.inbound_apps import bot_list
-        member = _member(tenant, subject)
-        return [] if member is None else bot_list(member)
-
-    def run(tenant, subject, *, bot, name, port, command, cwd, owner_only=False):
-        from tenancy.inbound_apps import AppRefused, bot_run
-        member = _member(tenant, subject)
-        if member is None:
-            return {'refused': 'unavailable'}
-        try:
-            return bot_run(member, bot=bot, name=name, port=port, command=command, cwd=cwd, owner_only=owner_only)
-        except AppRefused as exc:
-            return {'refused': exc.code}
-    return propose, listing, run
-
-
-def django_shared_files():
-    """ADR 0280: whether an active member's share follows a shown file, and its update."""
-    def _member(tenant, subject):
-        from tenancy.models import Membership
-        member = Membership.objects.filter(pk=UUID(subject), organization_id=UUID(tenant)).first()
-        return member if member is not None and member.status == Membership.Status.ACTIVE else None
-
-    def follows(tenant, subject, conversation, path):
-        from tenancy.published_pages import follows as share_follows
-        member = _member(tenant, subject)
-        return member is not None and share_follows(member, conversation, path)
-
-    def update(tenant, subject, conversation, path, name, data):
-        from tenancy.published_pages import PageRefused, update_shares
-        member = _member(tenant, subject)
-        if member is None:
-            return {'updated': 0, 'kept': 0}
-        try:
-            return update_shares(member, conversation, path, name, data)
-        except PageRefused:
-            return {'updated': 0, 'kept': 0}
-    return follows, update
-
-
 COMPUTER_SIZES = ('small', 'medium', 'large')
 
 
@@ -1123,50 +953,27 @@ def computer_size_checked(answer):
     return answer
 
 
-def django_computer_size():
-    """The control plane's answer to `computer_size` for an active member re-derived
-    from the owner's identifiers; another tenant's or an inactive member is refused."""
-    def size(tenant, subject):
-        from tenancy.computer_sizes import answer
-        from tenancy.models import Membership
-        member = Membership.objects.select_related('organization').filter(
-            pk=UUID(subject), organization_id=UUID(tenant)).first()
-        if member is None or member.status != Membership.Status.ACTIVE:
-            raise ProviderDenied('Computer size unavailable.')
-        return answer(member)
-    return size
+_TENANCY_ADAPTERS = frozenset({
+    'django_catalog_skill',
+    'django_company_plugins',
+    'django_company_skills',
+    'django_computer_size',
+    'django_connector_catalog',
+    'django_current_connector_endpoint',
+    'django_egress_requests',
+    'django_inbound_apps',
+    'django_shared_files',
+    'django_team_memberships',
+    'django_web_search',
+    'django_web_search_test',
+})
 
 
-def django_web_search_test():
-    def key_test(request):
-        from tenancy.web_search import key_test_entry
-        return key_test_entry(request)
-    return key_test
-
-
-def django_web_search():
-    """The control plane's answer to `web_search` (ADR 0080 amendment
-    2026-10-24): the Security control is on, the network mode is not `none`,
-    the company entry is on with a current key, and the subject is an active
-    member in its audience; otherwise None."""
-    def web_search(tenant, subject):
-        from tenancy.web_search import offered
-        return offered(UUID(tenant), UUID(subject))
-    return web_search
-
-
-def django_team_memberships():
-    """The control plane's answer to `memberships`: the query the hostname
-    policy uses for a subject's applicable teams (active team, started, not
-    expired), for an active member of the tenant only."""
-    def memberships(tenant, subject):
-        from tenancy.connector_endpoints import active_team_ids
-        from tenancy.models import Membership
-        member = Membership.objects.filter(pk=UUID(subject), organization_id=UUID(tenant)).first()
-        if member is None or member.status != Membership.Status.ACTIVE:
-            return []
-        return active_team_ids(member)
-    return memberships
+def __getattr__(name):
+    if name in _TENANCY_ADAPTERS:
+        from tenancy import registry_adapters
+        return getattr(registry_adapters, name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
 def resolve_endpoint(launch, registration, *, ca_choices, private_allowed):
