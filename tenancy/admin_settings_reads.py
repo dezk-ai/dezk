@@ -102,6 +102,7 @@ def model_endpoints(member, call):
             'context_tokens': record.context_tokens, 'max_output_tokens': record.max_output_tokens,
             'strict_tool_rules': record.strict_tool_rules, 'check_ending': record.check_ending,
             'skill_list': record.skill_list, 'effort': record.effort, 'cache_warmup': record.cache_warmup,
+            'reads_images': record.reads_images,
             'last_tuning': last_tuning,
             'tuning_state': tuning_state,
             'enabled': record.enabled, 'selectable': row['selectable'], 'unavailable_reason': row['reason'],

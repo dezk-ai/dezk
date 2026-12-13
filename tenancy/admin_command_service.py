@@ -851,7 +851,7 @@ def _tune_model_read(principal, call):
         'tuning_state': endpoint_tuning_state(
             record, tuning or None, digest=getattr(test, 'model_digest', '') or recorded_digest(record),
         ),
-        'note': ('Up to 6 short test prompts ran (capped at $1.00) and saved no setting changes. '
+        'note': ('Up to 8 short test prompts ran (capped at $1.00) and saved no setting changes. '
                  'Use propose_model_tuning with this revision to propose any recommended ergonomic changes.'),
     }
     if generation.get('connection_error'):

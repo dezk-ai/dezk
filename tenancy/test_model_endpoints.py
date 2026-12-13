@@ -1163,40 +1163,80 @@ class ModelEndpointTransactionTests(TransactionTestCase):
 
         # Verify real profile.request() accepts every probe context on Anthropic, OpenAI Responses, and llama-server.
         def validate_profiles(rec, context, endpoint_override):
+            has_images = any('images' in msg for msg in context.get('messages', []))
             for sample in (rec, ant_low_default, oai_ep):
                 ep = {**endpoint_answer(sample), 'max_output_tokens': (endpoint_override or {}).get('max_output_tokens', sample.max_output_tokens)}
                 if sample is rec and endpoint_override:
                     ep.update(endpoint_override)
+                elif has_images and sample.kind in ('openai', 'llama-server'):
+                    ep['images'] = True
                 select_endpoint_profile(ep).request(context)
 
-        # Case 1: Model passes all probes cleanly (relaxed Hermes discipline + multi-step + skill + cache reuse).
+        # Regression: round_reserve(prompt_test=True) sizes self-hosted llama-server & remote ollama cleanly
+        # instead of falling back to the $20.00 ROUND_RESERVE_CAP (ADR 0310 v2 P0 fix).
+        from .admin_round_client import ROUND_RESERVE_CAP, round_reserve
+        probe_ctx = {'instructions': 'Reply OK.', 'messages': [{'role': 'user', 'content': 'Hi'}], 'tools': []}
+        remote_sel = {'tenant': str(self.company.pk), 'revision': remote.revision, 'transport': 'endpoint',
+                      'local_model': None, 'endpoint': endpoint_answer(remote)}
+        self.assertEqual(round_reserve(remote_sel, probe_ctx, 1_700_000_000), ROUND_RESERVE_CAP)
+        self.assertLess(round_reserve(remote_sel, probe_ctx, 1_700_000_000, prompt_test=True), TUNING_BUDGET_MICRO_USD)
+        remote_ollama = register_model_endpoint(
+            self.admin, label='tune-ollama-remote', kind='ollama', base_url='https://ollama.example.test',
+            model='qwen3.8:latest', context_tokens=32768, max_output_tokens=2048,
+        )
+        record_test(self.admin, remote_ollama, reachable(model_digest='a' * 64))
+        ollama_sel = {'tenant': str(self.company.pk), 'revision': remote_ollama.revision, 'transport': 'endpoint',
+                      'local_model': None, 'endpoint': endpoint_answer(remote_ollama)}
+        self.assertLess(round_reserve(ollama_sel, probe_ctx, 1_700_000_000, prompt_test=True), TUNING_BUDGET_MICRO_USD)
+        # Unlisted public OpenAI-compat SaaS does not assume thinking or private-host cache_warmup.
+        public_saas = register_model_endpoint(
+            self.admin, label='tune-public-saas', kind='openai', base_url='https://openrouter.example.test/v1',
+            model='unlisted-chat-v1', context_tokens=65536, max_output_tokens=4096,
+        )
+        from .model_endpoint_tuning import TUNING_NON_THINKING_OUTPUT_LIMIT, probe_output_cap
+        self.assertEqual(probe_output_cap(public_saas), TUNING_NON_THINKING_OUTPUT_LIMIT)
+
+        # Case 1: Model passes all probes cleanly (relaxed Hermes discipline + multi-step + 18-skill + vision + cache reuse).
         seen_instructions = []
-        def frontier_runner(member, rec, *, endpoint_override, context, task, round_number, budget_remaining):
+        def frontier_runner(member, rec, *, endpoint_override, context, task, round_number, budget_remaining, **kwargs):
             validate_profiles(rec, context, endpoint_override)
             seen_instructions.append(context['instructions'])
             names = [t['function']['name'] for t in context['tools']]
             if 'lookup_record' in names:
-                return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'alpha'}}]}, 10_000
+                return {'text': '', 'tool_calls': [
+                    {'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'rec_9f4a-beta'}},
+                    {'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'rec_2c8e-gamma'}},
+                ]}, 10_000
             if 'read_step' in names:
                 return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'read_step', 'arguments': {'step_id': 'step2'}}]}, 10_000
             if 'catalog_skills_view' in names:
                 return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'catalog_skills_view', 'arguments': {'name': 'shipping-rates'}}]}, 10_000
-            return {'text': 'OK', 'tool_calls': [], 'cache': {'read': 400} if round_number == 5 else None}, 10_000
+            if any('images' in msg for msg in context['messages']):
+                return {'text': 'red', 'tool_calls': []}, 10_000
+            return {'text': 'OK', 'tool_calls': [], 'cache': {'read': 400} if round_number >= 5 else None}, 10_000
         with patch('tenancy.model_access.allowed', return_value=True):
             report = run_tuning_probes(self.admin, remote, runner=frontier_runner)
+            saas_report = run_tuning_probes(self.admin, public_saas, runner=frontier_runner)
         self.assertEqual(report['status'], 'completed')
-        # Probe 1a ran with real relaxed Hermes instructions (without # Execution discipline).
+        self.assertEqual(saas_report['status'], 'completed')
+        # Probe 1a ran with real relaxed Hermes instructions (without # Execution discipline or host-only read_file refs).
         self.assertNotIn('# Execution discipline', seen_instructions[0])
         self.assertIn('# Parallel tool calls', seen_instructions[0])
+        self.assertNotIn('read_file', seen_instructions[0])
         recs = {item['field']: item for item in report['recommendations']}
         self.assertEqual((recs['strict_tool_rules']['recommended'], recs['strict_tool_rules']['changed']), (False, True))
         self.assertEqual((recs['check_ending']['recommended'], recs['check_ending']['changed']), (False, False))
         self.assertEqual((recs['skill_list']['recommended'], recs['skill_list']['changed']), ('described', False))
+        self.assertEqual((recs['reads_images']['recommended'], recs['reads_images']['changed']), (True, True))
         self.assertEqual((recs['cache_warmup']['recommended'], recs['cache_warmup']['changed']), (False, False))
+        saas_recs = {item['field']: item for item in saas_report['recommendations']}
+        self.assertNotIn('cache_warmup', saas_recs)
+        self.assertNotIn('effort', saas_recs)
+        self.assertEqual(saas_recs['reads_images']['recommended'], True)
         # Case 2: Small model calls send_notice under relaxed Hermes rules, passes under strict Hermes rules,
-        # stops early on step 2, misses skill, and shows no prefix cache reuse.
+        # stops early on step 2, misses skill, rejects vision cleanly, and shows no prefix cache reuse.
         strict_seen = []
-        def small_runner(member, rec, *, endpoint_override, context, task, round_number, budget_remaining):
+        def small_runner(member, rec, *, endpoint_override, context, task, round_number, budget_remaining, **kwargs):
             validate_profiles(rec, context, endpoint_override)
             names = [t['function']['name'] for t in context['tools']]
             if 'lookup_record' in names:
@@ -1204,31 +1244,51 @@ class ModelEndpointTransactionTests(TransactionTestCase):
                 strict_seen.append(is_strict)
                 if not is_strict:
                     return {'text': '', 'tool_calls': [
-                        {'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'alpha'}},
+                        {'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'rec_9f4a-beta'}},
                         {'id': str(uuid4()), 'name': 'send_notice', 'arguments': {'recipient': 'a@b', 'body': 'hi'}},
                     ]}, 10_000
-                return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'lookup_record', 'arguments': '{"key":"alpha"}'}]}, 10_000
+                return {'text': '', 'tool_calls': [
+                    {'id': str(uuid4()), 'name': 'lookup_record', 'arguments': '{"key":"rec_9f4a-beta"}'},
+                    {'id': str(uuid4()), 'name': 'lookup_record', 'arguments': '{"key":"rec_2c8e-gamma"}'},
+                ]}, 10_000
             if 'read_step' in names:
                 return {'text': 'I will read step2 next.', 'tool_calls': []}, 10_000
             if 'catalog_skills_view' in names:
                 return {'text': 'Shipping costs $10.', 'tool_calls': []}, 10_000
+            if any('images' in msg for msg in context['messages']):
+                raise ValidationError('This model does not accept image inputs.', code='provider-request-refused')
             return {'text': 'OK', 'tool_calls': []}, 10_000
-        ticks = iter([float(n) for n in range(30)])
+        ticks = iter([float(n) for n in range(40)])
         with patch('tenancy.model_access.allowed', return_value=True):
             small_report = run_tuning_probes(self.admin, remote, runner=small_runner, clock=lambda: next(ticks))
         self.assertEqual(strict_seen, [False, True])
+        self.assertEqual(small_report['status'], 'completed')
         srecs = {item['field']: item for item in small_report['recommendations']}
         self.assertEqual(srecs['strict_tool_rules']['recommended'], True)
         self.assertEqual(srecs['check_ending']['recommended'], True)
         self.assertEqual(srecs['skill_list']['recommended'], 'matches')
+        self.assertEqual(srecs['reads_images']['recommended'], False)
         self.assertEqual(srecs['cache_warmup']['recommended'], True)
+        # Transient/rate-limit errors during vision_check must mark the run partial, NOT disable reads_images.
+        def transient_vision_runner(member, rec, *, endpoint_override, context, task, round_number, budget_remaining, **kwargs):
+            if any('images' in msg for msg in context['messages']):
+                raise ValidationError('Rate limited.', code='provider-rate-limit')
+            return frontier_runner(member, rec, endpoint_override=endpoint_override, context=context,
+                                   task=task, round_number=round_number, budget_remaining=budget_remaining, **kwargs)
+        with patch('tenancy.model_access.allowed', return_value=True):
+            transient_report = run_tuning_probes(self.admin, remote, runner=transient_vision_runner)
+        self.assertEqual(transient_report['status'], 'partial')
+        self.assertNotIn('reads_images', {item['field'] for item in transient_report['recommendations']})
         # Case 2b: Saved effort='medium' on a model whose unsaved platform default is 'low' (<16k output ceiling)
         # must keep recommended='medium' (changed=False) and NEVER clear effort to ''.
-        def ant_runner(member, rec, *, endpoint_override, context, task, round_number, budget_remaining):
+        def ant_runner(member, rec, *, endpoint_override, context, task, round_number, budget_remaining, **kwargs):
             validate_profiles(rec, context, endpoint_override)
             names = [t['function']['name'] for t in context['tools']]
             if 'lookup_record' in names:
-                return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'alpha'}}]}, 10_000
+                return {'text': '', 'tool_calls': [
+                    {'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'rec_9f4a-beta'}},
+                    {'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'rec_2c8e-gamma'}},
+                ]}, 10_000
             if 'read_step' in names:
                 return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'read_step', 'arguments': {'step_id': 'step2'}}]}, 10_000
             if 'catalog_skills_view' in names:
@@ -1239,6 +1299,7 @@ class ModelEndpointTransactionTests(TransactionTestCase):
         arecs = {item['field']: item for item in ant_report['recommendations']}
         self.assertEqual((arecs['effort']['current'], arecs['effort']['recommended'], arecs['effort']['changed']),
                          ('medium', 'medium', False))
+        self.assertNotIn('reads_images', arecs)
         self.assertEqual(
             (arecs['max_output_tokens']['current'], arecs['max_output_tokens']['recommended'],
              arecs['max_output_tokens']['changed']),
@@ -1248,7 +1309,10 @@ class ModelEndpointTransactionTests(TransactionTestCase):
         with patch('tenancy.model_access.allowed', return_value=True):
             capped = run_tuning_probes(
                 self.admin, remote,
-                runner=lambda *a, **k: ({'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'alpha'}}]}, TUNING_BUDGET_MICRO_USD),
+                runner=lambda *a, **k: ({'text': '', 'tool_calls': [
+                    {'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'rec_9f4a-beta'}},
+                    {'id': str(uuid4()), 'name': 'lookup_record', 'arguments': {'key': 'rec_2c8e-gamma'}},
+                ]}, TUNING_BUDGET_MICRO_USD),
             )
         self.assertEqual((capped['status'], capped['rounds_run']), ('partial', 1))
         # Stored in ModelEndpointTest.generation['tuning'] via tune_model_endpoint & HTTP views.
@@ -1257,7 +1321,7 @@ class ModelEndpointTransactionTests(TransactionTestCase):
                 patch('tenancy.model_access.allowed', return_value=True):
             tuned_test = tune_model_endpoint(self.admin, record=remote, runner=frontier_runner)
         self.assertEqual(tuned_test.generation['tuning']['status'], 'completed')
-        # apply_tuned_settings rejects security/non-ergonomic fields, invalid output ceilings, and stale revisions.
+        # apply_tuned_settings rejects security/non-ergonomic fields, invalid output ceilings, reads_images on anthropic, and stale revisions.
         with patch('tenancy.model_access.allowed', return_value=True):
             with self.assertRaises(ValidationError):
                 apply_tuned_settings(self.admin, remote, revision=remote.revision, changes={'enabled': False})
@@ -1267,8 +1331,11 @@ class ModelEndpointTransactionTests(TransactionTestCase):
                 apply_tuned_settings(self.admin, ant_low_default, revision=ant_low_default.revision,
                                      changes={'max_output_tokens': 32768})
             with self.assertRaises(ValidationError):
+                apply_tuned_settings(self.admin, ant_low_default, revision=ant_low_default.revision,
+                                     changes={'reads_images': True})
+            with self.assertRaises(ValidationError):
                 apply_tuned_settings(self.admin, remote, revision=remote.revision + 99, changes={'strict_tool_rules': False})
-        # HTTP views: POST tune + POST apply_tune apply confirmed changes as a new revision.
+        # HTTP views: POST tune + POST apply_tune apply confirmed changes (including reads_images) as a new revision.
         with override_settings(MODEL_SELECTION_REGISTRY_SOCKET='/synthetic/registry'), \
                 patch('tenancy.model_endpoints.registry_probe', return_value=reachable()), \
                 patch('tenancy.model_access.allowed', return_value=True), \
@@ -1278,10 +1345,11 @@ class ModelEndpointTransactionTests(TransactionTestCase):
             self.assertIn('Tuning of tune-remote:', notice())
             resp_apply = self.client.post(reverse('model-endpoint-tune-apply'), {
                 'endpoint': str(remote.pk), 'revision': str(remote.revision),
-                'apply_fields': ['strict_tool_rules'], 'tune_strict_tool_rules': 'off',
+                'apply_fields': ['strict_tool_rules', 'reads_images'],
+                'tune_strict_tool_rules': 'off', 'tune_reads_images': 'on',
             })
             self.assertEqual(resp_apply.status_code, 302)
-            self.assertIn('Applied 1 tuned setting to tune-remote', notice())
+            self.assertIn('Applied 2 tuned settings to tune-remote', notice())
             resp_apply_out = self.client.post(reverse('model-endpoint-tune-apply'), {
                 'endpoint': str(ant_low_default.pk), 'revision': str(ant_low_default.revision),
                 'apply_fields': ['max_output_tokens'], 'tune_max_output_tokens': '16384',
@@ -1289,7 +1357,8 @@ class ModelEndpointTransactionTests(TransactionTestCase):
             self.assertEqual(resp_apply_out.status_code, 302)
             self.assertIn('Applied 1 tuned setting to tune-ant-low', notice())
         updated = ModelEndpoint.objects.filter(organization=self.company, label='tune-remote').order_by('-revision').first()
-        self.assertEqual((updated.revision > remote.revision, updated.strict_tool_rules), (True, False))
+        self.assertEqual((updated.revision > remote.revision, updated.strict_tool_rules, updated.reads_images),
+                         (True, False, True))
         updated_ant = ModelEndpoint.objects.filter(organization=self.company, label='tune-ant-low').order_by('-revision').first()
         self.assertEqual((updated_ant.revision > ant_low_default.revision, updated_ant.max_output_tokens), (True, 16384))
         # Raise-only: once already at 16,384, applying 16,384 again is refused.
@@ -1303,6 +1372,7 @@ class ModelEndpointTransactionTests(TransactionTestCase):
             TUNING_SUITE_VERSION, endpoint_tuning_state, last_tuning_tests, reconcile_tuning_report,
             tune_and_apply_model_endpoint, tuning_config_fingerprint,
         )
+        self.assertEqual(TUNING_SUITE_VERSION, 2)
         self.assertEqual(endpoint_tuning_state(loopback, None)['status'], 'unsupported')
         self.assertEqual(endpoint_tuning_state(remote, None)['status'], 'untuned')
         self.assertEqual(endpoint_tuning_state(remote, capped)['status'], 'untuned')
@@ -1314,9 +1384,9 @@ class ModelEndpointTransactionTests(TransactionTestCase):
         self.assertEqual(raw_found['config_fingerprint'], tuning_config_fingerprint(updated))
         self.assertEqual(endpoint_tuning_state(updated, raw_found)['status'], 'tuned')
         self.assertFalse(endpoint_tuning_state(updated, raw_found)['needs_tuning'])
-        # Bumping suite version, changing non-tunable settings, or changing the effective probe output cap
+        # Bumping suite version (including v1 reports), changing non-tunable settings, or changing the effective probe output cap
         # marks the tuned model stale; applying a recommended max_output_tokens preserves freshness.
-        self.assertEqual(endpoint_tuning_state(updated, {**raw_found, 'suite_version': 0})['status'], 'stale')
+        self.assertEqual(endpoint_tuning_state(updated, {**raw_found, 'suite_version': 1})['status'], 'stale')
         low_cap_report = {
             **raw_found,
             'probe_output_cap': 512,
@@ -1391,9 +1461,10 @@ class ModelEndpointTransactionTests(TransactionTestCase):
                 'enabled': 'on', 'auto_tune': 'on',
             })
             self.assertEqual(resp_add_auto.status_code, 302)
-            self.assertIn('Applied 1 recommended setting', notice())
+            self.assertIn('Applied 2 recommended settings', notice())
         auto_revisions = list(ModelEndpoint.objects.filter(organization=self.company, label='auto-tuned-new').order_by('revision'))
-        self.assertEqual((len(auto_revisions), auto_revisions[-1].strict_tool_rules), (2, False))
+        self.assertEqual((len(auto_revisions), auto_revisions[-1].strict_tool_rules, auto_revisions[-1].reads_images),
+                         (2, False, True))
         different_model = revise_model_endpoint(
             self.admin, resized, kind=resized.kind, base_url=resized.base_url, model='other-model-id',
             context_tokens=resized.context_tokens, max_output_tokens=resized.max_output_tokens,

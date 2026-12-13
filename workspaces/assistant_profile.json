@@ -338,6 +338,10 @@
         "description": "16384 only, when raising a lower thinking-model ceiling.",
         "type": "integer"
        },
+       "reads_images": {
+        "description": "OpenAI and llama-server models only.",
+        "type": "boolean"
+       },
        "skill_list": {
         "enum": [
          "described",

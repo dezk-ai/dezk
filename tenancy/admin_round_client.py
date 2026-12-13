@@ -33,11 +33,12 @@ def new_task():
     return secrets.token_urlsafe(24)
 
 
-def _profile(selection):
+def _profile(selection, *, prompt_test=False):
     """The model profile the service will use for this selection, or None
     when the service serves no such selection."""
     endpoint = selection.get('endpoint')
-    if selection.get('transport') == 'endpoint' and type(endpoint) is dict and endpoint.get('kind') in ('anthropic', 'openai'):
+    kinds = ('anthropic', 'openai') + (('llama-server', 'ollama') if prompt_test else ())
+    if selection.get('transport') == 'endpoint' and type(endpoint) is dict and endpoint.get('kind') in kinds:
         from workspaces.model_endpoint_transport import select_endpoint_profile
         return select_endpoint_profile(endpoint)
     return None
@@ -50,7 +51,7 @@ def selection_rates(organization, selection):
     return rate_of(organization, endpoint.get('model')) if type(endpoint) is dict else None
 
 
-def round_reserve(selection, context, now, rates=None):
+def round_reserve(selection, context, now, rates=None, *, prompt_test=False):
     """The grant's reserve for one round: the service's own estimate for this
     context, its input at the cache-write rate and its output bound at the
     output rate, at the company's own `rates` or else the default rates,
@@ -60,7 +61,7 @@ def round_reserve(selection, context, now, rates=None):
     from workspaces.admin_model_round import AdministrativeRoundService
     from workspaces.errors import ProviderDenied
     try:
-        profile = _profile(selection)
+        profile = _profile(selection, prompt_test=prompt_test)
         if profile is None:
             return ROUND_RESERVE_CAP
         _, bound, total = profile.request(context)
