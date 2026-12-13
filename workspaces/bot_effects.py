@@ -445,6 +445,221 @@ def _journal_takes(action):
     return node_groups().effect_actions(action)
 
 
+EFFECT_FIELDS = {
+    'context': {'action', 'run'},
+    'append': {'action', 'run', 'sequence', 'text'},
+    'finish': {'action', 'run', 'outcome'},
+    'agent.context': {'action', 'schema', 'run'},
+    'agent.round': {'action', 'schema', 'run'},
+    'agent.sources': {'action', 'schema', 'run'},
+    'agent.message': {'action', 'schema', 'run', 'round', 'call', 'target', 'text'},
+    'agent.note.read': {'action', 'schema', 'run', 'target'},
+    'agent.note.write': {'action', 'schema', 'run', 'target', 'text'},
+    'agent.note.import': {'action', 'schema', 'run', 'notes'},
+    'agent.summary': {'action', 'schema', 'run', 'through', 'text'},
+    'agent.append': {'action', 'schema', 'run', 'round', 'sequence', 'origin', 'record'},
+    'agent.answer': {'action', 'schema', 'run', 'round', 'sequence', 'answer_sequence', 'text'},
+    'alignment': {'action', 'run', 'round', 'result'},
+    'source': {'action', 'run', 'sequence', 'source'},
+    'citations': {'action', 'run', 'citations'},
+    'plugins': {'action', 'run', 'plugins'},
+    'plugin_loads': {'action', 'run', 'loads'},
+    'schedule.propose': {'action', 'run', 'spec'},
+    'schedule.list': {'action', 'run'},
+    'schedule.cancel': {'action', 'run', 'schedule'},
+    'room.files.list': {'action', 'run'},
+    'room.files.read': {'action', 'run', 'name', 'offset'},
+    'room.files.write': {'action', 'run', 'name', 'content', 'append'},
+    'room.skill.helper': {'action', 'run', 'skill', 'helper'},
+    'room.files.stage': {'action', 'run', 'name', 'content', 'append', 'base'},
+    'desktop.alert': {'action', 'run'},
+    'routine.problem': {'action', 'run'},
+    'egress.propose': {'action', 'run', 'destination', 'reason'},
+    'egress.list': {'action', 'run'},
+    'app.propose': {'action', 'run', 'name', 'port', 'command', 'cwd'},
+    'app.run': {'action', 'run', 'name', 'port', 'command', 'cwd', 'owner_only'},
+    'app.list': {'action', 'run'},
+    'bot.propose_instructions': {'action', 'run', 'mode', 'text', 'reason'},
+    'personal_skill.draft': {'action', 'run', 'name', 'description', 'text'},
+    'conversation.search': {'action', 'run', 'query', 'limit'},
+    'skill.list': {'action', 'run'},
+    'skill.catalog.search': {'action', 'run', 'query', 'offset'},
+    'skill.catalog.view': {'action', 'run', 'scope', 'catalog_id', 'revision', 'digest', 'file_path', 'offset'},
+    'skill.catalog.read': {'action', 'run', 'name', 'file_path', 'offset'},
+    'skill.view': {'action', 'run', 'name', 'file_path', 'offset'},
+    'attachment.list': {'action', 'run'},
+    'attachment.key': {'action', 'run', 'attachment'},
+    'file.begin': {'action', 'run', 'name', 'title', 'size', 'sha256'},
+    'file.chunk': {'action', 'run', 'offset', 'data'},
+    'file.finish': {'action', 'run'},
+    'agent.plugin': {'action', 'schema', 'run', 'name', 'revision'},
+    # ADR 0209 phase 2: an assistant bot's answered calls and outside-content marks.
+    'assistant.call': {'action', 'run', 'call', 'name', 'arguments', 'outside', 'held', 'key'},
+    'assistant.poll': {'action', 'run', 'call'},
+    'assistant.mark': {'action', 'run', 'kinds'},
+    # docs/editions.md decision 2g: the open broker's usage of one model call of this turn.
+    'turn.usage': {'action', 'run', 'record'},
+}
+
+
+def _parse_finish_options(request):
+    """Extract and validate optional fields allowed on a ``finish`` effect request."""
+    opts = {
+        'clarification': False,
+        'stopped': None,
+        'set_aside': None,
+        'restarted': False,
+        'working': None,
+        'acknowledged': None,
+        'failure': None,
+        'context_fill': None,
+        'context_tokens': None,
+        'correction': {},
+    }
+    if 'clarification' in request:
+        if request['clarification'] is not True:
+            raise ProviderDenied('Invalid agent content operation.')
+        opts['clarification'] = True
+        request = {k: v for k, v in request.items() if k != 'clarification'}
+    if 'stopped' in request:
+        if request['stopped'] not in ('time', 'rounds', 'repeats', 'corrections'):
+            raise ProviderDenied('Invalid agent content operation.')
+        opts['stopped'] = request['stopped']
+        request = {k: v for k, v in request.items() if k != 'stopped'}
+    if 'set_aside' in request:
+        if type(request['set_aside']) is not int or not 1 <= request['set_aside'] <= 4096:
+            raise ProviderDenied('Invalid agent content operation.')
+        opts['set_aside'] = request['set_aside']
+        request = {k: v for k, v in request.items() if k != 'set_aside'}
+    if 'restarted' in request:
+        if request['restarted'] is not True or opts['set_aside'] is None:
+            raise ProviderDenied('Invalid agent content operation.')
+        opts['restarted'] = True
+        request = {k: v for k, v in request.items() if k != 'restarted'}
+    if 'working' in request:
+        if (type(request['working']) is not int or not 1 <= request['working'] <= 4096
+                or request.get('outcome') != 'completed'):
+            raise ProviderDenied('Invalid agent content operation.')
+        opts['working'] = request['working']
+        request = {k: v for k, v in request.items() if k != 'working'}
+    if 'acknowledged' in request:
+        value = request['acknowledged']
+        if (request.get('outcome') not in ('completed', 'round_limit')
+                or type(value) is not dict
+                or set(value) != {'records', 'pieces'}
+                or any(type(value[name]) is not int or not 0 <= value[name] <= AGENT_RECORD_LIMIT for name in value)):
+            raise ProviderDenied('Invalid agent content operation.')
+        opts['acknowledged'] = dict(value)
+        request = {k: v for k, v in request.items() if k != 'acknowledged'}
+    if 'failure' in request:
+        from .denials import CATALOG
+        if request['failure'] not in CATALOG or request.get('outcome') != 'failed':
+            raise ProviderDenied('Invalid agent content operation.')
+        opts['failure'] = request['failure']
+        request = {k: v for k, v in request.items() if k != 'failure'}
+    if 'context' in request:
+        if (type(request['context']) is not int or not 0 <= request['context'] <= CONTEXT_PERCENT_LIMIT
+                or request.get('outcome') != 'completed'):
+            raise ProviderDenied('Invalid agent content operation.')
+        opts['context_fill'] = request['context']
+        request = {k: v for k, v in request.items() if k != 'context'}
+    if 'context_tokens' in request:
+        if opts['context_fill'] is None:
+            raise ProviderDenied('Invalid agent content operation.')
+        from .conversations import context_tokens_checked
+        opts['context_tokens'] = context_tokens_checked(request['context_tokens'])
+        request = {k: v for k, v in request.items() if k != 'context_tokens'}
+    if 'corrected' in request:
+        if request.get('outcome') != 'round_limit' or type(request['corrected']) is not bool:
+            raise ProviderDenied('Invalid agent content operation.')
+        opts['correction']['corrected'] = request['corrected']
+        request = {k: v for k, v in request.items() if k != 'corrected'}
+    return request, opts
+
+
+def _parse_effect_request(request):
+    """Validate an effect request against closed schemas and strip optional action fields."""
+    fields = dict(EFFECT_FIELDS)
+    # The run effects of a tool kind add their own closed requests; the open edition has none.
+    extra = run_effects()
+    if set(extra) & set(fields):
+        from .edition import EditionRefused
+        raise EditionRefused('The run effects of the tool kind are malformed.')
+    fields.update((name, set(value[0])) for name, value in extra.items())
+    action = request['action']
+    if action == 'finish':
+        request, opts = _parse_finish_options(request)
+    else:
+        opts = {
+            'clarification': False,
+            'stopped': None,
+            'set_aside': None,
+            'restarted': False,
+            'working': None,
+            'acknowledged': None,
+            'failure': None,
+            'context_fill': None,
+            'context_tokens': None,
+            'correction': {},
+        }
+    opts['round_start'] = 0
+    if action == 'agent.round' and 'start' in request:
+        if type(request['start']) is not int or not 0 <= request['start'] <= AGENT_RECORD_LIMIT:
+            raise ProviderDenied('Invalid agent content operation.')
+        opts['round_start'] = request['start']
+        request = {k: v for k, v in request.items() if k != 'start'}
+    opts['alert_text'] = None
+    opts['alert_markdown'] = None
+    opts['alert_severity'] = 'info'
+    if action == 'desktop.alert':
+        from .desktop_alert_tools import (
+            alert_markdown as checked_alert_markdown,
+            alert_severity as checked_alert_severity,
+            alert_text as checked_alert_text,
+        )
+        if 'text' in request:
+            opts['alert_text'] = checked_alert_text(request['text'])
+        if 'markdown' in request:
+            opts['alert_markdown'] = checked_alert_markdown(request['markdown'])
+        if 'severity' in request:
+            opts['alert_severity'] = checked_alert_severity(request['severity'])
+        request = {k: v for k, v in request.items() if k not in ('text', 'markdown', 'severity')}
+    opts['problem_cat'] = opts['problem_cid'] = None
+    if action == 'routine.problem':
+        from .routine_problem_tools import problem_call_id, problem_category, problem_summary, problem_tool
+        opts['problem_cat'] = problem_category(request.get('category'))
+        # The summary and the tool are checked here; the record keeps only the category and the call.
+        problem_summary(request.get('summary'))
+        if 'tool' in request:
+            problem_tool(request['tool'])
+        if 'call_id' in request:
+            opts['problem_cid'] = problem_call_id(request['call_id'])
+        request = {k: v for k, v in request.items() if k not in ('category', 'summary', 'tool', 'call_id')}
+    # ADR 0178: a shown file may name its workspace path, which groups its versions.
+    opts['shown_path'] = opts['shown_of'] = None
+    if action == 'file.begin' and 'path' in request:
+        opts['shown_path'] = request['path']
+        request = {k: v for k, v in request.items() if k != 'path'}
+    # The slides of a deck that this turn showed name the deck.
+    if action == 'file.begin' and 'of' in request:
+        opts['shown_of'] = request['of']
+        request = {k: v for k, v in request.items() if k != 'of'}
+    opts['skill_scope'] = None
+    if action == 'skill.view' and 'scope' in request:
+        from .skill_catalog_contract import PLATFORM_GUIDE_NAME
+        if (request['scope'] != 'platform'
+                or request.get('name') != PLATFORM_GUIDE_NAME
+                or request.get('file_path') not in (None, 'SKILL.md')):
+            raise ProviderDenied('Invalid scoped guide read.')
+        opts['skill_scope'] = 'platform'
+        request = {key: value for key, value in request.items() if key != 'scope'}
+    if (set(request) != fields[action]
+            or (action.startswith('agent.')
+                and (type(request['schema']) is not int or request['schema'] != 1))):
+        raise ProviderDenied('Invalid agent content operation.')
+    return action, request, extra, opts
+
+
 class BotEffectsService:
     # The activity journal of a tracked node effect service, an extension's (see ``_journal_takes``).
     activity_journal = None
@@ -1809,199 +2024,26 @@ class BotEffectsService:
         return self._shown_uploads
 
     def effect(self, request):
-        fields = {'context': {'action', 'run'}, 'append': {'action', 'run', 'sequence', 'text'},
-                  'finish': {'action', 'run', 'outcome'},
-                  'agent.context': {'action', 'schema', 'run'},
-                  'agent.round': {'action', 'schema', 'run'},
-                  'agent.sources': {'action', 'schema', 'run'},
-                  'agent.message': {'action', 'schema', 'run', 'round', 'call', 'target', 'text'},
-                  'agent.note.read': {'action', 'schema', 'run', 'target'},
-                  'agent.note.write': {'action', 'schema', 'run', 'target', 'text'},
-                  'agent.note.import': {'action', 'schema', 'run', 'notes'},
-                  'agent.summary': {'action', 'schema', 'run', 'through', 'text'},
-                  'agent.append': {
-                      'action', 'schema', 'run', 'round', 'sequence', 'origin', 'record'},
-                  'agent.answer': {
-                      'action', 'schema', 'run', 'round', 'sequence', 'answer_sequence', 'text'},
-                  'alignment': {'action', 'run', 'round', 'result'},
-                  'source': {'action', 'run', 'sequence', 'source'},
-                  'citations': {'action', 'run', 'citations'},
-                  'plugins': {'action', 'run', 'plugins'},
-                  'plugin_loads': {'action', 'run', 'loads'},
-                  'schedule.propose': {'action', 'run', 'spec'},
-                  'schedule.list': {'action', 'run'},
-                  'schedule.cancel': {'action', 'run', 'schedule'},
-                  'room.files.list': {'action', 'run'},
-                  'room.files.read': {'action', 'run', 'name', 'offset'},
-                  'room.files.write': {'action', 'run', 'name', 'content', 'append'},
-                  'room.skill.helper': {'action', 'run', 'skill', 'helper'},
-                  'room.files.stage': {'action', 'run', 'name', 'content', 'append', 'base'},
-                  'desktop.alert': {'action', 'run'},
-                  'routine.problem': {'action', 'run'},
-                  'egress.propose': {'action', 'run', 'destination', 'reason'},
-                  'egress.list': {'action', 'run'},
-                  'app.propose': {'action', 'run', 'name', 'port', 'command', 'cwd'},
-                  'app.run': {'action', 'run', 'name', 'port', 'command', 'cwd', 'owner_only'},
-                  'app.list': {'action', 'run'},
-                  'bot.propose_instructions': {'action', 'run', 'mode', 'text', 'reason'},
-                  'personal_skill.draft': {'action', 'run', 'name', 'description', 'text'},
-                  'conversation.search': {'action', 'run', 'query', 'limit'},
-                  'skill.list': {'action', 'run'},
-                  'skill.catalog.search': {'action', 'run', 'query', 'offset'},
-                  'skill.catalog.view': {'action', 'run', 'scope', 'catalog_id', 'revision', 'digest', 'file_path', 'offset'},
-                  'skill.catalog.read': {'action', 'run', 'name', 'file_path', 'offset'},
-                  'skill.view': {'action', 'run', 'name', 'file_path', 'offset'},
-                  'attachment.list': {'action', 'run'},
-                  'attachment.key': {'action', 'run', 'attachment'},
-                  'file.begin': {'action', 'run', 'name', 'title', 'size', 'sha256'},
-                  'file.chunk': {'action', 'run', 'offset', 'data'},
-                  'file.finish': {'action', 'run'},
-                  'agent.plugin': {'action', 'schema', 'run', 'name', 'revision'},
-                  # ADR 0209 phase 2: an assistant bot's answered calls and outside-content marks.
-                  'assistant.call': {'action', 'run', 'call', 'name', 'arguments', 'outside', 'held', 'key'},
-                  'assistant.poll': {'action', 'run', 'call'},
-                  'assistant.mark': {'action', 'run', 'kinds'},
-                  # docs/editions.md decision 2g: the open broker's usage of one model call of this turn.
-                  'turn.usage': {'action', 'run', 'record'}}
-        # The run effects of a tool kind add their own closed requests; the open edition has none.
-        extra = run_effects()
-        if set(extra) & set(fields):
-            from .edition import EditionRefused
-            raise EditionRefused('The run effects of the tool kind are malformed.')
-        fields.update((name, set(value[0])) for name, value in extra.items())
-        action = request['action']
-        # ADR 0097: a completed finish may say the turn ended by asking a question.
-        clarification = False
-        if action == 'finish' and 'clarification' in request:
-            if request['clarification'] is not True:
-                raise ProviderDenied('Invalid agent content operation.')
-            clarification = True
-            request = {k: v for k, v in request.items() if k != 'clarification'}
-        # ADR 0024 amendment of 2026-11-13: a round read may name the records the worker holds.
-        round_start = 0
-        if action == 'agent.round' and 'start' in request:
-            if type(request['start']) is not int or not 0 <= request['start'] <= AGENT_RECORD_LIMIT:
-                raise ProviderDenied('Invalid agent content operation.')
-            round_start = request['start']
-            request = {k: v for k, v in request.items() if k != 'start'}
-        # ADR 0131: a completed finish may say the final round produced it.
-        stopped = None
-        if action == 'finish' and 'stopped' in request:
-            if request['stopped'] not in ('time', 'rounds', 'repeats', 'corrections'):
-                raise ProviderDenied('Invalid agent content operation.')
-            stopped = request['stopped']
-            request = {k: v for k, v in request.items() if k != 'stopped'}
-        # ADR 0068 amendment 2026-10-14: a completed finish may say how many
-        # leading chunks the bot wrote before the host's correction round.
-        set_aside = None
-        if action == 'finish' and 'set_aside' in request:
-            if type(request['set_aside']) is not int or not 1 <= request['set_aside'] <= 4096:
-                raise ProviderDenied('Invalid agent content operation.')
-            set_aside = request['set_aside']
-            request = {k: v for k, v in request.items() if k != 'set_aside'}
-        # The set-aside pieces were written before a broken reply stream, and the answer restarted.
-        restarted = False
-        if action == 'finish' and 'restarted' in request:
-            if request['restarted'] is not True or set_aside is None:
-                raise ProviderDenied('Invalid agent content operation.')
-            restarted = True
-            request = {k: v for k, v in request.items() if k != 'restarted'}
-        # A completed finish may say how many leading chunks are working
-        # text from rounds before the answer's last round.
-        working = None
-        if action == 'finish' and 'working' in request:
-            if (type(request['working']) is not int or not 1 <= request['working'] <= 4096
-                    or request.get('outcome') != 'completed'):
-                raise ProviderDenied('Invalid agent content operation.')
-            working = request['working']
-            request = {k: v for k, v in request.items() if k != 'working'}
-        # ADR 0276 amendment of 2026-11-13: a completed or round-limit finish may name the records
-        # and answer pieces that the content service acknowledged to the model worker.
-        acknowledged = None
-        if action == 'finish' and 'acknowledged' in request:
-            value = request['acknowledged']
-            if (request.get('outcome') not in ('completed', 'round_limit') or type(value) is not dict
-                    or set(value) != {'records', 'pieces'}
-                    or any(type(value[name]) is not int or not 0 <= value[name] <= AGENT_RECORD_LIMIT
-                           for name in value)):
-                raise ProviderDenied('Invalid agent content operation.')
-            acknowledged = dict(value)
-            request = {k: v for k, v in request.items() if k != 'acknowledged'}
-        # A failed finish may name its diagnostics catalog code.
-        failure = None
-        if action == 'finish' and 'failure' in request:
-            from .denials import CATALOG
-            if request['failure'] not in CATALOG or request.get('outcome') != 'failed':
-                raise ProviderDenied('Invalid agent content operation.')
-            failure = request['failure']
-            request = {k: v for k, v in request.items() if k != 'failure'}
-        # A completed finish may say how full the turn's history was, in percent of its compaction threshold.
-        context_fill = None
-        if action == 'finish' and 'context' in request:
-            if (type(request['context']) is not int or not 0 <= request['context'] <= CONTEXT_PERCENT_LIMIT
-                    or request.get('outcome') != 'completed'):
-                raise ProviderDenied('Invalid agent content operation.')
-            context_fill = request['context']
-            request = {k: v for k, v in request.items() if k != 'context'}
-        # And the tokens behind that percent.
-        context_tokens = None
-        if action == 'finish' and 'context_tokens' in request:
-            if context_fill is None:
-                raise ProviderDenied('Invalid agent content operation.')
-            from .conversations import context_tokens_checked
-            context_tokens = context_tokens_checked(request['context_tokens'])
-            request = {k: v for k, v in request.items() if k != 'context_tokens'}
-        correction = {}
-        if action == 'finish' and 'corrected' in request:
-            if request.get('outcome') != 'round_limit' or type(request['corrected']) is not bool:
-                raise ProviderDenied('Invalid agent content operation.')
-            correction['corrected'] = request['corrected']
-            request = {k: v for k, v in request.items() if k != 'corrected'}
-        alert_text = None
-        alert_markdown = None
-        alert_severity = 'info'
-        if action == 'desktop.alert':
-            from .desktop_alert_tools import (alert_text as checked_alert_text,
-                alert_markdown as checked_alert_markdown, alert_severity as checked_alert_severity)
-            if 'text' in request:
-                alert_text = checked_alert_text(request['text'])
-            if 'markdown' in request:
-                alert_markdown = checked_alert_markdown(request['markdown'])
-            if 'severity' in request:
-                alert_severity = checked_alert_severity(request['severity'])
-            request = {k: v for k, v in request.items() if k not in ('text', 'markdown', 'severity')}
-        problem_cat = problem_cid = None
-        if action == 'routine.problem':
-            from .routine_problem_tools import problem_call_id, problem_category, problem_summary, problem_tool
-            problem_cat = problem_category(request.get('category'))
-            # The summary and the tool are checked here; the record keeps only the category and the call.
-            problem_summary(request.get('summary'))
-            if 'tool' in request:
-                problem_tool(request['tool'])
-            if 'call_id' in request:
-                problem_cid = problem_call_id(request['call_id'])
-            request = {k: v for k, v in request.items() if k not in ('category', 'summary', 'tool', 'call_id')}
-        # ADR 0178: a shown file may name its workspace path, which groups its versions.
-        shown_path = shown_of = None
-        if action == 'file.begin' and 'path' in request:
-            shown_path = request['path']
-            request = {k: v for k, v in request.items() if k != 'path'}
-        # The slides of a deck that this turn showed name the deck.
-        if action == 'file.begin' and 'of' in request:
-            shown_of = request['of']
-            request = {k: v for k, v in request.items() if k != 'of'}
-        skill_scope = None
-        if action == 'skill.view' and 'scope' in request:
-            from .skill_catalog_contract import PLATFORM_GUIDE_NAME
-            if (request['scope'] != 'platform' or request.get('name') != PLATFORM_GUIDE_NAME
-                    or request.get('file_path') not in (None, 'SKILL.md')):
-                raise ProviderDenied('Invalid scoped guide read.')
-            skill_scope = 'platform'
-            request = {key: value for key, value in request.items() if key != 'scope'}
-        if (set(request) != fields[action]
-                or action.startswith('agent.')
-                and (type(request['schema']) is not int or request['schema'] != 1)):
-            raise ProviderDenied('Invalid agent content operation.')
+        action, request, extra, opts = _parse_effect_request(request)
+        clarification = opts['clarification']
+        round_start = opts['round_start']
+        stopped = opts['stopped']
+        set_aside = opts['set_aside']
+        restarted = opts['restarted']
+        working = opts['working']
+        acknowledged = opts['acknowledged']
+        failure = opts['failure']
+        context_fill = opts['context_fill']
+        context_tokens = opts['context_tokens']
+        correction = opts['correction']
+        alert_text = opts['alert_text']
+        alert_markdown = opts['alert_markdown']
+        alert_severity = opts['alert_severity']
+        problem_cat = opts['problem_cat']
+        problem_cid = opts['problem_cid']
+        shown_path = opts['shown_path']
+        shown_of = opts['shown_of']
+        skill_scope = opts['skill_scope']
         run = request['run']
 
         # ADR 0282 decision 1: the record of this call's last check, and whether the

@@ -1083,7 +1083,7 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
 
     async def test_press_and_scroll_share_the_browser_call_limit_and_carry_sources(self):
         # ADR 0293: the limit is 96; these limit mechanics run at 32 to stay fast.
-        self.enterContext(patch('workspaces.model_broker.BROWSER_CALL_LIMIT', 32))
+        self.enterContext(patch('workspaces.model_ledger.BROWSER_CALL_LIMIT', 32))
         """The new tools count against the same 32 calls per turn,
         and their page-derived results get exact provenance sources."""
         outputs = []
@@ -1097,7 +1097,7 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         tools = {name: {'declaration': self.declaration(name), 'execute': execute}
                  for name in ('browser_press', 'browser.scroll')}
         # The PostgreSQL ledger copies of this test set a smaller limit.
-        from .model_broker import BROWSER_CALL_LIMIT as limit
+        from .model_ledger import BROWSER_CALL_LIMIT as limit
         batches = [completed(*(tool_event(str(uuid4()), ('browser_press', 'browser.scroll')[i % 2],
                                           sequence=i) for i in range(8))) for _ in range(limit // 8)]
         rejected = str(uuid4())
@@ -1117,7 +1117,7 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
 
     async def test_browser_call_limit_survives_rounds_replay_restart_and_uncertainty(self):
         # ADR 0293: the limit is 96; these limit mechanics run at 32 to stay fast.
-        self.enterContext(patch('workspaces.model_broker.BROWSER_CALL_LIMIT', 32))
+        self.enterContext(patch('workspaces.model_ledger.BROWSER_CALL_LIMIT', 32))
         outputs, tools = self.host_tools()
         # All 32 effects return uncertain results; none can refund a slot.
         def uncertain(grant, request, call):
