@@ -1491,9 +1491,16 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         self.assertEqual(probe._directly_presented([], ['aaa', 'provider_read']), frozenset())
         probe._catalog = SimpleNamespace(preload=lambda *_args, **_kwargs: ['aaa'])
         probe.profile = SimpleNamespace(dialect='openai-chat', presentation=SimpleNamespace(
-            host_preload_count=None, direct_host_tools=False, frequent_host_tools=()))
+            revision=0, host_preload_count=None, direct_host_tools=False, frequent_host_tools=()))
         self.assertEqual(probe._directly_presented([], ['aaa', 'provider_read', 'message_agent']),
                          frozenset({'aaa', 'provider_read', 'message_agent'}))
+        # Listed openai-chat family (revision > 0) or thinking openai-chat keeps its explicit setting.
+        probe.profile = SimpleNamespace(dialect='openai-chat', presentation=SimpleNamespace(
+            revision=1, host_preload_count=None, direct_host_tools=False, frequent_host_tools=()))
+        self.assertEqual(probe._directly_presented([], ['aaa', 'provider_read']), frozenset())
+        probe.profile = SimpleNamespace(dialect='openai-chat', preserves_thinking=True, presentation=SimpleNamespace(
+            revision=0, host_preload_count=None, direct_host_tools=False, frequent_host_tools=()))
+        self.assertEqual(probe._directly_presented([], ['aaa', 'provider_read']), frozenset())
         cid = str(uuid4())
         probe.profile = SimpleNamespace(_tool_replay={cid: {'calls': {cid: {'name': 'provider_read'}}}})
         replayed_msg = probe._model_message({
@@ -1501,13 +1508,14 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
             'bridge_name': 'tool_call', 'bridge_arguments': {'calls': [{'name': 'provider_read', 'arguments': {'q': 'x'}}]},
         })
         self.assertEqual(replayed_msg['tool_calls'][0]['function']['name'], 'provider_read')
-        # Compact description fallback fits verbose tools inside MAX_TOOL_BYTES; schema keys enrich argument refusals.
+        # Compact description fallback fits verbose tools inside MAX_TOOL_BYTES (including leading newlines);
+        # schema keys enrich argument refusals; ordered trajectory facts catch late unrecovered failures.
         from .model_broker import _compact_declaration, _turn_trajectory_facts
         from .bot_turn_loop import MAX_CONCURRENT_READ_CALLS
         from .model_protocol import MAX_TOOL_CALLS
         self.assertEqual(MAX_CONCURRENT_READ_CALLS, MAX_TOOL_CALLS)
         verbose = self.declaration('verbose_tool')
-        verbose['function']['description'] = 'First crisp sentence. ' + ('extra detail ' * 30)
+        verbose['function']['description'] = '\nFirst crisp sentence. ' + ('extra detail ' * 30)
         compacted = _compact_declaration(verbose)
         self.assertEqual(compacted['function']['description'], 'First crisp sentence.')
         probe.host_tools['schema_tool'] = {'declaration': {
@@ -1524,9 +1532,11 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
                 {'record': {'type': 'tool_call', 'id': 'c2', 'name': 'a', 'arguments': {'k': 1}}},
                 {'record': {'type': 'tool_result', 'tool_call_id': 'c2', 'name': 'a', 'content': '{"ok": true}'}},
                 {'record': {'type': 'tool_call', 'id': 'c3', 'name': 'b', 'arguments': {'k': 2}}},
-                {'record': {'type': 'tool_result', 'tool_call_id': 'c3', 'name': 'b', 'content': '{"error": "403"}'}},
+                {'record': {'type': 'tool_result', 'tool_call_id': 'c3', 'name': 'b', 'content': '{"ok": true}'}},
+                {'record': {'type': 'tool_call', 'id': 'c4', 'name': 'b', 'arguments': {'k': 2}}},
+                {'record': {'type': 'tool_result', 'tool_call_id': 'c4', 'name': 'b', 'content': '{"error": "403"}'}},
             ]),
-            {'tool_calls': 3, 'tool_errors': 2, 'tool_errors_unrecovered': 1, 'repeated_tool_calls': 1},
+            {'tool_calls': 4, 'tool_errors': 2, 'tool_errors_unrecovered': 1, 'repeated_tool_calls': 2},
         )
         del probe.host_tools['aaa'], probe.host_tools['provider_read'], probe.host_tools['message_agent']
         probe._catalog = None

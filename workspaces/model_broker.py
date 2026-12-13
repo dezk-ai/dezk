@@ -236,8 +236,7 @@ def _compact_declaration(declaration, *, limit=160):
     desc = fn.get('description') if isinstance(fn, dict) else None
     if not isinstance(desc, str) or len(desc) <= limit:
         return declaration
-    first = desc.strip().split('
-', 1)[0].strip()
+    first = desc.strip().split('\n', 1)[0].strip()
     period = first.find('. ')
     if 0 < period + 1 <= limit:
         short = first[:period + 1]
@@ -1248,13 +1247,14 @@ class ModelBroker:
         presentation = getattr(self.profile, 'presentation', None)
         preload_count = getattr(presentation, 'host_preload_count', None)
         direct_all = bool(getattr(presentation, 'direct_host_tools', False))
-        # Unlisted self-hosted / OpenAI-compatible models (openai-chat dialect with neutral presentation)
-        # default to preloading up to 5 relevant host tools (ADR 0119), avoiding deferred tool_call wrapper errors.
-        if (preload_count is None and not direct_all
+        thinking = bool(getattr(self.profile, 'preserves_thinking', False))
+        # Unlisted self-hosted / OpenAI-compatible models (openai-chat dialect with neutral presentation,
+        # revision == 0, non-thinking) default to preloading up to 5 relevant host tools (ADR 0119).
+        if (preload_count is None and not direct_all and not thinking
+                and (presentation is None or getattr(presentation, 'revision', 0) == 0)
                 and getattr(self.profile, 'dialect', None) == 'openai-chat'
                 and getattr(self, '_catalog', None) is not None):
             preload_count = 5
-        thinking = bool(getattr(self.profile, 'preserves_thinking', False))
         if not bridged or (preload_count is None and (not direct_all or thinking)):
             self._direct_declarations = {}
             return frozenset()
