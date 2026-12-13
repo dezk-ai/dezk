@@ -26,7 +26,6 @@ import {RailFiles} from './workspace-files';
 import {mountConnections} from './connections';
 import {ComposerLine} from './composer-line';
 import {NewChatButton} from './composer';
-import {setTimelineSize, Timeline, useTimelineSize} from './timeline';
 import {mountModelsPage} from './model-setup';
 import {mountCompany} from './company';
 import {mountAssistantShell} from './admin-assistant';
@@ -667,7 +666,6 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const [tab, setTab] = useState<Tab>(initial.tab && companyTabs.includes(initial.tab) ? initial.tab : companyTab);
   const [panel, setPanel] = useState<'' | 'panel-hidden' | 'panel-shown'>('');
   const [panelWidth, setPanelWidth] = useState<number | null>(() => readSavedPanelWidth());
-  const timelineSize = useTimelineSize();
   const [simplePanel, setSimplePanel] = useState<'computer' | 'routines' | 'skills' | 'edit' | null>(null);
   const [panelView, setPanelView] = useState<'computer' | 'skills' | 'routines' | 'edit'>('computer');
   // The owner (2026-11-02): Simple mode edits an agent from its row menu, in the same panel.
@@ -1202,8 +1200,6 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
 
       {shell.chat && <Panes state={panes} csrf={csrf} choices={{activity: Boolean(shell.activity), files: filesAvailable, desktop: Boolean(member && desktop.configured && !desktop.locked_down),
         rooms: ((snapshots.rooms as {rooms?: {id: string; name: string; joined?: boolean}[]} | undefined)?.rooms || []).filter(room => room.joined).map(room => ({id: room.id, name: room.name}))}}/>}
-      {/* ADR 0178: the timeline under the chat and its panes. */}
-      {shell.chat && !panes.popout && <Timeline/>}
 
       <aside className="panel" id="panel" data-simple-panel={simplePanel} data-panel-view={assistantOpen ? undefined : shownPanelView} aria-label="Cloud computer, routines, skills, and settings">
         <PanelSplitter width={panelWidth} onResize={setPanelWidth}/>

@@ -493,7 +493,7 @@ pre, kbd, samp { font-family: var(--mono); }
 .bot-state-dot { display: none; }
 @media (min-width: 701px) {
   .app { gap: 8px; padding: 8px; background: var(--bg); }
-  .app > .rail, .app > .chat, .app > .pane-columns, .app > #timeline { border: 1px solid var(--line); background: var(--panel); }
+  .app > .rail, .app > .chat, .app > .pane-columns { border: 1px solid var(--line); background: var(--panel); }
   .app > .pane-columns { gap: 8px; background: transparent; border: 0; }
   .app > .pane-columns > .pane { border: 1px solid var(--line); background: var(--panel); }
   #app.popout, #app.popout > .pane-columns > .pane { gap: 0; padding: 0; border: 0; }
@@ -1168,7 +1168,6 @@ body.room-open .app > .chat .chat-head .chat-meta, body.room-open #chat-bot-avat
 @media (min-width: 701px) {
   #app.split:not(.popout), #app.split.panel-hidden:not(.popout), #app.split.panel-shown:not(.popout) { --rail-col: 0px; grid-template-columns: minmax(0, 1fr) var(--pane-columns); }
   #app.split:not(.popout) > .rail { display: none; }
-  #app.split:not(.popout) > #timeline { grid-column: 1 / -1; }
   #app.split:not(.popout) > .panel { display: none; }
   #app.split.panel-shown:not(.popout) > .panel { display: flex; position: fixed; top: calc(var(--chrome-top) + 8px); right: 8px; bottom: 8px; z-index: 38;
     width: min(var(--panel-w, 380px), calc(100vw - 32px)); padding: 8px; overflow-y: auto; background: var(--bg); border: 1px solid var(--line); box-shadow: -12px 0 48px #0006; }
@@ -1323,7 +1322,6 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
   #app.files-view.panel-hidden:not(.split) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0; }
   #app.files-view.split:is(.split, .panel-hidden, .panel-shown):not(.popout) { --rail-col: 348px; grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--pane-columns); }
   #app.files-view.split:not(.popout) > .rail { display: flex; }
-  #app.files-view.split:not(.popout) > #timeline { grid-column: 2 / -1; }
   #app.files-view.split:not(.popout) .mobile-navigation-control { display: none; }
 }
 /* On a wide screen the strip makes the rail wider, so the bot names keep their room. */
@@ -1641,26 +1639,6 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
 .file-card.bare > .file-card-head .file-card-actions { margin-left: 0; }
 .pane-roomfile > .pane-head { padding: 3px 8px; }
 .pane-newer { justify-content: space-between; font-size: 0.75rem; }
-.timeline-name.caps { font-size: 0.6875rem; letter-spacing: .06em; text-transform: uppercase; }
-.viewing-indicator { border-color: var(--run); color: var(--text); }
-.viewing-indicator strong { color: var(--run); }
-
-/* The product owner (2026-10-19): the compact timeline is one row, the start time, the events over the
-   slider, and the controls at the right end. A phone puts the track on its own line to keep 44 px controls. */
-.timeline.compact { padding: 2px 12px; }
-.timeline-one { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.timeline-one > .timeline-name, .timeline-one > .timeline-stepping, .timeline-one > .timeline-sizes, .timeline-one > .timeline-copy { flex: none; }
-.timeline-track { position: relative; flex: 1; min-width: 80px; height: 28px; }
-.timeline-track > .timeline-strip { position: absolute; top: 0; right: 0; left: 0; height: 12px; border: 0; }
-.timeline-track .timeline-mark { top: 1px; height: 8px; }
-.timeline-track > .timeline-slider { position: absolute; right: 0; bottom: 0; left: 0; }
-@media (min-width: 701px) { .timeline-one .small-button { padding-top: 2px; padding-bottom: 2px; } }
-@media (max-width: 700px) {
-  .timeline-one { flex-wrap: wrap; row-gap: 0; }
-  .timeline-one > .timeline-name { display: none; }
-  .timeline-track { flex-basis: 100%; }
-  .timeline :is(.timeline-stepping, .timeline-sizes) .small-button, .timeline .timeline-copy { min-width: 44px; min-height: 44px; }
-}
 
 /* The owner: in Daylight the dimmed band around a company page read as a heavy gutter. */
 @media (min-width: 701px) {
@@ -1735,11 +1713,7 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
 .files-standalone .files-conversation { max-height: none; overflow: visible; }
 .files-row .files-name { flex: 0 1 auto; }
 
-/* The owner (2026-10-19): Hidden removes the timeline line; the composer line offers it back. */
-.composer-line .composer-line-timeline { flex: none; margin-left: auto; padding: 0 6px; }
-/* The keyboard can leave only a short visual viewport. While typing, give the history the timeline's row. */
 @media (max-width: 700px) {
-  html[data-short-chat-viewport] #app:has(#chat-text:focus) > #timeline { display: none; }
   html[data-short-chat-viewport] #chat-text:focus { max-height: 76px; }
 }
 
@@ -1816,7 +1790,7 @@ html[data-theme="contrast"] .rail .bot-rail-row .bot-item:focus-visible, html[da
 .simple-only { display: none !important; }
 html[data-interface-mode="simple"] .simple-only { display: inline-flex !important; }
 /* Owner, 2026-11-11: the Admin assistant stays in the agent list in Simple mode. */
-html[data-interface-mode="simple"] :is(.full-only, #go-to, #timeline, .composer-line-timeline,
+html[data-interface-mode="simple"] :is(.full-only, #go-to,
   .bot-preview, #open-settings,
   .composer-line-sources, .composer-line-change, .chat-live-action, .chat-live-read, .run-box-step,
   .chat-turn-status[data-state="done"],
@@ -2005,7 +1979,6 @@ html[data-theme="sage"] { --code-bg: #f8faf7; --code-text: #1e2924; --code-faint
  * Simple mode hides the chat header while it is idle; a live run or a connection notice shows it.
  * The account button shows the email without an initial; a phone still shows the initial only. */
 @media (min-width: 701px) {
-  html[data-interface-mode="simple"] #app:has(> #timeline) { grid-template-rows: minmax(0, 1fr) 0; row-gap: 0; }
   /* The owner (2026-11-03): both modes hide the idle header; a run or a notice shows it. */
   /* 2026-11-03: the float carries the run, and a notice shows above the composer, so the header never comes back. */
   body:not(.room-open, .assistant-open, .extension-assistant-open) .app:not(.split-top-bar) > .chat > .chat-head { display: none; }
@@ -2378,7 +2351,6 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
   html[data-rail-list="collapsed"] #app.files-view.split:is(.split, .panel-hidden, .panel-shown):not(.popout) { --rail-col: 40px; grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--pane-columns); }
   html[data-rail-split] #app.split:is(.split, .panel-hidden, .panel-shown):not(.popout) { --rail-col: 40px; grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--pane-columns); }
   html[data-rail-split] #app.split:not(.popout) > .rail { display: flex; }
-  html[data-rail-split] #app.split:not(.popout) > #timeline { grid-column: 2 / -1; }
   html[data-rail-split] #app.split:not(.popout) .mobile-navigation-control { display: none; }
   html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail { padding-left: 0; overflow: hidden; background: var(--bg); }
   html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail > .rail-strip {

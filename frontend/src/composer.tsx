@@ -9,7 +9,6 @@ import type {StartNote} from './typing-start';
 import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
 import {MicButton, playVoiceSendCue, voiceMode} from './dictation';
-import {PastNote} from './timeline';
 import {Badge, badgeText, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, rateText, useCurrentModelPicker} from './model-pill';
 import {extensionText} from './slots';
 import {commands, CommandRefused, type CommandAction, type CommandAnswer, attachSkill, done, parseCommand, runCommand, setCommandHandler, skillCommands, skillMark, skillMessage,
@@ -385,7 +384,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   const currentModelTitle = currentModelName
     ? `Model: ${currentModelName}${currentModelId && currentModelId !== currentModelName ? ` (${currentModelId})` : ''}${modelChoices.length >= 2 ? '. Click to switch.' : ''}`
     : '';
-  return <><PastNote/><div ref={anchorRef} className="promptbar-anchor">
+  return <div ref={anchorRef} className="promptbar-anchor">
     {/* The owner (2026-10-22): the /help note spans the whole composer, on its own row above the field. */}
     {help && <section id="chat-command-help" className="chat-command-help" aria-label="Commands">
       <div className="chat-command-help-head"><strong>Commands</strong>
@@ -578,7 +577,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         </span>
       </div>
     </form>
-  </div></>;
+  </div>;
 });
 export function mountComposer(container: HTMLElement, actions: Actions) {
   // Replace the old shell's empty/disabled form as part of matched-asset adoption.
