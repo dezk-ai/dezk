@@ -23,8 +23,8 @@ import {NO_SPEECH_SECONDS, PAUSE_SECONDS, RATES, SEND_DELAYS, autoRead, chosenVo
   useSendsDictation, useVoiceReadState, useWakePhrase, wakePhrase, wakeWordEnabled} from './read-aloud';
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, formatLivePreview, looksCompleteUtterance} from './speech-endpoint';
 import {teardownAecOutput} from './voice-aec';
-import {type BargeSession, type WorkerHandle, bargeInSupported, ensureVadWorker, isWakeModelLoaded, nextVadSessionId,
-  startBargeMonitor, terminateVadWorker, vadWorkletUrl} from './voice-barge';
+import {type BargeSession, type WorkerHandle, bargeInSupported, ensureVadWorker, ensureWakeModelLoaded, isWakeModelLoaded,
+  nextVadSessionId, startBargeMonitor, terminateVadWorker, vadWorkletUrl} from './voice-barge';
 import {type WakeSession, startWakeMonitor, wakeWordSupported} from './voice-wake';
 import {MAX_WAKE_PHRASE_CHARS, WAKE_PHRASE, isValidWakePhrase, stripWakePrefix} from './wake-match';
 
@@ -544,6 +544,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     if (auto) {
       try {
         context = new AudioContext(); analyser = context.createAnalyser();
+        if (context.state === 'suspended') void context.resume().catch(() => {});
         mediaSource = context.createMediaStreamSource(stream);
         mediaSource.connect(analyser);
       } catch {
@@ -642,53 +643,56 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         pendingPreviewId = ++previewSeq;
         previewWorker.worker.postMessage({type: 'capture-preview', sessionId: previewSessionId, requestId: pendingPreviewId, forPause});
       };
-      // Only attach when no other monitor owns the shared worker; dezk-vad-capture (vad-worklet.ts) resamples the
-      // default-rate AudioContext to 16 kHz via boxcar integration, matching voice-wake.ts and voice-barge.ts.
-      if (mediaSource && bargeInSupported() && isWakeModelLoaded()) {
-        const handle = ensureVadWorker();
-        if (handle && handle.wakeReady && !handle.onMessage && !barge.current && !wake.current) {
-          const ctx = context, src = mediaSource;
-          void (async () => {
-            try {
-              await ctx.audioWorklet.addModule(vadWorkletUrl());
-              if (previewClosed || recorder.current !== media || !isWakeModelLoaded() || ensureVadWorker() !== handle
-                || handle.onMessage || barge.current || wake.current) return;
-              const node = new AudioWorkletNode(ctx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 0});
-              src.connect(node);
-              previewWorklet = node;
-              previewWorker = handle;
-              previewSessionId = nextVadSessionId();
-              handle.worker.postMessage({type: 'reset', sessionId: previewSessionId});
-              handle.worker.postMessage({type: 'capture-start', includePreRoll: false});
-              const onMsg = (msg: any) => {
-                if (previewClosed || recorder.current !== media || msg.type !== 'capture-preview-result') return;
-                if (msg.sessionId !== undefined && msg.sessionId !== previewSessionId) return;
-                if (msg.requestId !== undefined && msg.requestId !== pendingPreviewId) return;
-                const wasPauseCheck = previewForPause;
-                const speechAtRequest = previewRequestSpeechAt;
-                previewInFlight = false;
-                previewForPause = false;
-                const preview = (msg.text || '').trim();
-                if (preview) setState(current => current.phase === 'recording' ? {...current, preview} : current);
-                if (wasPauseCheck && !msg.resumed && heard && loud === speechAtRequest
-                    && Date.now() - loud >= EARLY_PAUSE_MS && looksCompleteUtterance(preview)) {
-                  stop();
-                }
-              };
-              previewHandler = onMsg;
-              handle.onMessage = onMsg;
-              node.port.onmessage = (event: MessageEvent<Float32Array>) => {
-                if (previewClosed || !previewWorker) return;
-                const frame = event.data;
-                if (frame instanceof Float32Array && frame.length > 0) {
-                  previewWorker.worker.postMessage({type: 'frame', samples: frame}, [frame.buffer]);
-                }
-              };
-            } catch {
-              cleanupPreview();
-            }
-          })();
-        }
+      // Lazy-load local Moonshine when voice mode starts (if company policy allows local voice models) so plain
+      // /voice mode gets live preview and semantic endpointing without requiring /voice wake on first.
+      // dezk-vad-capture (vad-worklet.ts) resamples the default-rate AudioContext to 16 kHz via boxcar integration,
+      // matching voice-wake.ts and voice-barge.ts.
+      if (mediaSource && bargeInSupported() && wakeAllowed) {
+        const ctx = context, src = mediaSource;
+        void (async () => {
+          try {
+            const loaded = await ensureWakeModelLoaded();
+            if (!loaded || previewClosed || recorder.current !== media || barge.current || wake.current) return;
+            const handle = ensureVadWorker();
+            if (!handle || !handle.wakeReady || handle.onMessage) return;
+            await ctx.audioWorklet.addModule(vadWorkletUrl());
+            if (previewClosed || recorder.current !== media || !isWakeModelLoaded() || ensureVadWorker() !== handle
+              || handle.onMessage || barge.current || wake.current) return;
+            const node = new AudioWorkletNode(ctx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 0});
+            src.connect(node);
+            previewWorklet = node;
+            previewWorker = handle;
+            previewSessionId = nextVadSessionId();
+            handle.worker.postMessage({type: 'reset', sessionId: previewSessionId});
+            handle.worker.postMessage({type: 'capture-start', includePreRoll: false});
+            const onMsg = (msg: any) => {
+              if (previewClosed || recorder.current !== media || msg.type !== 'capture-preview-result') return;
+              if (msg.sessionId !== undefined && msg.sessionId !== previewSessionId) return;
+              if (msg.requestId !== undefined && msg.requestId !== pendingPreviewId) return;
+              const wasPauseCheck = previewForPause;
+              const speechAtRequest = previewRequestSpeechAt;
+              previewInFlight = false;
+              previewForPause = false;
+              const preview = (msg.text || '').trim();
+              if (preview) setState(current => current.phase === 'recording' ? {...current, preview} : current);
+              if (wasPauseCheck && !msg.resumed && heard && loud === speechAtRequest
+                  && Date.now() - loud >= EARLY_PAUSE_MS && looksCompleteUtterance(preview)) {
+                stop();
+              }
+            };
+            previewHandler = onMsg;
+            handle.onMessage = onMsg;
+            node.port.onmessage = (event: MessageEvent<Float32Array>) => {
+              if (previewClosed || !previewWorker) return;
+              const frame = event.data;
+              if (frame instanceof Float32Array && frame.length > 0) {
+                previewWorker.worker.postMessage({type: 'frame', samples: frame}, [frame.buffer]);
+              }
+            };
+          } catch {
+            cleanupPreview();
+          }
+        })();
       }
       meter.current = {context, cleanup: cleanupPreview, poll: window.setInterval(() => {
         level.getFloatTimeDomainData(samples);
@@ -702,7 +706,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
             latest.current.onWarmup?.();
           }
           loud = now;
-          if (now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - speechStartedAt >= 600) requestPreview(false, now);
+        }
+        if (heard && now - loud < EARLY_PAUSE_MS && now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - speechStartedAt >= 400) {
+          requestPreview(false, now);
         } else if (heard && now - loud >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS && previewPauseCheckedAt !== loud) {
           requestPreview(true, now);
         }

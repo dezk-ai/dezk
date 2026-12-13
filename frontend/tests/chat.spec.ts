@@ -2457,16 +2457,21 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(input).toHaveValue('Can you check my calendar and email today?');
   expect(posts).toHaveLength(postsBeforePreview + 1);
   await expect(status).toContainText('Listening for "Hey Dezk"');
-  // 3d) Switching from wake standby into plain /voice mode keeps the loaded worker alive for warmup, live preview,
-  // holding on an unpunctuated mid-thought pause, and finishing early once punctuated.
+  // 3d) Plain /voice mode lazy-loads Moonshine even when wake standby is turned off, shows live preview WHILE
+  // still speaking (before any pause), holds on an unpunctuated mid-thought pause, and finishes early once punctuated.
+  await input.fill('/voice wake off'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Wake-word standby is off');
   await input.fill('');
   const warmupsBeforeVoice = await page.evaluate(() => (window as any).warmups);
   const postsBeforeVoicePreview = posts.length;
   await input.fill('/voice on'); await input.press('Enter');
   await expect(status).toContainText('Listening · pause when you are done');
   await page.evaluate(() => { (window as any).previewNextText = 'set a timer for five'; (window as any).level = 0.2; });
-  await page.clock.runFor(250);
+  await page.clock.runFor(600);
   expect(await page.evaluate(() => (window as any).warmups)).toBeGreaterThan(warmupsBeforeVoice);
+  // Live preview appears while the member is STILL talking (level === 0.2, zero pause yet).
+  await expect(status).toContainText('Listening · “set a timer for five”');
+  expect(posts).toHaveLength(postsBeforeVoicePreview);
   await page.evaluate(() => { (window as any).level = 0; });
   await page.clock.runFor(700);
   await expect(status).toContainText('Listening · “set a timer for five”');
