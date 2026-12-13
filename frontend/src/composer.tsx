@@ -364,7 +364,8 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       const answer = await runCommand(parsed.spec, parsed.argument);
       rememberSent(value);
       if (draft.current === value) change('');
-      setNotice(answered(answer));
+      const next = answered(answer);
+      setNotice(next.text ? next : null);
     } catch (error) {
       setNotice({text: error instanceof CommandRefused ? error.message : `/${parsed.spec.name} did not work. ${(error as Error).message || ''}`.trim(), tone: 'refused',
         action: error instanceof CommandRefused ? error.action : undefined});

@@ -1907,7 +1907,7 @@ export function startChat(page: ChatPage) {
     if (stopped || !bot || roomOpen()) throw new CommandRefused('Open a conversation with your agent first.');
     if (bot.kind || bot.suspended) throw new CommandRefused(`${bot.name} has no past conversations to reopen.`);
     window.dispatchEvent(new CustomEvent(PAST_EVENT, {detail: {bot: bot.id, name: bot.name}}));
-    return 'Your past conversations with this agent are open.';
+    return done('');
   });
   // ADR 0204: the rail's search box and /search call this one action.
   setSearcher(async (query, cursor) => {
