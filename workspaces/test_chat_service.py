@@ -574,7 +574,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             sent.append(payload)
             return refusals.pop(0) if refusals else (200, 'audio/mpeg', b'ID3 audio')
         # Fake upstream OpenAI Realtime WebSocket server for `/chat/speech/stream`.
-        upstream_seen, finish_calls, upstream_secrets = [], [], []
+        upstream_seen, start_payloads, finish_calls, upstream_secrets = [], [], [], []
         async def fake_realtime_ws(request):
             ws = web.WebSocketResponse()
             await ws.prepare(request)
@@ -583,12 +583,16 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                     evt = json.loads(msg.data)
                     upstream_seen.append(evt)
                     if evt.get('type') == 'input_audio_buffer.append':
+                        await ws.send_json({'type': 'input_audio_buffer.committed', 'item_id': 'item1'})
                         await ws.send_json({'type': 'conversation.item.input_audio_transcription.delta',
                                             'item_id': 'item1', 'delta': 'Open my '})
                     elif evt.get('type') == 'input_audio_buffer.commit':
+                        await ws.send_json({'type': 'error', 'error': {'code': 'input_audio_buffer_commit_empty'}})
                         await ws.send_json({'type': 'conversation.item.input_audio_transcription.completed',
                                             'item_id': 'item1', 'transcript': 'Open my calendar.'})
                         await ws.send_json({'type': 'session.created', 'secret': 'ignored'})
+                    elif evt.get('type') == 'input_audio_buffer.clear':
+                        await ws.send_json({'type': 'input_audio_buffer.cleared'})
             return ws
         rt_app = web.Application()
         rt_app.router.add_get('/rt', fake_realtime_ws)
@@ -597,6 +601,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.addAsyncCleanup(rt_server.close)
         rt_clients = []
         async def stream_start(request, csrf, payload):
+            start_payloads.append(payload)
             return 200, {'client_secret': 'ek_ephemeral_test', 'expires_at': 1800000000, 'token': 'signed-tok'}
         async def stream_finish(request, csrf, payload):
             finish_calls.append(payload)
@@ -618,7 +623,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.addAsyncCleanup(client.close)
         headers = {'Origin': 'https://chat.test', 'Cookie': 'sessionid=' + self.cookie, 'X-CSRFToken': self.csrf}
         await self.check_speech_parts(client, headers, sent, refusals)
-        # ADR 0305 streaming dictation WebSocket: rejects cross-origin and non-WS GET, relays binary PCM16 + commit.
+        # ADR 0305 streaming dictation WebSocket: rejects cross-origin and non-WS GET, relays binary PCM16 + commit fence.
         self.assertEqual((await client.get('/chat/speech/stream', headers={'Origin': 'https://chat.test',
                                                                            'Cookie': 'sessionid=' + self.cookie})).status, 400)
         self.assertEqual((await client.get('/chat/speech/stream', headers={'Origin': 'https://evil.test',
@@ -627,12 +632,16 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                                                                       'Cookie': 'sessionid=' + self.cookie}) as bws:
             self.assertEqual(await bws.receive_json(), {'type': 'ready'})
             await bws.send_bytes(b'\x01\x00' * 16)
+            self.assertEqual(await bws.receive_json(), {'type': 'committed', 'item_id': 'item1'})
             self.assertEqual(await bws.receive_json(), {'type': 'delta', 'item_id': 'item1', 'text': 'Open my '})
             await bws.send_json({'type': 'commit'})
             self.assertEqual(await bws.receive_json(), {'type': 'completed', 'item_id': 'item1', 'text': 'Open my calendar.'})
+            self.assertEqual(await bws.receive_json(), {'type': 'commit_synced'})
             await bws.close()
         self.assertEqual(upstream_secrets, ['ek_ephemeral_test'])
-        self.assertEqual([e['type'] for e in upstream_seen], ['input_audio_buffer.append', 'input_audio_buffer.commit'])
+        self.assertEqual(start_payloads, [{'language': None}])
+        self.assertEqual([e['type'] for e in upstream_seen],
+                         ['input_audio_buffer.append', 'input_audio_buffer.commit', 'input_audio_buffer.clear'])
         for _ in range(20):
             if finish_calls:
                 break

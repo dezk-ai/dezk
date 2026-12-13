@@ -12,6 +12,7 @@ This module is an application guard; the key store and peer-credential checks re
 """
 import asyncio
 import base64
+from collections import deque
 import json
 import time
 
@@ -138,11 +139,21 @@ def parse_upstream_event(raw_text):
         if type(transcript) is str and len(transcript) <= MAX_TEXT_CHARS:
             return {'type': 'completed', 'item_id': item_id if type(item_id) is str else '', 'text': transcript.strip()}
         return None
+    if kind == 'input_audio_buffer.committed':
+        item_id = event.get('item_id')
+        return {'type': 'committed', 'item_id': item_id if type(item_id) is str else ''}
+    if kind == 'input_audio_buffer.cleared':
+        return {'type': 'cleared'}
     if kind == 'input_audio_buffer.speech_started':
         return {'type': 'speech_started'}
     if kind == 'input_audio_buffer.speech_stopped':
         return {'type': 'speech_stopped'}
-    if kind in ('conversation.item.input_audio_transcription.failed', 'error'):
+    if kind == 'error':
+        err = event.get('error')
+        if isinstance(err, dict) and err.get('code') == 'input_audio_buffer_commit_empty':
+            return {'type': 'commit_empty'}
+        return {'type': 'error', 'error': 'Streaming dictation failed. Falling back to standard dictation.'}
+    if kind == 'conversation.item.input_audio_transcription.failed':
         return {'type': 'error', 'error': 'Streaming dictation failed. Falling back to standard dictation.'}
     return None
 
@@ -199,6 +210,7 @@ async def relay_speech_stream(request, csrf, speech_stream, headers):
         await ws.prepare(request)
         await ws.send_json({'type': 'ready'})
         outcome = 'succeeded'
+        clear_kinds = deque()
 
         async def client_to_upstream():
             nonlocal audio_bytes
@@ -222,9 +234,14 @@ async def relay_speech_stream(request, csrf, speech_stream, headers):
                     if not isinstance(cmd, dict):
                         continue
                     kind = cmd.get('type')
-                    if kind == 'commit':
+                    if kind == 'commit' and len(clear_kinds) < 64:
+                        # Follow commit with clear so OpenAI emits input_audio_buffer.cleared strictly after any
+                        # input_audio_buffer.committed (or commit_empty) for audio sent before commit.
+                        clear_kinds.append('commit_synced')
                         await upstream_ws.send_json({'type': 'input_audio_buffer.commit'})
-                    elif kind == 'clear':
+                        await upstream_ws.send_json({'type': 'input_audio_buffer.clear'})
+                    elif kind == 'clear' and len(clear_kinds) < 64:
+                        clear_kinds.append('clear')
                         await upstream_ws.send_json({'type': 'input_audio_buffer.clear'})
                 elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED, WSMsgType.ERROR):
                     break
@@ -235,6 +252,12 @@ async def relay_speech_stream(request, csrf, speech_stream, headers):
                 if msg.type == WSMsgType.TEXT:
                     parsed = parse_upstream_event(msg.data)
                     if parsed is None:
+                        continue
+                    if parsed['type'] == 'commit_empty':
+                        continue
+                    if parsed['type'] == 'cleared':
+                        if clear_kinds and clear_kinds.popleft() == 'commit_synced' and not ws.closed:
+                            await ws.send_json({'type': 'commit_synced'})
                         continue
                     if parsed['type'] == 'completed':
                         text_chars = min(MAX_TEXT_CHARS, text_chars + len(parsed['text']))

@@ -2,8 +2,10 @@
  *
  * Converts 16 kHz mono Float32 frames from `dezk-vad-capture` into 24 kHz mono signed 16-bit LE PCM
  * (OpenAI Realtime `pcm16` format) and streams them while the member is still speaking. Receives live
- * `delta` and `completed` transcript events and resolves immediately on `commit()`. If the WebSocket
- * is unavailable or fails at any point, callers fall back seamlessly to `/api/speech/transcribe`. */
+ * `committed`, `delta`, `completed`, and `commit_synced` transcript events and waits for every
+ * committed segment before resolving `commit()`. If the WebSocket is unavailable, overflows its
+ * pre-handshake buffer, times out before all segments complete, or fails at any point, callers fall
+ * back seamlessly to `/api/speech/transcribe` with the complete recorded clip. */
 
 let streamingOffered = false;
 
@@ -37,11 +39,11 @@ export function float32_16kToPcm16_24k(input: Float32Array): ArrayBuffer {
 export type SpeechStreamSession = {
   /** Feed one 16 kHz mono Float32 frame (buffered until handshake completes). */
   sendAudio(samples16k: Float32Array): void;
-  /** Flush any pending audio and wait briefly for the final authoritative transcript, or null to fall back. */
+  /** Flush any pending audio and wait for all committed segments to complete, or null to fall back. */
   commit(timeoutMs?: number): Promise<string | null>;
-  /** Current live transcript text (completed segments + in-flight delta). */
+  /** Current live transcript text (completed segments + in-flight deltas in segment order). */
   currentText(): string;
-  /** Whether the stream is usable (not errored or closed prematurely). */
+  /** Whether the stream is usable (not errored, overflowed, or closed prematurely). */
   isHealthy(): boolean;
   /** Immediately abort and close the WebSocket without waiting for a transcript. */
   close(): void;
@@ -53,7 +55,7 @@ export type SpeechStreamOptions = {
   onError?: () => void;
 };
 
-const MAX_BUFFERED_CHUNKS = 96; // ~3 s of 32 ms frames buffered while WS connects
+const MAX_BUFFERED_CHUNKS = 160; // ~5 s of 32 ms frames (~480 KB PCM16) buffered while WS connects
 
 export function startSpeechStream(options: SpeechStreamOptions = {}): SpeechStreamSession | null {
   if (!streamingDictationEnabled()) return null;
@@ -68,19 +70,40 @@ export function startSpeechStream(options: SpeechStreamOptions = {}): SpeechStre
   let ready = false;
   let healthy = true;
   let closed = false;
-  let sentAudioSinceCommit = false;
+  let audioSent = false;
+  let commitSynced = false;
   let pendingChunks: ArrayBuffer[] = [];
-  const completed: string[] = [];
+  const segmentOrder: string[] = [];
+  const knownSegments = new Set<string>();
+  const pendingItems = new Set<string>();
+  const completedById = new Map<string, string>();
   const inFlight = new Map<string, string>();
+  const anonymousCompleted: string[] = [];
   let commitResolve: ((text: string | null) => void) | null = null;
   let commitTimer = 0;
 
+  const trackSegment = (id: string) => {
+    if (!id || knownSegments.has(id)) return;
+    knownSegments.add(id);
+    segmentOrder.push(id);
+  };
+
   const combinedText = () => {
-    const parts = completed.slice();
-    for (const delta of inFlight.values()) {
-      const t = delta.trim();
-      if (t) parts.push(t);
+    const parts: string[] = [];
+    for (const id of segmentOrder) {
+      const done = completedById.get(id);
+      if (done !== undefined) {
+        if (done) parts.push(done);
+        continue;
+      }
+      const delta = inFlight.get(id)?.trim();
+      if (delta) parts.push(delta);
     }
+    for (const piece of anonymousCompleted) {
+      if (piece) parts.push(piece);
+    }
+    const anonDelta = inFlight.get('')?.trim();
+    if (anonDelta) parts.push(anonDelta);
     return parts.join(' ').replace(/\s+/g, ' ').trim();
   };
 
@@ -89,6 +112,15 @@ export function startSpeechStream(options: SpeechStreamOptions = {}): SpeechStre
     const resolve = commitResolve;
     commitResolve = null;
     resolve?.(value);
+  };
+
+  const allCommittedCompleted = () => commitSynced && pendingItems.size === 0 && inFlight.size === 0;
+
+  const maybeFinishCommit = () => {
+    if (!commitResolve || !allCommittedCompleted()) return;
+    const text = combinedText();
+    finishCommit(text || null);
+    close();
   };
 
   const fail = () => {
@@ -113,9 +145,10 @@ export function startSpeechStream(options: SpeechStreamOptions = {}): SpeechStre
       const buf = pendingChunks.shift()!;
       try {
         ws.send(buf);
-        sentAudioSinceCommit = true;
+        audioSent = true;
       } catch {
         fail();
+        close();
         return;
       }
     }
@@ -131,8 +164,25 @@ export function startSpeechStream(options: SpeechStreamOptions = {}): SpeechStre
       flushBuffered();
       return;
     }
+    if (msg.type === 'committed') {
+      const id = typeof msg.item_id === 'string' ? msg.item_id : '';
+      if (id) {
+        trackSegment(id);
+        if (!completedById.has(id)) pendingItems.add(id);
+      }
+      return;
+    }
+    if (msg.type === 'commit_synced') {
+      commitSynced = true;
+      maybeFinishCommit();
+      return;
+    }
     if (msg.type === 'delta' && typeof msg.text === 'string') {
       const id = typeof msg.item_id === 'string' ? msg.item_id : '';
+      if (id) {
+        trackSegment(id);
+        if (!completedById.has(id)) pendingItems.add(id);
+      }
       inFlight.set(id, (inFlight.get(id) || '') + msg.text);
       const text = combinedText();
       if (text) options.onText?.(text);
@@ -142,17 +192,19 @@ export function startSpeechStream(options: SpeechStreamOptions = {}): SpeechStre
       const id = typeof msg.item_id === 'string' ? msg.item_id : '';
       inFlight.delete(id);
       const piece = msg.text.trim();
-      if (piece) completed.push(piece);
-      sentAudioSinceCommit = false;
+      if (id) {
+        trackSegment(id);
+        pendingItems.delete(id);
+        completedById.set(id, piece);
+      } else if (piece) {
+        anonymousCompleted.push(piece);
+      }
       const text = combinedText();
       if (text) {
         options.onText?.(text);
         options.onSegmentComplete?.(text);
       }
-      if (commitResolve) {
-        finishCommit(text || null);
-        close();
-      }
+      maybeFinishCommit();
       return;
     }
     if (msg.type === 'error') {
@@ -165,7 +217,7 @@ export function startSpeechStream(options: SpeechStreamOptions = {}): SpeechStre
   ws.onclose = () => {
     if (commitResolve) {
       const text = combinedText();
-      finishCommit(healthy && text ? text : null);
+      finishCommit(healthy && allCommittedCompleted() && text ? text : null);
     }
     healthy = false;
     pendingChunks = [];
@@ -179,27 +231,28 @@ export function startSpeechStream(options: SpeechStreamOptions = {}): SpeechStre
       if (ready && ws.readyState === WebSocket.OPEN) {
         try {
           ws.send(buf);
-          sentAudioSinceCommit = true;
+          audioSent = true;
         } catch {
           fail();
+          close();
         }
       } else if (pendingChunks.length < MAX_BUFFERED_CHUNKS) {
         pendingChunks.push(buf);
+      } else {
+        // Never discard audio while appearing healthy: fail the stream so the caller
+        // falls back to transcribing the complete recorded clip via /api/speech/transcribe.
+        fail();
+        close();
       }
     },
     commit(timeoutMs = 2500): Promise<string | null> {
-      if (closed || !healthy) return Promise.resolve(null);
+      if (closed || !healthy || commitResolve) return Promise.resolve(null);
       flushBuffered();
-      const existing = combinedText();
-      // If all audio was already finalized by server_vad and no new audio arrived since, resolve immediately!
-      if (!sentAudioSinceCommit && inFlight.size === 0 && existing) {
-        close();
-        return Promise.resolve(existing);
-      }
-      if (!ready || ws.readyState !== WebSocket.OPEN) {
+      if (!audioSent || !ready || ws.readyState !== WebSocket.OPEN) {
         close();
         return Promise.resolve(null);
       }
+      commitSynced = false;
       return new Promise<string | null>(resolve => {
         commitResolve = resolve;
         try {
@@ -210,8 +263,10 @@ export function startSpeechStream(options: SpeechStreamOptions = {}): SpeechStre
           return;
         }
         commitTimer = window.setTimeout(() => {
+          // Only accept the transcript on timeout if every committed segment actually finished;
+          // otherwise return null so the caller falls back to the complete recorded clip.
           const text = combinedText();
-          finishCommit(text || null);
+          finishCommit(allCommittedCompleted() && text ? text : null);
           close();
         }, timeoutMs);
       });
