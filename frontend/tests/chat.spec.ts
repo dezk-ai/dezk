@@ -2317,8 +2317,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(35_000);
   expect(posts).toHaveLength(postsBeforeWake);
   await expect(status).toContainText('Listening for "Hey Dezk"');
-  // 1b) Ordinary phrases like "Okay, does...", "Okay, test...", "A test...", and "Hey, does..." stay in standby without false-waking.
-  for (const nonWake of ['Okay, does the meeting start at 3?', 'Okay, test the build', 'A test of the build', 'Hey, does it work?']) {
+  // 1b) Ordinary phrases like "Okay, does...", "Okay, test...", "A test...", "A dev...", "A disk..." and "Hey, does..." stay in standby without false-waking.
+  for (const nonWake of ['Okay, does the meeting start at 3?', 'Okay, test the build', 'A test of the build', 'A dev build failed', 'A disk is full', 'Hey, does it work?']) {
     await page.evaluate(text => {
       const w = window as any; w.wakeNextText = text;
       for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
@@ -2379,16 +2379,26 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await input.fill('/voice wake phrase Hey café-1'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Wake phrase set to "Hey café-1"');
   await expect(status).toContainText('Listening for "Hey café-1"');
-  await input.fill('');
-  answers.push({status: 200, body: {text: 'A café-1, open my notes'}});
+  // An ordinary sentence starting "A café-1 ..." without punctuation stays in standby, while both canonical "Hey, café-1, ..." and punctuated "A café-1, ..." wake.
   await page.evaluate(() => {
-    const w = window as any; w.vadMessages = []; w.wakeNextText = 'A café-1, open my notes';
+    const w = window as any; w.wakeNextText = 'A café-1 crashed today';
     for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
   });
   await page.clock.runFor(600);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
-  await expect(input).toHaveValue('open my notes');
   await expect(status).toContainText('Listening for "Hey café-1"');
+  for (const customWake of ['Hey, café-1, open my notes', 'A café-1, open my notes']) {
+    await input.fill('');
+    answers.push({status: 200, body: {text: customWake}});
+    await page.evaluate(text => {
+      const w = window as any; w.vadMessages = []; w.wakeNextText = text;
+      for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+    }, customWake);
+    await page.clock.runFor(600);
+    await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+    await expect(input).toHaveValue('open my notes');
+    await expect(status).toContainText('Listening for "Hey café-1"');
+  }
   await input.fill('/voice wake phrase reset'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Wake phrase reset to "Hey Dezk"');
   await expect(status).toContainText('Listening for "Hey Dezk"');

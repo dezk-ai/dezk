@@ -9,11 +9,12 @@ export const MIN_WAKE_PHRASE_CHARS = 3;
 export const MAX_WAKE_PHRASE_CHARS = 40;
 
 const LEADING_FILLER = '(?:(?:um|uh|ah|oh|er|well|so|yeah|yes|ok|okay|and|hey|hay)[\\s,.:;!?-]+)?';
+const DEZK_CORE = "(?:dezk|desk|desks|desk's|dezk's|desck|desc|dez|dezz|dex|desque)";
 const DEZK_STRICT = "(?:dezk|desk|desks|desk's|dezk's|desck|desc|dest|dask|das|daz|des|dez|dezz|dex|desque|disc|disk|dusk|dec|deck|decs|debs|deaths|death|debts|debt|dev)";
 const DEZK_HEY_EXTRA = '(?:best|test|text|task|tech)';
-const DROPPED_H_HEY = '(?:hey|hay|hi|he|a|eh|ay|aye)';
+const DROPPED_H_ONLY = '(?:a|eh|ay|aye)';
 const DEFAULT_WAKE_RE = new RegExp(
-  `^${LEADING_FILLER}(?:(?:hey|hay)[\\s,.:;!?-]*(?:${DEZK_STRICT}|${DEZK_HEY_EXTRA})|(?:${DROPPED_H_HEY}|ok|okay)[\\s,.:;!?-]+${DEZK_STRICT})(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`,
+  `^${LEADING_FILLER}(?:(?:hey|hay)[\\s,.:;!?-]*(?:${DEZK_STRICT}|${DEZK_HEY_EXTRA})|(?:he|hi|ok|okay)[\\s,.:;!?-]+${DEZK_STRICT}|${DROPPED_H_ONLY}[\\s,.:;!?-]+${DEZK_CORE})(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`,
   'iu',
 );
 
@@ -40,9 +41,16 @@ function wakeRegexFor(phrase: string): RegExp {
   if (!clean || clean.toLowerCase() === WAKE_PHRASE.toLowerCase()) return DEFAULT_WAKE_RE;
   const rawWords = clean.split(' ').filter(Boolean);
   if (!rawWords.length) return DEFAULT_WAKE_RE;
-  const parts = rawWords.map((word, idx) =>
-    idx === 0 && rawWords.length > 1 && /^(?:hey|hay)$/i.test(word) ? DROPPED_H_HEY : escapeRegex(word),
-  );
+  if (rawWords.length > 1 && /^(?:hey|hay)$/i.test(rawWords[0])) {
+    const rest = rawWords.slice(1).map(escapeRegex).join('[\\s,.:;!?-]+');
+    // Standard "Hey/Hay/Hi/He <rest>" matches anywhere at the start; dropped-H "A/Eh/Ay/Aye <rest>"
+    // requires end-of-utterance or punctuation after <rest> so "A computer crashed" never false-wakes.
+    return new RegExp(
+      `^${LEADING_FILLER}(?:(?:hey|hay|hi|he)[\\s,.:;!?-]+${rest}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*|${DROPPED_H_ONLY}[\\s,.:;!?-]+${rest}(?:$|[,.:;!?]+[\\s,.:;!?-]*))`,
+      'iu',
+    );
+  }
+  const parts = rawWords.map(escapeRegex);
   return new RegExp(`^${LEADING_FILLER}${parts.join('[\\s,.:;!?-]+')}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`, 'iu');
 }
 
