@@ -12,7 +12,7 @@ and the authority service each deny on their own.
 """
 import re
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import canonical_uuid
 from .mcp_tools import EFFECT_CLASSES, declaration, tool_checked, tool_name
 

@@ -5,7 +5,7 @@ This module changes no grants and caches no authority.
 """
 from dataclasses import dataclass
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 TABLE_RIGHTS = ('SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN')
 SEQUENCE_RIGHTS = ('USAGE', 'SELECT', 'UPDATE')

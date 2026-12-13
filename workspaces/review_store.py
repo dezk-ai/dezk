@@ -13,7 +13,7 @@ import json
 from .alignment import action_proposal, verify_result
 from .conversations import identifier
 from .desktop_authority import canonical_bytes, digest_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 class ReviewStore:

@@ -26,7 +26,7 @@ from .desktop_gateway import allowed_origins
 from .dispatch_queue import STOP_CODES, STOPPED_BY_ADMINISTRATOR, WorkspaceAdmission
 from .admission_owner import owner_checked
 from .controller_selection import admission_records
-from .firecracker import FreshnessUnavailable, ProviderDenied
+from .errors import FreshnessUnavailable, ProviderDenied
 from .http_request_head import read_body
 from .stream_wake import WakeHub, WakeListener, account_keys, owner_key, room_key
 from .upload_types import REFUSAL as UPLOAD_TYPE_REFUSAL

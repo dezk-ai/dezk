@@ -11,7 +11,7 @@ from django.db.models.functions import RowNumber
 from django.utils import timezone
 
 from workspaces.denials import DiagnosticDenied
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.node_authority import MAX_POLICIES
 from workspaces.node_model_registry import MAX_BOT_PICKS
 from workspaces.review_modes import REVIEW_CLASSES

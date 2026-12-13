@@ -12,7 +12,7 @@ import time
 from typing import Protocol
 
 from .connector_service import _owner, _uuid
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .node_authority import NodeAuthorityBinding
 from .node_authority_runtime import company_binding, held, read_node_authority
 

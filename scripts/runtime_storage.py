@@ -147,7 +147,7 @@ def check_storage(selection: StorageSelection, *, state_root: Path, durable_back
     """
     from dataclasses import replace
     from control_plane.database_launch import require_no_database_maintenance
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
 
     require_no_database_maintenance(state_root)
     checked = selection

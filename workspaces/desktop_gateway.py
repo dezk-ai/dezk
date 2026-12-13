@@ -24,7 +24,7 @@ from aiohttp import WSMsgType, web
 from .dispatch_queue import RetirementPending
 from .desktop_handoff_contract import ticket_request_checked
 from .desktop_rfb import RFBFilter, RFBRejected
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .unix_peer import peer_uid
 
 RELEASE_RECEIPT_TTL = 30

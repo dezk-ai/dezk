@@ -41,35 +41,9 @@ def run(config, uid, gid):
         server.serve_forever(poll_interval=0.1)
 
 
-def serve_instance(stop, config, uid, gid):
-    """The probe-only registry as an instance of the broker domain process (ADR 0068 amendment
-    2026-11-02), under the identity that the domain process already holds. The domain
-    process removed the control-plane environment before it dropped privileges."""
-    from workspaces.service_rpc import serve
-    from workspaces.firecracker import ProviderDenied
-    if (os.getuid() != uid or os.geteuid() != uid or os.getegid() != gid
-            or config.get('probe_only') is not True or 'database_profile_fd' in config):
-        raise ProviderDenied('Domain instance identity conflicts with its process.')
-    core = _core(config, uid)
-    stop.run(lambda: serve(config['socket'], core, config['group'], threads=4), poll_interval=0.1)
-
-
 def _core(config, uid):
-    from workspaces.model_selection_registry import (ModelSelectionRegistry, custody_credential,
-                                                     django_current_model_selection)
-    # ADR 0076: with the model key store named, a Test of an Anthropic
-    # endpoint resolves its registered key here (the dedicated registry tester
-    # identity, or the historical shared registrar) and verifies the model id with it; the key is a
-    # request header in this process and nothing else.
-    custody = config.get('custody')
-    def unavailable(tenant, subject):
-        from workspaces.firecracker import ProviderDenied
-        raise ProviderDenied('Runtime model settings require the node reader.')
-    return ModelSelectionRegistry(unavailable if config.get('probe_only') else django_current_model_selection(),
-                                  allowed_uid=config['caller_uid'],
-                                  tester_uid=config.get('test_caller_uid', uid),
-                                  credential=(custody_credential(custody['socket'], custody['uid'])
-                                              if custody is not None else None))
+    from workspaces.service_instances import model_selection_core
+    return model_selection_core(config, uid)
 
 
 if __name__ == '__main__':

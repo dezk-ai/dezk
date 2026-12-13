@@ -7,7 +7,7 @@ An internal change retired the old per-consumer dispatch authority.
 from contextlib import ExitStack
 import json
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 def service_process(config, uid, gid, initialize=False):

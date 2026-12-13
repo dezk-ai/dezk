@@ -9,7 +9,7 @@ and the limits are the broker boundary of ADR 0260.
 import json
 
 from .conversations import published_answer
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 TOOL_NAME = 'message_agent'
 RESULT_LIMIT = 256

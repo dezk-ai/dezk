@@ -21,7 +21,7 @@ from .conversations import MESSAGE_LIMIT, ConversationStore, KeyChecks, Transcri
 from .service_rpc import canonical, RPC_HISTORY_RESPONSE_LIMIT, RPC_RESPONSE_LIMIT
 from .desktop_authority import canonical_bytes
 from .alert_changes import alert_changes
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 # ADR 0131: the host diagnostics that mean a turn stopped at its time or round
 # limit. Since the amendment (2026-10-24) a paused scheduled turn is not

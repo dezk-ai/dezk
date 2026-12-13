@@ -26,7 +26,7 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
 from workspaces.service_rpc import rpc
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from .catalog_access import require_catalog_administrator
 from .models import Membership, Organization, WebSearchKey, WebSearchSetting
 

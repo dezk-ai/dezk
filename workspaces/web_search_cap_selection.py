@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .network_observation_database import _private
 from .network_observation_selection import canonical, publish_record, sync_directory
 

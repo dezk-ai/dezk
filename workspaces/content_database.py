@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from .content_records_postgresql import ConcurrentContentRecords, PostgreSQLContentRecords
 from .runtime_postgresql_primitives import CONTENT_CONNECTION_SLOTS
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .runtime_postgresql_profile import (
     ServiceDatabaseProfile, ServiceProfilePolicy, read_service_profile, BoundedServiceConnectionFactory,
 )

@@ -9,7 +9,7 @@ import threading
 
 from .content_operation_records import admitted
 from .conversation_records import ConversationNamespaceMissing, ConversationOperation
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 @unique

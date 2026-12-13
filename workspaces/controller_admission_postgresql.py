@@ -6,7 +6,7 @@ import re
 from .controller_records import AdmissionOperation as Op, ControllerBinding
 from .controller_execution_schema import SCHEMA_POLICY, REFUSAL, FINGERPRINT
 from .content_operation_records import ContentRow, ContentRows
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .runtime_postgresql_records import CheckedServiceRecords
 
 

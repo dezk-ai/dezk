@@ -18,7 +18,7 @@ from uuid import UUID, uuid5
 from .conversations import bounded_text, identifier
 from .desktop_authority import canonical_bytes
 from .edition import audit_accepted
-from .firecracker import FreshnessUnavailable, ProviderDenied
+from .errors import FreshnessUnavailable, ProviderDenied
 from .model_protocol import MAX_ROUNDS
 from .policy_decision import PolicyDecisionStore, compile_policy_input, evaluate_policy
 from .retention import TURN_LEDGER_PURGE_INTERVAL_SECONDS, TURN_LEDGER_RETENTION_SECONDS, RetainedLedger

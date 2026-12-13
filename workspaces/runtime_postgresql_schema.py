@@ -10,7 +10,7 @@ import os
 import threading
 import weakref
 from types import MappingProxyType
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .runtime_postgresql_privileges import read_relation_access, TABLE_RIGHTS, SEQUENCE_RIGHTS, COLUMN_RIGHTS
 
 

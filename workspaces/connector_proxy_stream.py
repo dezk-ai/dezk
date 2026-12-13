@@ -33,7 +33,7 @@ import socket
 import time
 
 from .connector_proxy import ProxyRequest
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .http_request_head import RequestHeadUnobservable, read_request_head
 from .unix_peer import peer_uid
 

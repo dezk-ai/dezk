@@ -26,7 +26,7 @@ from .conversations import (AGENT_RECORD_LIMIT, CONTEXT_PERCENT_LIMIT, KEY_PAIR,
                             bounded_text, published_answer, source_checked)
 from .content_delivery import ContentDeliveryBroker, lapsed
 from .desktop_authority import canonical_bytes
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .timezones import zone, zone_name
 from .model_protocol import LEGACY_ANSWER_BYTES, MAX_FRAME_BYTES, MAX_ROUNDS
 from .model_runtime_clock import clock_rules, host_clock_checked

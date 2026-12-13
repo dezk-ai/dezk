@@ -6,7 +6,7 @@ outcome, and the bound of a tool result (ADR 0266).
 This is an application guard. It grants no provider access.
 """
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 TOOL_PREFIX = "connector."
 # A failed read reached the model as a bare outcome, and nothing

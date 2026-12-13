@@ -11,7 +11,7 @@ import threading
 from guest.hermes.protocol import MCP_APPROVAL_WAITING
 
 from .connector_proxy import ProxyRequest
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .mcp_transport import CLIENT_INFO, PROTOCOL_REVISIONS
 
 RESULT_LIMIT = 16 * 1024

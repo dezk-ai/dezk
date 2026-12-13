@@ -6,7 +6,7 @@ The notifier delivers it later, outside the run.
 
 import json
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 DECLARATION = {'type': 'function', 'function': {

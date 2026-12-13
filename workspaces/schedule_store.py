@@ -21,7 +21,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import canonical_uuid, workspace_owner
 from .timezones import zone, zone_name
 from .synchronized import LeafLock, synchronized

@@ -13,7 +13,7 @@ from .namespace_retirement_contract import CleanupResult
 from .conversations import identifier
 from .desktop_authority import canonical_bytes
 from .admission_owner import owner_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .runtime_postgresql_records import CheckedServiceRecords
 from .browser_execution_schema import REFUSAL, SCHEMA_POLICY
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import psycopg
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 
 def require_service_ca(path: str) -> None:

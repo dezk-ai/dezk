@@ -6,7 +6,7 @@ from typing import Protocol
 
 from .service_rpc import RPC_NODE_AUTHORITY_RESPONSE_LIMIT, rpc
 from .edition import audit_accepted
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .node_authority import NodeAuthorityBinding, NodeAuthorityDocument, _uuid
 
 

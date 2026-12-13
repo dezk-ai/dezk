@@ -44,7 +44,7 @@ from .connector_proxy_stream import serve_bound_stream
 from .connector_routes import ROUTE_TABLE
 from .connector_manifest import MCP_PROVIDER, kind_call, kind_of, require_kind
 from .connector_service import TransportFailed
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 MAX_WORKERS = 16
 CHUNK = 64 * 1024

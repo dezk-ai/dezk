@@ -21,7 +21,7 @@ import os
 from .browser_execution_contract import BrowserNamespace
 from .browser_execution_database import BrowserConnectionFactory
 from .browser_execution_records import BrowserExecutionRecords, PostgreSQLBrowserBackend
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .retention import RETENTION_SECONDS
 
 PAGE_ROWS = 128

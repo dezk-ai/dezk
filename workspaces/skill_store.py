@@ -14,10 +14,10 @@ import re
 import time
 from uuid import UUID, uuid4
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .synchronized import LeafLock, ThreadLeafLock, synchronized
 from .skill_records import SkillConflict, SkillOperation
-from control_plane import dezk_env
+from . import env as dezk_env
 
 
 PER_CONVERSATION = 16           # Attached skills per conversation.

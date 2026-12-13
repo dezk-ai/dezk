@@ -14,7 +14,7 @@ import threading
 import time
 
 from .metric_hooks import publish_authority_state
-from .firecracker import FreshnessUnavailable, ProviderDenied
+from .errors import FreshnessUnavailable, ProviderDenied
 from .identifiers import bounded_int, canonical_json, canonical_uuid, strict_loads
 
 

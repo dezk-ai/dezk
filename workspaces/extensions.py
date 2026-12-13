@@ -83,7 +83,7 @@ from typing import (AbstractSet, Callable, Generic, Literal, Mapping, NotRequire
                     get_args, get_origin, get_type_hints)
 
 from .edition import COMMERCIAL, EDITION_ENVIRONMENT, EditionRefused, selected_edition
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from . import plugins
 from .plugins import SCOPES
 

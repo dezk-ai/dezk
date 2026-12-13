@@ -7,7 +7,7 @@ import re
 import stat
 
 from .disk_writeback import parse_mountinfo
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 REQUIRED_CONTROLLERS = frozenset({"cpu", "memory", "pids"})

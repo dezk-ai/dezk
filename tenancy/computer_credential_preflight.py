@@ -8,7 +8,7 @@ from functools import wraps
 
 from django.http import HttpResponse
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from .authority_write_hooks import routed_write
 
 

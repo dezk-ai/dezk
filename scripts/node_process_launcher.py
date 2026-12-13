@@ -7,7 +7,7 @@ import re
 
 from workspaces.operator_records import digest
 from workspaces.alert_selection import actor
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.node_process_database import NodeConnectionFactory
 from workspaces.runtime_postgresql_profile import read_root_record
 

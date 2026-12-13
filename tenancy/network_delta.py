@@ -20,7 +20,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from workspaces.service_rpc import canonical
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.hostname_egress_generation_policy import compile_hostname_policy
 from workspaces.hostname_policy import MAX_TIMESTAMP, HostnamePolicyError, normalize_hostname
 from workspaces.hostname_policy import (

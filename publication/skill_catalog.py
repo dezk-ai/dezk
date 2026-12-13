@@ -13,10 +13,11 @@ from django.db.models.functions import RowNumber
 
 from tenancy.models import Membership, PlatformSkill, TenantSkillRevision
 from tenancy.teams import active_team_ids, audience_admits
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.skill_catalog_contract import (ASSISTANT_ONLY_SKILLS, PRODUCT_HELP_GUIDES, PublishedSkillRevision,
                                               PLATFORM_GUIDE_NAME, PLATFORM_GUIDE_TEXT_LIMIT, read_only_states)
 from workspaces.skill_catalog_snapshot import PROFILE
+from .skill_guides import _verified_profile, guide_record, platform_guide
 
 SHA256 = re.compile(r'[0-9a-f]{64}\Z')
 
@@ -26,13 +27,6 @@ def _uuid(value):
         return type(value) is str and str(UUID(value)) == value
     except (TypeError, ValueError, AttributeError):
         return False
-
-
-def _verified_profile(record, profile):
-    found = [item for item in record.verification if (
-        item.get('profile') == profile and item.get('result') == 'passed'
-        and item.get('bundle_digest') == record.digest)]
-    return found[0] if len(found) == 1 else None
 
 
 # Owner decision 2026-10-29: a skill works on every model. Evidence that names
@@ -192,36 +186,6 @@ def assistant_revisions(member, profile):
             found[key] = replace(item, ambient_guide=False, verified_profiles=(profile,),
                                  assistants=(*(held.assistants if held else ()), kind))
     return list(found.values())
-
-
-def guide_record(name=PLATFORM_GUIDE_NAME):
-    """Latest guide lifecycle, including a retirement tombstone; never a draft."""
-    return PlatformSkill.objects.filter(name=name,
-        state__in=(PlatformSkill.State.PUBLISHED, PlatformSkill.State.RETIRED)).order_by('-revision').first()
-
-
-def platform_guide(member, *, profile, record=..., name=PLATFORM_GUIDE_NAME):
-    """One qualified public guide, under trusted target identity, on every model.
-    ADR 0241: `name` comes only from the closed list of a host assistant."""
-    from workspaces.skill_store import bundle_digest
-    if (not isinstance(member, Membership) or member.status != Membership.Status.ACTIVE
-            or type(profile) is not str or not PROFILE.fullmatch(profile)):
-        return None
-    row = guide_record(name) if record is ... else record
-    if row is None or row.state != PlatformSkill.State.PUBLISHED or row.name != name:
-        return None
-    # ADR 0241 amendment: recorded evidence keeps its profile restriction; a revision published
-    # with no evidence is admitted, as an internal issue does for agents, so a hub revision works here too.
-    evidence = _verified_profile(row, profile)
-    text = row.files.get('SKILL.md') if type(row.files) is dict else None
-    if ((row.verification and evidence is None) or row.scan_verdict != 'safe' or type(text) is not str
-            or set(row.files) != {'SKILL.md'} or len(text) > PLATFORM_GUIDE_TEXT_LIMIT
-            or bundle_digest(row.files) != row.digest):
-        return None
-    return PublishedSkillRevision(scope='platform', catalog_id=str(row.pk), revision=row.revision,
-        name=row.name, description=row.description, digest=row.digest, files=dict(row.files),
-        audience=(), state='published', required_capabilities=tuple(evidence['permissions'] if evidence else ()),
-        verified_profiles=(profile,), ambient_guide=True)
 
 
 def _latest_lifecycle(queryset):

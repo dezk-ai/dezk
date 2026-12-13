@@ -10,7 +10,7 @@ still fill the volume.
 """
 import os
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 GIB = 1024 ** 3
 RESERVE_MIN_BYTES = 2 * GIB

@@ -253,7 +253,7 @@ def end_session(request, operation='login.expired'):
     from .alert_views import end_alerts
     from .views import revoke, selected
     from workspaces.edition import EditionRefused
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     from .audit_sink import session_ended
     record_login(request, operation)
     session_ended(request, selected(request), operation.replace('login.', 'session-'))

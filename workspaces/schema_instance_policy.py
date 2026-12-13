@@ -9,7 +9,7 @@ from dataclasses import replace
 from importlib import import_module
 import re
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .runtime_postgresql_schema import runtime_rights
 
 

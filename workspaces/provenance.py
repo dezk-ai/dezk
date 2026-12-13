@@ -11,7 +11,7 @@ from uuid import UUID
 from .conversations import identifier
 from .desktop_authority import canonical_bytes, digest_checked, identity_checked
 from .admission_owner import owner_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 ACCESS_LABELS = frozenset({

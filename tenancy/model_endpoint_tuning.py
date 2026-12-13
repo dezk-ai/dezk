@@ -16,7 +16,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from workspaces.denials import CATALOG, checked
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.hermes_guidance import hermes_guidance, without_strict_tool_rules
 from workspaces.model_endpoint import KNOWN_OUTPUT_LIMITS, OUTPUT_TOKENS, sampling_kind
 from workspaces.model_endpoint_transport import endpoint_is_loopback

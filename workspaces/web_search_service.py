@@ -22,7 +22,7 @@ import time
 
 from .connector_call_log import ConnectorCallLog
 from .edition import audit_accepted
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .service_rpc import caller_denied
 from .identifiers import canonical_uuid, workspace_owner
 from .web_search_contract import (CAPABILITY, CUSTODY_CLASS, DAILY_CAP_MAX, EXTRACT_OPERATION, KEYED_PROVIDERS,

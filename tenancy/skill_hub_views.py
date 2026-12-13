@@ -24,7 +24,7 @@ from .tenant_skills import published_for_subject
 from .connector_endpoints import ENDPOINT_ROLES
 from .models import PlatformSkill, Team, TenantSkillRevision
 from .views import selected
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.skill_hub import SkillHub, SkillHubRefused, SkillHubUnavailable
 
 # ADR 0130: uploads per authoring form, and one upload's size (the store's file bound).

@@ -39,13 +39,13 @@ from .app_contract import (APP_BURST, APP_CONNECTIONS, APP_ID, APP_RATE, CLIENT_
                            WEBSOCKET_SECONDS, VIEW_METHODS, AppUnavailable, checked_relay_reply, checked_relay_stop_reply,
                            forwarded_request_headers, refuses_framing, relay_request, relay_stop_request, request_access, sandboxed_response_headers, VISIT_SEGMENT,
                            visit_digest, REPORT_BODY_LIMIT, REPORT_ENTRIES, REPORT_PATH, report_facts, RedirectRefused)
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .database_tasks import database_task
 from .rate_limit import TokenBuckets
-from tenancy.recovery_address import CLIENT_ADDRESS_SETTING, edge_client_address, trusted_client_address_header
-from control_plane import dezk_env
+from .client_address import CLIENT_ADDRESS_SETTING, edge_client_address, trusted_client_address_header
+from . import env as dezk_env
 # The install's app origin, `https://<host>` with no port or path, or unset. The web pages may frame it.
-from control_plane.content_security import APP_ORIGIN as _APP_ORIGIN, APP_ORIGIN_SETTING
+from .env import APP_ORIGIN as _APP_ORIGIN, APP_ORIGIN_SETTING
 
 ROUTE = r'/{tenant:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}}/{app_id:[A-Za-z0-9_-]{22}}'
 METHODS = frozenset({'GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'})

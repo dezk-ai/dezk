@@ -9,7 +9,7 @@ each part passing through model context.
 """
 import json
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .skill_catalog_contract import PLATFORM_GUIDE_NAME
 from .skill_store import MAX_FILE_BYTES, NAME, valid_file_path
 

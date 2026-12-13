@@ -20,7 +20,7 @@ from uuid import UUID
 
 from .service_rpc import rpc, serve
 from .key_protocol import ADMIN_KEY_REASON, ADMIN_ROUND_FIELDS, REGISTRY_KEY_REASONS, REVIEW_KEY_REASON, REVIEW_ROUND_FIELDS, admin_round_checked, binding_checked, review_round_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_protocol import MAX_ROUNDS
 from .model_key_registry import configured_registry
 

@@ -10,7 +10,7 @@ import time
 from uuid import UUID
 
 from . import node_process_schema_generated as generated
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .node_process_store import NodeProcessQueries
 from .runtime_postgresql_records import CheckedServiceRecords, ThreadTransactions
 

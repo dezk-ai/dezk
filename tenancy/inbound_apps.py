@@ -26,7 +26,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from workspaces.app_contract import (ACTIVE_APPS_BY_SIZE, RECORD_SCHEMA, VISIT_SECONDS, app_id_digest,
                                      checked_argv, checked_cwd, checked_name, checked_port, checked_record,
                                      checked_visit, new_app_id, new_visit_code, visit_digest)
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.models import Workspace
 
 from .groups import administrator

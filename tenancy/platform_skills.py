@@ -12,7 +12,7 @@ from uuid import UUID
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.skill_store import bundle_digest, checked_bundle
 from .models import PlatformSkill
 from .operator_actions import checked_reason, operator_account, operator_history

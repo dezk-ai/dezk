@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import re
 from uuid import UUID, uuid5
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.model_protocol import encode_context
 
 

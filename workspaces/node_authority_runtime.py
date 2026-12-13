@@ -14,7 +14,7 @@ import time
 
 from .service_rpc import RPC_MAX_RESPONSE_LIMIT, canonical, rpc
 from .metric_hooks import authority_read_observed, publish_authority_state
-from .firecracker import FreshnessUnavailable, ProviderDenied
+from .errors import FreshnessUnavailable, ProviderDenied
 from .managed_policy_state import _private_file
 from .node_authority import (
     AtomicNodeAuthority, NodeAuthorityBinding, NodeAuthorityDocument,

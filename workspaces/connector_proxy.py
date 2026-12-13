@@ -33,7 +33,7 @@ from uuid import UUID, uuid4
 
 from .connector_routes import RouteRefused
 from .connector_service import GrantRevoked, QuotaExhausted, TransportFailed
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .mcp_bearer import signed_in
 
 REQUEST_HEADERS = frozenset({

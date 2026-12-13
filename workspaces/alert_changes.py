@@ -42,7 +42,7 @@ CHANGES = AlertChanges()
 
 def alert_changes(allowed, request):
     """Answer the notifier's ``alerts.changes`` read from this process's marks."""
-    from .firecracker import ProviderDenied
+    from .errors import ProviderDenied
     if (not allowed or type(request) is not dict or set(request) != {'action', 'after'}
             or request['action'] != 'alerts.changes'):
         raise ProviderDenied('Invalid alert change read.')

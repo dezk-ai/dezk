@@ -2,7 +2,7 @@
 from dataclasses import astuple, fields
 
 from .connector_call_records import CallObservation
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 CALL_FIELDS = tuple(field.name for field in fields(CallObservation))
 

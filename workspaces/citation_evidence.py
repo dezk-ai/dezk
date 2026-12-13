@@ -8,7 +8,7 @@ are its recorded web sources, and a stored reference in another form does not pa
 import json
 from typing import Literal, Sequence, TypedDict
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 class CitationReference(TypedDict):

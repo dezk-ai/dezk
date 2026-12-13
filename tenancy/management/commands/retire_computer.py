@@ -13,7 +13,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from tenancy.computer_retirement import checked_owner, plan, retire
 from tenancy.operator_actions import ConsoleDenied
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 
 class Command(BaseCommand):

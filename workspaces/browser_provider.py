@@ -5,7 +5,7 @@ import time
 
 from .service_rpc import rpc
 from .encrypted_disks import EncryptedJailerBackend
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from . import browser_network
 
 

@@ -26,7 +26,7 @@ from .reviewer_adapters import require_broker_reviewer
 from .browser_review import BrowserReviewStore
 from .desktop_authority import canonical_bytes
 from .edition import audit_accepted
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .policy_decision import (PolicyDecisionStore, compile_policy_input,
                               compile_terminal_outcome)
 from .tool_provenance import BROWSER_HERMES_NAMES, BROWSER_OPERATIONS, BROWSER_VISION_TOOL

@@ -9,7 +9,7 @@ import time
 from dataclasses import fields
 from uuid import UUID, uuid4
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .skill_catalog_contract import PublishedSkillRevision
 from .skill_catalog_snapshot import SkillCatalogSnapshot
 

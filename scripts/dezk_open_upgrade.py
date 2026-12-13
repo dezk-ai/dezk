@@ -346,7 +346,7 @@ class Upgrade:
             path, pin = profiles / f'{name}.json', pins / PROFILE_PINS[name]
             if name in REQUIRED_PROFILES or path.exists() or pin.exists():
                 selected[name] = path, pin, name
-        from workspaces.firecracker import ProviderDenied
+        from workspaces.errors import ProviderDenied
         try:
             connectors = installed_connector_databases(self.state)
         except ProviderDenied as error:

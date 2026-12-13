@@ -1,6 +1,6 @@
 """Closed room records; clients never supply SQL or a storage principal."""
 from enum import Enum, unique
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 class RoomConflict(ProviderDenied):

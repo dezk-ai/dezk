@@ -542,7 +542,7 @@ def start_network_observation(experiment, python, runtime, world_root, reader_ui
     from workspaces.network_observation_selection import observation_configuration
     # The report service reads only the selected PostgreSQL store.
     if 'observation_profile_fd' not in observation_configuration(store, profile_fd):
-        from workspaces.firecracker import ProviderDenied
+        from workspaces.errors import ProviderDenied
         raise ProviderDenied('The observation report service needs its PostgreSQL profile.')
     extra = [] if profile_fd is None else ['--observation-profile-fd', str(profile_fd)]
     inherited = {} if profile_fd is None else {'pass_fds': (profile_fd,)}

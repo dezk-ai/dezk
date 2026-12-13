@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .connector_service import GrantRevoked, TransportFailed
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .pinned_connection import connection as checked_connection
 
 # ADR 0095: the revisions this client speaks, newest first. `2026-07-28`

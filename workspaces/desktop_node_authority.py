@@ -8,7 +8,7 @@ import time
 
 from .conversation_node_authority import NodeConversationAuthority
 from .desktop_authority import clock_drifted
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .node_authority import _integer, unsupported_destinations
 from .node_authority_runtime import current_company_binding, read_node_login, read_node_revocation
 

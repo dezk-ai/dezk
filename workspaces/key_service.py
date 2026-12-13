@@ -23,7 +23,7 @@ import os
 import time
 from uuid import UUID
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .synchronized import LeafLock
 from .model_protocol import MAX_ROUNDS
 from .service_rpc import canonical

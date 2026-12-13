@@ -30,7 +30,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from .service_rpc import ServiceStop
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 REFUSAL = 'Service domain request refused.'
 STOPPED = 'Service domain stopped.'
@@ -757,16 +757,16 @@ def _target(entry, args):
     elif entry == 'model-authority':
         from .model_provider_key_runtime import authority_instance as target
     elif entry == 'admin-round':
-        from scripts.admin_model_round import serve_instance as target
+        from .service_instances import serve_admin_round_instance as target
     elif entry == 'model-selection':
-        from scripts.model_selection_registry import serve_instance as target
+        from .service_instances import serve_model_selection_instance as target
     elif entry == 'connector-services':
         from .connector_host import connector_services_instance as target
     elif entry == 'network-observation':
         if (type(args[2]) is not list or not args[2] or not all(_uid(uid) for uid in args[2])
                 or type(args[4]) is not int):
             raise ProviderDenied(REFUSAL)
-        from scripts.network_observation_service import serve_instance as target
+        from .service_instances import serve_network_observation_instance as target
         args[0] = Path(args[0])
     else:
         raise ProviderDenied(REFUSAL)
@@ -813,7 +813,7 @@ def domain_process(domain, uid, gid, control):
     if domain == 'broker':
         # The connector services and the probe-only model registry removed it before; the
         # broker holds no control-plane database capability or secret.
-        from scripts.demo_service_identities import strip_control_plane_environment
+        from .env import strip_control_plane_environment
         strip_control_plane_environment(os.environ)
     # The node domain takes the group of the launcher's services, and keeps root.
     os.setgroups([gid])

@@ -5,7 +5,7 @@ They do not provision a namespace, select credentials or change a live store.
 """
 import logging
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_worker_store_postgresql import PostgreSQLPolicyRecords, PostgreSQLObservationRecords
 from .model_ledger_postgresql import PostgreSQLModelLedgerRecords, REFUSAL as MODEL_LEDGER_REFUSAL
 from .reviewer_store_postgresql import PostgreSQLReviewerRecords, REFUSAL as REVIEWER_REFUSAL

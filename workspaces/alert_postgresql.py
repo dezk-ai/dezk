@@ -8,7 +8,7 @@ from psycopg import IsolationLevel
 from psycopg.pq import TransactionStatus
 
 from .alert_storage_postgresql import PostgreSQLAlertRecords
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .runtime_postgresql_profile import end_service_connection
 from .runtime_postgresql_schema import transaction_settings
 

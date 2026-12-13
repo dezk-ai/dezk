@@ -6,7 +6,7 @@ This is a user-facing history read, not tenant-audit access or guest SessionDB.
 """
 import json
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 TOOL_NAME = 'conversation_history.search'

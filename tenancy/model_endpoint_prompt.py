@@ -10,7 +10,7 @@ from django.core.exceptions import ValidationError
 
 from workspaces.service_rpc import rpc
 from workspaces.denials import CATALOG, checked
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.model_endpoint_transport import endpoint_is_loopback
 
 PROMPT = 'Reply with the single word OK.'

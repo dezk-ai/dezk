@@ -7,7 +7,7 @@ import json
 from typing import Protocol
 
 from guest.hermes.workspace_images import IMAGE_COUNT, IMAGE_LIMIT, png_dimensions, valid_arguments
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import canonical_uuid
 from .shown_files import FileShowToolExecutor
 

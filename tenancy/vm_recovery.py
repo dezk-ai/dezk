@@ -16,7 +16,7 @@ from django.views.decorators.http import require_POST
 
 from workspaces.denials import CATALOG
 from workspaces.service_rpc import rpc
-from workspaces.firecracker import FreshnessUnavailable, ProviderDenied
+from workspaces.errors import FreshnessUnavailable, ProviderDenied
 from workspaces.models import Workspace
 
 from . import audit_sink

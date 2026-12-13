@@ -1,7 +1,7 @@
 """Untrusted presentation hints; no schema, owner, or authority can be supplied."""
 import re
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import strict_loads
 
 MAX_HINTS = 16

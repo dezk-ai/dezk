@@ -25,7 +25,7 @@ import re
 from guest.hermes.protocol import proxy_mcp_tool_name
 
 from .connector_tools import TOOL_PREFIX
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_protocol import MAX_SCHEMA_DEPTH, NAME as V2_TOOL_NAME, SCHEMA_TYPES
 
 TOOL_NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")

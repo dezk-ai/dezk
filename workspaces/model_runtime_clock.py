@@ -1,5 +1,5 @@
 """Host-only clock metadata; validation is an application guard, not authority."""
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 # Static rules for the clock line. They stay in the cached instructions; the clock line itself
 # carries only the time and the zone, so the per-round runtime block reads as data and not as

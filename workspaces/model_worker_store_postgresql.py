@@ -8,7 +8,7 @@ import json
 from psycopg.pq import TransactionStatus
 from .conversations import identifier
 from .admission_owner import owner_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_ledger_postgresql import PostgreSQLModelLedgerRecords,REFUSAL
 
 

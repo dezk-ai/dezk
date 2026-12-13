@@ -13,7 +13,7 @@ import logging
 import threading
 import time
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 PACK_AGE_SECONDS = 24 * 60 * 60  # a turn is packed 24 hours after it finishes
 PASS_INTERVAL_SECONDS = 60 * 60  # at most one pass an hour

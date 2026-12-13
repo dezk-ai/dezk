@@ -18,7 +18,7 @@ from copy import deepcopy
 import json
 import time
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import canonical_uuid
 from .model_protocol import validate_observation_batch
 

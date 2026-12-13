@@ -15,9 +15,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workspaces.service_rpc import ServiceStop, serve  # noqa: E402
-from workspaces.network_observation import NetworkObservationService  # noqa: E402
-from workspaces.network_observation_selection import open_observation_store  # noqa: E402
+from workspaces.service_instances import serve_network_observation_instance  # noqa: E402
+from workspaces.service_rpc import ServiceStop  # noqa: E402
 
 
 def run(store_path, socket_path, readers, group=None, profile_fd=None):
@@ -29,13 +28,7 @@ def run(store_path, socket_path, readers, group=None, profile_fd=None):
 
 def serve_instance(stop, store_path, socket_path, readers, group=None, profile_fd=None):
     """The service body; the node domain process runs it on a thread with its own stop."""
-    # The store closes also when a failure ends the startup.
-    with ExitStack() as closing:
-        store = open_observation_store(store_path, profile_fd)
-        closing.callback(store.close)
-        core = NetworkObservationService(store, reader_uids=frozenset(readers))
-        core.maintain()
-        stop.run(lambda: serve(socket_path, core, group), poll_interval=.5)
+    serve_network_observation_instance(stop, store_path, socket_path, readers, group, profile_fd)
 
 
 def main(argv=None):

@@ -49,25 +49,9 @@ def run(config, uid, gid):
         server.serve_forever(poll_interval=0.1)
 
 
-def serve_instance(stop, config, uid, gid):
-    """The service as an instance of the broker domain process (ADR 0068 amendment 2026-11-02,
-    An internal issue), under the identity that the domain process already holds."""
-    from workspaces.service_rpc import serve
-    from workspaces.firecracker import ProviderDenied
-    if os.getuid() != uid or os.geteuid() != uid or os.getegid() != gid:
-        raise ProviderDenied('Domain instance identity conflicts with its process.')
-    core = _core(config)
-    stop.run(lambda: serve(config['socket'], core, config['group'], threads=4), poll_interval=0.1)
-
-
 def _core(config):
-    from workspaces.admin_model_round import AdministrativeRoundService
-    from workspaces.service_rpc import rpc
-    custody, audit = config['custody'], config['audit']
-    return AdministrativeRoundService(
-        allowed_uid=config['caller_uid'],
-        custody=lambda request: rpc(custody['socket'], request, expected_uid=custody['uid']),
-        audit=lambda request: rpc(audit['socket'], request, expected_uid=audit['uid']))
+    from workspaces.service_instances import admin_round_core
+    return admin_round_core(config)
 
 
 if __name__ == '__main__':

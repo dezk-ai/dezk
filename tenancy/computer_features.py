@@ -24,7 +24,7 @@ from publication.models import AuthorityRecord
 from publication.services import reserve_authority_change
 from workspaces.edition import EditionRefused, open_only
 from workspaces.extensions import NOT_OFFERED, required_contribution
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 from .browser_automation import _operations, _with_operations, newest_profile
 from .groups import administrator

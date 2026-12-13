@@ -21,7 +21,7 @@ import pwd
 import grp
 import stat
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 # Per effective uid, so an unprivileged test run never claims the root fixtures' directory.
 RESERVATIONS = Path(f'/run/lock/agent-platform-identities-{os.geteuid()}')

@@ -19,7 +19,7 @@ from uuid import UUID
 from .browser_console import (BrowserConsole, BrowserToolExecutor, DISPATCH_LABEL_LIMIT,
                               checked_browser_features)
 from .desktop_authority import identity_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 BIND_FIELDS = frozenset({"action", "run", "window", "dispatch", "deadline", "reviewer"})
 REVIEWER_FIELDS = frozenset({"socket", "uid", "binding"})

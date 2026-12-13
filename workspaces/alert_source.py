@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import stat
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 REFUSAL = 'Alert source unavailable, selected or in transition.'
 

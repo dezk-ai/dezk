@@ -8,7 +8,7 @@ import math
 import time
 
 from .desktop_authority import CLOCK_MARGIN, integer_checked, uuid_checked, verified_payload
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 FIELDS = {'kind', 'schema', 'issuer_incarnation', 'tenant', 'statement', 'version',
           'authority_revision', 'guidance', 'issued_at', 'expires_at'}

@@ -2,7 +2,7 @@
 import os
 import stat
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 def _private_file(path):

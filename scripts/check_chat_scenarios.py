@@ -257,7 +257,7 @@ def live_checks():
     (``turn_watch(driver, question, token)`` or None, with ``poll``, ``values``, ``assessed``, ``submitted`` and
     ``finished``), further checks of a turn (``assess(question, turn, calls, **values)``) and whether the declared
     tools hold a write (``connector_write_declared(names)``). This edition has none, so it runs only its own cases."""
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     from workspaces import connector_manifest
     try:
         return connector_manifest.connector_extension().live_checks()

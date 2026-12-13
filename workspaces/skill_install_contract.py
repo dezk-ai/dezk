@@ -2,7 +2,7 @@
 import json
 import re
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\Z")

@@ -11,7 +11,7 @@ import os
 
 from workspaces.alert_selection import actor, sha
 from workspaces.hostname_state import digest, group_parts
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.network_observation_selection import absolute_syntax
 from workspaces.runtime_postgresql_profile import read_root_record, service_profile_binding
 from workspaces.boot_identity import same_binding

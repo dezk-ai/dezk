@@ -3,7 +3,7 @@ from dataclasses import asdict, dataclass
 from uuid import UUID
 
 from .service_rpc import canonical
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .node_authority import NodeAuthorityBinding
 from .node_process_postgresql import ConcurrentNodeProcessRecords, PostgreSQLNodeProcessRecords
 from .runtime_postgresql_profile import (ServiceDatabaseProfile, ServiceProfilePolicy,

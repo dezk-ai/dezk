@@ -14,7 +14,7 @@ import os
 import stat
 import time
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .node_authority import checked_hostname_policy
 
 
