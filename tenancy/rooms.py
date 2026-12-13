@@ -22,7 +22,7 @@ from uuid import UUID
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -32,7 +32,7 @@ from django.views.decorators.http import require_POST
 
 from workspaces.room_store import MEMORY_SOURCE, SKILL_SOURCE, connector_sources
 
-from .models import Membership, Room, RoomBot, RoomMember
+from .models import Membership, Organization, Room, RoomBot, RoomMember
 from .people import display_name
 
 ROOM_LIMIT = 256
@@ -134,19 +134,17 @@ def create_room(member, name, visibility, instructions=''):
         raise ValidationError('Choose who may join the room.')
     if len(instructions) > INSTRUCTIONS_LIMIT:
         raise ValidationError('Room instructions are limited to 4,000 characters.')
+    # The company row lock serializes the room creations of one company, so the limit and the name checks below see
+    # each room that an earlier creation committed. The name check ignores case; the database constraint does not.
+    Organization.objects.select_for_update().only('pk').get(pk=member.organization_id)
     live = Room.objects.filter(organization_id=member.organization_id, deleted_at=None)
     if live.count() >= ROOM_LIMIT:
         raise ValidationError('This company has reached its limit of rooms.')
     if live.filter(name__iexact=name).exists():
         raise ValidationError('A room with that name already exists.')
-    try:
-        # Two requests with one name can both pass the check above; the unique constraint refuses the second.
-        with transaction.atomic():
-            room = Room.objects.create(organization_id=member.organization_id, name=name, visibility=visibility,
-                                       created_by=member, instructions=instructions.strip(),
-                                       instructions_version=1 if instructions.strip() else 0)
-    except IntegrityError:
-        raise ValidationError('A room with that name already exists.') from None
+    room = Room.objects.create(organization_id=member.organization_id, name=name, visibility=visibility,
+                               created_by=member, instructions=instructions.strip(),
+                               instructions_version=1 if instructions.strip() else 0)
     RoomMember.objects.create(room=room, membership=member)
     return room
 
