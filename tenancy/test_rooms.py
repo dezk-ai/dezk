@@ -1,11 +1,12 @@
 """ADR 0133 first slice: rooms, membership, and bot invitation and acceptance."""
 from contextlib import contextmanager
 from copy import copy
-from unittest import mock, skipUnless
+from unittest import skipUnless
 from uuid import uuid4
 
-from django.db.models import QuerySet
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from testing.edition_test_support import open_edition
@@ -79,12 +80,17 @@ class RoomTests(TestCase):
         self.assertEqual((room.name, room.created_by, room.instructions_version), ('Deals desk', self.sales, 0))
         self.assertEqual([row.membership for row in room.members.all()], [self.sales])
         self.assertIn('already exists', self.notice(self.post('create', name='deals DESK')))
-        # A concurrent request with the same name passes the name check; the constraint refuses it with the same notice.
-        with mock.patch.object(QuerySet, 'exists', return_value=False):
-            self.assertIn('already exists', self.notice(self.post('create', name='Deals desk')))
         self.assertIn('name of up to 64', self.notice(self.post('create', name='x' * 65)))
         self.assertIn('who may join', self.notice(self.post('create', name='Other', visibility='public')))
         self.assertEqual(Room.objects.count(), 1)
+        # Concurrent creations wait on the company row before the name check, so two names that differ only in
+        # case cannot both pass it (the database constraint is case-sensitive).
+        with CaptureQueriesContext(connection) as queries:
+            self.notice(self.post('create', name='Other'))
+        statements = [query['sql'] for query in queries]
+        lock = next(i for i, sql in enumerate(statements) if sql.startswith('SELECT') and '"tenancy_organization"' in sql
+                    and sql.endswith('FOR NO KEY UPDATE'))
+        self.assertLess(lock, next(i for i, sql in enumerate(statements) if 'UPPER("tenancy_room"."name"' in sql))
 
     def test_anyone_in_the_company_may_join_a_company_room_and_leave_it(self):
         room = self.room()
