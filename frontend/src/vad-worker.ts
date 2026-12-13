@@ -497,7 +497,9 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
   if (message.type === 'frame') {
     const epoch = captureEpoch;
     pendingFrames.push({samples: message.samples, epoch});
-    if (pendingFrames.length > MAX_PENDING_FRAMES) pendingFrames.splice(0, pendingFrames.length - MAX_PENDING_FRAMES);
+    if (!capturing && pendingFrames.length > MAX_PENDING_FRAMES) {
+      pendingFrames.splice(0, pendingFrames.length - MAX_PENDING_FRAMES);
+    }
     scheduleFrameDrain(epoch);
     return;
   }

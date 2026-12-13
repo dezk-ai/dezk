@@ -67,6 +67,7 @@ export function vadDirUrl(): string { return new URL(chatAsset(__VAD_DIR__), win
  * (such as auto-restoring wake-word standby on page reload or starting barge-in during a reply). */
 export function attachAudioResume(audioCtx: AudioContext, onStateChange?: (suspended: boolean) => void): () => void {
   let detached = false;
+  let gestureAttached = false;
   let lastSuspended: boolean | null = null;
   const report = () => {
     const suspended = audioCtx.state === 'suspended';
@@ -75,14 +76,23 @@ export function attachAudioResume(audioCtx: AudioContext, onStateChange?: (suspe
       onStateChange?.(suspended);
     }
   };
+  const detachGesture = () => {
+    if (!gestureAttached) return;
+    gestureAttached = false;
+    window.removeEventListener('pointerdown', unlock, true);
+    window.removeEventListener('keydown', unlock, true);
+  };
+  const attachGesture = () => {
+    if (detached || gestureAttached || typeof audioCtx.resume !== 'function') return;
+    gestureAttached = true;
+    window.addEventListener('pointerdown', unlock, true);
+    window.addEventListener('keydown', unlock, true);
+  };
   const onCtxState = () => {
     if (detached) return;
     report();
-    if (audioCtx.state !== 'suspended') detachGesture();
-  };
-  const detachGesture = () => {
-    window.removeEventListener('pointerdown', unlock, true);
-    window.removeEventListener('keydown', unlock, true);
+    if (audioCtx.state === 'suspended') attachGesture();
+    else detachGesture();
   };
   const detach = () => {
     if (detached) return;
@@ -101,8 +111,7 @@ export function attachAudioResume(audioCtx: AudioContext, onStateChange?: (suspe
   audioCtx.addEventListener?.('statechange', onCtxState);
   report();
   if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
-    window.addEventListener('pointerdown', unlock, true);
-    window.addEventListener('keydown', unlock, true);
+    attachGesture();
     unlock();
   }
   return detach;
