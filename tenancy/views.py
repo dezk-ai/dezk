@@ -147,7 +147,7 @@ class PlatformLoginView(LoginView):
                 auth_metric_outcome(self.request,'policy_refused')
                 return self.form_invalid(form)
         if sign_in_again(self.request, user, 'password'):
-            # ADR 0098 amendment, 2026-10-07: the same member signs in again; the session stays.
+            # ADR 0098 amendment, 2026-10-07: the same member signs in again; the session data stays under a new key.
             from .activity import record_login
             record_login(self.request, 'login.reauthenticated', 'password')
             auth_metric_outcome(self.request,'success')

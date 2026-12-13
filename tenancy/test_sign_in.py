@@ -12,6 +12,7 @@ from unittest import skipUnless
 from unittest.mock import patch
 
 from django.conf import settings
+from django.contrib.auth import login
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
@@ -119,6 +120,15 @@ class SessionLimitTests(SignInTestCase):
         self.sign_in('other')
         self.assertNotEqual(self.client.session.session_key, key)
         self.assertEqual(self.client.session['_auth_user_id'], str(User.objects.get(username='other').pk))
+        # A flow that calls Django ``login`` in a session of the same user also leaves with a new key: Django alone
+        # keeps the key there. The session data stays, and the old key no longer names a session.
+        key, request = self.client.session.session_key, RequestFactory().get('/')
+        request.COOKIES[settings.SESSION_COOKIE_NAME], request.session = key, self.client.session
+        request.user = User.objects.get(username='other')
+        login(request, request.user, backend='django.contrib.auth.backends.ModelBackend')
+        self.assertNotEqual(request.session.session_key, key)
+        self.assertEqual(request.session['_auth_user_id'], str(request.user.pk))
+        self.assertFalse(request.session.exists(key))
 
 
 class ThrottleTests(SignInTestCase):
