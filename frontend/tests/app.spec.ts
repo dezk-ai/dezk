@@ -12669,7 +12669,6 @@ test('the Files viewer keeps a view choice for each tab', async ({page}) => {
     body: `<!doctype html><html><body><h1>${body.path}</h1></body></html>\n`, headers: {'X-File-Type': 'text/html', 'X-File-Name': body.path}})});
   await start(page, {files: true, hash: `#conversation=${conversation}&pane=files`});
   const tree = page.locator('#rail-files');
-  if (await tree.isHidden()) await page.locator('#files-button').click();
   await tree.getByRole('treeitem', {name: /a\.html/}).click();
   const panel = page.locator('#files-tab-panel');
   await expect(panel.locator('iframe.file-preview-frame')).toBeVisible();
@@ -12695,7 +12694,6 @@ for (const [width, height] of [[1440, 900], [1280, 800], [1920, 1080], [670, 810
         headers: {'X-File-Type': 'text/markdown', 'X-File-Name': body.path}})});
       await start(page, {files: true, hash: `#conversation=${conversation}&pane=files` + (layout === 'split' ? '&pane=empty' : layout === 'pop-out' ? '&popout=1' : '')});
       const inPane = layout === 'pop-out' || width <= 700;
-      if (!inPane && await page.locator('#rail-files').isHidden()) await page.locator('#files-button').click();
       await page.locator(inPane ? '#panes' : '#rail-files').getByRole('treeitem', {name: /consulting\.md/}).click();
       const document = page.locator('.files-preview .file-preview-text');
       await expect(document).toContainText('Line 199');
