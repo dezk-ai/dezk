@@ -26,10 +26,10 @@ const FALLBACK_CAPTURE_RMS = 0.03;
 
 export type WorkerOut =
   | {type: 'ready'; neural: boolean}
-  | {type: 'prob'; p: number; rms: number; neural: boolean; sessionId?: number}
+  | {type: 'prob'; p: number; rms: number; neural: boolean; sessionId?: number; seq?: number}
   | {type: 'wav'; buffer: ArrayBuffer; seconds: number; sessionId?: number}
   | {type: 'wake-ready'; ok: boolean}
-  | {type: 'wake-result'; sessionId?: number; requestId?: number; text: string; startSeq?: number; checkedEndSeq?: number; error?: string}
+  | {type: 'wake-result'; sessionId?: number; requestId?: number; text: string; startSeq?: number; checkedEndSeq?: number; aborted?: boolean; error?: string}
   | {type: 'capture-preview-result'; sessionId?: number; requestId?: number; text: string; resumed?: boolean};
 
 export type WorkerHandle = {

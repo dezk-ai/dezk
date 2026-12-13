@@ -2434,6 +2434,16 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
   await expect(input).toHaveValue('open my notes');
   await expect(status).toContainText('Listening for "Yo Baby"');
+  // Custom "OK Computer" matches start-anchored "Okay, computer" but does not false-wake on mid-sentence "okay, computer".
+  await input.fill('/voice wake phrase OK Computer'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Wake phrase set to "OK Computer"');
+  await page.evaluate(() => {
+    const w = window as any; w.wakeNextText = "That's okay, computer crashed again";
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(status).toContainText('Listening for "OK Computer"');
   await input.fill('/voice wake phrase reset'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Wake phrase reset to "Hey Dezk"');
   await expect(status).toContainText('Listening for "Hey Dezk"');
@@ -2686,6 +2696,25 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(2100);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
   await expect(input).toHaveValue('check my calendar today.');
+  expect(posts).toHaveLength(postsBeforeTier1);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  // Speech prob frames with seq <= checkedEndSeq drained during checking must NOT count as post-wake command speech.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.deferWake = true; w.wakeNextText = 'Hey desk.'; w.wakeNextStartSeq = 1; w.wakeNextEndSeq = 15;
+    for (let i = 0; i < 4; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true, seq: i + 1}});
+  });
+  await page.clock.runFor(300);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true, seq: 10}}); });
+  await page.evaluate(() => {
+    const w = window as any;
+    // Delayed pre-snapshot frames (seq 12..14 <= checkedEndSeq 15) arrive while checking is true.
+    for (let seq = 12; seq <= 14; seq++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true, seq}});
+    w.flushWake?.();
+  });
+  await expect(status).toContainText('Listening · pause when you are done');
+  await page.clock.runFor(5200);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
   expect(posts).toHaveLength(postsBeforeTier1);
   await page.evaluate(() => {
     const w = window as any;
