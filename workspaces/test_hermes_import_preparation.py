@@ -1,9 +1,5 @@
 """The guest startup preparation seam; these fakes do not qualify a microVM."""
-import unittest
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
 
-from guest.hermes import worker
 
 
 class FakeImportPreparation:

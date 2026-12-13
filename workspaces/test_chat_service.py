@@ -6,7 +6,7 @@ from itertools import product
 import re
 import sqlite3
 import threading
-from contextlib import closing, contextmanager
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase, TestCase
@@ -1547,8 +1547,8 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                     _, action, calls, hook, expire, state = await self.cancellation_audit_run(kind)
                     if failed_action:
                         hook[0] = expire
-                    def fail(record, reservation, outcome):
-                        calls.append(('outcome', outcome))
+                    def fail(record, reservation, outcome, *, _calls=calls):
+                        _calls.append(('outcome', outcome))
                         raise OSError('audit write failed')
                     self.coordinator.audit_sink.outcome = fail
                     if kind == 'take-control':
@@ -1938,9 +1938,9 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         for label, owner in (('same-tenant', sibling), ('cross-tenant', foreign)):
             cookie, own_conversation = self.login(owner)
 
-            async def other(action, values):
+            async def other(action, values, *, _cookie=cookie):
                 return await self.client.post('/chat/api/' + action, json=values, headers={
-                    'Origin': 'https://chat.test', 'Cookie': 'sessionid=' + cookie,
+                    'Origin': 'https://chat.test', 'Cookie': 'sessionid=' + _cookie,
                     'X-CSRFToken': 'y' * 32})
             with self.subTest(owner=label):
                 # Positive control: the second login works for its own conversation.
@@ -1990,10 +1990,10 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                         # load burst in some rounds does not.
                         import random, statistics, time
 
-                        async def attempt(kind):
-                            values = real if kind == 'real' else missing
+                        async def attempt(kind, *, _action=action, _real=real, _missing=missing):
+                            values = _real if kind == 'real' else _missing
                             started = time.perf_counter()
-                            response = await other(action, {**values, **({'request': str(uuid4())} if 'request' in values else {})})
+                            response = await other(_action, {**values, **({'request': str(uuid4())} if 'request' in values else {})})
                             body = await response.read()
                             return time.perf_counter() - started, response, body
                         for kind in ('real', 'missing'):
@@ -2732,17 +2732,17 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             with self.subTest(change=change):
                 self.allowed, self.owner, reads = True, owner, []
 
-                def content(request):
+                def content(request, *, _reads=reads, _change=change):
                     if request['action'] != 'activity_state':
                         return real_content(request)
-                    reads.append(request)
-                    if len(reads) == 2:
+                    _reads.append(request)
+                    if len(_reads) == 2:
                         # The content service answered; the login changes before the edge replies.
-                        if change == 'revoked':
+                        if _change == 'revoked':
                             self.allowed = False
                         else:
                             self.owner = {**owner, 'subject': str(uuid4())}
-                    return {**json.loads(json.dumps(feed)), 'at': float(len(reads))}
+                    return {**json.loads(json.dumps(feed)), 'at': float(len(_reads))}
                 self.coordinator.content = self.coordinator.gateway.content = content
                 polls = StreamPolls()
                 with patch('workspaces.chat_service.asyncio', polls):

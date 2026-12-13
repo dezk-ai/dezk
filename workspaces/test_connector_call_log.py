@@ -217,7 +217,7 @@ class ConnectorCallLogContract:
         self.assertEqual(self.record(),9)
 
     def test_nul_read_scope_is_an_input_refusal_on_every_adapter(self):
-        tenant,subject=self.owner['tenant'],self.owner['subject']
+        tenant = self.owner['tenant']
         for options in (dict(tenant='bad\x00tenant'),dict(tenant=tenant,subject='bad\x00subject'),
                         dict(tenant=tenant,subjects=['bad\x00subject'])):
             with self.subTest(options=options), self.assertRaisesRegex(ProviderDenied,'Invalid connector call log'):

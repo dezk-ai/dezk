@@ -1,8 +1,6 @@
 """ADR 0024 amendment 2026-10-07: the interim instruction to read workspace context."""
-import json
 import sys
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 

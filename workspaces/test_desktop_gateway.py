@@ -279,8 +279,8 @@ class DesktopGatewayTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(self.app['gateway'].owners)
 
     async def test_origin_csrf_and_destination_selection_fail_before_admission(self):
-        for patch in ({'Origin': 'https://wrong.example'}, {'Origin': ''}, {'X-CSRFToken': ''}, {'Cookie': 'sessionid=unknown'}):
-            response = await self.client.post('/desktop/api/ticket', json={}, headers={**self.headers, **patch})
+        for override in ({'Origin': 'https://wrong.example'}, {'Origin': ''}, {'X-CSRFToken': ''}, {'Cookie': 'sessionid=unknown'}):
+            response = await self.client.post('/desktop/api/ticket', json={}, headers={**self.headers, **override})
             self.assertEqual(response.status, 403)
         response = await self.client.post('/desktop/api/ticket', json={'host': '127.0.0.1'}, headers=self.headers)
         self.assertEqual(response.status, 400)
@@ -429,7 +429,7 @@ class DesktopGatewayTests(unittest.IsolatedAsyncioTestCase):
         # Timing: a foreign party's attempt costs the same as a missing
         # object's attempt, within a bound that no lookup difference reaches.
         medians = {name: statistics.median(values) for name, values in differences.items()}
-        for name, median in medians.items():
+        for median in medians.values():
             self.assertLess(abs(median), 0.005, medians)
 
     async def test_expired_ticket_and_audit_outage_deny(self):

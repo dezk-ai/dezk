@@ -116,7 +116,7 @@ class RoundBudgetTests(TestCase):
         broker.ledger = SimpleNamespace(call_observer=observer)
         self.assertEqual(ModelBroker._round_reservation(broker, {'m': 1}, 10, 20, grant={'g': 2})['observed'], 2)
         for given in (None, {'metadata': {}}):
-            observer.reservation_fields = lambda broker, grant, metadata: given
+            observer.reservation_fields = lambda broker, grant, metadata, *, _given=given: _given
             with self.subTest(given=given), self.assertRaisesRegex(EditionRefused, 'observer part is malformed'):
                 ModelBroker._round_reservation(broker, {'m': 1}, 10, 20, grant={'g': 2})
         # Without round terms, no refusal is read as a pause at a limit.
@@ -129,7 +129,6 @@ class SpendAdmissionTests(TestCase):
 
     def test_a_payer_is_another_member_of_the_run(self):
         from types import SimpleNamespace
-        from django.core.exceptions import ValidationError
         from testing.edition_test_support import as_open_edition
         from . import extensions
         from .model_prices import limit_checks

@@ -6,8 +6,7 @@ import json
 import unittest
 
 from .hostname_policy import (HostnamePolicyError, compile_policy, decide,
-                              decide_address, decide_address_denial,
-                              normalize_hostname, ADDRESS_DOCUMENT_FIELDS)
+                              decide_address, normalize_hostname, ADDRESS_DOCUMENT_FIELDS)
 
 
 NOW = 2_000_000_000

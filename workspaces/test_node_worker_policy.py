@@ -1,7 +1,7 @@
 """Worker startup with real node reads; launcher process and model gate are fakes."""
 from copy import deepcopy
 from contextlib import nullcontext
-from dataclasses import asdict, replace
+from dataclasses import asdict
 import json
 import os
 import socket
@@ -289,7 +289,7 @@ class NodeWorkerPolicyTests(NodeWorkerPolicyFixture):
         # docs/editions.md decision 2g: the open edition's published company prices reach the worker as its company rates.
         own = {'m': {'input': 1, 'output': 2, 'cache_read': 0, 'cache_write': 1}}
         for prices in ({}, {'prices': own}):
-            fixture.turn_settings = lambda binding, **options: {'review_modes': modes, **settings, **prices}
+            fixture.turn_settings = lambda binding, *, _prices=prices, **options: {'review_modes': modes, **settings, **_prices}
             run = mock.Mock()
             run.authorize.return_value = deepcopy(self.grant)
             with mock.patch.object(launcher, 'private_file', side_effect=lambda path, data: path.write_bytes(data)), \
@@ -314,17 +314,18 @@ class NodeWorkerPolicyTests(NodeWorkerPolicyFixture):
         owner = {name: str(uuid4()) for name in ('tenant', 'subject', 'workspace')}
         claim = {'owner': owner, 'context': {'conversation': str(uuid4()), 'message': str(uuid4())}}
 
-        def content(_socket, request, **_options):
-            if request['action'] == 'room.turn':
-                return {'asker': None}
-            return {'bot': str(uuid4()), **answer}
-
         # Another host's turn that reads its own agent during this read does not change this choice.
         from uuid import UUID
-        def other_turn(value):
-            fixture.run_bot_deferred = not expected
-            return UUID(value)
         for answer, expected in (({}, False), ({'deferred': True}, True), ({'kind': 'admin_assistant', 'deferred': True}, True)):
+            def content(_socket, request, *, _answer=answer, **_options):
+                if request['action'] == 'room.turn':
+                    return {'asker': None}
+                return {'bot': str(uuid4()), **_answer}
+
+            def other_turn(value, *, _expected=expected):
+                fixture.run_bot_deferred = not _expected
+                return UUID(value)
+
             with mock.patch.object(launcher, 'rpc', side_effect=content), mock.patch.object(
                     launcher, 'UUID', side_effect=other_turn):
                 self.assertIs(fixture.defers(claim), expected)

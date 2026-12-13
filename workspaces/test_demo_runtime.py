@@ -4,7 +4,6 @@ from dataclasses import replace
 import io
 import json
 import os
-import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -12,7 +11,6 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
-from control_plane import dezk_env
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import demo_runtime
@@ -367,7 +365,6 @@ class KnownMembersAtStartTests(_DjangoTestCase):
     runtime newcomers who wait for admission on every restart."""
 
     def test_active_members_with_a_live_workspace_join_the_fixture_owners(self):
-        from uuid import uuid4
         from tenancy.models import Membership, Organization, User
         from workspaces.firecracker import Owner
         from workspaces.models import Workspace

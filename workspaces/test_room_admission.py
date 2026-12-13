@@ -2,7 +2,6 @@
 import asyncio
 import inspect
 from contextlib import ExitStack
-from concurrent.futures import ThreadPoolExecutor
 import io
 from pathlib import Path
 import sys
@@ -13,7 +12,7 @@ from unittest import TestCase
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
-from .room_admission import DEFAULT_BOUND, BoundedAdmissions, bound_checked
+from .room_admission import DEFAULT_BOUND, BoundedAdmissions
 from testing.edition_test_support import as_open_edition
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))

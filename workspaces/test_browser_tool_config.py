@@ -3,8 +3,6 @@ from copy import deepcopy
 from unittest import TestCase, mock
 from uuid import uuid4
 
-from scripts import published_model_worker
-from .browser_console import BrowserToolClient
 from .browser_tool_config import browser_tool_configuration, published_browser_tools, worker_entry
 from .firecracker import ProviderDenied
 from .browser_tool_contract import browser_features

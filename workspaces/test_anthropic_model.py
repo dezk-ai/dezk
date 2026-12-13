@@ -11,8 +11,6 @@ from uuid import uuid4
 
 from .model_protocol import UNAVAILABLE_TOOL
 from .anthropic_model import (
-    API_VERSION,
-    ENDPOINT,
     MODEL,
     OPUS_THINKING_MODEL,
     AnthropicCredentialResolver,
@@ -141,7 +139,7 @@ class AnthropicProfileTests(TestCase):
         from .denials import diagnostic, from_exception
         for secret in ('', 'not base64!', base64.b64encode(b'x' * 4097).decode()):
             with self.subTest(secret_length=len(secret)):
-                resolver.resolve = lambda request: secret
+                resolver.resolve = lambda request, *, _secret=secret: _secret
                 with self.assertRaises(ProviderDenied) as caught:
                     resolver({'owner': {'tenant': tenant}, 'run': str(uuid4()), 'generation': 7},
                              {'request': str(uuid4()), 'round': 2})

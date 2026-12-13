@@ -1,8 +1,6 @@
 """Real provider locks and signed state; synthetic launch and fence effects."""
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event, Lock
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4

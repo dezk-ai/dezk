@@ -11,7 +11,7 @@ from .hostname_gateway import (
     HostnameConnectionError,
     HostnameConnectionStore,
 )
-from .hostname_mapping import HostnameMappingDenied, HostnameMappingStore
+from .hostname_mapping import HostnameMappingStore
 from .hostname_policy import compile_policy
 from .hostname_policy_binding import HostnamePolicyBindingStore
 

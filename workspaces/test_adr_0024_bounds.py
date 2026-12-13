@@ -13,16 +13,10 @@ import json
 from unittest import TestCase
 from uuid import uuid4
 
-from .conversations import AGENT_GUEST_CONTENT_LIMIT, ANSWER_LIMIT, MESSAGE_LIMIT
 from .firecracker import ProviderDenied
-from .test_profiles import CAPACITY, ollama_profile
-from .model_protocol import (DEFAULT_ROUNDS, MAX_ARGUMENT_BYTES, MAX_CONTEXT_BYTES, MAX_DEPTH, MAX_NODES,
-                             MAX_OBSERVATIONS, MAX_RECORD_BYTES, MAX_ROUNDS, MAX_SEGMENT_RECORDS,
-                             MAX_STRING_BYTES, MAX_DECLARED_TOOLS, MAX_TOOLS, MAX_TOOL_BYTES, MAX_TOOL_CALLS,
-                             MAX_TURN_BYTES, encode_context, validate_request)
+from .model_protocol import (MAX_DEPTH, MAX_STRING_BYTES, MAX_DECLARED_TOOLS, MAX_TOOLS, validate_request)
 
-from guest.hermes.protocol import MAX_DEPTH as GUEST_MAX_DEPTH
-from guest.hermes.protocol import MAX_FRAME_BYTES, MAX_NODES as GUEST_MAX_NODES
+from guest.hermes.protocol import MAX_FRAME_BYTES
 from guest.hermes.protocol import HostProtocolError, decode_json
 
 

@@ -63,7 +63,7 @@ def run_read_cell(seed, names=None):
             contextlib.redirect_stdout(io.StringIO()) as printed:
         if names is None:
             names = [name for name in files if name.endswith(('.py', '.tsx', '.html', '.lock'))]
-        exec(compile(cell.replace('/run/workspace/home', home), f'{seed.name}/SKILL.md', 'exec'),
+        exec(compile(cell.replace('/run/workspace/home', home), f'{seed.name}/SKILL.md', 'exec'),  # noqa: S102
              {'names': names, 'target': home, 'project': home, 'save_as': {}})
         copied = {path.name: path.read_text(encoding='utf-8') for path in Path(home).rglob('*') if path.is_file()}
     differ = sorted(name for name, text in copied.items() if files.get(name, text) != text)
@@ -182,13 +182,13 @@ class SkillFrontmatterTests(TestCase):
                 headings = re.findall(r'^## (.+)$', guide, re.M)
                 self.assertEqual([section['heading'] for section in mapping['sections']], headings)
                 sources = {}
-                def content(path):
+                def content(path, *, _sources=sources):
                     relative = Path(path)
                     self.assertFalse(relative.is_absolute())
                     self.assertNotIn('..', relative.parts)
-                    if path not in sources:
-                        sources[path] = (root / relative).read_text()
-                    return sources[path]
+                    if path not in _sources:
+                        _sources[path] = (root / relative).read_text()
+                    return _sources[path]
                 for section in mapping['sections']:
                     with self.subTest(section=section['heading']):
                         self.assertEqual(set(section), {'heading', 'sources', 'scenarios'})

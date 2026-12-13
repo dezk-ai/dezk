@@ -112,9 +112,9 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
             self.assertTrue(profile.enable_prompt_cache())
             transport = BatchTransport([completed(text_event('done'))])
             reviewed = []
-            def review(grant, context):
-                reviewed.append(deepcopy(context))
-                return fixture.review(grant, context)
+            def review(grant, context, *, _reviewed=reviewed, _fixture=fixture):
+                _reviewed.append(deepcopy(context))
+                return _fixture.review(grant, context)
             ledger = fixture.model_ledger(budget=1_000_000, attempts=MAX_ROUNDS + 2)
             self.addCleanup(ledger.close)
             broker = fixture.broker(transport, profile=profile, agent_review=review, ledger=ledger)

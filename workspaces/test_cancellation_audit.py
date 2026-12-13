@@ -41,12 +41,14 @@ class CancellationAuditTests(TestCase):
             with self.subTest(error=error):
                 calls = []
                 class Audit:
+                    _calls = calls
+                    _error = error
                     def reserve(self, record):
-                        calls.append('reserve')
+                        self._calls.append('reserve')
                         return 'reserved'
                     def outcome(self, record, reservation, outcome):
-                        calls.append((reservation, outcome))
-                        raise error('uncertain audit acknowledgement')
+                        self._calls.append((reservation, outcome))
+                        raise self._error('uncertain audit acknowledgement')
                 receipt = CancellationAudit(Audit(), {'target': 'test'})
                 receipt.attempting()
                 with self.assertRaises(error):

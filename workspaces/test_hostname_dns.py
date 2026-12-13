@@ -2,8 +2,6 @@
 
 from pathlib import Path
 import ipaddress
-import json
-import random
 import struct
 import tempfile
 import unittest
@@ -26,7 +24,7 @@ from .hostname_dns import (
     TrustedResolverNegative,
     parse_dns_query,
 )
-from .hostname_mapping import HostnameMappingDenied, HostnameMappingStore
+from .hostname_mapping import HostnameMappingStore
 from .hostname_policy import compile_policy
 from .hostname_policy_binding import HostnamePolicyBindingStore
 

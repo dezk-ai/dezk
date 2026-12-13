@@ -7,7 +7,6 @@ from .firecracker import ProviderDenied
 from .hostname_egress_runtime import (
     HostnameEgressLifecycle,
     generation_context,
-    launch_mode,
     receipt,
 )
 

@@ -12,8 +12,6 @@ from scripts.test_current_database_creation import FakeFreshDatabasePreparation
 from .current_leaf_selection import current_binding, check_current_profile, select_fresh_leaf_source, validate_fresh_receipt
 from .firecracker import ProviderDenied
 from .network_observation_database import ObservationDatabaseProfile
-from .network_observation_fence import fresh_pending_path
-from .network_observation_selection import open_observation_store
 
 
 def leaf_profile(root, profile_class, *, suffix='', **extra):

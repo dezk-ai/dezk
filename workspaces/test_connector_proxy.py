@@ -339,8 +339,9 @@ class RouteProxyCases(SeparateConnectorRecords):
                 (MarksUnsent(), "Marked unsent", 0, []), (SendsThenMarks(), "Sent then marked", 1, []),
                 (SendsThrice(), "Resent after 200", 1, []), (SendsThrice(), "Sent a third time", 2, [401, 401])):
             unsent_body = rpc("tools/call", name="create_issue", arguments={"title": title})
-            marked = lambda: self.proxy(None, mcp=routes, mcp_writes=writes, credentials={"mcp": credential}).handle(
-                ProxyRequest("POST", "/mcp/tracker", (), unsent_body))
+            marked = lambda *, _credential=credential, _unsent_body=unsent_body: self.proxy(
+                None, mcp=routes, mcp_writes=writes, credentials={"mcp": _credential}).handle(
+                ProxyRequest("POST", "/mcp/tracker", (), _unsent_body))
             self.body(marked())
             (card,) = [item for item in approvals.listing(self.owner)["proposals"]
                        if item["payload"]["arguments"] == {"title": title}]
@@ -376,7 +377,8 @@ class RouteProxyCases(SeparateConnectorRecords):
         reply = FakeHTTP.reply
         FakeHTTP.reply = json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": json.dumps(
             {"issues": "Issue: Named bug (#7)\nother"})}]}}).encode()
-        named = lambda title, routes=MCPRoutes(FakeEndpoints(name_rules=rules), connect=FakeHTTP): self.body(
+        routes = MCPRoutes(FakeEndpoints(name_rules=rules), connect=FakeHTTP)
+        named = lambda title: self.body(
             self.proxy(None, mcp=routes, mcp_writes=writes).handle(ProxyRequest(
                 "POST", "/mcp/tracker", (), rpc("tools/call", name="create_issue", arguments={"title": title}))))
         card = lambda title: next(item for item in approvals.listing(self.owner)["proposals"]

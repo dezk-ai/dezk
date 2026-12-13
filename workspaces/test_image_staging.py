@@ -1,13 +1,10 @@
 """Private filesystem concurrency checks; no microVM isolation qualification."""
-from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import hashlib
-import multiprocessing
 import os
 from pathlib import Path
 import stat
 from tempfile import TemporaryDirectory
-import threading
 from unittest import TestCase
 from unittest.mock import patch
 

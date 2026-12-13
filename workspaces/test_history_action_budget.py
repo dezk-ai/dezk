@@ -36,7 +36,7 @@ class HistoryActionBudgetTests(TestCase):
                 self.assertEqual(len(result[0]['actions']) + result[0]['actions_omitted'], 64)
                 with TemporaryDirectory() as directory:
                     path = directory + '/content.sock'
-                    with serve(path, SimpleNamespace(handle=lambda request, uid: result)) as server:
+                    with serve(path, SimpleNamespace(handle=lambda request, uid, *, _result=result: _result)) as server:
                         thread = Thread(target=server.handle_request)
                         thread.start()
                         try:

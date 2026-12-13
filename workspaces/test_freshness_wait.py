@@ -1,5 +1,4 @@
 """A freshness lapse is a retryable denial, and the worker waits it out (issues 10 and 11)."""
-import socket
 import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,7 +6,7 @@ from unittest import TestCase, mock
 
 from scripts import published_model_worker
 from scripts.published_model_worker import measured_host_call
-from .service_rpc import Handler, Server, rpc
+from .service_rpc import Handler, Server
 from .firecracker import FreshnessUnavailable, ProviderDenied
 from .browser_network import guardian_denial
 

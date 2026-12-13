@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from django.test import SimpleTestCase
 
 from .firecracker import ProviderDenied
-from .network_observation_fence import ObservationSourceGuard, marker_path
+from .network_observation_fence import marker_path
 from .network_observation_selection import open_observation_store, observation_configuration
 
 

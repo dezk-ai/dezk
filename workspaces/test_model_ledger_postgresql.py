@@ -1,17 +1,14 @@
 """Real PostgreSQL model replay, namespace and budget behavior."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from pathlib import Path
 from threading import Barrier
 from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
-import os
 
 import psycopg
 from psycopg import sql
 from django.conf import settings
-from django.db import connection
 
 from .firecracker import ProviderDenied
 from testing.postgresql_test_support import counted_connections

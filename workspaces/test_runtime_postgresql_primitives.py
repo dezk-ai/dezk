@@ -1,17 +1,13 @@
 """Profile import independence and the retained shared admission objects."""
 import itertools
-from pathlib import Path
 import os
-import pickle
-import subprocess
-import sys
 import threading
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
 
-from . import (model_ledger_database, network_observation_database,
+from . import (network_observation_database,
                runtime_postgresql_primitives, runtime_postgresql_profile)
 from .firecracker import ProviderDenied
 from .hostname_state import HostnameConnectionFactory, hostname_slot_budget
@@ -136,9 +132,9 @@ class ProfilePrimitiveCompatibilityTests(ObservationProfileFixture, SimpleTestCa
             self.addCleanup(budget.close)
             held = [budget.acquire() for _ in range(2)]
             reads = itertools.count()
-            clock = SimpleNamespace(monotonic=lambda: next(reads) * 0.6, sleep=Mock())
+            clock = SimpleNamespace(monotonic=lambda *, _reads=reads: next(_reads) * 0.6, sleep=Mock())
             with patch.object(runtime_postgresql_primitives, 'time', clock), patch.object(
-                    budget.freed.condition, 'wait', side_effect=lambda *_: held and next(reads) > 3 and os.close(held.pop())):
+                    budget.freed.condition, 'wait', side_effect=lambda *_, _held=held, _reads=reads: _held and next(_reads) > 3 and os.close(_held.pop())):
                 if admitted:
                     os.close(budget.acquire())
                 else:

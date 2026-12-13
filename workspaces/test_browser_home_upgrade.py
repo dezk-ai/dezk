@@ -129,7 +129,7 @@ class BrowserHomeUpgradeTests(TestCase):
         self.assertEqual(list(target.iterdir()), [target / 'unchanged'])
 
     def test_interrupted_moves_resume_using_exact_directory_identity(self):
-        for stop_after in (0, 1, 2):
+        def check(stop_after):
             with self.subTest(stop_after=stop_after), TemporaryDirectory() as temporary:
                 layout = BrowserHomeLayout(temporary)
                 for relative in upgrade.STORES:
@@ -159,6 +159,9 @@ class BrowserHomeUpgradeTests(TestCase):
                 for relative in upgrade.STORES:
                     self.assertEqual((layout.home / relative / 'cert9.db').read_bytes(), relative.encode())
                 self.assertTrue((layout.root / upgrade.JOURNAL / 'complete').is_file())
+
+        for stop_after in (0, 1, 2):
+            check(stop_after)
 
     def test_changed_recorded_source_and_unrecorded_store_refuse_resume(self):
         old = self.layout.store('.pki/nssdb')
@@ -325,7 +328,7 @@ class BrowserHomeUpgradeTests(TestCase):
         self.assertEqual((previous / 'cert9.db').read_bytes(), b'original migrated identity')
 
     def test_target_only_resume_reflushes_both_parents_after_a_post_rename_flush_failure(self):
-        for failed_parent in ('source', 'target'):
+        def check(failed_parent):
             with self.subTest(failed_parent=failed_parent), TemporaryDirectory() as temporary:
                 layout = BrowserHomeLayout(temporary)
                 layout.store('.pki/nssdb', content=b'identity')
@@ -366,6 +369,9 @@ class BrowserHomeUpgradeTests(TestCase):
                     upgrade.prepare_home(layout.root, standalone=True)
                 self.assertEqual(events, ['source-parent', 'target-parent', 'complete'])
                 self.assertEqual((target_parent / 'nssdb/cert9.db').read_bytes(), b'identity')
+
+        for failed_parent in ('source', 'target'):
+            check(failed_parent)
 
     def test_target_only_resume_refuses_a_missing_source_parent(self):
         self.layout.store('.pki/nssdb')

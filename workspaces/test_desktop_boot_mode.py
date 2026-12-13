@@ -1,9 +1,6 @@
 """Application boot selection; no claim of live guest or browser qualification."""
-import json
 import hashlib
-import os
 from pathlib import Path
-import shlex
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch

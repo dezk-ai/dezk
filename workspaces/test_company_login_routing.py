@@ -18,8 +18,7 @@ from .firecracker import ProviderDenied
 from .model_node_policy import NodeModelPolicyAdapter
 from .node_authority import (NodeAuthorityBinding, NodeAuthorityDocument, SessionEligibility, SubjectAuthority,
                              _canonical)
-from .node_authority_runtime import (DurableNodeAuthority, NodeAuthorityReadService, NodeAuthorityRegistry,
-                                     company_binding)
+from .node_authority_runtime import (DurableNodeAuthority, NodeAuthorityReadService, NodeAuthorityRegistry)
 from .node_dispatch import NodeDispatchClient, NodeDispatchService
 from .test_node_authority import Enforcer
 

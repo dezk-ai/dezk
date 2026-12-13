@@ -75,7 +75,6 @@ _CONTENT = []
 
 def module_content_database(case):
     """One private content database for every class of this module; the bot store is real."""
-    import os
     import unittest
     from testing.service_schema_test_support import ContentServiceFixture
     if not dezk_env.get('DEZK_TEST_POSTGRESQL_CA'):
@@ -342,15 +341,15 @@ class ConfirmedAssistantRefusalTests(AssistantBrokerFixture):
                 broker.turn('trusted')
                 real_pending = self.ledger.pending_tool_reviews
 
-                def pending(grant, request):
+                def pending(grant, request, *, _proof=proof, _real_pending=real_pending):
                     row = self.ledger.records.round((self.owner['subject'], self.grant['message'], 1))
                     if row is not None and row['state'] == 'attempted':
-                        if proof == 'unavailable':
+                        if _proof == 'unavailable':
                             raise OSError('Synthetic review proof unavailable.')
-                        if proof == 'invalid':
+                        if _proof == 'invalid':
                             return None
                         return [{'call_id': str(uuid4())}]
-                    return real_pending(grant, request)
+                    return _real_pending(grant, request)
 
                 with patch.object(self.ledger, 'pending_tool_reviews', side_effect=pending):
                     result = await self.round(broker, self.request(tools=self.guest_tools()))

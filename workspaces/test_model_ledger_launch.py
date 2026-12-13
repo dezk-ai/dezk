@@ -1,7 +1,6 @@
 """Real namespace allocation, quota preservation and worker source selection."""
 from contextlib import contextmanager
 import json
-import os
 from pathlib import Path
 from unittest import skipUnless
 from unittest.mock import patch

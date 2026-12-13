@@ -79,8 +79,8 @@ class BoundStreamTests(TestCase):
         # A request that a renderer cannot take closes this connection and raises nothing.
         for error in (ValueError("nan"), RecursionError(), KeyError("x"), TypeError()):
             with self.subTest(error=error):
-                def failing():
-                    raise error
+                def failing(*, _error=error):
+                    raise _error
                     yield b""
                 self.assertNotIn(b"0\r\n\r\n", self.exchange(line + request, response=ProxyResponse(200, (), failing()))[0])
         for owner_value, generation in (({**owner, "tenant": "x"}, 1), (owner, 0), ({"tenant": owner["tenant"]}, 1)):
@@ -111,7 +111,7 @@ class BoundStreamTests(TestCase):
             with guest_outer, proxy_outer:
                 guest_outer.shutdown(socket.SHUT_WR)
                 proxy_outer.shutdown(socket.SHUT_WR)
-                relay_bound_stream(guest_inner, lambda: proxy_inner, owner, 3, deadline_seconds=5)
+                relay_bound_stream(guest_inner, lambda *, _proxy_inner=proxy_inner: _proxy_inner, owner, 3, deadline_seconds=5)
         self.assertEqual(len(os.listdir("/proc/self/fd")), before)
         unreachable, _ = socket.socketpair()
 

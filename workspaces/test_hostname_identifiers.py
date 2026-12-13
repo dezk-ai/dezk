@@ -68,8 +68,8 @@ class HostnameIdentifierTests(SimpleTestCase):
         self.assertEqual(hostname_egress_world._context(context), context)
         self.assertEqual(hostname_egress_generation_policy._context(context), context)
         self.assertEqual(hostname_egress_namespace._state(context), {'owner': owner, 'generation': 1})
-        for altered, message in (({**context, 'generation': 2}, 'service'), ({**context, 'mode': 'x'}, 'service'),
-                                 ({'mode': 'none'}, 'service'), ([], 'service')):
+        for altered, _message in (({**context, 'generation': 2}, 'service'), ({**context, 'mode': 'x'}, 'service'),
+                                  ({'mode': 'none'}, 'service'), ([], 'service')):
             with self.subTest(altered=altered):
                 with self.assertRaisesRegex(ProviderDenied, 'Invalid hostname egress service context.'):
                     hostname_egress_world._context(altered)

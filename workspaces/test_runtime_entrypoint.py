@@ -25,15 +25,12 @@ class FakeRuntimeLauncher:
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
-import signal
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
 from agent_platform_runtime import (RuntimeProfileRefused, launch_dev, main,
-                                          runtime_signals, source_runtime, start_compatible)
+                                          source_runtime)
 
 
 class NamedRuntimeTests(TestCase):

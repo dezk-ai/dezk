@@ -2,7 +2,6 @@
 from contextlib import contextmanager
 import hashlib
 import json
-import os
 from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4

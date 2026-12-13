@@ -95,7 +95,7 @@ class BrowserConsoleTests(unittest.TestCase):
                     server.bind(str(path))
                     server.listen(1)
 
-                    def respond():
+                    def respond(*, _reply=reply):
                         connection, _ = server.accept()
                         with connection:
                             with connection.makefile('rb') as source:
@@ -103,7 +103,7 @@ class BrowserConsoleTests(unittest.TestCase):
                                 connection.sendall(b'OK 5\n')
                                 self.assertEqual(json.loads(source.readline()),
                                                  {'action': 'inspect-selected'})
-                            connection.sendall(reply)
+                            connection.sendall(_reply)
 
                     thread = threading.Thread(target=respond)
                     thread.start()

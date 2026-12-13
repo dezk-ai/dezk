@@ -52,8 +52,8 @@ class AssistantRoutinesRuntimeTests(TestCase):
                 experiment = SimpleNamespace(root=root, custody_uid=os.getuid(), processes={})
                 worker = Mock()
                 worker.poll.return_value = None
-                spawn = Mock(side_effect=lambda *args, **kwargs: (root / 'assistant-routines/ready').touch(mode=0o600)
-                             or worker)
+                spawn = Mock(side_effect=lambda *args, _root=root, _worker=worker, **kwargs: (_root / 'assistant-routines/ready').touch(mode=0o600)
+                             or _worker)
                 environment = {'ADMIN_ASSISTANT_ENABLED': '1' if enabled else '0', 'ADMIN_ROUND_SOCKET': '/round.sock',
                                'SECURITY_AUDIT_SOCKET': '/null-audit.sock'}
                 with patch('subprocess.Popen', spawn), \

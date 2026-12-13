@@ -15,7 +15,7 @@ from .firecracker import ProviderDenied
 from testing.edition_test_support import as_open_edition
 from .bot_turn_loop import round_request_id
 from .model_protocol import (
-    MAX_ANSWER_BYTES, MAX_FRAME_BYTES, build_terminal_event, build_text_event,
+    MAX_FRAME_BYTES, build_terminal_event, build_text_event,
     build_tool_call_event, build_tool_result_event, build_turn_event,
 )
 
@@ -171,6 +171,15 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
                         runner_host_calls = True
                         steps = []
                         rounds = 0
+                        _call_id = call_id
+                        _wire_name = wire_name
+                        _wire_args = wire_args
+                        _data = data
+                        _first = first
+                        _frames = frames
+
+                        def __init__(self, stream):
+                            self._reader = stream
 
                         def turn(self, channel):
                             return host_turn('show file', 'show-cache')
@@ -179,30 +188,32 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
                             self.rounds += 1
                             if self.rounds == 1:
                                 await deliver(build_tool_call_event(
-                                    request['request'], 1, call_id, wire_name, wire_args, declared_tools=[wire_name]))
-                                reader.feed_data(b''.join(encoded(frame) for frame in frames))
+                                    request['request'], 1, self._call_id, self._wire_name, self._wire_args,
+                                    declared_tools=[self._wire_name]))
+                                self._reader.feed_data(b''.join(encoded(frame) for frame in self._frames))
                                 return build_terminal_event(request['request'], 1, 'tool_results_required')
                             return build_terminal_event(request['request'], 2, 'completed')
 
                         def file_show_step(self, channel, request, stage, payload):
                             assert channel == 'host-bound'
-                            assert request['call_id'] == call_id
-                            assert request['name'] == wire_name and request['arguments'] == wire_args
+                            assert request['call_id'] == self._call_id
+                            assert request['name'] == self._wire_name and request['arguments'] == self._wire_args
                             self.steps.append(stage)
                             return ({'final': False, 'next_offset': 0} if stage in ('begin', 'slides_begin') else
-                                    {'final': False, 'next_offset': len(data)} if stage in ('chunk', 'slides_chunk')
+                                    {'final': False, 'next_offset': len(self._data)} if stage in ('chunk', 'slides_chunk')
                                     else {'final': True})
 
                         def guest_file_step(self, channel, request, stage, payload, method):
                             raise AssertionError('file.show reached the workstation copy step')
 
                         def call_tool(self, channel, request):
-                            return build_tool_result_event(first['request'], 1, call_id, wire_name, '{"outcome":"shown"}',
-                                                           observed_calls=[(call_id, wire_name)])
+                            return build_tool_result_event(self._first['request'], 1, self._call_id, self._wire_name,
+                                                           '{"outcome":"shown"}',
+                                                           observed_calls=[(self._call_id, self._wire_name)])
 
                     reader, writer = asyncio.StreamReader(), Writer()
                     reader.feed_data(opening())
-                    broker = ShowBroker()
+                    broker = ShowBroker(reader)
                     self.assertEqual(await serve_turn_v2(reader, writer, broker, 'host-bound'), 'completed')
                     self.assertEqual(broker.steps, ['begin', 'chunk', *(('slides_begin', 'slides_chunk')
                                                                          if tool == 'file.show' else ()), 'finish'])
@@ -376,15 +387,15 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         for reason in ('destination-exists', 'destination-unavailable', 'write-failed'):
             with self.subTest(reason=reason):
                 outcome, finished, _, _ = await self.result_file_turn(
-                    lambda transfer, size: [{'operation': 'tool.result_file.error', 'reason': reason}])
+                    lambda transfer, size, *, _reason=reason: [{'operation': 'tool.result_file.error', 'reason': _reason}])
                 self.assertEqual((outcome, finished[-1]), ('completed', False))
 
 
     async def test_out_of_order_or_oversized_pieces_end_the_channel(self):
         for chunk in ({'offset': 5, 'limit': 10}, {'offset': 0, 'limit': 2 * 1024 * 1024}):
             with self.subTest(chunk=chunk), self.assertRaisesRegex(ProviderDenied, 'Invalid guest result file chunk'):
-                await self.result_file_turn(lambda transfer, size: [
-                    {'operation': 'tool.result_file.chunk', 'transfer': transfer, **chunk}])
+                await self.result_file_turn(lambda transfer, size, *, _chunk=chunk: [
+                    {'operation': 'tool.result_file.chunk', 'transfer': transfer, **_chunk}])
 
 
     async def test_company_plugin_frames_follow_the_turn_in_order(self):
@@ -594,11 +605,12 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         for change in ({'round': 2}, {'request': str(uuid4())}):
             class Stray(GuestCalledBroker):
                 served = []
+                _change = change
                 async def respond_v2(inner, channel, request, *, deliver):
                     await deliver(build_tool_call_event(
                         request['request'], request['round'], call_id, 'connector.mail.search',
                         {'query': 'newer_than:3d'}, declared_tools=['connector.mail.search']))
-                    inner.reader.feed_data(encoded({**tool_call, **change}))
+                    inner.reader.feed_data(encoded({**tool_call, **inner._change}))
                     return build_terminal_event(request['request'], request['round'], 'tool_results_required')
             reader, writer = asyncio.StreamReader(), Writer()
             reader.feed_data(opening([declaration]))
@@ -697,9 +709,10 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
     async def test_mismatched_or_terminal_callback_event_denies(self):
         for changed in ('request', 'terminal'):
             class Hostile(Broker):
+                _changed = changed
                 async def respond_v2(inner, channel, request, *, deliver):
                     event = (build_terminal_event(request['request'], request['round'], 'completed')
-                             if changed == 'terminal' else
+                             if inner._changed == 'terminal' else
                              build_text_event(str(uuid4()), request['round'], 'wrong request'))
                     await deliver(event)
                     return build_terminal_event(request['request'], request['round'], 'completed')
@@ -1798,16 +1811,17 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
                                       (2, 'continuation_required', False)):
             class Limited(Broker):
                 round_limit = limit
+                _final = final
 
                 async def respond_v2(inner, channel, request, *, deliver):
                     if request['round'] == 1:
                         return await Broker.respond_v2(inner, channel, request, deliver=deliver)
                     inner.calls.append(request)
-                    if final != 'continuation_required':
+                    if inner._final != 'continuation_required':
                         await deliver(build_tool_call_event(
                             request['request'], request['round'], str(uuid4()), 'terminal.run',
                             {'command': 'pwd'}, declared_tools=[inner.declaration]))
-                    return build_terminal_event(request['request'], request['round'], final,
+                    return build_terminal_event(request['request'], request['round'], inner._final,
                                                 {'input_tokens': 4, 'output_tokens': 2})
             reader, writer = asyncio.StreamReader(), Writer()
             reader.feed_data(self.opening)

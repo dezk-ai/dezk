@@ -230,7 +230,7 @@ class BotDispatchTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 prepared = []
                 with self.assertRaises(ProviderDenied):
                     self.dispatcher(policy_context=denied,
-                        prepare=lambda claim: prepared.append(claim)).dispatch(
+                        prepare=lambda claim, *, _prepared=prepared: _prepared.append(claim)).dispatch(
                             self.owner, self.cookie_digest)
                 self.assertEqual(prepared, [])
         self.assertEqual(self.launches, [])

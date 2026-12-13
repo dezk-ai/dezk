@@ -5,7 +5,6 @@ from .anthropic_model import AnthropicProfileV2
 from .denials import diagnostic, from_exception, provider_refusal, public, relabeled
 from .firecracker import ProviderDenied
 from .test_profiles import TextProfileV1, ollama_profile
-from .model_protocol import encode_context
 from .remote_llama import RemoteLlamaProfileV2
 
 

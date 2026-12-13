@@ -1,6 +1,5 @@
 """Identity reservations and per-root locks for concurrent fixtures; host-local guards only."""
 from concurrent.futures import ThreadPoolExecutor
-import json
 import os
 from pathlib import Path
 import subprocess

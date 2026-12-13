@@ -1,15 +1,11 @@
 """Packaging evidence; exclusive automated browser activation remains absent."""
-import configparser
 import hashlib
 import os
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
 from scripts.package_desktop_browser import FILES, install, installed_manifest
-from workspaces.desktop_provider import DesktopBackend
 
 
 REPOSITORY = Path(__file__).resolve().parents[1]

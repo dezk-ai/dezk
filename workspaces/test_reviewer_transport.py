@@ -158,16 +158,16 @@ class ReviewerTransportTests(TestCase):
 
     def test_substituted_response_bindings_cannot_pass(self):
         for field in ('nonce', 'content', 'statement', 'binding'):
-            def mutate(request, response):
+            def mutate(request, response, *, _field=field):
                 changed = deepcopy(request)
-                if field == 'nonce':
-                    changed[field] = str(uuid4())
-                elif field == 'content':
-                    changed[field]['destination'] = 'https://other.example/'
-                elif field == 'statement':
-                    changed[field]['version'] += 1
+                if _field == 'nonce':
+                    changed[_field] = str(uuid4())
+                elif _field == 'content':
+                    changed[_field]['destination'] = 'https://other.example/'
+                elif _field == 'statement':
+                    changed[_field]['version'] += 1
                 else:
-                    changed[field]['policy_input_digest'] = 'b' * 64
+                    changed[_field]['policy_input_digest'] = 'b' * 64
                 response['request_digest'] = _digest(changed)
             with self.subTest(field=field):
                 thread = self.serve(self.response(mutate))
@@ -194,11 +194,11 @@ class ReviewerTransportTests(TestCase):
 
     def test_duplicate_unknown_and_oversized_response_fail_closed(self):
         for raw in (b'{"schema":1,"schema":1}', b'{"unknown":true}', None):
-            def reply(connection):
+            def reply(connection, *, _raw=raw):
                 deadline = time.monotonic() + 1
                 _receive(connection, REQUEST_LIMIT, deadline)
-                connection.sendall(struct.pack('!I', RESPONSE_LIMIT + 1) if raw is None
-                                   else struct.pack('!I', len(raw)) + raw)
+                connection.sendall(struct.pack('!I', RESPONSE_LIMIT + 1) if _raw is None
+                                   else struct.pack('!I', len(_raw)) + _raw)
             with self.subTest(raw=raw):
                 thread = self.serve(reply)
                 with self.assertRaises(RequiredCheckDenied):
@@ -223,8 +223,8 @@ class ReviewerTransportTests(TestCase):
     def test_invalid_result_cannot_pass_even_with_correct_envelope(self):
         for field, value in (('mode', 'advisory'), ('decision', 'allow'),
                              ('statement_version', 3), ('request_digest', 'b' * 64)):
-            def mutate(request, response):
-                response['result'][field] = value
+            def mutate(request, response, *, _field=field, _value=value):
+                response['result'][_field] = _value
             with self.subTest(field=field):
                 thread = self.serve(self.response(mutate))
                 with self.assertRaises(RequiredCheckDenied):

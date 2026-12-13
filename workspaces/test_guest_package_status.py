@@ -1,5 +1,4 @@
 import fcntl
-import multiprocessing
 from pathlib import Path
 import tempfile
 from unittest import TestCase

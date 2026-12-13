@@ -1,5 +1,4 @@
 """Private controller fixtures; these prove application and database guards."""
-import os
 import threading
 import time
 from types import SimpleNamespace
@@ -211,7 +210,7 @@ class CurrentControllerPostgreSQLTests(ServiceDatabaseFixture, TestCase):
         """The exact replay, unknown refinement and ceiling of the policy store, a part of
         test_full_owner_epoch_store_and_role_mismatches_refuse (ADR 0217)."""
         from .controller_admission_postgresql import ControllerPolicyRecords
-        from .policy_decision import PolicyDecisionStore,compile_terminal_outcome
+        from .policy_decision import compile_terminal_outcome
         from .test_dispatch_policy_capacity import DispatchPolicyCapacityTests
         backend=PostgreSQLControllerBackend(self.connect,database_identity=self.identity,
             store=self.store,runtime_role=self.role)

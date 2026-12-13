@@ -3,8 +3,6 @@ from copy import deepcopy
 import json
 import math
 from unittest import TestCase
-from unittest.mock import patch
-from uuid import uuid4
 
 from scripts.chat_host import round_timing_line
 
@@ -12,7 +10,7 @@ from .alignment import ActionReviewer, check
 from .firecracker import ProviderDenied
 from .model_broker import ROUND_STAGE_KEYS, round_timing_checked
 from testing.model_broker_v2_fixture import (BatchTransport, ModelBrokerV2Fixture, completed,
-                                      text_event, tool_event)
+                                      text_event)
 
 
 class Clock:

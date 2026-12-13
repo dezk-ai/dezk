@@ -1,6 +1,5 @@
 """ADR 0107 slice 17b: company keys at runtime, closed custody refusals, and
 the world provisioning loop."""
-import shutil
 import sys
 from pathlib import Path
 from unittest import mock

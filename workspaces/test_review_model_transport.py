@@ -4,21 +4,19 @@ Fakes only: no live provider call. The review model's judgment is not a security
 """
 import base64
 from copy import deepcopy
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import threading
 from unittest import TestCase
 from uuid import uuid4
 
-from .alignment import ActionReviewer, RequiredCheckDenied, action_proposal, review, verify_result
+from .alignment import ActionReviewer, RequiredCheckDenied, action_proposal, verify_result
 from .key_service import KeyServiceCore
 from testing.audit_sink_test_support import open_key_store
 from .firecracker import ProviderDenied
 from .model_provider_key_runtime import ModelProviderKeyAuthority
 from .review_model import (
-    REVIEW_INSTRUCTIONS, SUPPORTED_REVIEW_MODELS, profile_digest, review_profile, review_transport,
+    SUPPORTED_REVIEW_MODELS, profile_digest, review_profile, review_transport,
 )
 from .review_model_transport import ReviewKeyResolver, review_scope
 from .reviewer_execution import GovernedReviewerEvaluator, review_token_budget

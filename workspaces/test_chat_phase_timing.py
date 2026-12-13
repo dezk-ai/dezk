@@ -2,7 +2,6 @@
 import json
 import math
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -23,7 +22,7 @@ class PhaseTimingTests(TestCase):
 
     def test_invalid_or_failed_clock_is_absent_evidence(self):
         for value in (True, 'private text', -1, math.nan, math.inf):
-            timeline = PhaseTimeline(wall=lambda: value)
+            timeline = PhaseTimeline(wall=lambda *, _value=value: _value)
             timeline.mark('dispatched')
             self.assertEqual(timeline.rows, [])
         timeline = PhaseTimeline(wall=lambda: 1 / 0)

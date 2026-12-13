@@ -68,7 +68,6 @@ class RelationAccessTests(TestCase):
 
 def assert_direct_column_equivalence(case):
     """Compare real effective grants with independent, named-column probes."""
-    import os
     from psycopg import sql
     from .runtime_postgresql_privileges import COLUMN_RIGHTS
 

@@ -8,7 +8,7 @@ import unittest
 from uuid import uuid4
 from unittest.mock import AsyncMock, patch
 
-from aiohttp import WSMsgType, web
+from aiohttp import WSMsgType, WSServerHandshakeError, web
 from aiohttp.test_utils import TestClient, TestServer
 
 from .bot_watch import BotWatch, mount_bot_watch
@@ -294,7 +294,7 @@ class BotWatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bytes(self.writer.data[-len(request):]), request)
         self.assertNotIn(b'\x04\x01', bytes(self.writer.data))
         # A second watcher for the same session is refused while one is open.
-        with self.assertRaises(Exception):
+        with self.assertRaises(WSServerHandshakeError):
             await self.client.ws_connect('/desktop/watch-ws', headers=self.headers, protocols=('binary',))
         # A republished login (new registry revision, same identity) keeps the watch.
         self.registry.publish(dict(self.record))

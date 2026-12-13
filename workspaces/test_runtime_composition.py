@@ -7,7 +7,6 @@ from contextlib import redirect_stderr
 from dataclasses import FrozenInstanceError, asdict, replace
 from io import StringIO
 from pathlib import Path, PureWindowsPath
-import os
 import sys
 from unittest import TestCase
 from unittest.mock import patch
@@ -16,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import demo_runtime
 from demo_runtime import parse_args
 from runtime_storage import selection_class, storage_fields
-from runtime_composition import (DEPLOYMENT_FIELDS, DESKTOP_RESOURCE_PROFILES, CompositionRefused,
+from runtime_composition import (DEPLOYMENT_FIELDS, CompositionRefused,
                                  Deployment, Egress, Features, RuntimeComposition, composed,
                                  dev_composition)
 from testing.edition_test_support import as_open_edition
@@ -57,8 +56,8 @@ def dev(**changes):
     return RuntimeComposition(features=Features(**features), egress=egress, **values)
 
 
-def refused(argv, *, demo_mode='start', environ={}):
-    with patch.dict('os.environ', environ, clear=True), redirect_stderr(StringIO()) as error, \
+def refused(argv, *, demo_mode='start', environ=None):
+    with patch.dict('os.environ', environ or {}, clear=True), redirect_stderr(StringIO()) as error, \
             TestCase().assertRaises(SystemExit):
         parse_args(argv, demo_mode=demo_mode)
     return error.getvalue()
@@ -82,7 +81,7 @@ class DevSelectionTests(TestCase):
         with as_open_edition():
             self.assertEqual(composed(features.values(), None, profile='dev', mode='start'), ())
         with self.assertRaises(AttributeError):
-            features.no_such_feature
+            _ = features.no_such_feature
 
 
     def test_the_edge_and_the_composition_share_one_origin_rule(self):

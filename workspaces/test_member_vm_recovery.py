@@ -246,7 +246,7 @@ class MemberVmRecoveryTests(MemberVmRecoveryFixture):
         for invalid in (-1, True, 999):
             with self.subTest(invalid=invalid):
                 with patch.object(WorkspaceAdmission, 'complete_reset',
-                        lambda queue, claim, stopped: complete(queue, claim, lambda _: invalid)):
+                        lambda queue, claim, stopped, *, _invalid=invalid: complete(queue, claim, lambda _: _invalid)):
                     with self.assertRaises(ProviderDenied):
                         self.service.execute(self.owner, self.actor, command)
                 with closing(self.host.queue()) as queue:

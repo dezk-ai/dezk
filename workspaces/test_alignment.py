@@ -1,8 +1,8 @@
 from django.test import SimpleTestCase
 
-from .alignment import (ACTION_CLASSES, ActionReviewer, RequiredCheckDenied,
-                        action_proposal, check, default_context,
-                        managed_agent_context, managed_context, review, verify_result)
+from .alignment import (ActionReviewer, RequiredCheckDenied,
+                        default_context,
+                        review, verify_result)
 
 
 class AlignmentTests(SimpleTestCase):

@@ -109,7 +109,7 @@ class TurnImageTests(ModelBrokerV2Fixture):
     async def check_workspace_turn(self, *, wrapper=None):
         from copy import deepcopy
         from types import SimpleNamespace
-        from unittest.mock import Mock, patch
+        from unittest.mock import Mock
         from uuid import uuid4
         from .anthropic_model import AnthropicProfileV2
         from testing.model_broker_v2_fixture import tool_event

@@ -1,6 +1,5 @@
 """ADR 0188 guest manage operations and the file broker that gives outcomes to the audit sink; application guards,
 not microVM qualification."""
-import json
 import os
 from pathlib import Path
 import socket
@@ -14,7 +13,6 @@ import guest.workspace_files as guest_files
 from guest.workspace_files import FileError, Files, serve_connection
 from .firecracker import Owner, ProviderDenied
 from .test_workspace_files import Audit, Authority
-from .workspace_file_contract import FileTarget
 from .workspace_files import FileChangeRefused, SocketFileChannel, WorkspaceFiles
 
 

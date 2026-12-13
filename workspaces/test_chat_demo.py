@@ -6,7 +6,6 @@ from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 import os
-import re
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory

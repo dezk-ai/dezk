@@ -2,8 +2,7 @@ import json
 from unittest import TestCase
 from uuid import uuid4
 
-from .conversation_history_tools import (ConversationHistoryToolExecutor,
-                                         conversation_history_host_tools)
+from .conversation_history_tools import (ConversationHistoryToolExecutor)
 from .firecracker import ProviderDenied
 
 

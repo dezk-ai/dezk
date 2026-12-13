@@ -1,6 +1,5 @@
 """Reviewer reservation, provider replay and accounting on real PostgreSQL."""
 from copy import deepcopy
-import os
 from pathlib import Path
 from unittest import skipUnless
 from uuid import uuid4
@@ -366,7 +365,7 @@ class ReviewerPostgreSQLTests(ReviewerPostgreSQLFixture, ReviewerRefusalCases, S
 
     @skipUnless(dezk_env.get('DEZK_NATIVE_REVIEWER_PROFILE')=='1','Separate root profile qualification.')
     def test_root_profile_opens_only_the_trusted_namespace_without_sqlite(self):
-        import json,subprocess,sys
+        import json,subprocess
         from .reviewer_database import reviewer_namespace
         self.store=reviewer_namespace(self.anchor,_digest(dict(binding=self.binding,profile=self.profile)))
         self.insert_account()

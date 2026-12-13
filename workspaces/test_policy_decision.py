@@ -277,7 +277,7 @@ class PolicyDecisionStoreTests(TestCase):
             'arguments': {'id': 'one'}, 'destination': None, 'audience': None,
             'policy_effect': 'deny', 'request': denied_request,
         })
-        denied = evaluate_policy(denied_value)
+        evaluate_policy(denied_value)
         self.store.decide(denied_request, denied_value)
         with self.assertRaisesRegex(ProviderDenied, 'cannot record an effect'):
             self.store.finish(

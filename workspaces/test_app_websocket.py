@@ -3,8 +3,8 @@
 import asyncio
 from unittest import TestCase
 
-from .app_websocket import (BINARY, CLOSE, CONTINUATION, PING, TEXT, FrameError, accept_for, encode,
-                            handshake_ok, read_message)
+from .app_websocket import (BINARY, CLOSE, CONTINUATION, PING, TEXT, FrameError, encode,
+                            read_message)
 
 
 def read(data, *args, **kwargs):

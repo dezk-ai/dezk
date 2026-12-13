@@ -1,6 +1,4 @@
-import copy
 from contextlib import nullcontext
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -28,11 +26,11 @@ class MappingAccessTests(SimpleTestCase):
         for requested, observed in ((False, 1), (True, 0), (False, 0), (True, 1), (False, None)):
             with self.subTest(requested=requested, observed=observed), TemporaryFile('rb') as device:
                 backend.close_mapping.reset_mock()
-                def status(_fd, operation, flag, _mutate):
+                def status(_fd, operation, flag, _mutate, *, _observed=observed):
                     self.assertEqual(operation, 0x125E)
-                    if observed is None:
+                    if _observed is None:
                         raise OSError('Device status unavailable.')
-                    flag[0] = observed
+                    flag[0] = _observed
                 with patch.object(Path, 'exists', return_value=False), \
                         patch.object(Path, 'open', return_value=device), \
                         patch('workspaces.encrypted_disks.fcntl.ioctl', side_effect=status):

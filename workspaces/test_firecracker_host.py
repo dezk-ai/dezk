@@ -87,14 +87,14 @@ class HostControllerReadinessTests(SimpleTestCase):
             clock = [0.0]
             console.write_text("")
 
-            def tick(_seconds, lines=lines, marker_at=marker_at):
-                clock[0] += 5.0
-                step = int(clock[0] // 5)
+            def tick(_seconds, lines=lines, marker_at=marker_at, _clock=clock):
+                _clock[0] += 5.0
+                step = int(_clock[0] // 5)
                 if step <= (lines if marker_at > 2 else 1):
                     console.write_text(console.read_text() + f"line {step}\n"
                                        + ("login:\n" if step == marker_at else ""))
             with self.subTest(lines=lines, marker_at=marker_at), \
-                    patch("workspaces.firecracker.time.monotonic", side_effect=lambda: clock[0]), \
+                    patch("workspaces.firecracker.time.monotonic", side_effect=lambda *, _clock=clock: _clock[0]), \
                     patch("workspaces.firecracker.time.sleep", side_effect=tick), \
                     self.assertLogs("workspaces.firecracker", level="WARNING") if outcome else nullcontext():
                 if outcome is None:

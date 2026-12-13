@@ -1,7 +1,5 @@
 """Closed worker-call fake for issue433; implementation follows this contract."""
 import threading
-import asyncio
-from contextvars import ContextVar
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 from typing import Protocol, TypeVar

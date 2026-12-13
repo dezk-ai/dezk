@@ -6,7 +6,6 @@ from .hostname_policy import compile_policy, decide
 from .package_egress import (
     UBUNTU_PACKAGE_HOSTS,
     apply_ubuntu_package_defaults,
-    ubuntu_package_rules,
 )
 
 

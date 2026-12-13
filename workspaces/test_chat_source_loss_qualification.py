@@ -1,6 +1,5 @@
 """Source-loss qualification orchestration with fake effects, not VM qualification."""
-from contextlib import contextmanager, redirect_stderr
-from io import StringIO
+from contextlib import contextmanager
 from pathlib import Path
 import sys
 import time
@@ -10,7 +9,6 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-import demo_runtime
 from fixture_helpers import wait_display_cleared
 import published_chat_renewal as renewal
 from workspaces.firecracker import Owner, ProviderDenied

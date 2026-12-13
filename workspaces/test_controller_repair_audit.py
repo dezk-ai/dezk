@@ -1,6 +1,5 @@
 """Repair receipt behavior under generated fixtures and the owning runtime role."""
 from contextlib import contextmanager
-import os
 from unittest import TestCase, skipUnless
 from uuid import uuid4
 

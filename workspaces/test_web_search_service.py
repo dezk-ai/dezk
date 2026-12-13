@@ -118,7 +118,7 @@ class WebSearchServiceTests(WebSearchCapFixture, TestCase):
         custody, calls = len(self.custody_calls), len(self.transport.calls)
         for reply in (False, None, 'not-a-uuid'):
             with self.subTest(reply=reply), self.assertRaises(ProviderDenied):
-                self.make(audit=lambda value: reply).handle(call, WORKER)
+                self.make(audit=lambda value, *, _reply=reply: _reply).handle(call, WORKER)
         self.assertEqual((len(self.custody_calls), len(self.transport.calls)), (custody, calls))
         for action in ('annotate', 'finish'):
             def audit(value, action=action):
@@ -231,7 +231,7 @@ class WebSearchServiceTests(WebSearchCapFixture, TestCase):
             service.handle(request, WORKER)
         original_audit = service.audit
         for reply in (False, None, 'not-a-uuid'):
-            service.audit = lambda value: reply
+            service.audit = lambda value, *, _reply=reply: _reply
             with self.assertRaises(ProviderDenied):
                 service.handle(request, WEB)
             self.assertEqual(self.custody_calls, [])
@@ -260,11 +260,11 @@ class WebSearchServiceTests(WebSearchCapFixture, TestCase):
         original = service.audit
         for action in ('annotate', 'finish'):
             for acknowledgement in ('lost', False, None):
-                def audit(value):
-                    if value['action'] == action:
-                        if acknowledgement == 'lost':
+                def audit(value, *, _action=action, _acknowledgement=acknowledgement):
+                    if value['action'] == _action:
+                        if _acknowledgement == 'lost':
                             raise ProviderDenied('Lost audit reply.')
-                        return acknowledgement
+                        return _acknowledgement
                     return original(value)
                 service.audit = audit
                 with self.assertRaises(ProviderDenied):

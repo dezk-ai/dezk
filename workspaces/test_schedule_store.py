@@ -1,7 +1,6 @@
 """Scheduled turns: every bound is the host's, and a wake is one turn."""
 from contextlib import contextmanager
 import json
-import os
 import time
 import unittest
 from unittest import skipUnless

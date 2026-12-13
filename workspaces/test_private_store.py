@@ -4,7 +4,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from .connector_service import QuotaLedger
 from .firecracker import ProviderDenied
 from .private_store import open_private_store
 

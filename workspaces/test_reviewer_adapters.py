@@ -1,8 +1,6 @@
 """Scripted composition evidence; fake effects do not qualify live transports."""
 from contextlib import contextmanager
-from copy import deepcopy
 import os
-import time
 from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
@@ -11,7 +9,6 @@ from unittest import TestCase
 from uuid import uuid4
 
 from scripts.published_reviewer_fixture import PROFILE, scripted_review
-from .alignment import action_proposal
 from .firecracker import ProviderDenied
 from .reviewer_adapters import governed_action_evaluator, required_action_reviewer
 from .reviewer_store_memory import memory_ledger

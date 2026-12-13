@@ -433,7 +433,7 @@ class AttachmentRecordStoreTests(ContentServiceFixture, TestCase):
         old = turn(91, attachments=[sent])
         turn(1, subject=f.other, attachments=[erased])
         turn(1, subject=f.other, finish=False)
-        unfinished = turn(91, finish=False)
+        turn(91, finish=False)
         kept = turn(89)
         assistant = turn(31, bot=admin)
         for conversation in (assistant[0], kept[0]):
@@ -452,8 +452,12 @@ class AttachmentRecordStoreTests(ContentServiceFixture, TestCase):
             f.store, schedules, bots, tenant=f.tenant, days=90, now=now, spool_root=self.spool.root, members=members,
             skills=skills, rooms=rooms)
         calls = []
-        spies = [patch.object(store, name, side_effect=lambda *args, name=name, call=getattr(store, name):
-                              calls.append((name, args)) or call(*args))
+
+        def spy_on(store, name):
+            call = getattr(store, name)
+            return patch.object(store, name, side_effect=lambda *args: calls.append((name, args)) or call(*args))
+
+        spies = [spy_on(store, name)
                  for store, name in ((f.store, 'notes_delete'), (bots, 'erase_member'), (schedules, 'erase_member'),
                                      (skills, 'erase_member'), (rooms, 'erase_member'))]
         for spy in spies:

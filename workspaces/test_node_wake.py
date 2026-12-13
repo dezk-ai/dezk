@@ -1,13 +1,9 @@
 """Authenticated wake signals schedule checked fetches and carry no authority."""
-import os
-from pathlib import Path
-import tempfile
 import threading
 from unittest import TestCase, mock
 
-from .service_rpc import rpc, serve
 from .firecracker import ProviderDenied
-from .node_wake import NodeWakeEvent, NodeWakeSender, NodeWakeService, NodeWakeTarget
+from .node_wake import NodeWakeSender, NodeWakeService, NodeWakeTarget
 
 
 class WakeServiceTests(TestCase):

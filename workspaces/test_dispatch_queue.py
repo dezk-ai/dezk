@@ -466,7 +466,7 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             with self.subTest(kwargs=kwargs):
                 self.allowed = allowed
                 events = []
-                values = {'attempting': lambda: events.append('attempt'), **kwargs}
+                values = {'attempting': lambda *, _events=events: _events.append('attempt'), **kwargs}
                 with patch.object(self.queue, 'workspace_lock', side_effect=AssertionError('lock entered')):
                     with self.assertRaises(ProviderDenied) as raised:
                         self.queue.cancel(self.owner, turn, **values)
@@ -513,7 +513,7 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.controller_execute('UPDATE controller_execution.turns SET diagnostic=%s WHERE store=%s AND id=%s',
                                 ('not json', self.controller_store, turn))
         self.queue.cancel(self.owner, turn, administrator=True)
-        with self.assertRaises(Exception):
+        with self.assertRaises(json.JSONDecodeError):
             self.queue.confirm_cancellation(self.owner, turn)
         self.assertIsNotNone(self.controller_execute(
             'SELECT administrator_cancellation_prior FROM controller_execution.turns WHERE store=%s AND id=%s',

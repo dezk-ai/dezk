@@ -5,7 +5,7 @@ from uuid import uuid4
 from .firecracker import ProviderDenied
 from .model_broker import PINNED_GUEST_TOOLS
 from testing.model_broker_v2_fixture import BatchTransport, ModelBrokerV2Fixture, completed, text_event, tool_event
-from .model_protocol import plugin_files_digest, validate_plugin_frame, validate_turn_event
+from .model_protocol import plugin_files_digest
 
 FILES = {'plugin.yaml': 'name: lint-report\n', '__init__.py': 'def register(ctx):\n    pass\n'}
 PARAMETERS = {'type': 'object', 'properties': {'path': {'type': 'string'}}, 'required': ['path'],
