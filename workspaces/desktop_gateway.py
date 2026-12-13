@@ -814,12 +814,15 @@ async def private_headers(request, handler):
     # uncached.
     if not (request.path.startswith('/web-assets/') and response.status == 200
             and response.headers.get('Cache-Control') == RELEASE_ASSET_CACHE):
-        response.headers['Cache-Control'] = 'no-store'
+        response.headers['Cache-Control'] = UNCACHED
     response.headers['X-Content-Type-Options'] = 'nosniff'
     return response
 
 
 RELEASE_ASSET_CACHE = 'public, max-age=31536000, immutable'
+# `no-store` alone keeps an answer out of a current browser's cache. The two other directives say the same to an
+# older cache and to a scanner that asks for all three (ZAP rule 10015, which the ADA configuration for CASA fails on).
+UNCACHED = 'no-cache, no-store, must-revalidate'
 
 
 def create_app(registry, backend, origin, cookie_name='sessionid', *, gateway_class=Gateway,

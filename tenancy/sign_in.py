@@ -147,7 +147,7 @@ def stamp(sender, request, user, **kwargs):
     """Every login starts at the most restrictive method; extension sign-in
     paths name their own method after ``login`` returns. A login that asks for
     a method this tree does not know is refused and signed out, so it never
-    becomes a password session."""
+    becomes a password session. Every login also leaves with a new session key."""
     if request is None or not hasattr(request, 'session'):
         return
     method = getattr(request, 'sign_in_method', 'password')
@@ -155,6 +155,12 @@ def stamp(sender, request, user, **kwargs):
         from django.core.exceptions import PermissionDenied
         logout(request)
         raise PermissionDenied('Unknown sign-in method.')
+    # CASA 2.3.3: Django ``login`` keeps the key of a session that is already signed in as this user. When the
+    # session still has the key that the browser sent, give it a new one, so every sign-in issues a new session key
+    # and a copy of the old session cookie stops working at once. ``sign_in_again`` does the same for its sessions.
+    key = request.session.session_key
+    if key is not None and getattr(request, 'COOKIES', {}).get(settings.SESSION_COOKIE_NAME) == key:
+        request.session.cycle_key()
     login_routed(request, user)
     now = _now()
     request.session[AUTH_AT] = now

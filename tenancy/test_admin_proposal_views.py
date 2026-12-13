@@ -71,9 +71,10 @@ class AdminProposalPageTests(TestCase):
             refused = client.post(self.url)
         self.assertEqual(refused.status_code, 403)
         self.assertFalse(CohortInvitation.objects.exists())
-        # The refusal logs its path and Django's reason.
-        self.assertEqual(logs.output, [f"WARNING:tenancy.csrf_views:CSRF refused: path={self.url} status=403 "
-                                       "reason='CSRF cookie not set.'"])
+        # The refusal logs the route words of its path and Django's reason; the link's token is not in the line.
+        self.assertEqual(logs.output, ["WARNING:tenancy.csrf_views:CSRF refused: path=/company/assistant/proposals/*/ "
+                                       "status=403 reason='CSRF cookie not set.'"])
+        self.assertNotIn(self.token, logs.output[0])
         # The refusal is marked, and the page's current token comes from csrf-token.
         self.assertEqual(refused['X-CSRF-Failure'], '1')
         answer = client.get(reverse('csrf-token'))

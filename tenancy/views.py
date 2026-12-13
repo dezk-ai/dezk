@@ -147,7 +147,7 @@ class PlatformLoginView(LoginView):
                 auth_metric_outcome(self.request,'policy_refused')
                 return self.form_invalid(form)
         if sign_in_again(self.request, user, 'password'):
-            # ADR 0098 amendment, 2026-10-07: the same member signs in again; the session stays.
+            # ADR 0098 amendment, 2026-10-07: the same member signs in again; the session data stays under a new key.
             from .activity import record_login
             record_login(self.request, 'login.reauthenticated', 'password')
             auth_metric_outcome(self.request,'success')
@@ -2348,7 +2348,12 @@ def _people_factor_reset(request):
     """ADR 0245: a security administrator resets a colleague's authenticator."""
     from . import sign_in_factor
     actor = _people_editor(request, C.SECURITY)
-    target = Membership.objects.filter(pk=request.POST.get('membership', ''), organization_id=actor.organization_id,
+    try:
+        # A value that is not an identifier names no member; the filter alone raises on it.
+        membership = UUID(request.POST.get('membership', ''))
+    except ValueError:
+        raise Http404 from None
+    target = Membership.objects.filter(pk=membership, organization_id=actor.organization_id,
                                        ).select_related('user').first()
     if target is None:
         raise Http404

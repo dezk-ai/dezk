@@ -1,8 +1,8 @@
 """A sign-in again before a sensitive change (CASA 2.4.1; owner decision of 2026-12-09, amends ADR 0098).
 
 A change of roles or ownership, an authenticator reset, an API key issue and a sign-in policy change need a sign-in
-of this session in the last ``RECENT_SECONDS``. A sign-in again keeps the session (``tenancy.sign_in.sign_in_again``)
-and restarts its sign-in time; in a tree with extensions, that time counts only with the proof cookie of the browser
+of this session in the last ``RECENT_SECONDS``. A sign-in again keeps the session data, gives the session a new key
+(``tenancy.sign_in.sign_in_again``) and restarts its sign-in time; in a tree with extensions, that time counts only with the proof cookie of the browser
 that signed in again (``tenancy.sign_in.extension_marks``). An application guard over the Django session, not a
 security boundary: it limits what a stolen open session changes.
 """
