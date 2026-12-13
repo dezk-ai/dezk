@@ -664,3 +664,18 @@ class SpeechUsage(models.Model):
     class Meta:
         app_label = "tenancy"
         constraints = [models.UniqueConstraint(fields=("day", "tenant"), name="one_speech_usage_per_company_day")]
+
+
+class SpeechReservation(models.Model):
+    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty.
+
+    Active cross-request streaming speech reservations consumed atomically on finish so duplicate finish
+    calls across workers cannot double-refund a company's daily speech allowance (ADR 0305 section 5)."""
+    request_id = models.CharField(max_length=32, primary_key=True)
+    tenant = models.UUIDField()
+    day = models.DateField()
+    seconds = models.PositiveIntegerField()
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        app_label = "tenancy"

@@ -463,20 +463,28 @@ class BootstrapTests(TestCase):
             with only(part):
                 self.assertEqual(send().status_code, 424)
             self.assertEqual(part.calls, [('reserve', 4), ('release', 4)])
-            # Streaming dictation reserves across two requests: the signed token carries the reserved UTC day so
-            # speech_stream_finish refunds unused seconds via release_day (or falls back to release).
-            from datetime import date
+            # Streaming dictation reserves across two requests: an edition's reserve_stream / release_stream tracks
+            # and consumes the reservation atomically in shared storage so duplicate finishes across workers refund once.
             from workspaces.speech_stream import MAX_STREAM_SECONDS
-            class DayAllowance(Allowance):
-                def reservation_day(self):
-                    self.calls.append(('reservation_day',))
-                    return date(2000, 1, 1)
-                def release_day(self, organization_id, seconds, day):
-                    self.calls.append(('release_day', seconds, day))
+            from . import voice_settings as vs
+            class StreamAllowance(Allowance):
+                def __init__(self, answer):
+                    super().__init__(answer)
+                    self.active = {}
+                def reserve_stream(self, organization_id, seconds, request_id, ttl_seconds):
+                    self.calls.append(('reserve_stream', seconds, ttl_seconds))
+                    if self.answer is True:
+                        self.active[request_id] = (organization_id, seconds)
+                    return self.answer
+                def release_stream(self, organization_id, request_id, unused_seconds):
+                    row = self.active.pop(request_id, None)
+                    self.calls.append(('release_stream', unused_seconds, row is not None))
+                    return row is not None
             edge = {'HTTP_X_DEZK_SPEECH_EDGE': '1'}
-            day_part = DayAllowance(True)
+            stream_part = StreamAllowance(True)
             answers.append(lambda request: {'outcome': 'succeeded', 'client_secret': 'ek_test', 'expires_at': 1800000000})
-            with only(day_part):
+            records.clear()
+            with only(stream_part):
                 started = self.client.post(reverse('speech-stream-session'), json.dumps({}),
                                            content_type='application/json', **edge)
                 self.assertEqual(started.status_code, 200)
@@ -485,13 +493,16 @@ class BootstrapTests(TestCase):
                                           'text_chars': 12, 'outcome': 'succeeded'})
                 self.assertEqual(self.client.post(reverse('speech-stream-finish'), finish_body,
                                                   content_type='application/json', **edge).status_code, 200)
+                # Simulate a duplicate finish landing on a second worker (empty per-worker cache).
+                vs._FINISHED_STREAMS.clear()
                 self.assertEqual(self.client.post(reverse('speech-stream-finish'), finish_body,
                                                   content_type='application/json', **edge).status_code, 200)
-            self.assertEqual(day_part.calls, [
-                ('reserve', MAX_STREAM_SECONDS),
-                ('reservation_day',),
-                ('release_day', MAX_STREAM_SECONDS - 3, date(2000, 1, 1)),
+            self.assertEqual(stream_part.calls, [
+                ('reserve_stream', MAX_STREAM_SECONDS, MAX_STREAM_SECONDS + 180),
+                ('release_stream', MAX_STREAM_SECONDS - 3, True),
+                ('release_stream', MAX_STREAM_SECONDS - 3, False),
             ])
+            self.assertEqual([r['outcome'] for r in records], ['reserved', 'succeeded'])
             fallback_part = Allowance(True)
             answers.append(lambda request: {'outcome': 'succeeded', 'client_secret': 'ek_test2', 'expires_at': 1800000000})
             with only(fallback_part):
