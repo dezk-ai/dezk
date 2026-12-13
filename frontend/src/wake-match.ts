@@ -83,7 +83,6 @@ function wakePatternsFor(phrase: string): {start: RegExp; mid?: RegExp} {
     const rest = rawWords.slice(1).map(escapeRegex).join('[\\s,.:;!?-]+');
     return {
       start: new RegExp(`^${LEADING_FILLER}(?:ok|okay)[\\s,.:;!?-]+${rest}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`, 'iu'),
-      mid: new RegExp(`(?<![\\p{L}\\p{N}])(?:ok|okay)[\\s,.:;!?-]+${rest}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`, 'iu'),
     };
   }
   const parts = rawWords.map(escapeRegex);

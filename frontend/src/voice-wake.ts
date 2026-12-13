@@ -113,9 +113,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
   let lastContinuousCheckAt = 0;
   let checking = false;
   let checkWasPause = false;
-  let postCheckSpeechFrames = 0;
-  let postCheckSpeechStartedAt = 0;
-  let postCheckLastSpeechAt = 0;
+  let postCheckSpeech: {seq?: number; at: number}[] = [];
   let sentFrameSeq = 0;
   let standbyFrames: {seq: number; samples: Float32Array}[] = [];
   let nextRequestId = 0;
@@ -184,9 +182,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     lastContinuousCheckAt = 0;
     checking = false;
     pendingRequestId = 0;
-    postCheckSpeechFrames = 0;
-    postCheckSpeechStartedAt = 0;
-    postCheckLastSpeechAt = 0;
+    postCheckSpeech = [];
     standbyFrames = [];
     activeWorker?.worker.postMessage({type: 'wake-clear'});
   };
@@ -264,6 +260,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     finishing = false;
     speechStream?.close();
     speechStream = null;
+    postCheckSpeech = [];
     standbyFrames = [];
     releaseAudio();
     if (activeWorker) {
@@ -285,9 +282,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     if (closed || !wakeReady || capturing || checking || !activeWorker) return;
     checking = true;
     checkWasPause = wasPause;
-    postCheckSpeechFrames = 0;
-    postCheckSpeechStartedAt = 0;
-    postCheckLastSpeechAt = 0;
+    postCheckSpeech = [];
     pendingRequestId = ++nextRequestId;
     diagChecks++;
     if (wakeCheckTimer) clearTimeout(wakeCheckTimer);
@@ -324,8 +319,16 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       if (wakeCheckTimer) { clearTimeout(wakeCheckTimer); wakeCheckTimer = 0; }
       checking = false;
       pendingRequestId = 0;
+      if (msg.aborted) {
+        postCheckSpeech = [];
+        return;
+      }
       if (msg.error) diagLastError = msg.error;
       if (msg.text && msg.text.trim()) diagLastHeard = msg.text.trim();
+      const afterSpeech = typeof msg.checkedEndSeq === 'number'
+        ? postCheckSpeech.filter(item => typeof item.seq !== 'number' || item.seq > msg.checkedEndSeq!)
+        : postCheckSpeech;
+      postCheckSpeech = [];
       if (capturing) return;
       const match = matchWakePhrase(msg.text || '', wakePhrase());
       if (match.matched) {
@@ -333,16 +336,13 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
         capturing = true;
         finishing = false;
         // If the member already paused right after the wake phrase with no remainder, capture only post-wake speech
-        // (including any words already spoken while Moonshine was decoding the wake phrase).
+        // (including any words already spoken after checkedEndSeq while Moonshine was decoding).
         const hasRemainder = match.remainder.length > 0;
         singleBreath = !checkWasPause || hasRemainder;
-        const hadPostCheckSpeech = !singleBreath && postCheckSpeechFrames > 0;
+        const hadPostCheckSpeech = !singleBreath && afterSpeech.length > 0;
         commandHeard = singleBreath || hadPostCheckSpeech;
         captureStartedAt = now;
-        captureLastSpeechAt = hadPostCheckSpeech ? postCheckLastSpeechAt : now;
-        postCheckSpeechFrames = 0;
-        postCheckSpeechStartedAt = 0;
-        postCheckLastSpeechAt = 0;
+        captureLastSpeechAt = hadPostCheckSpeech ? afterSpeech[afterSpeech.length - 1].at : now;
         previewInFlight = false;
         previewForPause = false;
         previewPauseCheckedAt = 0;
@@ -406,12 +406,6 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
           if (t - captureStartedAt >= options.maxSeconds * 1000) finishCapture();
         }, 250);
       } else if (checkWasPause) {
-        const carryFrames = postCheckSpeechFrames;
-        const carryStart = postCheckSpeechStartedAt;
-        const carryLast = postCheckLastSpeechAt;
-        postCheckSpeechFrames = 0;
-        postCheckSpeechStartedAt = 0;
-        postCheckLastSpeechAt = 0;
         if (typeof msg.checkedEndSeq === 'number') {
           activeWorker?.worker.postMessage({type: 'wake-clear', upToSeq: msg.checkedEndSeq});
           standbyFrames = standbyFrames.filter(f => f.seq > msg.checkedEndSeq!);
@@ -419,10 +413,10 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
           activeWorker?.worker.postMessage({type: 'wake-clear'});
           standbyFrames = [];
         }
-        if (carryFrames > 0) {
-          speechFrames = carryFrames;
-          speechStartedAt = carryStart;
-          lastSpeechAt = carryLast;
+        if (afterSpeech.length > 0) {
+          speechFrames = afterSpeech.length;
+          speechStartedAt = afterSpeech[0].at;
+          lastSpeechAt = afterSpeech[afterSpeech.length - 1].at;
           lastContinuousCheckAt = 0;
         } else {
           speechFrames = 0;
@@ -472,9 +466,8 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       const isSpeech = msg.neural ? msg.p >= SPEECH_PROB : msg.rms >= FALLBACK_RMS;
       if (isSpeech) {
         if (checking) {
-          if (postCheckSpeechFrames === 0) postCheckSpeechStartedAt = now;
-          postCheckSpeechFrames++;
-          postCheckLastSpeechAt = now;
+          postCheckSpeech.push({seq: msg.seq, at: now});
+          if (postCheckSpeech.length > MAX_STANDBY_STREAM_FRAMES) postCheckSpeech.shift();
         }
         if (speechFrames === 0) { speechStartedAt = now; lastContinuousCheckAt = 0; }
         speechFrames++;

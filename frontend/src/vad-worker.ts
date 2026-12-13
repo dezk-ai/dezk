@@ -58,6 +58,8 @@ let wakeDecoder: ort.InferenceSession | null = null;
 let wakeVocab: string[] | null = null;
 let wakeStandby = false;
 let wakeFrames: StoredFrame[] = [];
+let lastWakeSnapshot: StoredFrame[] = [];
+let wakeCheckInFlight = false;
 let wakeSpeechActive = false;
 let wakeLastSpeechIdx = 0;
 
@@ -86,6 +88,8 @@ function resetVad(nextSessionId: number) {
   preRoll = [];
   fallbackSeq = 0;
   wakeFrames = [];
+  lastWakeSnapshot = [];
+  wakeCheckInFlight = false;
   wakeSpeechActive = false;
   wakeLastSpeechIdx = 0;
   wakeStandby = false;
@@ -296,7 +300,11 @@ function scheduleFrameDrain(epoch: number) {
 
 async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch: number, phrase?: string) {
   await drainPendingFrames(checkEpoch, MAX_PENDING_FRAMES);
-  if (reqSessionId !== sessionId || checkEpoch !== captureEpoch) return;
+  if (reqSessionId !== sessionId) return;
+  if (checkEpoch !== captureEpoch) {
+    self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: '', aborted: true});
+    return;
+  }
   if (!wakeEncoder || !wakeDecoder || !wakeVocab || !wakeFrames.length) {
     self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: ''});
     return;
@@ -305,6 +313,7 @@ async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch:
     ? Math.min(wakeFrames.length, wakeLastSpeechIdx + WAKE_POSTROLL_FRAMES)
     : wakeFrames.length;
   const slice = wakeFrames.slice(0, endIdx);
+  lastWakeSnapshot = slice;
   const startSeq = slice[0].seq;
   const checkedEndSeq = slice[slice.length - 1].seq;
   let error = '';
@@ -321,15 +330,25 @@ async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch:
       return m.matched && m.remainder.length >= 3;
     }
     : undefined;
-  const text = await decodeFramesWithMoonshine(
-    slice.map(f => f.samples),
-    MOONSHINE_MAX_TOKENS,
-    shouldAbort,
-    onYield,
-    reason => { error = reason; },
-    shouldStop,
-  );
-  if (shouldAbort()) return;
+  wakeCheckInFlight = true;
+  let text = '';
+  try {
+    text = await decodeFramesWithMoonshine(
+      slice.map(f => f.samples),
+      MOONSHINE_MAX_TOKENS,
+      shouldAbort,
+      onYield,
+      reason => { error = reason; },
+      shouldStop,
+    );
+  } finally {
+    wakeCheckInFlight = false;
+  }
+  if (reqSessionId !== sessionId) return;
+  if (checkEpoch !== captureEpoch) {
+    self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: '', aborted: true});
+    return;
+  }
   self.postMessage({
     type: 'wake-result',
     sessionId: reqSessionId,
@@ -479,11 +498,13 @@ async function processFrame(samples: Float32Array, seq?: number): Promise<boolea
       p = Math.min(1, Math.max(0, (rms - 0.02) / 0.04));
     }
   }
+  let emittedSeq: number | undefined = typeof seq === 'number' ? seq : undefined;
   if (capturing) {
     captured.push(samples);
     capturedSamples += samples.length;
   } else {
     const frameSeq = typeof seq === 'number' ? seq : ++fallbackSeq;
+    emittedSeq = frameSeq;
     const isWakeSpeech = usedNeural ? p >= WAKE_SPEECH_PROB : rms >= WAKE_FALLBACK_RMS;
     const stored: StoredFrame = {samples, seq: frameSeq, isSpeech: isWakeSpeech};
     if (wakeStandby) {
@@ -499,21 +520,23 @@ async function processFrame(samples: Float32Array, seq?: number): Promise<boolea
       } else {
         wakeFrames.push(stored);
         if (isWakeSpeech) wakeLastSpeechIdx = wakeFrames.length;
-        else if (wakeFrames.length - wakeLastSpeechIdx >= WAKE_SILENCE_RESET_FRAMES) {
+        else if (!wakeCheckInFlight && wakeFrames.length - wakeLastSpeechIdx >= WAKE_SILENCE_RESET_FRAMES) {
           wakeSpeechActive = false;
           wakeFrames = [];
           wakeLastSpeechIdx = 0;
         }
-        if (wakeFrames.length > WAKE_MAX_FRAMES) {
-          wakeFrames.shift();
-          wakeLastSpeechIdx = Math.max(0, wakeLastSpeechIdx - 1);
+        const wakeCap = wakeCheckInFlight ? MAX_CAPTURE_PENDING_FRAMES : WAKE_MAX_FRAMES;
+        if (wakeFrames.length > wakeCap) {
+          const drop = wakeFrames.length - wakeCap;
+          wakeFrames.splice(0, drop);
+          wakeLastSpeechIdx = Math.max(0, wakeLastSpeechIdx - drop);
         }
       }
     }
     preRoll.push(stored);
     if (preRoll.length > PREROLL_FRAMES) preRoll.shift();
   }
-  self.postMessage({type: 'prob', p, rms, neural: usedNeural, sessionId});
+  self.postMessage({type: 'prob', p, rms, neural: usedNeural, sessionId, ...(typeof emittedSeq === 'number' ? {seq: emittedSeq} : {})});
   return usedNeural ? p >= CAPTURE_SPEECH_PROB : rms >= CAPTURE_FALLBACK_RMS;
 }
 
@@ -547,7 +570,14 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       if (capturing) return;
       capturing = true;
       if (message.useWakeFrames) {
-        captured = wakeFrames.map(f => f.samples);
+        // Merge the exact checked wake snapshot with every subsequent standby frame so a long
+        // single-breath utterance or slow decode never drops the start of the command.
+        const merged = lastWakeSnapshot.slice();
+        const after = merged.length > 0 ? merged[merged.length - 1].seq : -1;
+        for (const f of wakeFrames) {
+          if (f.seq > after) merged.push(f);
+        }
+        captured = merged.map(f => f.samples);
       } else if (typeof message.afterSeq === 'number') {
         const after = message.afterSeq;
         const fromWake = wakeFrames.filter(f => f.seq > after);
@@ -558,6 +588,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       capturedSamples = captured.reduce((sum, frame) => sum + frame.length, 0);
       preRoll = [];
       wakeFrames = [];
+      lastWakeSnapshot = [];
       wakeSpeechActive = false;
       wakeLastSpeechIdx = 0;
     });
@@ -574,6 +605,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       capturedSamples = 0;
       preRoll = [];
       wakeFrames = [];
+      lastWakeSnapshot = [];
       wakeSpeechActive = false;
       wakeLastSpeechIdx = 0;
       const {buffer, seconds} = encodeWav(frames, message.maxSamples);
@@ -590,6 +622,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       capturedSamples = 0;
       preRoll = [];
       wakeFrames = [];
+      lastWakeSnapshot = [];
       wakeSpeechActive = false;
       wakeLastSpeechIdx = 0;
     });
@@ -605,6 +638,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       wakeStandby = message.active;
       if (!wakeStandby) {
         wakeFrames = [];
+        lastWakeSnapshot = [];
         wakeSpeechActive = false;
         wakeLastSpeechIdx = 0;
       }
@@ -615,6 +649,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     const upToSeq = message.upToSeq;
     const clearEpoch = captureEpoch;
     queue = queue.then(async () => {
+      lastWakeSnapshot = [];
       if (typeof upToSeq === 'number') {
         await drainPendingFrames(clearEpoch, MAX_PENDING_FRAMES);
         if (clearEpoch !== captureEpoch || capturing || !wakeStandby) return;
@@ -629,6 +664,9 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
             const minStart = Math.max(0, firstSpeechAbs - WAKE_PREROLL_FRAMES);
             while (startAbs > minStart && !wakeFrames[startAbs - 1].isSpeech) startAbs--;
             wakeFrames = wakeFrames.slice(startAbs);
+            if (wakeFrames.length > WAKE_MAX_FRAMES) {
+              wakeFrames = wakeFrames.slice(-WAKE_MAX_FRAMES);
+            }
             wakeSpeechActive = true;
             let lastSpeech = 0;
             for (let i = 0; i < wakeFrames.length; i++) {

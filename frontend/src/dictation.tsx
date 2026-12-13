@@ -983,7 +983,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         setState({phase: 'recording', seconds: 0});
       },
       onTick: seconds => setState(current => current.phase === 'recording' ? {...current, seconds} : current),
-      onPreview: (preview, live) => setState(current => current.phase === 'recording' ? {...current, preview, ...(live ? {live: true} : {})} : current),
+      onPreview: (preview, live) => setState(current => current.phase === 'recording' ? {...current, preview, live: !!live} : current),
       onCommandTimeout: () => {
         if (wake.current !== session) return;
         listening.current = false;
@@ -1050,7 +1050,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         setState({phase: 'recording', seconds: 0});
       },
       onTick: seconds => setState(current => current.phase === 'recording' ? {...current, seconds} : current),
-      onPreview: (preview, live) => setState(current => current.phase === 'recording' ? {...current, preview, ...(live ? {live: true} : {})} : current),
+      onPreview: (preview, live) => setState(current => current.phase === 'recording' ? {...current, preview, live: !!live} : current),
       onClip: (blob, seconds) => {
         barge.current = null;
         listening.current = false;
