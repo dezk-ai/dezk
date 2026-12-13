@@ -937,24 +937,129 @@ class _StreamEnded(Exception):
     pass
 
 
-def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8, idle_poll_seconds=3., read_bound_seconds=30.,
-               in_flight_read_seconds=1., manual_handoff=None, attachments=None, max_member_streams=MEMBER_STREAMS,
-               typing_warmup=None, wake_listener=None, speech=None, speech_stream=None):
-    """Mount before the shell proxy; every operation requires published CSRF.
+_NO_STORE_HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
 
-    ``max_streams`` bounds the open history streams of the whole edge: a
-    single-owner world keeps the default eight; a world serving many owners
-    passes room for each signed-in page, or the pages past the bound never
-    see a turn progress and retry into the control plane instead (twenty
-    owners at one instant, exit audit row 20, 2026-09-14).
+_SHOWN_FILE_SHAPES = (
+    frozenset({'conversation', 'message', 'file'}),
+    frozenset({'attachment'}),
+    frozenset({'room', 'name'}),
+    frozenset({'room', 'name', 'post'}),
+)
 
-    ``wake_listener`` returns a connection that listens for runtime change
-    notices. While it is connected, an idle stream checks the login
-    at each tick but reads only after a notice for its member or room.
+_ACTION_SCHEMAS = {
+    'warmup': (frozenset(),),
+    'create': (frozenset(), frozenset({'bot'}), frozenset({'previous'}), frozenset({'bot', 'previous'})),
+    'submit': (
+        frozenset({'conversation', 'request', 'text'}),
+        frozenset({'conversation', 'request', 'text', 'attachments'}),
+        frozenset({'conversation', 'request', 'text', 'spoken'}),
+        frozenset({'conversation', 'request', 'text', 'attachments', 'spoken'}),
+    ),
+    'history': (frozenset({'conversation'}),),
+    'history_page': (frozenset({'conversation', 'before', 'limit'}),),
+    'shown_versions': (frozenset({'conversation', 'path'}),),
+    'conversation_files': (frozenset({'conversation'}),),
+    'stream_page': (frozenset({'conversation', 'limit'}), frozenset({'conversation', 'limit', 'since'})),
+    'cancel': (frozenset({'run'}),),
+    'stream': (frozenset({'conversation'}),),
+    'feedback': (frozenset({'conversation', 'message', 'rating', 'comment'}),),
+    'rename': (frozenset({'conversation', 'title'}),),
+    'past_conversations': (frozenset({'bot'}), frozenset({'bot', 'before'})),
+    'reopen_conversation': (frozenset({'conversation'}),),
+    'conversation_search': (frozenset({'query'}), frozenset({'query', 'cursor'})),
+    'schedules': (frozenset({'conversation'}),),
+    'schedule_cancel': (frozenset({'conversation', 'schedule'}),),
+    'schedule_pause': (frozenset({'conversation', 'schedule', 'paused'}),),
+    'schedule_preview': (frozenset({'conversation', 'schedule', 'spec', 'timezone'}),),
+    'schedule_edit': (frozenset({'conversation', 'schedule', 'revision', 'spec', 'timezone'}),),
+    'schedule_room': (
+        frozenset({'conversation', 'schedule', 'decision'}),
+        frozenset({'conversation', 'schedule', 'decision', 'digest'}),
+    ),
+    # ADR 0052: the owner's bots and the bot a conversation runs under.
+    'bots': (frozenset(),),
+    'assistant_calls': (frozenset(),),
+    'assistant_result': (frozenset({'answer'}),),
+    'assistant_unavailable': (frozenset({'call'}),),
+    'conversations': (
+        frozenset(),
+        frozenset({'before'}),
+        frozenset({'bot'}),
+        frozenset({'before', 'bot'}),
+    ),
+    'active': (frozenset(),),
+    'ensure': (frozenset(), frozenset({'bot'})),
+    'bot_create': (frozenset({'name', 'instructions'}), frozenset({'name', 'instructions', 'icon'})),
+    'bot_update': (
+        frozenset({'bot', 'name', 'instructions'}),
+        frozenset({'bot', 'name', 'instructions', 'icon'}),
+    ),
+    'bot_delete': (frozenset({'bot'}),),
+    'bot_catalog_skills': (frozenset({'bot', 'on'}),),
+    'bot_own_browser': (frozenset({'bot', 'on'}),),
+    'bot_proposal': (frozenset({'proposal'}),),
+    'bot_proposal_decide': (frozenset({'proposal', 'decision'}),),
+    'bot_share': (frozenset({'bot', 'subject'}),),
+    'bot_unshare': (frozenset({'bot', 'subject'}),),
+    'run_usage': (frozenset({'runs'}),),
+    'rooms': (frozenset(),),
+    'room_reviews': (frozenset(),),
+    'room_history': (frozenset({'room'}), frozenset({'room', 'limit'})),
+    'room_post': (
+        frozenset({'room', 'request', 'text'}),
+        frozenset({'room', 'request', 'text', 'ask'}),
+        frozenset({'room', 'request', 'text', 'asks'}),
+        frozenset({'room', 'request', 'text', 'ask', 'quote'}),
+        frozenset({'room', 'request', 'text', 'asks', 'quote'}),
+    ),
+    'room_stream': (frozenset({'room'}),),
+    'room_consent': (frozenset({'room', 'turn', 'decision'}),),
+    'room_routine': (frozenset({'room', 'routine', 'decision'}),),
+    'room_share_preview': (frozenset({'room', 'conversation', 'message'}),),
+    'room_share': (frozenset({'room', 'conversation', 'message', 'request', 'digest'}),),
+    'room_folder': (frozenset({'room'}),),
+    'room_context': (frozenset({'room', 'room_bot', 'notes'}),),
+    'room_context_file_remove': (frozenset({'room', 'room_bot', 'name'}),),
+    'conversation_bot': (frozenset({'conversation'}),),
+    'skills': (frozenset({'conversation'}),),
+    'skill_detach': (frozenset({'conversation', 'name'}),),
+    'skill_remind': (frozenset({'conversation', 'request', 'name'}),),
+    'company_skills': (frozenset(),),
+    'bot_skills': (frozenset({'bot'}),),
+    'bot_skill_select': (frozenset({'bot', 'conversation', 'name'}),),
+    'bot_skill_remove': (frozenset({'bot', 'name'}),),
+    'bot_skill_catalog_select': (
+        frozenset({'bot', 'scope', 'catalog_id', 'revision'}),
+        frozenset({'bot', 'scope', 'catalog_id', 'revision', 'replace'}),
+    ),
+    'bot_skill_catalog_remove': (frozenset({'bot', 'name'}),),
+    'bot_personal_skills': (frozenset({'bot'}),),
+    'bot_personal_select': (frozenset({'bot', 'name', 'description'}),),
+    'bot_personal_remove': (frozenset({'bot', 'name'}),),
+    'personal_skill_forget': (frozenset({'name'}),),
+    'skill_personal_attach': (frozenset({'conversation', 'name', 'description'}),),
+    'skill_personal_detach': (frozenset({'conversation', 'name'}),),
+    'skill_install_request': (frozenset({'conversation', 'request', 'identifier'}),),
+    'learn': (frozenset({'conversation', 'request', 'topic'}),),
+    'learn_draft': (frozenset({'conversation', 'draft'}),),
+    'learn_draft_close': (frozenset({'conversation', 'draft'}),),
+    'activity_state': (frozenset(), frozenset({'range'})),
+    'activity_ack': (frozenset({'owner', 'bot', 'at'}),),
+    'activity_stream': (frozenset(),),
+    'activity_stop': (frozenset({'owner', 'bot', 'since'}),),
+    'window_stream': (frozenset({'subscriptions'}),),
+}
 
-    ``speech`` sends one part of a reply's speech text to the web application's provider voice route (ADR 0305
-    slice 2, ``scripts/desktop_edge.speech_sender``) and answers its status, content type and body; None serves no
-    provider voice."""
+
+def _in_flight(turns):
+    if isinstance(turns, dict):
+        turns = turns['turns']
+    return isinstance(turns, list) and any(
+        isinstance(turn, dict) and turn.get('state') in ('queued', 'admitted', 'canceling') for turn in turns)
+
+
+def _validate_mount_options(*, max_streams, max_member_streams, manual_handoff, speech, speech_stream,
+                            idle_poll_seconds, read_bound_seconds):
     if type(max_streams) is not int or max_streams < 1:
         raise ValueError('max_streams must be a positive integer')
     if type(max_member_streams) is not int or max_member_streams < 1:
@@ -972,39 +1077,247 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
     # content service as twenty idle pages once did (ADR 0056 acceptance).
     if not (0.1 <= float(idle_poll_seconds) <= 60 and 1 <= float(read_bound_seconds) <= 600):
         raise ValueError('idle_poll_seconds and read_bound_seconds out of range')
-    idle_poll_seconds, read_bound_seconds = float(idle_poll_seconds), float(read_bound_seconds)
-    hub = WakeHub() if wake_listener is not None else None
-    # docs/editions.md (amendment of 2026-11-26): the extension's chat actions, or none in the open edition. An entry
-    # with request shapes is an edge action; an entry with file shapes is a file read of /chat/files.
-    from .extensions import registry
-    extension_entries = registry('chat_actions').entries()
-    extension_actions = {entry['name']: entry for entry in extension_entries if entry['schema']}
-    extension_files = tuple(entry for entry in extension_entries if entry.get('file_schema'))
-    resume_codec = _ResumeTokenCodec()
-    resume_token = resume_codec.encode
-    resume_checked = resume_codec.checked
-    streams, member_streams = 0, {}
-    # Tail reads (the newest two turns) while a turn is in flight, shared by
-    # every stream of this edge. Each read still releases the conversation key
-    # from the key source, about 60 ms of the serial content service (chat UI
-    # performance review, 2026-10-09), so the edge as a whole takes at most
-    # TAIL_READS_PER_SECOND; a stream refused a token keeps the one-second
-    # full-page pace.
-    take_tail_read = _TailReadLimiter().take
-    origins = allowed_origins(origin)
-    from .rate_limit import TokenBuckets
-    from .typing_warmup_contract import WARMUP_SECONDS, WARMUP_STATES
-    warmup_limits = TokenBuckets(1 / WARMUP_SECONDS, 1)
-    StreamReads = _StreamReads
+    return float(idle_poll_seconds), float(read_bound_seconds)
 
-    def release_stream(member):
-        nonlocal streams
-        streams -= 1
-        member_streams[member] -= 1
-        if not member_streams[member]:
-            del member_streams[member]
 
-    def refused(request, reason, detail=''):
+class _ConversationPoller:
+    """A conversation's history. The signature poll is cheap for one page and
+    a serial host service's whole second for forty of them: twenty pages at half
+    a second starved every submit behind them (exit audit row 20, 2026-09-14).
+    A page polls fast only while its conversation has a turn in flight; idle
+    pages poll every ``idle_poll_seconds``."""
+    repeat = False
+    capability = 'stream_page'
+    key = owner = resume = None
+    pending = False
+
+    def __init__(self, edge, cookie, conversation, limit=None, *, reads, since=None):
+        self._edge = edge
+        self.reads, self.since = reads, edge.resume_codec.checked(since)
+        self.cookie, self.conversation, self.paged = cookie, conversation, limit is not None
+        self.reader = edge.coordinator.gateway.history_page if self.paged else edge.coordinator.gateway.history
+        self.values = ({'conversation': conversation, 'before': None, 'limit': limit} if self.paged
+                       else {'conversation': conversation})
+        self.interval, self.index, self.first = TAIL_READ_SECONDS, -1, None
+        self.signature, self.last_read, self.last_tail = None, 0., -TAIL_READ_SECONDS
+
+    def token(self, signature):
+        # Only a paged stream takes a resume token; the full stream keeps its frames.
+        return self._edge.resume_codec.encode(self.owner, self.values, signature) if self.paged else None
+
+    async def open(self):
+        # The signature first: a read after it shows at least that state.
+        try:
+            self.signature = await self.reads.call(self._edge.coordinator.changes, self.cookie, self.conversation)
+        except (ProviderDenied, OSError, ValueError, sqlite3.Error, TimeoutError):
+            self.signature = object()
+        token = self.token(self.signature)
+        if token is not None and self.since is not None and hmac.compare_digest(token, self.since):
+            # The page holds this state already: a reconnect costs no history read.
+            self.active = any(state in ('queued', 'admitted', 'canceling') for _, state in self.signature[1])
+            return
+        # Fetch before preparing so missing/foreign objects have the same
+        # response. Each subsequent snapshot rechecks authority.
+        self.first = await self.reads.call(self.reader, self.cookie, **self.values)
+        self.active = _in_flight(self.first)
+        self.resume = token
+
+    async def tick(self, tick_source, elapsed, quiet=False):
+        self.index += 1
+        if self.index == 0:
+            # open read the signature just before its history read, or the
+            # page proved it holds that state.
+            result, self.first = self.first, None
+            self.last_read = elapsed
+            self.interval = TAIL_READ_SECONDS if self.active else self._edge.idle_poll_seconds
+            return result
+        if quiet:
+            # No notice since the last read and no turn in flight.
+            return None
+        # Every history read releases the conversation key from its key source,
+        # about a second of the single-threaded content service; poll the
+        # cheap change signature instead and read only when it moved, or
+        # every thirty seconds as a bound on any missed signal. Twenty
+        # idle pages at ten seconds wanted two reads a second and starved
+        # every submit behind them (exit audit row 20, 2026-09-14).
+        # A signature the host cannot answer is not the end of the
+        # stream: history is authoritative and decides that below.
+        try:
+            # The identity this tick's authenticate resolved: one
+            # login lookup per tick, and revocation still ends the
+            # stream at the next tick.
+            current = await self.reads.call(self._edge.coordinator.changes, self.cookie, self.conversation, tick_source)
+        except (ProviderDenied, OSError, ValueError, sqlite3.Error, TimeoutError):
+            current = object()
+        # While a turn is in flight the signature moves with every
+        # appended chunk and each read releases the conversation key
+        # again (about fifteen of a mail turn's forty resolutions,
+        # 2026-09-21): reads are spaced at least ``in_flight_read_seconds``
+        # apart, and the next poll after that catches up.
+        if (self.paged and self.active and current != self.signature
+                and elapsed - self.last_tail >= TAIL_READ_SECONDS and self._edge.take_tail_read()):
+            # The answer as it is written: only the newest turns,
+            # which the page merges by message. If the in-flight
+            # turn is not among them, the full page follows.
+            result = await self.reads.call(self.reader, self.cookie, **{**self.values, 'limit': 2})
+            if _in_flight(result):
+                self.signature, self.last_tail = current, elapsed
+            else:
+                result = await self.reads.call(self.reader, self.cookie, **self.values)
+                self.signature, self.last_read = current, elapsed
+                self.resume = self.token(current)
+        elif (current != self.signature and elapsed - self.last_read >= self._edge.in_flight_read_seconds) \
+                or elapsed - self.last_read >= self._edge.read_bound_seconds:
+            result = await self.reads.call(self.reader, self.cookie, **self.values)
+            self.signature, self.last_read = current, elapsed
+            self.resume = self.token(current)
+        else:
+            result = None
+        # A change seen inside the read spacing is read at the next tick.
+        self.pending = current != self.signature
+        if result is not None:
+            self.active = _in_flight(result)
+            self.interval = TAIL_READ_SECONDS if self.active else self._edge.idle_poll_seconds
+        elif self.pending:
+            self.interval = TAIL_READ_SECONDS
+        return result
+
+
+class _ActivityPoller:
+    """ADR 0178: the company activity view. A lost standing ends it; a running
+    bot is re-read every half second, an idle company every three."""
+    repeat = True
+    capability = 'activity_stream'
+    key = resume = None
+    active = pending = False
+
+    def __init__(self, edge, cookie, *, reads):
+        self._edge = edge
+        self.reads = reads
+        self.cookie, self.interval, self.result = cookie, .5, None
+
+    async def open(self):
+        self.result = await self.reads.call(self._edge.coordinator.activity_state, self.cookie)
+
+    async def tick(self, tick_source, elapsed, quiet=False):
+        result, self.result = self.result, None
+        if result is None:
+            try:
+                # The identity this tick's authenticate resolved: the read makes
+                # no login lookup before it, only its own check after.
+                result = await self.reads.call(self._edge.coordinator.activity_state, self.cookie, None, tick_source)
+            except ProviderDenied:
+                raise _StreamEnded() from None
+            except (OSError, ValueError, sqlite3.Error, TimeoutError):
+                result = None
+        busy = result is not None and any(bot.get('state') == 'running' for bot in result.get('bots', ()))
+        self.interval = .5 if busy else 3.
+        return result
+
+
+class _RoomPoller:
+    """ADR 0133: a room thread, re-read when its change signature moves."""
+    repeat = False
+    capability = 'room_stream'
+    key = resume = None
+    active = pending = False
+
+    def __init__(self, edge, cookie, room, *, reads):
+        self._edge = edge
+        self.reads = reads
+        self.cookie, self.room, self.interval = cookie, room, 1.5
+        self.reader, self.result, self.last_read = edge.coordinator.gateway.room_history, None, 0.
+
+    async def open(self):
+        self.signature = await self.reads.call(self._edge.coordinator.room_changes, self.cookie, self.room)
+        self.result = await self.reads.call(self.reader, self.cookie, self.room)
+
+    async def tick(self, tick_source, elapsed, quiet=False):
+        result, self.result = self.result, None
+        if result is None and not quiet:
+            try:
+                current = await self.reads.call(self._edge.coordinator.room_changes, self.cookie, self.room)
+            except (ProviderDenied, OSError, ValueError, sqlite3.Error, TimeoutError):
+                current = object()
+            if current != self.signature or elapsed - self.last_read >= self._edge.read_bound_seconds:
+                result = await self.reads.call(self.reader, self.cookie, self.room)
+                self.signature, self.last_read = current, elapsed
+        return result
+
+
+class _ChatEdgeContext:
+    """Shared state, authentication, request parsing, and capacity limits for one mounted chat edge."""
+
+    def __init__(self, coordinator, origin, *, cookie_name, max_streams, idle_poll_seconds, read_bound_seconds,
+                 in_flight_read_seconds, manual_handoff, attachments, max_member_streams, typing_warmup, hub,
+                 speech, speech_stream):
+        # docs/editions.md (amendment of 2026-11-26): the extension's chat actions, or none in the open edition. An
+        # entry with request shapes is an edge action; an entry with file shapes is a file read of /chat/files.
+        from .extensions import registry
+        from .rate_limit import TokenBuckets
+        from .typing_warmup_contract import WARMUP_SECONDS, WARMUP_STATES
+
+        self.coordinator = coordinator
+        self.cookie_name = cookie_name
+        self.max_streams = max_streams
+        self.max_member_streams = max_member_streams
+        self.idle_poll_seconds = idle_poll_seconds
+        self.read_bound_seconds = read_bound_seconds
+        self.in_flight_read_seconds = in_flight_read_seconds
+        self.manual_handoff = manual_handoff
+        self.attachments = attachments
+        self.typing_warmup = typing_warmup
+        self.hub = hub
+        self.speech = speech
+        self.speech_stream = speech_stream
+
+        extension_entries = registry('chat_actions').entries()
+        self.extension_actions = {entry['name']: entry for entry in extension_entries if entry['schema']}
+        self.extension_files = tuple(entry for entry in extension_entries if entry.get('file_schema'))
+        self.resume_codec = _ResumeTokenCodec()
+        self.streams = 0
+        self.member_streams = {}
+        # Tail reads (the newest two turns) while a turn is in flight, shared by
+        # every stream of this edge. Each read still releases the conversation key
+        # from the key source, about 60 ms of the serial content service (chat UI
+        # performance review, 2026-10-09), so the edge as a whole takes at most
+        # TAIL_READS_PER_SECOND; a stream refused a token keeps the one-second
+        # full-page pace.
+        self.take_tail_read = _TailReadLimiter().take
+        self.origins = allowed_origins(origin)
+        self.warmup_limits = TokenBuckets(1 / WARMUP_SECONDS, 1)
+        self.warmup_states = WARMUP_STATES
+        # One upload at a time per member, in this web process that every company shares. Each holds its
+        # body and its sealed copy in memory, so a member with many parallel uploads held gigabytes.
+        self.uploading = set()
+        self.active_speech_streams = set()
+
+    def reserve_stream(self, member, headers):
+        # ADR 0178: the bound is per member as well as per edge, so one
+        # member's windows cannot take every stream of the edge.
+        if self.streams >= self.max_streams or self.member_streams.get(member, 0) >= self.max_member_streams:
+            raise web.HTTPServiceUnavailable(headers=headers)
+        self.streams += 1
+        self.member_streams[member] = self.member_streams.get(member, 0) + 1
+        return member
+
+    def release_stream(self, member):
+        self.streams -= 1
+        self.member_streams[member] -= 1
+        if not self.member_streams[member]:
+            del self.member_streams[member]
+
+    def cleanup_stream_reservation(self, reserved, reads):
+        if reserved is None:
+            return
+        if reads.pending:
+            # End the response now, but retain capacity for unfinished reads.
+            asyncio.gather(*tuple(reads.pending), return_exceptions=True).add_done_callback(
+                lambda done, member=reserved: self.release_stream(member))
+        else:
+            self.release_stream(reserved)
+
+    def refused(self, request, reason, detail=''):
         # Each refusal logs one line with its closed reason, so a
         # 403 that a page keeps getting is explainable. Never the cookie, a
         # token or the body; the answer itself stays the same plain 403.
@@ -1012,16 +1325,16 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
                                             request.path[:80], reason, detail)
         return web.HTTPForbidden()
 
-    async def authenticate(request, reads=None):
+    async def authenticate(self, request, reads=None):
         origin = request.headers.get('Origin')
-        if origin not in origins:
-            raise refused(request, 'origin', f' origin={(origin or "")[:80]!r}')
+        if origin not in self.origins:
+            raise self.refused(request, 'origin', f' origin={(origin or "")[:80]!r}')
         if request.query_string:
-            raise refused(request, 'query')
-        cookie = request.cookies.get(cookie_name)
+            raise self.refused(request, 'query')
+        cookie = request.cookies.get(self.cookie_name)
         try:
             call = database_task if reads is None else reads.call
-            source = await call(coordinator.identity, cookie)
+            source = await call(self.coordinator.identity, cookie)
             csrf, sent = source.get('csrf'), request.headers.get('X-CSRFToken', '')
             if type(csrf) is not str or not csrf:
                 reason = 'csrf-unpublished'
@@ -1041,12 +1354,12 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
                     'phase': getattr(exc, 'rpc_phase', None), 'class': getattr(exc, 'rpc_error_class', None),
                     'code': diagnostic.get('code') if isinstance(diagnostic, dict) else None}
             retry = isinstance(exc, FreshnessUnavailable) or getattr(exc, 'retryable', False) is True
-            raise refused(request, 'login', f' error={type(exc).__name__}: {str(exc)[:160]!r}'
-                          + ''.join(f' {name}={str(value)[:64]}' for name, value in host.items() if value is not None)
-                          + f' retry={retry}' + login_tag(cookie)) from None
-        raise refused(request, reason, login_tag(cookie))
+            raise self.refused(request, 'login', f' error={type(exc).__name__}: {str(exc)[:160]!r}'
+                               + ''.join(f' {name}={str(value)[:64]}' for name, value in host.items() if value is not None)
+                               + f' retry={retry}' + login_tag(cookie)) from None
+        raise self.refused(request, reason, login_tag(cookie))
 
-    async def body(request, fields):
+    async def body(self, request, fields):
         if request.content_type != 'application/json':
             raise web.HTTPBadRequest()
         try:
@@ -1060,177 +1373,41 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
             raise web.HTTPBadRequest()
         return value
 
-    # ADR 0178: each update a page follows is a poller with its own pace. A
-    # stream runs one poller, as the page asked before; a window stream runs
-    # several, so a window holds one stream whatever its number of panes.
-    StreamEnded = _StreamEnded
+    @asynccontextmanager
+    async def one_upload(self, request, source, limit, headers):
+        member = (source['owner']['tenant'], source['owner']['subject'])
+        if member in self.uploading:
+            raise web.HTTPTooManyRequests(headers={**headers, 'Retry-After': '1'},
+                                          text='Another upload of yours is in progress. Try again when it ends.')
+        if request.content_length is not None and request.content_length > limit:
+            raise web.HTTPRequestEntityTooLarge(max_size=limit, actual_size=request.content_length, headers=headers)
+        self.uploading.add(member)
+        try:
+            yield
+        finally:
+            self.uploading.discard(member)
 
-    def in_flight(turns):
-        if isinstance(turns, dict):
-            turns = turns['turns']
-        return isinstance(turns, list) and any(
-            isinstance(turn, dict) and turn.get('state') in ('queued', 'admitted', 'canceling') for turn in turns)
+    async def upload_body(self, request, limit, headers):
+        """The request body, refused over `limit` or when it takes more than UPLOAD_SECONDS."""
+        data = bytearray()
+        try:
+            async with asyncio.timeout(UPLOAD_SECONDS):
+                async for chunk in request.content.iter_chunked(65536):
+                    data += chunk
+                    if len(data) > limit:
+                        raise web.HTTPRequestEntityTooLarge(max_size=limit, actual_size=len(data), headers=headers)
+        except TimeoutError:
+            raise web.HTTPRequestTimeout(headers=headers, text='The upload took too long.') from None
+        return bytes(data)
 
-    class ConversationPoller:
-        """A conversation's history. The signature poll is cheap for one page and
-        a serial host service's whole second for forty of them: twenty pages at half
-        a second starved every submit behind them (exit audit row 20, 2026-09-14).
-        A page polls fast only while its conversation has a turn in flight; idle
-        pages poll every ``idle_poll_seconds``."""
-        repeat = False
-        capability = 'stream_page'
-        key = owner = resume = None
-        pending = False
 
-        def __init__(self, cookie, conversation, limit=None, *, reads, since=None):
-            self.reads, self.since = reads, resume_checked(since)
-            self.cookie, self.conversation, self.paged = cookie, conversation, limit is not None
-            self.reader = coordinator.gateway.history_page if self.paged else coordinator.gateway.history
-            self.values = ({'conversation': conversation, 'before': None, 'limit': limit} if self.paged
-                           else {'conversation': conversation})
-            self.interval, self.index, self.first = TAIL_READ_SECONDS, -1, None
-            self.signature, self.last_read, self.last_tail = None, 0., -TAIL_READ_SECONDS
+class _ChatStreamHandler:
+    """SSE poller lifecycle, wake-notice framing, and tick orchestration for chat streams."""
 
-        def token(self, signature):
-            # Only a paged stream takes a resume token; the full stream keeps its frames.
-            return resume_token(self.owner, self.values, signature) if self.paged else None
+    def __init__(self, edge):
+        self._edge = edge
 
-        async def open(self):
-            # The signature first: a read after it shows at least that state.
-            try:
-                self.signature = await self.reads.call(coordinator.changes, self.cookie, self.conversation)
-            except (ProviderDenied, OSError, ValueError, sqlite3.Error, TimeoutError):
-                self.signature = object()
-            token = self.token(self.signature)
-            if token is not None and self.since is not None and hmac.compare_digest(token, self.since):
-                # The page holds this state already: a reconnect costs no history read.
-                self.active = any(state in ('queued', 'admitted', 'canceling') for _, state in self.signature[1])
-                return
-            # Fetch before preparing so missing/foreign objects have the same
-            # response. Each subsequent snapshot rechecks authority.
-            self.first = await self.reads.call(self.reader, self.cookie, **self.values)
-            self.active = in_flight(self.first)
-            self.resume = token
-
-        async def tick(self, tick_source, elapsed, quiet=False):
-            self.index += 1
-            if self.index == 0:
-                # open read the signature just before its history read, or the
-                # page proved it holds that state.
-                result, self.first = self.first, None
-                self.last_read = elapsed
-                self.interval = TAIL_READ_SECONDS if self.active else idle_poll_seconds
-                return result
-            if quiet:
-                # No notice since the last read and no turn in flight.
-                return None
-            # Every history read releases the conversation key from its key source,
-            # about a second of the single-threaded content service; poll the
-            # cheap change signature instead and read only when it moved, or
-            # every thirty seconds as a bound on any missed signal. Twenty
-            # idle pages at ten seconds wanted two reads a second and starved
-            # every submit behind them (exit audit row 20, 2026-09-14).
-            # A signature the host cannot answer is not the end of the
-            # stream: history is authoritative and decides that below.
-            try:
-                # The identity this tick's authenticate resolved: one
-                # login lookup per tick, and revocation still ends the
-                # stream at the next tick.
-                current = await self.reads.call(coordinator.changes, self.cookie, self.conversation, tick_source)
-            except (ProviderDenied, OSError, ValueError, sqlite3.Error, TimeoutError):
-                current = object()
-            # While a turn is in flight the signature moves with every
-            # appended chunk and each read releases the conversation key
-            # again (about fifteen of a mail turn's forty resolutions,
-            # 2026-09-21): reads are spaced at least ``in_flight_read_seconds``
-            # apart, and the next poll after that catches up.
-            if (self.paged and self.active and current != self.signature
-                    and elapsed - self.last_tail >= TAIL_READ_SECONDS and take_tail_read()):
-                # The answer as it is written: only the newest turns,
-                # which the page merges by message. If the in-flight
-                # turn is not among them, the full page follows.
-                result = await self.reads.call(self.reader, self.cookie, **{**self.values, 'limit': 2})
-                if in_flight(result):
-                    self.signature, self.last_tail = current, elapsed
-                else:
-                    result = await self.reads.call(self.reader, self.cookie, **self.values)
-                    self.signature, self.last_read = current, elapsed
-                    self.resume = self.token(current)
-            elif (current != self.signature and elapsed - self.last_read >= in_flight_read_seconds) \
-                    or elapsed - self.last_read >= read_bound_seconds:
-                result = await self.reads.call(self.reader, self.cookie, **self.values)
-                self.signature, self.last_read = current, elapsed
-                self.resume = self.token(current)
-            else:
-                result = None
-            # A change seen inside the read spacing is read at the next tick.
-            self.pending = current != self.signature
-            if result is not None:
-                self.active = in_flight(result)
-                self.interval = TAIL_READ_SECONDS if self.active else idle_poll_seconds
-            elif self.pending:
-                self.interval = TAIL_READ_SECONDS
-            return result
-
-    class ActivityPoller:
-        """ADR 0178: the company activity view. A lost standing ends it; a running
-        bot is re-read every half second, an idle company every three."""
-        repeat = True
-        capability = 'activity_stream'
-        key = resume = None
-        active = pending = False
-
-        def __init__(self, cookie, *, reads):
-            self.reads = reads
-            self.cookie, self.interval, self.result = cookie, .5, None
-
-        async def open(self):
-            self.result = await self.reads.call(coordinator.activity_state, self.cookie)
-
-        async def tick(self, tick_source, elapsed, quiet=False):
-            result, self.result = self.result, None
-            if result is None:
-                try:
-                    # The identity this tick's authenticate resolved: the read makes
-                    # no login lookup before it, only its own check after.
-                    result = await self.reads.call(coordinator.activity_state, self.cookie, None, tick_source)
-                except ProviderDenied:
-                    raise StreamEnded() from None
-                except (OSError, ValueError, sqlite3.Error, TimeoutError):
-                    result = None
-            busy = result is not None and any(bot.get('state') == 'running' for bot in result.get('bots', ()))
-            self.interval = .5 if busy else 3.
-            return result
-
-    class RoomPoller:
-        """ADR 0133: a room thread, re-read when its change signature moves."""
-        repeat = False
-        capability = 'room_stream'
-        key = resume = None
-        active = pending = False
-
-        def __init__(self, cookie, room, *, reads):
-            self.reads = reads
-            self.cookie, self.room, self.interval = cookie, room, 1.5
-            self.reader, self.result, self.last_read = coordinator.gateway.room_history, None, 0.
-
-        async def open(self):
-            self.signature = await self.reads.call(coordinator.room_changes, self.cookie, self.room)
-            self.result = await self.reads.call(self.reader, self.cookie, self.room)
-
-        async def tick(self, tick_source, elapsed, quiet=False):
-            result, self.result = self.result, None
-            if result is None and not quiet:
-                try:
-                    current = await self.reads.call(coordinator.room_changes, self.cookie, self.room)
-                except (ProviderDenied, OSError, ValueError, sqlite3.Error, TimeoutError):
-                    current = object()
-                if current != self.signature or elapsed - self.last_read >= read_bound_seconds:
-                    result = await self.reads.call(self.reader, self.cookie, self.room)
-                    self.signature, self.last_read = current, elapsed
-            return result
-
-    def window_pollers(cookie, subscriptions, reads):
+    def window_pollers(self, cookie, subscriptions, reads):
         """ADR 0178: a window's subscriptions, a closed shape: up to six, each a
         conversation (with an optional page limit), a room, or the activity view."""
         from .history_paging import history_window
@@ -1244,13 +1421,13 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
                     identifier(item['conversation'])
                     if 'limit' in item:
                         history_window(None, item['limit'])
-                    key, poller = 'conversation:' + item['conversation'], ConversationPoller(
-                        cookie, item['conversation'], item.get('limit'), reads=reads, since=item.get('since'))
+                    key, poller = 'conversation:' + item['conversation'], _ConversationPoller(
+                        self._edge, cookie, item['conversation'], item.get('limit'), reads=reads, since=item.get('since'))
                 elif type(item) is dict and set(item) == {'room'}:
                     identifier(item['room'])
-                    key, poller = 'room:' + item['room'], RoomPoller(cookie, item['room'], reads=reads)
+                    key, poller = 'room:' + item['room'], _RoomPoller(self._edge, cookie, item['room'], reads=reads)
                 elif item == {'activity': True}:
-                    key, poller = 'activity', ActivityPoller(cookie, reads=reads)
+                    key, poller = 'activity', _ActivityPoller(self._edge, cookie, reads=reads)
                 else:
                     raise ValueError('Invalid subscription.')
                 if key in pollers:
@@ -1260,11 +1437,119 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
             raise web.HTTPBadRequest() from None
         return pollers
 
-    def stream_lifetime(pollers):
+    def stream_lifetime(self, pollers):
+        hub = self._edge.hub
         return (PUSHED_STREAM_LIFETIME_SECONDS if hub is not None and hub.healthy
                 and all(poller.key is not None for poller in pollers.values()) else STREAM_LIFETIME_SECONDS)
 
-    async def run_stream(request, pollers, response, keyed, reads, lifetime):
+    async def build_pollers(self, action, cookie, source, values, reads, headers):
+        if action == 'window_stream':
+            pollers = self.window_pollers(cookie, values['subscriptions'], reads)
+            for capability in sorted({poller.capability for poller in pollers.values()}):
+                await database_task(self._edge.coordinator.admit, source, ADMISSION_CAPABILITIES[capability])
+            return pollers
+        try:
+            self._edge.resume_codec.checked(values.get('since'))
+        except ValueError:
+            raise web.HTTPBadRequest(headers=headers) from None
+        if action in ('stream', 'stream_page'):
+            poller = _ConversationPoller(
+                self._edge, cookie, values['conversation'], values.get('limit'), reads=reads, since=values.get('since'))
+        elif action == 'room_stream':
+            poller = _RoomPoller(self._edge, cookie, values['room'], reads=reads)
+        else:
+            poller = _ActivityPoller(self._edge, cookie, reads=reads)
+        return {action: poller}
+
+    def _collect_notices(self, follow, elapsed, pushing, pushing_account, member, accounts, frames):
+        hub = self._edge.hub
+        fired = follow.take() if follow is not None else set()
+        # A stream that opens after a dropped one says what changed in the
+        # gap, so a reconnect costs the page no read.
+        if not elapsed and follow is not None and hub.healthy:
+            fired |= {key for key in follow.keys if hub.changed_recently(key)}
+        if (follow is not None and hub.healthy) != pushing:
+            pushing = not pushing
+            frames.append(b': push\n\n' if pushing else b': poll\n\n')
+        if (follow is not None and hub.control_live()) != pushing_account:
+            pushing_account = not pushing_account
+            frames.append(b': push account\n\n' if pushing_account else b': poll account\n\n')
+        if member in fired:
+            frames.append(b': changed\n\n')
+        # One comment a topic, with its nearest scope: a member notice reads at
+        # once. Every scope at once is a wake of every key: spread it.
+        scopes = {}
+        for topic, scope in (accounts[key] for key in fired if key in accounts):
+            scopes.setdefault(topic, set()).add(scope)
+        for topic, found in sorted(scopes.items()):
+            scope = 'platform' if len(found) == 3 else min(found, key=('member', 'company', 'platform').index)
+            frames.append(f': account {topic} {scope}\n\n'.encode())
+        return fired, pushing, pushing_account
+
+    async def _tick_pollers(self, pollers, due, previous, tick_source, elapsed, follow, fired, keyed, frames):
+        hub = self._edge.hub
+        ticked = set()
+        for key, poller in list(pollers.items()):
+            if due[key] > elapsed + 1e-6 and poller.key not in fired:
+                continue
+            # With the listener connected, a poller of an idle
+            # page reads nothing until a notice names its member or room.
+            quiet = (follow is not None and hub.healthy and poller.key is not None
+                     and poller.key not in fired and not poller.active and not poller.pending)
+            try:
+                result = await poller.tick(tick_source, elapsed, quiet)
+            except _StreamEnded:
+                if not keyed:
+                    return None
+                result = _StreamEnded
+            except (ProviderDenied, OSError, ValueError, sqlite3.Error, TimeoutError):
+                if not keyed:
+                    raise
+                result = _StreamEnded
+            if result is _StreamEnded:
+                del pollers[key], due[key]
+                frames.append(('data: {"key":' + json.dumps(key) + ',"ended":true}\n\n').encode())
+                continue
+            due[key] = elapsed + poller.interval
+            ticked.add(key)
+            if not keyed:
+                if poller.repeat:
+                    frames.append(('data: ' + json.dumps(result, separators=(',', ':')) + '\n\n').encode()
+                                  if result is not None else b': unavailable\n\n')
+                    continue
+                encoded = json.dumps(result, separators=(',', ':')) if result is not None else previous.get(key)
+                frames.append(('data: ' + encoded + '\n\n').encode() if encoded != previous.get(key)
+                              else b': current\n\n')
+                previous[key] = encoded
+            elif result is not None:
+                encoded = json.dumps(result, separators=(',', ':'))
+                if encoded != previous.get(key):
+                    frames.append(('data: {"key":' + json.dumps(key) + ',"data":' + encoded + '}\n\n').encode())
+                    previous[key] = encoded
+            if poller.resume is not None:
+                # After the frame it describes; a page that cannot use it ignores a comment.
+                frames.append((': since ' + (key + ' ' if keyed else '') + poller.resume + '\n\n').encode())
+                poller.resume = None
+        return ticked
+
+    async def _wait_next_tick(self, pollers, due, ticked, elapsed, follow):
+        # A poller that just ticked waits its own interval exactly.
+        interval = min(pollers[key].interval if key in ticked else due[key] - elapsed for key in pollers)
+        if follow is None:
+            await asyncio.sleep(interval)
+            return interval
+        started = asyncio.get_running_loop().time()
+        try:
+            await asyncio.wait_for(follow.event.wait(), interval)
+        except TimeoutError:
+            return interval
+        waited = asyncio.get_running_loop().time() - started
+        if waited < WAKE_SPACING:
+            await asyncio.sleep(WAKE_SPACING - waited)
+            waited = WAKE_SPACING
+        return waited
+
+    async def run_stream(self, request, pollers, response, keyed, reads, lifetime):
         """Tick each due poller after one login check, write what changed, and
         sleep until the next poller is due or a notice wakes it. Unkeyed, one
         poller writes the frames its page has always read; keyed, each frame
@@ -1276,265 +1561,147 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
         its member (``: changed``), so the page's own polls can wait.
         ADR 0225 adds the control-plane topics: ``: push account`` while the
         publisher's heartbeat arrives, and ``: account <topic> <scope>``."""
+        hub = self._edge.hub
         owner = next(iter(pollers.values())).owner
         member, accounts = owner_key(owner), account_keys(owner)
         follow = (hub.follow({member} | set(accounts) | {poller.key for poller in pollers.values() if poller.key is not None})
                   if hub is not None else None)
         try:
-            return await stream_ticks(request, pollers, response, keyed, reads, lifetime, follow, member, accounts)
+            return await self.stream_ticks(request, pollers, response, keyed, reads, lifetime, follow, member, accounts)
         finally:
             if follow is not None:
                 hub.leave(follow)
 
-    async def stream_ticks(request, pollers, response, keyed, reads, lifetime, follow, member, accounts):
+    async def stream_ticks(self, request, pollers, response, keyed, reads, lifetime, follow, member, accounts):
         due, previous, elapsed, pushing, pushing_account = {key: 0. for key in pollers}, {}, 0., False, False
         while elapsed < lifetime:
             try:
-                _, tick_source = await authenticate(request, reads)
+                _, tick_source = await self._edge.authenticate(request, reads)
             except web.HTTPForbidden:
                 return response
-            frames, ticked = [], set()
-            fired = follow.take() if follow is not None else set()
-            # A stream that opens after a dropped one says what changed in the
-            # gap, so a reconnect costs the page no read.
-            if not elapsed and follow is not None and hub.healthy:
-                fired |= {key for key in follow.keys if hub.changed_recently(key)}
-            if (follow is not None and hub.healthy) != pushing:
-                pushing = not pushing
-                frames.append(b': push\n\n' if pushing else b': poll\n\n')
-            if (follow is not None and hub.control_live()) != pushing_account:
-                pushing_account = not pushing_account
-                frames.append(b': push account\n\n' if pushing_account else b': poll account\n\n')
-            if member in fired:
-                frames.append(b': changed\n\n')
-            # One comment a topic, with its nearest scope: a member notice reads at
-            # once. Every scope at once is a wake of every key: spread it.
-            scopes = {}
-            for topic, scope in (accounts[key] for key in fired if key in accounts):
-                scopes.setdefault(topic, set()).add(scope)
-            for topic, found in sorted(scopes.items()):
-                scope = 'platform' if len(found) == 3 else min(found, key=('member', 'company', 'platform').index)
-                frames.append(f': account {topic} {scope}\n\n'.encode())
-            for key, poller in list(pollers.items()):
-                if due[key] > elapsed + 1e-6 and poller.key not in fired:
-                    continue
-                # With the listener connected, a poller of an idle
-                # page reads nothing until a notice names its member or room.
-                quiet = (follow is not None and hub.healthy and poller.key is not None
-                         and poller.key not in fired and not poller.active and not poller.pending)
-                try:
-                    result = await poller.tick(tick_source, elapsed, quiet)
-                except StreamEnded:
-                    if not keyed:
-                        return response
-                    result = StreamEnded
-                except (ProviderDenied, OSError, ValueError, sqlite3.Error, TimeoutError):
-                    if not keyed:
-                        raise
-                    result = StreamEnded
-                if result is StreamEnded:
-                    del pollers[key], due[key]
-                    frames.append(('data: {"key":' + json.dumps(key) + ',"ended":true}\n\n').encode())
-                    continue
-                due[key] = elapsed + poller.interval
-                ticked.add(key)
-                if not keyed:
-                    if poller.repeat:
-                        frames.append(('data: ' + json.dumps(result, separators=(',', ':')) + '\n\n').encode()
-                                      if result is not None else b': unavailable\n\n')
-                        continue
-                    encoded = json.dumps(result, separators=(',', ':')) if result is not None else previous.get(key)
-                    frames.append(('data: ' + encoded + '\n\n').encode() if encoded != previous.get(key)
-                                  else b': current\n\n')
-                    previous[key] = encoded
-                elif result is not None:
-                    encoded = json.dumps(result, separators=(',', ':'))
-                    if encoded != previous.get(key):
-                        frames.append(('data: {"key":' + json.dumps(key) + ',"data":' + encoded + '}\n\n').encode())
-                        previous[key] = encoded
-                if poller.resume is not None:
-                    # After the frame it describes; a page that cannot use it ignores a comment.
-                    frames.append((': since ' + (key + ' ' if keyed else '') + poller.resume + '\n\n').encode())
-                    poller.resume = None
+            frames = []
+            fired, pushing, pushing_account = self._collect_notices(
+                follow, elapsed, pushing, pushing_account, member, accounts, frames)
+            ticked = await self._tick_pollers(
+                pollers, due, previous, tick_source, elapsed, follow, fired, keyed, frames)
+            if ticked is None:
+                return response
             await asyncio.wait_for(response.write(b''.join(frames) or b': current\n\n'), 2)
             if not pollers:
                 return response
-            # A poller that just ticked waits its own interval exactly.
-            interval = min(pollers[key].interval if key in ticked else due[key] - elapsed for key in pollers)
-            if follow is None:
-                await asyncio.sleep(interval)
-                elapsed += interval
-                continue
-            started = asyncio.get_running_loop().time()
-            try:
-                await asyncio.wait_for(follow.event.wait(), interval)
-            except TimeoutError:
-                elapsed += interval
-                continue
-            waited = asyncio.get_running_loop().time() - started
-            if waited < WAKE_SPACING:
-                await asyncio.sleep(WAKE_SPACING - waited)
-                waited = WAKE_SPACING
-            elapsed += waited
+            elapsed += await self._wait_next_tick(pollers, due, ticked, elapsed, follow)
         return response
 
-    async def handle(request):
-        nonlocal streams
-        cookie, source = await authenticate(request)
+    async def handle_stream_action(self, request, action, cookie, source, values, headers):
+        reads = _StreamReads()
+        reserved = None
+        response = None
+        try:
+            pollers = await self.build_pollers(action, cookie, source, values, reads, headers)
+            member = (source['owner']['tenant'], source['owner']['subject'])
+            reserved = self._edge.reserve_stream(member, headers)
+            for poller in pollers.values():
+                poller.owner = source['owner']
+                poller.key = (owner_key(source['owner']) if isinstance(poller, _ConversationPoller)
+                              else room_key(source['owner']['tenant'], poller.room) if isinstance(poller, _RoomPoller)
+                              else None)
+            seconds = self.stream_lifetime(pollers)
+            lifetime = asyncio.timeout(seconds)
+            try:
+                async with lifetime:
+                    for poller in pollers.values():
+                        await poller.open()
+                    response = web.StreamResponse(headers={**headers, 'Content-Type': 'text/event-stream'})
+                    await response.prepare(request)
+                    return await self.run_stream(request, pollers, response, keyed=action == 'window_stream',
+                                                 reads=reads, lifetime=seconds)
+            except TimeoutError:
+                if not lifetime.expired():
+                    raise
+                if response is not None and response.prepared:
+                    return response
+                raise web.HTTPServiceUnavailable(headers={**headers, 'Retry-After': '1'}) from None
+        except (ProviderDenied, OSError, ValueError, sqlite3.Error, TimeoutError):
+            if response is not None and response.prepared:
+                return response  # Never send an error body or stale cached text.
+            raise
+        finally:
+            self._edge.cleanup_stream_reservation(reserved, reads)
+
+
+class _ChatApiHandler:
+    """`/chat/api/{action}` dispatch for extensions, warmup, streams, and gateway actions."""
+
+    def __init__(self, edge, streams):
+        self._edge = edge
+        self._streams = streams
+
+    async def _handle_warmup(self, source, action, values, headers):
+        member = tuple(source['owner'][key] for key in ('tenant', 'subject', 'workspace'))
+        if self._edge.typing_warmup is None or not self._edge.warmup_limits.take(member):
+            return web.json_response({'state': 'skipped'}, headers=headers)
+        state = await database_task(audited_call, self._edge.coordinator.audit_sink,
+                                    source, action, values, lambda: self._edge.typing_warmup(source))
+        if type(state) is not str or state not in self._edge.warmup_states:
+            raise ProviderDenied('Invalid warm-up result.')
+        return web.json_response({'state': state}, headers=headers)
+
+    async def _handle_gateway_action(self, action, cookie, source, values, headers):
+        coordinator = self._edge.coordinator
+        attachments = self._edge.attachments
+        if action == 'submit' and 'attachments' in values:
+            # ADR 0141: the identifiers become the member's own records, or nothing.
+            if attachments is None:
+                raise web.HTTPNotFound(headers=headers)
+            values = {**values, 'attachments': await database_task(lambda: attachments.describe(
+                source['owner']['subject'], values['attachments'], sending=True))}
+        if action == 'bots':
+            # ADR 0209 phase 2: the assistant kinds the control plane published for
+            # this member; the content service creates each assistant bot once.
+            values = {**values, 'assistants': await database_task(coordinator.assistant_kinds, source['owner'])}
+        result = await database_task(
+            audited_call, coordinator.audit_sink, source, action, values,
+            lambda: getattr(coordinator.gateway, action)(cookie, **values))
+        if action == 'submit' and values.get('attachments'):
+            # Sent: the files now live as long as the turn (ADR 0141).
+            await database_task(attachments.mark_sent, source['owner']['subject'],
+                                [item['id'] for item in values['attachments']])
+        if action == 'submit' and self._edge.manual_handoff is not None:
+            claim = await database_task(coordinator.manual_handoff_claim, cookie, result['run'])
+            if claim is not None:
+                try:
+                    outcome = await self._edge.manual_handoff(claim)
+                except (ProviderDenied, OSError, TimeoutError):
+                    outcome = 'pending'
+                if outcome not in ('retired', 'absent', 'pending'):
+                    raise ProviderDenied('Invalid desktop handoff outcome.')
+                result = {**result, 'handoff': outcome}
+        return web.json_response(result, headers=headers)
+
+    async def handle(self, request):
+        cookie, source = await self._edge.authenticate(request)
         action = request.match_info['action']
-        schemas = {'warmup': (set(),), 'create': (set(), {'bot'}, {'previous'}, {'bot', 'previous'}), 'submit': ({'conversation', 'request', 'text'}, {'conversation', 'request', 'text', 'attachments'},
-                              {'conversation', 'request', 'text', 'spoken'},
-                              {'conversation', 'request', 'text', 'attachments', 'spoken'}),
-                   'history': ({'conversation'},),
-                   'history_page': ({'conversation', 'before', 'limit'},), 'shown_versions': ({'conversation', 'path'},),
-                   'conversation_files': ({'conversation'},),
-                   'stream_page': ({'conversation', 'limit'}, {'conversation', 'limit', 'since'}), 'cancel': ({'run'},), 'stream': ({'conversation'},),
-                   'feedback': ({'conversation', 'message', 'rating', 'comment'},),
-                   'rename': ({'conversation', 'title'},),
-                   'past_conversations': ({'bot'}, {'bot', 'before'}), 'reopen_conversation': ({'conversation'},),
-                   'conversation_search': ({'query'}, {'query', 'cursor'}),
-                   'schedules': ({'conversation'},), 'schedule_cancel': ({'conversation', 'schedule'},),
-                   'schedule_pause': ({'conversation', 'schedule', 'paused'},),
-                   'schedule_preview': ({'conversation', 'schedule', 'spec', 'timezone'},),
-                   'schedule_edit': ({'conversation', 'schedule', 'revision', 'spec', 'timezone'},),
-                   'schedule_room': ({'conversation', 'schedule', 'decision'}, {'conversation', 'schedule', 'decision', 'digest'}),
-                   # ADR 0052: the owner's bots and the bot a conversation runs under.
-                   'bots': (set(),), 'assistant_calls': (set(),), 'assistant_result': ({'answer'},),
-                   'assistant_unavailable': ({'call'},), 'conversations': (set(), {'before'}, {'bot'}, {'before', 'bot'}), 'active': (set(),),
-                   'ensure': (set(), {'bot'}), 'bot_create': ({'name', 'instructions'}, {'name', 'instructions', 'icon'}),
-                   'bot_update': ({'bot', 'name', 'instructions'}, {'bot', 'name', 'instructions', 'icon'}), 'bot_delete': ({'bot'},),
-                   'bot_catalog_skills': ({'bot', 'on'},), 'bot_own_browser': ({'bot', 'on'},),
-                   'bot_proposal': ({'proposal'},), 'bot_proposal_decide': ({'proposal', 'decision'},),
-                   'bot_share': ({'bot', 'subject'},), 'bot_unshare': ({'bot', 'subject'},),
-                   'run_usage': ({'runs'},), 'rooms': (set(),), 'room_reviews': (set(),), 'room_history': ({'room'}, {'room', 'limit'}),
-                   'room_post': ({'room', 'request', 'text'}, {'room', 'request', 'text', 'ask'}, {'room', 'request', 'text', 'asks'},
-                                 {'room', 'request', 'text', 'ask', 'quote'}, {'room', 'request', 'text', 'asks', 'quote'}), 'room_stream': ({'room'},),
-                   'room_consent': ({'room', 'turn', 'decision'},),
-                   'room_routine': ({'room', 'routine', 'decision'},),
-                   'room_share_preview': ({'room', 'conversation', 'message'},),
-                   'room_share': ({'room', 'conversation', 'message', 'request', 'digest'},),
-                   'room_folder': ({'room'},),
-                   'room_context': ({'room', 'room_bot', 'notes'},),
-                   'room_context_file_remove': ({'room', 'room_bot', 'name'},),
-                   'conversation_bot': ({'conversation'},),
-                   'skills': ({'conversation'},), 'skill_detach': ({'conversation', 'name'},),
-                   'skill_remind': ({'conversation', 'request', 'name'},), 'company_skills': (set(),),
-                   'bot_skills': ({'bot'},), 'bot_skill_select': ({'bot', 'conversation', 'name'},),
-                   'bot_skill_remove': ({'bot', 'name'},),
-                   'bot_skill_catalog_select': ({'bot', 'scope', 'catalog_id', 'revision'},
-                                                {'bot', 'scope', 'catalog_id', 'revision', 'replace'}),
-                   'bot_skill_catalog_remove': ({'bot', 'name'},),
-                   'bot_personal_skills': ({'bot'},), 'bot_personal_select': ({'bot', 'name', 'description'},),
-                   'bot_personal_remove': ({'bot', 'name'},), 'personal_skill_forget': ({'name'},),
-                   'skill_personal_attach': ({'conversation', 'name', 'description'},),
-                   'skill_personal_detach': ({'conversation', 'name'},),
-                   'skill_install_request': ({'conversation', 'request', 'identifier'},),
-                   'learn': ({'conversation', 'request', 'topic'},), 'learn_draft': ({'conversation', 'draft'},),
-                   'learn_draft_close': ({'conversation', 'draft'},),
-                   'activity_state': (set(), {'range'}),
-                   'activity_ack': ({'owner', 'bot', 'at'},), 'activity_stream': (set(),),
-                   'activity_stop': ({'owner', 'bot', 'since'},),
-                   'window_stream': ({'subscriptions'},)}
         # docs/editions.md: an extension's action has its schema from its entry; the open edition has none. An open
         # action keeps its own schema.
-        extension = None if action in schemas else extension_actions.get(action)
-        if action not in schemas and extension is None:
+        extension = None if action in _ACTION_SCHEMAS else self._edge.extension_actions.get(action)
+        if action not in _ACTION_SCHEMAS and extension is None:
             raise web.HTTPNotFound()
-        values = await body(request, extension['schema'] if extension is not None else schemas[action])
-        headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
-        reserved, reads, admitted = None, None, False
+        values = await self._edge.body(request, extension['schema'] if extension is not None else _ACTION_SCHEMAS[action])
+        headers = dict(_NO_STORE_HEADERS)
+        admitted = False
         try:
-            await database_task(coordinator.admit, source,
+            await database_task(self._edge.coordinator.admit, source,
                                 extension['capability'] if extension is not None else ADMISSION_CAPABILITIES[action])
             admitted = True
             if extension is not None:
-                result = await database_task(extension['handler'], coordinator, source, cookie, values)
+                result = await database_task(extension['handler'], self._edge.coordinator, source, cookie, values)
                 return web.json_response(result, headers=headers)
             if action == 'warmup':
-                member = tuple(source['owner'][key] for key in ('tenant', 'subject', 'workspace'))
-                if typing_warmup is None or not warmup_limits.take(member):
-                    return web.json_response({'state': 'skipped'}, headers=headers)
-                state = await database_task(audited_call, coordinator.audit_sink,
-                    source, action, values, lambda: typing_warmup(source))
-                if type(state) is not str or state not in WARMUP_STATES:
-                    raise ProviderDenied('Invalid warm-up result.')
-                return web.json_response({'state': state}, headers=headers)
+                return await self._handle_warmup(source, action, values, headers)
             if action in STREAM_ACTIONS:
-                reads = StreamReads()
-                if action == 'window_stream':
-                    pollers = window_pollers(cookie, values['subscriptions'], reads)
-                    for capability in sorted({poller.capability for poller in pollers.values()}):
-                        await database_task(coordinator.admit, source, ADMISSION_CAPABILITIES[capability])
-                else:
-                    try:
-                        resume_checked(values.get('since'))
-                    except ValueError:
-                        raise web.HTTPBadRequest(headers=headers) from None
-                    pollers = {action: ConversationPoller(cookie, values['conversation'], values.get('limit'), reads=reads,
-                                                          since=values.get('since'))
-                               if action in ('stream', 'stream_page') else RoomPoller(cookie, values['room'], reads=reads)
-                               if action == 'room_stream' else ActivityPoller(cookie, reads=reads)}
-                # ADR 0178: the bound is per member as well as per edge, so one
-                # member's windows cannot take every stream of the edge.
-                member = (source['owner']['tenant'], source['owner']['subject'])
-                if streams >= max_streams or member_streams.get(member, 0) >= max_member_streams:
-                    raise web.HTTPServiceUnavailable(headers=headers)
-                streams += 1
-                member_streams[member] = member_streams.get(member, 0) + 1
-                reserved = member
-                for poller in pollers.values():
-                    poller.owner = source['owner']
-                    poller.key = (owner_key(source['owner']) if isinstance(poller, ConversationPoller)
-                                  else room_key(source['owner']['tenant'], poller.room) if isinstance(poller, RoomPoller)
-                                  else None)
-                seconds = stream_lifetime(pollers)
-                lifetime = asyncio.timeout(seconds)
-                try:
-                    async with lifetime:
-                        for poller in pollers.values():
-                            await poller.open()
-                        response = web.StreamResponse(headers={**headers, 'Content-Type': 'text/event-stream'})
-                        await response.prepare(request)
-                        return await run_stream(request, pollers, response, keyed=action == 'window_stream', reads=reads,
-                                                lifetime=seconds)
-                except TimeoutError:
-                    if not lifetime.expired():
-                        raise
-                    if 'response' in locals() and response.prepared:
-                        return response
-                    raise web.HTTPServiceUnavailable(headers={**headers, 'Retry-After': '1'}) from None
-            if action == 'submit' and 'attachments' in values:
-                # ADR 0141: the identifiers become the member's own records, or nothing.
-                if attachments is None:
-                    raise web.HTTPNotFound(headers=headers)
-                values = {**values, 'attachments': await database_task(lambda: attachments.describe(
-                    source['owner']['subject'], values['attachments'], sending=True))}
-            if action == 'bots':
-                # ADR 0209 phase 2: the assistant kinds the control plane published for
-                # this member; the content service creates each assistant bot once.
-                values = {**values, 'assistants': await database_task(coordinator.assistant_kinds, source['owner'])}
-            result = await database_task(
-                audited_call, coordinator.audit_sink, source, action, values,
-                lambda: getattr(coordinator.gateway, action)(cookie, **values))
-            if action == 'submit' and values.get('attachments'):
-                # Sent: the files now live as long as the turn (ADR 0141).
-                await database_task(attachments.mark_sent, source['owner']['subject'],
-                                        [item['id'] for item in values['attachments']])
-            if action == 'submit' and manual_handoff is not None:
-                claim = await database_task(
-                    coordinator.manual_handoff_claim, cookie, result['run'])
-                if claim is not None:
-                    try:
-                        outcome = await manual_handoff(claim)
-                    except (ProviderDenied, OSError, TimeoutError):
-                        outcome = 'pending'
-                    if outcome not in ('retired', 'absent', 'pending'):
-                        raise ProviderDenied('Invalid desktop handoff outcome.')
-                    result = {**result, 'handoff': outcome}
-            return web.json_response(result, headers=headers)
+                return await self._streams.handle_stream_action(request, action, cookie, source, values, headers)
+            return await self._handle_gateway_action(action, cookie, source, values, headers)
         except (ProviderDenied, OSError, ValueError, sqlite3.Error, TimeoutError) as exc:
-            if action in STREAM_ACTIONS and 'response' in locals() and response.prepared:
-                return response  # Never send an error body or stale cached text.
             if isinstance(exc, FreshnessUnavailable) or getattr(exc, 'retryable', False) is True:
                 # A lapse of published freshness (a restriction barrier, a slow
                 # publisher cycle), not a judgement on the request: the page
@@ -1548,111 +1715,83 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
                 # whose missing and foreign cases stay the same 404.
                 try:
                     await database_task(
-                        coordinator.history_publication_ready, cookie, values['conversation'])
+                        self._edge.coordinator.history_publication_ready, cookie, values['conversation'])
                 except (ProviderDenied, OSError, ValueError, sqlite3.Error, TimeoutError):
                     raise web.HTTPServiceUnavailable(headers={**headers, 'Retry-After': '1'}) from None
             raise web.HTTPNotFound(headers=headers) from None
-        finally:
-            if reserved is not None:
-                if reads.pending:
-                    # End the response now, but retain capacity for unfinished reads.
-                    asyncio.gather(*tuple(reads.pending), return_exceptions=True).add_done_callback(
-                        lambda done, member=reserved: release_stream(member))
-                else:
-                    release_stream(reserved)
 
-    # One upload at a time per member, in this web process that every company shares. Each holds its
-    # body and its sealed copy in memory, so a member with many parallel uploads held gigabytes.
-    uploading = set()
 
-    @asynccontextmanager
-    async def one_upload(request, source, limit, headers):
-        member = (source['owner']['tenant'], source['owner']['subject'])
-        if member in uploading:
-            raise web.HTTPTooManyRequests(headers={**headers, 'Retry-After': '1'},
-                                          text='Another upload of yours is in progress. Try again when it ends.')
-        if request.content_length is not None and request.content_length > limit:
-            raise web.HTTPRequestEntityTooLarge(max_size=limit, actual_size=request.content_length, headers=headers)
-        uploading.add(member)
-        try:
-            yield
-        finally:
-            uploading.discard(member)
+class _ChatFileHandlers:
+    """Attachment uploads, room file uploads, and sandboxed shown/attachment file reads."""
 
-    async def upload_body(request, limit, headers):
-        """The request body, refused over `limit` or when it takes more than UPLOAD_SECONDS."""
-        data = bytearray()
-        try:
-            async with asyncio.timeout(UPLOAD_SECONDS):
-                async for chunk in request.content.iter_chunked(65536):
-                    data += chunk
-                    if len(data) > limit:
-                        raise web.HTTPRequestEntityTooLarge(max_size=limit, actual_size=len(data), headers=headers)
-        except TimeoutError:
-            raise web.HTTPRequestTimeout(headers=headers, text='The upload took too long.') from None
-        return bytes(data)
+    def __init__(self, edge):
+        self._edge = edge
 
-    async def upload(request):
+    async def upload(self, request):
         """ADR 0141: one attached file, streamed under the member's own login
         into the edge's spool; the answer is the record the message carries."""
-        headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
+        headers = dict(_NO_STORE_HEADERS)
+        attachments = self._edge.attachments
         if attachments is None:
             raise web.HTTPNotFound(headers=headers)
-        cookie, source = await authenticate(request)
+        cookie, source = await self._edge.authenticate(request)
         from urllib.parse import unquote
         from .chat_attachments import ATTACHMENT_LIMIT
         name = unquote(request.headers.get('X-Attachment-Name', ''))
-        async with one_upload(request, source, ATTACHMENT_LIMIT, headers):
-            data = await upload_body(request, ATTACHMENT_LIMIT, headers)
+        async with self._edge.one_upload(request, source, ATTACHMENT_LIMIT, headers):
+            data = await self._edge.upload_body(request, ATTACHMENT_LIMIT, headers)
             try:
                 from .chat_attachments import display_name
                 checked_upload_type(display_name(name), data, request.content_type)
                 record = await database_task(
-                    audited_call, coordinator.audit_sink, source, 'attachment_upload', {'name': name},
+                    audited_call, self._edge.coordinator.audit_sink, source, 'attachment_upload', {'name': name},
                     lambda: attachments.store(
                         source['owner']['tenant'], source['owner']['subject'], name, data,
-                        lambda record, key: coordinator.gateway.attachment_wrap(
+                        lambda record, key: self._edge.coordinator.gateway.attachment_wrap(
                             cookie, record['id'], key, record['size'], record['sha256'])))
             except (ProviderDenied, OSError, ValueError) as exc:
                 raise web.HTTPBadRequest(headers=headers, text=upload_refusal(exc, ATTACHMENT_REFUSED)) from None
         return web.json_response(record, headers=headers)
-    async def room_file_upload(request):
+
+    async def room_file_upload(self, request):
         """ADR 0133, 2026-10-10: a file a bot's owner gives their bot for one
         room; it joins the room folder, where every current member sees it."""
-        headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
-        cookie, source = await authenticate(request)
+        headers = dict(_NO_STORE_HEADERS)
+        cookie, source = await self._edge.authenticate(request)
         from urllib.parse import unquote
         from .room_store import FILE_LIMIT
         room, room_bot = request.headers.get('X-Room', ''), request.headers.get('X-Room-Bot', '')
         name = unquote(request.headers.get('X-File-Name', ''))
         values = {'room': room, 'room_bot': room_bot, 'name': name}
-        async with one_upload(request, source, FILE_LIMIT, headers):
-            data = await upload_body(request, FILE_LIMIT, headers)
+        async with self._edge.one_upload(request, source, FILE_LIMIT, headers):
+            data = await self._edge.upload_body(request, FILE_LIMIT, headers)
             try:
                 checked_upload_type(name, data, request.content_type)
-                await database_task(coordinator.admit, source, ADMISSION_CAPABILITIES['room_context_file'])
+                await database_task(self._edge.coordinator.admit, source, ADMISSION_CAPABILITIES['room_context_file'])
                 result = await database_task(
-                    audited_call, coordinator.audit_sink, source, 'room_context_file', values,
-                    lambda: coordinator.gateway.room_context_file(cookie, room, room_bot, name, data))
+                    audited_call, self._edge.coordinator.audit_sink, source, 'room_context_file', values,
+                    lambda: self._edge.coordinator.gateway.room_context_file(cookie, room, room_bot, name, data))
             except (ProviderDenied, OSError, ValueError, sqlite3.Error, TimeoutError) as exc:
                 raise web.HTTPBadRequest(headers=headers, text=upload_refusal(exc, ROOM_FILE_REFUSED)) from None
         return web.json_response(result, headers=headers)
 
-    async def shown(request):
+    async def shown(self, request):
         """ADR 0145: one file a turn showed, or one of the member's own
         attachments, for the signed-in owner only. The answer is always an
         opaque download under a sandbox policy; the page builds its preview
         from the bytes and the host's type, never as a page of this origin."""
-        headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-                   'Content-Security-Policy': "sandbox; default-src 'none'"}
-        cookie, source = await authenticate(request)
-        shapes = ({'conversation', 'message', 'file'}, {'attachment'}, {'room', 'name'}, {'room', 'name', 'post'})
-        values = await body(request, (*shapes, *(shape for entry in extension_files for shape in entry['file_schema'])))
+        headers = {**_NO_STORE_HEADERS, 'Content-Security-Policy': "sandbox; default-src 'none'"}
+        cookie, source = await self._edge.authenticate(request)
+        extension_files = self._edge.extension_files
+        values = await self._edge.body(
+            request, (*_SHOWN_FILE_SHAPES, *(shape for entry in extension_files for shape in entry['file_schema'])))
         # docs/editions.md: an open shape keeps its open read; another shape is the file read of the extension's entry.
-        extension = None if set(values) in shapes else next(
+        extension = None if set(values) in _SHOWN_FILE_SHAPES else next(
             entry for entry in extension_files if set(values) in entry['file_schema'])
         from urllib.parse import quote
         from .shown_files import display_name, sniff
+        coordinator = self._edge.coordinator
+        attachments = self._edge.attachments
         try:
             if 'room' in values:
                 # ADR 0133, 2026-10-10: a room folder file, for a current member.
@@ -1673,10 +1812,12 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
                 if attachments is None:
                     raise ProviderDenied('Attachments unavailable.')
                 subject = source['owner']['subject']
+
                 def read_attachment():
                     record = attachments.describe(subject, [values['attachment']])[0]
                     key = coordinator.gateway.attachment_key(cookie, record['id'])
                     return record, attachments.read(source['owner']['tenant'], subject, record, key)
+
                 record, data = await database_task(
                     audited_call, coordinator.audit_sink, source, 'own_attachment', values, read_attachment)
                 name, kind = record['name'], sniff(record['name'], data)
@@ -1692,7 +1833,15 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
             **headers, 'Content-Type': 'application/octet-stream', 'X-File-Type': kind,
             'X-File-Name': quote(name, safe=''),
             'Content-Disposition': "attachment; filename*=UTF-8''" + quote(name, safe='')})
-    async def speech_part(request):
+
+
+class _ChatSpeechHandlers:
+    """Provider speech synthesis (`/chat/speech`) and dictation WebSocket (`/chat/speech/stream`)."""
+
+    def __init__(self, edge):
+        self._edge = edge
+
+    async def speech_part(self, request):
         """ADR 0305 slice 2: the MP3 audio of one part of an agent reply in the member's own conversation, in the
         company's provider voice. The edge authorizes the member and the conversation as a history read does; a
         conversation or a reply that is not the member's is not found. The speech text comes from the stored reply,
@@ -1701,12 +1850,12 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
         application guards, not a boundary."""
         from .speech_output import (AUDIO_TYPE, MAX_PARTS, has_running_tool, reply_text, speech_parts, speech_text,
                                     streaming_markdown_parts, streaming_reply_text)
-        headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
-        cookie, source = await authenticate(request)
-        if speech is None:
+        headers = dict(_NO_STORE_HEADERS)
+        cookie, source = await self._edge.authenticate(request)
+        if self._edge.speech is None:
             raise web.HTTPNotFound(headers=headers)
-        values = await body(request, ({'conversation', 'message', 'part'},
-                                      {'conversation', 'message', 'part', 'stream'}))
+        values = await self._edge.body(request, ({'conversation', 'message', 'part'},
+                                                 {'conversation', 'message', 'part', 'stream'}))
         try:
             identifier(values['conversation'])
             identifier(values['message'])
@@ -1718,8 +1867,8 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
         except ProviderDenied:
             raise web.HTTPBadRequest(headers=headers) from None
         try:
-            await database_task(coordinator.admit, source, ADMISSION_CAPABILITIES['history'])
-            turns = await database_task(coordinator.gateway.history, cookie, values['conversation'])
+            await database_task(self._edge.coordinator.admit, source, ADMISSION_CAPABILITIES['history'])
+            turns = await database_task(self._edge.coordinator.gateway.history, cookie, values['conversation'])
         except (FreshnessUnavailable, TimeoutError):
             raise web.HTTPServiceUnavailable(headers={**headers, 'Retry-After': '1'}) from None
         except (ProviderDenied, OSError, ValueError, sqlite3.Error):
@@ -1735,9 +1884,9 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
         if values['part'] >= len(parts):
             raise web.HTTPNotFound(headers=headers)
         try:
-            status, kind, data = await speech(request, {'conversation': values['conversation'],
-                                                        'message': values['message'], 'part': values['part'],
-                                                        'text': parts[values['part']]})
+            status, kind, data = await self._edge.speech(request, {'conversation': values['conversation'],
+                                                                   'message': values['message'], 'part': values['part'],
+                                                                   'text': parts[values['part']]})
         except (OSError, TimeoutError):
             raise web.HTTPServiceUnavailable(headers={**headers, 'Retry-After': '1'}) from None
         if status == 200 and kind != AUDIO_TYPE:
@@ -1750,6 +1899,43 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
             extra['X-Speech-Final'] = '1' if final else '0'
         return web.Response(status=status, body=data, headers={**headers, 'Content-Type': kind, **extra})
 
+    async def speech_stream_ws(self, request):
+        """ADR 0305 streaming dictation WebSocket (`/chat/speech/stream`).
+
+        Authenticates same-origin cookie + published CSRF, enforces one stream per member, and delegates the
+        bounded OpenAI Realtime relay to ``workspaces.speech_stream.relay_speech_stream``."""
+        from .speech_stream import relay_speech_stream
+        headers = dict(_NO_STORE_HEADERS)
+        if self._edge.speech_stream is None:
+            raise web.HTTPNotFound(headers=headers)
+        origin = request.headers.get('Origin')
+        if origin not in self._edge.origins:
+            raise self._edge.refused(request, 'origin', f' origin={(origin or "")[:80]!r}')
+        if request.query_string:
+            raise self._edge.refused(request, 'query')
+        cookie = request.cookies.get(self._edge.cookie_name)
+        try:
+            source = await database_task(self._edge.coordinator.identity, cookie)
+            csrf = source.get('csrf')
+            if type(csrf) is not str or not csrf:
+                raise self._edge.refused(request, 'csrf-unpublished', login_tag(cookie))
+        except web.HTTPException:
+            raise
+        except (ProviderDenied, OSError, ValueError):
+            raise self._edge.refused(request, 'login', login_tag(cookie)) from None
+        if request.headers.get('Upgrade', '').lower() != 'websocket':
+            raise web.HTTPBadRequest(headers=headers)
+        member = (source['owner']['tenant'], source['owner']['subject'])
+        if member in self._edge.active_speech_streams or len(self._edge.active_speech_streams) >= self._edge.max_streams:
+            raise web.HTTPConflict(headers=headers)
+        self._edge.active_speech_streams.add(member)
+        try:
+            return await relay_speech_stream(request, csrf, self._edge.speech_stream, headers)
+        finally:
+            self._edge.active_speech_streams.discard(member)
+
+
+def _register_chat_lifecycle(app, coordinator, attachments, wake_listener, hub):
     async def sweep_attachments(app):
         # ADR 0141: an upload never sent with a message is deleted after an hour.
         async def sweep():
@@ -1762,60 +1948,64 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
         task = asyncio.create_task(sweep())
         yield
         task.cancel()
+
     if attachments is not None:
         app.cleanup_ctx.append(sweep_attachments)
+
     async def close_read_queues(app):
         coordinator.close()
+
     app.on_cleanup.append(close_read_queues)
+
     async def listen(app):
         listener = WakeListener(wake_listener, hub, asyncio.get_running_loop())
         listener.start()
         yield
         await asyncio.to_thread(listener.close)
+
     if hub is not None:
         app.cleanup_ctx.append(listen)
-    active_speech_streams = set()
 
-    async def speech_stream_ws(request):
-        """ADR 0305 streaming dictation WebSocket (`/chat/speech/stream`).
 
-        Authenticates same-origin cookie + published CSRF, enforces one stream per member, and delegates the
-        bounded OpenAI Realtime relay to ``workspaces.speech_stream.relay_speech_stream``."""
-        from .speech_stream import relay_speech_stream
-        headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
-        if speech_stream is None:
-            raise web.HTTPNotFound(headers=headers)
-        origin = request.headers.get('Origin')
-        if origin not in origins:
-            raise refused(request, 'origin', f' origin={(origin or "")[:80]!r}')
-        if request.query_string:
-            raise refused(request, 'query')
-        cookie = request.cookies.get(cookie_name)
-        try:
-            source = await database_task(coordinator.identity, cookie)
-            csrf = source.get('csrf')
-            if type(csrf) is not str or not csrf:
-                raise refused(request, 'csrf-unpublished', login_tag(cookie))
-        except web.HTTPException:
-            raise
-        except (ProviderDenied, OSError, ValueError):
-            raise refused(request, 'login', login_tag(cookie)) from None
-        if request.headers.get('Upgrade', '').lower() != 'websocket':
-            raise web.HTTPBadRequest(headers=headers)
-        member = (source['owner']['tenant'], source['owner']['subject'])
-        if member in active_speech_streams or len(active_speech_streams) >= max_streams:
-            raise web.HTTPConflict(headers=headers)
-        active_speech_streams.add(member)
-        try:
-            return await relay_speech_stream(request, csrf, speech_stream, headers)
-        finally:
-            active_speech_streams.discard(member)
+def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8, idle_poll_seconds=3., read_bound_seconds=30.,
+               in_flight_read_seconds=1., manual_handoff=None, attachments=None, max_member_streams=MEMBER_STREAMS,
+               typing_warmup=None, wake_listener=None, speech=None, speech_stream=None):
+    """Mount before the shell proxy; every operation requires published CSRF.
 
-    app.router.add_post('/chat/attachments', upload)
-    app.router.add_post('/chat/files', shown)
-    app.router.add_post('/chat/room-files', room_file_upload)
-    app.router.add_post('/chat/speech', speech_part)
-    app.router.add_get('/chat/speech/stream', speech_stream_ws)
-    app.router.add_post('/chat/api/{action}', handle)
+    ``max_streams`` bounds the open history streams of the whole edge: a
+    single-owner world keeps the default eight; a world serving many owners
+    passes room for each signed-in page, or the pages past the bound never
+    see a turn progress and retry into the control plane instead (twenty
+    owners at one instant, exit audit row 20, 2026-09-14).
+
+    ``wake_listener`` returns a connection that listens for runtime change
+    notices. While it is connected, an idle stream checks the login
+    at each tick but reads only after a notice for its member or room.
+
+    ``speech`` sends one part of a reply's speech text to the web application's provider voice route (ADR 0305
+    slice 2, ``scripts/desktop_edge.speech_sender``) and answers its status, content type and body; None serves no
+    provider voice."""
+    idle_poll_seconds, read_bound_seconds = _validate_mount_options(
+        max_streams=max_streams, max_member_streams=max_member_streams, manual_handoff=manual_handoff,
+        speech=speech, speech_stream=speech_stream, idle_poll_seconds=idle_poll_seconds,
+        read_bound_seconds=read_bound_seconds)
+    hub = WakeHub() if wake_listener is not None else None
+    edge = _ChatEdgeContext(
+        coordinator, origin, cookie_name=cookie_name, max_streams=max_streams, idle_poll_seconds=idle_poll_seconds,
+        read_bound_seconds=read_bound_seconds, in_flight_read_seconds=in_flight_read_seconds,
+        manual_handoff=manual_handoff, attachments=attachments, max_member_streams=max_member_streams,
+        typing_warmup=typing_warmup, hub=hub, speech=speech, speech_stream=speech_stream)
+    streams = _ChatStreamHandler(edge)
+    api = _ChatApiHandler(edge, streams)
+    files = _ChatFileHandlers(edge)
+    speech_handlers = _ChatSpeechHandlers(edge)
+    _register_chat_lifecycle(app, coordinator, attachments, wake_listener, hub)
+
+    app.router.add_post('/chat/attachments', files.upload)
+    app.router.add_post('/chat/files', files.shown)
+    app.router.add_post('/chat/room-files', files.room_file_upload)
+    app.router.add_post('/chat/speech', speech_handlers.speech_part)
+    app.router.add_get('/chat/speech/stream', speech_handlers.speech_stream_ws)
+    app.router.add_post('/chat/api/{action}', api.handle)
     # The coordinator follows owner notices through this same listener.
     return hub
