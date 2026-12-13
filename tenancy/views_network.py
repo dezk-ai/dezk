@@ -108,7 +108,6 @@ def hostname_policy_update(request):
     member = selected(request)
     if member is None or not member.has_capability(C.NETWORK):
         raise Http404
-    from .models import Organization
     from .network_delta import CONFIRM_NOTICE, candidate_document, confirmed, plain_summary, policy_delta, refusal_message
     try:
         with transaction.atomic():

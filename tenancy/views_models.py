@@ -8,7 +8,6 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 from workspaces.errors import ProviderDenied
 from workspaces.model_family import SAMPLING_FIELDS
-from .edition_features import enabled
 from .models import ModelEndpoint
 from .model_endpoints import describe_test, endpoint_summaries, register_model_endpoint, revise_model_endpoint, remove_model_endpoint, set_enabled, test_model_endpoint, needs_test, proposed_target, record_test, validated_probe
 from .model_provider_keys import disable_key, make_default, register_key, rename_key
