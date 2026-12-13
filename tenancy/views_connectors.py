@@ -9,7 +9,6 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 from workspaces.errors import ProviderDenied
 from .models import Connector, Team
-from .connector_grants import grant_binding, mcp_token_socket
 from .connector_endpoints import KINDS_KNOWN, connector_summaries, credential_mode_choices, current_connector, describe_connector_test, discover_connector, kind_choices, last_connector_test, register_connector, remove_connector, set_connector_enabled, set_connector_operations, test_connector_endpoint, trust_store_choices
 from .capability_contract import Capability as C
 from .teams import team_names
@@ -174,12 +173,12 @@ def connector_remove(request, label):
         raise Http404
 
     def retire(grant):
-        if not mcp_token_socket():
-            return
         from . import views as _views
+        if not _views.mcp_token_socket():
+            return
         try:
             _views.custody({'action': 'retire', 'handle': str(grant.handle),
-                            'binding': grant_binding(grant.subject, grant.provider, grant.grant_version)})
+                            'binding': _views.grant_binding(grant.subject, grant.provider, grant.grant_version)})
         except (ProviderDenied, OSError):
             raise ValidationError("A member's saved token couldn't be removed, so the connector was not removed. "
                                   'Try again in a minute.') from None
