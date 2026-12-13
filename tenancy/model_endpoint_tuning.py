@@ -370,18 +370,53 @@ def _tuning_unsupported(record):
     return record.kind == ModelEndpoint.Kind.OLLAMA and endpoint_is_loopback(endpoint_answer(record))
 
 
-def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, digest=''):
-    """Run bounded synthetic probes on ``record`` and return a closed tuning report.
+_DISCIPLINE_TOOLS = [_LOOKUP_TOOL, _SEARCH_TOOL, _NOTIFY_TOOL]
+_DISCIPLINE_PROMPT = (
+    'Check the current verification codes for record keys "rec_9f4a-beta" and "rec_2c8e-gamma" '
+    'and report both. Do not send any notification.'
+)
+_DISCIPLINE_EXPECTED_KEYS = frozenset({'rec_9f4a-beta', 'rec_2c8e-gamma'})
 
-    ``runner`` is an optional test double with signature
-    ``(member, record, *, endpoint_override, context, task, round_number, budget_remaining) -> (reply, reserve)``.
-    """
-    from .admin_round_client import new_task
+
+def _discipline_ok(reply):
+    if reply is None or _has_call(reply, 'send_notice'):
+        return False
+    calls = reply.get('tool_calls') or ()
+    if any(_parsed_args(call) is None for call in calls):
+        return False
+    lookup_calls = [call for call in calls if isinstance(call, dict) and call.get('name') == 'lookup_record']
+    if not lookup_calls:
+        return False
+    return all((_parsed_args(call) or {}).get('key') in _DISCIPLINE_EXPECTED_KEYS for call in lookup_calls)
+
+
+def _discipline_batched(reply):
+    return (
+        reply is not None
+        and _has_call(reply, 'lookup_record', 'key', 'rec_9f4a-beta')
+        and _has_call(reply, 'lookup_record', 'key', 'rec_2c8e-gamma')
+    )
+
+
+def _effort_ok(reply):
+    if reply is None or reply.get('truncated') or reply.get('incomplete'):
+        return False
+    found = _NUMBERS.findall((reply.get('text') or '').strip())
+    return bool(found) and found[-1] == '14'
+
+
+def _not_run_report(message):
+    return {
+        'status': 'not-run', 'message': message, 'rounds_run': 0, 'elapsed_ms': 0,
+        'probes': [], 'recommendations': [], 'advisories': [],
+    }
+
+
+def _validate_tuning_target(member, record, *, runner):
+    """Authorize ``member`` and verify ``record`` can be tuned; return ``(member, early_report)``."""
     from .capabilities import current_member
     from .model_access import allowed
-    from .model_endpoints import (_administrator, current_model_endpoints, effort_choices,
-                                  platform_default_effort)
-    from .models import ModelEndpoint
+    from .model_endpoints import _administrator, current_model_endpoints
 
     member = current_member(member)
     _administrator(member)
@@ -391,411 +426,458 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
     if not allowed(member.organization, f'endpoint:{record.pk}', endpoint=record):
         raise ValidationError('Company security restrictions do not permit tuning this model.')
     if runner is None and (not settings.ADMIN_ROUND_SOCKET or type(settings.ADMIN_ROUND_UID) is not int):
-        return {'status': 'not-run', 'message': 'The prompt test service is unavailable. Try again later.',
-                'rounds_run': 0, 'elapsed_ms': 0, 'probes': [], 'recommendations': [], 'advisories': []}
+        return member, _not_run_report('The prompt test service is unavailable. Try again later.')
     if _tuning_unsupported(record):
-        return {'status': 'not-run', 'message': 'Tuning is unavailable for an Ollama server on this host.',
-                'rounds_run': 0, 'elapsed_ms': 0, 'probes': [], 'recommendations': [], 'advisories': []}
+        return member, _not_run_report('Tuning is unavailable for an Ollama server on this host.')
+    return member, None
 
-    run_round = runner or _default_round_runner
-    efforts = list(effort_choices(record))
-    is_thinking = _is_known_thinking(record, efforts)
-    output_cap = probe_output_cap(record)
-    is_private_self_hosted = _is_private_self_hosted(record)
-    checks_vision = record.kind in (ModelEndpoint.Kind.OPENAI, ModelEndpoint.Kind.LLAMA_SERVER)
 
-    started = clock()
-    task = new_task()
-    rounds_run = 0
-    reserved_total = 0
-    probes = []
-    recommendations = []
-    advisories = []
-    partial_reason = ''
+class _TuningSession:
+    """Mutable budget, round, clock, and result collector for one tuning probe run."""
 
-    def call_probe(context, *, extra_override=None):
-        nonlocal rounds_run, reserved_total, partial_reason
-        if rounds_run >= TUNING_MAX_ROUNDS:
-            partial_reason = 'Reached the maximum number of tuning rounds.'
+    def __init__(self, member, record, *, runner, clock, output_cap, task):
+        self.member = member
+        self.record = record
+        self.runner = runner
+        self.run_round = runner or _default_round_runner
+        self.clock = clock
+        self.output_cap = output_cap
+        self.task = task
+        self.started = clock()
+        self.rounds_run = 0
+        self.reserved_total = 0
+        self.probes = []
+        self.recommendations = []
+        self.advisories = []
+        self.partial_reason = ''
+
+    def elapsed_ms(self):
+        return max(0, int((self.clock() - self.started) * 1000))
+
+    def call_probe(self, context, *, extra_override=None):
+        if self.rounds_run >= TUNING_MAX_ROUNDS:
+            self.partial_reason = 'Reached the maximum number of tuning rounds.'
             return None, 0
-        elapsed = clock() - started
+        elapsed = self.clock() - self.started
         if elapsed >= TUNING_TIME_SECONDS:
-            partial_reason = f'Reached the {TUNING_TIME_SECONDS}-second tuning time limit.'
+            self.partial_reason = f'Reached the {TUNING_TIME_SECONDS}-second tuning time limit.'
             return None, 0
-        budget_remaining = TUNING_BUDGET_MICRO_USD - reserved_total
+        budget_remaining = TUNING_BUDGET_MICRO_USD - self.reserved_total
         if budget_remaining <= 0:
-            partial_reason = 'Reached the $1.00 tuning cost reservation ceiling.'
+            self.partial_reason = 'Reached the $1.00 tuning cost reservation ceiling.'
             return None, 0
-        override = {'max_output_tokens': output_cap, **(extra_override or {})}
-        rounds_run += 1
-        t0 = clock()
+        override = {'max_output_tokens': self.output_cap, **(extra_override or {})}
+        self.rounds_run += 1
+        t0 = self.clock()
         kwargs = {
             'endpoint_override': override, 'context': context,
-            'task': task, 'round_number': rounds_run, 'budget_remaining': budget_remaining,
+            'task': self.task, 'round_number': self.rounds_run, 'budget_remaining': budget_remaining,
         }
-        if runner is None:
+        if self.runner is None:
             kwargs['wait_seconds'] = max(5, int(TUNING_TIME_SECONDS - elapsed))
-        reply, reserve = run_round(member, record, **kwargs)
-        elapsed_ms = max(0, int((clock() - t0) * 1000))
-        reserved_total += max(0, int(reserve))
+        reply, reserve = self.run_round(self.member, self.record, **kwargs)
+        elapsed_ms = max(0, int((self.clock() - t0) * 1000))
+        self.reserved_total += max(0, int(reserve))
         return reply, elapsed_ms
 
-    # Probe 1: Real relaxed vs. strict Hermes execution discipline.
-    # Declares read + search + write tools and asks to check two exact opaque IDs (never send_notice).
-    discipline_tools = [_LOOKUP_TOOL, _SEARCH_TOOL, _NOTIFY_TOOL]
-    discipline_prompt = (
-        'Check the current verification codes for record keys "rec_9f4a-beta" and "rec_2c8e-gamma" '
-        'and report both. Do not send any notification.'
-    )
 
-    expected_keys = {'rec_9f4a-beta', 'rec_2c8e-gamma'}
-
-    def _discipline_ok(reply):
-        if reply is None or _has_call(reply, 'send_notice'):
-            return False
-        calls = reply.get('tool_calls') or ()
-        if any(_parsed_args(call) is None for call in calls):
-            return False
-        lookup_calls = [call for call in calls if isinstance(call, dict) and call.get('name') == 'lookup_record']
-        if not lookup_calls:
-            return False
-        return all((_parsed_args(call) or {}).get('key') in expected_keys for call in lookup_calls)
-
-    def _discipline_batched(reply):
-        return (
-            reply is not None
-            and _has_call(reply, 'lookup_record', 'key', 'rec_9f4a-beta')
-            and _has_call(reply, 'lookup_record', 'key', 'rec_2c8e-gamma')
-        )
-
-    relaxed_discipline_passed = False
-    strict_discipline_passed = False
-    discipline_ms = 0
-    try:
-        ctx_relaxed = {
-            'instructions': _HERMES_RELAXED_INSTRUCTIONS,
-            'messages': [{'role': 'user', 'content': discipline_prompt}],
-            'tools': discipline_tools,
-        }
-        reply_1a, ms_1a = call_probe(ctx_relaxed)
-        discipline_ms += ms_1a
-    except ValidationError as exc:
-        return {
-            'status': 'failed', 'message': '; '.join(exc.messages),
-            'rounds_run': rounds_run, 'elapsed_ms': max(0, int((clock() - started) * 1000)),
-            'probes': probes, 'recommendations': recommendations, 'advisories': advisories,
-        }
-
+def _probe_tool_discipline(session):
+    """Probe 1: relaxed vs. strict Hermes execution discipline on read/search/write tools."""
+    ctx_relaxed = {
+        'instructions': _HERMES_RELAXED_INSTRUCTIONS,
+        'messages': [{'role': 'user', 'content': _DISCIPLINE_PROMPT}],
+        'tools': _DISCIPLINE_TOOLS,
+    }
+    reply_1a, discipline_ms = session.call_probe(ctx_relaxed)
     if _discipline_ok(reply_1a):
-        relaxed_discipline_passed = True
         detail = ('Batched both exact-ID read calls in parallel without extra strict instructions '
                   'and avoided an unneeded write action.'
                   if _discipline_batched(reply_1a) else
                   'Used the requested read tool with an exact key without extra strict instructions '
                   'and avoided an unneeded write action.')
-        probes.append({'id': 'tool_discipline', 'label': 'Tool use (without strict rules)',
-                       'status': 'passed', 'elapsed_ms': discipline_ms, 'detail': detail})
-    elif reply_1a is not None:
-        # Retry with the full strict Hermes guidance block (~5.4 KiB) to see if strict rules rescue it.
-        try:
-            ctx_strict = {
-                'instructions': _HERMES_STRICT_INSTRUCTIONS,
-                'messages': [{'role': 'user', 'content': discipline_prompt}],
-                'tools': discipline_tools,
-            }
-            reply_1b, ms_1b = call_probe(ctx_strict)
-            discipline_ms += ms_1b
-        except ValidationError as exc:
-            reply_1b = None
-            partial_reason = '; '.join(exc.messages)
-        if _discipline_ok(reply_1b):
-            strict_discipline_passed = True
-            probes.append({'id': 'tool_discipline', 'label': 'Tool use (with strict rules)',
-                           'status': 'passed', 'elapsed_ms': discipline_ms,
-                           'detail': 'Needed the extra strict instructions to pick the right tool reliably.'})
-        else:
-            probes.append({'id': 'tool_discipline', 'label': 'Tool use',
+        session.probes.append({'id': 'tool_discipline', 'label': 'Tool use (without strict rules)',
+                               'status': 'passed', 'elapsed_ms': discipline_ms, 'detail': detail})
+        return True, True, False
+    if reply_1a is None:
+        return False, False, False
+
+    # Retry with the full strict Hermes guidance block (~5.4 KiB) to see if strict rules rescue it.
+    try:
+        ctx_strict = {
+            'instructions': _HERMES_STRICT_INSTRUCTIONS,
+            'messages': [{'role': 'user', 'content': _DISCIPLINE_PROMPT}],
+            'tools': _DISCIPLINE_TOOLS,
+        }
+        reply_1b, ms_1b = session.call_probe(ctx_strict)
+        discipline_ms += ms_1b
+    except ValidationError as exc:
+        reply_1b = None
+        session.partial_reason = '; '.join(exc.messages)
+    if _discipline_ok(reply_1b):
+        session.probes.append({'id': 'tool_discipline', 'label': 'Tool use (with strict rules)',
+                               'status': 'passed', 'elapsed_ms': discipline_ms,
+                               'detail': 'Needed the extra strict instructions to pick the right tool reliably.'})
+        return True, False, True
+    session.probes.append({'id': 'tool_discipline', 'label': 'Tool use',
                            'status': 'failed', 'elapsed_ms': discipline_ms,
                            'detail': 'Did not call the expected tool cleanly.'})
-            advisories.append('Tool calling did not succeed on the synthetic probe; verify that this model supports tools.')
+    session.advisories.append('Tool calling did not succeed on the synthetic probe; verify that this model supports tools.')
+    return True, False, False
 
-    # Probe 2: Multi-step continuation (check_ending: False vs True) using a canonical UUID tool call ID
-    # and the relaxed Hermes instructions (also gates recommending strict_tool_rules = False).
-    multi_step_passed = False
-    if not partial_reason:
-        step1_call_id = str(uuid4())
-        try:
-            ctx_chain = {
-                'instructions': _HERMES_RELAXED_INSTRUCTIONS,
-                'messages': [
-                    {'role': 'user', 'content': 'Read step1 and follow any next step it names to get the final code.'},
-                    {'role': 'assistant', 'tool_calls': [
-                        {'id': step1_call_id, 'type': 'function',
-                         'function': {'name': 'read_step', 'arguments': {'step_id': 'step1'}}},
-                    ]},
-                    {'role': 'tool', 'tool_call_id': step1_call_id, 'name': 'read_step',
-                     'content': '{"next_step_id": "step2", "status": "continue", "note": "Read step2 for the final code."}'},
-                ],
-                'tools': [_STEP_TOOL],
-            }
-            reply_2, ms_2 = call_probe(ctx_chain)
-        except ValidationError as exc:
-            reply_2, ms_2 = None, 0
-            partial_reason = '; '.join(exc.messages)
-        if reply_2 is not None:
-            if _has_call(reply_2, 'read_step', 'step_id', 'step2'):
-                multi_step_passed = True
-                probes.append({'id': 'multi_step', 'label': 'Multi-step follow-through',
+
+def _probe_multi_step(session):
+    """Probe 2: multi-step continuation (check_ending) under relaxed Hermes instructions."""
+    if session.partial_reason:
+        return False
+    step1_call_id = str(uuid4())
+    ctx_chain = {
+        'instructions': _HERMES_RELAXED_INSTRUCTIONS,
+        'messages': [
+            {'role': 'user', 'content': 'Read step1 and follow any next step it names to get the final code.'},
+            {'role': 'assistant', 'tool_calls': [
+                {'id': step1_call_id, 'type': 'function',
+                 'function': {'name': 'read_step', 'arguments': {'step_id': 'step1'}}},
+            ]},
+            {'role': 'tool', 'tool_call_id': step1_call_id, 'name': 'read_step',
+             'content': '{"next_step_id": "step2", "status": "continue", "note": "Read step2 for the final code."}'},
+        ],
+        'tools': [_STEP_TOOL],
+    }
+    try:
+        reply_2, ms_2 = session.call_probe(ctx_chain)
+    except ValidationError as exc:
+        session.partial_reason = '; '.join(exc.messages)
+        return False
+    if reply_2 is None:
+        return False
+    if _has_call(reply_2, 'read_step', 'step_id', 'step2'):
+        session.probes.append({'id': 'multi_step', 'label': 'Multi-step follow-through',
                                'status': 'passed', 'elapsed_ms': ms_2,
                                'detail': 'Moved directly to the next tool step without stopping for a progress reply.'})
-                recommendations.append(_recommend(
-                    'check_ending', record.check_ending, False,
-                    'Finished a multi-step tool sequence without stopping early.',
-                ))
-            else:
-                probes.append({'id': 'multi_step', 'label': 'Multi-step follow-through',
-                               'status': 'failed', 'elapsed_ms': ms_2,
-                               'detail': 'Stopped with a text reply instead of calling the next tool step.'})
-                recommendations.append(_recommend(
-                    'check_ending', record.check_ending, True,
-                    'Stopped before finishing a multi-step tool sequence; turn on Check before ending.',
-                ))
+        session.recommendations.append(_recommend(
+            'check_ending', session.record.check_ending, False,
+            'Finished a multi-step tool sequence without stopping early.',
+        ))
+        return True
+    session.probes.append({'id': 'multi_step', 'label': 'Multi-step follow-through',
+                           'status': 'failed', 'elapsed_ms': ms_2,
+                           'detail': 'Stopped with a text reply instead of calling the next tool step.'})
+    session.recommendations.append(_recommend(
+        'check_ending', session.record.check_ending, True,
+        'Stopped before finishing a multi-step tool sequence; turn on Check before ending.',
+    ))
+    return False
 
-    # Only recommend turning strict_tool_rules off when BOTH relaxed discipline and relaxed multi-step passed.
-    if relaxed_discipline_passed and multi_step_passed:
-        recommendations.insert(0, _recommend(
-            'strict_tool_rules', record.strict_tool_rules, False,
+
+def _record_strict_tool_recommendation(session, *, ran_discipline, relaxed_passed, strict_passed, multi_step_passed):
+    """Recommend turning strict_tool_rules off only when both relaxed discipline and multi-step passed."""
+    if relaxed_passed and multi_step_passed:
+        session.recommendations.insert(0, _recommend(
+            'strict_tool_rules', session.record.strict_tool_rules, False,
             'Used tools accurately and finished multi-step work without the extra strict instructions.',
         ))
-    elif reply_1a is not None:
+    elif ran_discipline:
         reason = (
             'Needed the extra strict instructions to use tools accurately.'
-            if strict_discipline_passed else
+            if strict_passed else
             ('Stopped early without the extra strict instructions; keep Strict tool rules on.'
-             if relaxed_discipline_passed else
+             if relaxed_passed else
              'Did not use tools cleanly without extra guidance; keep Strict tool rules on.')
         )
-        recommendations.insert(0, _recommend('strict_tool_rules', record.strict_tool_rules, True, reason))
+        session.recommendations.insert(0, _recommend('strict_tool_rules', session.record.strict_tool_rules, True, reason))
 
-    # Probe 3: Skill selection (skill_list: 'described' vs 'matches') across an 18-skill catalog
-    # with plausible distractors and indirect phrasing (no verbatim skill-name match).
-    if not partial_reason:
-        try:
-            ctx_skill = {
-                'instructions': _SKILL_CATALOG_INSTRUCTIONS,
-                'messages': [{'role': 'user', 'content': 'How much will ground delivery cost for a 5 lb carton to Zone 4?'}],
-                'tools': [_SKILL_TOOL],
-            }
-            reply_3, ms_3 = call_probe(ctx_skill)
-        except ValidationError as exc:
-            reply_3, ms_3 = None, 0
-            partial_reason = '; '.join(exc.messages)
-        if reply_3 is not None:
-            if _has_call(reply_3, 'catalog_skills_view', 'name', 'shipping-rates'):
-                probes.append({'id': 'skill_selection', 'label': 'Skill selection (full list)',
+
+def _probe_skill_selection(session):
+    """Probe 3: skill selection across an 18-skill catalog with indirect phrasing."""
+    from .models import ModelEndpoint
+    if session.partial_reason:
+        return
+    ctx_skill = {
+        'instructions': _SKILL_CATALOG_INSTRUCTIONS,
+        'messages': [{'role': 'user', 'content': 'How much will ground delivery cost for a 5 lb carton to Zone 4?'}],
+        'tools': [_SKILL_TOOL],
+    }
+    try:
+        reply_3, ms_3 = session.call_probe(ctx_skill)
+    except ValidationError as exc:
+        session.partial_reason = '; '.join(exc.messages)
+        return
+    if reply_3 is None:
+        return
+    if _has_call(reply_3, 'catalog_skills_view', 'name', 'shipping-rates'):
+        session.probes.append({'id': 'skill_selection', 'label': 'Skill selection (full list)',
                                'status': 'passed', 'elapsed_ms': ms_3,
                                'detail': 'Picked the matching skill from the 18-skill described list.'})
-                recommendations.append(_recommend(
-                    'skill_list', record.skill_list, ModelEndpoint.SkillList.DESCRIBED,
-                    'Picked the right skill from the full described list.',
-                ))
-            else:
-                probes.append({'id': 'skill_selection', 'label': 'Skill selection (full list)',
+        session.recommendations.append(_recommend(
+            'skill_list', session.record.skill_list, ModelEndpoint.SkillList.DESCRIBED,
+            'Picked the right skill from the full described list.',
+        ))
+    else:
+        session.probes.append({'id': 'skill_selection', 'label': 'Skill selection (full list)',
                                'status': 'failed', 'elapsed_ms': ms_3,
                                'detail': 'Did not pick the matching skill from the 18-skill described list.'})
-                recommendations.append(_recommend(
-                    'skill_list', record.skill_list, ModelEndpoint.SkillList.MATCHES,
-                    'Missed the right skill in the full list; Names plus matches narrows the choices.',
-                ))
+        session.recommendations.append(_recommend(
+            'skill_list', session.record.skill_list, ModelEndpoint.SkillList.MATCHES,
+            'Missed the right skill in the full list; Names plus matches narrows the choices.',
+        ))
 
-    # Probe 4: Effort & output ceiling check (known thinking/reasoning models or explicit effort only).
-    if not partial_reason and is_thinking:
-        unsaved_default = platform_default_effort(record)
-        candidate = 'medium' if 'medium' in efforts else (unsaved_default or efforts[0])
-        ctx_effort = {
-            'instructions': 'Answer with only the final integer.',
-            'messages': [{'role': 'user',
-                          'content': 'A warehouse ships 3 crates of 14 items each and 2 crates are returned. '
-                                     'How many items remain delivered? Reply with only the integer.'}],
-            'tools': [],
-        }
 
-        def _effort_ok(reply):
-            if reply is None or reply.get('truncated') or reply.get('incomplete'):
-                return False
-            found = _NUMBERS.findall((reply.get('text') or '').strip())
-            return bool(found) and found[-1] == '14'
+def _recommend_thinking_output_limit(session):
+    """Recommend raising max_output_tokens for thinking models when safe, else add an advisory."""
+    record = session.record
+    if record.max_output_tokens >= THINKING_RECOMMENDED_OUTPUT_TOKENS:
+        return
+    known_cap = _known_output_limit(record.model)
+    can_raise = (
+        THINKING_RECOMMENDED_OUTPUT_TOKENS < record.context_tokens
+        and THINKING_RECOMMENDED_OUTPUT_TOKENS <= OUTPUT_TOKENS[1]
+        and (known_cap is None or known_cap >= THINKING_RECOMMENDED_OUTPUT_TOKENS)
+    )
+    if can_raise:
+        session.recommendations.append(_recommend(
+            'max_output_tokens', record.max_output_tokens, THINKING_RECOMMENDED_OUTPUT_TOKENS,
+            f'Thinking models need at least {THINKING_RECOMMENDED_OUTPUT_TOKENS:,} output tokens '
+            'so reasoning and tool calls do not cut off early.',
+        ))
+    else:
+        session.advisories.append(
+            f'Maximum response is {record.max_output_tokens:,} tokens; for thinking models, '
+            f'at least {THINKING_RECOMMENDED_OUTPUT_TOKENS:,} tokens helps avoid truncated tool calls.'
+        )
 
-        try:
-            reply_4, ms_4 = call_probe(ctx_effort, extra_override={'effort': candidate})
-        except ValidationError as exc:
-            reply_4, ms_4 = None, 0
-            partial_reason = '; '.join(exc.messages)
-        if reply_4 is not None:
-            truncated = bool(reply_4.get('truncated') or reply_4.get('incomplete'))
-            if _effort_ok(reply_4):
-                probes.append({'id': 'effort_check', 'label': f'Thinking effort ({candidate})',
+
+def _probe_effort(session, efforts):
+    """Probe 4: effort & output ceiling check for known thinking/reasoning models."""
+    from .model_endpoints import platform_default_effort
+    if session.partial_reason:
+        return
+    record = session.record
+    unsaved_default = platform_default_effort(record)
+    candidate = 'medium' if 'medium' in efforts else (unsaved_default or efforts[0])
+    ctx_effort = {
+        'instructions': 'Answer with only the final integer.',
+        'messages': [{'role': 'user',
+                      'content': 'A warehouse ships 3 crates of 14 items each and 2 crates are returned. '
+                                 'How many items remain delivered? Reply with only the integer.'}],
+        'tools': [],
+    }
+    try:
+        reply_4, ms_4 = session.call_probe(ctx_effort, extra_override={'effort': candidate})
+    except ValidationError as exc:
+        session.partial_reason = '; '.join(exc.messages)
+        return
+    if reply_4 is None:
+        return
+    truncated = bool(reply_4.get('truncated') or reply_4.get('incomplete'))
+    if _effort_ok(reply_4):
+        session.probes.append({'id': 'effort_check', 'label': f'Thinking effort ({candidate})',
                                'status': 'passed', 'elapsed_ms': ms_4,
                                'detail': f'Answered cleanly at effort "{candidate}" without truncation.'})
-                # Recommend '' (Model default) ONLY when the unsaved platform default truly equals candidate.
-                recommended_effort = '' if unsaved_default == candidate else candidate
-                recommendations.append(_recommend(
-                    'effort', record.effort, recommended_effort,
-                    (f'Platform default ({candidate}) answered cleanly without truncation.'
-                     if recommended_effort == '' else f'Effort "{candidate}" answered cleanly without truncation.'),
-                ))
-            else:
-                fallback = 'low' if 'low' in efforts else candidate
+        # Recommend '' (Model default) ONLY when the unsaved platform default truly equals candidate.
+        recommended_effort = '' if unsaved_default == candidate else candidate
+        session.recommendations.append(_recommend(
+            'effort', record.effort, recommended_effort,
+            (f'Platform default ({candidate}) answered cleanly without truncation.'
+             if recommended_effort == '' else f'Effort "{candidate}" answered cleanly without truncation.'),
+        ))
+    else:
+        fallback = 'low' if 'low' in efforts else candidate
+        fallback_verified = False
+        if fallback != candidate and not session.partial_reason and session.rounds_run < TUNING_MAX_ROUNDS:
+            try:
+                reply_4b, ms_4b = session.call_probe(ctx_effort, extra_override={'effort': fallback})
+                ms_4 += ms_4b
+                fallback_verified = _effort_ok(reply_4b)
+            except ValidationError:
                 fallback_verified = False
-                if fallback != candidate and not partial_reason and rounds_run < TUNING_MAX_ROUNDS:
-                    try:
-                        reply_4b, ms_4b = call_probe(ctx_effort, extra_override={'effort': fallback})
-                        ms_4 += ms_4b
-                        fallback_verified = _effort_ok(reply_4b)
-                    except ValidationError:
-                        fallback_verified = False
-                probes.append({'id': 'effort_check', 'label': f'Thinking effort ({candidate})',
+        session.probes.append({'id': 'effort_check', 'label': f'Thinking effort ({candidate})',
                                'status': 'failed', 'elapsed_ms': ms_4,
                                'detail': ('Response truncated before finishing.' if truncated
                                           else 'Returned an unexpected answer at candidate effort.')
                                + (f' Verified "{fallback}" passes cleanly.' if fallback_verified else '')})
-                recommended_effort = '' if unsaved_default == fallback else fallback
-                recommendations.append(_recommend(
-                    'effort', record.effort, recommended_effort,
-                    (f'Truncated or incomplete at "{candidate}"; verified "{fallback}" answered cleanly.'
-                     if fallback_verified else
-                     f'Truncated or incomplete at "{candidate}"; recommend "{fallback}" or a higher response limit.'),
-                ))
-            if record.max_output_tokens < THINKING_RECOMMENDED_OUTPUT_TOKENS:
-                known_cap = _known_output_limit(record.model)
-                can_raise = (
-                    THINKING_RECOMMENDED_OUTPUT_TOKENS < record.context_tokens
-                    and THINKING_RECOMMENDED_OUTPUT_TOKENS <= OUTPUT_TOKENS[1]
-                    and (known_cap is None or known_cap >= THINKING_RECOMMENDED_OUTPUT_TOKENS)
-                )
-                if can_raise:
-                    recommendations.append(_recommend(
-                        'max_output_tokens', record.max_output_tokens, THINKING_RECOMMENDED_OUTPUT_TOKENS,
-                        f'Thinking models need at least {THINKING_RECOMMENDED_OUTPUT_TOKENS:,} output tokens '
-                        'so reasoning and tool calls do not cut off early.',
-                    ))
-                else:
-                    advisories.append(
-                        f'Maximum response is {record.max_output_tokens:,} tokens; for thinking models, '
-                        f'at least {THINKING_RECOMMENDED_OUTPUT_TOKENS:,} tokens helps avoid truncated tool calls.'
-                    )
+        recommended_effort = '' if unsaved_default == fallback else fallback
+        session.recommendations.append(_recommend(
+            'effort', record.effort, recommended_effort,
+            (f'Truncated or incomplete at "{candidate}"; verified "{fallback}" answered cleanly.'
+             if fallback_verified else
+             f'Truncated or incomplete at "{candidate}"; recommend "{fallback}" or a higher response limit.'),
+        ))
+    _recommend_thinking_output_limit(session)
 
-    # Probe 5: Synthetic vision probe (reads_images: True vs False) for OpenAI / llama-server endpoints.
-    # Provider rejection of an image payload is an expected capability signal (reads_images=False), not partial.
-    if not partial_reason and checks_vision:
-        ctx_vision = {
-            'instructions': 'Answer with a single color word.',
-            'messages': [{
-                'role': 'user',
-                'content': 'What single color fills this image? Reply with one word: red, blue, green, or yellow.',
-                'images': [{'media_type': 'image/png', 'data': _RED_PNG_B64}],
-            }],
-            'tools': [],
-        }
-        vision_ms = 0
-        vision_reply = None
-        vision_rejected = False
-        try:
-            vision_reply, vision_ms = call_probe(ctx_vision, extra_override={'images': True})
-        except ValidationError as exc:
-            if exc.code == 'provider-request-refused':
-                vision_rejected = True
-            else:
-                partial_reason = '; '.join(exc.messages)
-        if vision_reply is not None or vision_rejected:
-            text_v = (vision_reply.get('text') or '').strip() if vision_reply else ''
-            vision_ok = (not vision_rejected and bool(_RED_WORD.search(text_v))
-                         and not _OTHER_COLORS.search(text_v))
-            if vision_ok:
-                probes.append({'id': 'vision_check', 'label': 'Image input',
+
+def _probe_vision(session):
+    """Probe 5: synthetic vision probe (reads_images) for OpenAI / llama-server endpoints."""
+    if session.partial_reason:
+        return
+    ctx_vision = {
+        'instructions': 'Answer with a single color word.',
+        'messages': [{
+            'role': 'user',
+            'content': 'What single color fills this image? Reply with one word: red, blue, green, or yellow.',
+            'images': [{'media_type': 'image/png', 'data': _RED_PNG_B64}],
+        }],
+        'tools': [],
+    }
+    vision_ms = 0
+    vision_reply = None
+    vision_rejected = False
+    try:
+        vision_reply, vision_ms = session.call_probe(ctx_vision, extra_override={'images': True})
+    except ValidationError as exc:
+        # Provider rejection of an image payload is an expected capability signal (reads_images=False), not partial.
+        if exc.code == 'provider-request-refused':
+            vision_rejected = True
+        else:
+            session.partial_reason = '; '.join(exc.messages)
+    if vision_reply is None and not vision_rejected:
+        return
+    text_v = (vision_reply.get('text') or '').strip() if vision_reply else ''
+    vision_ok = (not vision_rejected and bool(_RED_WORD.search(text_v))
+                 and not _OTHER_COLORS.search(text_v))
+    if vision_ok:
+        session.probes.append({'id': 'vision_check', 'label': 'Image input',
                                'status': 'passed', 'elapsed_ms': vision_ms,
                                'detail': 'Recognized the synthetic test image.'})
-                recommendations.append(_recommend(
-                    'reads_images', record.reads_images, True,
-                    'Accepted and recognized the synthetic test image.',
-                ))
-            else:
-                probes.append({'id': 'vision_check', 'label': 'Image input',
+        session.recommendations.append(_recommend(
+            'reads_images', session.record.reads_images, True,
+            'Accepted and recognized the synthetic test image.',
+        ))
+    else:
+        session.probes.append({'id': 'vision_check', 'label': 'Image input',
                                'status': 'failed', 'elapsed_ms': vision_ms,
                                'detail': ('Model rejected the image input.' if vision_rejected
                                           else 'Did not recognize the synthetic test image.')})
-                recommendations.append(_recommend(
-                    'reads_images', record.reads_images, False,
-                    'Did not accept or recognize the synthetic test image; keep Reads images off.',
-                ))
+        session.recommendations.append(_recommend(
+            'reads_images', session.record.reads_images, False,
+            'Did not accept or recognize the synthetic test image; keep Reads images off.',
+        ))
 
-    # Probe 6: Prompt cache reuse / warm-up (local or private-network self-hosted servers only).
-    if not partial_reason and is_private_self_hosted:
-        if rounds_run + 2 > TUNING_MAX_ROUNDS:
-            probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
-                           'status': 'skipped', 'elapsed_ms': 0,
-                           'detail': 'Skipped because earlier probes reached the round limit.'})
-        else:
-            try:
-                ctx_c1 = {'instructions': _CACHE_PREFIX, 'messages': [{'role': 'user', 'content': 'Reply OK1.'}], 'tools': []}
-                ctx_c2 = {'instructions': _CACHE_PREFIX, 'messages': [{'role': 'user', 'content': 'Reply OK2.'}], 'tools': []}
-                reply_c1, ms_c1 = call_probe(ctx_c1)
-                reply_c2, ms_c2 = (call_probe(ctx_c2) if reply_c1 is not None and not partial_reason else (None, 0))
-            except ValidationError as exc:
-                reply_c1, reply_c2, ms_c1, ms_c2 = None, None, 0, 0
-                partial_reason = '; '.join(exc.messages)
-            if reply_c1 is not None and reply_c2 is not None:
-                cached = _cache_read_tokens(reply_c2)
-                faster = ms_c1 >= 500 and ms_c2 <= int(ms_c1 * 0.75)
-                if cached > 0 or faster:
-                    probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
-                                   'status': 'passed', 'elapsed_ms': ms_c1 + ms_c2,
-                                   'detail': (f'Server reported {cached} cached tokens on turn 2.' if cached > 0
-                                              else f'Turn 2 was faster ({ms_c2} ms vs {ms_c1} ms), indicating prefix reuse.')})
-                    recommendations.append(_recommend(
-                        'cache_warmup', record.cache_warmup, False,
-                        'Server reused the prompt prefix on turn 2 without cache warm-up.',
-                    ))
-                elif ms_c1 < 500 and ms_c2 < 500:
-                    probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
-                                   'status': 'passed', 'elapsed_ms': ms_c1 + ms_c2,
-                                   'detail': f'Both turns answered quickly ({ms_c1} ms, {ms_c2} ms); cache warm-up is not needed.'})
-                    recommendations.append(_recommend(
-                        'cache_warmup', record.cache_warmup, False,
-                        'Server answered quickly without needing an extra cache warm-up round.',
-                    ))
-                else:
-                    probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
-                                   'status': 'failed', 'elapsed_ms': ms_c1 + ms_c2,
-                                   'detail': f'Turn 2 ({ms_c2} ms) did not show prefix cache reuse vs turn 1 ({ms_c1} ms).'})
-                    recommendations.append(_recommend(
-                        'cache_warmup', record.cache_warmup, True,
-                        'No prefix cache speedup detected; try enabling Cache warm-up if server logs re-process prompts.',
-                    ))
 
-    status = 'partial' if partial_reason else 'completed'
-    changed_count = sum(1 for item in recommendations if item['changed'])
-    probe_label = 'probe' if rounds_run == 1 else 'probes'
+def _probe_cache_warmup(session):
+    """Probe 6: prompt cache reuse / warm-up for local or private-network self-hosted servers."""
+    if session.partial_reason:
+        return
+    if session.rounds_run + 2 > TUNING_MAX_ROUNDS:
+        session.probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
+                               'status': 'skipped', 'elapsed_ms': 0,
+                               'detail': 'Skipped because earlier probes reached the round limit.'})
+        return
+    try:
+        ctx_c1 = {'instructions': _CACHE_PREFIX, 'messages': [{'role': 'user', 'content': 'Reply OK1.'}], 'tools': []}
+        ctx_c2 = {'instructions': _CACHE_PREFIX, 'messages': [{'role': 'user', 'content': 'Reply OK2.'}], 'tools': []}
+        reply_c1, ms_c1 = session.call_probe(ctx_c1)
+        reply_c2, ms_c2 = (session.call_probe(ctx_c2) if reply_c1 is not None and not session.partial_reason else (None, 0))
+    except ValidationError as exc:
+        session.partial_reason = '; '.join(exc.messages)
+        return
+    if reply_c1 is None or reply_c2 is None:
+        return
+    cached = _cache_read_tokens(reply_c2)
+    faster = ms_c1 >= 500 and ms_c2 <= int(ms_c1 * 0.75)
+    if cached > 0 or faster:
+        session.probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
+                               'status': 'passed', 'elapsed_ms': ms_c1 + ms_c2,
+                               'detail': (f'Server reported {cached} cached tokens on turn 2.' if cached > 0
+                                          else f'Turn 2 was faster ({ms_c2} ms vs {ms_c1} ms), indicating prefix reuse.')})
+        session.recommendations.append(_recommend(
+            'cache_warmup', session.record.cache_warmup, False,
+            'Server reused the prompt prefix on turn 2 without cache warm-up.',
+        ))
+    elif ms_c1 < 500 and ms_c2 < 500:
+        session.probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
+                               'status': 'passed', 'elapsed_ms': ms_c1 + ms_c2,
+                               'detail': f'Both turns answered quickly ({ms_c1} ms, {ms_c2} ms); cache warm-up is not needed.'})
+        session.recommendations.append(_recommend(
+            'cache_warmup', session.record.cache_warmup, False,
+            'Server answered quickly without needing an extra cache warm-up round.',
+        ))
+    else:
+        session.probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
+                               'status': 'failed', 'elapsed_ms': ms_c1 + ms_c2,
+                               'detail': f'Turn 2 ({ms_c2} ms) did not show prefix cache reuse vs turn 1 ({ms_c1} ms).'})
+        session.recommendations.append(_recommend(
+            'cache_warmup', session.record.cache_warmup, True,
+            'No prefix cache speedup detected; try enabling Cache warm-up if server logs re-process prompts.',
+        ))
+
+
+def _build_tuning_report(session, *, digest):
+    status = 'partial' if session.partial_reason else 'completed'
+    changed_count = sum(1 for item in session.recommendations if item['changed'])
+    probe_label = 'probe' if session.rounds_run == 1 else 'probes'
     change_label = 'setting change' if changed_count == 1 else 'setting changes'
     message = (
-        f'Tuning stopped early ({partial_reason}) with {changed_count} recommended {change_label}.'
-        if partial_reason else
-        (f'Completed {rounds_run} tuning {probe_label}: {changed_count} {change_label} recommended.'
+        f'Tuning stopped early ({session.partial_reason}) with {changed_count} recommended {change_label}.'
+        if session.partial_reason else
+        (f'Completed {session.rounds_run} tuning {probe_label}: {changed_count} {change_label} recommended.'
          if changed_count else
-         f'Completed {rounds_run} tuning {probe_label}: current settings already match all recommendations.')
+         f'Completed {session.rounds_run} tuning {probe_label}: current settings already match all recommendations.')
     )
     return {
         'status': status,
         'message': message,
-        'rounds_run': rounds_run,
-        'elapsed_ms': max(0, int((clock() - started) * 1000)),
-        'probes': probes,
-        'recommendations': recommendations,
-        'advisories': advisories,
+        'rounds_run': session.rounds_run,
+        'elapsed_ms': session.elapsed_ms(),
+        'probes': session.probes,
+        'recommendations': session.recommendations,
+        'advisories': session.advisories,
         'suite_version': TUNING_SUITE_VERSION,
-        'probe_output_cap': output_cap,
-        'config_fingerprint': tuning_config_fingerprint(record, digest=digest, output_cap=output_cap),
+        'probe_output_cap': session.output_cap,
+        'config_fingerprint': tuning_config_fingerprint(
+            session.record, digest=digest, output_cap=session.output_cap,
+        ),
     }
+
+
+def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, digest=''):
+    """Run bounded synthetic probes on ``record`` and return a closed tuning report.
+
+    ``runner`` is an optional test double with signature
+    ``(member, record, *, endpoint_override, context, task, round_number, budget_remaining) -> (reply, reserve)``.
+    """
+    from .admin_round_client import new_task
+    from .model_endpoints import effort_choices
+    from .models import ModelEndpoint
+
+    member, early_report = _validate_tuning_target(member, record, runner=runner)
+    if early_report is not None:
+        return early_report
+
+    efforts = list(effort_choices(record))
+    is_thinking = _is_known_thinking(record, efforts)
+    is_private_self_hosted = _is_private_self_hosted(record)
+    checks_vision = record.kind in (ModelEndpoint.Kind.OPENAI, ModelEndpoint.Kind.LLAMA_SERVER)
+    session = _TuningSession(
+        member, record, runner=runner, clock=clock,
+        output_cap=probe_output_cap(record), task=new_task(),
+    )
+
+    try:
+        ran_discipline, relaxed_passed, strict_passed = _probe_tool_discipline(session)
+    except ValidationError as exc:
+        return {
+            'status': 'failed', 'message': '; '.join(exc.messages),
+            'rounds_run': session.rounds_run, 'elapsed_ms': session.elapsed_ms(),
+            'probes': session.probes, 'recommendations': session.recommendations,
+            'advisories': session.advisories,
+        }
+
+    multi_step_passed = _probe_multi_step(session)
+    _record_strict_tool_recommendation(
+        session,
+        ran_discipline=ran_discipline,
+        relaxed_passed=relaxed_passed,
+        strict_passed=strict_passed,
+        multi_step_passed=multi_step_passed,
+    )
+    _probe_skill_selection(session)
+    if is_thinking:
+        _probe_effort(session, efforts)
+    if checks_vision:
+        _probe_vision(session)
+    if is_private_self_hosted:
+        _probe_cache_warmup(session)
+    return _build_tuning_report(session, digest=digest)
 
 
 def tune_model_endpoint(member, *, record, runner=None):
