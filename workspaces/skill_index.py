@@ -342,14 +342,18 @@ def guidance(rows, tool_names, *, local=False, public=False, unread=None, reques
         # catalog entry and wrote a static file without reading it.
         parts.append('Only answer without reading a skill when none of the listed skills is relevant to the task.')
     if local:
-        parts.append('Skills saved on this computer since its last turn may not be listed here. When no listed '
-                     'skill covers the task, call skills_list and read a relevant one with skill_view.')
+        parts.append('Skills saved on this computer since its last turn may not be listed here. When a '
+                     'specialized task needs a local skill that is not listed, or the member asks about '
+                     'installed skills, call skills_list and read a relevant one with skill_view; do not '
+                     'call it for simple requests that your regular tools handle directly.')
     if local or any(row['read'] == 'skill_view' for row in readable):
         parts.append(LOCAL_PATHS)
     if public:
-        parts.append('When no available skill covers the task, use skills_search, check the returned source '
-                     'and publisher, install a suitable one with skill_install and its exact returned '
-                     'identifier, then read it with skill_view. If these tools are deferred, find them with '
+        parts.append('When a specialized task needs a skill that is not available locally, or the member asks '
+                     'to find or install one, use skills_search, check the returned source and publisher, '
+                     'install a suitable one with skill_install and its exact returned identifier, then read '
+                     'it with skill_view. Do not search or install skills for simple requests that your '
+                     'regular tools handle directly. If these tools are deferred, find them with '
                      'tool_search and tool_describe and run them through tool_call. Keep native scanning and '
                      'installation refusals, and never bypass a refusal with another download route.')
     if not readable:
