@@ -258,31 +258,6 @@ export function AgentApps() {
 }
 /** A state that an extension marks on an agent in the rail (`bot.state`): its words in the row and in the agent's label. */
 type BotMark = {state: string; note: string};
-function BotRailIndicator({current, count}: {current: string | null; count: number}) {
-  const ref = useRef<HTMLLIElement>(null);
-  const [box, setBox] = useState<{left: number; top: number; height: number; accent: string; ready: boolean}>({left: 0, top: 0, height: 0, accent: '', ready: false});
-  useLayoutEffect(() => {
-    const list = ref.current?.parentElement;
-    if (!list) return;
-    const measure = () => {
-      const row = list.querySelector<HTMLElement>('li.bot-rail-row[data-current="true"]');
-      if (!row || !row.offsetHeight) { setBox(b => (b.height ? {...b, height: 0} : b)); return; }
-      setBox(prev => ({
-        left: row.offsetLeft,
-        top: row.offsetTop,
-        height: row.offsetHeight,
-        accent: row.dataset.accent || '',
-        ready: prev.height > 0 || prev.ready,
-      }));
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(list);
-    return () => ro.disconnect();
-  }, [current, count]);
-  return <li ref={ref} className={'bot-rail-indicator' + (box.ready ? ' is-ready' : '')} data-accent={box.accent || undefined} aria-hidden="true"
-    style={{height: box.height, transform: `translate3d(${box.left}px, ${box.top}px, 0)`, opacity: box.height > 0 ? 1 : 0}}/>;
-}
 
 function BotRailRow({bot, preview, current, mark, running = false, actions, disabled, reorder, apps = []}: {bot: Bot; preview: string; current: boolean; mark?: BotMark; running?: boolean; actions: BotActions; disabled: boolean; reorder?: Reorder; apps?: RailApp[]}) {
   const attention = !!mark;
@@ -651,7 +626,6 @@ export function mountBots(actions: BotActions) {
       {rail && createPortal(<>{matching.map(bot =>
         <BotRailRow key={bot.id} bot={bot} preview={previewOf(bot)} current={bot.id === state.current} mark={markOf(bot.id)}
           running={!!state.running?.includes(bot.id)} actions={actions} disabled={state.disabled} reorder={reorder(bot)} apps={appsBy.get(bot.id)}/>)}
-        <BotRailIndicator current={state.current} count={matching.length}/>
         {moved && <li className="visually-hidden" role="status">{moved}</li>}
         {botOrder.failed && <li className="muted small rail-no-match" role="alert">The new order could not be saved. Refresh before trying again.</li>}
         {query && !matching.length && conversationSearch.query !== filterQuery && <li className="muted small rail-no-match" role="status">No agents match “{filter.trim()}”.</li>}

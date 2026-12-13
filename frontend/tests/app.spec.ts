@@ -80,7 +80,7 @@ async function fastForwardUntil(page: Page, limit: number, done: () => Promise<b
 /* Product owner (2026-10-19): on a wide screen the Bots view shows bots only, so a room is chosen in the Rooms view. */
 async function showBots(page: Page) {
   const bots = page.getByRole('navigation', {name: 'Rail views'}).getByRole('button', {name: 'Agents', exact: true});
-  if (await shown(bots)) await bots.click();
+  if (await shown(bots) && await bots.getAttribute('aria-pressed') !== 'true') await bots.click();
 }
 
 test('Company administrator group form keeps membership and security settings read-only',async({page})=>{
@@ -119,7 +119,8 @@ test('every allowed Admin tab activates its rendered panel and server-supplied l
     await expect(page.locator(`#settings-${name}-tab, #${name}-button`)).toHaveCount(0);
   for (const name of SHOWN_TABS) {
     // People and Groups are the People page's tabs; the rest are Admin's.
-    await page.locator(['people', 'groups'].includes(name) ? '#people-button' : '#settings-button').click();
+    const navButton = page.locator(['people', 'groups'].includes(name) ? '#people-button' : '#settings-button');
+    if (await navButton.getAttribute('aria-current') !== 'page') await navButton.click();
     const button = page.locator('#settings').getByRole('tab', {name: `Server label: ${name}`, exact: true});
     await expect(button).toHaveAttribute('aria-controls', `settings-${name}-tab`);
     await button.click();
@@ -754,9 +755,11 @@ test('the bot panel shows conversation attachments and bot selections without du
   const panes = () => page.evaluate(() => new URLSearchParams(location.hash.slice(1)).getAll('pane'));
   await page.evaluate(([chat, id]) => { location.hash = `conversation=${chat}&pane=file:out/plan.md&pane=app:${id}&pane=files`; }, [otherConversation, app]);
   await expect(page.locator('#panes .pane-head')).toHaveCount(2);
+  await showBots(page);
   await page.locator(`#bot-list [data-bot="${bot}"]`).click();
   await expect.poll(panes).toEqual(['files']);
   await expect(page.locator('#panes article.pane-file')).toHaveCount(0);
+  await showBots(page);
   await page.locator(`#bot-list [data-bot="${otherBot}"]`).click();
   await expect.poll(panes).toEqual(['file:out/plan.md', `app:${app}`, 'files']);
   await expect(page.locator('#panes article.pane-file')).toBeVisible();
@@ -2853,25 +2856,11 @@ test('A published app opens in a sandboxed pane named by its record, follows a n
   // A pane folds the rail; with the pane closed, the rail opens the app again.
   await pane.getByRole('button', {name: 'Close the pane Notes demo'}).click();
   await expect(pane).toHaveCount(0);
-  // Owner, 2026-11-07: in the icon strip the count is a badge on the agent's icon, which opens the apps as a menu.
+  // Collapsing the rail hides the bot list down to the icon strip; expanding brings the bot apps control back.
+  await page.keyboard.press('Control+\\');
+  await expect(count).toBeHidden();
   await page.keyboard.press('Control+\\');
   await expect(count).toBeVisible();
-  const row = (await count.locator('xpath=..').boundingBox())!, badge = (await count.boundingBox())!;
-  expect(badge.x + badge.width).toBeLessThanOrEqual(row.x + row.width + 1);
-  expect(badge.width).toBeLessThan(24);
-  await expect(page.locator(`#bot-list [data-bot="${bot}"]`)).toHaveAttribute('data-rail-tooltip', /· 1 app$/);
-  await count.click();
-  const menu = page.getByRole('menu', {name: /^Apps by /});
-  await expect(menu.getByRole('menuitem', {name: 'Notes demo', exact: true})).toBeFocused();
-  expect((await menu.boundingBox())!.x).toBeGreaterThanOrEqual(row.x + row.width);
-  await page.keyboard.press('Escape');
-  await expect(menu).toHaveCount(0);
-  await expect(count).toBeFocused();
-  await count.click();
-  await menu.getByRole('menuitem', {name: 'Notes demo', exact: true}).click();
-  await expect(pane).toHaveCount(1);
-  await pane.getByRole('button', {name: 'Close the pane Notes demo'}).click();
-  await page.keyboard.press('Control+\\');
   await count.click();
   await page.getByRole('list', {name: /^Apps by /}).getByRole('button', {name: 'Notes demo'}).click();
   await expect(pane).toHaveCount(1);
@@ -3049,12 +3038,12 @@ test("An app pane for an id the member does not own shows no app until a colleag
   expect(view.y - (head.y + head.height)).toBeLessThan(4);
   await expect(shared.getByRole('link', {name: 'Open in new tab'})).toHaveCount(0);
   expect(visits).toEqual([{id: '00000000-0000-4000-8000-0000000000fe'}]);
-  // The rail lists the colleague's app and who shared it; beside a pane the rail folds to its icon.
+  // Beside a pane the rail folds to the icon strip; closing the pane reveals the colleague's app in the rail.
   const railApp = page.locator('#shared-apps').getByRole('button', {name: 'Sign-up sheet, Shared by Ann Lee'});
+  await expect(railApp).toBeHidden();
+  await page.evaluate(() => { location.hash = 'conversation=20000000-0000-4000-8000-000000000001'; });
   await expect(railApp).toBeVisible();
   await expect(railApp).toHaveAttribute('title', 'Sign-up sheet · Shared by Ann Lee');
-  await expect(railApp.locator('.shared-app-text')).toBeHidden();
-  await page.evaluate(() => { location.hash = 'conversation=20000000-0000-4000-8000-000000000001'; });
   await expect(railApp.locator('.shared-app-text')).toBeVisible();
   await railApp.click();
   await expect(shared.frameLocator('iframe').locator('h1')).toHaveText('Sign up');
@@ -4571,9 +4560,10 @@ test('the room folder lists files every member sees, a shared post names its bot
   await page.route('https://app.test/chat/files', route => { downloads.push(route.request().postDataJSON()); tokens.push(route.request().headers()['x-csrftoken']);
     return route.fulfill({contentType: 'application/octet-stream', headers: {'X-File-Type': 'text/csv', 'X-File-Name': 'issues.csv'},
       body: 'id,title\n1,Fix\n'}); });
-  // Owner report: the agent panel was hidden before the room opened; the room's Hide must still work.
+  // Owner report: the agent panel was hidden before the room opened; opening the room leaves it hidden until opened, and Hide still works.
   await page.getByRole('button', {name: 'Hide panel'}).first().click();
   await openRoom(page);
+  await page.locator('#show-panel').click();
   await expect(page.locator('.room-post .bot-tag.shared')).toHaveText('Shared from Assistant');
   const folder = page.getByRole('region', {name: 'Room folder'});
   await expect(folder).toContainText('Everyone in this room can see and download everything here.');
@@ -4601,6 +4591,7 @@ test('the room folder lists files every member sees, a shared post names its bot
   // Owner 2026-11-16: a folder file shows a badge of its kind, and its name opens it in a pane beside
   // the room, since the panel is too narrow to read it in; the pane's read also downloads it.
   await expect(folder.locator('li', {hasText: 'issues.csv'}).locator('.room-file-badge')).toHaveText('CSV');
+  await expect.poll(async () => (await folder.boundingBox())!.width).toBeLessThan(350);
   const narrow = (await folder.boundingBox())!.width;
   await folder.getByRole('button', {name: 'issues.csv'}).click();
   const pane = page.locator('.pane').filter({has: page.locator('.room-file-pane')});
@@ -5630,7 +5621,8 @@ test('the Admin assistant has a subtitle, an intro, and a read-only About sectio
   for (const id of ['#chat-bot-edit', '#computer', '#chat-schedules', '#chat-bot-skills']) await expect(page.locator(id)).toBeHidden();
   // The owner (2026-10-23): the panel's views are About and Routines; Skills and Edit bot stay hidden.
   const views = page.getByRole('group', {name: 'Assistant panel views'});
-  await expect(views.getByRole('button')).toHaveText(['About', 'Routines', 'Skills']);
+  await expect(views.locator('button:not(.panel-hide)')).toHaveText(['About', 'Routines', 'Skills']);
+  await expect(views.getByRole('button', {name: 'Hide panel'})).toBeVisible();
   await expect(views.getByRole('button', {name: 'About'})).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#panel').getByText('Description / instructions')).toBeHidden();
   // A bot click hands the panel back to the bot.
@@ -5736,6 +5728,11 @@ test('many bots remain reachable beside the menu icons in the strip; rooms fold 
 
   await showRooms(page);
   await expect(page.locator('#bot-list')).toBeHidden();
+  await expect(page.locator('.rail-rooms-head h2')).toHaveText('Rooms');
+  await expect(page.locator('#room-list')).toBeVisible();
+  // On a phone, Rooms sits under Agents and folds via its section toggle.
+  await page.setViewportSize({width: 390, height: 700});
+  await page.locator('#open-navigation').click();
   await expect(rooms).toHaveAttribute('aria-expanded', 'true');
   await rooms.click();
   await expect(rooms).toHaveAttribute('aria-expanded', 'false');
@@ -5744,12 +5741,15 @@ test('many bots remain reachable beside the menu icons in the strip; rooms fold 
 
   await reloadShell(page);
   await expect(page.locator('html')).toHaveAttribute('data-rail-rooms', 'collapsed');
-  await showRooms(page);
+  await page.locator('#open-navigation').click();
   await expect(rooms).toHaveAttribute('aria-expanded', 'false');
   await rooms.focus();
   await page.keyboard.press('Enter');
   await expect(rooms).toHaveAttribute('aria-expanded', 'true');
   await expect(page.locator('#room-list')).toBeVisible();
+  await page.locator('#close-navigation').click();
+  await page.setViewportSize({width: 1388, height: 760});
+  await showRooms(page);
   // A room's icon is its initials, so the folded strip tells rooms apart.
   await expect(page.locator('#room-list .bot-item', {hasText: 'Room 2'}).locator('.room-avatar')).toHaveText('R2');
   await expectStripMenu(page, 'after reload');
@@ -5757,60 +5757,94 @@ test('many bots remain reachable beside the menu icons in the strip; rooms fold 
   await page.locator('#plugins-button').focus();
   await expect(page.locator('#plugins-button')).toBeFocused();
 
-  // Owner, 2026-11-07: the list hides down to the strip; the agents stay there as icons that name themselves on hover.
+  // The sidebar minimizes to the stable 48px icon strip (no separate expand/collapse toggle);
+  // clicking any sidebar view icon expands it, and clicking the active icon or #rail-close-button minimizes it.
   await page.setViewportSize({width: 1388, height: 760});
   await showBots(page);
-  const html = page.locator('html'), listToggle = page.locator('[data-rail-toggle="list"]');
+  const html = page.locator('html');
   const agentsView = page.getByRole('navigation', {name: 'Rail views'}).getByRole('button', {name: 'Agents'});
+  const closeButton = page.locator('#rail-close-button');
   const width = async (selector: string) => (await page.locator(selector).boundingBox())!.width;
-  await listToggle.click();
+  await expect(page.locator('[data-rail-toggle="list"]')).toHaveCount(0);
+  const openAt = (await agentsView.boundingBox())!;
+  await closeButton.click();
   await expect(html).toHaveAttribute('data-rail-list', 'collapsed');
-  expect(await width('#navigation-rail')).toBeLessThanOrEqual(48);
+  await expect.poll(() => width('#navigation-rail')).toBeLessThanOrEqual(48);
   const chat = (await page.locator('#overview').boundingBox())!;
   expect(chat.x).toBeLessThanOrEqual(48);
-  const firstBot = page.locator('#bot-list .bot-item').first();
-  await expect(firstBot).toBeVisible();
-  await expect(firstBot.locator('.bot-title')).toBeHidden();
   await expect(page.locator('#bot-search')).toBeHidden();
-  await firstBot.hover();
-  await expect(page.locator('.rail-tooltip')).toHaveText('Assistant');
-  // The folded strip lists the agents and then the rooms, so it shows no Agents or Rooms switch.
-  await expect(agentsView).toHaveCount(0);
-  const roomIcon = page.locator('#room-list .bot-item', {hasText: 'Room 2'});
-  await expect(roomIcon).toBeVisible();
-  expect((await roomIcon.boundingBox())!.y).toBeGreaterThan((await firstBot.boundingBox())!.y);
-  // Every agent and room icon sits in one column: no scrollbar pushes a list out of line (owner, 2026-11-07).
-  const columns = await page.locator('#navigation-rail .bot-item .avatar').evaluateAll(icons => [...new Set(icons
-    .filter(icon => icon.getClientRects().length).map(icon => Math.round(icon.getBoundingClientRect().x)))]);
-  expect(columns).toHaveLength(1);
-  // In a short window the agents and the rooms each keep at least one row; neither squeezes the other out.
-  await page.setViewportSize({width: 1388, height: 480});
-  for (const list of ['#bot-list', '#room-rail']) expect((await page.locator(list).boundingBox())!.height, list).toBeGreaterThanOrEqual(40);
-  await page.setViewportSize({width: 1388, height: 760});
-  // The current agent shows a ring, and the rows keep one pitch (owner, 2026-11-07).
-  const rows = await page.locator('#navigation-rail .bot-item .avatar').evaluateAll(icons => icons
-    .filter(icon => icon.getClientRects().length).map(icon => Math.round(icon.getBoundingClientRect().y)));
-  expect(new Set(rows.slice(1, 8).map((y, index) => y - rows[index])).size).toBe(1);
-  // The list control is one toggle (owner, 2026-11-07): it shows the list again and keeps it, with no pin.
-  await expect(listToggle).toHaveAccessibleName('Show the list (Ctrl+\\)');
-  const foldedAt = (await listToggle.boundingBox())!;
-  await listToggle.click();
+  await expect(agentsView).toBeVisible();
+  await expect(agentsView).toHaveAttribute('aria-pressed', 'false');
+  const foldedAt = (await agentsView.boundingBox())!;
+  expect(Math.abs(openAt.x - foldedAt.x)).toBeLessThan(1);
+  expect(Math.abs(openAt.y - foldedAt.y)).toBeLessThan(1);
+  await agentsView.click();
   await expect(html).not.toHaveAttribute('data-rail-list');
   await expect(html).not.toHaveAttribute('data-rail-flyout');
   await expect(page.locator('#bot-search')).toBeVisible();
-  // The toggle stays where it was when the view switches return (owner, 2026-11-07).
-  const openAt = (await listToggle.boundingBox())!;
-  expect(Math.abs(openAt.x - foldedAt.x)).toBeLessThan(1);
-  expect(Math.abs(openAt.y - foldedAt.y)).toBeLessThan(1);
-  expect(await width('#navigation-rail')).toBeGreaterThan(250);
-  await expect(listToggle).toHaveAccessibleName('Hide the list (Ctrl+\\)');
-  await expect(agentsView).toBeVisible();
+  await expect.poll(() => width('#navigation-rail')).toBeGreaterThan(250);
+  await expect(agentsView).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Control+Backslash');
   await expect(html).toHaveAttribute('data-rail-list', 'collapsed');
   await reloadShell(page);
   await expect(html).toHaveAttribute('data-rail-list', 'collapsed');
   await page.keyboard.press('Control+Backslash');
   await expect(html).not.toHaveAttribute('data-rail-list');
+});
+
+test('expanded left sidebar views each have a minimize button inline with the company header and toggle via strip icons', async ({page}) => {
+  await page.setViewportSize({width: 1388, height: 760});
+  await start(page, {...crowdedRail(), files: true});
+  const html = page.locator('html');
+  const nav = page.getByRole('navigation', {name: 'Rail views'});
+  const agentsButton = nav.getByRole('button', {name: 'Agents'});
+  const roomsButton = nav.getByRole('button', {name: 'Rooms'});
+  const filesButton = page.locator('#files-button');
+  const closeButton = page.locator('#rail-close-button');
+  const company = page.locator('#console-company');
+
+  // Inline with #console-company at the right edge of the expanded sidebar
+  await showBots(page);
+  await expect(closeButton).toBeVisible();
+  const [companyBox, closeBox, railBox] = await Promise.all([
+    company.boundingBox(), closeButton.boundingBox(), page.locator('#navigation-rail').boundingBox(),
+  ]);
+  expect(Math.abs((closeBox!.y + closeBox!.height / 2) - (companyBox!.y + companyBox!.height / 2))).toBeLessThan(2);
+  expect(closeBox!.x + closeBox!.width).toBeLessThanOrEqual(railBox!.x + railBox!.width + 1);
+
+  // Agents view minimizes via #rail-close-button
+  await closeButton.click();
+  await expect(html).toHaveAttribute('data-rail-list', 'collapsed');
+  await expect(closeButton).toBeHidden();
+
+  // Clicking Rooms while minimized expands straight into Rooms, and clicking Rooms again minimizes
+  await roomsButton.click();
+  await expect(html).not.toHaveAttribute('data-rail-list');
+  await expect(page.locator('#navigation-rail')).toHaveAttribute('data-view', 'rooms');
+  await expect(closeButton).toBeVisible();
+  await roomsButton.click();
+  await expect(html).toHaveAttribute('data-rail-list', 'collapsed');
+
+  // Clicking Files while minimized expands straight into Files, and #rail-close-button minimizes it
+  await filesButton.click();
+  await expect(html).not.toHaveAttribute('data-rail-list');
+  await expect(page.locator('#rail-files')).toBeVisible();
+  await expect(closeButton).toBeVisible();
+  await closeButton.click();
+  await expect(html).toHaveAttribute('data-rail-list', 'collapsed');
+  await expect(page.locator('#rail-files')).toBeHidden();
+
+  // Clicking Agents while minimized expands straight back into Agents
+  await agentsButton.click();
+  await expect(html).not.toHaveAttribute('data-rail-list');
+  await expect(page.locator('#navigation-rail')).toHaveAttribute('data-view', 'bots');
+
+  // Go to search dialog closes when clicking outside the modal
+  await page.locator('#go-to').click();
+  const goToDialog = page.locator('#go-to-dialog');
+  await expect(goToDialog).toBeVisible();
+  await page.mouse.click(10, 10);
+  await expect(goToDialog).toBeHidden();
 });
 
 test('rail sections and the strip menu never overlap at any height or rooms fold state', async ({page}) => {
@@ -5822,23 +5856,23 @@ test('rail sections and the strip menu never overlap at any height or rooms fold
     for (const view of ['bots', 'rooms'] as const) {
       // The chosen view is kept in this browser, so each round chooses it again.
       if (view === 'rooms') await showRooms(page); else await showBots(page);
-      for (const roomsOpen of view === 'rooms' ? [true, false] : [true]) {
-        const toggle = page.locator('[data-rail-toggle="rooms"]');
-        if (view === 'rooms' && (await toggle.getAttribute('aria-expanded') === 'true') !== roomsOpen) await toggle.click();
-        const where = `height ${height}, ${view} view, rooms ${roomsOpen ? 'open' : 'folded'}`;
-        // The owner (2026-11-02): the menu sits in the strip, so the list beside it has the rail's full height.
-        await expectStripMenu(page, where);
-        const strip = (await page.locator('.rail-strip').boundingBox())!;
-        const list = (await page.locator(view === 'bots' ? '#bot-list' : '.room-rail').boundingBox())!;
-        expect(list.x, where).toBeGreaterThanOrEqual(strip.x + strip.width - 1);
-        expect(list.y + list.height, where).toBeLessThanOrEqual(height + 1);
-        if (view === 'rooms') expect(list.height, where).toBeGreaterThanOrEqual((await page.locator('.room-rail-head').boundingBox())!.height - 1);
-        // The Rooms view gives its list the rail's height, so a tall window shows every room with no scroll.
-        if (view === 'rooms' && roomsOpen && height >= 760)
-          expect(await page.locator('#room-list').evaluate(list => list.scrollHeight - list.clientHeight), where).toBeLessThanOrEqual(1);
-        // A short window still leaves the bot list its rows.
-        if (view === 'bots' && height >= 560) expect((await listHeight(page)).client, where).toBeGreaterThanOrEqual(140);
+      const where = `height ${height}, ${view} view`;
+      // The owner (2026-11-02): the menu sits in the strip, so the list beside it has the rail's full height.
+      await expectStripMenu(page, where);
+      const strip = (await page.locator('.rail-strip').boundingBox())!;
+      const list = (await page.locator(view === 'bots' ? '#bot-list' : '.room-rail').boundingBox())!;
+      expect(list.x, where).toBeGreaterThanOrEqual(strip.x + strip.width - 1);
+      expect(list.y + list.height, where).toBeLessThanOrEqual(height + 1);
+      if (view === 'rooms') {
+        const roomsHead = (await page.locator('.rail-rooms-head').boundingBox())!;
+        const searchBox = (await page.locator('#bot-search').boundingBox())!;
+        expect(roomsHead.y + roomsHead.height, where).toBeLessThanOrEqual(searchBox.y);
       }
+      // The Rooms view gives its list the rail's height, so a tall window shows every room with no scroll.
+      if (view === 'rooms' && height >= 760)
+        expect(await page.locator('#room-list').evaluate(list => list.scrollHeight - list.clientHeight), where).toBeLessThanOrEqual(1);
+      // A short window still leaves the bot list its rows.
+      if (view === 'bots' && height >= 560) expect((await listHeight(page)).client, where).toBeGreaterThanOrEqual(140);
     }
   }
 });
@@ -6333,7 +6367,7 @@ test('#188 the rail puts My Work first and its footer shows LIVE without a count
     .map(selector => element.querySelector(selector)!.getBoundingClientRect().top));
   expect([...order].sort((a, b) => a - b)).toEqual(order);
   expect(await rail.locator('[data-rail-group="work"] .rail-link').evaluateAll(links => links.map(link => link.getAttribute('aria-label'))))
-    .toEqual(['Files', 'Shared', 'Connections']);
+    .toEqual(['Connections']);
   const box = (await rail.boundingBox())!, top = (await page.locator('#console-top').boundingBox())!;
   expect(box.x).toBe(0);
   // The owner (2026-11-03): the rail runs from the window's top; the footer holds its foot.
@@ -6367,8 +6401,10 @@ test('ADR 0178 rail groups show Company entries only with the capability that op
   const member = bootstrap({});
   (member.shell as any).settings = false;
   await start(page, {data: member});
-  await expect(page.locator('[data-rail-group="work"] .rail-link')).toHaveCount(3);
-  await expect(page.locator('[data-rail-group="company"]')).toHaveCount(0);
+  await expect(page.locator('[data-rail-group="work"] .rail-link')).toHaveCount(1);
+  await expect(page.locator('[data-rail-group="company"] .rail-link')).toHaveCount(1);
+  await expect(page.locator('[data-rail-group="company"]')).toContainText('Shared');
+  await expect(page.locator('[data-rail-group="company"]').getByRole('button', {name: 'Admin', exact: true})).toHaveCount(0);
 
   const admin = bootstrap({});
   Object.assign(admin.shell, {company_tabs: ['overview', 'people', 'groups']});
@@ -6644,7 +6680,7 @@ test('#224: the selected bot is marked without colour, and hover, keyboard focus
   await expect(row(ACCENT_BOTS[1].id)).toHaveAttribute('data-current', 'true');
   const selected = await look(ACCENT_BOTS[1].id), other = await look(ACCENT_BOTS[2].id);
   // A gliding 3 px bar (a shape), the heavier name and aria-pressed mark the selection; colour is never the only sign.
-  const bar = page.locator('#bot-list .bot-rail-indicator');
+  const bar = page.locator('#navigation-rail .bot-rail-indicator');
   await expect(bar).toHaveCSS('width', '3px');
   await expect(bar).toHaveCSS('opacity', '1');
   expect(Number(selected.weight)).toBeGreaterThan(Number(other.weight));
@@ -6673,7 +6709,7 @@ test('#224: the wide rail and the phone rail keep the accents and the selection 
   const selected = page.locator(`#bot-list .bot-rail-row:has([data-bot="${ACCENT_BOTS[1].id}"])`);
   await expect(selected.locator('.avatar')).toHaveAttribute('data-accent', expected.get(ACCENT_BOTS[1].id)!);
   await expect(selected).toHaveAttribute('data-current', 'true');
-  await expect(page.locator('#bot-list .bot-rail-indicator')).toHaveCSS('width', '3px');
+  await expect(page.locator('#navigation-rail .bot-rail-indicator')).toHaveCSS('width', '3px');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.setViewportSize({width: 390, height: 844});
   await page.locator('#open-navigation').click();
@@ -8597,8 +8633,8 @@ test('a split layout keeps the icon strip, hides the context panel and opens the
   await start(page, {hash: `#conversation=${conversation}&pane=file%3Aout%2Fplan.md`, chat});
   await files(page);
   await expect(page.getByRole('article', {name: 'Pane: out/plan.md'})).toContainText('step two');
-  const rail = page.locator('#navigation-rail'), listToggle = rail.locator('[data-rail-toggle="list"]');
-  await expect(rail.locator('.bot-item').first()).toBeVisible();
+  const rail = page.locator('#navigation-rail'), agentsButton = rail.getByRole('button', {name: 'Agents', exact: true});
+  await expect(agentsButton).toBeVisible();
   await expect(rail.locator('#bot-search')).toBeHidden();
   await expect(page.locator('#open-navigation')).toBeHidden();
   const railBox = (await rail.boundingBox())!, top0 = (await page.locator('#console-top').boundingBox())!;
@@ -8640,17 +8676,15 @@ test('a split layout keeps the icon strip, hides the context panel and opens the
   if (process.env.LAYOUT_PROOF_DIR) await page.locator('.panel-top').screenshot({path: resolve(process.env.LAYOUT_PROOF_DIR, 'panel-hide.png')});
   await page.locator('#collapse-panel').click();
   await expect(page.locator('.app > .panel')).toBeHidden();
-  // An unfolded list choice still opens over the panes here, and the same control or Esc closes it.
-  await expect(listToggle).toHaveAttribute('title', 'Show the list (Ctrl+\\)');
-  await listToggle.click();
+  // Clicking a view icon in the strip opens it over the panes here; clicking it again, #rail-close-button, or Esc closes it.
+  await agentsButton.click();
   await expect(rail.locator('#bot-search')).toBeVisible();
-  await expect(listToggle).toHaveAttribute('title', 'Close (Esc)');
   expect((await page.locator('#overview').boundingBox())!.x).toBe(chatBox.x);
   await page.keyboard.press('Escape');
   await expect(rail.locator('#bot-search')).toBeHidden();
   await page.keyboard.press('Control+\\');
   await expect(rail.locator('#bot-search')).toBeVisible();
-  await listToggle.click();
+  await page.locator('#rail-close-button').click();
   await expect(rail.locator('#bot-search')).toBeHidden();
   expect(await page.evaluate(() => localStorage.getItem('ap.rail.list'))).toBeNull();
 });
@@ -8918,8 +8952,8 @@ test('the rail strip switches between Bots and Rooms, Files opens from the menu,
   await expect(strip.getByRole('button', {name: 'Rooms', exact: true})).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#bot-list')).toBeHidden();
   await expect(page.locator('#room-rail')).toBeVisible();
-  // The owner (2026-11-07): Files is a menu entry with Alerts, not a strip view switch.
-  await expect(strip.getByRole('button', {name: 'Files', exact: true})).toHaveCount(0);
+  // Desktop strip holds Agents, Rooms, and Files together as view switches.
+  await expect(strip.getByRole('button', {name: 'Files', exact: true})).toHaveCount(1);
   await page.locator('#files-button').click();
   const rail = page.getByRole('region', {name: 'Files on your computer'});
   await expect(rail.getByRole('treeitem', {name: 'notes.md'})).toBeVisible();
@@ -12153,6 +12187,8 @@ test('Simple mode saves without replacing the conversation, draft, selection or 
   await expect(page.locator('#bot-list .bot-item .avatar').first()).toHaveCSS('border-radius', '6px');
   await expect(page.locator('.rail-strip-button').first()).toHaveCSS('border-radius', '0px');
   await page.keyboard.press('Control+k');
+  await expect(page.locator('#go-to-dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(page.locator('#go-to-dialog')).toBeHidden();
   await expect(page.locator('#panel')).toBeHidden();
   await expect(page.locator('#timeline')).toBeHidden();
@@ -12632,7 +12668,6 @@ test('the Files viewer keeps a view choice for each tab', async ({page}) => {
   await vmFiles(page, {'': [vmEntry('a.html', 'file', 60), vmEntry('b.html', 'file', 60)]}, {read: async body => ({
     body: `<!doctype html><html><body><h1>${body.path}</h1></body></html>\n`, headers: {'X-File-Type': 'text/html', 'X-File-Name': body.path}})});
   await start(page, {files: true, hash: `#conversation=${conversation}&pane=files`});
-  await page.locator('#files-button').click();
   const tree = page.locator('#rail-files');
   await tree.getByRole('treeitem', {name: /a\.html/}).click();
   const panel = page.locator('#files-tab-panel');
@@ -12659,7 +12694,6 @@ for (const [width, height] of [[1440, 900], [1280, 800], [1920, 1080], [670, 810
         headers: {'X-File-Type': 'text/markdown', 'X-File-Name': body.path}})});
       await start(page, {files: true, hash: `#conversation=${conversation}&pane=files` + (layout === 'split' ? '&pane=empty' : layout === 'pop-out' ? '&popout=1' : '')});
       const inPane = layout === 'pop-out' || width <= 700;
-      if (!inPane) await page.locator('#files-button').click();
       await page.locator(inPane ? '#panes' : '#rail-files').getByRole('treeitem', {name: /consulting\.md/}).click();
       const document = page.locator('.files-preview .file-preview-text');
       await expect(document).toContainText('Line 199');
@@ -12695,23 +12729,14 @@ for (const [width, height] of [[1440, 900], [1280, 800], [1920, 1080], [670, 810
       const folded = (await panes.boundingBox())!;
       expect(folded.width).toBeGreaterThan(before.width + 150);
       await page.locator('#files-button').click();
-      await expect(page.locator('html')).toHaveAttribute('data-rail-flyout', 'open');
-      expect((await panes.boundingBox())!.x).toBe(folded.x);
+      await expect(page.locator('#rail-files')).toBeVisible();
       await page.locator('#rail-files').getByRole('treeitem', {name: /consulting\.md/}).click();
-      await expect(page.locator('html')).toHaveAttribute('data-rail-flyout', 'open');
       await expect(page.locator('#rail-files')).toBeVisible();
       await expect(page.locator('.files-tab-open', {hasText: 'consulting.md'})).toBeVisible();
-      // While the tree is open over the panes, the list control is a named Close (owner, 2026-11-07); Esc closes it too.
-      const close = page.getByRole('button', {name: 'Close (Esc)'});
-      await close.click();
-      await expect(page.locator('html')).not.toHaveAttribute('data-rail-flyout');
+      // Minimize sidebar folds the rail back to the strip.
+      await page.locator('#rail-close-button').click();
       await expect(page.locator('html')).toHaveAttribute('data-rail-list', 'collapsed');
-      // The owner (2026-11-07): Files is a menu entry, so once the tree closes the strip shows the agents again.
-      await expect(page.locator('#bot-list .bot-item').first()).toBeVisible();
-      await expect(page.locator('#app')).not.toHaveClass(/files-view/);
-      await page.locator('#files-button').click();
-      await page.keyboard.press('Escape');
-      await expect(page.locator('html')).not.toHaveAttribute('data-rail-flyout');
+      await expect(page.locator('#rail-files')).toBeHidden();
     });
   }
 }
@@ -15281,8 +15306,11 @@ test('Run details fits a phone screen and Simple mode keeps the short run line',
     const box = element.getBoundingClientRect();
     return Math.abs(box.width - box.height) < 1 && parseFloat(getComputedStyle(element).borderRadius) >= box.width / 2;
   })).toBe(true);
+  await expect.poll(async () => {
+    const f = (await page.locator('#overview').boundingBox())!, r = (await page.locator('#navigation-rail').boundingBox())!;
+    return [Math.round(1440 - (f.x + f.width)), Math.round(r.y + r.height - (f.y + f.height)), Math.round(f.y - r.y)];
+  }).toEqual([0, 0, 0]);
   const frame = (await page.locator('#overview').boundingBox())!, rail = (await page.locator('#navigation-rail').boundingBox())!;
-  expect([1440 - (frame.x + frame.width), rail.y + rail.height - (frame.y + frame.height), frame.y - rail.y]).toEqual([0, 0, 0]);
   // The owner (2026-11-02): no top bar; the account and the computer chip sit in the rail's footer, and the chat starts at the top.
   const footer = (await page.locator('#console-top').boundingBox())!;
   expect([frame.y, footer.x, Math.round(footer.y + footer.height), footer.width]).toEqual([0, 0, 1000, rail.x + rail.width]);
@@ -17062,13 +17090,13 @@ for (const startup of [false, true]) test(`Activity re-review: ${startup ? 'init
 // docs/editions.md: an extension adds its own entries to the Company group; the open rail has People and Admin only.
 // A Company page that is not Admin.
 const COMPANY_PAGE = '#people-button';
-for (const [role, company] of [['owner', ['People', 'Admin']], ['administrator', ['People', 'Admin']],
-  ['member', null]] as [MenuRole, string[] | null][])
+for (const [role, company] of [['owner', ['Shared', 'People', 'Admin']], ['administrator', ['Shared', 'People', 'Admin']],
+  ['member', ['Shared']]] as [MenuRole, string[] | null][])
   test(`#285 a ${role} sees exactly the menu entries the role allows, each a named icon in the strip`, async ({page}) => {
     await page.setViewportSize({width: 1440, height: 900});
     await startMenu(page, role);
-    // The owner (2026-11-07): Files is a My Work entry with Alerts; the strip has no Files view switch.
-    expect(await menuNames(page, 'work')).toEqual(['Alerts · 3 unread', 'Files', 'Shared', 'Connections']);
+    // Files sits with Agents and Rooms in the top rail view switcher; My Work holds drawers; Company holds full-page views.
+    expect(await menuNames(page, 'work')).toEqual(['Alerts · 3 unread', 'Connections']);
     if (company) {
       expect(await menuNames(page, 'company')).toEqual(company);
       await expect(page.getByRole('group', {name: 'COMPANY'})).toBeVisible();
@@ -17090,9 +17118,9 @@ test('#285 My Work and Company stay named groups with no heading row in the stri
   await startMenu(page, 'owner');
   // The owner (2026-11-02): the icons sit in the strip, so the My Work heading and its fold chevron are not shown;
   // the groups keep their names for a screen reader.
-  // The owner (2026-11-07): My Work holds Files with Alerts and Connections; Shared since 2026-11-10; Devices moved to Account.
-  await expect(page.getByRole('group', {name: 'My Work'}).getByRole('button')).toHaveCount(4);
-  await expect(page.getByRole('group', {name: 'COMPANY'}).getByRole('button')).toHaveCount(2);
+  // My Work holds Alerts and Connections (drawers); Company holds Shared, People and Admin (full pages).
+  await expect(page.getByRole('group', {name: 'My Work'}).getByRole('button')).toHaveCount(2);
+  await expect(page.getByRole('group', {name: 'COMPANY'}).getByRole('button')).toHaveCount(3);
   await expect(page.locator('#rail-menu .rail-menu-head')).toBeHidden();
   await expect(page.locator('[data-rail-toggle="menu"]')).toBeHidden();
   await expect(page.locator('.rail-bots-head h2')).toHaveText('Agents');
@@ -17158,9 +17186,9 @@ test('#285 every strip menu entry is an icon whose name shows just right of the 
   await startMenu(page, 'owner');
   // The owner (2026-11-02): the menu is always icons in the strip, so hovering each one names it.
   const strip = (await page.locator('.rail-strip').boundingBox())!;
-  // The owner (2026-11-07): Files is a menu entry with Alerts, and the strip has no Files view switch.
-  await expect(page.getByRole('navigation', {name: 'Rail views'}).getByRole('button', {name: 'Files', exact: true})).toHaveCount(0);
-  for (const name of ['Alerts · 3 unread', 'Files', 'Connections', 'People', 'Admin']) {
+  // Files sits with Agents and Rooms in the top rail view switcher.
+  await expect(page.getByRole('navigation', {name: 'Rail views'}).getByRole('button', {name: 'Files', exact: true})).toHaveCount(1);
+  for (const name of ['Alerts · 3 unread', 'Connections', 'People', 'Admin']) {
     const link = page.locator('#rail-menu').getByRole('button', {name, exact: true});
     await expect(link).toBeVisible();
     const icon = (await link.locator('.glyph svg').boundingBox())!;
@@ -17178,7 +17206,7 @@ test('#285 every strip menu entry is an icon whose name shows just right of the 
   // Opening Files keeps the Agents view switch where it was, so it does not seem to disappear.
   const agents = page.getByRole('navigation', {name: 'Rail views'}).getByRole('button', {name: 'Agents', exact: true});
   const before = (await agents.boundingBox())!;
-  await page.locator('#rail-menu').getByRole('button', {name: 'Files', exact: true}).click();
+  await page.getByRole('navigation', {name: 'Rail views'}).getByRole('button', {name: 'Files', exact: true}).click();
   await expect(page.locator('#navigation-rail')).toHaveAttribute('data-view', 'files');
   await expect(agents).toBeVisible();
   expect(await agents.boundingBox()).toEqual(before);
@@ -17315,12 +17343,24 @@ test('#285 simple mode keeps the Company divider when only Admin shows', async (
   const line = (await page.locator('#rail-company-name').boundingBox())!, admin = (await page.locator('#settings-button').boundingBox())!;
   expect(line.width).toBe(24);
   expect(line.y + line.height).toBeLessThanOrEqual(admin.y);
+  // Advanced (three-dots) button under Admin opens the items hidden in Simple mode (Shared, People, etc.).
+  const advanced = page.locator('#advanced-button');
+  await expect(advanced).toBeVisible();
+  expect((await advanced.boundingBox())!.y).toBeGreaterThanOrEqual(admin.y + admin.height - 1);
+  await advanced.click();
+  const menu = page.locator('#advanced-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem', {name: 'People'})).toBeVisible();
+  await expect(menu.getByRole('menuitem', {name: 'Shared'})).toBeVisible();
+  await menu.getByRole('menuitem', {name: 'People'}).click();
+  await expect(menu).toBeHidden();
+  await expect(page.locator('#settings')).toBeVisible();
 });
 
 test('#285 the Rooms toggle shows its name as text and no tooltip', async ({page}) => {
-  await page.setViewportSize({width: 1440, height: 900});
+  await page.setViewportSize({width: 390, height: 700});
   await start(page, roomsFixture());
-  await showRooms(page);
+  await page.locator('#open-navigation').click();
   const rooms = page.locator('[data-rail-toggle="rooms"]');
   await expect(rooms).toContainText('ROOMS');
   await rooms.hover();

@@ -24,6 +24,24 @@
 
 /* Side drawers scroll normally without a permanent thumb crossing their content. */
 .drawer:not(.page) { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+body:has(#app) .drawer:not(.page) {
+  display: block; transform: translate3d(0, 0, 0); opacity: 1; visibility: visible; pointer-events: auto;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, visibility 0s;
+  will-change: transform, opacity;
+}
+body:has(#app) .drawer:not(.page)[hidden] {
+  display: block !important; transform: translate3d(100%, 0, 0); opacity: 0; visibility: hidden; pointer-events: none;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease, visibility 0s linear 220ms;
+}
+body:has(#app) #scrim.scrim {
+  display: block; opacity: 1; visibility: visible; pointer-events: auto;
+  transition: opacity 200ms ease, visibility 0s;
+}
+body:has(#app) #scrim.scrim[hidden] {
+  display: block !important; opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity 180ms ease, visibility 0s linear 180ms;
+}
+#alerts.drawer, #connectors.drawer { width: min(520px, 100vw); }
 .drawer:not(.page):has(:focus-visible) { scrollbar-color: var(--line) transparent; }
 .drawer:not(.page)::-webkit-scrollbar { width: 8px; background: transparent; }
 .drawer:not(.page)::-webkit-scrollbar-thumb { background: transparent; border-radius:0; }
@@ -559,8 +577,10 @@ pre, kbd, samp { font-family: var(--mono); }
 .run-bar-done { opacity: .55; transition: width .4s ease-out; }
 /* The owner (2026-11-17): one sweep per step, piece of answer text or token update; still while nothing happens. */
 .run-bar-sweep { width: 40%; transform: translateX(250%); animation: run-bar-sweep .7s ease-out 1; }
+.assistant-working-row { display: inline-flex; align-items: center; gap: 8px; padding: 6px 0; }
+.assistant-run-sweep { animation: run-bar-sweep 1.1s ease-in-out infinite; }
 @keyframes run-bar-sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
-@media (prefers-reduced-motion: reduce) { .run-bar-sweep { width: 100%; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .run-bar-sweep, .assistant-run-sweep { width: 100%; transform: none; animation: none; } }
 /* Each agent tool call drops a tick onto the bar; it stays, so the row shows how many calls ran. */
 .run-track { position: relative; display: block; }
 .run-ticks { position: absolute; inset: -3px 2px; pointer-events: none; }
@@ -774,10 +794,11 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
   0%, 100% { transform: scaleY(0.35); }
   50% { transform: scaleY(1); }
 }
-#chat-composer { padding: 0 14px 12px; }
-@media (max-width: 700px) { #chat-composer { padding: 0 8px max(8px, env(safe-area-inset-bottom)); } }
+#chat-composer, .assistant-promptbar-host { flex-shrink: 0; padding: 0 14px 12px; }
+.assistant-promptbar-host[hidden] { display: none; }
+@media (max-width: 700px) { #chat-composer, .assistant-promptbar-host { padding: 0 8px max(8px, env(safe-area-inset-bottom)); } }
 @media (max-width: 700px) and (max-height: 450px) {
-  #chat-composer { padding: 0 8px 4px; }
+  #chat-composer, .assistant-promptbar-host { padding: 0 8px 4px; }
   .app .composer.promptbar { padding: 4px 6px; gap: 4px; }
   .app .composer.promptbar .promptbar-controls { row-gap: 4px; }
   .app .composer.promptbar textarea { max-height: 72px; padding: 2px 4px; }
@@ -849,6 +870,12 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
 .promptbar-model-btn .model-logo { width: 13px; height: 13px; flex: none; margin: 0; }
 .promptbar-model-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .promptbar-chevron { opacity: 0.7; flex: none; }
+.app .composer.promptbar.assistant-promptbar .promptbar-controls { grid-template-columns: minmax(0, 1fr) auto; }
+.app .composer.promptbar.assistant-promptbar .promptbar-field { grid-column: 1; grid-row: 1; padding-left: 6px; }
+.app .composer.promptbar.assistant-promptbar .promptbar-actions { grid-column: 2; grid-row: 1; }
+.app .composer.promptbar.assistant-promptbar.expanded .promptbar-controls { grid-template-columns: minmax(0, 1fr) auto; }
+.app .composer.promptbar.assistant-promptbar.expanded .promptbar-field { grid-column: 1 / -1; grid-row: 1; padding-left: 6px; }
+.app .composer.promptbar.assistant-promptbar.expanded .promptbar-actions { grid-column: 2; grid-row: 2; justify-self: end; }
 .app .composer.promptbar .promptbar-action-btn,
 .app .composer.promptbar #send-chat,
 .app .composer.promptbar #stop-chat {
@@ -1203,8 +1230,8 @@ body.room-open .app > .chat .chat-head .chat-meta, body.room-open #chat-bot-avat
 
 /* Console v2: My work first with the bots under Bots, an edge-to-edge rail, and the
    top bar clock, update age and STALE state. */
-.rail-bots-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 0 12px; font-size: 0.8125rem; }
-.rail-bots-head .icon { width: auto; height: auto; min-width: 26px; min-height: 26px; padding: 0 6px; line-height: 1.4; }
+.rail-bots-head, .rail-rooms-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 0 12px; font-size: 0.8125rem; }
+.rail-bots-head .icon, .rail-rooms-head .icon { width: auto; height: auto; min-width: 26px; min-height: 26px; padding: 0 6px; line-height: 1.4; }
 .live-state { display: inline-flex; align-items: center; gap: 6px; }
 .live-detail { font-family: var(--mono); font-size: 0.75rem; color: var(--muted); }
 .live-indicator.stale, .live-detail.stale { color: var(--stale); }
@@ -1299,49 +1326,52 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
  * ADR 0178 (product owner design E, 2026-10-19): a view strip at the left of the rail, the home
  * folder as a tree in the rail's Files view, and open files as tabs in the Files pane. */
 .rail-strip { display: none; }
+.rail-rooms-head { display: none; }
+.room-solo-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 32px 16px; }
+.room-solo-empty h3 { margin: 0; font-size: 1rem; font-weight: 600; color: var(--text); }
 @media (min-width: 701px) {
-  /* The strip shows beside the rail on a wide screen and in the rail's sheet. */
   .rail, #mobile-navigation .rail, .app > .rail[data-view="files"] { padding-left: 48px; }
   .rail .rail-strip, #mobile-navigation .rail .rail-strip, .app > .rail[data-view="files"] .rail-strip {
     display: flex; flex-direction: column; align-items: center; gap: 4px; position: absolute; left: 0; top: 0; bottom: 0; width: 48px;
     padding: 6px 0; box-sizing: border-box; background: var(--bg); border-right: 1px solid var(--line); }
   .rail-strip-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; color: var(--muted); }
   .rail-strip-button:hover { color: var(--text); background: transparent; filter: none; }
-  .rail-strip-button[aria-pressed="true"] { color: var(--text); box-shadow: inset 2px 0 0 var(--run); }
+  .rail-strip-button[aria-pressed="true"],
+  .rail-strip-button[aria-current="page"] { color: var(--text); box-shadow: inset 2px 0 0 var(--run); }
   .rail-strip-spacer { flex: 1; }
   /* The Rooms view shows the rooms alone, and the Bots view the bots alone (product owner, 2026-10-19).
      The search stays in both: it filters the bots and the rooms. A phone keeps both in one sheet. */
-  .rail[data-view="rooms"] :is(.rail-bots-head, #bot-list, #assistant-rail) { display: none; }
+  .rail[data-view="rooms"] :is(.rail-bots-head, #bot-list, .assistant-rail) { display: none; }
+  .rail[data-view="rooms"] .rail-rooms-head { display: flex; }
+  .rail[data-view="rooms"] .room-rail-head { display: none; }
+  .room-rail-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 8px 12px; }
+  .room-rail-empty p { margin: 0; }
+  html[data-rail-rooms="collapsed"] .rail[data-view="rooms"] #room-list { display: block; }
   .rail[data-view="bots"] .room-rail { display: none; }
   /* The Rooms view fills the rail; the cap of home.css is for the room list under the agents. */
   .rail[data-view="rooms"] .room-rail { flex: 1; min-height: 0; max-height: none; }
   .rail[data-view="files"] > :not(.rail-strip, #rail-files, .rail-bottom) { display: none; }
-  /* The Files view keeps the rail beside split panes (hides it for the other views). */
-  #app.files-view { --rail-col: 348px; }
-  #app.files-view:not(.split) { grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--panel-w, 300px); }
-  #app.files-view.panel-hidden:not(.split) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0; }
+  /* All sidebar views (Agents, Rooms, Files) share the same width so switching never jumps. */
+  .app, #app.files-view { --rail-col: 348px; }
+  .app:not(.split), #app.files-view:not(.split) { grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--panel-w, 300px); }
+  .app.panel-hidden:not(.split), #app.files-view.panel-hidden:not(.split) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0px; }
   #app.files-view.split:is(.split, .panel-hidden, .panel-shown):not(.popout) { --rail-col: 348px; grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--pane-columns); }
   #app.files-view.split:not(.popout) > .rail { display: flex; }
   #app.files-view.split:not(.popout) .mobile-navigation-control { display: none; }
 }
-/* On a wide screen the strip makes the rail wider, so the bot names keep their room. */
-@media (min-width: 1400px) {
-  .app { --rail-col: 304px; grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--panel-w, 300px); }
-  .app.panel-hidden { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0; }
-}
 @media (min-width: 701px) and (max-width: 1100px) {
-  #app.files-view, #app.files-view.split:is(.split, .panel-hidden, .panel-shown):not(.popout) { --rail-col: 300px; }
-  #app.files-view:not(.split), #app.files-view.panel-hidden:not(.split) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0; }
-  #app.files-view.panel-shown:not(.split) { grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--panel-w, 300px); }
+  .app, #app.files-view, #app.files-view.split:is(.split, .panel-hidden, .panel-shown):not(.popout) { --rail-col: 300px; }
+  .app:not(.split), .app.panel-hidden:not(.split), #app.files-view:not(.split), #app.files-view.panel-hidden:not(.split) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0px; }
+  .app.panel-shown:not(.split), #app.files-view.panel-shown:not(.split) { grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--panel-w, 300px); }
   #app.files-view.split:not(.popout) .composer { flex-wrap: wrap; }
   #app.files-view.split:not(.popout) .composer-field { flex: 1 0 calc(100% - 68px); }
   #app.files-view.split:not(.popout) .composer:has(#send-chat):has(#stop-chat) .composer-field { flex-basis: calc(100% - 126px); }
-  #app.files-view.split:not(.popout) .promptbar-controls { grid-template-columns: 30px auto minmax(0, 1fr) auto auto; }
-  #app.files-view.split:not(.popout) .promptbar-field { grid-column: 1 / -1; grid-row: 1; }
-  #app.files-view.split:not(.popout) .promptbar-attach { grid-column: 1; grid-row: 2; }
-  #app.files-view.split:not(.popout) .promptbar-model-wrap { grid-column: 2; grid-row: 2; justify-self: start; }
-  #app.files-view.split:not(.popout) .promptbar .composer-mic { grid-column: 4; grid-row: 2; }
-  #app.files-view.split:not(.popout) .promptbar .promptbar-actions { grid-column: 5; grid-row: 2; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .promptbar-controls { grid-template-columns: 30px auto minmax(0, 1fr) auto auto; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .promptbar-field { grid-column: 1 / -1; grid-row: 1; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .promptbar-attach { grid-column: 1; grid-row: 2; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .promptbar-model-wrap { grid-column: 2; grid-row: 2; justify-self: start; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .composer-mic { grid-column: 4; grid-row: 2; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .promptbar-actions { grid-column: 5; grid-row: 2; }
   #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-field { grid-row: 2; }
   #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-attach,
   #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
@@ -1719,7 +1749,7 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
 
 /* Improve the full bot list within the existing console palette and typography. */
 .rail .rail-bots-name { margin: 0; font-size: 0.875rem; font-weight: 500; }
-.rail .rail-bots-head .icon { min-width: 32px; min-height: 32px; }
+.rail :is(.rail-bots-head, .rail-rooms-head) .icon { min-width: 32px; min-height: 32px; }
 .rail .search { margin: 8px 12px 10px; padding: 6px 9px; }
 .rail .assistant-rail { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
 .rail .bot-list { padding: 2px 8px; }
@@ -1798,28 +1828,28 @@ html[data-interface-mode="simple"] :is(.full-only, #go-to,
 html[data-interface-mode="simple"] .run-strip.running .run-strip-state { display: none; }
 
 /* The owner (2026-10-23): an assistant's About and Routines views keep their switch in Simple mode. */
-html[data-interface-mode="simple"] body:is(.assistant-open) #panel > #panel-view-switch { display: grid !important; }
+html[data-interface-mode="simple"] body:is(.assistant-open) #panel > #panel-view-switch { display: flex !important; }
 /* The owner (2026-11-02): the agent panel shows one tab at a time; the tabs name the view, so the
  * Computer caption and the settings gear go. */
 #panel[data-panel-view]:not([data-panel-view="computer"]) :is(#computer, #expand-screen) { display: none; }
 #panel[data-panel-view] :is(.panel-cap-computer, #open-settings) { display: none; }
-/* Four tabs fill one row; at large text they wrap to a second row instead of cutting their names. */
-.app > .panel > .panel-view-switch.agent-views { display: flex; flex-wrap: wrap; }
-.app > .panel > .panel-view-switch.agent-views button { flex: 1 0 auto; }
+/* Tabs fill one row; at large text they wrap to a second row instead of cutting their names. */
+.app > .panel > .panel-view-switch:is(.agent-views, .assistant-views) { display: flex; flex-wrap: wrap; }
+.app > .panel > .panel-view-switch:is(.agent-views, .assistant-views) button { flex: 1 0 auto; }
 /* The owner (2026-11-02): the panel has no row of its own above the tabs. Hide is an arrow at the
  * tab row's right end, and Expand sits on the screen's corner, so the tabs are the panel's top. */
 @media (min-width: 701px) {
-  .app > #panel[data-panel-view] { position: relative; }
-  .app > #panel[data-panel-view] > .panel-top { display: contents; }
-  .app > #panel[data-panel-view] > .panel-view-switch.agent-views { position: sticky; z-index: 4; top: 0; align-items: center; }
-  /* The owner (2026-11-02): the four tab names in normal case, so they fit beside the arrow at any text size the row allows. */
-  .app > #panel[data-panel-view] > .panel-view-switch.agent-views button { flex: 1 1 auto; padding-left: 4px; padding-right: 4px; letter-spacing: 0; text-transform: none; font-size: 0.75rem; }
+  .app > #panel:is([data-panel-view], :has(> .assistant-views)) { position: relative; }
+  .app > #panel:is([data-panel-view], :has(> .assistant-views)) > .panel-top { display: contents; }
+  .app > #panel > .panel-view-switch:is(.agent-views, .assistant-views) { position: sticky; z-index: 4; top: 0; align-items: center; }
+  /* The owner (2026-11-02): the tab names in normal case, so they fit beside the arrow at any text size the row allows. */
+  .app > #panel > .panel-view-switch:is(.agent-views, .assistant-views) button { flex: 1 1 auto; padding-left: 4px; padding-right: 4px; letter-spacing: 0; text-transform: none; font-size: 0.75rem; }
   /* A room shows its own panel, so the computer's expand control stays hidden there (owner, 2026-11-07). */
   body:not(.room-open) .app > #panel[data-panel-view="computer"] #expand-screen { position: absolute; z-index: 5; top: 40px; right: 16px; width: auto; min-width: 26px; height: auto; min-height: 26px; display: inline-grid; place-items: center; padding: 2px 4px; font-size: 0.875rem; background: var(--panel); border: 1px solid var(--line); }
-  .app > #panel[data-panel-view] > .panel-view-switch.agent-views > .panel-hide { flex: none; margin-left: auto; font-size: 0; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; gap: 0; justify-content: center; border: 0; background: transparent; color: var(--muted); }
-  .app > #panel[data-panel-view] > .panel-view-switch.agent-views > .panel-hide > span { display: inline-flex; align-items: center; justify-content: center; }
+  .app > #panel > .panel-view-switch:is(.agent-views, .assistant-views) > .panel-hide { flex: none; margin-left: auto; font-size: 0; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; gap: 0; justify-content: center; border: 0; background: transparent; color: var(--muted); }
+  .app > #panel > .panel-view-switch:is(.agent-views, .assistant-views) > .panel-hide > span { display: inline-flex; align-items: center; justify-content: center; }
   /* The arrow keeps its colour on hover and focus; the accent fill made it vanish. */
-  .app > #panel[data-panel-view] > .panel-view-switch.agent-views > .panel-hide:is(:hover, :focus-visible) { background: var(--surface-hover, color-mix(in srgb, var(--text) 10%, transparent)); color: var(--text); }
+  .app > #panel > .panel-view-switch:is(.agent-views, .assistant-views) > .panel-hide:is(:hover, :focus-visible) { background: var(--surface-hover, color-mix(in srgb, var(--text) 10%, transparent)); color: var(--text); }
   /* A room has no tab row, so its caption row stays a row and ends in the same Hide arrow (owner, 2026-11-07). */
   body.room-open .app > #panel[data-panel-view] > .panel-top { display: flex; position: sticky; z-index: 4; top: 0; }
   body.room-open .app > #panel[data-panel-view] > .panel-top > .panel-hide { flex: none; margin-left: auto; font-size: 0; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; gap: 0; justify-content: center; border: 0; background: transparent; color: var(--muted); }
@@ -1830,14 +1860,24 @@ html[data-interface-mode="simple"] body:is(.assistant-open) #panel > #panel-view
 html[data-interface-mode="simple"] .search input[hidden] { display: none !important; }
 html[data-interface-mode="simple"] .composer-line { flex-wrap: wrap; }
 @media(min-width:701px) {
-  html[data-interface-mode="simple"] #app:not(.panel-shown):not(.split) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0; }
+  html[data-interface-mode="simple"] #app:not(.panel-shown):not(.split) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0px; }
   /* Split panes use the shared grid: the hidden rail and panel have no tracks. */
-  html[data-interface-mode="simple"] #app:not(.panel-shown) > .panel { display: none; }
+  html[data-interface-mode="simple"] #app:not(.panel-shown):not(.split) > .panel {
+    display: flex; opacity: 0; visibility: hidden; pointer-events: none; overflow: hidden;
+    transition: opacity 150ms ease, visibility 0s linear 200ms;
+  }
+  html[data-interface-mode="simple"] #app.split:not(.panel-shown) > .panel { display: none; }
   html[data-interface-mode="simple"] #app:not(.panel-shown) #show-panel { display: inline-flex; }
 }
 html[data-interface-mode="simple"] :is(.chat-head-model, .chat-head .pill-holder:has(.status-pill.model)) { display: none; }
 /* Each Company page but Admin, which lists them (.simple-company-pages); a page of an extension is one of them. */
-html[data-interface-mode="simple"] [data-rail-group="company"]:has(#settings-button) .rail-link:not(#settings-button) { display: none; }
+html[data-interface-mode="simple"] [data-rail-group="company"]:has(#settings-button) .rail-link:not(#settings-button, #advanced-button) { display: none; }
+.rail-advanced-menu { width: auto; min-width: 11rem; border-radius: 8px; }
+.rail-advanced-menu [role="menuitem"] { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 10px; border-radius: 6px; }
+.rail-advanced-menu [role="menuitem"] .glyph { display: inline-grid; place-items: center; width: 18px; height: 18px; color: var(--muted); flex: none; }
+.rail-advanced-menu [role="menuitem"] .glyph svg { width: 16px; height: 16px; }
+.rail-advanced-menu [role="menuitem"][aria-current="page"] { background: var(--surface-active); font-weight: 600; }
+.rail-advanced-menu [role="menuitem"][aria-current="page"] .glyph { color: var(--run); }
 .simple-company-pages { flex-wrap: wrap; gap: 8px; padding: 12px 0; }
 html[data-interface-mode="simple"] .rail .search:not([data-search-open="true"]) { display: none !important; }
 html[data-interface-mode="simple"] #bot-search-action { margin-left: auto; }
@@ -2021,22 +2061,30 @@ html[data-theme="sage"] { --code-bg: #f8faf7; --code-text: #1e2924; --code-faint
     height: 44px; padding: 0 8px 0 4px; gap: 6px; border-top: 1px solid var(--line); border-right: 1px solid var(--line); border-bottom: 0; background: var(--bg); }
   html:not(:has(#app.split-top-bar)) .console-top:has(#account-menu:not([hidden])) { z-index: 50; }
   /* The mark, the company name and Go to sit below any banner, as the rail does. */
-  html:not(:has(#app.split-top-bar)) .console-top .console-product { position: fixed; top: var(--banner-h, 0px); left: 0; width: 48px; height: 36px; justify-content: center; }
+  html:not(:has(#app.split-top-bar)) .console-top .console-product { position: fixed; top: var(--banner-h, 0px); left: 0; width: 48px; height: 48px; justify-content: center; }
   html:not(:has(#app.split-top-bar)) .console-top .console-product-name { display: none; }
-  html:not(:has(#app.split-top-bar)) .console-top .console-company { position: fixed; top: var(--banner-h, 0px); left: 48px; width: calc(var(--rail-w, 312px) - 48px); height: 36px;
+  html:not(:has(#app.split-top-bar)) .console-top .console-company { position: fixed; top: var(--banner-h, 0px); left: 48px; width: calc(var(--rail-w, 312px) - 48px); height: 48px;
     display: flex; align-items: center; padding: 0 14px; border: 0; font-weight: 600; overflow: hidden; white-space: nowrap; }
+  .console-top .rail-close-button { display: none; }
   html:not(:has(#app.split-top-bar)) .console-top :is(#account-button, .account-menu-holder) { min-width: 0; flex: 0 1 auto; margin-left: 0; }
   /* The owner (2026-11-02): the footer's computer chip and account sit at its left. */
   html:not(:has(#app.split-top-bar)) .console-top .console-spacer { display: none; }
   html:not(:has(#app.split-top-bar)) .console-top #account-button .account-details { min-width: 0; overflow: hidden; }
-  .app > .rail { padding-top: 36px; padding-bottom: 44px; }
-  .app > .rail > .rail-strip { padding-top: 42px; bottom: 44px; height: auto; }
+  .app > .rail { padding-top: 48px; padding-bottom: 44px; }
+  html:not(:has(#app.split-top-bar)) .app > .rail > .rail-strip { padding-top: 52px; bottom: 44px; height: auto; }
 }
 /* The owner (2026-11-02): My Work and Company are icons at the foot of the left icon strip, under
  * the view switches; the rail below the agents holds no menu, heading or fold control. Each icon's
  * name shows on hover, so a touch screen keeps the named menu. Phones keep their own
  * menu. In a short window the icons scroll under the view switches. */
 @media (min-width: 701px) and (hover: hover) and (pointer: fine) {
+  html:not(:has(#app.split-top-bar)) .console-top .console-company { padding-right: 40px; }
+  html:not(:has(#app.split-top-bar)) .console-top .rail-close-button {
+    position: fixed; z-index: 41; top: calc(var(--banner-h, 0px) + 10px); left: calc(var(--rail-w, 312px) - 34px);
+    width: 28px; height: 28px; padding: 0; display: grid; place-items: center;
+    background: transparent; color: var(--muted); border: 1px solid transparent; }
+  html:not(:has(#app.split-top-bar)) .console-top .rail-close-button:hover:not(:disabled) {
+    color: var(--text); border-color: var(--line); filter: none; }
   .app > .rail > #rail-menu:not([data-phone]) { position: absolute; z-index: 2; left: 0; bottom: 6px; width: 48px; display: flex; flex-direction: column; align-items: center;
     gap: 2px; padding: 2px 0 0; border: 0; border-top: 1px solid var(--line); background: transparent; max-height: calc(100% - 222px); overflow: hidden auto; scrollbar-width: none; }
   .app > .rail > #rail-menu:not([data-phone]) { bottom: 50px; max-height: calc(100% - 312px); min-height: 40px; }
@@ -2140,12 +2188,17 @@ button.console-product:disabled { cursor: default; opacity: 1; }
  * mark; the live indicator and the clock join the account in the rail footer; the computer chip is an
  * icon in the agent float. */
 @media (min-width: 701px) {
-  html:not([data-interface-mode="simple"]):not(:has(#app.split-top-bar)) .console-top .go-to { position: fixed; z-index: 41; top: calc(var(--banner-h, 0px) + 36px); left: 4px; width: 40px; height: 40px;
+  html:not([data-interface-mode="simple"]):not(:has(#app.split-top-bar)) .console-top .go-to { position: fixed; z-index: 41; top: calc(var(--banner-h, 0px) + 48px); left: 0; width: 48px; height: 48px;
     min-width: 0; padding: 0; justify-content: center; gap: 0; border: 0; background: transparent; color: var(--muted); font-size: 1.125rem; }
+  html:not([data-interface-mode="simple"]):not(:has(#app.split-top-bar)) .console-top .go-to::before,
+  html:not([data-interface-mode="simple"]):not(:has(#app.split-top-bar)) .console-top .go-to::after {
+    content: ""; position: absolute; left: 0; width: 100%; height: 1px; background: var(--line); pointer-events: none; }
+  html:not([data-interface-mode="simple"]):not(:has(#app.split-top-bar)) .console-top .go-to::before { top: 0; }
+  html:not([data-interface-mode="simple"]):not(:has(#app.split-top-bar)) .console-top .go-to::after { bottom: 0; }
   html:not([data-interface-mode="simple"]):not(:has(#app.split-top-bar)) .console-top .go-to:hover { color: var(--text); background: transparent; }
   html:not([data-interface-mode="simple"]):not(:has(#app.split-top-bar)) .console-top .go-to :is(.go-to-label, kbd) { display: none; }
-  html:not([data-interface-mode="simple"]) .app > .rail > .rail-strip { padding-top: 80px; }
-  html:not([data-interface-mode="simple"]) .app > .rail > #rail-menu:not([data-phone]) { max-height: calc(100% - 352px); }
+  html:not([data-interface-mode="simple"]):not(:has(#app.split-top-bar)) .app > .rail > .rail-strip { padding-top: 100px; }
+  html:not([data-interface-mode="simple"]) .app > .rail > #rail-menu:not([data-phone]) { max-height: calc(100% - 372px); }
   html:not(:has(#app.split-top-bar)) .console-top .live-indicator { letter-spacing: 0; }
   html:not(:has(#app.split-top-bar)) .console-top .review-queue-list { top: auto; bottom: calc(100% + 6px); left: 0; right: auto; }
   .console-top .computer-chip-place { display: none; }
@@ -2221,7 +2274,8 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 #chat-history .chat-turn { width: 100%; max-width: 924px; margin-inline: auto; }
 #chat-history .chat-time-divider { max-width: 924px; margin-inline: auto; }
 .app > .chat > .composer-bar,
-.app > .chat > #chat-composer { width: 100%; max-width: 952px; margin-inline: auto; box-sizing: border-box; }
+.app > .chat > #chat-composer,
+.assistant-promptbar-host { width: 100%; max-width: 952px; margin-inline: auto; box-sizing: border-box; }
 #chat-history .chat-turn > .log-row > .said-body > :is(.file-card, .run-box, .chat-answer) { max-width: 100%; }
 .chat-turn > .log-row.you.said { flex-direction: row; align-items: baseline; gap: 2px 10px; padding: 4px 12px 5px; }
 .chat-turn > .log-row.you.said > .said-head { flex: none; }
@@ -2343,55 +2397,53 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
  * Only where a fine pointer can hover for the names. Beside split panes the strip always stays
  * (owner, 2026-11-07): app.tsx marks html with data-rail-split, and the list opens over the panes. */
 @media (min-width: 701px) and (hover: hover) and (pointer: fine) {
+  #app:not(.split):not(.popout) { transition: grid-template-columns 240ms cubic-bezier(0.22, 1, 0.36, 1); }
+  body.resizing-panel #app:not(.popout),
+  body.resizing-panel #app:not(.popout) > .chat { transition: none !important; }
+  #app:not(.split):not(.popout) > .chat { transition: margin-right 240ms cubic-bezier(0.22, 1, 0.36, 1); }
+  #app:not(.split):not(.popout) > .panel {
+    display: flex; overflow-x: hidden; opacity: 1; visibility: visible;
+    transition: opacity 180ms ease 40ms, visibility 0s;
+  }
+  #app:not(.split):not(.popout) > .panel:has(.screen.expanded) { overflow: visible; }
+  #app:not(.split):not(.popout) > .panel > :not(.panel-splitter-anchor, .panel-top) { min-width: 260px; }
+  #app.panel-hidden:not(.split):not(.popout) > .panel {
+    display: flex; opacity: 0; visibility: hidden; pointer-events: none; overflow: hidden;
+    transition: opacity 150ms ease, visibility 0s linear 200ms;
+  }
+  #app:not(.popout) > .rail { position: relative; z-index: 36; box-sizing: border-box; overflow: hidden; transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms ease; }
+  #app:not(.popout) > .rail > :not(.rail-strip, #rail-menu, .bot-rail-indicator) {
+    opacity: 1; visibility: visible;
+    transition: opacity 180ms ease 40ms, visibility 0s;
+  }
+  html:not(:has(#app.split-top-bar)) .console-top :is(.console-company, .rail-close-button) {
+    opacity: 1; visibility: visible;
+    transition: opacity 180ms ease 50ms, visibility 0s;
+  }
   /* Narrower windows name the rail column in pixels, so each panel state is set here again. */
   html[data-rail-list="collapsed"] #app:not(.split):not(.popout) { --rail-col: 40px; grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--panel-w, 300px); }
-  html[data-rail-list="collapsed"] #app.panel-hidden:not(.split):not(.popout) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0; }
-  html[data-interface-mode="simple"][data-rail-list="collapsed"] #app:not(.panel-shown):not(.split):not(.popout) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0; }
+  html[data-rail-list="collapsed"] #app.panel-hidden:not(.split):not(.popout) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0px; }
+  html[data-interface-mode="simple"][data-rail-list="collapsed"] #app:not(.panel-shown):not(.split):not(.popout) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0px; }
   /* Beside split panes only the Files view keeps a rail; folded, it is the strip too. */
   html[data-rail-list="collapsed"] #app.files-view.split:is(.split, .panel-hidden, .panel-shown):not(.popout) { --rail-col: 40px; grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--pane-columns); }
   html[data-rail-split] #app.split:is(.split, .panel-hidden, .panel-shown):not(.popout) { --rail-col: 40px; grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--pane-columns); }
   html[data-rail-split] #app.split:not(.popout) > .rail { display: flex; }
   html[data-rail-split] #app.split:not(.popout) .mobile-navigation-control { display: none; }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail { padding-left: 0; overflow: hidden; background: var(--bg); }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail > .rail-strip {
-    position: static; flex: none; width: 48px; height: auto; padding: 44px 0 4px; border-right: 0; background: transparent; }
-  html[data-interface-mode="simple"]:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail > .rail-strip { padding-top: 6px; }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail > :is(.rail-top, .rail-bots-head, .search, .conversation-search-host, #rail-files),
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail :is(.room-rail-head, .bot-text, .bot-row-actions, .bot-apps, .rail-no-match, .room-rail-empty, .room-browse),
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail > .rail-strip > .rail-strip-spacer { display: none; }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail > :is(#bot-list, .room-rail, .assistant-rail) {
-    width: 48px; margin: 0; padding: 0; border: 0; scrollbar-width: none; }
-  /* One line under the toggle and one above the menu; the assistants and agents share one column between them. */
-  /* The folded strip lists the assistants, the agents and, under a line, the rooms, in every view but Files. */
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail:not([data-view="files"]) > :is(#assistant-rail, .assistant-rail) { display: block; }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail:not([data-view="files"]) > #bot-list { display: block; flex: 1 1 auto; min-height: 44px; overflow: hidden auto;
-    /* A scrollbar would push these icons out of line with the ones above, so the list fades at its foot instead. */
-    mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail:not([data-view="files"]) > #room-rail { display: flex; flex-direction: column; flex: 0 1 auto; max-height: 35%; min-height: 44px; overflow: hidden auto;
-    border-top: 1px solid var(--line); }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail:not([data-view="files"]) > #room-rail:not(:has(.bot-item[data-room])) { display: none; }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail > .room-rail > #room-list { display: block; overflow: visible; scrollbar-width: none; }
-  /* Folded, each shared app keeps its icon under a line; its name and owner are in its tooltip. */
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail:not([data-view="files"]) > .shared-apps { width: 48px; padding: 0; scrollbar-width: none; }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .shared-apps :is(.shared-apps-name, .shared-app-text) { display: none; }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .shared-app { justify-content: center; min-height: 40px; padding: 6px 0; border-radius: 0; }
-  /* One 44 px pitch for every icon: padding, not margins, which collapse inside a list but not across lists. */
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .bot-rail-row { justify-content: center; min-height: 40px; margin: 0 4px; padding: 2px 0; }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .assistant-rail-list { margin: 0; padding: 0; }
-  /* The current agent or room shows a ring in its own colour, not a filled row; a hover shows a fainter ring. */
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .bot-rail-row, html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .bot-rail-row:hover,
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .bot-rail-row:is([data-current="true"], :has(> .bot-item.active)) { background: transparent; box-shadow: none; }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .bot-rail-row:hover .avatar { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px color-mix(in srgb, currentColor 45%, transparent); }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .bot-rail-row:is([data-current="true"], :has(> .bot-item.active)) .avatar { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px currentColor; }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .bot-rail-row .bot-item { flex: none; justify-content: center; min-height: 40px; padding: 6px; }
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail > #rail-menu:not([data-phone]) {
-    position: static; flex: none; width: 48px; max-height: none; padding: 2px 0 6px; border-top: 1px solid var(--line); }
+  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail { padding-left: 47px; overflow: hidden; background: var(--bg); }
+  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail > :not(.rail-strip, #rail-menu) {
+    opacity: 0; visibility: hidden; pointer-events: none;
+    transition: opacity 150ms ease, visibility 0s linear 200ms;
+  }
+  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail > .rail-strip { border-right-color: transparent; }
   /* The footer is as wide as the rail (--rail-w), so it keeps only the account's initial; the flyout shows the rest. Beside split panes the rail is the strip. */
-  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]):not(:has(#app.split-top-bar)) .console-top :is(.console-company, .review-queue, .live-state, .account-details) { display: none; }
+  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]):not(:has(#app.split-top-bar)) .console-top :is(.console-company, .rail-close-button) {
+    opacity: 0; visibility: hidden; pointer-events: none;
+    transition: opacity 140ms ease, visibility 0s linear 180ms;
+  }
+  html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]):not(:has(#app.split-top-bar)) .console-top :is(.review-queue, .live-state, .account-details) { display: none; }
   html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]):not(:has(#app.split-top-bar)) .console-top { padding: 0; justify-content: center; }
   /* The flyout: the full rail over the content; the content keeps its width. */
-  html:is([data-rail-list="collapsed"], [data-rail-split])[data-rail-flyout] #app:not(.popout) > .rail { width: 312px; box-shadow: 6px 0 24px rgb(0 0 0 / 0.28); }
-  html:is([data-rail-list="collapsed"], [data-rail-split])[data-rail-flyout] #app.files-view:not(.popout) > .rail { width: 356px; }
+  html:is([data-rail-list="collapsed"], [data-rail-split])[data-rail-flyout] #app:not(.popout) > .rail { width: 356px; box-shadow: 6px 0 24px rgb(0 0 0 / 0.28); }
   /* An agent's running apps: a count badge at the foot of its icon, which opens them as a menu right of the strip.
    * The badge's hit area reaches past its edge so a mouse finds it. */
   html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .bot-rail-row { position: relative; }
@@ -2404,7 +2456,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
   .rail-strip-button[data-rail-toggle="list"]::after { content: ""; position: absolute; left: 4px; right: 4px; bottom: 0; height: 1px; background: var(--line); }
 }
 @media (min-width: 701px) and (max-width: 1100px) and (hover: hover) and (pointer: fine) {
-  html[data-rail-list="collapsed"] #app:not(.panel-shown):not(.split):not(.popout) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0; }
+  html[data-rail-list="collapsed"] #app:not(.panel-shown):not(.split):not(.popout) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0px; }
 }
 /* The owner (2026-11-07): an app pane is one header row: name, reach label, Reload, Pop out and close. */
 .pane-app > .pane-head { padding: 3px 8px; }
@@ -2886,6 +2938,7 @@ html[data-theme="light"] .toolchips-diff-del { color: #e11d48; }
 .rail .bot-list { position: relative; }
 .rail .bot-rail-row,
 .rail .bot-rail-row .bot-item { border-radius: 0 6px 6px 0 !important; }
+.app > .rail :is(.assistant-rail, #bot-list, #room-list) .bot-item.active::before { display: none; }
 .rail .bot-rail-row[data-accent]:is([data-current="true"], :has(> .bot-item.active)) {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bot-fg) 35%, var(--line));
 }
@@ -2897,8 +2950,42 @@ html[data-theme="light"] .toolchips-diff-del { color: #e11d48; }
 .bot-rail-indicator.is-ready {
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), height 240ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease, opacity 140ms ease;
 }
-html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .bot-rail-indicator {
+@media (min-width: 701px) and (max-width: 1100px) and (hover: hover) and (pointer: fine) {
+  #app:not(.panel-shown):not(.split):not(.popout) > .panel {
+    display: flex; opacity: 0; visibility: hidden; pointer-events: none; overflow: hidden;
+    transition: opacity 150ms ease, visibility 0s linear 200ms;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #app:not(.popout),
+  #app:not(.popout) > .chat,
+  #app:not(.popout) > .panel,
+  #app:not(.popout) > .rail,
+  #app:not(.popout) > .rail > :not(.rail-strip, #rail-menu),
+  #app:not(.popout) > .rail > .rail-strip,
+  .console-top :is(.console-company, .rail-close-button),
+  .drawer:not(.page),
+  #scrim.scrim { transition: none !important; }
+}
+.rail[data-view="files"] .bot-rail-indicator {
   display: none;
+}
+/* While Admin assistant (or a room) is active, clear active styling on #bot-list rows so nothing inactive looks selected. */
+:is(.rail:has(.assistant-rail .bot-item.active), body.room-open .rail) #bot-list .bot-rail-row:is([data-current="true"], :has(> .bot-item.active)) {
+  background: transparent;
+  box-shadow: none;
+}
+:is(.rail:has(.assistant-rail .bot-item.active), body.room-open .rail) #bot-list .bot-rail-row:is([data-current="true"], :has(> .bot-item.active)):hover {
+  background: var(--surface-hover);
+}
+:is(.rail:has(.assistant-rail .bot-item.active), body.room-open .rail) #bot-list .bot-rail-row .bot-item.active {
+  font-weight: inherit;
+}
+:is(.rail:has(.assistant-rail .bot-item.active), body.room-open .rail) #bot-list .bot-rail-row .bot-item.active::before {
+  display: none;
+}
+:is(.rail:has(.assistant-rail .bot-item.active), body.room-open .rail) #bot-list .bot-rail-row[data-current="true"]:not(:hover, :focus-within) .bot-row-actions:not([aria-expanded="true"]) {
+  opacity: 0;
 }
 @media (prefers-reduced-motion: reduce) {
   .panel-tab-indicator.is-ready,

@@ -79,6 +79,12 @@ export function setRailCollapsed(section: RailSection, collapsed: boolean) {
   apply();
 }
 
+/* Collapses the expanded rail list or closes the open rail flyout — the same action as the strip's list toggle. */
+export function closeRailList() {
+  if (railFlyout() || splitFold) setRailFlyout(false);
+  else setRailCollapsed('list', true);
+}
+
 /* ADR 0178 (product owner design E, 2026-10-19): the strip at the left of the rail shows the
  * bots, the rooms or the Files tree. The viewer's choice is remembered like the sections. */
 export type RailView = 'bots' | 'rooms' | 'files';

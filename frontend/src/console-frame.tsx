@@ -12,6 +12,8 @@ import {timeOfDay} from './time';
 import {useSimpleMode} from './interface-mode';
 import {openAbout} from './about';
 import {pageReader} from './page-reader';
+import {useMenuFolds, usePhone} from './media-queries';
+import {closeRailList} from './rail-sections';
 
 /* Shape, colour and word together: a filled dot for live, a hollow square for lost or
  * stale. With a conversation stream open it turns stale when no update came for STALE_MS
@@ -50,7 +52,7 @@ function targets(companyPages: CompanyDestination[]): Target[] {
   };
   add('Agents', '#bot-list .bot-item, #assistant-rail .bot-item', text => text.replace(/ · .*$/, ''));
   add('Rooms', '#room-list .bot-item[data-room]', text => text.replace(/^Room /, '').replace(/ · .*$/, ''));
-  add('My Work', '#rail-menu [data-rail-group="work"] .rail-link', text => text.replace(/ · .*$/, ''));
+  add('My Work', '#files-button, #rail-menu [data-rail-group="work"] .rail-link', text => text.replace(/ · .*$/, ''));
   add('Company', '#rail-menu [data-rail-group="company"] .rail-link');
   for (const page of companyPages) {
     // Replace a parent result such as People with its exact tab destination.
@@ -73,7 +75,7 @@ export function GoTo({companyPages = []}: {companyPages?: CompanyDestination[]})
   const [active, setActive] = useState(0);
   function show() {
     const element = dialog.current;
-    if (!element || element.open || simple) return;
+    if (!element || element.open) return;
     setItems(targets(companyPages)); setQuery(''); setActive(0);
     element.showModal();
     input.current?.focus();
@@ -86,8 +88,7 @@ export function GoTo({companyPages = []}: {companyPages?: CompanyDestination[]})
     };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
-  }, [companyPages, simple]);
-  useEffect(() => { if (simple) dialog.current?.close(); }, [simple]);
+  }, [companyPages]);
   const wanted = query.trim().toLowerCase();
   const shown = items.filter(item => !wanted || item.label.toLowerCase().includes(wanted) || item.group.toLowerCase().includes(wanted));
   function choose(item: Target | undefined) {
@@ -106,7 +107,11 @@ export function GoTo({companyPages = []}: {companyPages?: CompanyDestination[]})
     {/* A wide Full layout shows only the ⌕ in the icon strip, so the button names itself. */}
     <button id="go-to" className="go-to" type="button" aria-label="Go to" title="Go to (Ctrl K)" aria-haspopup="dialog" aria-keyshortcuts="Control+K" onClick={show}>
       <NavIcon name="search"/><span className="go-to-label">Go to</span><kbd className="num">Ctrl K</kbd></button>
-    <dialog ref={dialog} id="go-to-dialog" className="go-to-dialog" aria-label="Go to">
+    <dialog ref={dialog} id="go-to-dialog" className="go-to-dialog" aria-label="Go to" onClick={event => {
+      if (event.target !== event.currentTarget) return;
+      const box = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.current?.close();
+    }}>
       <input ref={input} type="search" role="combobox" aria-expanded="true" aria-controls="go-to-list" aria-label="Go to an agent, room or page"
         aria-activedescendant={shown.length ? `go-to-option-${Math.min(active, shown.length - 1)}` : undefined}
         placeholder="Agent, room or page" value={query} autoComplete="off"
@@ -226,6 +231,7 @@ function useRailWidth() {
 export function TopBar({organization, logoUrl, lost, account, rooms = false, companyPages, computer, onAbout}: {organization?: string; logoUrl?: string;
     lost: boolean; account: ReactNode; rooms?: boolean; companyPages?: CompanyDestination[]; computer?: ReactNode; onAbout?: () => void}) {
   const header = useRef<HTMLElement>(null);
+  const menuFolds = useMenuFolds(usePhone());
   useBannerHeight(header);
   useRailWidth();
   return <header ref={header} id="console-top" className="console-top">
@@ -233,6 +239,8 @@ export function TopBar({organization, logoUrl, lost, account, rooms = false, com
     <button type="button" className="console-product" aria-label="About Dezk" title="About Dezk" onClick={onAbout} disabled={!onAbout}>
       {logoUrl ? <img className="brand company-logo" src={logoUrl} alt="" height={20}/> : <DezkMark className="brand"/>}<span className="console-product-name">Dezk</span></button>
     {organization && <span className="console-company" id="console-company" title={organization}>{organization}</span>}
+    {menuFolds && <button type="button" id="rail-close-button" className="icon rail-close-button" aria-label="Minimize sidebar" title="Minimize sidebar" onClick={closeRailList}>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3.5 3.5v9 M13 8H6 M9 5L6 8l3 3"/></svg></button>}
     <GoTo companyPages={companyPages}/>
     <span className="console-spacer"></span>
     {rooms && <ReviewQueue/>}

@@ -7,6 +7,7 @@
  * display data; every action keeps its existing server authorization. */
 import {NavGlyph, NavIcon, type NavIconDrawn, type NavIconName} from './nav-icons';
 import {FINE_HOVER_QUERY, useMediaQuery, useMenuFolds, usePhone} from './media-queries';
+import {createPortal} from 'react-dom';
 import {createRoot, type Root} from 'react-dom/client';
 import {Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {startChat} from './chat-controller';
@@ -21,7 +22,7 @@ import {CloudComputer, LOCKED_DESKTOP} from './computers';
 // docs/editions.md (amendment of 2026-11-26): an extension adds its pages, tabs, rows and text through the slots.
 import {offerSlots, Slot, slotText, useSlot, type Offered, type SlotEntry} from './slots';
 import {SharedGallery} from './inbound-apps';
-import {railFolded, railToggleTip, setRailCollapsed, setRailFlyout, setRailSplit, setRailView, useRailFlyout, useRailFolded, useRailSection, useRailView, type RailView} from './rail-sections';
+import {closeRailList, railFolded, railToggleTip, setRailCollapsed, setRailFlyout, setRailSplit, setRailView, useRailFlyout, useRailFolded, useRailSection, useRailView, type RailView} from './rail-sections';
 import {RailFiles} from './workspace-files';
 import {mountConnections} from './connections';
 import {ComposerLine} from './composer-line';
@@ -499,30 +500,119 @@ function useBodyClass(name: string) {
   }, () => document.body.classList.contains(name), () => false);
 }
 
-function RailStrip({view, rooms, folds, menuCollapsed}: {view: RailView; rooms: boolean; folds: boolean; menuCollapsed: boolean}) {
-  // With the list hidden, a view switch opens that list over the content, and a second press closes it.
+function RailStrip({view, rooms, files, filesCurrent, mainActive, onOpenFiles, splitFold, folds, menuCollapsed}: {
+  view: RailView; rooms: boolean; files: boolean; filesCurrent: boolean; mainActive: 'bots' | 'rooms' | null; onOpenFiles: () => void; splitFold: boolean; folds: boolean; menuCollapsed: boolean;
+}) {
   const listHidden = useRailFolded() && folds;
   const flyout = useRailFlyout();
+  const open = !listHidden || flyout;
   const pick = (next: RailView) => {
-    if (listHidden) setRailFlyout(!(flyout && next === view));
+    if (open && view === next) { closeRailList(); return; }
     setRailView(next);
+    if (listHidden) {
+      if (splitFold) setRailFlyout(true);
+      else setRailCollapsed('list', false);
+    }
   };
-  // Folded, the strip itself lists the agents and rooms, so it has no view switch until the list opens.
-  // The owner (2026-11-07): Files is a menu entry with Alerts, not a view switch here.
-  const choice = (name: RailView, label: string) => listHidden && !flyout ? null : <button type="button" className="rail-strip-button" aria-label={label} title={label}
-    aria-pressed={view === name} onClick={() => pick(name)}><StripIcon name={name}/></button>;
+  const choice = (name: 'bots' | 'rooms', label: string) => <button type="button" className="rail-strip-button" aria-label={label} title={label}
+    aria-pressed={open && view === name} aria-current={!open && mainActive === name ? 'page' : undefined} onClick={() => pick(name)}><StripIcon name={name}/></button>;
   return <nav className="rail-strip" aria-label="Rail views">
-    {/* Hides or shows the list; while a list is open over the content, it closes that list.
-      * The owner (2026-11-07): it comes first, so it stays in one place whether the view switches show or not. */}
-    {folds && <button type="button" className="rail-strip-button rail-list-toggle" data-rail-toggle="list" aria-controls="navigation-rail"
-      aria-expanded={!listHidden} aria-label={railToggleTip('list', listHidden, flyout)} title={railToggleTip('list', listHidden, flyout)}>
-      <NavIcon name={listHidden && !flyout ? 'listShow' : 'listHide'}/></button>}
     {choice('bots', 'Agents')}{rooms && choice('rooms', 'Rooms')}
+    {folds && files && <button id="files-button" type="button" className="rail-strip-button" aria-label="Files" title="Files" data-rail-tooltip="Files"
+      aria-pressed={open && view === 'files'} aria-current={open && filesCurrent ? 'page' : undefined} onClick={() => {
+        if (open && view === 'files') { closeRailList(); return; }
+        onOpenFiles();
+      }}><StripIcon name="files"/></button>}
     <span className="rail-strip-spacer"/>
     {/* The icon menu needs hover for its names, so a touch screen keeps the named menu and has no fold control. */}
     {folds && <button type="button" className="rail-strip-button" aria-controls="rail-menu" aria-expanded={!menuCollapsed}
       aria-label="Rail menu" title={railToggleTip('menu', menuCollapsed)} onClick={() => setRailCollapsed('menu', !menuCollapsed)}><NavIcon name={menuCollapsed ? 'menuShow' : 'menuHide'}/></button>}
   </nav>;
+}
+
+function RailActiveIndicator({view}: {view: RailView}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<{left: number; top: number; height: number; accent: string; ready: boolean}>({left: 0, top: 0, height: 0, accent: '', ready: false});
+  useLayoutEffect(() => {
+    const el = ref.current, rail = el?.parentElement;
+    if (!rail || !el) return;
+    let frame = 0, scrollReset = 0, viewReset1 = 0, viewReset2 = 0;
+    const measure = () => {
+      if ((view !== 'bots' && view !== 'rooms') || !rail.offsetHeight) {
+        setBox(b => (b.height || b.ready ? {...b, height: 0, ready: false} : b));
+        return;
+      }
+      const inRoom = document.body.classList.contains('room-open');
+      const activeRoom = rail.querySelector<HTMLElement>('#room-list .bot-item.active');
+      const activeAssistant = rail.querySelector<HTMLElement>('.assistant-rail .bot-item.active');
+      const row = view === 'rooms'
+        ? (inRoom && activeRoom ? (activeRoom.closest<HTMLElement>('.bot-rail-row') ?? activeRoom) : null)
+        : (inRoom ? null : ((activeAssistant ? (activeAssistant.closest<HTMLElement>('.bot-rail-row') ?? activeAssistant) : null)
+          ?? rail.querySelector<HTMLElement>('#bot-list li.bot-rail-row[data-current="true"]')));
+      if (!row || !row.offsetHeight) {
+        setBox(b => (b.height || b.ready ? {...b, height: 0, ready: false} : b));
+        return;
+      }
+      const railRect = rail.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      const scrollList = row.closest<HTMLElement>('#bot-list, #room-list');
+      let visTop = rowRect.top, visBot = rowRect.bottom;
+      if (scrollList) {
+        const listRect = scrollList.getBoundingClientRect();
+        visTop = Math.max(visTop, listRect.top);
+        visBot = Math.min(visBot, listRect.bottom);
+      }
+      const height = Math.max(0, visBot - visTop);
+      const left = rowRect.left - railRect.left;
+      const top = visTop - railRect.top;
+      const accent = row.dataset.accent || '';
+      setBox(prev => (prev.left === left && prev.top === top && prev.height === height && prev.accent === accent
+        ? prev
+        : {left, top, height, accent, ready: prev.height > 0 || prev.ready}));
+    };
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    el.style.transition = 'none';
+    measure();
+    viewReset1 = requestAnimationFrame(() => {
+      viewReset2 = requestAnimationFrame(() => { el.style.transition = ''; });
+    });
+    const mo = new MutationObserver(records => {
+      if (records.every(r => r.target === el)) return;
+      schedule();
+    });
+    mo.observe(document.body, {attributes: true, attributeFilter: ['class']});
+    mo.observe(rail, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-current', 'class', 'data-accent']});
+    const ro = new ResizeObserver(schedule);
+    ro.observe(rail);
+    const botList = rail.querySelector('#bot-list');
+    const roomList = rail.querySelector('#room-list');
+    if (botList) ro.observe(botList);
+    if (roomList) ro.observe(roomList);
+    const onScroll = () => {
+      el.style.transition = 'none';
+      measure();
+      cancelAnimationFrame(scrollReset);
+      scrollReset = requestAnimationFrame(() => { el.style.transition = ''; });
+    };
+    botList?.addEventListener('scroll', onScroll, {passive: true});
+    roomList?.addEventListener('scroll', onScroll, {passive: true});
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(scrollReset);
+      cancelAnimationFrame(viewReset1);
+      cancelAnimationFrame(viewReset2);
+      el.style.transition = '';
+      mo.disconnect();
+      ro.disconnect();
+      botList?.removeEventListener('scroll', onScroll);
+      roomList?.removeEventListener('scroll', onScroll);
+    };
+  }, [view]);
+  return <div ref={ref} className={'bot-rail-indicator' + (box.ready ? ' is-ready' : '')} data-accent={box.accent || undefined} aria-hidden="true"
+    style={{height: box.height, transform: `translate3d(${box.left}px, ${box.top}px, 0)`, opacity: box.height > 0 ? 1 : 0}}/>;
 }
 
 function PanelTabIndicator({active}: {active: string}) {
@@ -719,6 +809,10 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     opener.current = document.activeElement;
     if (name === 'account') setAccountPage(null);
     setDrawer(name);
+  }
+  function toggleDrawer(name: Drawer, active = drawer === name) {
+    if (active) { close(true); return; }
+    open(name);
   }
   /* A link to an Account section that moved opens its new place, when this member may open it. */
   function followMoved(section: string | null) {
@@ -933,7 +1027,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const organization = member?.organization;
   const menuCollapsed = useRailSection('menu');
   // The Company group shows only the entries this member's capabilities open (ADR 0178).
-  const company = drawers.length > 0 || shell.settings || Boolean(shell.activity);
+  const company = Boolean(member) || drawers.length > 0 || shell.settings || Boolean(shell.activity);
   // Console v2: Company › People is its own page with the People and Groups tabs;
   // Admin keeps the other tabs. Both are views of one drawer, so tab= links keep working.
   const peopleTabs = companyTabs.filter(name => PEOPLE_TABS.includes(name));
@@ -946,13 +1040,13 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   // The owner (2026-11-07): beside split panes the icon strip stays and the list opens over the panes.
   const splitFold = Boolean(panes.shown.length && shell.chat && !panes.popout && !filesRail);
   useLayoutEffect(() => setRailSplit(splitFold), [splitFold]);
-  // The owner (2026-11-07): with the list folded, Files opens its tree over the content; when that closes, the strip shows the agents again.
-  const listFolded = useRailFolded() && menuFolds, listOver = useRailFlyout();
-  useEffect(() => { if (listFolded && !listOver && chosenView === 'files') setRailView('bots'); }, [listFolded, listOver, chosenView]);
   const openFiles = () => {
     if (phone || panes.popout) { openBeside({kind: 'files'}); return; }
     setRailView('files');
-    if (menuFolds && railFolded()) setRailFlyout(true);
+    if (menuFolds && railFolded()) {
+      if (splitFold) setRailFlyout(true);
+      else setRailCollapsed('list', false);
+    }
     // The Files view keeps the rail beside split panes, so the rail leaves its sheet.
     if (document.getElementById('navigation-rail')?.parentElement?.id === 'mobile-navigation') document.getElementById('close-navigation')?.click();
   };
@@ -1063,6 +1157,48 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const splitTopBar = !!(panes.shown.length && shell.chat) && (!!panes.popout || !fineHover);
   const headerControls = phone || roomOpen || assistantOpen || splitTopBar;
   const statusPills = <StatusPills onOpen={kind => { if (kind === 'app') open('apps'); else { open('account'); setAccountPage(reachPage(kind)); } }}/>;
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advancedPos, setAdvancedPos] = useState<{left: number; bottom: number}>({left: 54, bottom: 52});
+  const advancedBtnRef = useRef<HTMLButtonElement>(null);
+  const advancedMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!simple) setAdvancedOpen(false); }, [simple]);
+  useLayoutEffect(() => {
+    if (!advancedOpen || !advancedBtnRef.current) return;
+    const rect = advancedBtnRef.current.getBoundingClientRect();
+    setAdvancedPos({
+      left: Math.min(rect.right + 6, window.innerWidth - 200),
+      bottom: Math.max(8, window.innerHeight - rect.bottom),
+    });
+  }, [advancedOpen]);
+  useEffect(() => {
+    if (!advancedOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && (advancedBtnRef.current?.contains(target) || advancedMenuRef.current?.contains(target))) return;
+      setAdvancedOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setAdvancedOpen(false);
+        advancedBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [advancedOpen]);
+  const advancedItems: {id: string; label: string; glyph: NavIconName | NavIconDrawn; current: boolean; onOpen: () => void}[] = simple && shell.settings ? [
+    ...(member ? [{id: 'apps', label: 'Shared', glyph: 'shared' as NavIconName, current: drawer === 'apps', onOpen: () => open('apps')}] : []),
+    ...(shell.activity ? [{id: 'activity', label: 'Activity', glyph: 'activity' as NavIconName, current: drawer === 'activity', onOpen: () => open('activity')}] : []),
+    ...(peopleTabs.length > 0 ? [{id: 'people', label: 'People', glyph: 'people' as NavIconName, current: drawer === 'settings' && peoplePage, onOpen: () => { if (!peoplePage) setTab(peopleTabs[0]); open('settings'); }}] : []),
+    ...railTabs.map(item => ({id: item.id, label: item.title, glyph: item.glyph, current: drawer === 'settings' && tab === item.id, onOpen: () => { setTab(item.id); open('settings'); }})),
+    ...drawers.map(item => ({id: item.id, label: item.title, glyph: item.glyph, current: drawer === item.id, onOpen: () => { open(item.id); item.onOpen?.(); }})),
+  ] : [];
   return <>
     {serviceUnavailable && <div id="service-disconnected" className="service-disconnected" role="alert">
       <strong>Server connection lost.</strong>
@@ -1092,19 +1228,24 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         ...(panelWidth ? {['--panel-w' as string]: `${panelWidth}px`} : {}),
       } : undefined}>
       <aside className="rail" id="navigation-rail" aria-label="Agents" data-view={railView}>
-        <RailStrip view={railView} rooms={Boolean(shell.rooms)} folds={menuFolds} menuCollapsed={menuCollapsed}/>
+        <RailStrip view={railView} rooms={Boolean(shell.rooms)} files={filesAvailable} filesCurrent={filesRail}
+          mainActive={drawer ? null : roomOpen ? 'rooms' : (shell.chat || assistantOpen) ? 'bots' : null}
+          onOpenFiles={openFiles} splitFold={splitFold} folds={menuFolds} menuCollapsed={menuCollapsed}/>
         {/* Console v2: the bots come first under Bots; My Work and Company follow.
           * The My Work label moved to the menu heading, so the bots keep their own Bots heading. */}
         <div className="rail-top"><button id="close-navigation" className="icon mobile-navigation-control" type="button" aria-label="Close navigation">×</button></div>
         <div className="rail-bots-head"><h2 className="rail-bots-name">Agents</h2>
           <span id="bot-search-action" className="simple-only"/>
           <button id="new-bot" className="icon" type="button" title="Add an agent" aria-label="Add an agent" onClick={() => open('chat-bots')}>+</button></div>
-        <label className="search"><NavIcon name="search"/><input id="bot-search" type="search" placeholder="Find an agent" aria-label="Search agents" autoComplete="off"/></label>
+        {shell.rooms && <div className="rail-rooms-head"><h2 className="rail-bots-name">Rooms</h2>
+          <button type="button" className="icon" title="New room" aria-label="New room" onClick={() => document.getElementById('new-room')?.click()}>+</button></div>}
+        <label className="search"><NavIcon name="search"/><input id="bot-search" type="search" placeholder={railView === 'rooms' ? 'Find a room' : 'Find an agent'} aria-label="Search agents" autoComplete="off"/></label>
         {/* ADR 0204: the results of a search of the member's own conversations. */}
         {shell.chat && <div id="conversation-search" className="conversation-search-host"></div>}
         {shell.admin_assistant && <div id="assistant-rail" className="assistant-rail" onClick={event => { if ((event.target as Element).closest('button')) close(); }}></div>}
         {rails.map(item => <div key={item.id} id={`${item.id}-rail`} className="assistant-rail" onClick={event => { if ((event.target as Element).closest('button')) close(); }}></div>)}
         <ul id="bot-list" className="bot-list" aria-label="Your agents" onClick={event => { if ((event.target as Element).closest('.bot-item')) close(); }}></ul>
+        <RailActiveIndicator view={railView}/>
         {shell.rooms && <div id="room-rail" className="room-rail"></div>}
         {member && <SharedApps/>}
         {filesRail && <RailFiles csrf={csrf}/>}
@@ -1118,23 +1259,44 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
               <span className="rail-section-chevron" aria-hidden="true">▾</span></button>}</div>
           <div className="rail-group" data-rail-group="work" role="group" aria-labelledby="rail-work-name">
           {shell.alerts && member && <button id="alerts-button" className="rail-link" type="button"
+            aria-current={drawer === 'alerts' ? 'page' : undefined}
             aria-label={`Alerts${alertUnread ? ` · ${alertUnread} unread` : ''}`}
             data-rail-tooltip={`Alerts${alertUnread ? ` · ${alertUnread} unread` : ''}`}
-            onClick={() => open('alerts')}><NavGlyph name="alerts"/><span className="rail-label">Alerts</span>
+            onClick={() => toggleDrawer('alerts')}><NavGlyph name="alerts"/><span className="rail-label">Alerts</span>
             {alertUnread > 0 && <span className="alert-nav-count" aria-hidden="true">{alertUnread > 99 ? '99+' : alertUnread}</span>}</button>}
-          {filesAvailable && <button id="files-button" className="rail-link" type="button" aria-label="Files" data-rail-tooltip="Files"
+          {filesAvailable && !menuFolds && <button id="files-button" className="rail-link" type="button" aria-label="Files" data-rail-tooltip="Files"
             aria-current={filesRail ? 'page' : undefined} onClick={openFiles}><NavGlyph name="files"/><span className="rail-label">Files</span></button>}
-          {member && <button id="apps-button" className="rail-link" type="button" aria-current={drawer === 'apps' ? 'page' : undefined} aria-label="Shared" data-rail-tooltip="Shared" onClick={() => open('apps')}><NavGlyph name="shared"/><span className="rail-label">Shared</span></button>}
-          <button id="plugins-button" className="rail-link" type="button" aria-label="Connections" data-rail-tooltip="Connections" onClick={() => open('connectors')}><NavGlyph name="connections"/><span className="rail-label">Connections</span></button>
+          <button id="plugins-button" className="rail-link" type="button" aria-current={drawer === 'connectors' ? 'page' : undefined} aria-label="Connections" data-rail-tooltip="Connections" onClick={() => toggleDrawer('connectors')}><NavGlyph name="connections"/><span className="rail-label">Connections</span></button>
           </div>
           {company && <div className="rail-group" data-rail-group="company" role="group" aria-labelledby="rail-company-name">
           <span className="eyebrow rail-group-name" id="rail-company-name">COMPANY</span>
-          {shell.activity && <button id="activity-button" className="rail-link" type="button" aria-current={drawer === 'activity' ? 'page' : undefined} aria-label="Activity" data-rail-tooltip="Activity" onClick={() => open('activity')}><NavGlyph name="activity"/><span className="rail-label">Activity</span></button>}
-          {shell.settings && peopleTabs.length > 0 && <button id="people-button" className="rail-link" type="button" aria-current={drawer === 'settings' && peoplePage ? 'page' : undefined} aria-label="People" data-rail-tooltip="People" onClick={() => { if (!peoplePage) setTab(peopleTabs[0]); open('settings'); }}><NavGlyph name="people"/><span className="rail-label">People</span></button>}
-          {shell.settings && railTabs.map(item => <button key={item.id} id={`${item.id}-button`} className="rail-link" type="button" aria-current={drawer === 'settings' && tab === item.id ? 'page' : undefined} aria-label={item.title} data-rail-tooltip={item.title} onClick={() => { setTab(item.id); open('settings'); }}><NavGlyph name={item.glyph}/><span className="rail-label">{item.title}</span></button>)}
-          {drawers.map(item => <button key={item.id} id={`${item.id}-button`} className="rail-link" type="button" aria-current={drawer === item.id ? 'page' : undefined} aria-label={item.title} data-rail-tooltip={item.title} onClick={() => { open(item.id); item.onOpen?.(); }}><NavGlyph name={item.glyph}/><span className="rail-label">{item.title}</span></button>)}
-          {shell.settings && <button id="settings-button" className="rail-link" type="button" aria-current={drawer === 'settings' && !peoplePage && !railTabs.some(item => item.id === tab) ? 'page' : undefined} aria-label="Admin" data-rail-tooltip="Admin" onClick={() => { if (peoplePage) setTab(shownAdminTab(companyTabs, companyTab) as Tab); open('settings'); }}><NavGlyph name="admin"/><span className="rail-label">Admin</span>{companyTabs.includes('overview') && <SetupBadge/>}</button>}
+          {member && <button id="apps-button" className="rail-link" type="button" aria-current={drawer === 'apps' ? 'page' : undefined} aria-label="Shared" data-rail-tooltip="Shared" onClick={() => toggleDrawer('apps')}><NavGlyph name="shared"/><span className="rail-label">Shared</span></button>}
+          {shell.activity && <button id="activity-button" className="rail-link" type="button" aria-current={drawer === 'activity' ? 'page' : undefined} aria-label="Activity" data-rail-tooltip="Activity" onClick={() => toggleDrawer('activity')}><NavGlyph name="activity"/><span className="rail-label">Activity</span></button>}
+          {shell.settings && peopleTabs.length > 0 && <button id="people-button" className="rail-link" type="button" aria-current={drawer === 'settings' && peoplePage ? 'page' : undefined} aria-label="People" data-rail-tooltip="People" onClick={() => { if (drawer === 'settings' && peoplePage) { close(true); return; } if (!peoplePage) setTab(peopleTabs[0]); open('settings'); }}><NavGlyph name="people"/><span className="rail-label">People</span></button>}
+          {shell.settings && railTabs.map(item => <button key={item.id} id={`${item.id}-button`} className="rail-link" type="button" aria-current={drawer === 'settings' && tab === item.id ? 'page' : undefined} aria-label={item.title} data-rail-tooltip={item.title} onClick={() => { if (drawer === 'settings' && tab === item.id) { close(true); return; } setTab(item.id); open('settings'); }}><NavGlyph name={item.glyph}/><span className="rail-label">{item.title}</span></button>)}
+          {drawers.map(item => <button key={item.id} id={`${item.id}-button`} className="rail-link" type="button" aria-current={drawer === item.id ? 'page' : undefined} aria-label={item.title} data-rail-tooltip={item.title} onClick={() => { if (drawer === item.id) { close(true); return; } open(item.id); item.onOpen?.(); }}><NavGlyph name={item.glyph}/><span className="rail-label">{item.title}</span></button>)}
+          {shell.settings && <button id="settings-button" className="rail-link" type="button" aria-current={drawer === 'settings' && !peoplePage && !railTabs.some(item => item.id === tab) ? 'page' : undefined} aria-label="Admin" data-rail-tooltip="Admin" onClick={() => { if (drawer === 'settings' && !peoplePage && !railTabs.some(item => item.id === tab)) { close(true); return; } if (peoplePage) setTab(shownAdminTab(companyTabs, companyTab) as Tab); open('settings'); }}><NavGlyph name="admin"/><span className="rail-label">Admin</span>{companyTabs.includes('overview') && <SetupBadge/>}</button>}
+          {advancedItems.length > 0 && <button ref={advancedBtnRef} id="advanced-button" className="rail-link" type="button"
+            aria-label="Advanced" data-rail-tooltip="Advanced" aria-haspopup="menu" aria-expanded={advancedOpen}
+            aria-current={advancedItems.some(item => item.current) ? 'page' : undefined}
+            onClick={() => setAdvancedOpen(v => !v)}>
+            <span className="glyph" aria-hidden="true">
+              <svg className="nav-icon" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" focusable="false">
+                <circle cx="4.5" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/>
+              </svg>
+            </span>
+            <span className="rail-label">Advanced</span>
+          </button>}
           </div>}
+          {advancedOpen && advancedItems.length > 0 && createPortal(
+            <div ref={advancedMenuRef} id="advanced-menu" className="bot-row-menu rail-advanced-menu" role="menu" aria-label="Advanced"
+              style={{left: advancedPos.left, bottom: advancedPos.bottom}}>
+              {advancedItems.map(item => <button key={item.id} type="button" role="menuitem"
+                aria-current={item.current ? 'page' : undefined}
+                onClick={() => { setAdvancedOpen(false); if (item.current) close(true); else item.onOpen(); }}>
+                <NavGlyph name={item.glyph}/><span>{item.label}</span>
+              </button>)}
+            </div>, document.body)}
         </div>
       </aside>
 
@@ -1165,7 +1327,13 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
             title and Simple mode's computer icon, and the idle header hides. */}
         {shell.chat && !phone && <AgentPill open={simple ? !!simplePanel : panel !== 'panel-hidden'}
           onOpen={() => simple ? (simplePanel ? setSimplePanel(null) : openComputer())
-            : setPanel(document.getElementById('panel')?.offsetParent ? 'panel-hidden' : 'panel-shown')}
+            : setPanel(prev => {
+              if (prev === 'panel-hidden') return 'panel-shown';
+              if (prev === 'panel-shown') return 'panel-hidden';
+              const el = document.getElementById('panel');
+              const openNow = !!el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden';
+              return openNow ? 'panel-hidden' : 'panel-shown';
+            })}
           computer={filesAvailable && !headerControls ? computerChip : undefined}>
           <ConversationTitle/>
           {!headerControls && <RunStrip/>}
@@ -1218,7 +1386,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
           }}>⚙</button>
           {/* The owner (2026-10-28): a plain, labelled Hide button that stays in view while the panel scrolls.
             * A room has no agent tab row, so its panel top holds Hide too (owner, 2026-11-07). */}
-          {(assistantOpen || !shell.chat || roomOpen) && hidePanel}</div>
+          {(!shell.chat && !assistantOpen || roomOpen) && hidePanel}</div>
         {(shell.chat || assistantOpen) && (assistantOpen
           ? <div id="panel-view-switch" className="panel-view-switch assistant-views" role="group" aria-label="Assistant panel views">
             <button type="button" aria-pressed={assistantView === 'about'} aria-controls="assistant-panel-about"
@@ -1227,6 +1395,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
               onClick={() => setAssistantView('routines')}>Routines</button>
             <button type="button" aria-pressed={assistantView === 'skills'} aria-controls="assistant-panel-skills"
               onClick={() => setAssistantView('skills')}>Skills</button>
+            {hidePanel}
             <PanelTabIndicator active={assistantView}/>
           </div>
           : <div id="panel-view-switch" className="panel-view-switch agent-views" role="group" aria-label="Agent panel views">
