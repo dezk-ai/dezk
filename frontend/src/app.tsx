@@ -60,6 +60,7 @@ import {ActivityNoticeSection, mountActivitySettings, type ActivityNotice} from 
 import {ReadAloudSettings, readAloudSupported, setReadAloudCompany, type BrowserVoices} from './read-aloud';
 import {mountVoiceSettings} from './voice-settings';
 import {DictationSettings, dictationSupported, setDictation, setWakeWordPolicy} from './dictation';
+import {setStreamingDictation} from './speech-stream';
 import {mountActivityView} from './activity-view';
 import {RunStrip} from './run-strip';
 import {applyInterfaceMode, interfaceMode, useSimpleMode, type InterfaceMode} from './interface-mode';
@@ -168,7 +169,7 @@ export type Bootstrap = {
     // ADR 0178: the member holds the Activity viewer role.
     activity?: boolean;
     // ADR 0305: the browser voices that read-aloud may use; absent from an older server.
-    voice?: {browser_voices: BrowserVoices; dictation?: boolean; provider_voice?: boolean; wake_word?: boolean};
+    voice?: {browser_voices: BrowserVoices; dictation?: boolean; provider_voice?: boolean; wake_word?: boolean; streaming_dictation?: boolean};
   };
   // docs/editions.md (amendment of 2026-11-26): a web extension adds its own entries to the account, shell and notices parts
   // (tenancy.bootstrap_view.extended); only its modules read them.
@@ -626,6 +627,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     [shell.voice?.browser_voices, voiceOwner, shell.voice?.provider_voice]);
   useEffect(() => setDictation(shell.voice?.dictation), [shell.voice?.dictation]);
   useEffect(() => setWakeWordPolicy(shell.voice?.wake_word ?? shell.voice?.dictation), [shell.voice?.wake_word, shell.voice?.dictation]);
+  useEffect(() => setStreamingDictation(shell.voice?.streaming_dictation), [shell.voice?.streaming_dictation]);
   const csrf = options.csrf;
   const initial = parseRoute(location.hash);
   // ADR 0178: the panes beside the chat, carried in the route.

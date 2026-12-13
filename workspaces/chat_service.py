@@ -876,7 +876,7 @@ WAKE_SPACING = .25
 
 def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8, idle_poll_seconds=3., read_bound_seconds=30.,
                in_flight_read_seconds=1., manual_handoff=None, attachments=None, max_member_streams=MEMBER_STREAMS,
-               typing_warmup=None, wake_listener=None, speech=None):
+               typing_warmup=None, wake_listener=None, speech=None, speech_stream=None):
     """Mount before the shell proxy; every operation requires published CSRF.
 
     ``max_streams`` bounds the open history streams of the whole edge: a
@@ -900,6 +900,10 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
         raise ValueError('Invalid manual desktop handoff.')
     if speech is not None and not callable(speech):
         raise ValueError('Invalid speech sender.')
+    if speech_stream is not None and (not isinstance(speech_stream, dict)
+                                      or not callable(speech_stream.get('start'))
+                                      or not callable(speech_stream.get('finish'))):
+        raise ValueError('Invalid speech stream opener.')
     # The idle signature poll and the bound on a missed signal (2026-09-14
     # values); a qualification may set the earlier 0.5 s and 10 s to load the
     # content service as twenty idle pages once did (ADR 0056 acceptance).
@@ -1738,10 +1742,48 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
         await asyncio.to_thread(listener.close)
     if hub is not None:
         app.cleanup_ctx.append(listen)
+    active_speech_streams = set()
+
+    async def speech_stream_ws(request):
+        """ADR 0305 streaming dictation WebSocket (`/chat/speech/stream`).
+
+        Authenticates same-origin cookie + published CSRF, enforces one stream per member, and delegates the
+        bounded OpenAI Realtime relay to ``workspaces.speech_stream.relay_speech_stream``."""
+        from .speech_stream import relay_speech_stream
+        headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
+        if speech_stream is None:
+            raise web.HTTPNotFound(headers=headers)
+        origin = request.headers.get('Origin')
+        if origin not in origins:
+            raise refused(request, 'origin', f' origin={(origin or "")[:80]!r}')
+        if request.query_string:
+            raise refused(request, 'query')
+        cookie = request.cookies.get(cookie_name)
+        try:
+            source = await database_task(coordinator.identity, cookie)
+            csrf = source.get('csrf')
+            if type(csrf) is not str or not csrf:
+                raise refused(request, 'csrf-unpublished', login_tag(cookie))
+        except web.HTTPException:
+            raise
+        except (ProviderDenied, OSError, ValueError):
+            raise refused(request, 'login', login_tag(cookie)) from None
+        if request.headers.get('Upgrade', '').lower() != 'websocket':
+            raise web.HTTPBadRequest(headers=headers)
+        member = (source['owner']['tenant'], source['owner']['subject'])
+        if member in active_speech_streams or len(active_speech_streams) >= max_streams:
+            raise web.HTTPConflict(headers=headers)
+        active_speech_streams.add(member)
+        try:
+            return await relay_speech_stream(request, csrf, speech_stream, headers)
+        finally:
+            active_speech_streams.discard(member)
+
     app.router.add_post('/chat/attachments', upload)
     app.router.add_post('/chat/files', shown)
     app.router.add_post('/chat/room-files', room_file_upload)
     app.router.add_post('/chat/speech', speech_part)
+    app.router.add_get('/chat/speech/stream', speech_stream_ws)
     app.router.add_post('/chat/api/{action}', handle)
     # The coordinator follows owner notices through this same listener.
     return hub

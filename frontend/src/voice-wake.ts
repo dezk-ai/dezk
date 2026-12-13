@@ -13,6 +13,7 @@
 
 import {pauseSeconds, wakePhrase} from './read-aloud';
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, looksCompleteUtterance} from './speech-endpoint';
+import {type SpeechStreamSession, startSpeechStream, streamingDictationEnabled} from './speech-stream';
 import {type WorkerHandle, type WorkerOut, bargeInSupported, ensureVadWorker, nextVadSessionId,
   terminateVadWorker, vadDirUrl, vadWorkletUrl} from './voice-barge';
 import {matchWakePhrase, stripWakePrefix} from './wake-match';
@@ -51,6 +52,8 @@ export type WakeOptions = {
   onPreview?: (text: string) => void;
   /** Called once the post-wake command finishes with the encoded 16 kHz mono WAV clip. */
   onClip: (blob: Blob, seconds: number, singleBreath: boolean) => void;
+  /** Called directly when real-time streaming STT produces the final transcript without a WAV upload. */
+  onTranscript?: (text: string, singleBreath: boolean) => void;
   /** Called when the member spoke only the wake phrase and paused with no command; session returns to standby. */
   onCommandTimeout?: () => void;
   /** Called if standby could not start or the microphone was revoked. */
@@ -92,6 +95,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
   let lastPreviewAt = 0;
   let previewSeq = 0;
   let pendingPreviewId = 0;
+  let speechStream: SpeechStreamSession | null = null;
 
   const requestCapturePreview = (forPause: boolean, now: number) => {
     if (closed || !wakeReady || !capturing || finishing || previewInFlight || !activeWorker) return;
@@ -146,6 +150,8 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     previewPauseCheckedAt = 0;
     lastPreviewAt = 0;
     pendingPreviewId = 0;
+    speechStream?.close();
+    speechStream = null;
     activeWorker?.worker.postMessage({type: 'capture-cancel'});
     activeWorker?.worker.postMessage({type: 'wake-mode', active: true});
     resetStandby();
@@ -160,6 +166,34 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     }
     finishing = true;
     releaseAudio();
+    const activeStream = speechStream;
+    speechStream = null;
+    const wasSingleBreath = singleBreath;
+    if (activeStream && activeStream.isHealthy() && options.onTranscript) {
+      void activeStream.commit().then(text => {
+        if (closed) return;
+        if (text && text.trim()) {
+          closed = true;
+          capturing = false;
+          finishing = false;
+          if (activeWorker) {
+            activeWorker.onMessage = activeWorker.onFatal = null;
+            activeWorker.worker.postMessage({type: 'capture-cancel'});
+            activeWorker = null;
+          }
+          options.onTranscript?.(text.trim(), wasSingleBreath);
+          return;
+        }
+        if (activeWorker) {
+          activeWorker.worker.postMessage({type: 'capture-stop', maxSamples: options.maxSeconds * SAMPLE_RATE});
+        } else {
+          closed = true;
+          options.onEnded();
+        }
+      });
+      return;
+    }
+    activeStream?.close();
     if (activeWorker) {
       activeWorker.worker.postMessage({type: 'capture-stop', maxSamples: options.maxSeconds * SAMPLE_RATE});
     } else {
@@ -173,6 +207,8 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     closed = true;
     capturing = false;
     finishing = false;
+    speechStream?.close();
+    speechStream = null;
     releaseAudio();
     if (activeWorker) {
       activeWorker.onMessage = activeWorker.onFatal = null;
@@ -234,6 +270,15 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
         // Copy buffered wake frames into capture before disabling standby (wake-mode:false clears wakeFrames).
         activeWorker?.worker.postMessage({type: 'capture-start', includePreRoll: false, useWakeFrames: singleBreath});
         activeWorker?.worker.postMessage({type: 'wake-mode', active: false});
+        if (!singleBreath && streamingDictationEnabled() && options.onTranscript) {
+          speechStream = startSpeechStream({
+            onText: preview => { if (!closed && capturing && !finishing) options.onPreview?.(preview); },
+            onSegmentComplete: fullText => {
+              if (!closed && capturing && !finishing && commandHeard && Date.now() - captureLastSpeechAt >= EARLY_PAUSE_MS
+                  && looksCompleteUtterance(fullText)) finishCapture();
+            },
+          });
+        }
         options.onWake();
         if (hasRemainder) options.onPreview?.(match.remainder);
         if (checkWasPause && hasRemainder) {
@@ -313,7 +358,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     if (stillSpeaking) {
       commandHeard = true;
       captureLastSpeechAt = now;
-      if (now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - captureStartedAt >= 400) {
+      if (!(speechStream && speechStream.isHealthy()) && now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - captureStartedAt >= 400) {
         requestCapturePreview(false, now);
       }
     }
@@ -324,7 +369,12 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       }
       return;
     }
-    if (!stillSpeaking && now - captureLastSpeechAt >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
+    if (!stillSpeaking && speechStream && speechStream.isHealthy()) {
+      if (now - captureLastSpeechAt >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
+          && looksCompleteUtterance(speechStream.currentText())) {
+        finishCapture();
+      }
+    } else if (!stillSpeaking && now - captureLastSpeechAt >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
         && previewPauseCheckedAt !== captureLastSpeechAt) {
       requestCapturePreview(true, now);
     }
@@ -385,6 +435,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       if (closed || finishing || !activeWorker) return;
       const frame = event.data;
       if (frame instanceof Float32Array && frame.length > 0) {
+        if (capturing && speechStream && speechStream.isHealthy()) speechStream.sendAudio(frame);
         activeWorker.worker.postMessage({type: 'frame', samples: frame}, [frame.buffer]);
       }
     };

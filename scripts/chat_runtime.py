@@ -22,7 +22,7 @@ from chat_host import ChatHost
 from dispatch_policy_store import open_store as open_dispatch_policy_store
 from bot_dispatch_policy_fixture import context as policy_context
 from host_support import ReadinessFailed, free_port, private_file, wait_for, service_log
-from desktop_edge import mount_shell, speech_sender
+from desktop_edge import mount_shell, speech_sender, speech_stream_opener
 from runtime_composition import public_origin_allowed_host
 from control_plane import dezk_env
 from workspaces.bot_watch import mount_bot_watch
@@ -1250,8 +1250,9 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
                    read_bound_seconds=float(os.environ.get('CHAT_EDGE_READ_BOUND', 30)),
                    manual_handoff=app['gateway'].handoff_manual,
                    wake_listener=wake_listener if controller is not None else None,
-                   # ADR 0305 slice 2: the provider voice route of the web application.
-                   speech=speech_sender(f'http://127.0.0.1:{django_port}'))
+                   # ADR 0305 slice 2 + streaming dictation: provider voice and Realtime STT session routes.
+                   speech=speech_sender(f'http://127.0.0.1:{django_port}'),
+                   speech_stream=speech_stream_opener(f'http://127.0.0.1:{django_port}'))
         if wake_hub is not None:
             # ADR 0024 amendment of 2026-11-12: a company's statement stays pinned until its change notice.
             from workspaces.stream_wake import StatementNotices

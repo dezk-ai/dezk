@@ -22,6 +22,7 @@ import {NO_SPEECH_SECONDS, PAUSE_SECONDS, RATES, SEND_DELAYS, autoRead, chosenVo
   stopReading, subscribeReadAloud, useInterruptsReading, useNoSpeechSeconds, usePauseSeconds, useSendDelaySeconds,
   useSendsDictation, useVoiceReadState, useWakePhrase, wakePhrase, wakeWordEnabled} from './read-aloud';
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, formatLivePreview, looksCompleteUtterance} from './speech-endpoint';
+import {type SpeechStreamSession, startSpeechStream, streamingDictationEnabled} from './speech-stream';
 import {teardownAecOutput} from './voice-aec';
 import {type BargeSession, type WorkerHandle, bargeInSupported, ensureVadWorker, ensureWakeModelLoaded, isWakeModelLoaded,
   nextVadSessionId, startBargeMonitor, terminateVadWorker, vadWorkletUrl} from './voice-barge';
@@ -478,34 +479,36 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);
   }
 
+  function deliverTranscript(raw: string, auto: boolean, stripWake = false, fromWake = false) {
+    // A transcript belongs to the draft it was spoken in; after a switch it is dropped.
+    if (origin.current !== shown.current) { setState({phase: 'idle'}); return; }
+    const transcript = stripWake ? stripWakePrefix(raw, wakePhrase()) : raw.trim();
+    if (transcript) {
+      const empty = !box.current.trim();
+      const autoSend = empty && sendsDictation() && !commandShaped(transcript);
+      onText(transcript);
+      // Only enter active follow-up voice mode when the wake prompt will auto-send; otherwise keep standby
+      // active so a manual-send or command-shaped transcript never leaves voice mode waiting without a timer.
+      if (fromWake && autoSend && wakeActive && !mode && voiceModeSupported()) {
+        skipInitialArm.current = true;
+        setVoiceMode(true);
+      }
+      // Only words that went into an empty box send themselves; added to typed text, they wait for Send.
+      // Words that read as a command wait for Send: the host reads a command in an ordinary message too.
+      if (autoSend) wait(transcript); else setState({phase: 'idle'});
+    } else if (stripWake) {
+      setState({phase: 'idle'});
+    } else {
+      setState({phase: 'notice', error: false, text: 'No speech was heard. Try again closer to the microphone.'});
+      // Voice mode listens again for the words it did not hear.
+      if (auto) armed.current = true;
+    }
+  }
+
   function submitClip(blob: Blob, seconds: number, auto: boolean, stripWake = false, fromWake = false) {
     setState({phase: 'sending'});
     transcribe(blob, Math.min(seconds, MAX_SECONDS))
-      .then(raw => {
-        // A transcript belongs to the draft it was spoken in; after a switch it is dropped.
-        if (origin.current !== shown.current) { setState({phase: 'idle'}); return; }
-        const transcript = stripWake ? stripWakePrefix(raw, wakePhrase()) : raw.trim();
-        if (transcript) {
-          const empty = !box.current.trim();
-          const autoSend = empty && sendsDictation() && !commandShaped(transcript);
-          onText(transcript);
-          // Only enter active follow-up voice mode when the wake prompt will auto-send; otherwise keep standby
-          // active so a manual-send or command-shaped transcript never leaves voice mode waiting without a timer.
-          if (fromWake && autoSend && wakeActive && !mode && voiceModeSupported()) {
-            skipInitialArm.current = true;
-            setVoiceMode(true);
-          }
-          // Only words that went into an empty box send themselves; added to typed text, they wait for Send.
-          // Words that read as a command wait for Send: the host reads a command in an ordinary message too.
-          if (autoSend) wait(transcript); else setState({phase: 'idle'});
-        } else if (stripWake) {
-          setState({phase: 'idle'});
-        } else {
-          setState({phase: 'notice', error: false, text: 'No speech was heard. Try again closer to the microphone.'});
-          // Voice mode listens again for the words it did not hear.
-          if (auto) armed.current = true;
-        }
-      })
+      .then(raw => deliverTranscript(raw, auto, stripWake, fromWake))
       .catch(error => setState(origin.current !== shown.current ? {phase: 'idle'}
         : {phase: 'notice', error: true, text: error instanceof Error ? error.message : String(error)}));
   }
@@ -540,6 +543,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       return;
     }
     // Voice mode measures the level before it records; without a meter it closes the microphone and ends.
+    // Manual dictation only opens an AudioContext when streaming dictation is offered by the company.
     let context: AudioContext | null = null, analyser: AnalyserNode | null = null, mediaSource: MediaStreamAudioSourceNode | null = null;
     if (auto) {
       try {
@@ -554,6 +558,15 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         held.current = false; listening.current = false;
         setVoiceMode(false, 'Voice mode is off: this browser could not measure the microphone. Hold Talk to dictate.');
         return;
+      }
+    } else if (streamingDictationEnabled() && bargeInSupported()) {
+      try {
+        context = new AudioContext();
+        if (context.state === 'suspended') void context.resume().catch(() => {});
+        mediaSource = context.createMediaStreamSource(stream);
+      } catch {
+        void context?.close().catch(() => {});
+        context = null; mediaSource = null;
       }
     }
     // A recorder that cannot be made or started closes the microphone and its meter, and says so.
@@ -573,7 +586,44 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     const parts: Blob[] = [];
     media.ondataavailable = event => { if (event.data.size) parts.push(event.data); };
     let heard = !auto;
+    let loud = 0;
+    let speechStream: SpeechStreamSession | null = null;
+    let streamWorklet: AudioWorkletNode | null = null;
+    let streamPreRoll: Float32Array[] = [];
+    let streamClosed = false;
+    const cleanupStream = () => {
+      streamClosed = true;
+      streamPreRoll = [];
+      if (streamWorklet) {
+        try { streamWorklet.port.postMessage({type: 'stop'}); streamWorklet.port.onmessage = null; streamWorklet.disconnect(); } catch { /* ignore */ }
+        streamWorklet = null;
+      }
+      if (!auto && context) {
+        const ctx = context; context = null;
+        void ctx.close().catch(() => {});
+      }
+    };
+    const openLiveStream = () => {
+      if (streamClosed || speechStream || !streamingDictationEnabled()) return;
+      const session = startSpeechStream({
+        onText: preview => {
+          if (streamClosed || recorder.current !== media) return;
+          setState(current => current.phase === 'recording' ? {...current, preview} : current);
+        },
+        onSegmentComplete: fullText => {
+          if (streamClosed || recorder.current !== media) return;
+          if (auto && heard && Date.now() - loud >= EARLY_PAUSE_MS && looksCompleteUtterance(fullText)) stop();
+        },
+      });
+      if (!session) return;
+      speechStream = session;
+      for (const frame of streamPreRoll) session.sendAudio(frame);
+      streamPreRoll = [];
+    };
     media.onstop = () => {
+      const activeStream = speechStream;
+      speechStream = null;
+      cleanupStream();
       stream.getTracks().forEach(track => track.stop());
       closeMeter();
       if (press.current === mine) holdReading(false);
@@ -581,9 +631,13 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       recorder.current = null;
       // The member moved to another draft while recording, or turned voice mode off: nothing is sent.
       listening.current = false;
-      if (origin.current !== shown.current || drop.current) { drop.current = false; setState({phase: 'idle'}); return; }
+      if (origin.current !== shown.current || drop.current) {
+        activeStream?.close();
+        drop.current = false; setState({phase: 'idle'}); return;
+      }
       // Voice mode sends no recording without speech; the configured idle timeout ends voice mode.
       if (!heard) {
+        activeStream?.close();
         setState({phase: 'idle'});
         const timeoutSeconds = noSpeechSeconds();
         if (mode && seconds * 1000 >= timeoutSeconds * 1000 - 250) {
@@ -596,8 +650,23 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         }
         return;
       }
-      if (seconds < MIN_SECONDS) { setState({phase: 'notice', error: false, text: 'Recording was too short. Click the microphone, speak, and click again to stop.'}); return; }
-      submitClip(new Blob(parts, {type: media.mimeType || type}), seconds, auto);
+      if (seconds < MIN_SECONDS) {
+        activeStream?.close();
+        setState({phase: 'notice', error: false, text: 'Recording was too short. Click the microphone, speak, and click again to stop.'});
+        return;
+      }
+      const blob = new Blob(parts, {type: media.mimeType || type});
+      if (activeStream && activeStream.isHealthy()) {
+        setState({phase: 'sending'});
+        void activeStream.commit().then(streamText => {
+          if (origin.current !== shown.current) { setState({phase: 'idle'}); return; }
+          if (streamText && streamText.trim()) deliverTranscript(streamText, auto);
+          else submitClip(blob, seconds, auto);
+        });
+        return;
+      }
+      activeStream?.close();
+      submitClip(blob, seconds, auto);
     };
     try { media.start(); }
     catch { failed(); return; }
@@ -605,12 +674,38 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     started.current = Date.now();
     if (!auto) latest.current.onWarmup?.();
     setState({phase: 'recording', seconds: 0});
+    if (context && mediaSource && streamingDictationEnabled() && bargeInSupported()) {
+      const ctx = context, src = mediaSource;
+      if (!auto) openLiveStream();
+      void (async () => {
+        try {
+          await ctx.audioWorklet.addModule(vadWorkletUrl());
+          if (streamClosed || recorder.current !== media) return;
+          const node = new AudioWorkletNode(ctx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 0});
+          src.connect(node);
+          streamWorklet = node;
+          node.port.onmessage = (event: MessageEvent<Float32Array>) => {
+            if (streamClosed || recorder.current !== media) return;
+            const frame = event.data;
+            if (!(frame instanceof Float32Array) || frame.length === 0) return;
+            if (speechStream && speechStream.isHealthy()) {
+              speechStream.sendAudio(frame);
+            } else if (auto && !heard) {
+              streamPreRoll.push(frame);
+              if (streamPreRoll.length > 20) streamPreRoll.shift();
+            }
+          };
+        } catch {
+          cleanupStream();
+        }
+      })();
+    }
     if (context && analyser) {
       // The recording ends after a pause that follows speech, or after the wait for speech.
       // When local Moonshine is already loaded in the shared worker, tap the same AudioContext to
       // show a live preview and finish early on a complete utterance without waiting the full pause.
       const level = analyser, samples = new Float32Array(level.fftSize);
-      let loud = 0, speechStartedAt = 0;
+      let speechStartedAt = 0;
       let previewWorker: WorkerHandle | null = null;
       let previewWorklet: AudioWorkletNode | null = null;
       let previewHandler: ((msg: any) => void) | null = null;
@@ -647,7 +742,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       // /voice mode gets live preview and semantic endpointing without requiring /voice wake on first.
       // dezk-vad-capture (vad-worklet.ts) resamples the default-rate AudioContext to 16 kHz via boxcar integration,
       // matching voice-wake.ts and voice-barge.ts.
-      if (mediaSource && bargeInSupported() && wakeAllowed) {
+      if (mediaSource && bargeInSupported() && wakeAllowed && !streamingDictationEnabled()) {
         const ctx = context, src = mediaSource;
         void (async () => {
           try {
@@ -704,10 +799,16 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
             heard = true;
             speechStartedAt = now;
             latest.current.onWarmup?.();
+            openLiveStream();
           }
           loud = now;
         }
-        if (heard && now - loud < EARLY_PAUSE_MS && now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - speechStartedAt >= 400) {
+        if (speechStream && speechStream.isHealthy()) {
+          if (heard && now - loud >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
+              && looksCompleteUtterance(speechStream.currentText())) {
+            stop();
+          }
+        } else if (heard && now - loud < EARLY_PAUSE_MS && now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - speechStartedAt >= 400) {
           requestPreview(false, now);
         } else if (heard && now - loud >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS && previewPauseCheckedAt !== loud) {
           requestPreview(true, now);
@@ -871,6 +972,14 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         if (origin.current !== shown.current || drop.current) { drop.current = false; setState({phase: 'idle'}); return; }
         submitClip(blob, seconds, false, singleBreath, true);
       },
+      onTranscript: (raw, singleBreath) => {
+        wake.current = null;
+        setWakeLoading(false);
+        listening.current = false;
+        holdReading(false);
+        if (origin.current !== shown.current || drop.current) { drop.current = false; setState({phase: 'idle'}); return; }
+        deliverTranscript(raw, false, singleBreath, true);
+      },
       onEnded: reason => {
         if (wake.current !== session) return;
         wake.current = null;
@@ -915,6 +1024,13 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         holdReading(false);
         if (origin.current !== shown.current || drop.current) { drop.current = false; setState({phase: 'idle'}); return; }
         submitClip(blob, seconds, mode);
+      },
+      onTranscript: raw => {
+        barge.current = null;
+        listening.current = false;
+        holdReading(false);
+        if (origin.current !== shown.current || drop.current) { drop.current = false; setState({phase: 'idle'}); return; }
+        deliverTranscript(raw, mode);
       },
       onEnded: () => {
         // A session that was cancelled or replaced leaves the newer recording's state alone.
