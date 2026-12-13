@@ -1293,7 +1293,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
               style={{left: advancedPos.left, bottom: advancedPos.bottom}}>
               {advancedItems.map(item => <button key={item.id} type="button" role="menuitem"
                 aria-current={item.current ? 'page' : undefined}
-                onClick={() => { setAdvancedOpen(false); item.onOpen(); }}>
+                onClick={() => { setAdvancedOpen(false); if (item.current) close(true); else item.onOpen(); }}>
                 <NavGlyph name={item.glyph}/><span>{item.label}</span>
               </button>)}
             </div>, document.body)}
