@@ -8,8 +8,8 @@ from django.db import models, router, transaction
 from django.db.models.functions import Now
 from django.utils import timezone
 
-from . import Membership, Organization, Team, User
-from . import FourEyesApproval
+from .core import Membership, Organization, Team, User
+from .policy import FourEyesApproval
 
 
 class OperatorAction(models.Model):
