@@ -809,9 +809,12 @@ _TASK_URL = re.compile(r'\bhttps?://|\bwww\.', re.I)
 
 
 def _tool_family(name):
-    """The family word of a tool name: browser for browser_click, slack for mcp__slack__send."""
+    """The family word of a tool name: browser for browser_click, slack for mcp__slack__send,
+    gitlab for connector.gitlab.list_merge_requests."""
     if name.startswith(PROXY_MCP_PREFIX):
         name = name[len(PROXY_MCP_PREFIX):]
+    elif name.startswith('connector.'):
+        name = name[len('connector.'):]
     return re.split(r'[_.]', name, maxsplit=1)[0].lower()
 
 
