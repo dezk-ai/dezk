@@ -15,11 +15,11 @@ from .dispatch_queue import WorkspaceAdmission
 from .admission_owner import owner_checked
 from .controller_selection import admission_records
 from .edition import audit_accepted
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_protocol import DEFAULT_RUN_SECONDS, MAX_RUN_SECONDS
 from .policy_decision import (PolicyDecisionStore, compile_policy_input,
                               compile_terminal_outcome)
-from control_plane import dezk_env
+from . import env as dezk_env
 
 ROLES = {'dispatcher', 'broker', 'content', 'custody'}
 BINDING = {'owner', 'generation', 'run', 'bot_version', 'statement_version', 'conversation', 'message',

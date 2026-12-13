@@ -22,7 +22,7 @@ from uuid import UUID, uuid4
 
 from cryptography.hazmat.primitives import serialization
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .web_push import push_request, subscription_checked, vapid_key, vapid_public
 
 SUBSCRIPTION_DAYS = 30

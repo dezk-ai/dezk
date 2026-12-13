@@ -35,7 +35,7 @@ from .connector_manifest import MCP_PROVIDER, kind_call, kind_of, manifests, ser
 from .connector_service import QuotaLedger
 from .service_rpc import RefusalLog, rpc, serve
 from .retention import maintain_all
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 # ADR 0077 step two: one service for every remote MCP connector, following
 # the catalog per call; it has no manifest of its own (MCP_PROVIDER, the core connector kind).

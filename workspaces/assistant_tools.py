@@ -44,7 +44,7 @@ from .assistant_contract import (ADMIN, HELD_ANSWER, HELD_RESULT, TIMEOUT_RESULT
 from .attached_skill_tools import DECLARATIONS as ATTACHED_SKILL_DECLARATIONS
 from .conversation_history_tools import TOOL_NAME as CONVERSATION_HISTORY_TOOL
 from .edition import EditionRefused
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 PROFILE_PATH = Path(__file__).with_name('assistant_profile.json')
 EXTENSION_PROFILE_PATH = Path(__file__).with_name('admin_assistant_extension_profile.json')

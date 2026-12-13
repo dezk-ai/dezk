@@ -30,7 +30,7 @@ from .sign_in import method_of
 from .bootstrap_view import offered_slots
 from .capability_contract import Capability as C
 from workspaces.extensions import contribute
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 # docs/editions.md amendment of 2026-11-26: the open Security page actions. Any other action exists only where
 # an offered feature group lists it (tenancy.edition_features), and the named part ``security_page`` of the providers

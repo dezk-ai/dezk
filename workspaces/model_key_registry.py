@@ -12,7 +12,7 @@ from uuid import UUID
 
 from .service_rpc import rpc
 from .key_protocol import MODEL_PROVIDERS, binding_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 

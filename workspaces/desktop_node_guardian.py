@@ -4,7 +4,7 @@ import math
 import time
 
 from .service_rpc import rpc
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 def channel_records():

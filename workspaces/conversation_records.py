@@ -1,7 +1,7 @@
 """Closed conversation operations; callers supply values, not SQL."""
 from enum import Enum, unique
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 class ConversationConflict(ProviderDenied):

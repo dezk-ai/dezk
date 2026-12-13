@@ -2,7 +2,7 @@
 from uuid import uuid4
 
 from workspaces.browser_network import GuardianReadinessUnavailable
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 
 def boot_initial_desktop(store, owner, *, retry_guardian=False):

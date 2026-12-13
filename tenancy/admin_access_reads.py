@@ -15,7 +15,7 @@ from uuid import UUID
 
 from django.utils import timezone
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 from .admin_commands import AdminCommandError, Failure, ReadKind
 from .policy_sources import MemberPolicySources

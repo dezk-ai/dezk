@@ -27,7 +27,7 @@ from django.views.decorators.http import require_GET, require_POST
 from workspaces.service_rpc import rpc
 from workspaces.edition import EditionRefused
 from workspaces.extensions import check_guard, required_around, required_run
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.model_protocol import DEFAULT_RUN_SECONDS, MAX_ROUNDS, MAX_RUN_SECONDS, MIN_ROUND_LIMIT
 from workspaces.model_family import SAMPLING_FIELDS
 from workspaces.models import Workspace

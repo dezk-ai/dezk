@@ -29,7 +29,7 @@ from workspaces.connector_grant_authority import AdmissionDispatches, AdmissionQ
 from workspaces.connector_host import connector_services_process
 from workspaces.connector_proxy_stream import ROUTE_PROXY_SOCKET
 from workspaces.service_rpc import rpc, serve
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 
 def isolated_connector_services(*args, **kwargs):

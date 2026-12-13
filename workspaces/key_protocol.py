@@ -19,7 +19,7 @@ from uuid import UUID
 
 from .edition import EditionRefused
 from .extensions import NOT_OFFERED, provider
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 # A keyless provider (SearXNG) has no stored key.
 from .web_search_contract import KEYED_PROVIDERS as SEARCH_PROVIDERS
 from .model_protocol import MAX_ROUNDS

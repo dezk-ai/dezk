@@ -38,7 +38,7 @@ SHARE_PART_BYTES = 32 * 1024
 SHARE_FILE_LIMIT = 20 * 1024 * 1024
 SHARE_UPLOADS = 16
 SHARE_UPLOAD_SECONDS = 60
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .web_search_contract import KEYED_PROVIDERS, PROVIDERS
 from .mcp_tools import EFFECT_CLASSES, TOOL_NAME, tool_checked
 

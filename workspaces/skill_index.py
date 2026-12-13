@@ -15,7 +15,7 @@ import re
 from .skill_frontmatter import KEYWORDS
 
 from .connector_completion import ATTACHMENT_NOTE
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .skill_catalog_contract import read_only_skills
 
 ROWS = 256

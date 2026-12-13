@@ -14,7 +14,7 @@ choosing, and Hermes's cron stays disabled (ADR 0024).
 import json
 import re
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .schedule_store import (EARLIEST_SECONDS, HORIZON_SECONDS, INTERVAL_MIN_SECONDS, NAME_LIMIT, PROMPT_LIMIT,
                              UNTIL_HORIZON_SECONDS)
 

@@ -12,7 +12,7 @@ import threading
 import time
 from uuid import UUID, uuid4
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 # The changes kept for callers that poll late; a caller further behind gets a gap.
 LIMIT = 4096

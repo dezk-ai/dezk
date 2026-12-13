@@ -13,7 +13,7 @@ from .bot_dispatch import ROLES, grant_checked, grant_binding_fields
 from .bot_effects import bounded_agent_context
 from .conversations import AGENT_RECORD_LIMIT, ConversationStore, identifier
 from .citation_evidence import cited_sources
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 AUTHORITY_CACHE_SECONDS = 0.2

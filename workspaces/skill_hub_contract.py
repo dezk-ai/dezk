@@ -12,7 +12,7 @@ import json
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .skill_store import MAX_BUNDLE_BYTES, NAME, TEXT_FIELDS, bundle_digest
 from .skill_store import checked_bundle as stored_bundle
 

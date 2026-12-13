@@ -30,7 +30,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from .service_rpc import ServiceStop
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 REFUSAL = 'Service domain request refused.'
 STOPPED = 'Service domain stopped.'
@@ -813,7 +813,7 @@ def domain_process(domain, uid, gid, control):
     if domain == 'broker':
         # The connector services and the probe-only model registry removed it before; the
         # broker holds no control-plane database capability or secret.
-        from scripts.demo_service_identities import strip_control_plane_environment
+        from .env import strip_control_plane_environment
         strip_control_plane_environment(os.environ)
     # The node domain takes the group of the launcher's services, and keeps root.
     os.setgroups([gid])

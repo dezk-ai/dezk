@@ -117,7 +117,7 @@ def installed_connector_databases(state_root):
     from workspaces.connector_call_database import (ConnectorCallConnectionFactory, connector_member,
                                                   require_distinct_connector_profiles)
     from workspaces.connector_database_delivery import ConnectorDatabaseInput
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     from workspaces.network_observation_selection import canonical
     from workspaces.runtime_postgresql_primitives import _private
     from workspaces.runtime_postgresql_profile import protect_service_profile, read_root_record, service_profile_binding
@@ -355,7 +355,7 @@ def _expire_content(state_root, periods, now, members):
     from workspaces import open_expiry
     from workspaces.content_database import (open_content_bots, open_content_conversations, open_content_rooms,
                                              open_content_schedules, open_content_skills)
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     from workspaces.private_store import private_owner
     uid = private_owner(state_root / 'content', directory=True)
     launcher = configured_content_launcher(state_root, service_uid=uid)

@@ -268,7 +268,7 @@ def _node_candidates(networks, *, now, coalesce=False):
 def _write_node_renewals(networks, candidates, *, now):
     """The caller holds the transaction; eligibility locks precede documents."""
     from django.utils import timezone
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     from .models import NodeAuthorityPublication
     from .node_authority import _candidate, _document_bound, _publication_source_current
     if not candidates:

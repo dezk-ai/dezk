@@ -46,7 +46,7 @@ def serve_instance(stop, config, uid, gid):
     2026-11-02), under the identity that the domain process already holds. The domain
     process removed the control-plane environment before it dropped privileges."""
     from workspaces.service_rpc import serve
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     if (os.getuid() != uid or os.geteuid() != uid or os.getegid() != gid
             or config.get('probe_only') is not True or 'database_profile_fd' in config):
         raise ProviderDenied('Domain instance identity conflicts with its process.')
@@ -63,7 +63,7 @@ def _core(config, uid):
     # request header in this process and nothing else.
     custody = config.get('custody')
     def unavailable(tenant, subject):
-        from workspaces.firecracker import ProviderDenied
+        from workspaces.errors import ProviderDenied
         raise ProviderDenied('Runtime model settings require the node reader.')
     return ModelSelectionRegistry(unavailable if config.get('probe_only') else django_current_model_selection(),
                                   allowed_uid=config['caller_uid'],

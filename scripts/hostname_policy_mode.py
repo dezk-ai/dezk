@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from control_plane.database_launch import configure_operator_database
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 MODES = ('none', 'allow-all', 'defaults-plus-team', 'team-only')
 

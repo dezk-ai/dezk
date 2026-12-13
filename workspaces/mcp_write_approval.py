@@ -27,7 +27,7 @@ import math
 import time
 from uuid import UUID, uuid4
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .mcp_approval_records import MCPProposal
 
 # How long a proposal waits for the member (ADR 0086),

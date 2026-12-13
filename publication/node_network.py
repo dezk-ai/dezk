@@ -12,7 +12,7 @@ from workspaces.hostname_policy import MAX_TIMESTAMP, HostnamePolicyError
 from workspaces.hostname_egress_generation_policy import compile_hostname_policy
 from workspaces.network_platform_ranges import platform_address_rules, platform_ranges
 from workspaces.node_authority import MAX_SESSIONS, SubjectAuthority
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from .desktop import source_is_current
 from .models import DesktopEligibility, DesktopEligibilityPublication
 from .node_authority import (_decode_stored, _published, extension_inputs, publish_node_authority,

@@ -37,7 +37,7 @@ from uuid import UUID
 from .service_rpc import rpc
 from .key_protocol import MODEL_PROVIDERS, REGISTRY_KEY_REASONS, SPEECH_KEY_REASON, SPEECH_OUTPUT_KEY_REASON
 from .denials import DiagnosticDenied
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_endpoint import (discover_models, discover_result_checked, discover_target_checked,
                              endpoint_checked, endpoint_key_provider, key_reference_checked, probe,
                              probe_target_checked, result_checked)

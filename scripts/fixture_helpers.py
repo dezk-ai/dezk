@@ -52,7 +52,7 @@ def host_model_account(uid=None):
     work never runs as a person. ``uid`` is the gate owner when the caller has read it.
     """
     import pwd
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     entry = pwd.getpwuid(HOST_MODEL_GATE.lstat().st_uid if uid is None else uid)
     if login_account(entry):
         raise ProviderDenied(f'The host model gate is owned by login account {entry.pw_name} ({entry.pw_uid}); '
@@ -63,7 +63,7 @@ def host_model_account(uid=None):
 def wait_display_cleared(driver, *, timeout=5, message='Desktop display did not clear.', require_connect=False):
     """Observe a cleared fixture display; return its elapsed observation time."""
     from host_support import wait_for
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     started = time.monotonic()
     last = {}
 
@@ -91,7 +91,7 @@ def require_denial(call, message='Expected host denial.'):
     Any other outcome, including a normal return, raises ``AssertionError``
     with ``message``.
     """
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     try:
         call()
     except ProviderDenied as exc:

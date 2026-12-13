@@ -5,7 +5,7 @@ The open node dispatch reads the drain and the seals of a node service group, so
 an extension set them. The open edition sets none.
 """
 from .admission_owner import owner_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 def require_group_open(records, role, owner, generation):

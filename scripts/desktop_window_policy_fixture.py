@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 
 from workspaces.desktop_window_policy import DesktopWindowPolicyBroker
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.policy_fixture_records import FixturePolicyRecords, fixture_policy_store
 
 

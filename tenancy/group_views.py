@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from .browser_automation import newest_profile
 from .groups import (administrator, dependency_catalog, group_dependencies,
                      group_dependencies_message, remove_group, save_group)

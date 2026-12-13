@@ -15,7 +15,7 @@ These are application guards over trusted published policy, not a boundary.
 import re
 from uuid import UUID
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 # Supported review models, each a reviewed change naming its provider, model and
 # answer format. The first is Claude Haiku 4.5 (ADR 0083 amendment, 2026-10-02).

@@ -9,7 +9,7 @@ import threading
 import time
 from uuid import UUID
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .assistant_contract import kinds
 from .skill_catalog_contract import BotSkillSelection, EffectiveSkill, PublishedSkillRevision, runtime_tools_checked, PLATFORM_GUIDE_NAME, PLATFORM_GUIDE_TEXT_LIMIT, read_only_skills, read_only_states
 from .skill_runtime_profile import PROFILE  # re-exported for existing importers

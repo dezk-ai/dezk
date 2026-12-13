@@ -25,7 +25,7 @@ from pathlib import Path, PurePosixPath
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.skill_store import bundle_digest
 from .connector_endpoints import ENDPOINT_ROLES, active_team_ids
 from .teams import team_names

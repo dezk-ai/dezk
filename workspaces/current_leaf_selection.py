@@ -11,7 +11,7 @@ import psycopg
 from psycopg import sql
 from psycopg.pq import TransactionStatus
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .network_observation_fence import (
     ObservationSourceGuard, fresh_pending_path, marker_path, private, recovery_pending_path, source_path,
 )
@@ -130,7 +130,7 @@ def _bootstrap(attempt, profile, service, namespace):
 
 @contextmanager
 def _empty_current_database(operator, profile, service):
-    from scripts.current_database_snapshot import authority
+    from schema_authority.snapshot import authority
     from .runtime_postgresql_schema import schema_fingerprint
     from .transfer_operator_login import checked_operator_login
     if (not isinstance(operator, psycopg.Connection) or not operator.autocommit
@@ -182,7 +182,7 @@ def select_fresh_leaf_source(state_root, profile_path, operator, attempt, *, ser
     try:
         from .edition import open_tree
         if records is None:
-            from scripts.desktop_runtime import launch_records
+            from .launch_records import launch_records
             records = launch_records()
         if not open_tree() and not callable(getattr(records, 'launch_record', None)):
             raise ValueError

@@ -7,7 +7,7 @@ DNS proxy remain the operating-system boundary for reachability.
 """
 import time
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .hostname_egress_generation_policy import GenerationHostnamePolicyStore
 from .hostname_policy import HostnamePolicyError, decide
 from .hostname_policy_binding import HostnamePolicyBindingError, HostnamePolicyBindingStore

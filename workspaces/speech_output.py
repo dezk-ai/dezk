@@ -16,7 +16,7 @@ import json
 import math
 import re
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .speech_transcription import DEADLINE_SECONDS, FAILURES, endpoint_checked, exchange, failure
 
 # One part of a reply's speech text. A short part starts the audio soon; the browser asks for the next part while

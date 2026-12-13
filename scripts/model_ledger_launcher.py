@@ -11,7 +11,7 @@ import time
 
 from workspaces.alert_selection import sha
 from workspaces.model_allocation_reuse import CheckedRetainedModelAllocation
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.model_ledger_database import model_ledger_descriptor_for_service,service_ca_identity
 from workspaces.model_ledger_launch import REFUSAL
 from workspaces.model_launch_pair import read_model_launch_pair

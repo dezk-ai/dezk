@@ -12,7 +12,7 @@ from pathlib import Path
 import threading
 
 from .edition import audit_accepted
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .hostname_policy_binding import (
     HostnamePolicyBindingError, _checked_binding, _owner as _binding_owner, _uuid as _binding_uuid,
 )

@@ -1,7 +1,7 @@
 """Root/child driver-derived reviewer enrollment metadata, never a caller flag."""
 from copy import deepcopy
 from workspaces.edition import open_tree
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.review_model import review_model_checked
 from workspaces.reviewer_execution_provenance import SCRIPTED_DRIVER,UNPROJECTED_DRIVER,REFUSAL
 from workspaces.reviewer_store_contract import EXECUTION_CONFIG_REQUIRED,EXECUTION_CONFIG_OPTIONAL

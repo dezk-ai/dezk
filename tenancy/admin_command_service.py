@@ -21,7 +21,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 from . import audit_sink
 from .admin_commands import (

@@ -18,7 +18,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from workspaces.service_rpc import rpc
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from .models import LABEL_CHARACTERS, ConnectorGrant, Membership
 from .edition_text import text
 

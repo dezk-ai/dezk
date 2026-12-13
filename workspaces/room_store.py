@@ -23,7 +23,7 @@ from uuid import UUID, uuid4, uuid5
 from .alert_changes import CHANGES
 from .conversations import bounded_text, identifier
 from .schedule_store import readable_utc, rfc3339
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .synchronized import LeafLock, synchronized
 
 POST_LIMIT = 8000       # Bytes of UTF-8 in one post.

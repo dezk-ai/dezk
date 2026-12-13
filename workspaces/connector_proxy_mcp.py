@@ -34,7 +34,7 @@ from uuid import UUID, uuid5
 from .connector_proxy_service import HTTPSUpstream
 from .connector_routes import RouteRefused
 from .edition import EditionRefused
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .mcp_tools import TOOL_NAME
 from .mcp_write_approval import audit_input
 from .pinned_connection import connection as pinned_connection

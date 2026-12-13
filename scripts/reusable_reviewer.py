@@ -11,7 +11,7 @@ import socket
 import subprocess
 import time
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.review_model import review_model_checked
 from workspaces.reviewer_execution import ReviewerExecutionLedger
 from workspaces.reviewer_transport import (

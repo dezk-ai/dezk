@@ -9,7 +9,7 @@ from workspaces.alert_selection import actor, sha
 from workspaces.operator_records import canonical, digest
 from workspaces.browser_execution_database import BrowserConnectionFactory
 from workspaces.browser_execution_records import PostgreSQLBrowserBackend
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.network_observation_selection import absolute_syntax
 from workspaces.runtime_postgresql_profile import (
     read_root_record, protect_service_profile, service_profile_binding,

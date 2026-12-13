@@ -15,7 +15,7 @@ from typing import Protocol
 from uuid import uuid4
 
 from .service_rpc import rpc
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 TEXT_ONLY = '''from pathlib import Path
 path=Path("/run/workspace/hermes/text-only")

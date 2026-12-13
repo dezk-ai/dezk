@@ -10,7 +10,7 @@ import math
 import threading
 import time
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 class ConversationKeyWindows:

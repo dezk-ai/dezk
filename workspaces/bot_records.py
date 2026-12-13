@@ -4,7 +4,7 @@ Owner checks and row provenance stay in BotStore.
 No caller supplies SQL, a table name or a storage principal.
 """
 from enum import Enum, unique
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 ASSISTANT_MARK_BATCH_LIMIT = 128
 

@@ -10,7 +10,7 @@ import math
 from uuid import UUID, uuid5
 
 from .admission_owner import owner_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .namespace_retirement_contract import (
     CleanupResult, NamespaceScope, NamespaceState, NamespaceStatus, RetirementBlocker as Block,
 )

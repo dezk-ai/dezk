@@ -6,7 +6,7 @@ no record (decision 5). This module holds no wire of its own; the sink holds it.
 An answer of ``UNRECORDED`` lets an effect continue only in an open tree (``open_tree``); a tree with extensions refuses it.
 The reservation rule is an application guard, not an audit control.
 """
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 def accepted(answer):

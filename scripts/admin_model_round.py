@@ -53,7 +53,7 @@ def serve_instance(stop, config, uid, gid):
     """The service as an instance of the broker domain process (ADR 0068 amendment 2026-11-02,
     An internal issue), under the identity that the domain process already holds."""
     from workspaces.service_rpc import serve
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     if os.getuid() != uid or os.geteuid() != uid or os.getegid() != gid:
         raise ProviderDenied('Domain instance identity conflicts with its process.')
     core = _core(config)

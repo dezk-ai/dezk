@@ -18,7 +18,7 @@ import psycopg
 from psycopg import sql
 
 from workspaces.alert_selection import actor
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.fixture_identities import fixture_root_lock
 from workspaces.network_observation_selection import publish_record
 from workspaces.original_baseline_exclusion import (

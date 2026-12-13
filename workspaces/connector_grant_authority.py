@@ -19,7 +19,7 @@ from types import MappingProxyType
 from .connector_host import READ_CAPABILITY, WRITE_CAPABILITY
 from .service_rpc import rpc
 from .key_protocol import TOKEN_PROVIDER, binding_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import canonical_uuid, workspace_owner
 
 

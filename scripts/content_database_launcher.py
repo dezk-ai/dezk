@@ -8,7 +8,7 @@ import re
 from workspaces.alert_selection import actor
 from workspaces.operator_records import digest
 from workspaces.content_database import ContentConnectionFactory
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.network_observation_selection import absolute_syntax
 from workspaces.runtime_postgresql_profile import checked_spawn_profile, read_root_record
 

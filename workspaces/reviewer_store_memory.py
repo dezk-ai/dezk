@@ -7,7 +7,7 @@ never a runtime fallback: a live reviewer refuses without PostgreSQL.
 from contextlib import contextmanager
 from copy import deepcopy
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_ledger_shapes import AuditRows
 from .reviewer_store_contract import ReviewOperation as Op
 from .reviewer_transport import _binding, _digest

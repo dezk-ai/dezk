@@ -1,6 +1,6 @@
 """Closed schedule record operations for the current content schema."""
 from enum import Enum, unique
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 class ScheduleConflict(ProviderDenied):

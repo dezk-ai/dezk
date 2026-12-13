@@ -18,7 +18,7 @@ from .conversations import identifier
 from .desktop_gateway import allowed_origins, private_headers
 from .desktop_cursor_contract import CursorState, WatchCursor
 from .desktop_rfb import RFBFilter, RFBRejected
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .http_request_head import read_body
 
 WATCHERS_LIMIT = 8

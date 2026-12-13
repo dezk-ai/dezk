@@ -1,7 +1,7 @@
 """The closed normalized policy of one subject and its canonical bytes (ADR 0012)."""
 from dataclasses import dataclass
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .managed_policy_contract import _canonical, _closed, _identifier, _integer, _uuid
 
 MAX_NORMALIZED_POLICY_BYTES = 1024 * 1024

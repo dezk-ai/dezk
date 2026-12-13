@@ -20,7 +20,7 @@ from guest.hermes.protocol import (
     DELEGATE_BLOCKED_TOOLS, DELEGATE_TASK, MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, build_delegate_frame,
     delegated_tasks,
 )
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.model_protocol import MAX_RECORD_BYTES
 
 

@@ -177,7 +177,7 @@ def run(args, step):
             return 2
     if args.state_root is not None:
         from control_plane.database_launch import configure_operator_database
-        from workspaces.firecracker import ProviderDenied
+        from workspaces.errors import ProviderDenied
         try:
             configure_operator_database(args.state_root, groups=tuple(args.groups))
         except ProviderDenied as refused:

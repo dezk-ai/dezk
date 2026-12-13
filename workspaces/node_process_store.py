@@ -3,7 +3,7 @@ from uuid import UUID
 from copy import deepcopy
 import time
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 AUTHORITY_COLUMNS = ('tenant', 'binding', 'required_revision', 'candidate')
 GROUP_COLUMNS = ('role', 'identity', 'service', 'incarnation', 'drain')

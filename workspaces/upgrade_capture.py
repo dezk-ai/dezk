@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import stat
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .network_observation_fence import marker_path, private, recovery_pending_path
 from .network_observation_selection import check_blocker, read_receipt
 

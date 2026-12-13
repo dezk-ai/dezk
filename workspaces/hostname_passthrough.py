@@ -24,7 +24,7 @@ import threading
 import time
 from uuid import uuid4
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .hostname_gateway import (
     DIAL_REQUEST_FIELDS,
     CachedHostnameAuthority,

@@ -15,7 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .skill_store import checked_bundle
 
 WORKER = Path(__file__).resolve().parent.parent / 'scripts' / 'skill_hub_worker.py'

@@ -12,7 +12,7 @@ This is an application guard served on its own socket to the custody uid by
 kernel peer credentials; custody stays the broker boundary for the key bytes.
 """
 from .key_protocol import SEARCH_KEY_REASON, SEARCH_KEY_TEST_REASON, binding_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import canonical_uuid
 
 OPERATIONS = ('create', 'retire', 'resolve')

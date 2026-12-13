@@ -26,7 +26,7 @@ import threading
 import time
 from uuid import uuid4
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import canonical_uuid, workspace_owner
 from .synchronized import LeafLock, ThreadLeafLock, synchronized
 from .bot_records import ASSISTANT_MARK_BATCH_LIMIT, BotConflict, BotOperation

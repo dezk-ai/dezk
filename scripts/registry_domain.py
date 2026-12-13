@@ -31,7 +31,7 @@ OPTIONAL = ('alert-notifier',)
 
 
 def _instances(config):
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     if type(config) is not dict or not set(INSTANCES) <= set(config) <= set(INSTANCES + OPTIONAL):
         raise ProviderDenied('Registry domain configuration refused.')
     authority, registry = (config[name] for name in INSTANCES)
@@ -46,7 +46,7 @@ def run(config, uid, gid):
     authority, registry = _instances(config)
     from scripts.demo_service_identities import drop_to_registry, registry_groups
     if registry_groups(authority, uid, gid) != registry_groups(registry, uid, gid):
-        from workspaces.firecracker import ProviderDenied
+        from workspaces.errors import ProviderDenied
         raise ProviderDenied('Registry domain configuration refused.')
     drop_to_registry(registry, uid, gid)
     from workspaces.service_domain import prefix_instance_lines

@@ -9,7 +9,7 @@ from .controller_admission_postgresql import (PostgreSQLControllerBackend,
     ControllerAdmissionRecords, ControllerPolicyRecords, ControllerRepairAuditRecords)
 from .controller_execution_schema import REFUSAL
 from .runtime_postgresql_primitives import CONTROLLER_CONNECTION_SLOTS
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 FIELDS = frozenset({'schema','service','database','user','password','host','port','sslrootcert',
     'database_identity','store','epoch','budget_directory','schema_version','fleet_identity','policy_capacity'})
