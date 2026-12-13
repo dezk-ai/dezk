@@ -609,7 +609,7 @@ export const menuNames = (page: Page, group: 'work' | 'company') => page.locator
 /* The rooms fixtures of app.spec.ts and the specs of an extension. */
 export async function showRooms(page: Page) {
   const rooms = page.getByRole('navigation', {name: 'Rail views'}).getByRole('button', {name: 'Rooms', exact: true});
-  if (await shown(rooms)) await rooms.click();
+  if (await shown(rooms) && await rooms.getAttribute('aria-pressed') !== 'true') await rooms.click();
 }
 export async function openRoom(page: Page) {
   await showRooms(page);

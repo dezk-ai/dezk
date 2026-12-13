@@ -6,7 +6,7 @@
 // chat edge with the member's own published operation, and shows each
 // proposal as a card that expands in place, where only the administrator
 // confirms (ADR 0155 amendment "Inline confirmation"); the full review page stays a fallback. The chat controller and its composer are untouched.
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal, flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {Answer} from './turn';
@@ -109,6 +109,24 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
   const sentFrom = useRef(Infinity);
   const keepInView = useCallback(() => end.current?.scrollIntoView({block: 'end'}), []);
   const input = useRef<HTMLTextAreaElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const measureRef = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field || !active || results) return;
+    const controls = controlsRef.current, measure = measureRef.current;
+    if (controls && measure && controls.clientWidth > 0) {
+      const inlineInputWidth = controls.clientWidth - 50;
+      const needsFullWidth = draft.includes('\n') || (inlineInputWidth > 0 && measure.offsetWidth + 12 > inlineInputWidth);
+      if (needsFullWidth !== expanded) setExpanded(needsFullWidth);
+    }
+    field.style.height = '0px';
+    const contentHeight = field.scrollHeight;
+    field.style.height = Math.min(Math.max(contentHeight, 28), 140) + 'px';
+    field.style.overflowY = contentHeight > 140 ? 'auto' : 'hidden';
+  }, [draft, expanded, active, results]);
 
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -208,7 +226,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
   };
 
   const messages = view?.messages || [];
-  const head = document.querySelector<HTMLElement>('#overview .chat-head-sub');
+  const head = document.querySelector<HTMLElement>('#overview .chat-meta');
   const started = Boolean(view?.conversation && (messages.length || view.proposals.length));
   // Each card follows the message it was proposed after; a card recorded without a position comes first.
   const cardsAfter = (count: number) => [...(view?.proposals || [])
@@ -219,6 +237,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
         onOpen={focus => { setPrefill({draft, focus, key: Date.now()}); assistantPanel({view: 'routines', show: true}); }}/>)];
   /** A saved routine: read the conversation again, so a saved suggestion says so. */
   const reread = () => { load().then(loaded => { if (alive.current) setView(loaded); }).catch(() => {}); };
+  const canSend = !busy && !!draft.trim();
   return <>
     <AssistantAbout open={active} id={ABOUT} name={NAME} glyph={<NavIcon name="settings"/>} lookUp={areas.map(area => areaNames()[area]!.replace(/^./, first => first.toUpperCase()))}
       none="It can look up only what your current roles allow." lines={[
@@ -234,9 +253,12 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
       onListing={listing => setRoutineCost(listing.cost)}
       onResults={id => { setResults(id); assistantPanel({hide: true}); }}/>
     {active && head && createPortal(<span className="assistant-head-actions">
-      {started && !results && <ConfirmButton id="assistant-new" label="New conversation" heading="Start a new conversation?"
+      {started && !results && <ConfirmButton id="assistant-new"
+        label={<svg className="composer-icon" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M11 4H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-6"/><path d="M15.5 2.5a1.8 1.8 0 0 1 2.5 2.5L10.5 12.5 7 13.5l1-3.5 7.5-7.5z"/></svg>}
+        title="New conversation" ariaLabel="New conversation"
+        heading="Start a new conversation?"
         question="The current one is kept for your records." confirm="Start new" cancel="Cancel"
-        className="secondary small" disabled={busy} onConfirm={() => { setError(''); return startNew(); }} wait modal/>}</span>, head)}
+        className="icon new-chat-button" disabled={busy} onConfirm={() => { setError(''); return startNew(); }} wait modal/>}</span>, head)}
     {active && results && <RoutineResults api={ROUTINES} assistant="admin" id={results} name={NAME} onBack={() => setResults(null)}/>}
     <section hidden={Boolean(results)} id="assistant-history" className="thread assistant-thread" aria-label={NAME}>
       {!messages.length && <div className="assistant-empty">
@@ -262,15 +284,30 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
     </section>
     {skillsOff && !results && <SkillsComputerOff onDismiss={() => setSkillsOff(false)}/>}
     {error && !results && <p className="error assistant-notice" role="alert">{error}</p>}
-    <form hidden={Boolean(results)} id="assistant-composer" className="composer room-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
-      <label htmlFor="assistant-text" className="visually-hidden">Message to {NAME}</label>
-      <textarea id="assistant-text" ref={input} rows={1} maxLength={4000} value={draft} disabled={busy}
-        placeholder="For example: who has a pending invitation?" onChange={event => setDraft(event.target.value)}
-        onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }}/>
-      <button type="submit" disabled={busy || !draft.trim()}>Send</button>
-      {/* Inside the composer as its own line, so the main column's layout never places it beside the rail. */}
-      {shell && <Slot name="assistant.starter" props={{shell, place: 'composer'}}/>}
-    </form>
+    <div hidden={Boolean(results)} className="promptbar-anchor assistant-promptbar-host">
+      <form hidden={Boolean(results)} id="assistant-composer" className={'composer promptbar assistant-promptbar' + (expanded ? ' expanded' : '')}
+        onSubmit={event => { event.preventDefault(); void send(); }}>
+        <span ref={measureRef} aria-hidden="true" className="promptbar-measure">{draft}</span>
+        <div ref={controlsRef} className="promptbar-controls">
+          <div className="composer-field promptbar-field">
+            <label htmlFor="assistant-text" className="visually-hidden">Message to {NAME}</label>
+            <textarea id="assistant-text" ref={input} rows={1} maxLength={4000} value={draft} disabled={busy}
+              placeholder="For example: who has a pending invitation?" onChange={event => setDraft(event.target.value)}
+              onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }}/>
+          </div>
+          <span className="promptbar-actions">
+            <button type="submit" className={'promptbar-action-btn' + (canSend ? ' ready' : '')}
+              title={busy ? 'Working…' : 'Send'} aria-label="Send" disabled={!canSend}>
+              <svg className="action-send-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+                <path d="M21.5 2.5L10.5 13.5M21.5 2.5l-7 19-4-8-8-4 19-7z"/>
+              </svg>
+            </button>
+          </span>
+        </div>
+        {/* Inside the composer as its own line, so the main column's layout never places it beside the rail. */}
+        {shell && <Slot name="assistant.starter" props={{shell, place: 'composer'}}/>}
+      </form>
+    </div>
   </>;
 }
 

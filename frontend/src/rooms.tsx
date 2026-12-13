@@ -244,22 +244,28 @@ function Rail({data, open, onOpen}: {data: RoomsSnapshot; open: Open; onOpen: (n
       <button id="new-room" className="icon" type="button" title="New room" aria-label="New room" aria-pressed={open?.kind === 'new'} onClick={() => onOpen({kind: 'new'})}>+</button></div>
     {(() => {
       const empty = !query && !mine.length && !joinable.length;
-      return <ul id="room-list" className="bot-list room-list" aria-label="Your rooms" hidden={empty}>
-        {mine.map(room => <li key={room.id} className="bot-rail-row">
-          <button className={'bot-item' + (open?.kind === 'room' && open.id === room.id ? ' active' : '')} type="button" data-room={room.id}
-            aria-pressed={open?.kind === 'room' && open.id === room.id} onClick={() => onOpen({kind: 'room', id: room.id})}
-            aria-label={`Room ${room.name}${attention(room) ? ' · an agent request needs you' : ''}`} data-rail-tooltip={room.name}>
-            <span className="bot-avatar-shell"><span className="avatar small room-avatar" aria-hidden="true">{roomInitials(room.name)}</span>{attention(room) && <span className="bot-attention-dot" aria-hidden="true">!</span>}</span>
-            <span className="bot-text"><span className="bot-name"><span className="bot-title">{room.name}</span></span>
-              <span className="bot-preview">{room.members.length} {room.members.length === 1 ? 'person' : 'people'}{accepted(room) ? ` · ${accepted(room)} agent${accepted(room) === 1 ? '' : 's'}` : ''}</span></span>
-          </button></li>)}
-        {joinable.length > 0 && <li className="bot-rail-row">
-          <button className={'bot-item room-browse' + (open?.kind === 'browse' ? ' active' : '')} type="button" aria-pressed={open?.kind === 'browse'} onClick={() => onOpen({kind: 'browse'})}
-            aria-label={`Join a room · ${joinable.length} open in your company`} data-rail-tooltip="Join a room">
-            <span className="bot-text"><span className="bot-name"><span className="bot-title muted">Join a room…</span></span>
-              <span className="bot-preview">{joinable.length} open in your company</span></span></button></li>}
-        {query && !mine.length && <li className="muted small rail-no-match">No rooms match.</li>}
-      </ul>;
+      return <>
+        {empty && <div className="room-rail-empty">
+          <p className="muted small">No rooms yet.</p>
+          <button type="button" className="secondary small-button" onClick={() => onOpen({kind: 'new'})}>Create new room</button>
+        </div>}
+        <ul id="room-list" className="bot-list room-list" aria-label="Your rooms" hidden={empty}>
+          {mine.map(room => <li key={room.id} className="bot-rail-row">
+            <button className={'bot-item' + (open?.kind === 'room' && open.id === room.id ? ' active' : '')} type="button" data-room={room.id}
+              aria-pressed={open?.kind === 'room' && open.id === room.id} onClick={() => onOpen({kind: 'room', id: room.id})}
+              aria-label={`Room ${room.name}${attention(room) ? ' · an agent request needs you' : ''}`} data-rail-tooltip={room.name}>
+              <span className="bot-avatar-shell"><span className="avatar small room-avatar" aria-hidden="true">{roomInitials(room.name)}</span>{attention(room) && <span className="bot-attention-dot" aria-hidden="true">!</span>}</span>
+              <span className="bot-text"><span className="bot-name"><span className="bot-title">{room.name}</span></span>
+                <span className="bot-preview">{room.members.length} {room.members.length === 1 ? 'person' : 'people'}{accepted(room) ? ` · ${accepted(room)} agent${accepted(room) === 1 ? '' : 's'}` : ''}</span></span>
+            </button></li>)}
+          {joinable.length > 0 && <li className="bot-rail-row">
+            <button className={'bot-item room-browse' + (open?.kind === 'browse' ? ' active' : '')} type="button" aria-pressed={open?.kind === 'browse'} onClick={() => onOpen({kind: 'browse'})}
+              aria-label={`Join a room · ${joinable.length} open in your company`} data-rail-tooltip="Join a room">
+              <span className="bot-text"><span className="bot-name"><span className="bot-title muted">Join a room…</span></span>
+                <span className="bot-preview">{joinable.length} open in your company</span></span></button></li>}
+          {query && !mine.length && <li className="muted small rail-no-match">No rooms match.</li>}
+        </ul>
+      </>;
     })()}
   </>;
 }
@@ -922,9 +928,13 @@ function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, onThrea
   let day = dayLabel(Date.now());
   const divider = (created: number) => { const next = dayLabel(created * 1000); if (next === day) return null;
     day = next; return <p key={'day-' + created} className="room-day muted small" role="separator">{next}</p>; };
+  const solo = room.members.length <= 1 && room.bots.length === 0;
   return <>
     <section id="room-history" className="thread room-thread" aria-label={`Room ${room.name}`}>
-      {thread && !thread.posts.length && !thread.pending.length && <div className="room-empty"><Intro/>
+      {solo && !thread?.posts.length && !thread?.pending.length ? <div className="room-empty room-solo-empty">
+        <h3>This room is empty</h3>
+        <button type="button" className="secondary" onClick={() => assistantPanel({show: true})}>Add agents or people</button>
+      </div> : thread && !thread.posts.length && !thread.pending.length && <div className="room-empty"><Intro/>
         {!bots.length && <p className="muted small">No agents here yet. Invite one from the room panel to ask it questions.</p>}</div>}
       {thread && grouped(thread.posts).map(({post: item, replies}) => { const answered = replies.filter(reply => reply.author_kind === 'bot');
         const notices = replies.filter(reply => reply.author_kind === 'notice');
@@ -1302,11 +1312,6 @@ function RoomShell({initial, csrf, targets}: {initial: RoomsSnapshot; csrf: stri
     const roomPanel = open.kind === 'room' && room !== null;
     for (const id of BOT_PANEL) { const element = document.getElementById(id); if (element) element.hidden = roomPanel ? true : element.hidden; }
     targets.panel.hidden = !roomPanel;
-    // A phone opens the room on its conversation; the panel would cover it, and ▥ shows it (ADR 0178).
-    // The owner (2026-11-16): the panel opens through the app's own state. A class added here behind React's back
-    // stayed beside panel-hidden, so Hide could not close the panel and it covered the panes.
-    // Only when a room opens: this effect runs again on each room update, which must not undo the member's Hide.
-    if (roomPanel && shownFor.current !== room!.id && !(typeof matchMedia === 'function' && matchMedia(PHONE_QUERY).matches)) assistantPanel({show: true});
     shownFor.current = roomPanel ? room!.id : '';
     document.body.classList.add('room-open');
     return () => {
