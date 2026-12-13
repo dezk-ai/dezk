@@ -1898,8 +1898,14 @@ export function startChat(page: ChatPage) {
     else await selectBot(bot);
   });
   setPastRenamer(async (target, title) => {
-    const answer = await request('rename', {conversation: target, title});
-    return {title: typeof answer?.title === 'string' ? answer.title : title, renamed: Boolean(answer?.renamed ?? title)};
+    let result: {title?: unknown; renamed?: unknown};
+    try { result = await request('rename', {conversation: target, title}); }
+    catch (exc) {
+      if ((exc as ClientError).status === 404) throw new TitleRefused('This conversation could not be renamed. Reload the page and try again.');
+      throw exc;
+    }
+    if (!result || typeof result.title !== 'string') throw new Error('The title could not be confirmed.');
+    return {title: result.title, renamed: result.renamed === true};
   });
   // /resume opens the list that the agent's ⋯ menu opens.
   setCommandHandler('resume', () => {

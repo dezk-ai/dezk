@@ -1,7 +1,7 @@
 /* Owner, 2026-11-03: an agent's earlier conversations, which New chat replaced, and Reopen.
  * The agent's ⋯ menu opens this list; the chat controller registers the two chat edge calls. */
 import {useEffect, useRef, useState, type FormEvent, type KeyboardEvent} from 'react';
-import {checkTitle, TITLE_LIMIT, TitleRefused} from './conversation-title';
+import {checkTitle, TitleRefused} from './conversation-title';
 
 export type PastConversation = {conversation: string; title: string; renamed: boolean; turns: number; updated: number | null};
 type PastPage = {conversations: PastConversation[]; next_before: number | null};
@@ -27,6 +27,8 @@ export function PastConversations() {
   const [draft, setDraft] = useState('');
   const [renameError, setRenameError] = useState('');
   const renameInput = useRef<HTMLInputElement>(null);
+  const renameButtons = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const restoreFocusTo = useRef('');
   async function load(bot: string, before: number | null) {
     if (!lister) return;
     setState('loading');
@@ -47,11 +49,21 @@ export function PastConversations() {
     return () => window.removeEventListener(PAST_EVENT, show);
   }, []);
   useEffect(() => {
-    if (editing) { renameInput.current?.focus(); renameInput.current?.select(); }
+    if (editing) { renameInput.current?.focus(); renameInput.current?.select(); return; }
+    if (restoreFocusTo.current) {
+      const target = restoreFocusTo.current;
+      restoreFocusTo.current = '';
+      renameButtons.current.get(target)?.focus();
+    }
   }, [editing]);
   function startRename(item: PastConversation) {
     setEditing(item.conversation);
     setDraft(item.renamed ? item.title : '');
+    setRenameError('');
+  }
+  function closeRename(id: string) {
+    restoreFocusTo.current = id;
+    setEditing('');
     setRenameError('');
   }
   async function saveRename(event: FormEvent, item: PastConversation) {
@@ -64,13 +76,13 @@ export function PastConversations() {
       const saved = await pastRenamer(item.conversation, checked.title);
       setItems(old => old.map(row => row.conversation === item.conversation
         ? {...row, title: saved.title, renamed: saved.renamed} : row));
-      setEditing('');
+      closeRename(item.conversation);
     } catch (error) {
       setRenameError(error instanceof TitleRefused ? error.message : 'The title could not be saved.');
     } finally { setBusy(''); }
   }
-  function onRenameKey(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditing(''); setRenameError(''); }
+  function onRenameKey(event: KeyboardEvent<HTMLInputElement>, id: string) {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeRename(id); }
   }
   async function reopen(item: PastConversation) {
     if (!agent || !reopener) return;
@@ -90,18 +102,20 @@ export function PastConversations() {
                 <input ref={renameInput} className="past-conversation-input" value={draft} disabled={!!busy}
                   autoComplete="off" enterKeyHint="done" placeholder={item.title || 'Title'} aria-label="Conversation title"
                   aria-invalid={renameError ? 'true' : undefined}
-                  onChange={e => { setRenameError(''); setDraft(e.target.value); }} onKeyDown={onRenameKey}/>
+                  onChange={e => { setRenameError(''); setDraft(e.target.value); }} onKeyDown={e => onRenameKey(e, item.conversation)}/>
                 {renameError
                   ? <span className="chat-rename-problem" role="alert">{renameError}</span>
                   : <span className="muted small num">{meta}</span>}
               </span>
               <button type="submit" className="secondary" disabled={!!busy}>{busy === item.conversation ? 'Saving…' : 'Save'}</button>
-              <button type="button" className="secondary" disabled={!!busy} onClick={() => { setEditing(''); setRenameError(''); }}>Cancel</button>
+              <button type="button" className="secondary" disabled={!!busy} onClick={() => closeRename(item.conversation)}>Cancel</button>
             </form>
           : <>
               <span className="past-conversation-text"><strong>{item.title || 'Untitled conversation'}</strong>
                 <span className="muted small num">{meta}</span></span>
-              <button type="button" className="secondary" disabled={!!busy} onClick={() => startRename(item)}>Rename</button>
+              <button type="button" className="secondary" disabled={!!busy}
+                ref={el => { if (el) renameButtons.current.set(item.conversation, el); else renameButtons.current.delete(item.conversation); }}
+                onClick={() => startRename(item)}>Rename</button>
               <button type="button" className="secondary" disabled={!!busy} onClick={() => void reopen(item)}>{busy === item.conversation ? 'Reopening…' : 'Reopen'}</button>
             </>}
       </li>;

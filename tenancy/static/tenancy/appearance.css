@@ -2857,14 +2857,6 @@ html[data-theme="light"] .toolchips-diff-del { color: #e11d48; }
 .app > .chat > .thread > .chat-starters {
   max-width: 924px; margin-inline: auto; padding: 12px 6px 6px;
 }
-.context-meter-meta {
-  display: flex; flex-direction: column; gap: 4px;
-  margin: 10px 0 0; padding: 8px 0 0; border-top: 1px solid var(--line);
-  font-size: 0.72rem; line-height: 1.35;
-}
-.context-meter-meta-row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
-.context-meter-meta-row dt { color: var(--muted); flex: none; }
-.context-meter-meta-row dd { margin: 0; color: var(--text); text-align: right; min-width: 0; }
 .app > .chat:not(:has(.composer-bar :is(.status-pill, .composer-line:not(:empty), [role="alert"], [role="status"]:not(:empty)))) > .composer-bar {
   display: none;
 }
