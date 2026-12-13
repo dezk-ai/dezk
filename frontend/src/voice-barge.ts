@@ -5,6 +5,7 @@
 
 import {chatAsset} from './markdown-document';
 import {pauseSeconds, readingStartedAt} from './read-aloud';
+import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, looksCompleteUtterance} from './speech-endpoint';
 import {setReadingDucked} from './voice-aec';
 
 declare const __VAD_WORKER__: string;
@@ -27,12 +28,15 @@ export type WorkerOut =
   | {type: 'prob'; p: number; rms: number; neural: boolean; sessionId?: number}
   | {type: 'wav'; buffer: ArrayBuffer; seconds: number; sessionId?: number}
   | {type: 'wake-ready'; ok: boolean}
-  | {type: 'wake-result'; sessionId?: number; requestId?: number; text: string};
+  | {type: 'wake-result'; sessionId?: number; requestId?: number; text: string}
+  | {type: 'capture-preview-result'; sessionId?: number; requestId?: number; text: string};
 
 export type WorkerHandle = {
   worker: Worker;
   /** true: neural VAD ready; false: RMS fallback ready; null: the worker failed and cannot be used. */
   ready: Promise<boolean | null>;
+  /** true once local Moonshine Tiny ONNX has finished loading inside the shared worker. */
+  wakeReady: boolean;
   onMessage: ((msg: WorkerOut) => void) | null;
   /** Called if the worker fails after it was ready, so a monitor using it can stop and release the microphone. */
   onFatal: (() => void) | null;
@@ -43,6 +47,7 @@ let sharedWorker: WorkerHandle | null = null;
 let nextSessionId = 0;
 
 export function nextVadSessionId(): number { return ++nextSessionId; }
+export function isWakeModelLoaded(): boolean { return sharedWorker?.wakeReady === true; }
 export function vadWorkletUrl(): string { return chatAsset(__VAD_WORKLET__); }
 export function vadDirUrl(): string { return new URL(chatAsset(__VAD_DIR__), window.location.href).href; }
 
@@ -58,6 +63,7 @@ export function ensureVadWorker(): WorkerHandle | null {
   const handle: WorkerHandle = {
     worker,
     ready: Promise.resolve(false),
+    wakeReady: false,
     onMessage: null,
     onFatal: null,
     clearTimeout: () => {},
@@ -88,6 +94,7 @@ export function ensureVadWorker(): WorkerHandle | null {
         done(msg.neural);
         return;
       }
+      if (msg.type === 'wake-ready') handle.wakeReady = msg.ok;
       handle.onMessage?.(msg);
     };
     worker.onerror = fail;
@@ -132,6 +139,8 @@ export type BargeOptions = {
   onInterrupt: () => void;
   /** Called periodically while capturing with elapsed seconds. */
   onTick?: (seconds: number) => void;
+  /** Called with a local live preview transcript while capturing (when Moonshine is loaded). */
+  onPreview?: (text: string) => void;
   /** Called once the interrupted utterance finishes with the encoded 16 kHz mono WAV clip. */
   onClip: (blob: Blob, seconds: number) => void;
   /** Called if monitoring could not start or ended without a clip (never an error if cancelled). */
@@ -154,7 +163,23 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
   let ducked = false;
   let captureStartedAt = 0;
   let lastSpeechAt = 0;
+  let previewInFlight = false;
+  let previewForPause = false;
+  let previewPauseCheckedAt = 0;
+  let lastPreviewAt = 0;
+  let previewSeq = 0;
+  let pendingPreviewId = 0;
   let activeWorker: WorkerHandle | null = null;
+
+  const requestPreview = (forPause: boolean, now: number) => {
+    if (closed || !capturing || finishing || previewInFlight || !activeWorker?.wakeReady) return;
+    previewInFlight = true;
+    previewForPause = forPause;
+    lastPreviewAt = now;
+    if (forPause) previewPauseCheckedAt = lastSpeechAt;
+    pendingPreviewId = ++previewSeq;
+    activeWorker.worker.postMessage({type: 'capture-preview', sessionId, requestId: pendingPreviewId});
+  };
 
   const releaseAudio = () => {
     if (tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
@@ -218,6 +243,20 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
       options.onClip(blob, Math.min(options.maxSeconds, Math.max(0.1, msg.seconds)));
       return;
     }
+    if (msg.type === 'capture-preview-result') {
+      if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
+      if (msg.requestId !== undefined && msg.requestId !== pendingPreviewId) return;
+      const wasPauseCheck = previewForPause;
+      previewInFlight = false;
+      previewForPause = false;
+      if (!capturing || finishing) return;
+      const preview = (msg.text || '').trim();
+      if (preview) options.onPreview?.(preview);
+      if (wasPauseCheck && Date.now() - lastSpeechAt >= EARLY_PAUSE_MS && looksCompleteUtterance(preview)) {
+        finishCapture();
+      }
+      return;
+    }
     if (msg.type !== 'prob') return;
     if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
     const now = Date.now();
@@ -255,7 +294,15 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
     }
     if (finishing) return;
     const stillSpeaking = msg.neural ? msg.p >= CAPTURE_SPEECH_PROB : msg.rms >= FALLBACK_CAPTURE_RMS;
-    if (stillSpeaking) lastSpeechAt = now;
+    if (stillSpeaking) {
+      lastSpeechAt = now;
+      if (now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - captureStartedAt >= 600) {
+        requestPreview(false, now);
+      }
+    } else if (now - lastSpeechAt >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
+        && previewPauseCheckedAt !== lastSpeechAt) {
+      requestPreview(true, now);
+    }
     if (now - lastSpeechAt >= pauseSeconds() * 1000 || now - captureStartedAt >= options.maxSeconds * 1000) {
       finishCapture();
     }

@@ -20,6 +20,8 @@ const MOONSHINE_HEAD_DIM = 36;
 const MOONSHINE_BOS = 1;
 const MOONSHINE_EOS = 2;
 const MOONSHINE_MAX_TOKENS = 16;
+const MOONSHINE_PREVIEW_MAX_TOKENS = 48;
+const PREVIEW_MAX_FRAMES = 160; // 160 * 32 ms = 5.12 s trailing capture window for live preview & endpointing
 
 type InitMessage = {type: 'init'; baseUrl: string};
 type ResetMessage = {type: 'reset'; sessionId: number};
@@ -31,8 +33,10 @@ type WakeInitMessage = {type: 'wake-init'; baseUrl: string};
 type WakeModeMessage = {type: 'wake-mode'; active: boolean};
 type WakeClearMessage = {type: 'wake-clear'};
 type WakeCheckMessage = {type: 'wake-check'; sessionId: number; requestId: number};
+type CapturePreviewMessage = {type: 'capture-preview'; sessionId: number; requestId: number};
 type IncomingMessage = InitMessage | ResetMessage | FrameMessage | CaptureStartMessage | CaptureStopMessage
-  | CaptureCancelMessage | WakeInitMessage | WakeModeMessage | WakeClearMessage | WakeCheckMessage;
+  | CaptureCancelMessage | WakeInitMessage | WakeModeMessage | WakeClearMessage | WakeCheckMessage
+  | CapturePreviewMessage;
 
 let session: ort.InferenceSession | null = null;
 let state: ort.Tensor | null = null;
@@ -53,6 +57,8 @@ let preRoll: Float32Array[] = [];
 let capturing = false;
 let captured: Float32Array[] = [];
 let capturedSamples = 0;
+let previewQueued = false;
+let captureEpoch = 0;
 let queue: Promise<void> = Promise.resolve();
 
 function newState(): ort.Tensor {
@@ -138,40 +144,35 @@ async function initWakeModels(baseUrl: string) {
   }
 }
 
-async function runWakeCheck(reqSessionId: number, requestId: number) {
-  if (reqSessionId !== sessionId) return;
-  if (!wakeEncoder || !wakeDecoder || !wakeVocab || !wakeFrames.length) {
-    self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: ''});
-    return;
-  }
-  const endIdx = wakeLastSpeechIdx > 0
-    ? Math.min(wakeFrames.length, wakeLastSpeechIdx + WAKE_POSTROLL_FRAMES)
-    : wakeFrames.length;
-  const trimmed = wakeFrames.slice(0, endIdx);
+async function decodeFramesWithMoonshine(
+  frames: Float32Array[],
+  maxTokens: number,
+  shouldAbort?: () => boolean,
+): Promise<string> {
+  if (!wakeEncoder || !wakeDecoder || !wakeVocab || !frames.length) return '';
   let total = 0;
-  for (const frame of trimmed) total += frame.length;
+  for (const frame of frames) total += frame.length;
+  if (total === 0) return '';
   const pcm = new Float32Array(total);
   let pos = 0;
   let mean = 0;
-  for (const frame of trimmed) {
+  for (const frame of frames) {
     pcm.set(frame, pos);
     for (let i = 0; i < frame.length; i++) mean += frame[i];
     pos += frame.length;
   }
   // Remove DC offset and peak-normalize quiet microphone bursts so Moonshine Tiny INT8 gets full dynamic range.
-  if (total > 0) {
-    mean /= total;
-    let peak = 0;
-    for (let i = 0; i < total; i++) {
-      const v = pcm[i] - mean;
-      pcm[i] = v;
-      const a = Math.abs(v);
-      if (a > peak) peak = a;
-    }
-    if (peak > 0.005 && peak < 0.75) {
-      const scale = Math.min(10, 0.85 / peak);
-      for (let i = 0; i < total; i++) pcm[i] = Math.max(-1, Math.min(1, pcm[i] * scale));
-    }
+  mean /= total;
+  let peak = 0;
+  for (let i = 0; i < total; i++) {
+    const v = pcm[i] - mean;
+    pcm[i] = v;
+    const a = Math.abs(v);
+    if (a > peak) peak = a;
+  }
+  if (peak > 0.005 && peak < 0.75) {
+    const scale = Math.min(10, 0.85 / peak);
+    for (let i = 0; i < total; i++) pcm[i] = Math.max(-1, Math.min(1, pcm[i] * scale));
   }
   const inputTensor = new ort.Tensor('float32', pcm, [1, pcm.length]);
   let hidden: ort.Tensor | null = null;
@@ -180,8 +181,10 @@ async function runWakeCheck(reqSessionId: number, requestId: number) {
     for (const tensor of Object.values(map)) { try { tensor.dispose(); } catch { /* ignore */ } }
   };
   try {
+    if (shouldAbort?.()) return '';
     const encOut = await wakeEncoder.run({input_values: inputTensor});
     hidden = encOut.last_hidden_state;
+    if (shouldAbort?.()) return '';
     const empty = () => new ort.Tensor('float32', new Float32Array(0), [1, MOONSHINE_HEADS, 0, MOONSHINE_HEAD_DIM]);
     for (let l = 0; l < MOONSHINE_LAYERS; l++) {
       past[`past_key_values.${l}.decoder.key`] = empty();
@@ -190,7 +193,8 @@ async function runWakeCheck(reqSessionId: number, requestId: number) {
       past[`past_key_values.${l}.encoder.value`] = empty();
     }
     const tokens = [MOONSHINE_BOS];
-    for (let step = 0; step < MOONSHINE_MAX_TOKENS; step++) {
+    for (let step = 0; step < maxTokens; step++) {
+      if (shouldAbort?.()) return '';
       const inputIds = new ort.Tensor('int64', BigInt64Array.from([BigInt(tokens[tokens.length - 1])]), [1, 1]);
       const useCache = new ort.Tensor('bool', [step > 0], [1]);
       let out: ort.InferenceSession.OnnxValueMapType;
@@ -234,15 +238,38 @@ async function runWakeCheck(reqSessionId: number, requestId: number) {
       }
       past = nextPast;
     }
-    const text = decodeMoonshineTokens(tokens, wakeVocab);
-    self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text});
+    if (shouldAbort?.()) return '';
+    return decodeMoonshineTokens(tokens, wakeVocab);
   } catch {
-    self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: ''});
+    return '';
   } finally {
     inputTensor.dispose();
     if (hidden) { try { hidden.dispose(); } catch { /* ignore */ } }
     disposeMap(past);
   }
+}
+
+async function runWakeCheck(reqSessionId: number, requestId: number) {
+  if (reqSessionId !== sessionId) return;
+  if (!wakeEncoder || !wakeDecoder || !wakeVocab || !wakeFrames.length) {
+    self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: ''});
+    return;
+  }
+  const endIdx = wakeLastSpeechIdx > 0
+    ? Math.min(wakeFrames.length, wakeLastSpeechIdx + WAKE_POSTROLL_FRAMES)
+    : wakeFrames.length;
+  const text = await decodeFramesWithMoonshine(wakeFrames.slice(0, endIdx), MOONSHINE_MAX_TOKENS);
+  self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text});
+}
+
+async function runCapturePreview(reqSessionId: number, requestId: number, reqEpoch: number) {
+  if (reqSessionId !== sessionId || reqEpoch !== captureEpoch || !capturing || !wakeEncoder || !wakeDecoder || !wakeVocab || !captured.length) {
+    self.postMessage({type: 'capture-preview-result', sessionId: reqSessionId, requestId, text: ''});
+    return;
+  }
+  const tail = captured.length > PREVIEW_MAX_FRAMES ? captured.slice(-PREVIEW_MAX_FRAMES) : captured.slice();
+  const text = await decodeFramesWithMoonshine(tail, MOONSHINE_PREVIEW_MAX_TOKENS, () => reqEpoch !== captureEpoch);
+  self.postMessage({type: 'capture-preview-result', sessionId: reqSessionId, requestId, text: reqEpoch === captureEpoch ? text : ''});
 }
 
 function computeRms(samples: Float32Array): number {
@@ -390,6 +417,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     return;
   }
   if (message.type === 'reset') {
+    captureEpoch++;
     queue = queue.then(() => { resetVad(message.sessionId); });
     return;
   }
@@ -412,6 +440,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     return;
   }
   if (message.type === 'capture-stop') {
+    captureEpoch++;
     queue = queue.then(() => {
       const frames = captured;
       capturing = false;
@@ -427,6 +456,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     return;
   }
   if (message.type === 'capture-cancel') {
+    captureEpoch++;
     queue = queue.then(() => {
       capturing = false;
       captured = [];
@@ -463,5 +493,21 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
   }
   if (message.type === 'wake-check') {
     queue = queue.then(() => runWakeCheck(message.sessionId, message.requestId));
+    return;
+  }
+  if (message.type === 'capture-preview') {
+    if (previewQueued) {
+      self.postMessage({type: 'capture-preview-result', sessionId: message.sessionId, requestId: message.requestId, text: ''});
+      return;
+    }
+    previewQueued = true;
+    const reqEpoch = captureEpoch;
+    queue = queue.then(async () => {
+      try {
+        await runCapturePreview(message.sessionId, message.requestId, reqEpoch);
+      } finally {
+        previewQueued = false;
+      }
+    });
   }
 };

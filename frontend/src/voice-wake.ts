@@ -12,9 +12,10 @@
  *    terminates the worker. */
 
 import {pauseSeconds, wakePhrase} from './read-aloud';
+import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, looksCompleteUtterance} from './speech-endpoint';
 import {type WorkerHandle, type WorkerOut, bargeInSupported, ensureVadWorker, nextVadSessionId,
   terminateVadWorker, vadDirUrl, vadWorkletUrl} from './voice-barge';
-import {matchWakePhrase} from './wake-match';
+import {matchWakePhrase, stripWakePrefix} from './wake-match';
 
 const SAMPLE_RATE = 16000;
 const SPEECH_PROB = 0.35;
@@ -46,6 +47,8 @@ export type WakeOptions = {
   onWake: () => void;
   /** Called periodically while capturing the post-wake command. */
   onTick?: (seconds: number) => void;
+  /** Called with a local live preview transcript while capturing the command. */
+  onPreview?: (text: string) => void;
   /** Called once the post-wake command finishes with the encoded 16 kHz mono WAV clip. */
   onClip: (blob: Blob, seconds: number, singleBreath: boolean) => void;
   /** Called when the member spoke only the wake phrase and paused with no command; session returns to standby. */
@@ -82,6 +85,22 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
   // Command capture tracking.
   let captureStartedAt = 0;
   let captureLastSpeechAt = 0;
+  let previewInFlight = false;
+  let previewForPause = false;
+  let previewPauseCheckedAt = 0;
+  let lastPreviewAt = 0;
+  let previewSeq = 0;
+  let pendingPreviewId = 0;
+
+  const requestCapturePreview = (forPause: boolean, now: number) => {
+    if (closed || !wakeReady || !capturing || finishing || previewInFlight || !activeWorker) return;
+    previewInFlight = true;
+    previewForPause = forPause;
+    lastPreviewAt = now;
+    if (forPause) previewPauseCheckedAt = captureLastSpeechAt;
+    pendingPreviewId = ++previewSeq;
+    activeWorker.worker.postMessage({type: 'capture-preview', sessionId, requestId: pendingPreviewId});
+  };
 
   const clearTimers = () => {
     if (tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
@@ -120,6 +139,11 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     finishing = false;
     singleBreath = false;
     commandHeard = false;
+    previewInFlight = false;
+    previewForPause = false;
+    previewPauseCheckedAt = 0;
+    lastPreviewAt = 0;
+    pendingPreviewId = 0;
     activeWorker?.worker.postMessage({type: 'capture-cancel'});
     activeWorker?.worker.postMessage({type: 'wake-mode', active: true});
     resetStandby();
@@ -201,10 +225,15 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
         commandHeard = singleBreath;
         captureStartedAt = now;
         captureLastSpeechAt = now;
+        previewInFlight = false;
+        previewForPause = false;
+        previewPauseCheckedAt = 0;
+        lastPreviewAt = now;
         // Copy buffered wake frames into capture before disabling standby (wake-mode:false clears wakeFrames).
         activeWorker?.worker.postMessage({type: 'capture-start', includePreRoll: false, useWakeFrames: singleBreath});
         activeWorker?.worker.postMessage({type: 'wake-mode', active: false});
         options.onWake();
+        if (hasRemainder) options.onPreview?.(match.remainder);
         if (checkWasPause && hasRemainder) {
           finishCapture();
           return;
@@ -237,6 +266,22 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       options.onClip(blob, Math.min(options.maxSeconds, Math.max(0.1, msg.seconds)), wasSingleBreath);
       return;
     }
+    if (msg.type === 'capture-preview-result') {
+      if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
+      if (msg.requestId !== undefined && msg.requestId !== pendingPreviewId) return;
+      const wasPauseCheck = previewForPause;
+      previewInFlight = false;
+      previewForPause = false;
+      if (!capturing || finishing) return;
+      const raw = (msg.text || '').trim();
+      const preview = singleBreath ? stripWakePrefix(raw, wakePhrase()) : raw;
+      if (preview) options.onPreview?.(preview);
+      if (wasPauseCheck && commandHeard && Date.now() - captureLastSpeechAt >= EARLY_PAUSE_MS
+          && looksCompleteUtterance(preview)) {
+        finishCapture();
+      }
+      return;
+    }
     if (msg.type !== 'prob') return;
     if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
     const now = Date.now();
@@ -264,6 +309,9 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     if (stillSpeaking) {
       commandHeard = true;
       captureLastSpeechAt = now;
+      if (now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - captureStartedAt >= 600) {
+        requestCapturePreview(false, now);
+      }
     }
     if (!commandHeard) {
       if (now - captureStartedAt >= COMMAND_WAIT_MS) {
@@ -271,6 +319,10 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
         options.onCommandTimeout?.();
       }
       return;
+    }
+    if (!stillSpeaking && now - captureLastSpeechAt >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
+        && previewPauseCheckedAt !== captureLastSpeechAt) {
+      requestCapturePreview(true, now);
     }
     if (now - captureLastSpeechAt >= pauseSeconds() * 1000 || now - captureStartedAt >= options.maxSeconds * 1000) {
       finishCapture();

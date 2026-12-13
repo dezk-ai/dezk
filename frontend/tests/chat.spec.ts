@@ -1594,9 +1594,10 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     await route.fulfill({status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body)});
   });
   await page.evaluate(() => {
-    const w = window as any; w.sent = []; w.spoken = []; w.stopCalls = 0;
+    const w = window as any; w.sent = []; w.spoken = []; w.stopCalls = 0; w.warmups = 0;
     w.composer = w.PlatformChatView.mountComposer(document.querySelector('#chat-form'), {
       submit: async (text: string, files?: File[], spoken?: boolean) => { w.sent.push(text); w.spoken.push(spoken === true); return true; }, create: async () => {}, error: () => {},
+      warmup: () => { w.warmups++; },
       stop: async () => { w.stopCalls++; },
       typed: (text: string, spoken: boolean) => { w.typed = [text, spoken]; },
     });
@@ -2268,7 +2269,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   // ADR 0312: Always-on local wake-word standby ("Hey Dezk").
   await page.evaluate(() => {
     const w = window as any;
-    w.hangWorkerInit = false; w.vadMessages = []; w.wakeNextText = '';
+    w.hangWorkerInit = false; w.vadMessages = []; w.wakeNextText = ''; w.previewNextText = '';
     const PrevWorker = w.Worker;
     w.Worker = class extends PrevWorker {
       postMessage(msg: any) {
@@ -2281,6 +2282,12 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
           w.vadMessages.push('wake-check');
           const text = w.wakeNextText;
           queueMicrotask(() => this.onmessage?.({data: {type: 'wake-result', sessionId: msg.sessionId, requestId: msg.requestId, text}}));
+          return;
+        }
+        if (msg.type === 'capture-preview') {
+          w.vadMessages.push('capture-preview');
+          const text = w.previewNextText;
+          queueMicrotask(() => this.onmessage?.({data: {type: 'capture-preview-result', sessionId: msg.sessionId, requestId: msg.requestId, text}}));
           return;
         }
         if (msg.type === 'wake-mode') w.vadMessages.push(`wake-mode:${msg.active}`);
@@ -2376,6 +2383,73 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(status).toContainText('Listening for "Hey café-1"');
   await input.fill('/voice wake phrase reset'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Wake phrase reset to "Hey Dezk"');
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  // 3c) Speech-onset VM warm-up + local live preview + semantic endpointing:
+  // waking triggers warmup immediately, an incomplete trailing clause ("... and") keeps listening past 550 ms,
+  // and a complete utterance finishes early without waiting the full 2 s pauseSeconds().
+  await input.fill('');
+  const warmupsBefore = await page.evaluate(() => (window as any).warmups);
+  const postsBeforePreview = posts.length;
+  await page.evaluate(() => {
+    const w = window as any; w.wakeNextText = 'Hey desk.'; w.previewNextText = 'Can you check my calendar and';
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(status).toContainText('Listening · pause when you are done');
+  expect(await page.evaluate(() => (window as any).warmups)).toBeGreaterThan(warmupsBefore);
+  // Speak incomplete clause, then pause 650 ms (> EARLY_PAUSE_MS 550 ms, < pauseSeconds 2000 ms): shows preview, stays open.
+  await page.evaluate(() => {
+    const w = window as any;
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(650);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(status).toContainText('Listening · “Can you check my calendar and”');
+  expect(posts).toHaveLength(postsBeforePreview);
+  // An unpunctuated multi-word fragment without terminal punctuation also stays open past 550 ms.
+  await page.evaluate(() => {
+    const w = window as any; w.previewNextText = 'Set a timer for five';
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(650);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(status).toContainText('Listening · “Set a timer for five”');
+  expect(posts).toHaveLength(postsBeforePreview);
+  // Complete the sentence, then pause 650 ms: semantic endpointing finishes early without waiting 2000 ms.
+  answers.push({status: 200, body: {text: 'Can you check my calendar and email today?'}});
+  await page.evaluate(() => {
+    const w = window as any; w.previewNextText = 'Can you check my calendar and email today?';
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(650);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('Can you check my calendar and email today?');
+  expect(posts).toHaveLength(postsBeforePreview + 1);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  // 3d) Switching from wake standby into plain /voice mode keeps the loaded worker alive for warmup, live preview,
+  // holding on an unpunctuated mid-thought pause, and finishing early once punctuated.
+  await input.fill('');
+  const warmupsBeforeVoice = await page.evaluate(() => (window as any).warmups);
+  const postsBeforeVoicePreview = posts.length;
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening · pause when you are done');
+  await page.evaluate(() => { (window as any).previewNextText = 'set a timer for five'; (window as any).level = 0.2; });
+  await page.clock.runFor(250);
+  expect(await page.evaluate(() => (window as any).warmups)).toBeGreaterThan(warmupsBeforeVoice);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(700);
+  await expect(status).toContainText('Listening · “set a timer for five”');
+  expect(posts).toHaveLength(postsBeforeVoicePreview);
+  answers.push({status: 200, body: {text: 'Set a timer for five minutes.'}});
+  await page.evaluate(() => { (window as any).previewNextText = 'Set a timer for five minutes.'; (window as any).level = 0.2; });
+  await page.clock.runFor(250);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(700);
+  await expect(input).toHaveValue('Set a timer for five minutes.');
+  expect(posts).toHaveLength(postsBeforeVoicePreview + 1);
+  await page.locator('#voice-mode-off').click();
+  await input.fill('/voice wake on'); await input.press('Enter');
   await expect(status).toContainText('Listening for "Hey Dezk"');
   // 4) Revoking mic permission (track.onended), hiding tab, or Turn off stops all tracks and terminates the worker.
   await expect.poll(() => page.evaluate(() => typeof (window as any).lastTracks[0]?.onended)).toBe('function');
