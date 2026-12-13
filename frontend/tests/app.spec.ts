@@ -4086,7 +4086,10 @@ test('the approval card sits after the posts, and a failed bot list offers a ret
   await expect(retry).toBeVisible();
   failing = false;
   await retry.click();
-  await expect(bots.getByLabel('Which of your agents').locator('option')).toHaveText(['Choose an agent', 'Assistant']);
+  const which = bots.getByRole('button', {name: 'Which of your agents'});
+  await expect(which).toContainText('Assistant');
+  await which.click();
+  await expect(page.getByRole('listbox', {name: 'Which of your agents'}).getByRole('option')).toHaveText([/Assistant/]);
 });
 
 test('a member adds their own bot in one step and asks for a colleague\'s bot with a request', async ({page}) => {
@@ -4106,10 +4109,14 @@ test('a member adds their own bot in one step and asks for a colleague\'s bot wi
   const bots = page.getByRole('region', {name: 'Agents'});
   await bots.getByLabel('Whose agent').selectOption('alice');
   // Only the member's own bots are offered, and adding one needs no invitation.
-  const which = bots.getByLabel('Which of your agents');
-  await expect(which.locator('option')).toHaveText(['Choose an agent', 'Assistant', 'Researcher']);
+  const which = bots.getByRole('button', {name: 'Which of your agents'});
+  await expect(which).toContainText('Choose an agent');
   await expect(bots.getByRole('button', {name: 'Add'})).toBeDisabled();
-  await which.selectOption(second);
+  await which.click();
+  const list = page.getByRole('listbox', {name: 'Which of your agents'});
+  await expect(list.locator('.model-select-option-name')).toHaveText(['Assistant', 'Researcher']);
+  await list.getByRole('option', {name: /Researcher/}).click();
+  await expect(which).toContainText('Researcher');
   await bots.getByRole('button', {name: 'Add'}).click();
   await expect(bots.getByLabel('Whose agent')).toHaveValue('');
   expect(posted[0]).toMatchObject({room, owner: 'alice', bot: second});
@@ -4120,6 +4127,41 @@ test('a member adds their own bot in one step and asks for a colleague\'s bot wi
   await bots.getByRole('button', {name: 'Send request'}).click();
   await expect.poll(() => posted[1]).toMatchObject({room, owner: 'bob'});
   expect(posted[1].bot).toBeUndefined();
+});
+
+test('the room agent selector supports search and keyboard selection', async ({page}) => {
+  const {data, thread} = roomsFixture();
+  data.snapshots.rooms.rooms[0].bots = [];
+  const ownBots = [
+    {id: '30000000-0000-4000-8000-000000000001', name: 'Assistant', default: true, instructions: 'General workspace helper.'},
+    {id: '30000000-0000-4000-8000-000000000002', name: 'Research Analyst', icon: 'search', instructions: 'Synthesize market reports.'},
+    {id: '30000000-0000-4000-8000-000000000003', name: 'Market & Competitor Watch', icon: 'radar', instructions: 'Track competitor launches.'},
+    {id: '30000000-0000-4000-8000-000000000004', name: 'Sales Follow-up', icon: 'mail', instructions: 'Draft crisp client follow-ups.'},
+    {id: '30000000-0000-4000-8000-000000000005', name: 'Release Notes', icon: 'book', instructions: 'Summarize shipped changes.'},
+    {id: '30000000-0000-4000-8000-000000000006', name: 'QA Triage', icon: 'bug', instructions: 'Group incoming regressions.'},
+  ];
+  await start(page, {data, chat: action => action === 'bots' ? {json: ownBots} : undefined});
+  await page.route('https://app.test/chat/api/room_stream', route => route.fulfill({contentType: 'text/event-stream',
+    body: `data: ${JSON.stringify({...thread([]), room: {...thread([]).room, bots: []}})}\n\n`}));
+  await openRoom(page);
+  const bots = page.getByRole('region', {name: 'Agents'});
+  await bots.getByLabel('Whose agent').selectOption('alice');
+  const which = bots.getByRole('button', {name: 'Which of your agents'});
+  await which.click();
+  const list = page.getByRole('listbox', {name: 'Which of your agents'});
+  const search = list.getByRole('searchbox', {name: 'Search agents'});
+  await expect(search).toBeVisible();
+  await search.fill('sales');
+  await expect(list.locator('.model-select-option-name').first()).toHaveText('Sales Follow-up');
+  await page.keyboard.press('Enter');
+  await expect(list).toHaveCount(0);
+  await expect(which).toContainText('Sales Follow-up');
+  // Re-opening and pressing Escape closes without changing selection.
+  await which.click();
+  await expect(list).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await expect(which).toContainText('Sales Follow-up');
 });
 
 test('leaving, removing a bot and removing a person each ask first, and the last person cannot leave', async ({page}) => {
