@@ -14,7 +14,7 @@ from workspaces.node_authority import NodeAuthorityDocument
 from . import node_authority, node_sources
 from .models import NodeAuthorityPublication, TenantAuthority
 from .test_publisher_query_counts import PublisherFixture
-from tenancy.membership_test_fixtures import assign_roles, cutover_roles
+from testing.membership_test_fixtures import assign_roles, cutover_roles
 
 
 def tables_of(models):

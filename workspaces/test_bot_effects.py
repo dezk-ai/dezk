@@ -23,7 +23,7 @@ from .conversations import identifier
 from .firecracker import ProviderDenied
 from .schedule_store import rfc3339
 from .model_protocol import MAX_FRAME_BYTES
-from .policy_fixture_records import FixtureDeliveryLedger, fixture_content_audit, fixture_policy_store
+from testing.policy_fixture_records import FixtureDeliveryLedger, fixture_content_audit, fixture_policy_store
 from testing.edition_test_support import as_open_edition
 from testing.service_schema_test_support import ContentServiceFixture
 from .test_conversations import NATIVE
@@ -85,7 +85,7 @@ def node_authority_world(test):
                                              interactive=True)]
     directory = test.root / 'node'
     directory.mkdir(mode=0o700)
-    from .node_fixture_records import FixtureNodeRecords
+    from testing.node_fixture_records import FixtureNodeRecords
     test.node_records = FixtureNodeRecords(test.binding)
     test.node = DurableNodeAuthority(directory, test.binding, records=test.node_records.open_backend(),
                                      wall_ms=lambda: int(test.now * 1000))

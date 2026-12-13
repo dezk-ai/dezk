@@ -6,7 +6,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .models import Membership, Organization, PolicyTeamMembership, Team, User
-from .membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 from unittest import skipUnless
 from testing.edition_test_support import open_edition
 

@@ -13,7 +13,7 @@ def verify_search_cap_exec(case):
     program = r'''
 import hashlib,json,os,subprocess,sys,tempfile
 from pathlib import Path
-from workspaces.fixture_identities import IdentityReservations,fixture_root_lock
+from workspaces.service_identities import IdentityReservations,fixture_root_lock
 import psycopg
 from uuid import uuid4
 v=json.load(sys.stdin);assert os.geteuid()==0

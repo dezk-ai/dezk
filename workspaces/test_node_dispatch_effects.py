@@ -18,7 +18,7 @@ from testing.edition_test_support import as_open_edition
 from .local_keys import LocalKeys
 from .model_node_policy import NodeModelPolicyAdapter
 from .node_bot_runtime import NodeBotRun, NodeEffectAuthority, NodeEffectConsumer, NodeModelSession
-from .policy_fixture_records import fixture_content_audit, fixture_policy_store
+from testing.policy_fixture_records import fixture_content_audit, fixture_policy_store
 from testing.service_schema_test_support import content_database
 from .test_node_dispatch import NodeDispatchFixture
 

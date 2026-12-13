@@ -15,7 +15,7 @@ from workspaces.models import Workspace
 
 from .hostname_policy import create_hostname_policy, generation_policy_source, require_saved_policy_mode
 from .hostname_policy_source import CurrentHostnamePolicySource
-from .membership_test_fixtures import assign_roles
+from testing.membership_test_fixtures import assign_roles
 from .models import (
     HostnamePolicyDocument,
     Membership,

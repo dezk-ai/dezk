@@ -12,7 +12,7 @@ from .models import (Membership, ModelEndpointTest, ModelProviderKey, Organizati
                      ReviewModelSelection, ReviewPolicy, User)
 from .review_model import current_review_model_selection, select_review_model
 from .review_policy import REVIEW_CLASSES, effective_review, save_review_policy
-from .membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 
 HAIKU = SUPPORTED_REVIEW_MODELS[0]
 

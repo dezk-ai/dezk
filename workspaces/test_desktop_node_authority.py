@@ -139,7 +139,7 @@ class DesktopNodeTests(TestCase):
         self.install(9)
         root = Path(self.tmp.name) / 'companies'
         root.mkdir(mode=0o700)
-        from .node_fixture_records import FixtureNodeRecords
+        from testing.node_fixture_records import FixtureNodeRecords
         registry = NodeAuthorityRegistry(root, self.node, records_factory=FixtureNodeRecords(self.binding))
         other_binding = NodeAuthorityBinding(self.binding.node, str(uuid4()), str(uuid4()))
         other = registry.add(other_binding)

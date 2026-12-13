@@ -12,7 +12,7 @@ from tenancy.models import Membership, Organization, PlatformSkill, User, World,
 from tenancy.rooms import create_room, join_room, leave_room
 from tenancy.platform_skills import create_candidate, publish
 from tenancy.test_platform_skills import stored_state
-from tenancy.skill_test_fixtures import SkillCatalogFixture
+from testing.skill_test_fixtures import SkillCatalogFixture
 from tenancy.test_platform_skills import add_evidence as add_verification, evidence
 from testing.edition_test_support import open_edition
 from workspaces.firecracker import ProviderDenied

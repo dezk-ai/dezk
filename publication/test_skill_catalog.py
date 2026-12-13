@@ -2,7 +2,7 @@
 from tenancy.platform_skills import create_candidate, publish as publish_platform
 from tenancy.test_platform_skills import stored_state
 from tenancy.tenant_skills import publish as publish_tenant, stage_from_source, verify as verify_tenant
-from tenancy.skill_test_fixtures import SkillCatalogFixture, bundle
+from testing.skill_test_fixtures import SkillCatalogFixture, bundle
 from tenancy.test_platform_skills import add_evidence as verify_platform, evidence
 from tenancy.models import PlatformSkill, User
 from workspaces.skill_store import bundle_digest

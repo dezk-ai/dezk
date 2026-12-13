@@ -18,7 +18,7 @@ from workspaces.connector_endpoint_registry import (ConnectorEndpointRegistry, d
 from workspaces.firecracker import ProviderDenied
 from .connector_endpoints import (active_team_ids, register_connector, set_connector_enabled, team_connectors)
 from .models import Connector, PolicyTeamMembership, Team
-from .membership_test_fixtures import CompanyMembershipFixture, cutover_roles
+from testing.membership_test_fixtures import CompanyMembershipFixture, cutover_roles
 
 # The operations the ADR 0075 GitLab registration migrated with (migration 0020).
 MIGRATED_GITLAB_OPERATIONS = ['gitlab.issues.search', 'gitlab.issue.read', 'gitlab.merge_requests.search',

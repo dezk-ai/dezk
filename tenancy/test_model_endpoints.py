@@ -15,7 +15,7 @@ from .model_endpoints import (KEY_ARTICLES, current_model_endpoints, describe_te
 from .model_selection import current_model_selection, select_model
 from .models import (Membership, ModelEndpoint, ModelEndpointTest, ModelKey, ModelProviderKey,
                      ModelSelection, Organization, User)
-from .membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 
 DIGEST = 'a' * 64
 OLLAMA = {'label': 'lab-ollama', 'kind': 'ollama', 'base_url': 'https://ollama.example.test:11434',

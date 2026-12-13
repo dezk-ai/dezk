@@ -18,7 +18,7 @@ from .models import HostnamePolicyDocument, Membership, Organization, PolicyTeam
 from .network_delta import (
     candidate_document, confirm_token, counts_summary, credentialed_reach, policy_delta,
 )
-from .membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 
 COMPANY_FORM = {'mode': 'team-only', 'company_defaults': '', 'company_restrictions': '', 'company_locks': '',
                 'team_grants': '{}'}

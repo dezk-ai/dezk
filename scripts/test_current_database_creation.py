@@ -19,7 +19,7 @@ from django.conf import settings
 from control_plane import dezk_env
 from scripts.current_database_creation import FreshCurrentDatabaseCreation, requested_creation
 from workspaces.firecracker import ProviderDenied
-from workspaces.fixture_identities import fixture_root_lock
+from workspaces.service_identities import fixture_root_lock
 
 # scripts/demo_runtime.py imports its sibling modules by name (host_support), so this module puts its own folder on the
 # path, as the other launcher tests do; it does not rely on an earlier module of the run to do it.

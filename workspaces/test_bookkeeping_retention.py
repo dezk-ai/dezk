@@ -8,7 +8,7 @@ from uuid import uuid4
 from .service_rpc import Server
 from .firecracker import ProviderDenied
 from .policy_decision import compile_policy_input, compile_terminal_outcome
-from .policy_fixture_records import fixture_policy_store
+from testing.policy_fixture_records import fixture_policy_store
 from .retention import RETENTION_SECONDS, RetainedLedger
 
 def later():

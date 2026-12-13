@@ -7,7 +7,7 @@ import time
 
 from workspaces.desktop_window_policy import DesktopWindowPolicyBroker
 from workspaces.errors import ProviderDenied
-from workspaces.policy_fixture_records import FixturePolicyRecords, fixture_policy_store
+from testing.policy_fixture_records import FixturePolicyRecords, fixture_policy_store
 
 
 def qualification_desktop_window_policy(path, registry, *, capacity=4096, controller=None):

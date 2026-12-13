@@ -14,7 +14,7 @@ from .hostname_policy import create_hostname_policy, current_hostname_policy, ge
 from .managed_policy import resolve_subject_policy
 from .models import Membership, Organization, PolicyProfile, PolicyTeamMembership, Team, User
 from .model_selection import select_model
-from .membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 
 
 class GroupSettingsTests(TestCase):

@@ -10,7 +10,7 @@ from .group_model_policy import effective_group_model
 from .model_endpoints import register_model_endpoint
 from .models import (BotModelChoice, GroupModelPolicy, Membership, ModelAccessPolicy, ModelSelection,
                      Organization, PolicyTeamMembership, Team, User)
-from .membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 from unittest import skipUnless
 from testing.edition_test_support import open_edition
 

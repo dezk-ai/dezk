@@ -14,7 +14,7 @@ from .connector_endpoint_registry import (ConnectorEndpointRegistry, EndpointInv
                                           endpoint_options, normalized_addresses, normalized_origin,
                                           registry_client, resolve_endpoint)
 from .firecracker import ProviderDenied
-from tenancy.membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 
 LAUNCH = {'api_base': 'https://mcp.launcher.test', 'ca': '/etc/ssl/certs/ca-certificates.crt', 'timeout': 15,
           'addresses': ['10.1.1.1']}

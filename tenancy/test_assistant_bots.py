@@ -19,7 +19,7 @@ from workspaces.assistant_contract import ADMIN
 from . import assistant_bots
 from .admin_command_service import MembershipPrincipal, execute
 from .admin_assistant import command
-from .membership_test_fixtures import assign_roles
+from testing.membership_test_fixtures import assign_roles
 from .models import (AdminProposal, Membership, Organization, User)
 from .role_authoring import replace_roles
 from .test_admin_assistant import AdminAssistantFixture

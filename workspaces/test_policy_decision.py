@@ -10,7 +10,7 @@ from .firecracker import ProviderDenied
 from .policy_decision import (PolicyDecisionStore, compile_policy_input,
                               compile_terminal_outcome, evaluate_policy,
                               obligation_binding_digest)
-from .policy_fixture_records import fixture_policy_store
+from testing.policy_fixture_records import fixture_policy_store
 
 
 class PolicyDecisionTests(TestCase):

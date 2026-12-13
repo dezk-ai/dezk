@@ -31,7 +31,7 @@ class NodeModelPolicyFixture(ModelBrokerV2Fixture):
             self.owner['workspace'], 1, 0, self.now + 30_000)
         directory = self.root / 'node'
         directory.mkdir(mode=0o700)
-        from .node_fixture_records import FixtureNodeRecords
+        from testing.node_fixture_records import FixtureNodeRecords
         self.node_records = FixtureNodeRecords(self.binding)
         self.node = DurableNodeAuthority(directory, self.binding, records=self.node_records.open_backend(),
                                          wall_ms=lambda: self.now)

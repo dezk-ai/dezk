@@ -6,7 +6,7 @@ from unittest.mock import patch
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from .membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 from .models import Membership, Organization, User
 from .platform_skills import create_candidate, publish
 from .test_platform_skills import add_evidence as add_verification, evidence

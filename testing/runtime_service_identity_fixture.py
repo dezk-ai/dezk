@@ -212,7 +212,7 @@ async def _gateway_checks(directory, identities, custody_gid):
 def qualify():
     if os.geteuid() != 0:
         raise AssertionError('An isolated root fixture is required.')
-    from workspaces.fixture_identities import IdentityReservations
+    from workspaces.service_identities import IdentityReservations
     from control_plane.database_profile import descriptor_for_service
     reservations = IdentityReservations()
     held = []

@@ -13,7 +13,7 @@ from workspaces.firecracker import ProviderDenied
 from .computer_sizes import effective_size, set_default_size, set_member_size
 from .models import ComputerSizeChange, Membership, Organization, User
 from .role_authoring import replace_roles
-from .membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 
 
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])

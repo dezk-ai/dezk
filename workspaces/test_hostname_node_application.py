@@ -11,7 +11,7 @@ from .hostname_node_network import NodeNetworkRestrictions
 from .hostname_policy import compile_policy, decide
 from .node_authority import NodeAuthorityBinding, NodeAuthorityDocument, SubjectAuthority
 from .node_authority_runtime import DurableNodeAuthority
-from .node_fixture_records import FixtureNodeRecords
+from testing.node_fixture_records import FixtureNodeRecords
 from .test_hostname_egress_generation_policy import source, NOW
 from .test_hostname_egress_supervisor import Component
 from testing.hostname_postgresql_test_support import POSTGRES, HostnameParentFixture

@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "tenancy/membership_test_fixtures.py": "compatibility re-export shim for testing/membership_test_fixtures.py while extension callers migrate"
+ }
+}

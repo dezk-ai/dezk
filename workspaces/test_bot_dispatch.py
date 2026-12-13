@@ -10,7 +10,7 @@ from .bot_dispatch import BotDispatcher
 from .desktop_authority import canonical_bytes
 from testing.controller_admission_test_support import ControllerAdmissionPostgreSQLFixture
 from .firecracker import ProviderDenied
-from .policy_fixture_records import fixture_policy_store
+from testing.policy_fixture_records import fixture_policy_store
 
 
 class SessionSource:

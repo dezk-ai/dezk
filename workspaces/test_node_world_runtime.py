@@ -11,7 +11,7 @@ from .bot_dispatch import ROLES
 from .firecracker import ProviderDenied
 from .node_authority import NodeAuthorityBinding, NodeAuthorityDocument, SessionEligibility, SubjectAuthority
 from .node_bot_runtime import NodeBotRun
-from .node_fixture_records import FixtureNodeFactory, FixtureNodeRecords
+from testing.node_fixture_records import FixtureNodeFactory, FixtureNodeRecords
 from .node_world_runtime import NodeWorldRuntime, WORLD_OPERATIONS
 from .test_node_authority import Enforcer
 from testing.edition_test_support import as_open_edition

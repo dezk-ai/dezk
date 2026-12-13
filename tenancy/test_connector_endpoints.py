@@ -6,7 +6,7 @@ from django.urls import reverse
 
 from .connector_endpoints import current_connector, register_connector
 from .models import Connector, Membership, Organization, User
-from .membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 
 SYSTEM_CA = '/etc/ssl/certs/ca-certificates.crt'
 

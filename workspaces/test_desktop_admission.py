@@ -14,7 +14,7 @@ from .desktop_gateway import AuthorityRegistry, create_app
 from .desktop_window_policy import DesktopWindowPolicyBroker
 from testing.controller_admission_test_support import ControllerAdmissionPostgreSQLFixture
 from .firecracker import ProviderDenied
-from .policy_fixture_records import FixturePolicyRecords, fixture_policy_store
+from testing.policy_fixture_records import FixturePolicyRecords, fixture_policy_store
 from .test_desktop_gateway import FakeBackend, monitor_held
 
 
