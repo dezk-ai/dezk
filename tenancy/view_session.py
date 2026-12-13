@@ -1,6 +1,7 @@
 """Shared membership selection and policy-team row helpers for tenancy views."""
 from django.utils import timezone
 from .models import Membership, Team
+from .people import display_name as _display
 from .connector_endpoints import team_connectors
 from .hostname_policy import served_modes
 from .sign_in import available_memberships

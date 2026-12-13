@@ -9,6 +9,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 from workspaces.errors import ProviderDenied
 from .models import Connector, Team
+from .connector_grants import custody, grant_binding, mcp_token_socket
 from .connector_endpoints import KINDS_KNOWN, connector_summaries, credential_mode_choices, current_connector, describe_connector_test, discover_connector, kind_choices, last_connector_test, register_connector, remove_connector, set_connector_enabled, set_connector_operations, test_connector_endpoint, trust_store_choices
 from .capability_contract import Capability as C
 from .teams import team_names
