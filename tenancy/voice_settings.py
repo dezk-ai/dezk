@@ -569,7 +569,6 @@ def speech_stream_session(request):
     session for `/chat/speech/stream`. Never exposed to browsers (scripts/desktop_edge.py blocks it)."""
     from django.core import signing
     from django.http import Http404
-    from workspaces.edition import EditionRefused
     from workspaces.speech_stream import MAX_STREAM_SECONDS, supports_streaming
     from . import audit_sink
     from .views import selected
@@ -653,12 +652,12 @@ def speech_stream_finish(request):
         return _refused('Invalid stream finish token.', 400)
     if claim.get('t') != str(member.organization_id) or claim.get('m') != str(member.pk):
         return _refused('Invalid stream finish token.', 400)
-    if not _mark_stream_finished(claim['r'], MAX_STREAM_SECONDS + 120):
-        return JsonResponse({'ok': True})
-    reserved = int(claim['s'])
     raw_seconds = body.get('seconds', 0)
     if type(raw_seconds) not in (int, float) or not math.isfinite(raw_seconds) or raw_seconds < 0:
         return _refused('Invalid stream finish payload.', 400)
+    if not _mark_stream_finished(claim['r'], MAX_STREAM_SECONDS + 120):
+        return JsonResponse({'ok': True})
+    reserved = int(claim['s'])
     actual_seconds = min(reserved, max(0, math.ceil(raw_seconds)))
     audio_bytes = body.get('audio_bytes', 0)
     if type(audio_bytes) is not int or audio_bytes < 0:
