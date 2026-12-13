@@ -86,6 +86,8 @@ class CompanyRoleHttpTests(SkillCatalogFixture):
         self.assertEqual(MembershipRoleChange.objects.count(),0)
         foreign=Membership.objects.create(organization=self.other,user=self.outside_user)
         self.assertEqual(self.post_roles(membership=str(foreign.pk)).status_code,404)
+        # An authenticator reset for a value that is not an identifier names no member.
+        self.assertEqual(self.client.post(reverse('people-status'),dict(action='factor-reset',membership='not-an-id')).status_code,404)
         self.post_roles()
         self.inside.refresh_from_db()
         self.assertEqual(self.inside.assigned_roles,['activity_viewer','network_admin'])
