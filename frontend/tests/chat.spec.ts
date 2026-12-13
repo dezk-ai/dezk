@@ -2286,8 +2286,9 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
         }
         if (msg.type === 'capture-preview') {
           w.vadMessages.push(msg.forPause ? 'capture-preview:pause' : 'capture-preview');
-          const reply = {data: {type: 'capture-preview-result', sessionId: msg.sessionId, requestId: msg.requestId, text: w.previewNextText}};
-          if (w.deferPreview) {
+          const reply = {data: {type: 'capture-preview-result', sessionId: msg.sessionId, requestId: msg.requestId,
+            text: w.previewNextText, ...(w.previewNextResumed ? {resumed: true} : {})}};
+          if (w.deferPreview && msg.forPause) {
             w.flushPreview = () => { w.deferPreview = false; this.onmessage?.(reply); };
           } else {
             queueMicrotask(() => this.onmessage?.(reply));
@@ -2420,20 +2421,31 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
   await expect(status).toContainText('Listening · “Set a timer for five”');
   expect(posts).toHaveLength(postsBeforePreview);
-  // If the speaker resumes while a pause preview is in flight, even a punctuated stale preview result must NOT cut off capture.
+  // If the speaker resumes while a pause preview is in flight, even a punctuated stale preview result arriving
+  // after a subsequent >=650 ms pause must NOT cut off capture (guarded by captureLastSpeechAt === speechAtRequest).
   await page.evaluate(() => {
-    const w = window as any; w.deferPreview = true; w.previewNextText = 'Check my calendar today.';
+    const w = window as any; w.vadMessages = []; w.deferPreview = true; w.previewNextText = 'Check my calendar today.';
     for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
   });
   await page.clock.runFor(650);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
-  await page.evaluate(() => {
-    const w = window as any;
-    w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
-    w.flushPreview?.();
-  });
+  expect(await page.evaluate(() => (window as any).vadMessages)).toContain('capture-preview:pause');
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}}); });
+  await page.clock.runFor(650);
+  await page.evaluate(() => { (window as any).flushPreview?.(); });
   await expect(status).toContainText('Listening · “Check my calendar today.”');
   expect(posts).toHaveLength(postsBeforePreview);
+  // A worker-flagged resumed pause preview (msg.resumed === true, with no main-thread speech prob) also stays open.
+  await page.evaluate(() => {
+    const w = window as any; w.vadMessages = []; w.previewNextResumed = true; w.previewNextText = 'Check my calendar now.';
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(650);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  expect(await page.evaluate(() => (window as any).vadMessages)).toContain('capture-preview:pause');
+  await expect(status).toContainText('Listening · “Check my calendar now.”');
+  expect(posts).toHaveLength(postsBeforePreview);
+  await page.evaluate(() => { (window as any).previewNextResumed = false; });
   // Complete the sentence, then pause 650 ms: semantic endpointing finishes early without waiting 2000 ms.
   answers.push({status: 200, body: {text: 'Can you check my calendar and email today?'}});
   await page.evaluate(() => {
