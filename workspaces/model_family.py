@@ -193,9 +193,9 @@ MEMBERS = {
 BATCH_READS = (
     '# Independent reads\n'
     'When several reads do not depend on each other, request them together in one response, '
-    'up to eight tool calls: for example read every merge request, message or file a search '
-    'returned in one response, not one per round. Wait for results only when the next call '
-    'needs them.')
+    'up to eight tool calls — including independent deferred reads through tool_call: for example '
+    'read every merge request, message or file a search returned in one response, not one per round. '
+    'Wait for results only when the next call needs them.')
 
 # Qwen cited items by shortened identifiers ("calendar:event/46986qch...",
 # "drive:file/1XYz_ocW...@version/31"), which name nothing the host read, and
@@ -295,7 +295,7 @@ FAMILIES = {
         'have not read in full, even one you wrote earlier in this turn.')),
     ('openai-api', 'gpt'): Presentation('gpt', 1, direct_host_tools=True, guidance=VERIFY_IN_OUTPUT,
                                         chat_completions=True),
-    ('openai-api', 'gpt-luna'): Presentation('gpt-luna', 8, reasoning_effort='none', max_rounds=100,
+    ('openai-api', 'gpt-luna'): Presentation('gpt-luna', 9, reasoning_effort='none', max_rounds=100,
         chat_completions=True,
         # ADR 0119 candidate under evaluation (2026-10-03): up to five hinted
         # host tools are declared directly so a skill skips tool discovery.
@@ -325,7 +325,7 @@ FAMILIES = {
     # Revision 7: the answer-only round also declares no tools (iteration 586:
     # its stream carried only the role while the model spent output tokens).
     # Revision 8: citations are copied in full (iterations 592 and 598).
-    ('openai-chat', 'qwen-flash'): Presentation('qwen-flash', 9, direct_host_tools=True, max_rounds=100,
+    ('openai-chat', 'qwen-flash'): Presentation('qwen-flash', 10, direct_host_tools=True, max_rounds=100,
                                                 run_seconds=900, guidance=BATCH_READS + '\n\n' + EXACT_CITATIONS,
                                                 final_thinking=False, final_tools=False),
 }
