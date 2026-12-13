@@ -7,7 +7,12 @@ import time
 
 from workspaces.desktop_window_policy import DesktopWindowPolicyBroker
 from workspaces.errors import ProviderDenied
-from testing.policy_fixture_records import FixturePolicyRecords, fixture_policy_store
+
+
+def fixture_policy_store(*args, **kwargs):
+    """Import the process-local fixture store lazily so installed release bundles without ``testing/`` start."""
+    from testing.policy_fixture_records import fixture_policy_store as _store
+    return _store(*args, **kwargs)
 
 
 def qualification_desktop_window_policy(path, registry, *, capacity=4096, controller=None):
@@ -22,6 +27,7 @@ def qualification_desktop_window_policy(path, registry, *, capacity=4096, contro
         initial = controller.policy(path)
         initial.close()
     else:
+        from testing.policy_fixture_records import FixturePolicyRecords
         records = FixturePolicyRecords(capacity)
 
     def factory():
