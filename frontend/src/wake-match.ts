@@ -14,7 +14,7 @@ const DEZK_STRICT = "(?:dezk|desk|desks|desk's|dezk's|desck|desc|dest|dask|das|d
 const DEZK_HEY_EXTRA = '(?:best|test|text|task|tech)';
 const DROPPED_H_ONLY = '(?:a|eh|ay|aye)';
 const DEFAULT_WAKE_RE = new RegExp(
-  `^${LEADING_FILLER}(?:(?:hey|hay)[\\s,.:;!?-]*(?:${DEZK_STRICT}|${DEZK_HEY_EXTRA})|(?:he|hi|ok|okay)[\\s,.:;!?-]+${DEZK_STRICT}|${DROPPED_H_ONLY}[\\s,.:;!?-]+${DEZK_CORE})(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`,
+  `^${LEADING_FILLER}(?:(?:hey|hay)[\\s,.:;!?-]*(?:${DEZK_STRICT}|${DEZK_HEY_EXTRA})(?![\\p{L}\\p{N}])[\\s,.:;!?-]*|(?:he|ok|okay)[\\s,.:;!?-]+${DEZK_STRICT}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*|hi[\\s,.:;!?-]+${DEZK_CORE}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*|${DROPPED_H_ONLY}[\\s,.:;!?-]+${DEZK_CORE}(?:$|[,.:;!?]+[\\s,.:;!?-]*))`,
   'iu',
 );
 

@@ -2317,8 +2317,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(35_000);
   expect(posts).toHaveLength(postsBeforeWake);
   await expect(status).toContainText('Listening for "Hey Dezk"');
-  // 1b) Ordinary phrases like "Okay, does...", "Okay, test...", "A test...", "A dev...", "A disk..." and "Hey, does..." stay in standby without false-waking.
-  for (const nonWake of ['Okay, does the meeting start at 3?', 'Okay, test the build', 'A test of the build', 'A dev build failed', 'A disk is full', 'Hey, does it work?']) {
+  // 1b) Ordinary phrases like "Okay, does...", "Okay, test...", "A test...", "A dev...", "A disk...", "A desk lamp...", "Hi Dev..." and "Hey, does..." stay in standby without false-waking.
+  for (const nonWake of ['Okay, does the meeting start at 3?', 'Okay, test the build', 'A test of the build', 'A dev build failed', 'A disk is full', 'A desk lamp fell over', 'Hi Dev, how are you?', 'Hey, does it work?']) {
     await page.evaluate(text => {
       const w = window as any; w.wakeNextText = text;
       for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
