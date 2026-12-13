@@ -2329,7 +2329,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   }
   expect(posts).toHaveLength(postsBeforeWake);
   // 2) Speaking only "Hey Dezk" (plain or with a short leading filler like "Um,") with no follow-up command times out cleanly without calling /api/speech/transcribe.
-  for (const wakeOnly of ['Hey desk.', 'Um, hey desk.']) {
+  for (const wakeOnly of ['Hey desk.', 'Um, hey desk.', 'So, hey desk.']) {
     await page.evaluate(text => {
       const w = window as any; w.wakeNextText = text; w.cueTones = [];
       for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});

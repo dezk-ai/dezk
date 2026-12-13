@@ -624,6 +624,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         },
         onError: () => {
           if (streamClosed || recorder.current !== media) return;
+          streamHasText = false;
           setState(current => current.phase === 'recording' ? {...current, live: false} : current);
         },
       });
@@ -710,7 +711,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
               streamPreRoll.push(frame);
               if (streamPreRoll.length > 20) streamPreRoll.shift();
             }
-            if (previewWorker && !streamHasText) {
+            if (previewWorker && !(streamHasText && speechStream?.isHealthy())) {
               const copy = new Float32Array(frame);
               previewWorker.worker.postMessage({type: 'frame', samples: copy}, [copy.buffer]);
             }
@@ -743,7 +744,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         }
       };
       const requestPreview = (forPause: boolean, now: number) => {
-        if (previewClosed || !previewWorker || previewInFlight || streamHasText) return;
+        if (previewClosed || !previewWorker || previewInFlight || (streamHasText && speechStream?.isHealthy())) return;
         previewInFlight = true;
         previewForPause = forPause;
         previewRequestSpeechAt = loud;
@@ -772,7 +773,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
               previewInFlight = false;
               previewForPause = false;
               const preview = (msg.text || '').trim();
-              if (preview && !streamHasText) {
+              if (preview && !(streamHasText && speechStream?.isHealthy())) {
                 setState(current => current.phase === 'recording' ? {...current, preview} : current);
               }
               if (wasPauseCheck && !msg.resumed && heard && loud === speechAtRequest

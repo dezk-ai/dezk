@@ -14,7 +14,7 @@
 import {pauseSeconds, wakePhrase} from './read-aloud';
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, looksCompleteUtterance} from './speech-endpoint';
 import {type SpeechStreamSession, startSpeechStream, streamingDictationEnabled} from './speech-stream';
-import {type WorkerHandle, type WorkerOut, bargeInSupported, ensureVadWorker, nextVadSessionId,
+import {type WorkerHandle, type WorkerOut, attachAudioResume, bargeInSupported, ensureVadWorker, nextVadSessionId,
   terminateVadWorker, vadDirUrl, vadWorkletUrl} from './voice-barge';
 import {matchWakePhrase, stripWakePrefix} from './wake-match';
 
@@ -25,7 +25,7 @@ const CAPTURE_SPEECH_PROB = 0.45;
 const FALLBACK_CAPTURE_RMS = 0.025;
 const MIN_SPEECH_FRAMES = 3; // ~96 ms of speech before arming wake check
 const PAUSE_CHECK_MS = 380; // pause after wake phrase to trigger local decode
-const CONTINUOUS_CHECK_MS = 1200; // mid-utterance check for single-breath "Hey Dezk, ..."
+const CONTINUOUS_CHECK_MS = 900; // mid-utterance check for single-breath "Hey Dezk, ..."
 const COMMAND_WAIT_MS = 5000; // wait for a follow-up command after wake-only phrase
 const WAKE_INIT_TIMEOUT_MS = 35000;
 
@@ -96,6 +96,8 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
   let previewSeq = 0;
   let pendingPreviewId = 0;
   let speechStream: SpeechStreamSession | null = null;
+  let streamHasText = false;
+  let detachResume: (() => void) | null = null;
 
   const requestCapturePreview = (forPause: boolean, now: number) => {
     if (closed || !wakeReady || !capturing || finishing || previewInFlight || !activeWorker) return;
@@ -115,6 +117,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
 
   const releaseAudio = () => {
     clearTimers();
+    if (detachResume) { detachResume(); detachResume = null; }
     if (worklet) {
       try { worklet.port.postMessage({type: 'stop'}); worklet.port.onmessage = null; worklet.disconnect(); } catch { /* ignore */ }
       worklet = null;
@@ -152,6 +155,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     pendingPreviewId = 0;
     speechStream?.close();
     speechStream = null;
+    streamHasText = false;
     activeWorker?.worker.postMessage({type: 'capture-cancel'});
     activeWorker?.worker.postMessage({type: 'wake-mode', active: true});
     resetStandby();
@@ -271,12 +275,17 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
         activeWorker?.worker.postMessage({type: 'capture-start', includePreRoll: false, useWakeFrames: singleBreath});
         activeWorker?.worker.postMessage({type: 'wake-mode', active: false});
         if (!singleBreath && streamingDictationEnabled() && options.onTranscript) {
+          streamHasText = false;
           speechStream = startSpeechStream({
-            onText: preview => { if (!closed && capturing && !finishing) options.onPreview?.(preview); },
+            onText: preview => { if (!closed && capturing && !finishing) { streamHasText = true; options.onPreview?.(preview); } },
             onSegmentComplete: fullText => {
-              if (!closed && capturing && !finishing && commandHeard && Date.now() - captureLastSpeechAt >= EARLY_PAUSE_MS
-                  && looksCompleteUtterance(fullText)) finishCapture();
+              if (!closed && capturing && !finishing) {
+                streamHasText = true;
+                if (commandHeard && Date.now() - captureLastSpeechAt >= EARLY_PAUSE_MS
+                    && looksCompleteUtterance(fullText)) finishCapture();
+              }
             },
+            onError: () => { streamHasText = false; },
           });
         }
         options.onWake();
@@ -323,7 +332,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       if (!capturing || finishing) return;
       const raw = (msg.text || '').trim();
       const preview = singleBreath ? stripWakePrefix(raw, wakePhrase()) : raw;
-      if (preview) options.onPreview?.(preview);
+      if (preview && !(streamHasText && speechStream?.isHealthy())) options.onPreview?.(preview);
       if (wasPauseCheck && !msg.resumed && commandHeard && captureLastSpeechAt === speechAtRequest
           && Date.now() - captureLastSpeechAt >= EARLY_PAUSE_MS && looksCompleteUtterance(preview)) {
         finishCapture();
@@ -358,7 +367,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     if (stillSpeaking) {
       commandHeard = true;
       captureLastSpeechAt = now;
-      if (!(speechStream && speechStream.isHealthy()) && now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - captureStartedAt >= 400) {
+      if (!(streamHasText && speechStream?.isHealthy()) && now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - captureStartedAt >= 400) {
         requestCapturePreview(false, now);
       }
     }
@@ -369,7 +378,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       }
       return;
     }
-    if (!stillSpeaking && speechStream && speechStream.isHealthy()) {
+    if (!stillSpeaking && speechStream && speechStream.isHealthy() && streamHasText) {
       if (now - captureLastSpeechAt >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
           && looksCompleteUtterance(speechStream.currentText())) {
         finishCapture();
@@ -409,7 +418,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     try {
       audioCtx = new AudioContext();
       context = audioCtx;
-      if (audioCtx.state === 'suspended') await audioCtx.resume();
+      detachResume = attachAudioResume(audioCtx);
       await audioCtx.audioWorklet.addModule(vadWorkletUrl());
       if (closed) { releaseAudio(); return; }
       node = new AudioWorkletNode(audioCtx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 0});

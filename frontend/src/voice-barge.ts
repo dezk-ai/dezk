@@ -63,6 +63,27 @@ export function isWakeModelLoaded(): boolean { return sharedWorker?.wakeReady ==
 export function vadWorkletUrl(): string { return chatAsset(__VAD_WORKLET__); }
 export function vadDirUrl(): string { return new URL(chatAsset(__VAD_DIR__), window.location.href).href; }
 
+/* Resume a suspended AudioContext without blocking startup when there is no recent user gesture
+ * (such as auto-restoring wake-word standby on page reload or starting barge-in during a reply). */
+export function attachAudioResume(audioCtx: AudioContext): () => void {
+  if (audioCtx.state !== 'suspended' || typeof audioCtx.resume !== 'function') return () => {};
+  let detached = false;
+  const detach = () => {
+    if (detached) return;
+    detached = true;
+    window.removeEventListener('pointerdown', unlock, true);
+    window.removeEventListener('keydown', unlock, true);
+  };
+  const unlock = () => {
+    if (detached || audioCtx.state !== 'suspended') { detach(); return; }
+    void audioCtx.resume().then(() => { if (audioCtx.state !== 'suspended') detach(); }, () => undefined);
+  };
+  window.addEventListener('pointerdown', unlock, true);
+  window.addEventListener('keydown', unlock, true);
+  unlock();
+  return detach;
+}
+
 /* Lazy-load local Moonshine Tiny inside the shared worker so plain /voice mode gets live preview
  * and semantic endpointing even when always-on wake-word standby was never turned on. */
 export function ensureWakeModelLoaded(): Promise<boolean> {
@@ -216,7 +237,9 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
   let pendingPreviewId = 0;
   let activeWorker: WorkerHandle | null = null;
   let speechStream: SpeechStreamSession | null = null;
+  let streamHasText = false;
   let streamPreRoll: Float32Array[] = [];
+  let detachResume: (() => void) | null = null;
 
   const requestPreview = (forPause: boolean, now: number) => {
     if (closed || !capturing || finishing || previewInFlight || !activeWorker?.wakeReady) return;
@@ -231,6 +254,7 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
 
   const releaseAudio = () => {
     if (tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    if (detachResume) { detachResume(); detachResume = null; }
     if (worklet) {
       try { worklet.port.postMessage({type: 'stop'}); worklet.port.onmessage = null; worklet.disconnect(); } catch { /* ignore */ }
       worklet = null;
@@ -330,7 +354,7 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
       previewForPause = false;
       if (!capturing || finishing) return;
       const preview = (msg.text || '').trim();
-      if (preview) options.onPreview?.(preview);
+      if (preview && !(streamHasText && speechStream?.isHealthy())) options.onPreview?.(preview);
       if (wasPauseCheck && !msg.resumed && lastSpeechAt === speechAtRequest
           && Date.now() - lastSpeechAt >= EARLY_PAUSE_MS && looksCompleteUtterance(preview)) {
         finishCapture();
@@ -360,11 +384,14 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
           activeWorker?.worker.postMessage({type: 'capture-start'});
           if (streamingDictationEnabled() && options.onTranscript) {
             const session = startSpeechStream({
-              onText: preview => { if (!closed && capturing && !finishing) options.onPreview?.(preview); },
+              onText: preview => { if (!closed && capturing && !finishing) { streamHasText = true; options.onPreview?.(preview); } },
               onSegmentComplete: fullText => {
-                if (!closed && capturing && !finishing && Date.now() - lastSpeechAt >= EARLY_PAUSE_MS
-                    && looksCompleteUtterance(fullText)) finishCapture();
+                if (!closed && capturing && !finishing) {
+                  streamHasText = true;
+                  if (Date.now() - lastSpeechAt >= EARLY_PAUSE_MS && looksCompleteUtterance(fullText)) finishCapture();
+                }
               },
+              onError: () => { streamHasText = false; },
             });
             if (session) {
               speechStream = session;
@@ -390,10 +417,10 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
     const stillSpeaking = msg.neural ? msg.p >= CAPTURE_SPEECH_PROB : msg.rms >= FALLBACK_CAPTURE_RMS;
     if (stillSpeaking) {
       lastSpeechAt = now;
-      if (!(speechStream && speechStream.isHealthy()) && now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - captureStartedAt >= 400) {
+      if (!(streamHasText && speechStream?.isHealthy()) && now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - captureStartedAt >= 400) {
         requestPreview(false, now);
       }
-    } else if (speechStream && speechStream.isHealthy()) {
+    } else if (speechStream && speechStream.isHealthy() && streamHasText) {
       if (now - lastSpeechAt >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
           && looksCompleteUtterance(speechStream.currentText())) {
         finishCapture();
@@ -427,7 +454,7 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
     try {
       audioCtx = new AudioContext();
       context = audioCtx;
-      if (audioCtx.state === 'suspended') await audioCtx.resume();
+      detachResume = attachAudioResume(audioCtx);
       await audioCtx.audioWorklet.addModule(chatAsset(__VAD_WORKLET__));
       if (closed) { releaseAudio(); return; }
       node = new AudioWorkletNode(audioCtx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 0});
