@@ -28,6 +28,7 @@ import math
 import os
 import threading
 import time
+from datetime import date, datetime, timezone
 from typing import Protocol
 
 from django.contrib.auth.decorators import login_required
@@ -615,8 +616,13 @@ def speech_stream_session(request):
         audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'failed', 'failure': answer['failure']},
                                             composer))
         return _refused(FAILURE_TEXT[answer['failure']], PROVIDER_FAILED)
+    day_fn = getattr(allowance, 'reservation_day', None) if allowance is not None else None
+    reserved_day = day_fn() if callable(day_fn) else None
+    if not isinstance(reserved_day, date) or isinstance(reserved_day, datetime):
+        reserved_day = datetime.now(timezone.utc).date()
     token = signing.dumps({'t': str(member.organization_id), 'm': str(member.pk), 'r': req_id,
-                           's': reserved_seconds, 'e': endpoint['base_url'], 'mo': endpoint['model'],
+                           's': reserved_seconds, 'd': reserved_day.isoformat(),
+                           'e': endpoint['base_url'], 'mo': endpoint['model'],
                            'kv': endpoint['key']['key_version']}, salt='speech-stream')
     return JsonResponse({'client_secret': answer['client_secret'], 'expires_at': answer['expires_at'],
                          'model': endpoint['model'], 'token': token})
@@ -673,10 +679,21 @@ def speech_stream_finish(request):
         failure_kind = 'provider-error'
     unused = max(0, reserved - actual_seconds)
     if unused > 0:
+        raw_day = claim.get('d')
+        reserved_day = None
+        if type(raw_day) is str:
+            try:
+                reserved_day = date.fromisoformat(raw_day)
+            except ValueError:
+                reserved_day = None
         try:
             allowance = _allowance()
             if allowance is not None:
-                allowance.release(member.organization_id, unused)
+                release_day = getattr(allowance, 'release_day', None)
+                if callable(release_day) and reserved_day is not None:
+                    release_day(member.organization_id, unused, reserved_day)
+                else:
+                    allowance.release(member.organization_id, unused)
         except EditionRefused:
             pass
     composer = audit_sink.records()

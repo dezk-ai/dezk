@@ -463,6 +463,46 @@ class BootstrapTests(TestCase):
             with only(part):
                 self.assertEqual(send().status_code, 424)
             self.assertEqual(part.calls, [('reserve', 4), ('release', 4)])
+            # Streaming dictation reserves across two requests: the signed token carries the reserved UTC day so
+            # speech_stream_finish refunds unused seconds via release_day (or falls back to release).
+            from datetime import date
+            from workspaces.speech_stream import MAX_STREAM_SECONDS
+            class DayAllowance(Allowance):
+                def reservation_day(self):
+                    self.calls.append(('reservation_day',))
+                    return date(2000, 1, 1)
+                def release_day(self, organization_id, seconds, day):
+                    self.calls.append(('release_day', seconds, day))
+            edge = {'HTTP_X_DEZK_SPEECH_EDGE': '1'}
+            day_part = DayAllowance(True)
+            answers.append(lambda request: {'outcome': 'succeeded', 'client_secret': 'ek_test', 'expires_at': 1800000000})
+            with only(day_part):
+                started = self.client.post(reverse('speech-stream-session'), json.dumps({}),
+                                           content_type='application/json', **edge)
+                self.assertEqual(started.status_code, 200)
+                stream_token = started.json()['token']
+                finish_body = json.dumps({'token': stream_token, 'seconds': 2.2, 'audio_bytes': 64000,
+                                          'text_chars': 12, 'outcome': 'succeeded'})
+                self.assertEqual(self.client.post(reverse('speech-stream-finish'), finish_body,
+                                                  content_type='application/json', **edge).status_code, 200)
+                self.assertEqual(self.client.post(reverse('speech-stream-finish'), finish_body,
+                                                  content_type='application/json', **edge).status_code, 200)
+            self.assertEqual(day_part.calls, [
+                ('reserve', MAX_STREAM_SECONDS),
+                ('reservation_day',),
+                ('release_day', MAX_STREAM_SECONDS - 3, date(2000, 1, 1)),
+            ])
+            fallback_part = Allowance(True)
+            answers.append(lambda request: {'outcome': 'succeeded', 'client_secret': 'ek_test2', 'expires_at': 1800000000})
+            with only(fallback_part):
+                started = self.client.post(reverse('speech-stream-session'), json.dumps({}),
+                                           content_type='application/json', **edge)
+                self.assertEqual(started.status_code, 200)
+                self.assertEqual(self.client.post(reverse('speech-stream-finish'), json.dumps({
+                    'token': started.json()['token'], 'seconds': 0, 'audio_bytes': 0,
+                    'text_chars': 0, 'outcome': 'succeeded'}),
+                    content_type='application/json', **edge).status_code, 200)
+            self.assertEqual(fallback_part.calls, [('reserve', MAX_STREAM_SECONDS), ('release', MAX_STREAM_SECONDS)])
             # An audit sink that refuses the reservation stops the clip before the registry.
             calls = called.call_count
             with mock.patch('tenancy.audit_sink.emit', side_effect=__import__('tenancy.audit_sink', fromlist=['x']).AuditUnavailable):
