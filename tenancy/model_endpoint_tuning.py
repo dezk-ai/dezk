@@ -624,7 +624,7 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
             if reply is None or reply.get('truncated') or reply.get('incomplete'):
                 return False
             found = _NUMBERS.findall((reply.get('text') or '').strip())
-            return found == ['14']
+            return bool(found) and found[-1] == '14'
 
         try:
             reply_4, ms_4 = call_probe(ctx_effort, extra_override={'effort': candidate})

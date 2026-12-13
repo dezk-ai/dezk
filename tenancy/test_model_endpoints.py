@@ -1293,7 +1293,7 @@ class ModelEndpointTransactionTests(TransactionTestCase):
                 return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'read_step', 'arguments': {'step_id': 'step2'}}]}, 10_000
             if 'catalog_skills_view' in names:
                 return {'text': '', 'tool_calls': [{'id': str(uuid4()), 'name': 'catalog_skills_view', 'arguments': {'name': 'shipping-rates'}}]}, 10_000
-            return {'text': '14', 'tool_calls': []}, 10_000
+            return {'text': '42 - 28 = 14', 'tool_calls': []}, 10_000
         with patch('tenancy.model_access.allowed', return_value=True):
             ant_report = run_tuning_probes(self.admin, ant_low_default, runner=ant_runner)
         arecs = {item['field']: item for item in ant_report['recommendations']}
