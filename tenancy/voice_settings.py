@@ -26,6 +26,8 @@ import json
 import logging
 import math
 import os
+import threading
+import time
 from typing import Protocol
 
 from django.contrib.auth.decorators import login_required
@@ -155,14 +157,18 @@ def voice_endpoint(organization_id, row=None):
 
 def shell(member):
     """What the chat page of this member may offer; display data only. The route checks again."""
+    from workspaces.speech_stream import supports_streaming
     if member is None:
-        return {'browser_voices': BROWSER_VOICES.OFF, 'dictation': False, 'provider_voice': False, 'wake_word': False}
+        return {'browser_voices': BROWSER_VOICES.OFF, 'dictation': False, 'provider_voice': False,
+                'wake_word': False, 'streaming_dictation': False}
     row = _row(member.organization_id)
-    dictation_on = dictation_endpoint(member.organization_id, row) is not None
+    endpoint = dictation_endpoint(member.organization_id, row)
+    dictation_on = endpoint is not None
     return {'browser_voices': row.browser_voices if row else BROWSER_VOICES.LOCAL_AND_ONLINE,
             'dictation': dictation_on,
             'provider_voice': voice_endpoint(member.organization_id, row) is not None,
-            'wake_word': bool(dictation_on and (row is None or row.wake_word))}
+            'wake_word': bool(dictation_on and (row is None or row.wake_word)),
+            'streaming_dictation': bool(dictation_on and supports_streaming(endpoint))}
 
 
 def snapshot(member):
@@ -356,6 +362,10 @@ def _registry(request):
         from workspaces.speech_output import answer_checked as spoken
         return spoken(rpc(settings.MODEL_SELECTION_REGISTRY_SOCKET, request, expected_uid=peer_uid, wait=SPEAK_WAIT,
                           response_limit=RPC_SPEECH_OUTPUT_RESPONSE_LIMIT, response_profile='speech-output'))
+    if request['action'] == 'transcribe_session':
+        from workspaces.speech_stream import session_answer_checked
+        return session_answer_checked(rpc(settings.MODEL_SELECTION_REGISTRY_SOCKET, request, expected_uid=peer_uid,
+                                          wait=TRANSCRIBE_WAIT, response_limit=64 * 1024))
     from workspaces.speech_transcription import answer_checked
     return answer_checked(rpc(settings.MODEL_SELECTION_REGISTRY_SOCKET, request, expected_uid=peer_uid,
                               wait=TRANSCRIBE_WAIT, response_limit=256 * 1024))
@@ -363,6 +373,51 @@ def _registry(request):
 
 def _refused(text, status):
     return JsonResponse({'error': text}, status=status)
+
+
+_FINISHED_STREAMS_LOCK = threading.Lock()
+_FINISHED_STREAMS = {}
+_FINISHED_STREAMS_CAP = 4096
+
+
+def _mark_stream_finished(req_id, ttl):
+    """Best-effort per-worker replay guard so a duplicate finish call cannot double-release allowance."""
+    now = time.monotonic()
+    with _FINISHED_STREAMS_LOCK:
+        if len(_FINISHED_STREAMS) >= _FINISHED_STREAMS_CAP:
+            expired = [k for k, exp in _FINISHED_STREAMS.items() if exp <= now]
+            for k in expired:
+                _FINISHED_STREAMS.pop(k, None)
+            if len(_FINISHED_STREAMS) >= _FINISHED_STREAMS_CAP:
+                for k in list(_FINISHED_STREAMS)[:_FINISHED_STREAMS_CAP // 2]:
+                    _FINISHED_STREAMS.pop(k, None)
+        if _FINISHED_STREAMS.get(req_id, 0) > now:
+            return False
+        _FINISHED_STREAMS[req_id] = now + ttl
+        return True
+
+
+def _reserve_speech(action, org_id, seconds, fields, *, unavailable_text, allowance_text):
+    """Fail-closed audit and daily-allowance reservation shared by batch dictation, TTS, and streaming dictation.
+
+    Returns ``(composer, allowance, None)`` when admitted, or ``(None, None, JsonResponse)`` when refused."""
+    from workspaces.edition import EditionRefused
+    from . import audit_sink
+    composer = audit_sink.records()
+    try:
+        allowance = _allowance()
+    except EditionRefused:
+        logger.warning('%s refused: malformed speech_records part.', action)
+        return None, None, _refused(unavailable_text, 503)
+    try:
+        audit_sink.emit(audit_sink.composed(action, {**fields, 'outcome': 'reserved'}, composer), required=True)
+    except audit_sink.AuditUnavailable:
+        return None, None, _refused(unavailable_text, 503)
+    if allowance is not None and allowance.reserve(org_id, seconds) is not True:
+        audit_sink.emit(audit_sink.composed(action, {**fields, 'outcome': 'refused', 'failure': 'allowance'},
+                                            composer))
+        return None, None, _refused(allowance_text, 429)
+    return composer, allowance, None
 
 
 @never_cache
@@ -399,28 +454,17 @@ def speech_transcribe(request):
     clip = request.read(MAX_CLIP_BYTES + 1)
     if len(clip) != size or container_of(clip) != container:
         return _refused('The recording was not understood.', 400)
-    composer = audit_sink.records()
-    # The edition's part is checked before anything is reserved; the open edition has none.
-    from workspaces.edition import EditionRefused
-    try:
-        allowance = _allowance()
-    except EditionRefused:
-        logger.warning('Dictation refused: the edition gives a malformed speech_records part.')
-        return _refused('Dictation is not available right now. Try again, or type your message.', 503)
     fields = {'tenant': str(member.organization_id), 'member': str(member.pk), 'endpoint': endpoint['base_url'],
               'model': endpoint['model'], 'key_version': endpoint['key']['key_version'],
               'clip_seconds': math.ceil(seconds), 'clip_bytes': size, 'request': base64.b32encode(os.urandom(10)).decode(),
               # Every record of a clip names the same fields, so an edition composer reads one shape; unused ones are None.
               'failure': None, 'text_chars': None}
-    try:
-        audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'reserved'}, composer), required=True)
-    except audit_sink.AuditUnavailable:
-        return _refused('Dictation is not available right now. Try again, or type your message.', 503)
-    # Only a literal True admits the clip: any other answer of the part refuses it.
-    if allowance is not None and allowance.reserve(member.organization_id, math.ceil(seconds)) is not True:
-        audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'refused', 'failure': 'allowance'},
-                                            composer))
-        return _refused("Your company has used today's dictation allowance. Type your message instead.", 429)
+    composer, allowance, refused = _reserve_speech(
+        SPEECH_ACTION, member.organization_id, math.ceil(seconds), fields,
+        unavailable_text='Dictation is not available right now. Try again, or type your message.',
+        allowance_text="Your company has used today's dictation allowance. Type your message instead.")
+    if refused is not None:
+        return refused
     try:
         answer = _registry({'action': 'transcribe', 'tenant': str(member.organization_id), 'endpoint': endpoint,
                             'clip': base64.b64encode(clip).decode(), 'container': container, 'language': language})
@@ -483,14 +527,6 @@ def speech_speak(request):
     except ProviderDenied:
         return _refused('The reply could not be read aloud.', 400)
     text, seconds = body['text'], spoken_seconds(body['text'])
-    composer = audit_sink.records()
-    from workspaces.edition import EditionRefused
-    unavailable = 'The company voice is not available right now. Try again.'
-    try:
-        allowance = _allowance()
-    except EditionRefused:
-        logger.warning('Speech output refused: the edition gives a malformed allowance part.')
-        return _refused(unavailable, 503)
     fields = {'tenant': str(member.organization_id), 'member': str(member.pk), 'endpoint': endpoint['base_url'],
               'model': endpoint['model'], 'voice': endpoint['voice'], 'key_version': endpoint['key']['key_version'],
               'conversation': body['conversation'], 'message': body['message'], 'part': body['part'],
@@ -498,14 +534,12 @@ def speech_speak(request):
               'request': base64.b32encode(os.urandom(10)).decode(),
               # Every record of a part names the same fields; unused ones are None.
               'failure': None, 'audio_bytes': None}
-    try:
-        audit_sink.emit(audit_sink.composed(SPEAK_ACTION, {**fields, 'outcome': 'reserved'}, composer), required=True)
-    except audit_sink.AuditUnavailable:
-        return _refused(unavailable, 503)
-    if allowance is not None and allowance.reserve(member.organization_id, seconds) is not True:
-        audit_sink.emit(audit_sink.composed(SPEAK_ACTION, {**fields, 'outcome': 'refused', 'failure': 'allowance'},
-                                            composer))
-        return _refused("Your company has used today's speech allowance. Read the reply instead.", 429)
+    composer, allowance, refused = _reserve_speech(
+        SPEAK_ACTION, member.organization_id, seconds, fields,
+        unavailable_text='The company voice is not available right now. Try again.',
+        allowance_text="Your company has used today's speech allowance. Read the reply instead.")
+    if refused is not None:
+        return refused
     request_fields = {key: value for key, value in endpoint.items() if key != 'voice'}
     try:
         answer = _registry({'action': 'speak', 'tenant': str(member.organization_id), 'endpoint': request_fields,
@@ -526,3 +560,129 @@ def speech_speak(request):
     audit_sink.emit(audit_sink.composed(SPEAK_ACTION, {**fields, 'outcome': 'succeeded', 'audio_bytes': len(audio)},
                                         composer))
     return HttpResponse(audio, content_type='audio/mpeg')
+
+
+@never_cache
+@require_POST
+def speech_stream_session(request):
+    """Edge-only route that reserves audit and allowance and mints one ephemeral OpenAI Realtime transcription
+    session for `/chat/speech/stream`. Never exposed to browsers (scripts/desktop_edge.py blocks it)."""
+    from django.core import signing
+    from django.http import Http404
+    from workspaces.edition import EditionRefused
+    from workspaces.speech_stream import MAX_STREAM_SECONDS, supports_streaming
+    from . import audit_sink
+    from .views import selected
+    if request.headers.get(EDGE_SPEECH_HEADER) != '1':
+        raise Http404
+    member = selected(request) if request.user.is_authenticated else None
+    if member is None:
+        return _refused('Sign in again to use dictation.', 401)
+    endpoint = dictation_endpoint(member.organization_id)
+    if endpoint is None or not supports_streaming(endpoint):
+        return _refused('Streaming dictation is not available for this company.', 404)
+    try:
+        body = json.loads(request.read(4096) or b'{}')
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or not set(body) <= {'language'}:
+        return _refused('The streaming dictation request was not understood.', 400)
+    language = body.get('language')
+    if language is not None and (type(language) is not str or len(language) != 2 or not language.isalpha()
+                                 or not language.islower()):
+        language = None
+    req_id = base64.b32encode(os.urandom(10)).decode()
+    reserved_seconds = MAX_STREAM_SECONDS
+    fields = {'tenant': str(member.organization_id), 'member': str(member.pk), 'endpoint': endpoint['base_url'],
+              'model': endpoint['model'], 'key_version': endpoint['key']['key_version'],
+              'clip_seconds': reserved_seconds, 'clip_bytes': 0, 'request': req_id,
+              'failure': None, 'text_chars': None}
+    composer, allowance, refused = _reserve_speech(
+        SPEECH_ACTION, member.organization_id, reserved_seconds, fields,
+        unavailable_text='Dictation is not available right now. Try again, or type your message.',
+        allowance_text="Your company has used today's dictation allowance. Type your message instead.")
+    if refused is not None:
+        return refused
+    try:
+        answer = _registry({'action': 'transcribe_session', 'tenant': str(member.organization_id),
+                            'endpoint': endpoint, 'language': language})
+    except (ProviderDenied, OSError, ValueError) as exc:
+        logger.warning('Streaming dictation registry call failed: %s', type(exc).__name__)
+        audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'unknown'}, composer))
+        return _refused(FAILURE_TEXT['unreachable'], PROVIDER_FAILED)
+    if answer['outcome'] != 'succeeded':
+        if allowance is not None and answer['failure'] in NO_CALL:
+            allowance.release(member.organization_id, reserved_seconds)
+        audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'failed', 'failure': answer['failure']},
+                                            composer))
+        return _refused(FAILURE_TEXT[answer['failure']], PROVIDER_FAILED)
+    token = signing.dumps({'t': str(member.organization_id), 'm': str(member.pk), 'r': req_id,
+                           's': reserved_seconds, 'e': endpoint['base_url'], 'mo': endpoint['model'],
+                           'kv': endpoint['key']['key_version']}, salt='speech-stream')
+    return JsonResponse({'client_secret': answer['client_secret'], 'expires_at': answer['expires_at'],
+                         'model': endpoint['model'], 'token': token})
+
+
+@never_cache
+@require_POST
+def speech_stream_finish(request):
+    """Edge-only route that records the final audit outcome and releases unused allowance after a stream ends."""
+    from django.core import signing
+    from django.http import Http404
+    from workspaces.edition import EditionRefused
+    from workspaces.speech_stream import MAX_STREAM_SECONDS
+    from workspaces.speech_transcription import FAILURES, MAX_TEXT_CHARS
+    from . import audit_sink
+    from .views import selected
+    if request.headers.get(EDGE_SPEECH_HEADER) != '1':
+        raise Http404
+    member = selected(request) if request.user.is_authenticated else None
+    if member is None:
+        return _refused('Sign in again to use dictation.', 401)
+    try:
+        body = json.loads(request.read(8192) or b'{}')
+    except ValueError:
+        return _refused('Invalid stream finish payload.', 400)
+    if (not isinstance(body, dict)
+            or not set(body) <= {'token', 'seconds', 'audio_bytes', 'text_chars', 'outcome', 'failure'}
+            or type(body.get('token')) is not str):
+        return _refused('Invalid stream finish payload.', 400)
+    try:
+        claim = signing.loads(body['token'], salt='speech-stream', max_age=MAX_STREAM_SECONDS + 60)
+    except signing.BadSignature:
+        return _refused('Invalid stream finish token.', 400)
+    if claim.get('t') != str(member.organization_id) or claim.get('m') != str(member.pk):
+        return _refused('Invalid stream finish token.', 400)
+    if not _mark_stream_finished(claim['r'], MAX_STREAM_SECONDS + 120):
+        return JsonResponse({'ok': True})
+    reserved = int(claim['s'])
+    raw_seconds = body.get('seconds', 0)
+    if type(raw_seconds) not in (int, float) or not math.isfinite(raw_seconds) or raw_seconds < 0:
+        return _refused('Invalid stream finish payload.', 400)
+    actual_seconds = min(reserved, max(0, math.ceil(raw_seconds)))
+    audio_bytes = body.get('audio_bytes', 0)
+    if type(audio_bytes) is not int or audio_bytes < 0:
+        audio_bytes = 0
+    text_chars = body.get('text_chars')
+    if text_chars is not None and (type(text_chars) is not int or not 0 <= text_chars <= MAX_TEXT_CHARS):
+        text_chars = None
+    outcome = body.get('outcome')
+    if outcome not in ('succeeded', 'failed', 'unknown'):
+        outcome = 'unknown'
+    failure_kind = body.get('failure')
+    if failure_kind is not None and failure_kind not in FAILURES:
+        failure_kind = 'provider-error'
+    unused = max(0, reserved - actual_seconds)
+    if unused > 0:
+        try:
+            allowance = _allowance()
+            if allowance is not None:
+                allowance.release(member.organization_id, unused)
+        except EditionRefused:
+            pass
+    composer = audit_sink.records()
+    fields = {'tenant': claim['t'], 'member': claim['m'], 'endpoint': claim['e'], 'model': claim['mo'],
+              'key_version': claim['kv'], 'clip_seconds': actual_seconds, 'clip_bytes': audio_bytes,
+              'request': claim['r'], 'failure': failure_kind, 'text_chars': text_chars}
+    audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': outcome}, composer))
+    return JsonResponse({'ok': True})

@@ -6,6 +6,7 @@
 import {chatAsset} from './markdown-document';
 import {pauseSeconds, readingStartedAt} from './read-aloud';
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, looksCompleteUtterance} from './speech-endpoint';
+import {type SpeechStreamSession, startSpeechStream, streamingDictationEnabled} from './speech-stream';
 import {setReadingDucked} from './voice-aec';
 
 declare const __VAD_WORKER__: string;
@@ -184,6 +185,8 @@ export type BargeOptions = {
   onPreview?: (text: string) => void;
   /** Called once the interrupted utterance finishes with the encoded 16 kHz mono WAV clip. */
   onClip: (blob: Blob, seconds: number) => void;
+  /** Called directly when real-time streaming STT produces the final transcript without a WAV upload. */
+  onTranscript?: (text: string) => void;
   /** Called if monitoring could not start or ended without a clip (never an error if cancelled). */
   onEnded: () => void;
 };
@@ -212,6 +215,8 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
   let previewSeq = 0;
   let pendingPreviewId = 0;
   let activeWorker: WorkerHandle | null = null;
+  let speechStream: SpeechStreamSession | null = null;
+  let streamPreRoll: Float32Array[] = [];
 
   const requestPreview = (forPause: boolean, now: number) => {
     if (closed || !capturing || finishing || previewInFlight || !activeWorker?.wakeReady) return;
@@ -245,6 +250,33 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
     if (closed || !capturing || finishing) return;
     finishing = true;
     releaseAudio();
+    const activeStream = speechStream;
+    speechStream = null;
+    if (activeStream && activeStream.isHealthy() && options.onTranscript) {
+      void activeStream.commit().then(text => {
+        if (closed) return;
+        if (text && text.trim()) {
+          closed = true;
+          capturing = false;
+          finishing = false;
+          if (activeWorker) {
+            activeWorker.onMessage = activeWorker.onFatal = null;
+            activeWorker.worker.postMessage({type: 'capture-cancel'});
+            activeWorker = null;
+          }
+          options.onTranscript?.(text.trim());
+          return;
+        }
+        if (activeWorker) {
+          activeWorker.worker.postMessage({type: 'capture-stop', maxSamples: options.maxSeconds * SAMPLE_RATE});
+        } else {
+          closed = true;
+          options.onEnded();
+        }
+      });
+      return;
+    }
+    activeStream?.close();
     if (activeWorker) {
       activeWorker.worker.postMessage({type: 'capture-stop', maxSamples: options.maxSeconds * SAMPLE_RATE});
     } else {
@@ -258,6 +290,9 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
     closed = true;
     capturing = false;
     finishing = false;
+    speechStream?.close();
+    speechStream = null;
+    streamPreRoll = [];
     releaseAudio();
     if (activeWorker) {
       activeWorker.onMessage = activeWorker.onFatal = null;
@@ -323,6 +358,20 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
           captureStartedAt = now;
           lastSpeechAt = now;
           activeWorker?.worker.postMessage({type: 'capture-start'});
+          if (streamingDictationEnabled() && options.onTranscript) {
+            const session = startSpeechStream({
+              onText: preview => { if (!closed && capturing && !finishing) options.onPreview?.(preview); },
+              onSegmentComplete: fullText => {
+                if (!closed && capturing && !finishing && Date.now() - lastSpeechAt >= EARLY_PAUSE_MS
+                    && looksCompleteUtterance(fullText)) finishCapture();
+              },
+            });
+            if (session) {
+              speechStream = session;
+              for (const frame of streamPreRoll) session.sendAudio(frame);
+            }
+          }
+          streamPreRoll = [];
           options.onInterrupt();
           tickTimer = window.setInterval(() => {
             if (closed || !capturing || finishing) return;
@@ -341,8 +390,13 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
     const stillSpeaking = msg.neural ? msg.p >= CAPTURE_SPEECH_PROB : msg.rms >= FALLBACK_CAPTURE_RMS;
     if (stillSpeaking) {
       lastSpeechAt = now;
-      if (now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - captureStartedAt >= 400) {
+      if (!(speechStream && speechStream.isHealthy()) && now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - captureStartedAt >= 400) {
         requestPreview(false, now);
+      }
+    } else if (speechStream && speechStream.isHealthy()) {
+      if (now - lastSpeechAt >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
+          && looksCompleteUtterance(speechStream.currentText())) {
+        finishCapture();
       }
     } else if (now - lastSpeechAt >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
         && previewPauseCheckedAt !== lastSpeechAt) {
@@ -396,6 +450,12 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
       if (closed || finishing || !activeWorker) return;
       const frame = event.data;
       if (frame instanceof Float32Array && frame.length > 0) {
+        if (capturing && speechStream && speechStream.isHealthy()) {
+          speechStream.sendAudio(frame);
+        } else if (!capturing && streamingDictationEnabled()) {
+          streamPreRoll.push(frame.slice());
+          if (streamPreRoll.length > 20) streamPreRoll.shift();
+        }
         activeWorker.worker.postMessage({type: 'frame', samples: frame}, [frame.buffer]);
       }
     };

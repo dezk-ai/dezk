@@ -573,12 +573,73 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         async def speech(request, payload):
             sent.append(payload)
             return refusals.pop(0) if refusals else (200, 'audio/mpeg', b'ID3 audio')
-        mount_chat(app, self.coordinator, 'https://chat.test', idle_poll_seconds=.1, attachments=spool, speech=speech)
+        # Fake upstream OpenAI Realtime WebSocket server for `/chat/speech/stream`.
+        upstream_seen, finish_calls, upstream_secrets = [], [], []
+        async def fake_realtime_ws(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for msg in ws:
+                if msg.type == web.WSMsgType.TEXT:
+                    evt = json.loads(msg.data)
+                    upstream_seen.append(evt)
+                    if evt.get('type') == 'input_audio_buffer.append':
+                        await ws.send_json({'type': 'conversation.item.input_audio_transcription.delta',
+                                            'item_id': 'item1', 'delta': 'Open my '})
+                    elif evt.get('type') == 'input_audio_buffer.commit':
+                        await ws.send_json({'type': 'conversation.item.input_audio_transcription.completed',
+                                            'item_id': 'item1', 'transcript': 'Open my calendar.'})
+                        await ws.send_json({'type': 'session.created', 'secret': 'ignored'})
+            return ws
+        rt_app = web.Application()
+        rt_app.router.add_get('/rt', fake_realtime_ws)
+        rt_server = TestServer(rt_app)
+        await rt_server.start_server()
+        self.addAsyncCleanup(rt_server.close)
+        rt_clients = []
+        async def stream_start(request, csrf, payload):
+            return 200, {'client_secret': 'ek_ephemeral_test', 'expires_at': 1800000000, 'token': 'signed-tok'}
+        async def stream_finish(request, csrf, payload):
+            finish_calls.append(payload)
+            return 200, {'ok': True}
+        async def stream_connect(secret):
+            upstream_secrets.append(secret)
+            c = TestClient(rt_server)
+            await c.start_server()
+            rt_clients.append(c)
+            return await c.ws_connect('/rt')
+        async def close_rt_clients():
+            for c in rt_clients:
+                await c.close()
+        self.addAsyncCleanup(close_rt_clients)
+        mount_chat(app, self.coordinator, 'https://chat.test', idle_poll_seconds=.1, attachments=spool, speech=speech,
+                   speech_stream={'start': stream_start, 'finish': stream_finish, 'connect': stream_connect})
         client = TestClient(TestServer(app))
         await client.start_server()
         self.addAsyncCleanup(client.close)
         headers = {'Origin': 'https://chat.test', 'Cookie': 'sessionid=' + self.cookie, 'X-CSRFToken': self.csrf}
         await self.check_speech_parts(client, headers, sent, refusals)
+        # ADR 0305 streaming dictation WebSocket: rejects cross-origin and non-WS GET, relays binary PCM16 + commit.
+        self.assertEqual((await client.get('/chat/speech/stream', headers={'Origin': 'https://chat.test',
+                                                                           'Cookie': 'sessionid=' + self.cookie})).status, 400)
+        self.assertEqual((await client.get('/chat/speech/stream', headers={'Origin': 'https://evil.test',
+                                                                           'Cookie': 'sessionid=' + self.cookie})).status, 403)
+        async with client.ws_connect('/chat/speech/stream', headers={'Origin': 'https://chat.test',
+                                                                      'Cookie': 'sessionid=' + self.cookie}) as bws:
+            self.assertEqual(await bws.receive_json(), {'type': 'ready'})
+            await bws.send_bytes(b'\x01\x00' * 16)
+            self.assertEqual(await bws.receive_json(), {'type': 'delta', 'item_id': 'item1', 'text': 'Open my '})
+            await bws.send_json({'type': 'commit'})
+            self.assertEqual(await bws.receive_json(), {'type': 'completed', 'item_id': 'item1', 'text': 'Open my calendar.'})
+            await bws.close()
+        self.assertEqual(upstream_secrets, ['ek_ephemeral_test'])
+        self.assertEqual([e['type'] for e in upstream_seen], ['input_audio_buffer.append', 'input_audio_buffer.commit'])
+        for _ in range(20):
+            if finish_calls:
+                break
+            await asyncio.sleep(0.02)
+        self.assertEqual(len(finish_calls), 1)
+        self.assertEqual((finish_calls[0]['token'], finish_calls[0]['audio_bytes'], finish_calls[0]['text_chars'],
+                          finish_calls[0]['outcome']), ('signed-tok', 32, len('Open my calendar.'), 'succeeded'))
         # ADR 0295: each delivery writes one read record before its bytes; a refused record sends none.
         delivered, refuse = [], []
         class Audit:
@@ -2336,8 +2397,9 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         client = TestClient(TestServer(edge))
         await client.start_server()
         self.addAsyncCleanup(client.close)
-        # ADR 0305 slice 2: a browser never reaches the provider voice route, with or without the edge's header.
-        for route in ('/chat/api', '/chat/api/submit', '/chat/api/stream', '/chat/api/unknown', '/api/speech/speak'):
+        # ADR 0305 slice 2 + streaming dictation: a browser never reaches edge-only speech routes.
+        for route in ('/chat/api', '/chat/api/submit', '/chat/api/stream', '/chat/api/unknown', '/api/speech/speak',
+                      '/api/speech/stream-session', '/api/speech/stream-finish'):
             response = await client.post(route, json={'text': 'synthetic-private-sentinel'},
                                          headers={'X-Dezk-Speech-Edge': '1'})
             self.assertEqual(response.status, 404)

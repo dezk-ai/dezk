@@ -2484,6 +2484,61 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(input).toHaveValue('Set a timer for five minutes.');
   expect(posts).toHaveLength(postsBeforeVoicePreview + 1);
   await page.locator('#voice-mode-off').click();
+  // 3e) Streaming STT over same-origin /chat/speech/stream streams binary PCM16 frames, shows live server deltas
+  // while still talking, completes via commit with ZERO /api/speech/transcribe uploads, and falls back on error.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.streamSockets = []; w.streamSentBinary = 0; w.streamSentText = [];
+    w.WebSocket = class {
+      static OPEN = 1;
+      readyState = 1; binaryType = 'arraybuffer';
+      url: string; onmessage: any = null; onerror: any = null; onclose: any = null;
+      constructor(url: string) {
+        this.url = url;
+        w.streamSockets.push(this);
+        queueMicrotask(() => this.onmessage?.({data: JSON.stringify({type: 'ready'})}));
+      }
+      send(data: any) {
+        if (data instanceof ArrayBuffer) { w.streamSentBinary += data.byteLength; return; }
+        w.streamSentText.push(String(data));
+        const parsed = JSON.parse(String(data));
+        if (parsed.type === 'commit' && w.streamCommitText) {
+          const text = w.streamCommitText;
+          queueMicrotask(() => this.onmessage?.({data: JSON.stringify({type: 'completed', item_id: 's1', text})}));
+        }
+      }
+      close() { this.readyState = 3; this.onclose?.(); }
+    };
+    w.PlatformChatView.setStreamingDictation(true);
+  });
+  await input.fill('');
+  const postsBeforeStream = posts.length;
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening · pause when you are done');
+  await page.evaluate(() => { (window as any).streamCommitText = 'Check my inbox today.'; (window as any).level = 0.2; });
+  await page.clock.runFor(250);
+  await expect.poll(() => page.evaluate(() => (window as any).streamSockets.length)).toBe(1);
+  expect(await page.evaluate(() => (window as any).streamSockets[0].url)).toBe('wss://chat.test/chat/speech/stream');
+  // Feed one 16 kHz audio frame and emit a live delta while still talking (zero pause).
+  await page.evaluate(() => {
+    const w = window as any;
+    w.workletPort?.onmessage?.({data: new Float32Array(512).fill(0.1)});
+    w.streamSockets[0].onmessage({data: JSON.stringify({type: 'delta', item_id: 's1', text: 'Check my inbox'})});
+  });
+  expect(await page.evaluate(() => (window as any).streamSentBinary)).toBe(768 * 2); // 512 @ 16 kHz -> 768 @ 24 kHz PCM16
+  await expect(status).toContainText('Listening · “Check my inbox”');
+  // Complete the sentence via server delta, then pause 700 ms: finishes early via WS commit with ZERO HTTP uploads.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.streamSockets[0].onmessage({data: JSON.stringify({type: 'delta', item_id: 's1', text: ' today.'})});
+    w.level = 0;
+  });
+  await page.clock.runFor(700);
+  await expect(input).toHaveValue('Check my inbox today.');
+  expect(posts).toHaveLength(postsBeforeStream);
+  expect(await page.evaluate(() => (window as any).streamSentText.some((m: string) => m.includes('"commit"')))).toBe(true);
+  await page.locator('#voice-mode-off').click();
+  await page.evaluate(() => (window as any).PlatformChatView.setStreamingDictation(false));
   await input.fill('/voice wake on'); await input.press('Enter');
   await expect(status).toContainText('Listening for "Hey Dezk"');
   // 4) Revoking mic permission (track.onended), hiding tab, or Turn off stops all tracks and terminates the worker.

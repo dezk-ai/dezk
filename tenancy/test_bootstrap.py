@@ -295,14 +295,14 @@ class BootstrapTests(TestCase):
         save = lambda value, client=self.client: client.post(
             reverse('company-voice-settings'), json.dumps({'browser_voices': value}), content_type='application/json')
         self.assertEqual(voice(), {'browser_voices': 'local_and_online', 'dictation': False,
-                                   'provider_voice': False, 'wake_word': False})
+                                   'provider_voice': False, 'wake_word': False, 'streaming_dictation': False})
         plain = Client()
         plain.force_login(Membership.objects.create(user=User.objects.create_user(username='bob'),
                                                     organization=self.company).user)
         self.assertEqual(save('off', plain).status_code, 404)
         self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice'],
                          {'browser_voices': 'local_and_online', 'dictation': False,
-                          'provider_voice': False, 'wake_word': False})
+                          'provider_voice': False, 'wake_word': False, 'streaming_dictation': False})
         self.assertIn('voice', self.bootstrap()[1]['snapshots'])
         self.assertEqual(save('everything').status_code, 400)
         for value in ('local_only', 'off', 'local_and_online', 'off'):
@@ -310,7 +310,8 @@ class BootstrapTests(TestCase):
                 response = save(value)
                 self.assertEqual((response.status_code, response.json()['browser_voices']), (200, value))
                 self.assertEqual(voice(), {'browser_voices': value, 'dictation': False,
-                                           'provider_voice': False, 'wake_word': False})
+                                           'provider_voice': False, 'wake_word': False,
+                                           'streaming_dictation': False})
         from .voice_settings import browser_voices
         self.assertEqual(browser_voices(self.stranger.organization_id), 'local_and_online')
         self.check_dictation(plain, voice)
@@ -373,13 +374,16 @@ class BootstrapTests(TestCase):
             # An OpenAI-compatible server keeps its path prefix, as Groq's documented URL needs.
             response = dictation(True, str(keys['openai'].pk), 'https://api.groq.com/openai/v1', 'whisper-large-v3')
             self.assertEqual((response.status_code, response.json()['base_url']), (200, 'https://api.groq.com/openai/v1'))
+            self.assertEqual(voice()['streaming_dictation'], False)
             response = dictation(True, str(keys['openai-api'].pk), 'https://ignored.example.com', 'gpt-4o-mini-transcribe')
             self.assertEqual((response.status_code, response.json()['base_url'], response.json()['working']),
                              (200, OPENAI_API_BASE, True))
             self.assertEqual(voice()['dictation'], True)
             self.assertEqual(voice()['wake_word'], True)
+            self.assertEqual(voice()['streaming_dictation'], True)
             self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice']['dictation'], True)
             self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice']['wake_word'], True)
+            self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice']['streaming_dictation'], True)
             # ADR 0312: an administrator can disable wake-word standby for the company, and re-allow it.
             self.assertEqual(settings_of(wake_word='yes').status_code, 400)
             self.assertEqual(plain.post(reverse('company-voice-settings'), json.dumps({'wake_word': False}),

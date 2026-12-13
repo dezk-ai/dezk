@@ -885,6 +885,50 @@ class RegistryTestActionTests(TestCase):
         self.assertEqual(len(Speech.posts), posts)
         self.assertGreater(core.peer_request_limit(1001), 4 * MAX_CLIP_BYTES // 3)
         self.assertIsNone(core.peer_request_limit(0))
+        # ADR 0305 streaming dictation: OpenAI Realtime session minting + sanitized event parsing.
+        from .speech_stream import (mint_session, parse_upstream_event, session_answer_checked,
+                                    session_request_checked, supports_streaming)
+        openai_ep = {'provider': 'openai-api', 'base_url': 'https://api.openai.com',
+                     'model': 'gpt-4o-mini-transcribe', 'key': KEY}
+        self.assertTrue(supports_streaming(openai_ep))
+        self.assertFalse(supports_streaming(endpoint))
+        self.assertFalse(supports_streaming({**openai_ep, 'model': 'custom-asr'}))
+        self.assertEqual(session_request_checked({'action': 'transcribe_session', 'tenant': self.tenant,
+                                                  'endpoint': openai_ep, 'language': 'en'}), (openai_ep, 'en'))
+        with self.assertRaises(ProviderDenied):
+            session_request_checked({'action': 'transcribe_session', 'tenant': self.tenant,
+                                     'endpoint': endpoint, 'language': None})
+        Speech.answers.append((200, b'{"client_secret": {"value": "ek_live_secret_123", "expires_at": 1800000000}}'))
+        local_ep = {'provider': 'openai', 'base_url': f'http://127.0.0.1:{server.server_port}',
+                    'model': 'gpt-4o-mini-transcribe', 'key': KEY}
+        minted = mint_session(local_ep, 'en', 'sk-speech-company')
+        self.assertEqual(session_answer_checked(minted),
+                         {'outcome': 'succeeded', 'client_secret': 'ek_live_secret_123', 'expires_at': 1800000000})
+        self.assertEqual(Speech.posts[-1][0], '/v1/realtime/transcription_sessions')
+        self.assertEqual(Speech.posts[-1][1], 'Bearer sk-speech-company')
+        self.assertEqual(json.loads(Speech.posts[-1][2])['input_audio_transcription'],
+                         {'model': 'gpt-4o-mini-transcribe', 'language': 'en'})
+        custody_api = FakeModelKeyCustody(self.tenant, KEY, 'sk-openai-live', provider='openai-api')
+        self.addCleanup(custody_api.close)
+        seen_mint = []
+        stream_core = ModelSelectionRegistry(
+            lambda tenant, subject: None, allowed_uid=0, tester_uid=1001,
+            credential=lambda tenant, key, **options: resolved_credential(
+                custody_api.resolve, tenant, key, **options),
+            mint_speech_session=lambda ep, lang, sec: (seen_mint.append((ep, lang, sec)),
+                                                       {'outcome': 'succeeded', 'client_secret': 'ek_tok', 'expires_at': 99})[1])
+        self.assertEqual(stream_core.handle({'action': 'transcribe_session', 'tenant': self.tenant,
+                                             'endpoint': openai_ep, 'language': None}, 1001),
+                         {'outcome': 'succeeded', 'client_secret': 'ek_tok', 'expires_at': 99})
+        self.assertEqual(seen_mint[-1][2], 'sk-openai-live')
+        self.assertEqual(parse_upstream_event('{"type":"conversation.item.input_audio_transcription.delta","item_id":"i1","delta":"Check "}'),
+                         {'type': 'delta', 'item_id': 'i1', 'text': 'Check '})
+        self.assertEqual(parse_upstream_event('{"type":"conversation.item.input_audio_transcription.completed","item_id":"i1","transcript":" Check my mail. "}'),
+                         {'type': 'completed', 'item_id': 'i1', 'text': 'Check my mail.'})
+        err_evt = parse_upstream_event('{"type":"error","error":{"message":"secret sk-123"}}')
+        self.assertEqual(err_evt['type'], 'error')
+        self.assertNotIn('sk-123', err_evt['error'])
+        self.assertIsNone(parse_upstream_event('{"type":"session.created","session":{"secret":"ek_x"}}'))
 
 
     def check_speech_output(self, core, custody, endpoint, Speech):

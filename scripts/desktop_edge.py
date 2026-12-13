@@ -78,6 +78,8 @@ SPEECH_TIMEOUT = 50
 # ADR 0305 slice 2: the provider voice route of the web application. Only the chat edge's `/chat/speech` sends to it
 # (speech_sender), with the reply text that the edge read; the proxy below refuses it from a browser.
 SPEAK_PATH = '/api/speech/speak'
+STREAM_SESSION_PATH = '/api/speech/stream-session'
+STREAM_FINISH_PATH = '/api/speech/stream-finish'
 # tenancy.voice_settings.EDGE_SPEECH_HEADER: no browser copy passes the proxy's header allow list.
 SPEAK_HEADER = 'X-Dezk-Speech-Edge'
 # The MP3 audio of one part (workspaces.speech_output.MAX_AUDIO_BYTES) or a JSON refusal.
@@ -162,6 +164,30 @@ def _loopback(django_url):
         raise ValueError('The controlled shell backend must be loopback HTTP.')
 
 
+async def _edge_speech_post(django_url, path, request, payload, *, accept, limit, timeout_seconds,
+                            trusted_client_header, csrf=None):
+    """Single bounded loopback POST from the chat edge to a Django edge-only speech route."""
+    headers = {key: request.headers[key] for key in ('Cookie', 'Origin', 'Referer', 'X-CSRFToken')
+               if key in request.headers}
+    if csrf is not None:
+        headers['X-CSRFToken'] = csrf
+    headers.update({'Host': request.host, 'X-Forwarded-Proto': 'https', 'Content-Type': 'application/json',
+                    'Accept': accept, SPEAK_HEADER: '1'})
+    client = edge_client_address(request.remote or '', request.headers, trusted_client_header)
+    if client:
+        headers[CLIENT_ADDRESS_HEADER] = client
+    timeout = ClientTimeout(total=timeout_seconds, sock_connect=min(10, timeout_seconds), sock_read=timeout_seconds)
+    async with ClientSession(timeout=timeout, cookie_jar=DummyCookieJar()) as session:
+        async with session.post(django_url.rstrip('/') + path, headers=headers, data=json.dumps(payload),
+                                allow_redirects=False) as upstream:
+            content = bytearray()
+            async for chunk in upstream.content.iter_chunked(min(65536, max(4096, limit))):
+                content.extend(chunk)
+                if len(content) > limit:
+                    raise OSError('The speech answer passed its bound.')
+            return upstream.status, upstream.headers.get('Content-Type', '').split(';')[0].strip(), bytes(content)
+
+
 def speech_sender(django_url, *, trusted_client_header=None):
     """ADR 0305 slice 2: the ``speech`` call of ``workspaces.chat_service.mount_chat``. It sends one part of a reply's
     speech text, which the chat edge read from the member's own conversation, to the web application's provider
@@ -172,24 +198,36 @@ def speech_sender(django_url, *, trusted_client_header=None):
         dezk_env.get(CLIENT_ADDRESS_SETTING, '') if trusted_client_header is None else trusted_client_header)
 
     async def send(request, payload):
-        headers = {key: request.headers[key] for key in ('Cookie', 'Origin', 'Referer', 'X-CSRFToken')
-                   if key in request.headers}
-        headers.update({'Host': request.host, 'X-Forwarded-Proto': 'https', 'Content-Type': 'application/json',
-                        'Accept': 'audio/mpeg', SPEAK_HEADER: '1'})
-        client = edge_client_address(request.remote or '', request.headers, trusted_client_header)
-        if client:
-            headers[CLIENT_ADDRESS_HEADER] = client
-        timeout = ClientTimeout(total=SPEECH_TIMEOUT, sock_connect=10, sock_read=SPEECH_TIMEOUT)
-        async with ClientSession(timeout=timeout, cookie_jar=DummyCookieJar()) as session:
-            async with session.post(django_url.rstrip('/') + SPEAK_PATH, headers=headers, data=json.dumps(payload),
-                                    allow_redirects=False) as upstream:
-                content = bytearray()
-                async for chunk in upstream.content.iter_chunked(65536):
-                    content.extend(chunk)
-                    if len(content) > SPEAK_RESPONSE_LIMIT:
-                        raise OSError('The speech answer passed its bound.')
-                return upstream.status, upstream.headers.get('Content-Type', '').split(';')[0].strip(), bytes(content)
+        return await _edge_speech_post(django_url, SPEAK_PATH, request, payload, accept='audio/mpeg',
+                                       limit=SPEAK_RESPONSE_LIMIT, timeout_seconds=SPEECH_TIMEOUT,
+                                       trusted_client_header=trusted_client_header)
     return send
+
+
+def speech_stream_opener(django_url, *, trusted_client_header=None):
+    """ADR 0305 streaming dictation: edge-to-Django helpers for `/chat/speech/stream` to mint one ephemeral OpenAI
+    Realtime transcription session and report its final duration and outcome when the WebSocket closes."""
+    _loopback(django_url)
+    trusted_client_header = trusted_client_address_header(
+        dezk_env.get(CLIENT_ADDRESS_SETTING, '') if trusted_client_header is None else trusted_client_header)
+
+    async def post_json(path, request, csrf, payload):
+        status, _, content = await _edge_speech_post(django_url, path, request, payload, accept='application/json',
+                                                     limit=32768, timeout_seconds=15,
+                                                     trusted_client_header=trusted_client_header, csrf=csrf)
+        try:
+            data = json.loads(content.decode('utf-8')) if content else {}
+        except (ValueError, UnicodeError):
+            data = {}
+        return status, data if isinstance(data, dict) else {}
+
+    async def start(request, csrf, payload):
+        return await post_json(STREAM_SESSION_PATH, request, csrf, payload)
+
+    async def finish(request, csrf, payload):
+        return await post_json(STREAM_FINISH_PATH, request, csrf, payload)
+
+    return {'start': start, 'finish': finish}
 
 
 def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, trusted_client_header=None):
@@ -239,7 +277,8 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
 
     async def forward(request):
         if (request.path.startswith('/desktop/api/') or request.path.startswith('/chat/api')
-                or request.path == '/desktop/ws' or request.headers.get('Upgrade') or request.path == SPEAK_PATH):
+                or request.path == '/desktop/ws' or request.headers.get('Upgrade')
+                or request.path in (SPEAK_PATH, STREAM_SESSION_PATH, STREAM_FINISH_PATH)):
             raise web.HTTPNotFound()
         body = await bounded_body(request, routes.upload_limits)
         allowed = ('Content-Type', 'Cookie', 'Origin', 'Referer', 'X-CSRFToken', 'Accept')
