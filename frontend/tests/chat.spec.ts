@@ -2317,8 +2317,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(35_000);
   expect(posts).toHaveLength(postsBeforeWake);
   await expect(status).toContainText('Listening for "Hey Dezk"');
-  // 1b) Ordinary phrases like "Okay, does...", "Okay, test...", and "Hey, does..." stay in standby without false-waking.
-  for (const nonWake of ['Okay, does the meeting start at 3?', 'Okay, test the build', 'Hey, does it work?']) {
+  // 1b) Ordinary phrases like "Okay, does...", "Okay, test...", "A test...", and "Hey, does..." stay in standby without false-waking.
+  for (const nonWake of ['Okay, does the meeting start at 3?', 'Okay, test the build', 'A test of the build', 'Hey, does it work?']) {
     await page.evaluate(text => {
       const w = window as any; w.wakeNextText = text;
       for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
@@ -2332,7 +2332,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(cmdNotice).toContainText('last heard "Hey, does it work?"');
   expect(posts).toHaveLength(postsBeforeWake);
   // 2) Speaking only "Hey Dezk" (plain, punctuated, or with a short leading filler) with no follow-up command times out cleanly without calling /api/speech/transcribe.
-  for (const wakeOnly of ['Hey desk.', 'Hey. Desk.', 'Um, hey desk.', 'So, hey desk.', 'Hey, Beth.']) {
+  for (const wakeOnly of ['Hey desk.', 'Hey. Desk.', 'A desk.', 'Um, hey desk.', 'So, hey desk.']) {
     await page.evaluate(text => {
       const w = window as any; w.wakeNextText = text; w.cueTones = [];
       for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
@@ -2380,9 +2380,9 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(cmdNotice).toContainText('Wake phrase set to "Hey café-1"');
   await expect(status).toContainText('Listening for "Hey café-1"');
   await input.fill('');
-  answers.push({status: 200, body: {text: 'Hey, café-1, open my notes'}});
+  answers.push({status: 200, body: {text: 'A café-1, open my notes'}});
   await page.evaluate(() => {
-    const w = window as any; w.vadMessages = []; w.wakeNextText = 'Hey, café-1, open my notes';
+    const w = window as any; w.vadMessages = []; w.wakeNextText = 'A café-1, open my notes';
     for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
   });
   await page.clock.runFor(600);

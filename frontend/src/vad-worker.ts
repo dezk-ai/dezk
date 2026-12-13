@@ -8,7 +8,7 @@ import * as ort from 'onnxruntime-web/wasm';
 const SAMPLE_RATE = 16000;
 const CONTEXT_SAMPLES = 64;
 const PREROLL_FRAMES = 20; // 20 * 32 ms = 640 ms
-const WAKE_PREROLL_FRAMES = 12; // 12 * 32 ms = 384 ms pre-roll before VAD speech onset so soft "H" in "Hey" is kept
+const WAKE_PREROLL_FRAMES = 16; // 16 * 32 ms = 512 ms pre-roll before VAD speech onset so soft "H" in "Hey" is kept
 const WAKE_POSTROLL_FRAMES = 7; // 7 * 32 ms = 224 ms tail after last speech frame so quiet trailing "sk" is kept
 const WAKE_SILENCE_RESET_FRAMES = 60; // 60 * 32 ms = 1.92 s trailing silence resets onset state after wake-check/handoff
 const WAKE_MAX_FRAMES = 128; // 128 * 32 ms = 4.10 s max speech burst for local wake check
@@ -24,7 +24,8 @@ const MOONSHINE_EOS = 2;
 const MOONSHINE_MAX_TOKENS = 16;
 const MOONSHINE_PREVIEW_MAX_TOKENS = 32;
 const PREVIEW_MAX_FRAMES = 160; // 160 * 32 ms = 5.12 s trailing capture window for live preview & endpointing
-const MAX_PENDING_FRAMES = 96; // cap queued frames (~3 s) so slow model init or busy CPU never builds unbounded lag
+const MAX_PENDING_FRAMES = 96; // cap queued standby frames (~3 s) so slow model init or busy CPU never builds unbounded lag
+const MAX_CAPTURE_PENDING_FRAMES = 3840; // hard ceiling (~120 s, matching MAX_SECONDS) so stalled capture cannot grow memory unboundedly
 const FRAME_DRAIN_SLICE = 16; // yield back to control commands on queue every 16 frames (~512 ms) so wake-check never starves
 
 type InitMessage = {type: 'init'; baseUrl: string};
@@ -497,8 +498,9 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
   if (message.type === 'frame') {
     const epoch = captureEpoch;
     pendingFrames.push({samples: message.samples, epoch});
-    if (!capturing && pendingFrames.length > MAX_PENDING_FRAMES) {
-      pendingFrames.splice(0, pendingFrames.length - MAX_PENDING_FRAMES);
+    const cap = capturing ? MAX_CAPTURE_PENDING_FRAMES : MAX_PENDING_FRAMES;
+    if (pendingFrames.length > cap) {
+      pendingFrames.splice(0, pendingFrames.length - cap);
     }
     scheduleFrameDrain(epoch);
     return;
