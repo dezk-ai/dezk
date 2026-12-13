@@ -675,6 +675,7 @@ class SpeechReservation(models.Model):
     tenant = models.UUIDField()
     day = models.DateField()
     seconds = models.PositiveIntegerField()
+    consumed = models.BooleanField(default=False, db_default=False)
     expires_at = models.DateTimeField(db_index=True)
 
     class Meta:

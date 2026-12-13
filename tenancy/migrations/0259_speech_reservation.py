@@ -17,6 +17,7 @@ class Migration(migrations.Migration):
                 ('tenant', models.UUIDField()),
                 ('day', models.DateField()),
                 ('seconds', models.PositiveIntegerField()),
+                ('consumed', models.BooleanField(db_default=False, default=False)),
                 ('expires_at', models.DateTimeField(db_index=True)),
             ],
         ),

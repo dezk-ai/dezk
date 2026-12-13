@@ -28,6 +28,7 @@ import math
 import os
 import threading
 import time
+from datetime import date, datetime, timezone
 from typing import Protocol
 
 from django.contrib.auth.decorators import login_required
@@ -400,6 +401,13 @@ def _mark_stream_finished(req_id, ttl):
         return True
 
 
+def _has_stream_allowance(allowance) -> bool:
+    """True only when an edition implements both halves of the atomic streaming reservation contract."""
+    return (allowance is not None
+            and callable(getattr(allowance, 'reserve_stream', None))
+            and callable(getattr(allowance, 'release_stream', None)))
+
+
 def _reserve_speech(action, org_id, seconds, fields, *, unavailable_text, allowance_text,
                     request_id=None, ttl_seconds=None):
     """Fail-closed audit and daily-allowance reservation shared by batch dictation, TTS, and streaming dictation.
@@ -418,9 +426,8 @@ def _reserve_speech(action, org_id, seconds, fields, *, unavailable_text, allowa
     except audit_sink.AuditUnavailable:
         return None, None, _refused(unavailable_text, 503)
     if allowance is not None:
-        reserve_stream = getattr(allowance, 'reserve_stream', None) if request_id else None
-        admitted = (reserve_stream(org_id, seconds, request_id, ttl_seconds)
-                    if callable(reserve_stream) else allowance.reserve(org_id, seconds))
+        admitted = (allowance.reserve_stream(org_id, seconds, request_id, ttl_seconds)
+                    if request_id and _has_stream_allowance(allowance) else allowance.reserve(org_id, seconds))
         if admitted is not True:
             audit_sink.emit(audit_sink.composed(action, {**fields, 'outcome': 'refused', 'failure': 'allowance'},
                                                 composer))
@@ -620,16 +627,23 @@ def speech_stream_session(request):
         return _refused(FAILURE_TEXT['unreachable'], PROVIDER_FAILED)
     if answer['outcome'] != 'succeeded':
         if allowance is not None:
-            release_stream = getattr(allowance, 'release_stream', None)
-            if callable(release_stream):
-                release_stream(member.organization_id, req_id, reserved_seconds)
+            if _has_stream_allowance(allowance):
+                released = allowance.release_stream(member.organization_id, req_id, reserved_seconds)
+                if released != 'consumed':
+                    logger.warning('Streaming dictation session rollback did not consume reservation %s (%s).',
+                                   req_id, released)
             else:
                 allowance.release(member.organization_id, reserved_seconds)
         audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'failed', 'failure': answer['failure']},
                                             composer))
         return _refused(FAILURE_TEXT[answer['failure']], PROVIDER_FAILED)
+    day_fn = getattr(allowance, 'reservation_day', None) if allowance is not None else None
+    reserved_day = day_fn() if callable(day_fn) else None
+    if not isinstance(reserved_day, date) or isinstance(reserved_day, datetime):
+        reserved_day = datetime.now(timezone.utc).date()
     token = signing.dumps({'t': str(member.organization_id), 'm': str(member.pk), 'r': req_id,
-                           's': reserved_seconds, 'e': endpoint['base_url'], 'mo': endpoint['model'],
+                           's': reserved_seconds, 'd': reserved_day.isoformat(),
+                           'e': endpoint['base_url'], 'mo': endpoint['model'],
                            'kv': endpoint['key']['key_version']}, salt='speech-stream')
     return JsonResponse({'client_secret': answer['client_secret'], 'expires_at': answer['expires_at'],
                          'model': endpoint['model'], 'token': token})
@@ -690,12 +704,23 @@ def speech_stream_finish(request):
     except EditionRefused:
         allowance = None
     if allowance is not None:
-        release_stream = getattr(allowance, 'release_stream', None)
-        if callable(release_stream):
-            if release_stream(member.organization_id, claim['r'], unused) is False:
+        if _has_stream_allowance(allowance):
+            state = allowance.release_stream(member.organization_id, claim['r'], unused)
+            if state == 'duplicate':
                 return JsonResponse({'ok': True})
         elif unused > 0:
-            allowance.release(member.organization_id, unused)
+            raw_day = claim.get('d')
+            reserved_day = None
+            if type(raw_day) is str:
+                try:
+                    reserved_day = date.fromisoformat(raw_day)
+                except ValueError:
+                    reserved_day = None
+            release_day = getattr(allowance, 'release_day', None)
+            if callable(release_day) and reserved_day is not None:
+                release_day(member.organization_id, unused, reserved_day)
+            else:
+                allowance.release(member.organization_id, unused)
     composer = audit_sink.records()
     fields = {'tenant': claim['t'], 'member': claim['m'], 'endpoint': claim['e'], 'model': claim['mo'],
               'key_version': claim['kv'], 'clip_seconds': actual_seconds, 'clip_bytes': audio_bytes,
