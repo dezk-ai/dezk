@@ -151,8 +151,10 @@ def _extension_section(tenant, subjects, now):
 # Legacy ADR 0159 metadata remains for explicit publisher calls outside the
 # change driver. Driven work uses publisher-owned FingerprintSweep evidence.
 # The database poll fallback checks every source and does not use this metadata.
-_checked = {}  # retained publication check metadata for legacy callers
-_published = {}  # binding -> Held: the direct publisher's last full build
+checked_publications = {}  # retained publication check metadata for legacy callers
+published_documents = {}  # binding -> Held: the direct publisher's last full build
+_checked = checked_publications
+_published = published_documents
 
 
 def _sources(tenant, since):

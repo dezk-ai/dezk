@@ -26,20 +26,29 @@ class QuotaExhausted(ProviderDenied):
     """The admitted subject has exhausted the connector's local provider quota."""
 
 
-def _uuid(value, what):
+def checked_uuid(value, what):
     return canonical_uuid(value, ProviderDenied, f"Invalid connector {what}.")
 
 
-def _owner(value):
+_uuid = checked_uuid
+
+
+def checked_owner(value):
     return workspace_owner(value, ProviderDenied, "Invalid connector owner.")
 
 
-def _grant(value):
+_owner = checked_owner
+
+
+def checked_grant(value):
     if not isinstance(value, dict) or set(value) != {"handle", "grant_version"}:
         raise ProviderDenied("Invalid connector grant.")
     if type(value["grant_version"]) is not int or value["grant_version"] < 1:
         raise ProviderDenied("Invalid connector grant.")
     return {"handle": _uuid(value["handle"], "grant"), "grant_version": value["grant_version"]}
+
+
+_grant = checked_grant
 
 
 class QuotaLedger:

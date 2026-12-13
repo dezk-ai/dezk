@@ -52,7 +52,7 @@ def checked_models(models):
     return models
 
 
-def _evidence(value):
+def checked_evidence(value):
     if (type(value) is not dict or set(value) != EVIDENCE_FIELDS
             or type(value['profile']) is not str or not PROFILE.fullmatch(value['profile'])
             or type(value['report_sha256']) is not str or not SHA256.fullmatch(value['report_sha256'])
@@ -65,6 +65,9 @@ def _evidence(value):
             or value['result'] != 'passed' or type(value['checked_at']) is not str
             or not 1 <= len(value['checked_at']) <= 40):
         raise ValidationError('Invalid skill verification evidence.')
+
+
+_evidence = checked_evidence
 
 
 def validate_platform_skill(record):
@@ -95,9 +98,12 @@ def validate_platform_skill(record):
         raise ValidationError('This revision needs a safe scan.')
 
 
-def _record_action(operator, reason, action, record, *, history):
+def record_action(operator, reason, action, record, *, history):
     history(action=action, organization=None, operator=operator, reason=reason,
             detail={'skill': record.name, 'revision': record.revision, 'digest': record.digest, 'state': record.state})
+
+
+_record_action = record_action
 
 
 def create_candidate(*, operator, reason, bundle):
@@ -129,7 +135,7 @@ def publish(*, operator, reason, skill_id):
                        after=PlatformSkill.State.PUBLISHED)
 
 
-def _transition(*, operator, reason, skill_id, before, after):
+def transition_skill(*, operator, reason, skill_id, before, after):
     operator_account(operator)
     reason = checked_reason(reason)
     try:
@@ -146,3 +152,6 @@ def _transition(*, operator, reason, skill_id, before, after):
         record.save(update_fields=['state'])
         _record_action(operator, reason, f'platform_skill.{after}', record, history=history)
     return record
+
+
+_transition = transition_skill

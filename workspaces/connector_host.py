@@ -71,13 +71,16 @@ WEB_SEARCH_FIELDS = {'provider', 'socket', 'audit', 'custody', 'authority', 'quo
                      'searxng'}
 
 
-def _socket(value, what):
+def checked_socket(value, what):
     if not isinstance(value, str) or not value:
         raise ProviderDenied(f'Invalid connector {what} socket.')
     return value
 
 
-def _uuid(value, what):
+_socket = checked_socket
+
+
+def checked_uuid(value, what):
     try:
         if not isinstance(value, str) or str(UUID(value)) != value:
             raise ValueError
@@ -86,10 +89,16 @@ def _uuid(value, what):
     return value
 
 
-def _owner(value):
+_uuid = checked_uuid
+
+
+def checked_owner(value):
     if not isinstance(value, dict) or set(value) != {'tenant', 'subject', 'workspace'}:
         raise ProviderDenied('Invalid connector authority owner.')
     return {key: _uuid(value[key], 'owner') for key in ('tenant', 'subject', 'workspace')}
+
+
+_owner = checked_owner
 
 
 class ConnectorAuthority:
@@ -216,7 +225,7 @@ def authority_callbacks(socket_path):
 BOOKKEEPING_REFUSAL = 'Connector bookkeeping database required.'
 
 
-def _bookkeeping(quota, call_log_path, factory, resources):
+def open_bookkeeping(quota, call_log_path, factory, resources):
     """The provider's quota ledger and call log on its PostgreSQL bookkeeping database.
 
     ADR 0198: without that database the service refuses; it never falls back to SQLite.
@@ -232,6 +241,9 @@ def _bookkeeping(quota, call_log_path, factory, resources):
         call_log = ConnectorCallLog.from_records(factory.open_backend())
         resources.callback(call_log.close)
     return ledger, call_log
+
+
+_bookkeeping = open_bookkeeping
 
 
 def build_service(config, *, initialize=False, transport=None, recovery=None, writes=None, bookkeeping_factory=None,

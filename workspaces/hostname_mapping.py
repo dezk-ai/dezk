@@ -142,7 +142,7 @@ def _upstream(value):
     return str(address)
 
 
-def _observed(value, hostname):
+def checked_observation(value, hostname):
     """The checks of a trusted resolver observation that do not depend on its address set: its schema, its
     hostname, its CNAME chain, the bound of its address list and its TTL. Gives the aliases, the raw addresses and
     the TTL; the caller checks the address set (:func:`_observation`)."""
@@ -174,7 +174,10 @@ def _observed(value, hostname):
     return normalized_aliases, list(addresses), ttl
 
 
-def _normalized_observation(hostname, aliases, addresses, ttl):
+_observed = checked_observation
+
+
+def normalized_observation(hostname, aliases, addresses, ttl):
     """The normalized observation of a mapping from checked parts."""
     return {
         "schema": SCHEMA,
@@ -183,6 +186,9 @@ def _normalized_observation(hostname, aliases, addresses, ttl):
         "addresses": addresses,
         "ttl": min(ttl, TTL_CEILING),
     }
+
+
+_normalized_observation = normalized_observation
 
 
 def _sorted_upstreams(addresses):
@@ -200,7 +206,7 @@ def _observation(value, hostname):
     return _normalized_observation(hostname, aliases, _sorted_upstreams(addresses), ttl)
 
 
-def _mapping_authority(policy, binding_store, observation, *, owner, generation, window, protocol, port, now):
+def mapping_authority(policy, binding_store, observation, *, owner, generation, window, protocol, port, now):
     """The current host authority of one mapping: the exact binding and an allow decision for the observed name.
     Gives ``(binding, decision, hostname, now)``; anything else refuses (``HostnameMappingDenied``)."""
     now = _integer(now, "mapping time")
@@ -228,8 +234,11 @@ def _mapping_authority(policy, binding_store, observation, *, owner, generation,
     return binding, decision, hostname, now
 
 
-def _mapping_body(binding, decision, hostname, normalized, *, synthetic_ipv4, synthetic_ipv6, now,
-                  synthetic_ipv4_network, synthetic_ipv6_network):
+_mapping_authority = mapping_authority
+
+
+def mapping_body(binding, decision, hostname, normalized, *, synthetic_ipv4, synthetic_ipv6, now,
+                 synthetic_ipv4_network, synthetic_ipv6_network):
     """One mapping from its authority (:func:`_mapping_authority`) and a normalized observation."""
     ipv4_network = _network(synthetic_ipv4_network, 4)
     ipv6_network = _network(synthetic_ipv6_network, 6)
@@ -262,6 +271,9 @@ def _mapping_body(binding, decision, hostname, normalized, *, synthetic_ipv4, sy
     return {**body, "mapping_digest": _digest(body)}
 
 
+_mapping_body = mapping_body
+
+
 def create_mapping(policy, binding_store, observation, *, owner, generation, window,
                    protocol, port, synthetic_ipv4, synthetic_ipv6, now,
                    synthetic_ipv4_network=DEFAULT_SYNTHETIC_IPV4,
@@ -275,7 +287,7 @@ def create_mapping(policy, binding_store, observation, *, owner, generation, win
                          synthetic_ipv4_network=synthetic_ipv4_network, synthetic_ipv6_network=synthetic_ipv6_network)
 
 
-def _checked_mapping(value):
+def checked_mapping(value):
     if (not isinstance(value, dict)
             or set(value) != MAPPING_FIELDS | {"mapping_digest"}):
         raise HostnameMappingError("Invalid stored hostname mapping schema.")
@@ -287,6 +299,9 @@ def _checked_mapping(value):
                                   body["policy_expires_at"])):
         raise HostnameMappingError("Stored hostname mapping expiry mismatch.")
     return body
+
+
+_checked_mapping = checked_mapping
 
 
 class HostnameMappingStore:

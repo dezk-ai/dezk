@@ -367,7 +367,7 @@ def _checked_connection(value):
     return body
 
 
-def _connection_body(value):
+def connection_body(value):
     """The checked body of a stored connection; its upstream set may be empty, which :func:`_checked_connection`
     refuses and a connection store of an extension may admit (``checked``)."""
     if (not isinstance(value, dict)
@@ -427,6 +427,9 @@ def _connection_body(value):
     else:
         raise HostnameConnectionError("Invalid connection state.")
     return body
+
+
+_connection_body = connection_body
 
 
 def _terminal(connection, outcome, at):
@@ -732,9 +735,10 @@ class HostnameGatewayUncertain(HostnameGatewayError):
     """A dial attempt has a durable uncertain terminal outcome."""
 
 
-_canonical, _digest, _uuid, _integer, _owner, _hex = validators(
+_canonical, _digest, gateway_uuid, _integer, _owner, _hex = validators(
     HostnameGatewayError, "Invalid hostname gateway encoding.", maximum=MAX_GATEWAY_BYTES,
     oversized="Hostname gateway record exceeds its size limit.", owner="Invalid hostname gateway owner.")
+_uuid = gateway_uuid
 
 
 def _dial_request(attempt):
@@ -760,7 +764,7 @@ def _checked_attempt(value):
     return body
 
 
-def _attempt_body(value):
+def attempt_body(value):
     """The checked body of a stored gateway attempt; its upstream address may be None, which
     :func:`_checked_attempt` refuses and a coordinator of an extension may admit (``checked_attempt``)."""
     if not isinstance(value, dict) or set(value) != ATTEMPT_FIELDS | {"attempt_digest"}:
@@ -824,6 +828,9 @@ def _attempt_body(value):
     else:
         raise HostnameGatewayError("Invalid gateway attempt state.")
     return body
+
+
+_attempt_body = attempt_body
 
 
 def _record(body):

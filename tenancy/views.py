@@ -806,13 +806,16 @@ def sign_out(request):
     return cleared(redirect(reverse('login') + '?reason=signed-out'))
 
 
-def _enrollment_denied_page(request):
+def enrollment_denied_page(request):
     return render(request, 'tenancy/enrollment_denied.html', {
         'auth_snapshot': {
             'mode': 'invitation-unavailable',
             'loginUrl': reverse('login'),
         },
     }, status=403)
+
+
+_enrollment_denied_page = enrollment_denied_page
 
 
 _display = display_name
@@ -881,7 +884,7 @@ def _computer_size_context(member):
             'applies': APPLIES}
 
 
-def _people_editor(request, capability=C.PEOPLE):
+def people_editor(request, capability=C.PEOPLE):
     """The People tab's writer: an active member of the selected company who
     holds ``capability``. Everyone else sees nothing there."""
     member = selected(request)
@@ -890,7 +893,10 @@ def _people_editor(request, capability=C.PEOPLE):
     return member
 
 
-def _people_locked_actor(actor, capability=C.PEOPLE):
+_people_editor = people_editor
+
+
+def people_locked_actor(actor, capability=C.PEOPLE):
     """Serialize membership edits per company and recheck the acting admin."""
     from .models import Organization
     Organization.objects.select_for_update().get(pk=actor.organization_id)
@@ -904,10 +910,16 @@ def _people_locked_actor(actor, capability=C.PEOPLE):
         raise Http404
 
 
-def _people_done(request, text):
+_people_locked_actor = people_locked_actor
+
+
+def people_done(request, text):
     request.session['settings_notice'] = text
     request.session['settings_tab'] = 'people'
     return redirect('home')
+
+
+_people_done = people_done
 
 
 def _people_authority_unavailable():
@@ -1203,7 +1215,7 @@ def company_connector_calls(request):
                          'more': bool(reply.get('more'))})
 
 
-def _notice(request, text, *, ok=False):
+def connector_notice(request, text, *, ok=False):
     """A Connections action's result. A page that posts it in place asks for JSON and gets the
     text with the fresh snapshot, so the page keeps its scroll and shows the text beside the
     control. A plain form post or a provider's redirect still lands on the home page."""
@@ -1212,6 +1224,9 @@ def _notice(request, text, *, ok=False):
                              'connections': home_context(request)['connections_snapshot']})
     request.session['connector_notice'] = text
     return redirect('home')
+
+
+_notice = connector_notice
 
 
 # The host lanes a turn carries beside its connections: schedule.propose,
@@ -1411,7 +1426,10 @@ def revoke_token_grant(record):
     return True
 
 
-def _after_grant_revoked(record):
+def after_grant_revoked(record):
     from .connector_grants import resolve_reconnect_alerts
     resolve_reconnect_alerts(record.subject, [record])
     required_run('grant.revoked', record=record)
+
+
+_after_grant_revoked = after_grant_revoked

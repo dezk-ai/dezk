@@ -54,7 +54,7 @@ class Enrollment:
     workspace: Workspace
 
 
-def _email(value):
+def normalize_email(value):
     if not isinstance(value, str):
         raise EnrollmentDenied("Enrollment is unavailable.")
     canonical = value.strip().lower()
@@ -65,8 +65,14 @@ def _email(value):
     return canonical
 
 
-def _digest(value):
+_email = normalize_email
+
+
+def enrollment_digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+_digest = enrollment_digest
 
 
 def invitation_digest(secret, *, now=None):
@@ -197,7 +203,7 @@ def email_invitation(invitation, link):
         raise InvitationDeliveryDenied('Invitation email could not be sent.')
 
 
-def _join(invitation, user, now):
+def join_invitation(invitation, user, now):
     """Make this user the invited member and use the invitation once."""
     # ADR 0150: a deleted membership is a record, never resolved again.
     membership = Membership.objects.exclude(status=Membership.Status.DELETED).filter(
@@ -305,6 +311,9 @@ def _join(invitation, user, now):
     invitation.accepted_by = user
     invitation.save(update_fields=("accepted_at", "accepted_by"))
     return Enrollment(user, membership, workspace)
+
+
+_join = join_invitation
 
 
 @transaction.atomic

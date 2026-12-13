@@ -67,9 +67,12 @@ class ProxyResponse:
     chunks: Iterable
 
 
-def _refusal(status, code):
+def refusal_response(status, code):
     body = json.dumps({"error": code}).encode()
     return ProxyResponse(status, (("content-type", "application/json"),), (body,))
+
+
+_refusal = refusal_response
 
 
 REFUSED = ("connector-route-unavailable", 403)
@@ -116,10 +119,13 @@ def _turn(values):
     return {"turn": named[0]}
 
 
-def _scope(route):
+def route_scope(route):
     """The scope that the authority checks: the scope that a route of an extension's table names, or None for a
     route that names none."""
     return getattr(route, "scope", None)
+
+
+_scope = route_scope
 
 
 def _headers(values):
@@ -531,13 +537,16 @@ class RouteProxy:
 
 
 @dataclass(frozen=True)
-class _Call:
+class ProxyCall:
     """What one admitted request forwards: its grant class, upstream, target and logged operation."""
     grant: str | None
     upstream: object
     target: str
     body: bytes
     operation: str
+
+
+_Call = ProxyCall
 
 
 def send_route(match, target, headers, body, upstream, credential, token):
@@ -578,12 +587,18 @@ def _is_tool_call(body):
     return classify(body)[1] is not None
 
 
-def _label(exc):
+def error_label(exc):
     text = str(exc)
     return text if text and len(text) <= 32 and text.replace("-", "").isalnum() else "connection"
 
 
-def _close(chunks):
+_label = error_label
+
+
+def close_stream(chunks):
     close = getattr(chunks, "close", None)
     if callable(close):
         close()
+
+
+_close = close_stream

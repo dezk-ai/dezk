@@ -38,8 +38,11 @@ ELIGIBILITY_RENEW_BELOW = timedelta(seconds=15)
 SCHEDULE_RESEND_SECONDS = 60.0  # An unchanged standing schedule is enrolled again this often
 
 
-def _log(message):
+def log_message(message):
     print(f'{time.strftime("%H:%M:%S")} {message}', flush=True)
+
+
+_log = log_message
 
 
 def catalog_add_request(token, item):

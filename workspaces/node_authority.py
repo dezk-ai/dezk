@@ -44,13 +44,19 @@ def _reuse_node_document():
         _node_decode_attempt.reset(token)
 
 
-def _uuid(value):
+def checked_uuid(value):
     return canonical_uuid(value, ProviderDenied, 'Invalid node authority binding.')
 
 
-def _integer(value, minimum=0):
+_uuid = checked_uuid
+
+
+def checked_integer(value, minimum=0):
     return bounded_int(value, ProviderDenied, 'Invalid node authority revision or time.',
                        minimum=minimum, maximum=2 ** 63 - 1)
+
+
+_integer = checked_integer
 
 
 def _digest(value):
@@ -59,19 +65,25 @@ def _digest(value):
         raise ProviderDenied('Invalid node authority digest.')
 
 
-def _text(value):
+def checked_text(value):
     if (type(value) is not str or not value or len(value.encode('utf-8')) > MAX_VALUE_BYTES
             or any(ord(character) < 32 or ord(character) == 127 for character in value)):
         raise ProviderDenied('Invalid node authority value.')
 
 
-def _ordered(values, *, maximum=MAX_VALUES):
+_text = checked_text
+
+
+def checked_ordered(values, *, maximum=MAX_VALUES):
     if type(values) is not tuple or len(values) > maximum:
         raise ProviderDenied('Invalid node authority set.')
     for value in values:
         _text(value)
     if list(values) != sorted(set(values)):
         raise ProviderDenied('Node authority sets must be unique and ordered.')
+
+
+_ordered = checked_ordered
 
 
 def _canonical(value):
@@ -90,9 +102,12 @@ def _decode(raw):
     return value
 
 
-def _closed(value, fields):
+def checked_closed(value, fields):
     if type(value) is not dict or set(value) != set(fields):
         raise ProviderDenied('Unsupported node authority shape.')
+
+
+_closed = checked_closed
 
 
 @dataclass(frozen=True)
