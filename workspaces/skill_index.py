@@ -33,7 +33,7 @@ NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,63}')
 # Each read route names the tools it needs; an entry the round cannot read is not shown.
 # A provider shows a dotted host name with underscores, so the text gives both forms.
 ROUTES = {
-    'attached': ({'attached_skills.view'}, 'attached_skills.view (attached_skills_view) with its name'),
+    'attached': ({'attached_skills.view'}, 'attached_skills.view (attached_skills_view) with its name (omit scope)'),
     'platform': ({'attached_skills.view'},
                  'attached_skills.view (attached_skills_view) with its name and scope platform'),
     'skill_view': ({'skill_view'}, 'skill_view with its name'),
