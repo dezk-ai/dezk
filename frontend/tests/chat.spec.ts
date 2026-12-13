@@ -2485,10 +2485,11 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   expect(posts).toHaveLength(postsBeforeVoicePreview + 1);
   await page.locator('#voice-mode-off').click();
   // 3e) Streaming STT over same-origin /chat/speech/stream streams binary PCM16 frames, shows live server deltas
-  // while still talking, completes via commit with ZERO /api/speech/transcribe uploads, and falls back on error.
+  // while still talking, waits for every committed segment (even when an earlier completed arrives after commit),
+  // completes with ZERO /api/speech/transcribe uploads, and falls back to HTTP upload if pre-handshake buffer overflows.
   await page.evaluate(() => {
     const w = window as any;
-    w.streamSockets = []; w.streamSentBinary = 0; w.streamSentText = [];
+    w.streamSockets = []; w.streamSentBinary = 0; w.streamSentText = []; w.streamHoldReady = false;
     w.WebSocket = class {
       static OPEN = 1;
       readyState = 1; binaryType = 'arraybuffer';
@@ -2496,15 +2497,23 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
       constructor(url: string) {
         this.url = url;
         w.streamSockets.push(this);
-        queueMicrotask(() => this.onmessage?.({data: JSON.stringify({type: 'ready'})}));
+        if (!w.streamHoldReady) {
+          queueMicrotask(() => this.onmessage?.({data: JSON.stringify({type: 'ready'})}));
+        }
       }
       send(data: any) {
         if (data instanceof ArrayBuffer) { w.streamSentBinary += data.byteLength; return; }
         w.streamSentText.push(String(data));
         const parsed = JSON.parse(String(data));
-        if (parsed.type === 'commit' && w.streamCommitText) {
-          const text = w.streamCommitText;
-          queueMicrotask(() => this.onmessage?.({data: JSON.stringify({type: 'completed', item_id: 's1', text})}));
+        if (parsed.type === 'commit' && w.streamCommitSegments) {
+          const segments = w.streamCommitSegments.slice();
+          queueMicrotask(() => {
+            // Simulate earlier segment completing BEFORE final segment is committed and completed.
+            this.onmessage?.({data: JSON.stringify({type: 'completed', item_id: 's1', text: segments[0]})});
+            this.onmessage?.({data: JSON.stringify({type: 'committed', item_id: 's2'})});
+            this.onmessage?.({data: JSON.stringify({type: 'commit_synced'})});
+            this.onmessage?.({data: JSON.stringify({type: 'completed', item_id: 's2', text: segments[1]})});
+          });
         }
       }
       close() { this.readyState = 3; this.onclose?.(); }
@@ -2515,22 +2524,27 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   const postsBeforeStream = posts.length;
   await input.fill('/voice on'); await input.press('Enter');
   await expect(status).toContainText('Listening · pause when you are done');
-  await page.evaluate(() => { (window as any).streamCommitText = 'Check my inbox today.'; (window as any).level = 0.2; });
+  await page.evaluate(() => {
+    const w = window as any;
+    w.streamCommitSegments = ['Check my inbox', 'today.'];
+    w.level = 0.2;
+  });
   await page.clock.runFor(250);
   await expect.poll(() => page.evaluate(() => (window as any).streamSockets.length)).toBe(1);
   expect(await page.evaluate(() => (window as any).streamSockets[0].url)).toBe('wss://chat.test/chat/speech/stream');
-  // Feed one 16 kHz audio frame and emit a live delta while still talking (zero pause).
+  // Feed one 16 kHz audio frame and emit an earlier server-VAD commit + delta while still talking (zero pause).
   await page.evaluate(() => {
     const w = window as any;
     w.workletPort?.onmessage?.({data: new Float32Array(512).fill(0.1)});
+    w.streamSockets[0].onmessage({data: JSON.stringify({type: 'committed', item_id: 's1'})});
     w.streamSockets[0].onmessage({data: JSON.stringify({type: 'delta', item_id: 's1', text: 'Check my inbox'})});
   });
   expect(await page.evaluate(() => (window as any).streamSentBinary)).toBe(768 * 2); // 512 @ 16 kHz -> 768 @ 24 kHz PCM16
   await expect(status).toContainText('Listening · “Check my inbox”');
-  // Complete the sentence via server delta, then pause 700 ms: finishes early via WS commit with ZERO HTTP uploads.
+  // Send a second audio frame, then pause 700 ms: commit must wait for s2 after s1 completes, with ZERO HTTP uploads.
   await page.evaluate(() => {
     const w = window as any;
-    w.streamSockets[0].onmessage({data: JSON.stringify({type: 'delta', item_id: 's1', text: ' today.'})});
+    w.workletPort?.onmessage?.({data: new Float32Array(512).fill(0.1)});
     w.level = 0;
   });
   await page.clock.runFor(700);
@@ -2538,7 +2552,30 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   expect(posts).toHaveLength(postsBeforeStream);
   expect(await page.evaluate(() => (window as any).streamSentText.some((m: string) => m.includes('"commit"')))).toBe(true);
   await page.locator('#voice-mode-off').click();
-  await page.evaluate(() => (window as any).PlatformChatView.setStreamingDictation(false));
+  // Pre-handshake buffer overflow (>160 frames before ready) must fail the stream and fall back to /api/speech/transcribe.
+  await input.fill('');
+  answers.push({status: 200, body: {text: 'Fallback full clip.'}});
+  await page.evaluate(() => { (window as any).streamHoldReady = true; });
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening · pause when you are done');
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(250);
+  await expect.poll(() => page.evaluate(() => (window as any).streamSockets.length)).toBe(2);
+  await page.evaluate(() => {
+    const w = window as any;
+    const frame = new Float32Array(512).fill(0.1);
+    for (let i = 0; i < 165; i++) w.workletPort?.onmessage?.({data: frame});
+    w.level = 0;
+  });
+  await page.clock.runFor(1600);
+  await expect(input).toHaveValue('Fallback full clip.');
+  expect(posts).toHaveLength(postsBeforeStream + 1);
+  await page.locator('#voice-mode-off').click();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.streamHoldReady = false;
+    w.PlatformChatView.setStreamingDictation(false);
+  });
   await input.fill('/voice wake on'); await input.press('Enter');
   await expect(status).toContainText('Listening for "Hey Dezk"');
   // 4) Revoking mic permission (track.onended), hiding tab, or Turn off stops all tracks and terminates the worker.
