@@ -878,6 +878,15 @@ class AnthropicSSEDecoder:
             raise AnthropicResponseDenied("frame-limit-exceeded", field="response")
         return events
 
+    _EVENT_HANDLERS = {
+        "message_start": "_event_message_start",
+        "content_block_start": "_event_content_block_start",
+        "content_block_delta": "_event_content_block_delta",
+        "content_block_stop": "_event_content_block_stop",
+        "message_delta": "_event_message_delta",
+        "message_stop": "_event_message_stop",
+    }
+
     def _event(self, value):
         kind = value["type"]
         events = []
@@ -887,264 +896,284 @@ class AnthropicSSEDecoder:
             return events
         if kind == "error":
             raise AnthropicResponseDenied("returned-an-error-event", field="response")
-        if kind == "message_start":
-            message = value.get("message")
-            # Only a reply naming another model is a model mismatch;
-            # a second start or a start without its message id is a broken stream.
-            if self.message_id is not None:
-                raise AnthropicResponseDenied("duplicate-message-start", field="response")
-            if not isinstance(message, dict) or not isinstance(message.get("id"), str) or not message["id"]:
-                raise AnthropicResponseDenied("invalid-message-start", field="response")
-            if message.get("model") != self.model:
-                raise AnthropicResponseDenied("response-identity-mismatch", field="response")
-            usage = message.get("usage")
-            self.message_id = message["id"]
-            self.usage = self._usage(usage, initial=True)
-        elif kind == "content_block_start":
-            index, block = value.get("index"), value.get("content_block")
-            if (self.message_id is None or type(index) is not int or index < 0
-                    or index in self.blocks or len(self.blocks) >= MAX_TOOL_CALLS + 16
-                    or not isinstance(block, dict)):
-                raise AnthropicResponseDenied("invalid-content-block", field="response")
-            # Consume only the declared action fields. Provider metadata never
-            # grants authority and is not copied into host-observed events.
-            caller = block.get("caller")
-            if caller is not None and (not isinstance(caller, dict) or caller.get("type") != "direct"):
-                raise AnthropicResponseDenied("unsupported-caller", field="caller.type")
-            if block.get("type") == "text" and {"type", "text"} <= set(block) and block["text"] == "":
-                self.blocks[index] = {"type": "text", "text": ""}
-            elif (self.thinking and block.get("type") == "thinking"
-                  and set(block) == {"type", "thinking", "signature"}
-                  and block["thinking"] == "" and block["signature"] == ""):
-                self.blocks[index] = {"type": "thinking", "thinking": "", "signature": ""}
-            elif not self.thinking and block.get("type") in ("thinking", "redacted_thinking"):
-                # Thinking is disabled in every non-Opus request, yet Claude
-                # Sonnet 5 opened one turn with a thinking block and the whole
-                # turn failed as provider-response-invalid (iteration 779,
-                # 2026-10-11). It is never shown or replayed here, so its
-                # content and deltas are dropped unread.
-                self.blocks[index] = {"type": "dropped"}
-            elif (self.thinking and block.get("type") == "redacted_thinking"
-                  and set(block) == {"type", "data"}
-                  and isinstance(block["data"], str) and bool(block["data"])):
-                self.thinking_bytes += len(block["data"].encode())
-                if self.thinking_bytes > THINKING_REPLAY_LIMIT:
-                    raise AnthropicResponseDenied("thinking-replay-limit-exceeded", field="response")
-                self.blocks[index] = {"type": "redacted_thinking", "data": block["data"]}
-            elif (block.get("type") == "tool_use" and {"type", "id", "name", "input"} <= set(block)
-                  and isinstance(block.get("id"), str) and bool(block["id"]) and block.get("input") == {}
-                  and isinstance(block.get("name"), str)
-                  and (block["name"] in self.declared_tools or block["name"] in self.closed_tools
-                       or ("tool_call" in self.declared_tools.values()
-                           and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", block["name"])))
-                  and sum(item["type"] == "tool_use" for item in self.blocks.values())
-                  < MAX_TOOL_CALLS):
-                undeclared = block["name"] not in self.declared_tools and block["name"] not in self.closed_tools
-                self.blocks[index] = {"type": "tool_use",
-                                      "provider_id": block["id"],
-                                      "alias": block["name"],
-                                      "caller": deepcopy(caller) if caller is not None else None,
-                                      "name": ("tool_call" if undeclared
-                                               else self.declared_tools.get(block["name"], block["name"])),
-                                      "undeclared": undeclared,
-                                      "arguments": ""}
-            elif (block.get("type") == "tool_use" and not self.thinking
-                  and sum(item["type"] == "tool_use" for item in self.blocks.values()) >= MAX_TOOL_CALLS):
-                # A call past the per-response bound is dropped unrun, as on the
-                # OpenAI-compatible stream; thinking replay needs every
-                # block, so the Opus thinking model keeps the denial.
-                self.blocks[index] = {"type": "dropped"}
-            elif (block.get("type") == "tool_use" and UNAVAILABLE_TOOL in self.closed_tools
-                  and tool_start_reason(block, self.declared_tools, self.blocks) == "tool-start-name-undeclared"):
-                # A call to a tool that the round does not have reaches the host under its
-                # reserved name, with no arguments, so the model is refused and can still answer.
-                self.blocks[index] = {"type": "tool_use", "provider_id": block["id"], "alias": UNAVAILABLE_TOOL,
-                                      "caller": deepcopy(caller) if caller is not None else None,
-                                      "name": UNAVAILABLE_TOOL, "undeclared": False, "unavailable": True,
-                                      "arguments": ""}
-            elif block.get("type") == "tool_use":
-                raise AnthropicResponseDenied(tool_start_reason(block, self.declared_tools, self.blocks),
-                                              field="content_block", kind="tool_use")
-            else:
-                raise AnthropicResponseDenied("unsupported-block", field="content_block",
-                                              kind=block_kind(block))
-        elif kind == "content_block_delta":
-            index, delta = value.get("index"), value.get("delta")
-            block = self.blocks.get(index) if type(index) is int else None
-            if not isinstance(delta, dict) or block is None or block.get("stopped"):
-                raise AnthropicResponseDenied("invalid-content-delta", field="response")
-            if block["type"] == "text" and {"type", "text"} <= set(delta) and delta["type"] == "text_delta":
-                text = delta["text"]
-                if not isinstance(text, str):
-                    raise AnthropicResponseDenied("invalid-text-delta", field="response")
-                self.answer_bytes += len(text.encode())
-                if self.answer_bytes > MAX_ANSWER_BYTES:
-                    raise AnthropicResponseDenied("model-answer-limit-exceeded", field="response")
-                block["text"] += text
-                self.batch.add(text)
-                # Release the first nonempty fragment without waiting for another
-                # provider frame. Keep normal batching for the rest of this response.
-                if (text and not self.text_emitted) or self.batch.due():
-                    self._flush(events)
-            elif (block["type"] == "thinking" and delta.get("type") == "thinking_delta"
-                  and set(delta) == {"type", "thinking"} and delta["thinking"] == ""):
+        handler_name = self._EVENT_HANDLERS.get(kind)
+        if handler_name is None:
+            raise AnthropicResponseDenied("unsupported-stream-event", field="response")
+        getattr(self, handler_name)(value, events)
+        return events
+
+    def _event_message_start(self, value, _events):
+        message = value.get("message")
+        # Only a reply naming another model is a model mismatch;
+        # a second start or a start without its message id is a broken stream.
+        if self.message_id is not None:
+            raise AnthropicResponseDenied("duplicate-message-start", field="response")
+        if not isinstance(message, dict) or not isinstance(message.get("id"), str) or not message["id"]:
+            raise AnthropicResponseDenied("invalid-message-start", field="response")
+        if message.get("model") != self.model:
+            raise AnthropicResponseDenied("response-identity-mismatch", field="response")
+        usage = message.get("usage")
+        self.message_id = message["id"]
+        self.usage = self._usage(usage, initial=True)
+
+    def _event_content_block_start(self, value, _events):
+        index, block = value.get("index"), value.get("content_block")
+        if (self.message_id is None or type(index) is not int or index < 0
+                or index in self.blocks or len(self.blocks) >= MAX_TOOL_CALLS + 16
+                or not isinstance(block, dict)):
+            raise AnthropicResponseDenied("invalid-content-block", field="response")
+        # Consume only the declared action fields. Provider metadata never
+        # grants authority and is not copied into host-observed events.
+        caller = block.get("caller")
+        if caller is not None and (not isinstance(caller, dict) or caller.get("type") != "direct"):
+            raise AnthropicResponseDenied("unsupported-caller", field="caller.type")
+        if block.get("type") == "text" and {"type", "text"} <= set(block) and block["text"] == "":
+            self.blocks[index] = {"type": "text", "text": ""}
+        elif (self.thinking and block.get("type") == "thinking"
+              and set(block) == {"type", "thinking", "signature"}
+              and block["thinking"] == "" and block["signature"] == ""):
+            self.blocks[index] = {"type": "thinking", "thinking": "", "signature": ""}
+        elif not self.thinking and block.get("type") in ("thinking", "redacted_thinking"):
+            # Thinking is disabled in every non-Opus request, yet Claude
+            # Sonnet 5 opened one turn with a thinking block and the whole
+            # turn failed as provider-response-invalid (iteration 779,
+            # 2026-10-11). It is never shown or replayed here, so its
+            # content and deltas are dropped unread.
+            self.blocks[index] = {"type": "dropped"}
+        elif (self.thinking and block.get("type") == "redacted_thinking"
+              and set(block) == {"type", "data"}
+              and isinstance(block["data"], str) and bool(block["data"])):
+            self.thinking_bytes += len(block["data"].encode())
+            if self.thinking_bytes > THINKING_REPLAY_LIMIT:
+                raise AnthropicResponseDenied("thinking-replay-limit-exceeded", field="response")
+            self.blocks[index] = {"type": "redacted_thinking", "data": block["data"]}
+        elif block.get("type") == "tool_use":
+            self._start_tool_use_block(index, block, caller)
+        else:
+            raise AnthropicResponseDenied("unsupported-block", field="content_block",
+                                          kind=block_kind(block))
+
+    def _start_tool_use_block(self, index, block, caller):
+        if ({"type", "id", "name", "input"} <= set(block)
+                and isinstance(block.get("id"), str) and bool(block["id"]) and block.get("input") == {}
+                and isinstance(block.get("name"), str)
+                and (block["name"] in self.declared_tools or block["name"] in self.closed_tools
+                     or ("tool_call" in self.declared_tools.values()
+                         and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", block["name"])))
+                and sum(item["type"] == "tool_use" for item in self.blocks.values())
+                < MAX_TOOL_CALLS):
+            undeclared = block["name"] not in self.declared_tools and block["name"] not in self.closed_tools
+            self.blocks[index] = {"type": "tool_use",
+                                  "provider_id": block["id"],
+                                  "alias": block["name"],
+                                  "caller": deepcopy(caller) if caller is not None else None,
+                                  "name": ("tool_call" if undeclared
+                                           else self.declared_tools.get(block["name"], block["name"])),
+                                  "undeclared": undeclared,
+                                  "arguments": ""}
+        elif (not self.thinking
+              and sum(item["type"] == "tool_use" for item in self.blocks.values()) >= MAX_TOOL_CALLS):
+            # A call past the per-response bound is dropped unrun, as on the
+            # OpenAI-compatible stream; thinking replay needs every
+            # block, so the Opus thinking model keeps the denial.
+            self.blocks[index] = {"type": "dropped"}
+        elif (UNAVAILABLE_TOOL in self.closed_tools
+              and tool_start_reason(block, self.declared_tools, self.blocks) == "tool-start-name-undeclared"):
+            # A call to a tool that the round does not have reaches the host under its
+            # reserved name, with no arguments, so the model is refused and can still answer.
+            self.blocks[index] = {"type": "tool_use", "provider_id": block["id"], "alias": UNAVAILABLE_TOOL,
+                                  "caller": deepcopy(caller) if caller is not None else None,
+                                  "name": UNAVAILABLE_TOOL, "undeclared": False, "unavailable": True,
+                                  "arguments": ""}
+        else:
+            raise AnthropicResponseDenied(tool_start_reason(block, self.declared_tools, self.blocks),
+                                          field="content_block", kind="tool_use")
+
+    def _event_content_block_delta(self, value, events):
+        index, delta = value.get("index"), value.get("delta")
+        block = self.blocks.get(index) if type(index) is int else None
+        if not isinstance(delta, dict) or block is None or block.get("stopped"):
+            raise AnthropicResponseDenied("invalid-content-delta", field="response")
+        if block["type"] == "text" and {"type", "text"} <= set(delta) and delta["type"] == "text_delta":
+            text = delta["text"]
+            if not isinstance(text, str):
+                raise AnthropicResponseDenied("invalid-text-delta", field="response")
+            self.answer_bytes += len(text.encode())
+            if self.answer_bytes > MAX_ANSWER_BYTES:
+                raise AnthropicResponseDenied("model-answer-limit-exceeded", field="response")
+            block["text"] += text
+            self.batch.add(text)
+            # Release the first nonempty fragment without waiting for another
+            # provider frame. Keep normal batching for the rest of this response.
+            if (text and not self.text_emitted) or self.batch.due():
+                self._flush(events)
+        elif (block["type"] == "thinking" and delta.get("type") == "thinking_delta"
+              and set(delta) == {"type", "thinking"} and delta["thinking"] == ""):
+            pass
+        elif (block["type"] == "thinking" and delta.get("type") == "signature_delta"
+              and set(delta) == {"type", "signature"}
+              and isinstance(delta["signature"], str)):
+            self.thinking_bytes += len(delta["signature"].encode())
+            if self.thinking_bytes > THINKING_REPLAY_LIMIT:
+                raise AnthropicResponseDenied("thinking-replay-limit-exceeded", field="response")
+            block["signature"] += delta["signature"]
+        elif block["type"] == "dropped":
+            pass
+        elif (block["type"] == "tool_use"
+              and {"type", "partial_json"} <= set(delta)
+              and delta["type"] == "input_json_delta"
+              and isinstance(delta["partial_json"], str)):
+            if block.get("oversized") or block.get("unavailable"):
                 pass
-            elif (block["type"] == "thinking" and delta.get("type") == "signature_delta"
-                  and set(delta) == {"type", "signature"}
-                  and isinstance(delta["signature"], str)):
-                self.thinking_bytes += len(delta["signature"].encode())
-                if self.thinking_bytes > THINKING_REPLAY_LIMIT:
-                    raise AnthropicResponseDenied("thinking-replay-limit-exceeded", field="response")
-                block["signature"] += delta["signature"]
-            elif block["type"] == "dropped":
-                pass
-            elif (block["type"] == "tool_use"
-                  and {"type", "partial_json"} <= set(delta)
-                  and delta["type"] == "input_json_delta"
-                  and isinstance(delta["partial_json"], str)):
-                if block.get("oversized") or block.get("unavailable"):
-                    pass
-                else:
-                    block["arguments"] += delta["partial_json"]
-                    if len(block["arguments"].encode()) > MAX_ARGUMENT_BYTES:
-                        if self.thinking:
-                            raise AnthropicResponseDenied("tool-arguments-exceed-their-limit", field="response")
-                        # Over the argument bound: the text is dropped and the
-                        # call never runs; the broker tells the model.
-                        block["arguments"], block["oversized"] = "", True
             else:
-                raise AnthropicResponseDenied("unsupported-delta", field="delta")
-        elif kind == "content_block_stop":
-            index = value.get("index")
-            if type(index) is not int or index not in self.blocks or self.blocks[index].get("stopped"):
-                raise AnthropicResponseDenied("invalid-block-stop", field="index")
-            if self.blocks[index]["type"] == "thinking" and not self.blocks[index]["signature"]:
-                raise AnthropicResponseDenied("missing-thinking-signature", field="response")
-            self.blocks[index]["stopped"] = True
-        elif kind == "message_delta":
-            delta = value.get("delta")
-            if (self.message_id is None or self.stop_reason is not None
-                    or not isinstance(delta, dict) or {"stop_reason", "stop_sequence"} - set(delta)):
-                raise AnthropicResponseDenied("invalid-terminal", field="delta.stop_reason")
-            if delta["stop_reason"] not in ("end_turn", "tool_use", "max_tokens"):
-                # A closed label for the refused reason; the provider's value is never echoed
-                # (two Claude Sonnet 5 rounds ended here on iteration 615, 2026-10-06).
-                raise AnthropicResponseDenied(
-                    "unsupported-stop-reason-" + REFUSED_STOP_REASONS.get(delta["stop_reason"], "other"),
-                    field="delta.stop_reason")
-            if delta["stop_sequence"] is not None:
-                raise AnthropicResponseDenied("unsupported-stop-sequence", field="delta.stop_sequence")
-            open_blocks = [block for block in self.blocks.values() if not block.get("stopped")]
-            if (open_blocks and delta["stop_reason"] == "max_tokens" and not self.thinking
-                    and all(block["type"] in ("text", "tool_use") for block in open_blocks)):
-                # The output limit cut these blocks off and the stream never
-                # closed them (Claude Sonnet 5, iteration 630, a tool_use). They
-                # end here: text keeps what arrived, and a cut-off call takes
-                # the existing truncated path below, which runs nothing and
-                # tells the model to write in parts.
-                for block in open_blocks:
-                    block["stopped"] = True
-                open_blocks = []
-            if open_blocks:
-                # The allowed stop reason and the first open block's kind, as
-                # closed labels (Claude Sonnet 5, iteration 629).
-                raise AnthropicResponseDenied(
-                    "terminal-with-open-block-" + delta["stop_reason"].replace("_", "-"),
-                    field="delta.stop_reason", kind=open_blocks[0]["type"])
-            self.stop_reason = delta["stop_reason"]
-            later = self._usage(value.get("usage"), initial=False)
-            self.usage["output_tokens"] = later["output_tokens"]
-        elif kind == "message_stop":
-            if self.stop_reason is None or self.usage is None:
-                raise AnthropicResponseDenied("invalid-message-stop", field="type")
-            if any(not block.get("stopped") for block in self.blocks.values()):
-                raise AnthropicResponseDenied("content-block-remained-open", field="response")
-            calls = [block for _, block in sorted(self.blocks.items()) if block["type"] == "tool_use"]
-            truncated = bool(calls) and self.stop_reason == "max_tokens"
-            if truncated and self.thinking:
-                raise AnthropicResponseDenied("incomplete-tool-call-output", field="response")
-            # Claude Haiku 5.5 ended replies with a stop reason that did not match its calls, and the
-            # turn failed (live run, 2026-11-21). Complete calls under end_turn run as the model's calls; a
-            # tool_use stop with no call and with text is that answer. Any other mismatch stays refused.
-            if not truncated and calls and self.stop_reason == "end_turn":
-                self.stop_reason = "tool_use"
-            if (not calls and self.stop_reason == "tool_use"
-                    and any(block["type"] == "text" and block["text"].strip() for block in self.blocks.values())):
-                self.stop_reason = "end_turn"
-            if not truncated and bool(calls) != (self.stop_reason == "tool_use"):
-                raise AnthropicResponseDenied("tool-call-terminal-mismatch", field="response")
-            self._flush(events)
-            preserved = []
-            mappings = {}
-            for block in (block for _, block in sorted(self.blocks.items())):
-                if block["type"] == "thinking":
-                    preserved.append({"type": "thinking", "thinking": "", "signature": block["signature"]})
-                elif block["type"] == "redacted_thinking":
-                    preserved.append({"type": "redacted_thinking", "data": block["data"]})
-                elif block["type"] == "text":
-                    preserved.append({"type": "text", "text": block["text"]})
-                elif block["type"] == "tool_use" and not (truncated or block.get("oversized")):
-                    try:
-                        arguments = response_json(block["arguments"] or "{}")
-                    except (ValueError, RecursionError):
-                        raise AnthropicResponseDenied("invalid-tool-call-output", field="response") from None
-                    if not isinstance(arguments, dict):
-                        raise AnthropicResponseDenied("invalid-tool-call-output", field="response")
-                    original = {"type": "tool_use", "id": block["provider_id"],
-                                "name": block["alias"], "input": arguments}
-                    if block["caller"] is not None:
-                        original["caller"] = deepcopy(block["caller"])
-                    preserved.append(original)
-            for position, call in enumerate(calls):
-                # A call cut off at the output limit or over the argument bound
-                # never runs; it is emitted marked, with no arguments, and the
-                # broker answers it with a closed refusal.
-                marker = "oversized" if call.get("oversized") else "truncated" if truncated else None
-                if marker is not None:
-                    raw = json.dumps({"name": call["name"], marker: True, "provider_id": call["provider_id"]},
-                                     sort_keys=True, separators=(",", ":"))
-                    call_id = str(uuid5(TOOL_CALL_NAMESPACE, self.request_scope + "\0" + str(position) + "\0" + raw))
-                    events.append(self._emit("response.output_item.done", item={
-                        "type": "function_call", "call_id": call_id, "name": call["name"],
-                        "arguments": {}, marker: True}))
-                    continue
+                block["arguments"] += delta["partial_json"]
+                if len(block["arguments"].encode()) > MAX_ARGUMENT_BYTES:
+                    if self.thinking:
+                        raise AnthropicResponseDenied("tool-arguments-exceed-their-limit", field="response")
+                    # Over the argument bound: the text is dropped and the
+                    # call never runs; the broker tells the model.
+                    block["arguments"], block["oversized"] = "", True
+        else:
+            raise AnthropicResponseDenied("unsupported-delta", field="delta")
+
+    def _event_content_block_stop(self, value, _events):
+        index = value.get("index")
+        if type(index) is not int or index not in self.blocks or self.blocks[index].get("stopped"):
+            raise AnthropicResponseDenied("invalid-block-stop", field="index")
+        if self.blocks[index]["type"] == "thinking" and not self.blocks[index]["signature"]:
+            raise AnthropicResponseDenied("missing-thinking-signature", field="response")
+        self.blocks[index]["stopped"] = True
+
+    def _event_message_delta(self, value, _events):
+        delta = value.get("delta")
+        if (self.message_id is None or self.stop_reason is not None
+                or not isinstance(delta, dict) or {"stop_reason", "stop_sequence"} - set(delta)):
+            raise AnthropicResponseDenied("invalid-terminal", field="delta.stop_reason")
+        if delta["stop_reason"] not in ("end_turn", "tool_use", "max_tokens"):
+            # A closed label for the refused reason; the provider's value is never echoed
+            # (two Claude Sonnet 5 rounds ended here on iteration 615, 2026-10-06).
+            raise AnthropicResponseDenied(
+                "unsupported-stop-reason-" + REFUSED_STOP_REASONS.get(delta["stop_reason"], "other"),
+                field="delta.stop_reason")
+        if delta["stop_sequence"] is not None:
+            raise AnthropicResponseDenied("unsupported-stop-sequence", field="delta.stop_sequence")
+        open_blocks = [block for block in self.blocks.values() if not block.get("stopped")]
+        if (open_blocks and delta["stop_reason"] == "max_tokens" and not self.thinking
+                and all(block["type"] in ("text", "tool_use") for block in open_blocks)):
+            # The output limit cut these blocks off and the stream never
+            # closed them (Claude Sonnet 5, iteration 630, a tool_use). They
+            # end here: text keeps what arrived, and a cut-off call takes
+            # the existing truncated path below, which runs nothing and
+            # tells the model to write in parts.
+            for block in open_blocks:
+                block["stopped"] = True
+            open_blocks = []
+        if open_blocks:
+            # The allowed stop reason and the first open block's kind, as
+            # closed labels (Claude Sonnet 5, iteration 629).
+            raise AnthropicResponseDenied(
+                "terminal-with-open-block-" + delta["stop_reason"].replace("_", "-"),
+                field="delta.stop_reason", kind=open_blocks[0]["type"])
+        self.stop_reason = delta["stop_reason"]
+        later = self._usage(value.get("usage"), initial=False)
+        self.usage["output_tokens"] = later["output_tokens"]
+
+    def _event_message_stop(self, _value, events):
+        if self.stop_reason is None or self.usage is None:
+            raise AnthropicResponseDenied("invalid-message-stop", field="type")
+        if any(not block.get("stopped") for block in self.blocks.values()):
+            raise AnthropicResponseDenied("content-block-remained-open", field="response")
+        calls = [block for _, block in sorted(self.blocks.items()) if block["type"] == "tool_use"]
+        truncated = bool(calls) and self.stop_reason == "max_tokens"
+        if truncated and self.thinking:
+            raise AnthropicResponseDenied("incomplete-tool-call-output", field="response")
+        # Claude Haiku 5.5 ended replies with a stop reason that did not match its calls, and the
+        # turn failed (live run, 2026-11-21). Complete calls under end_turn run as the model's calls; a
+        # tool_use stop with no call and with text is that answer. Any other mismatch stays refused.
+        if not truncated and calls and self.stop_reason == "end_turn":
+            self.stop_reason = "tool_use"
+        if (not calls and self.stop_reason == "tool_use"
+                and any(block["type"] == "text" and block["text"].strip() for block in self.blocks.values())):
+            self.stop_reason = "end_turn"
+        if not truncated and bool(calls) != (self.stop_reason == "tool_use"):
+            raise AnthropicResponseDenied("tool-call-terminal-mismatch", field="response")
+        self._flush(events)
+        preserved = self._preserved_blocks(truncated)
+        mappings = self._emit_tool_calls(calls, truncated, events)
+        if self.thinking and calls:
+            self.provider_blocks = preserved
+            self.call_mappings = mappings
+        terminal = "response.incomplete" if self.stop_reason == "max_tokens" else "response.completed"
+        response = {"usage": dict(self.usage)}
+        if self.stop_reason == "max_tokens":
+            response["incomplete_details"] = {"reason": "max_output_tokens"}
+        if self.cache:
+            # Counted inside input_tokens; reported apart for usage evidence (ADR 0045, 2026-10-08).
+            response["cache"] = {"read": self.cache_usage["cache_read_input_tokens"],
+                                 "write": self.cache_usage["cache_creation_input_tokens"]}
+        events.append(self._emit(terminal, response=response))
+        self.terminal = True
+
+    def _preserved_blocks(self, truncated):
+        preserved = []
+        for _, block in sorted(self.blocks.items()):
+            if block["type"] == "thinking":
+                preserved.append({"type": "thinking", "thinking": "", "signature": block["signature"]})
+            elif block["type"] == "redacted_thinking":
+                preserved.append({"type": "redacted_thinking", "data": block["data"]})
+            elif block["type"] == "text":
+                preserved.append({"type": "text", "text": block["text"]})
+            elif block["type"] == "tool_use" and not (truncated or block.get("oversized")):
                 try:
-                    arguments = response_json(call["arguments"] or "{}")
+                    arguments = response_json(block["arguments"] or "{}")
                 except (ValueError, RecursionError):
                     raise AnthropicResponseDenied("invalid-tool-call-output", field="response") from None
                 if not isinstance(arguments, dict):
                     raise AnthropicResponseDenied("invalid-tool-call-output", field="response")
-                if call["undeclared"]:
-                    target = {"name": call["alias"], "arguments": arguments}
-                    arguments = {"calls": [target]} if self.bridge_array else target
-                raw = json.dumps({"name": call["name"], "arguments": arguments},
-                                 sort_keys=True, separators=(",", ":"), ensure_ascii=False,
-                                 allow_nan=False)
-                call_id = str(uuid5(TOOL_CALL_NAMESPACE,
-                                    self.request_scope + "\0" + str(position) + "\0" + raw))
-                mappings[call_id] = {"provider_id": call["provider_id"],
-                                     "name": call["name"], "alias": call["alias"],
-                                     "arguments": arguments, "undeclared": call["undeclared"]}
+                original = {"type": "tool_use", "id": block["provider_id"],
+                            "name": block["alias"], "input": arguments}
+                if block["caller"] is not None:
+                    original["caller"] = deepcopy(block["caller"])
+                preserved.append(original)
+        return preserved
+
+    def _emit_tool_calls(self, calls, truncated, events):
+        mappings = {}
+        for position, call in enumerate(calls):
+            # A call cut off at the output limit or over the argument bound
+            # never runs; it is emitted marked, with no arguments, and the
+            # broker answers it with a closed refusal.
+            marker = "oversized" if call.get("oversized") else "truncated" if truncated else None
+            if marker is not None:
+                raw = json.dumps({"name": call["name"], marker: True, "provider_id": call["provider_id"]},
+                                 sort_keys=True, separators=(",", ":"))
+                call_id = str(uuid5(TOOL_CALL_NAMESPACE, self.request_scope + "\0" + str(position) + "\0" + raw))
                 events.append(self._emit("response.output_item.done", item={
-                    "type": "function_call", "call_id": call_id,
-                    "name": call["name"], "arguments": arguments,
-                }))
-            if self.thinking and calls:
-                self.provider_blocks = preserved
-                self.call_mappings = mappings
-            terminal = "response.incomplete" if self.stop_reason == "max_tokens" else "response.completed"
-            response = {"usage": dict(self.usage)}
-            if self.stop_reason == "max_tokens":
-                response["incomplete_details"] = {"reason": "max_output_tokens"}
-            if self.cache:
-                # Counted inside input_tokens; reported apart for usage evidence (ADR 0045, 2026-10-08).
-                response["cache"] = {"read": self.cache_usage["cache_read_input_tokens"],
-                                     "write": self.cache_usage["cache_creation_input_tokens"]}
-            events.append(self._emit(terminal, response=response))
-            self.terminal = True
-        else:
-            raise AnthropicResponseDenied("unsupported-stream-event", field="response")
-        return events
+                    "type": "function_call", "call_id": call_id, "name": call["name"],
+                    "arguments": {}, marker: True}))
+                continue
+            try:
+                arguments = response_json(call["arguments"] or "{}")
+            except (ValueError, RecursionError):
+                raise AnthropicResponseDenied("invalid-tool-call-output", field="response") from None
+            if not isinstance(arguments, dict):
+                raise AnthropicResponseDenied("invalid-tool-call-output", field="response")
+            if call["undeclared"]:
+                target = {"name": call["alias"], "arguments": arguments}
+                arguments = {"calls": [target]} if self.bridge_array else target
+            raw = json.dumps({"name": call["name"], "arguments": arguments},
+                             sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                             allow_nan=False)
+            call_id = str(uuid5(TOOL_CALL_NAMESPACE,
+                                self.request_scope + "\0" + str(position) + "\0" + raw))
+            mappings[call_id] = {"provider_id": call["provider_id"],
+                                 "name": call["name"], "alias": call["alias"],
+                                 "arguments": arguments, "undeclared": call["undeclared"]}
+            events.append(self._emit("response.output_item.done", item={
+                "type": "function_call", "call_id": call_id,
+                "name": call["name"], "arguments": arguments,
+            }))
+        return mappings
 
     COUNTERS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 

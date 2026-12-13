@@ -955,7 +955,6 @@ class LocalWorkspaceStore:
         from .workspace_repair import validate_request
 
         request = validate_request(request)
-        command = request["command_id"]
         if (type(expected_generation) is not int or expected_generation < 0
                 or not callable(exclusion)
                 or not callable(getattr(audit, "reserve", None))
@@ -968,251 +967,330 @@ class LocalWorkspaceStore:
             state = self._load(owner)
             self._require_root_settled(owner)
             self._require_not_held(state, "repair")
-            existing = state.get("repair")
-            if existing is not None:
-                same = (existing.get("command_id") == command
-                        and existing.get("request_digest") == request_digest
-                        and existing.get("expected_generation") == expected_generation
-                        and existing.get("actor") == actor)
-                if same and existing.get("phase") in {"completed", "failed"}:
-                    return state
-                if not same:
-                    if (existing.get("phase") in {"completed", "failed"}
-                            and state["state"] == "stopped"
-                            and state["generation"] == expected_generation):
-                        state.pop("repair")
-                        existing = None
-                    else:
-                        raise ProviderDenied("Conflicting workspace repair command.")
-            if existing is None:
-                if state["state"] != "stopped" or state["generation"] != expected_generation:
-                    raise ProviderDenied("Workspace is not fenced or generation is stale.")
-                if state["storage_profile"]["format"] != "overlayfs-v1":
-                    raise ProviderDenied("Workspace repair requires a compatible overlay.")
-                for method in (
-                    "clone_disk_for_repair", "reconcile_repair_clone",
-                    "retire_disk", "start", "fence",
-                ):
-                    if not callable(getattr(self.backend, method, None)):
-                        raise ProviderDenied("Backend does not support workspace repair.")
-                proof = {
-                    "owner": owner.fields(),
-                    "command_id": command,
-                    "expected_generation": expected_generation,
-                    "request_digest": request_digest,
-                }
-                if exclusion(proof) is not True:
-                    raise ProviderDenied("Exclusive workspace repair admission required.")
-                high_watermark = max(
-                    state.get("disk_generation_high_watermark", state["disk_generation"]),
-                    state["disk_generation"],
-                )
-                if high_watermark >= 2**63 - 1:
-                    raise ProviderDenied("Workspace disk generation exhausted.")
-                predecessor = {key: state[key] for key in (
-                    "owner", "uid", "image", "generation", "disk_generation",
-                    "disk_identity", "storage_profile",
-                )}
-                candidate = {
-                    "owner": state["owner"],
-                    "uid": state["uid"],
-                    "image": self._pinned_image(state["owner"]),
-                    "generation": state["generation"] + 1,
-                    "disk_generation": high_watermark + 1,
-                    "state": "starting",
-                    "repair_mode": "system-v1",
-                }
-                candidate["storage_profile"] = self._storage_profile(candidate)
-                target_digest = hashlib.sha256(
-                    canonical_bytes(candidate["storage_profile"])
-                ).hexdigest()
-                namespace = UUID(command)
-                binding = {
-                    "schema": 1,
-                    "operation": "workspace.repair",
-                    "command_id": command,
-                    "event": str(uuid5(namespace, "audit-event")),
-                    "request": str(uuid5(namespace, "audit-request")),
-                    "owner": owner.fields(),
-                    "actor": actor,
-                    "attempt_id": str(uuid5(namespace, "workspace.repair/v1")),
-                    "expected_revision": request["expected_revision"],
-                    "source_generation": state["generation"],
-                    "source_disk_generation": state["disk_generation"],
-                    "request_digest": request_digest,
-                    "target_profile_digest": target_digest,
-                }
-                receipt = audit.reserve(binding)
-                self._require_repair_audit_receipt(
-                    binding, receipt, "reserved", None
-                )
-                custody = {
-                    "version": 1,
-                    "command_id": command,
-                    "attempt_id": binding["attempt_id"],
-                    "audit_binding_digest": receipt["binding_digest"],
-                    "audit_receipt": receipt,
-                    "source_disk_generation": predecessor["disk_generation"],
-                    "candidate_disk_generation": candidate["disk_generation"],
-                }
-                predecessor["repair_custody"] = custody
-                candidate["repair_custody"] = custody
-                state.update(
-                    state="repairing",
-                    generation=candidate["generation"],
-                    disk_generation_high_watermark=candidate["disk_generation"],
-                    repair={
-                        "command_id": command,
-                        "request_digest": request_digest,
-                        "expected_generation": expected_generation,
-                        "actor": actor,
-                        "proof": proof,
-                        "binding": binding,
-                        "custody": custody,
-                        "predecessor": predecessor,
-                        "candidate": candidate,
-                        "audit_binding_digest": receipt["binding_digest"],
-                        "phase": "audit_reserved",
-                    },
-                )
-                self._save(owner, state)
-
-            repair = state["repair"]
-            candidate = repair["candidate"]
-            predecessor = repair["predecessor"]
-            binding = repair["binding"]
-            if repair["phase"] in {
-                    "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
-                    "candidate_retire_uncertain"}:
-                return self._repair_failed(
-                    owner, state, audit, repair["failure_reason"]
-                )
-            if repair["phase"] == "candidate_retired":
-                receipt = audit.finish(
-                    binding["event"], binding["request"],
-                    {"status": "failed", "reason_code": repair["terminal"]},
-                )
-                self._require_repair_audit_receipt(
-                    binding, receipt, "failed", repair["terminal"]
-                )
-                state["state"] = "stopped"
-                repair["phase"] = "failed"
-                self._save(owner, state)
+            if self._repair_admit_or_resume(
+                owner, state, request, expected_generation,
+                actor=actor, audit=audit, exclusion=exclusion,
+                request_digest=request_digest,
+            ):
                 return state
-            if repair["phase"] == "audit_reserved":
-                self._require_repair_audit_reservation(audit, binding)
-                try:
-                    candidate["disk_identity"] = self.backend.clone_disk_for_repair(
-                        predecessor, candidate, repair["audit_binding_digest"],
-                    )
-                except Exception:
-                    return self._repair_failed(
-                        owner, state, audit, "replacement_failed"
-                    )
-                repair["phase"] = "candidate_staged"
-                self._save(owner, state)
-            if repair["phase"] == "candidate_staged":
-                self._require_repair_audit_reservation(audit, binding)
-                repair["phase"] = "start_attempted"
-                self._save(owner, state)
-                try:
-                    self.backend.start(candidate)
-                except Exception:
-                    return self._repair_failed(owner, state, audit, "readiness_failed")
-                repair["phase"] = "ready"
-                self._save(owner, state)
-            if repair["phase"] == "start_attempted":
+            return self._repair_advance(owner, state, audit, exclusion)
+
+    def _repair_admit_or_resume(
+        self, owner, state, request, expected_generation, *,
+        actor, audit, exclusion, request_digest,
+    ):
+        command = request["command_id"]
+        existing = state.get("repair")
+        if existing is not None:
+            same = (existing.get("command_id") == command
+                    and existing.get("request_digest") == request_digest
+                    and existing.get("expected_generation") == expected_generation
+                    and existing.get("actor") == actor)
+            if same and existing.get("phase") in {"completed", "failed"}:
+                return True
+            if not same:
+                if (existing.get("phase") in {"completed", "failed"}
+                        and state["state"] == "stopped"
+                        and state["generation"] == expected_generation):
+                    state.pop("repair")
+                    existing = None
+                else:
+                    raise ProviderDenied("Conflicting workspace repair command.")
+        if existing is None:
+            self._repair_reserve(
+                owner, state, request, expected_generation,
+                actor=actor, audit=audit, exclusion=exclusion,
+                request_digest=request_digest,
+            )
+        return False
+
+    def _repair_check_admissible(
+        self, owner, state, command, expected_generation, request_digest, exclusion
+    ):
+        if state["state"] != "stopped" or state["generation"] != expected_generation:
+            raise ProviderDenied("Workspace is not fenced or generation is stale.")
+        if state["storage_profile"]["format"] != "overlayfs-v1":
+            raise ProviderDenied("Workspace repair requires a compatible overlay.")
+        for method in (
+            "clone_disk_for_repair", "reconcile_repair_clone",
+            "retire_disk", "start", "fence",
+        ):
+            if not callable(getattr(self.backend, method, None)):
+                raise ProviderDenied("Backend does not support workspace repair.")
+        proof = {
+            "owner": owner.fields(),
+            "command_id": command,
+            "expected_generation": expected_generation,
+            "request_digest": request_digest,
+        }
+        if exclusion(proof) is not True:
+            raise ProviderDenied("Exclusive workspace repair admission required.")
+        high_watermark = max(
+            state.get("disk_generation_high_watermark", state["disk_generation"]),
+            state["disk_generation"],
+        )
+        if high_watermark >= 2**63 - 1:
+            raise ProviderDenied("Workspace disk generation exhausted.")
+        return proof, high_watermark
+
+    def _repair_plan(self, owner, state, request, actor, request_digest, high_watermark):
+        from .desktop_authority import canonical_bytes
+
+        command = request["command_id"]
+        predecessor = {key: state[key] for key in (
+            "owner", "uid", "image", "generation", "disk_generation",
+            "disk_identity", "storage_profile",
+        )}
+        candidate = {
+            "owner": state["owner"],
+            "uid": state["uid"],
+            "image": self._pinned_image(state["owner"]),
+            "generation": state["generation"] + 1,
+            "disk_generation": high_watermark + 1,
+            "state": "starting",
+            "repair_mode": "system-v1",
+        }
+        candidate["storage_profile"] = self._storage_profile(candidate)
+        target_digest = hashlib.sha256(
+            canonical_bytes(candidate["storage_profile"])
+        ).hexdigest()
+        namespace = UUID(command)
+        binding = {
+            "schema": 1,
+            "operation": "workspace.repair",
+            "command_id": command,
+            "event": str(uuid5(namespace, "audit-event")),
+            "request": str(uuid5(namespace, "audit-request")),
+            "owner": owner.fields(),
+            "actor": actor,
+            "attempt_id": str(uuid5(namespace, "workspace.repair/v1")),
+            "expected_revision": request["expected_revision"],
+            "source_generation": state["generation"],
+            "source_disk_generation": state["disk_generation"],
+            "request_digest": request_digest,
+            "target_profile_digest": target_digest,
+        }
+        return predecessor, candidate, binding
+
+    def _repair_reserve(
+        self, owner, state, request, expected_generation, *,
+        actor, audit, exclusion, request_digest,
+    ):
+        command = request["command_id"]
+        proof, high_watermark = self._repair_check_admissible(
+            owner, state, command, expected_generation, request_digest, exclusion
+        )
+        predecessor, candidate, binding = self._repair_plan(
+            owner, state, request, actor, request_digest, high_watermark
+        )
+        receipt = audit.reserve(binding)
+        self._require_repair_audit_receipt(binding, receipt, "reserved", None)
+        custody = {
+            "version": 1,
+            "command_id": command,
+            "attempt_id": binding["attempt_id"],
+            "audit_binding_digest": receipt["binding_digest"],
+            "audit_receipt": receipt,
+            "source_disk_generation": predecessor["disk_generation"],
+            "candidate_disk_generation": candidate["disk_generation"],
+        }
+        predecessor["repair_custody"] = custody
+        candidate["repair_custody"] = custody
+        state.update(
+            state="repairing",
+            generation=candidate["generation"],
+            disk_generation_high_watermark=candidate["disk_generation"],
+            repair={
+                "command_id": command,
+                "request_digest": request_digest,
+                "expected_generation": expected_generation,
+                "actor": actor,
+                "proof": proof,
+                "binding": binding,
+                "custody": custody,
+                "predecessor": predecessor,
+                "candidate": candidate,
+                "audit_binding_digest": receipt["binding_digest"],
+                "phase": "audit_reserved",
+            },
+        )
+        self._save(owner, state)
+
+    def _repair_advance(self, owner, state, audit, exclusion):
+        repair = state["repair"]
+        if repair["phase"] in {
+                "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
+                "candidate_retire_uncertain"}:
+            return self._repair_failed(
+                owner, state, audit, repair["failure_reason"]
+            )
+        if repair["phase"] == "candidate_retired":
+            return self._repair_finish_failed(owner, state, audit)
+        if repair["phase"] in {"audit_reserved", "candidate_staged", "start_attempted"}:
+            result = self._repair_stage_and_start(owner, state, audit)
+            if result is not None:
+                return result
+        if repair["phase"] in {"ready", "candidate_fence_uncertain"}:
+            result = self._repair_fence_candidate(owner, state, audit)
+            if result is not None:
+                return result
+        if repair["phase"] == "candidate_fenced":
+            result = self._repair_commit_candidate(owner, state, audit, exclusion)
+            if result is not None:
+                return result
+        if repair["phase"] in {"predecessor_retire_uncertain", "committed"}:
+            result = self._repair_retire_predecessor(owner, state, audit)
+            if result is not None:
+                return result
+        if repair["phase"] == "predecessor_retired":
+            self._repair_complete(owner, state, audit)
+        return state
+
+    def _repair_mark_unresolved(self, owner, state, audit, phase):
+        repair = state["repair"]
+        binding = repair["binding"]
+        receipt = audit.finish(
+            binding["event"], binding["request"],
+            {"status": "unresolved", "reason_code": "unknown"},
+        )
+        self._require_repair_audit_receipt(
+            binding, receipt, "unresolved", "unknown"
+        )
+        self._set_repair_custody_receipt(repair, receipt)
+        repair.update(phase=phase, terminal="unknown")
+        self._save(owner, state)
+        return state
+
+    def _repair_finish_failed(self, owner, state, audit):
+        repair = state["repair"]
+        binding = repair["binding"]
+        receipt = audit.finish(
+            binding["event"], binding["request"],
+            {"status": "failed", "reason_code": repair["terminal"]},
+        )
+        self._require_repair_audit_receipt(
+            binding, receipt, "failed", repair["terminal"]
+        )
+        state["state"] = "stopped"
+        repair["phase"] = "failed"
+        self._save(owner, state)
+        return state
+
+    def _repair_stage_and_start(self, owner, state, audit):
+        repair = state["repair"]
+        candidate = repair["candidate"]
+        predecessor = repair["predecessor"]
+        binding = repair["binding"]
+        if repair["phase"] == "audit_reserved":
+            self._require_repair_audit_reservation(audit, binding)
+            try:
+                candidate["disk_identity"] = self.backend.clone_disk_for_repair(
+                    predecessor, candidate, repair["audit_binding_digest"],
+                )
+            except Exception:
+                return self._repair_failed(owner, state, audit, "replacement_failed")
+            repair["phase"] = "candidate_staged"
+            self._save(owner, state)
+        if repair["phase"] == "candidate_staged":
+            self._require_repair_audit_reservation(audit, binding)
+            repair["phase"] = "start_attempted"
+            self._save(owner, state)
+            try:
+                self.backend.start(candidate)
+            except Exception:
                 return self._repair_failed(owner, state, audit, "readiness_failed")
-            if repair["phase"] in {"ready", "candidate_fence_uncertain"}:
-                if repair["phase"] == "ready":
-                    try:
-                        self._require_repair_audit_reservation(audit, binding)
-                    except ProviderDenied:
-                        return self._repair_failed(
-                            owner, state, audit, "audit_unavailable"
-                        )
-                try:
-                    self.backend.fence(candidate)
-                except Exception:
-                    receipt = audit.finish(
-                        binding["event"], binding["request"],
-                        {"status": "unresolved", "reason_code": "unknown"},
-                    )
-                    self._require_repair_audit_receipt(
-                        binding, receipt, "unresolved", "unknown"
-                    )
-                    self._set_repair_custody_receipt(repair, receipt)
-                    repair.update(phase="candidate_fence_uncertain", terminal="unknown")
-                    self._save(owner, state)
-                    return state
-                repair["phase"] = "candidate_fenced"
-                self._save(owner, state)
-            if repair["phase"] == "candidate_fenced":
-                try:
-                    receipt = self._require_repair_audit_reservation(
-                        audit, binding, allow_unresolved=True
-                    )
-                except ProviderDenied:
-                    return self._repair_failed(
-                        owner, state, audit, "audit_unavailable"
-                    )
-                if self._set_repair_custody_receipt(repair, receipt):
-                    self._save(owner, state)
-                try:
-                    allowed = exclusion(repair["proof"])
-                except ProviderDenied:
-                    # Current authority may be revoked during reconciliation.
-                    # Cleanup is still required, while the forward commit is denied.
-                    return self._repair_failed(owner, state, audit, "missing_authority")
-                if allowed is not True:
-                    return self._repair_failed(owner, state, audit, "missing_authority")
-                state.update(
-                    state="repairing",
-                    image=candidate["image"],
-                    generation=candidate["generation"] + 1,
-                    last_fenced_generation=candidate["generation"],
-                    disk_generation=candidate["disk_generation"],
-                    disk_identity=candidate["disk_identity"],
-                    storage_profile=candidate["storage_profile"],
-                )
-                repair["phase"] = "committed"
-                self._save(owner, state)
-            if repair["phase"] == "predecessor_retire_uncertain":
-                repair["phase"] = "committed"
-            if repair["phase"] == "committed":
-                receipt = self._require_repair_audit_reservation(
-                    audit, binding, allow_unresolved=True
-                )
-                if self._set_repair_custody_receipt(repair, receipt):
-                    self._save(owner, state)
-                try:
-                    self.backend.retire_disk(predecessor)
-                except Exception:
-                    receipt = audit.finish(
-                        binding["event"], binding["request"],
-                        {"status": "unresolved", "reason_code": "unknown"},
-                    )
-                    self._require_repair_audit_receipt(
-                        binding, receipt, "unresolved", "unknown"
-                    )
-                    self._set_repair_custody_receipt(repair, receipt)
-                    repair.update(phase="predecessor_retire_uncertain", terminal="unknown")
-                    self._save(owner, state)
-                    return state
-                repair["phase"] = "predecessor_retired"
-                self._save(owner, state)
-            if repair["phase"] == "predecessor_retired":
-                receipt = audit.finish(
-                    binding["event"], binding["request"],
-                    {"status": "completed", "reason_code": "completed"},
-                )
-                self._require_repair_audit_receipt(
-                    binding, receipt, "completed", "completed"
-                )
-                state["state"] = "stopped"
-                repair.update(phase="completed", terminal="completed")
-                self._save(owner, state)
-            return state
+            repair["phase"] = "ready"
+            self._save(owner, state)
+        if repair["phase"] == "start_attempted":
+            return self._repair_failed(owner, state, audit, "readiness_failed")
+        return None
+
+    def _repair_fence_candidate(self, owner, state, audit):
+        repair = state["repair"]
+        candidate = repair["candidate"]
+        binding = repair["binding"]
+        if repair["phase"] == "ready":
+            try:
+                self._require_repair_audit_reservation(audit, binding)
+            except ProviderDenied:
+                return self._repair_failed(owner, state, audit, "audit_unavailable")
+        try:
+            self.backend.fence(candidate)
+        except Exception:
+            return self._repair_mark_unresolved(
+                owner, state, audit, "candidate_fence_uncertain"
+            )
+        repair["phase"] = "candidate_fenced"
+        self._save(owner, state)
+        return None
+
+    def _repair_commit_candidate(self, owner, state, audit, exclusion):
+        repair = state["repair"]
+        candidate = repair["candidate"]
+        binding = repair["binding"]
+        try:
+            receipt = self._require_repair_audit_reservation(
+                audit, binding, allow_unresolved=True
+            )
+        except ProviderDenied:
+            return self._repair_failed(owner, state, audit, "audit_unavailable")
+        if self._set_repair_custody_receipt(repair, receipt):
+            self._save(owner, state)
+        try:
+            allowed = exclusion(repair["proof"])
+        except ProviderDenied:
+            # Current authority may be revoked during reconciliation.
+            # Cleanup is still required, while the forward commit is denied.
+            return self._repair_failed(owner, state, audit, "missing_authority")
+        if allowed is not True:
+            return self._repair_failed(owner, state, audit, "missing_authority")
+        state.update(
+            state="repairing",
+            image=candidate["image"],
+            generation=candidate["generation"] + 1,
+            last_fenced_generation=candidate["generation"],
+            disk_generation=candidate["disk_generation"],
+            disk_identity=candidate["disk_identity"],
+            storage_profile=candidate["storage_profile"],
+        )
+        repair["phase"] = "committed"
+        self._save(owner, state)
+        return None
+
+    def _repair_retire_predecessor(self, owner, state, audit):
+        repair = state["repair"]
+        predecessor = repair["predecessor"]
+        binding = repair["binding"]
+        if repair["phase"] == "predecessor_retire_uncertain":
+            repair["phase"] = "committed"
+        receipt = self._require_repair_audit_reservation(
+            audit, binding, allow_unresolved=True
+        )
+        if self._set_repair_custody_receipt(repair, receipt):
+            self._save(owner, state)
+        try:
+            self.backend.retire_disk(predecessor)
+        except Exception:
+            return self._repair_mark_unresolved(
+                owner, state, audit, "predecessor_retire_uncertain"
+            )
+        repair["phase"] = "predecessor_retired"
+        self._save(owner, state)
+        return None
+
+    def _repair_complete(self, owner, state, audit):
+        repair = state["repair"]
+        binding = repair["binding"]
+        receipt = audit.finish(
+            binding["event"], binding["request"],
+            {"status": "completed", "reason_code": "completed"},
+        )
+        self._require_repair_audit_receipt(
+            binding, receipt, "completed", "completed"
+        )
+        state["state"] = "stopped"
+        repair.update(phase="completed", terminal="completed")
+        self._save(owner, state)
 
     def _repair_failed(self, owner, state, audit, reason_code):
         repair = state["repair"]
