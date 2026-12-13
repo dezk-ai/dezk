@@ -1,5 +1,0 @@
-{
- "entry_points": {
-  "workspaces/review_fixture_records.py": "compatibility re-export shim for testing/review_fixture_records.py while extension callers migrate"
- }
-}
