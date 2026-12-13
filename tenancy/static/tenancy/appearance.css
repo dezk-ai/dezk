@@ -2216,6 +2216,18 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .past-conversations-list li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 8px; }
 .past-conversation-text { display: grid; gap: 2px; min-width: 0; flex: 1; }
 .past-conversation-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.past-conversation-rename { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; margin: 0; }
+.past-conversation-input {
+  width: 100%; min-width: 0; box-sizing: border-box;
+  margin: -2px 0; padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px;
+  background: var(--surface); color: var(--text); font: inherit; font-weight: 500; line-height: inherit;
+}
+@media (max-width: 700px) {
+  .past-conversations-list li button, .past-conversation-rename button { min-height: 44px; }
+  .past-conversation-rename { flex-wrap: wrap; }
+  .past-conversation-rename .past-conversation-text { flex: 1 1 100%; }
+  .past-conversation-input { min-height: 44px; margin: 0; font-size: 1rem; }
+}
 .past-conversations-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
 /* Owner, 2026-11-05: a conversation spends its height on the text. The usual case shows no state: a turn
@@ -2651,6 +2663,11 @@ button.context-meter-compact-icon.full { color: var(--fail) !important; }
 .context-meter-seg.seg-3 { opacity: 0.25; }
 .context-meter-seg.near { background: var(--stale); }
 .context-meter-seg.full { background: var(--fail); }
+.context-meter-seg.is-cache { background: var(--run, #4ba87a); }
+.context-meter-cache { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.context-meter-cache .context-meter-bar { margin-top: 0; }
+.context-meter-cache .context-meter-list { margin-top: 8px; }
+.context-meter-dot.is-cache { background: var(--run, #4ba87a); }
 .context-meter-gap {
   position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px;
   background: var(--surface); pointer-events: none;
@@ -2871,7 +2888,7 @@ html[data-theme="light"] .toolchips-diff-del { color: #e11d48; }
   .toolchips-chev, .toolchips-body-wrap, .toolchips-detail-wrap { transition: none; }
 }
 .app > .chat > .thread > .chat-starters {
-  max-width: 924px; margin-inline: auto; padding: 12px 12px 2px;
+  max-width: 924px; margin-inline: auto; padding: 12px 6px 6px;
 }
 .context-meter-meta {
   display: flex; flex-direction: column; gap: 4px;

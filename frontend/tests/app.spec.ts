@@ -7850,14 +7850,11 @@ test('ADR 0178 test 25: scrubbing the timeline writes nothing, and a message typ
   await timeline.getByRole('button', {name: 'Previous event'}).click();
   await timeline.getByRole('button', {name: 'Next event'}).click();
   await timeline.getByRole('button', {name: 'Next event'}).click();
-  await timeline.getByRole('button', {name: 'Hidden'}).click();
-  // The owner (2026-10-19): Hidden removes the timeline line entirely. The composer line offers it back
-  // (owner, 2026-11-07: the Layout menu that held it is gone).
-  await expect(page.locator('#timeline')).toHaveCount(0);
-  await page.locator('.composer-line-timeline').click();
-  await expect(timeline.getByRole('button', {name: 'Compact'})).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('button', {name: 'Show timeline'})).toHaveCount(0);
   await slider.fill(String(base + 30));
+  await timeline.getByRole('button', {name: 'Hidden'}).click();
+  // Hidden removes the timeline line entirely, without adding a Show timeline button to the composer line.
+  await expect(page.locator('#timeline')).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Show timeline'})).toHaveCount(0);
   // The stream can trigger a service-health probe. The harness verifies that it uses GET.
   // The chat and workspace requests still have to be reads.
   const after = requests.slice(seen).filter(action => action !== 'service-health');
@@ -8458,11 +8455,12 @@ test('ADR 0178 test 21 on a phone: a failed run keeps its steps collapsed, and t
 // The owner (2026-10-19): the phone chat had large blank space above and below the messages.
 test('a phone chat uses its height: no reserved start row, little space under the last answer, and Hidden removes the timeline', async ({page}) => {
   await page.setViewportSize(PHONE);
-  await page.addInitScript(() => localStorage.setItem('platform-timeline-size', 'hidden'));
+  await page.addInitScript(() => { if (!localStorage.getItem('platform-timeline-size')) localStorage.setItem('platform-timeline-size', 'hidden'); });
   const long = Array.from({length: 14}, (_, i) => `- Item ${i}: a long line of answer text that wraps on a phone screen`).join('\n');
-  await start(page, {hash: '#conversation=' + conversation, chat: action => action === 'history_page' ? {json: {next_before: null, turns: [
+  const opts = {hash: '#conversation=' + conversation, chat: (action: string) => action === 'history_page' ? {json: {next_before: null, turns: [
     {message: '00000000-0000-4000-8000-0000000000b1', cursor: 1, run: '10000000-0000-4000-8000-0000000000b1', text: 'Summarise my mail',
-      chunks: ['Here is the summary.\n\n' + long], state: 'completed', outcome: 'completed', actions: [], started_at: 1_800_000_000, finished_at: 1_800_000_029}]}} : undefined});
+      chunks: ['Here is the summary.\n\n' + long], state: 'completed', outcome: 'completed', actions: [], started_at: 1_800_000_000, finished_at: 1_800_000_029}]}} : undefined};
+  await start(page, opts);
   await expect(page.locator('.chat-turn')).toHaveCount(1);
   const gaps = await page.evaluate(() => {
     const head = document.querySelector('.chat-head')!.getBoundingClientRect(), scroll = document.querySelector('.history-scroll')!.getBoundingClientRect();
@@ -8472,9 +8470,10 @@ test('a phone chat uses its height: no reserved start row, little space under th
   expect(gaps.above).toBeLessThanOrEqual(8);
   expect(gaps.below).toBeLessThanOrEqual(12);
   await expect(page.locator('#timeline')).toHaveCount(0);
-  await expect(page.getByRole('button', {name: 'Show timeline'})).toBeInViewport();
+  await expect(page.getByRole('button', {name: 'Show timeline'})).toHaveCount(0);
   await noSidewaysScroll(page);
-  await page.getByRole('button', {name: 'Show timeline'}).click();
+  await page.evaluate(() => localStorage.setItem('platform-timeline-size', 'compact'));
+  await start(page, opts);
   await expect(page.locator('#timeline')).toBeVisible();
   await page.setViewportSize({width: 320, height: 380});
   const input = page.locator('#chat-text');
@@ -14852,6 +14851,8 @@ function titledChat(renames: unknown[], stored = '') {
   return (action: string, body: any): ChatAnswer => {
     if (action === 'conversations') return {json: [{conversation, bot, turns: 1, updated: 1,
       title: stored || 'Question 1', renamed: !!stored}]};
+    if (action === 'past_conversations') return {json: {conversations: [{conversation, turns: 1, updated: 1_800_000_000,
+      title: stored || 'Question 1', renamed: !!stored}], next_before: null}};
     if (action === 'rename') {
       renames.push(body);
       if (body.conversation !== conversation) return {status: 404};
@@ -14861,39 +14862,37 @@ function titledChat(renames: unknown[], stored = '') {
   };
 }
 
-test('conversation rename: the header control renames, the bot list shows the title, and it persists', async ({page}) => {
+test('conversation rename: Past conversations renames, validates, and persists', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-  // The owner (2026-11-03): on a wide screen the title and its Rename control ride in the agent's float.
   const renames: unknown[] = [], chat = titledChat(renames);
   await start(page, {hash: '#conversation=' + conversation, chat});
   const title = page.locator('#chat-conversation-title');
   await expect(title.locator('.chat-conversation-name')).toHaveCount(0);
-  const rename = page.getByRole('button', {name: 'Rename conversation'});
-  // Escape cancels without a request and gives focus back to the control.
+  await expect(title.locator('.chat-rename')).toHaveCount(0);
+  await typeAndSend(page, '/resume');
+  const dialog = page.locator('#past-conversations');
+  await expect(dialog).toBeVisible();
+  const rename = dialog.getByRole('button', {name: 'Rename', exact: true});
+  // Escape cancels without a request.
   await rename.click();
-  const field = page.getByRole('textbox', {name: 'Conversation title'});
+  const field = dialog.getByRole('textbox', {name: 'Conversation title'});
   await expect(field).toBeFocused();
-  await expect(field).toHaveAccessibleDescription(/Up to 120 characters/);
   await field.fill('Not kept');
   await field.press('Escape');
   await expect(field).toHaveCount(0);
-  await expect(rename).toBeFocused();
   expect(renames).toEqual([]);
   // A title over the limit is a plain message and no request.
-  await rename.press('Enter');
+  await rename.click();
   await field.fill('x'.repeat(121));
   await field.press('Enter');
-  await expect(page.getByRole('alert').filter({hasText: 'A title can have at most 120 characters.'})).toBeVisible();
+  await expect(dialog.getByRole('alert').filter({hasText: 'A title can have at most 120 characters.'})).toBeVisible();
   await expect(field).toHaveAttribute('aria-invalid', 'true');
   expect(renames).toEqual([]);
-  // Enter saves; the header and the bot list show the title, and a screen reader hears it.
+  // Enter saves and updates the saved conversation row.
   await field.fill('  Budget review ');
   await field.press('Enter');
   await expect.poll(() => renames).toEqual([{conversation, title: 'Budget review'}]);
-  await expect(title.locator('.chat-conversation-name')).toHaveText('Budget review');
-  await expect(title.getByRole('status')).toHaveText('Conversation renamed to Budget review.');
-  await expect(page.locator(`#bot-list .bot-item[data-bot="${bot}"] .bot-preview`)).toHaveText('Budget review');
-  await expect(rename).toBeFocused();
+  await expect(dialog.locator('.past-conversation-text strong')).toHaveText('Budget review');
   // The title is the server's: a second page of the same member shows it.
   const second = await page.context().newPage();
   await start(second, {hash: '#conversation=' + conversation, chat});
@@ -14904,50 +14903,37 @@ test('conversation rename: the header control renames, the bot list shows the ti
   await rename.click();
   await expect(field).toHaveValue('Budget review');
   await field.fill('');
-  await page.getByRole('button', {name: 'Save', exact: true}).click();
+  await dialog.getByRole('button', {name: 'Save', exact: true}).click();
   await expect.poll(() => renames.length).toBe(2);
   expect(renames[1]).toEqual({conversation, title: ''});
-  await expect(title.locator('.chat-conversation-name')).toHaveCount(0);
-  await expect(title.getByRole('status')).toHaveText('The conversation title is its first message again.');
+  await expect(dialog.locator('.past-conversation-text strong')).toHaveText('Question 1');
   expect(errors).toEqual([]);
 });
 
-test('conversation rename: saving restores focus when an animation frame runs before the DOM commit', async ({page}) => {
+test('conversation rename: Cancel in Past conversations discards edits without a request', async ({page}) => {
   const renames: unknown[] = [];
-  // The owner (2026-11-03): the Rename control rides in the agent's float.
   await start(page, {hash: '#conversation=' + conversation, chat: titledChat(renames)});
-  const rename = page.getByRole('button', {name: 'Rename conversation'});
-  await rename.click();
-  const field = page.getByRole('textbox', {name: 'Conversation title'});
+  await expect(page.locator('#chat-conversation-title .chat-rename')).toHaveCount(0);
+  await typeAndSend(page, '/resume');
+  const dialog = page.locator('#past-conversations');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', {name: 'Rename', exact: true}).click();
+  const field = dialog.getByRole('textbox', {name: 'Conversation title'});
   await expect(field).toBeFocused();
-  await field.fill('Budget review');
-  // A frame can precede an asynchronous React commit. Make that ordering deterministic.
-  await page.evaluate(() => {
-    (window as any).renameOriginalFrame = window.requestAnimationFrame;
-    window.requestAnimationFrame = callback => { callback(performance.now()); return 0; };
-  });
-  try {
-    await field.press('Enter');
-    await expect(page.locator('#chat-conversation-title .chat-conversation-name')).toHaveText('Budget review');
-    await expect(field).toHaveCount(0);
-    await expect(rename).toBeFocused();
-    expect(renames).toEqual([{conversation, title: 'Budget review'}]);
-  } finally {
-    await page.evaluate(() => {
-      window.requestAnimationFrame = (window as any).renameOriginalFrame;
-      delete (window as any).renameOriginalFrame;
-    });
-  }
+  await field.fill('Temporary draft');
+  await dialog.getByRole('button', {name: 'Cancel', exact: true}).click();
+  await expect(field).toHaveCount(0);
+  await expect(dialog.locator('.past-conversation-text strong')).toHaveText('Question 1');
+  expect(renames).toEqual([]);
 });
 
 test('conversation rename: /rename calls the same action, and a missing or long title is a plain message', async ({page}) => {
-  // The owner (2026-11-03): the Rename control rides in the agent's float.
   const renames: unknown[] = [], sent: string[] = [], chat = titledChat(renames);
   await start(page, {hash: '#conversation=' + conversation, chat: (action, body) => {
     if (action === 'submit') { sent.push(body.text); return {json: {}}; }
     return chat(action, body);
   }});
-  await expect(page.locator('#chat-conversation-title .chat-rename')).toBeVisible();
+  await expect(page.locator('#chat-conversation-title .chat-rename')).toHaveCount(0);
   await typeAndSend(page, '/rename');
   await expect(page.locator('.chat-command-notice')).toHaveText('Type /rename and the new title.');
   await expect(page.locator('#chat-text')).toHaveValue('/rename');
@@ -14972,25 +14958,22 @@ test('conversation rename works on a phone with 44 px targets and no sideways sc
   await page.setViewportSize({width: 375, height: 700});
   const renames: unknown[] = [];
   await start(page, {hash: '#conversation=' + conversation, chat: titledChat(renames)});
-  const name = page.locator('#chat-conversation-title .chat-conversation-name');
-  await expect(name).toHaveCount(0);
-  const botHeader = page.locator('#chat-bot-line');
-  await expect(botHeader).toBeVisible();
-  const botLine = await botHeader.boundingBox();
-  const rename = page.getByRole('button', {name: 'Rename conversation'});
-  for (const box of [await rename.boundingBox()]) expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(44);
+  await typeAndSend(page, '/resume');
+  const dialog = page.locator('#past-conversations');
+  await expect(dialog).toBeVisible();
+  const rename = dialog.getByRole('button', {name: 'Rename', exact: true});
+  expect((await rename.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await rename.click();
-  const field = page.getByRole('textbox', {name: 'Conversation title'});
+  const field = dialog.getByRole('textbox', {name: 'Conversation title'});
   await expect(field).toBeFocused();
   expect((await field.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   for (const label of ['Save', 'Cancel'])
-    expect((await page.getByRole('button', {name: label, exact: true}).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await dialog.getByRole('button', {name: label, exact: true}).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-  await field.fill('A long title for the phone header that has to fit');
-  await page.getByRole('button', {name: 'Save', exact: true}).click();
-  await expect(name).toHaveText('A long title for the phone header that has to fit');
-  expect((await name.boundingBox())!.y).toBeGreaterThan(botLine!.y);
-  expect(renames).toEqual([{conversation, title: 'A long title for the phone header that has to fit'}]);
+  await field.fill('A long title for the phone list that has to fit');
+  await dialog.getByRole('button', {name: 'Save', exact: true}).click();
+  await expect(dialog.locator('.past-conversation-text strong')).toHaveText('A long title for the phone list that has to fit');
+  expect(renames).toEqual([{conversation, title: 'A long title for the phone list that has to fit'}]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
 

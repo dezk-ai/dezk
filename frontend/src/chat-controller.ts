@@ -24,7 +24,7 @@ import {setAgentLookup} from './agent-directory';
 import {GETTING_STARTED, TEMPLATES, templateInstructions, templateSkills} from './bot-presets';
 import {renameConversation, setConversationTitle, setRenamer, TitleRefused} from './conversation-title';
 import {SearchRefused, setResultOpener, setSearcher, type SearchResult} from './conversation-search';
-import {PAST_EVENT, setPastLister, setReopener} from './past-conversations';
+import {PAST_EVENT, setPastLister, setPastRenamer, setReopener} from './past-conversations';
 import {NOTES_OFF, NotesError, appendNote, notesStartFailure} from './workspace-notes';
 import {startComputer} from './computer-state';
 import {typingStart} from './typing-start';
@@ -1896,6 +1896,10 @@ export function startChat(page: ChatPage) {
     await request('reopen_conversation', {conversation: target});
     if (bot === currentBot) { await openWithRetry(target, () => !stopped); renderRail(); }
     else await selectBot(bot);
+  });
+  setPastRenamer(async (target, title) => {
+    const answer = await request('rename', {conversation: target, title});
+    return {title: typeof answer?.title === 'string' ? answer.title : title, renamed: Boolean(answer?.renamed ?? title)};
   });
   // /resume opens the list that the agent's ⋯ menu opens.
   setCommandHandler('resume', () => {

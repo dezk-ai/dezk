@@ -5,14 +5,12 @@
  * Owner 2026-11-23: the explanation also gives the tokens: the window, the summary point, the history and what
  * is left of it, the latest reply's largest request, and whether the provider read input from its cache. */
 import {useEffect, useRef, useState} from 'react';
-import {useRunUsage, type RunUsage} from './run-usage';
+import {useRunUsage} from './run-usage';
 import {useTurns} from './turns-store';
 import type {ChatTurn} from './turn';
 
 const compactFmt = new Intl.NumberFormat('en', {notation: 'compact', maximumFractionDigits: 1});
 const fmtTokens = (tokens: number) => compactFmt.format(Math.max(0, Math.round(tokens))).toLowerCase();
-const count = (tokens: number) => `${tokens.toLocaleString()} tokens`;
-const share = (part: number, whole: number) => `${Math.round(part * 100 / whole)}%`;
 const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 /** Rolling odometer percentage for the minimized pill. */
@@ -34,28 +32,6 @@ function RollingPercent({value}: {value: number}) {
       <span>%</span>
     </span>
   </span>;
-}
-
-/** Separate metadata facts for the latest reply: context window, largest request, and prompt cache. */
-function metaRows(tokens: ChatTurn['context_tokens'], usage: RunUsage | null | undefined): [string, string][] {
-  const rows: [string, string][] = [];
-  if (tokens?.window) {
-    rows.push(['Context window', `${count(tokens.window)} (${share(tokens.threshold, tokens.window)} summary point)`]);
-  }
-  if (usage?.largest_input_tokens) {
-    rows.push(['Largest request', tokens?.window
-      ? `${count(usage.largest_input_tokens)} (${share(usage.largest_input_tokens, tokens.window)} of window)`
-      : count(usage.largest_input_tokens)]);
-  }
-  if (tokens?.caching_off) {
-    rows.push(['Cache', 'Off for this model']);
-  } else if (usage && usage.cache_read_tokens !== undefined && usage.input_tokens > 0) {
-    rows.push(['Cache', `${share(usage.cache_read_tokens, usage.input_tokens)} of input read from cache`
-      + (usage.cache_write_tokens ? ` · ${count(usage.cache_write_tokens)} written` : '')]);
-  } else if (usage) {
-    rows.push(['Cache', "Not reported by this model's provider"]);
-  }
-  return rows;
 }
 
 export function ContextPill() {
@@ -85,7 +61,10 @@ export function ContextPill() {
   const usedPct = displayLimit > 0 ? Math.min(100, Math.round((usedTokens / displayLimit) * 100)) : Math.round(percent);
   const freePct = Math.max(0, 100 - usedPct);
   const fillRatio = displayLimit > 0 ? Math.min(1, usedTokens / displayLimit) : percent / 100;
-  const meta = metaRows(tokens, usage);
+  const hasCache = !tokens?.caching_off && Boolean(usage && usage.cache_read_tokens !== undefined && usage.input_tokens > 0);
+  const cacheReadTokens = hasCache ? (usage!.cache_read_tokens || 0) : 0;
+  const cachePct = hasCache ? Math.min(100, Math.round((cacheReadTokens / usage!.input_tokens) * 100)) : 0;
+  const cacheRatio = hasCache ? Math.min(1, cacheReadTokens / usage!.input_tokens) : 0;
 
   const radius = 7, circumference = 2 * Math.PI * radius;
   const offset = circumference * (1 - percent / 100);
@@ -151,12 +130,25 @@ export function ContextPill() {
           </li>
         </ul>}
 
-        {meta.length > 0 && <dl className="context-meter-meta">
-          {meta.map(([label, value]) => <div key={label} className="context-meter-meta-row">
-            <dt>{label}</dt>
-            <dd className="num">{value}</dd>
-          </div>)}
-        </dl>}
+        {(hasCache || tokens?.caching_off) && <div className="context-meter-cache">
+          {hasCache && <div className="context-meter-bar is-cache" aria-hidden="true">
+            {cacheRatio > 0 && <span className="context-meter-seg is-cache"
+              style={{transform: `scaleX(${Math.max(cacheRatio, 0.025)})`}}/>}
+          </div>}
+          <ul className="context-meter-list">
+            {hasCache ? <li className="context-meter-item">
+              <span aria-hidden="true" className="context-meter-dot is-cache"/>
+              <span className="context-meter-item-label">Cache</span>
+              <span className="context-meter-item-tok num">{fmtTokens(cacheReadTokens)}</span>
+              <span className="context-meter-item-pct num">{cachePct}%</span>
+            </li> : <li className="context-meter-item is-free">
+              <span aria-hidden="true" className="context-meter-dot is-free"/>
+              <span className="context-meter-item-label">Cache</span>
+              <span className="context-meter-item-tok">Off</span>
+              <span className="context-meter-item-pct num"/>
+            </li>}
+          </ul>
+        </div>}
 
         {tone && <p className={'context-meter-warn' + tone}>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>
