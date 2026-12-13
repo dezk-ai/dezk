@@ -874,6 +874,68 @@ PUSHED_STREAM_LIFETIME_SECONDS = 900
 WAKE_SPACING = .25
 
 
+class _ResumeTokenCodec:
+    """Sign and validate bounded stream resume tokens per edge process."""
+
+    def __init__(self):
+        self._secret = secrets.token_bytes(32)
+
+    def encode(self, owner, values, signature):
+        if owner is None or not isinstance(signature, tuple):
+            return None
+        body = json.dumps(
+            [owner['tenant'], owner['subject'], values, signature],
+            sort_keys=True,
+            separators=(',', ':'),
+            default=str,
+        )
+        return base64.urlsafe_b64encode(hmac.digest(self._secret, body.encode(), 'sha256')[:18]).decode()
+
+    @staticmethod
+    def checked(since):
+        if since is not None and (type(since) is not str or not re.fullmatch('[A-Za-z0-9_-]{24}', since)):
+            raise ValueError('Invalid stream resume token.')
+        return since
+
+
+class _TailReadLimiter:
+    """Edge-wide token bucket bounding in-flight tail reads per second."""
+
+    def __init__(self, rate):
+        self._rate = float(rate)
+        self._tokens = 0.0
+        self._at = None
+
+    def take(self):
+        now = asyncio.get_running_loop().time()
+        last = self._at
+        tokens = self._rate if last is None else min(self._rate, self._tokens + (now - last) * self._rate)
+        self._at = now
+        if tokens < 1:
+            self._tokens = tokens
+            return False
+        self._tokens = tokens - 1
+        return True
+
+
+class _StreamReads:
+    """Keep a stream's reservation until its synchronous reads finish."""
+
+    def __init__(self):
+        self.pending = set()
+
+    async def call(self, function, *args, **kwargs):
+        task = asyncio.create_task(database_task(function, *args, **kwargs))
+        self.pending.add(task)
+        task.add_done_callback(self.pending.discard)
+        # Cancelling an HTTP handler cannot stop its running thread.
+        return await asyncio.shield(task)
+
+
+class _StreamEnded(Exception):
+    pass
+
+
 def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8, idle_poll_seconds=3., read_bound_seconds=30.,
                in_flight_read_seconds=1., manual_handoff=None, attachments=None, max_member_streams=MEMBER_STREAMS,
                typing_warmup=None, wake_listener=None, speech=None, speech_stream=None):
@@ -917,19 +979,9 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
     extension_entries = registry('chat_actions').entries()
     extension_actions = {entry['name']: entry for entry in extension_entries if entry['schema']}
     extension_files = tuple(entry for entry in extension_entries if entry.get('file_schema'))
-    # A page that reconnects proves which change signature its last
-    # full read had; while that signature holds, the reopened stream skips the read.
-    resume_secret = secrets.token_bytes(32)
-    def resume_token(owner, values, signature):
-        if owner is None or not isinstance(signature, tuple):
-            return None
-        body = json.dumps([owner['tenant'], owner['subject'], values, signature],
-                          sort_keys=True, separators=(',', ':'), default=str)
-        return base64.urlsafe_b64encode(hmac.digest(resume_secret, body.encode(), 'sha256')[:18]).decode()
-    def resume_checked(since):
-        if since is not None and (type(since) is not str or not re.fullmatch('[A-Za-z0-9_-]{24}', since)):
-            raise ValueError('Invalid stream resume token.')
-        return since
+    resume_codec = _ResumeTokenCodec()
+    resume_token = resume_codec.encode
+    resume_checked = resume_codec.checked
     streams, member_streams = 0, {}
     # Tail reads (the newest two turns) while a turn is in flight, shared by
     # every stream of this edge. Each read still releases the conversation key
@@ -937,32 +989,12 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
     # performance review, 2026-10-09), so the edge as a whole takes at most
     # TAIL_READS_PER_SECOND; a stream refused a token keeps the one-second
     # full-page pace.
-    tail_bucket = {'tokens': 0., 'at': None}
-    def take_tail_read():
-        now, rate = asyncio.get_running_loop().time(), float(TAIL_READS_PER_SECOND)
-        last = tail_bucket['at']
-        tokens = rate if last is None else min(rate, tail_bucket['tokens'] + (now - last) * rate)
-        tail_bucket['at'] = now
-        if tokens < 1:
-            tail_bucket['tokens'] = tokens
-            return False
-        tail_bucket['tokens'] = tokens - 1
-        return True
+    take_tail_read = _TailReadLimiter(TAIL_READS_PER_SECOND).take
     origins = allowed_origins(origin)
     from .rate_limit import TokenBuckets
     from .typing_warmup_contract import WARMUP_SECONDS, WARMUP_STATES
     warmup_limits = TokenBuckets(1 / WARMUP_SECONDS, 1)
-    class StreamReads:
-        """Keep a stream's reservation until its synchronous reads finish."""
-        def __init__(self):
-            self.pending = set()
-
-        async def call(self, function, *args, **kwargs):
-            task = asyncio.create_task(database_task(function, *args, **kwargs))
-            self.pending.add(task)
-            task.add_done_callback(self.pending.discard)
-            # Cancelling an HTTP handler cannot stop its running thread.
-            return await asyncio.shield(task)
+    StreamReads = _StreamReads
 
     def release_stream(member):
         nonlocal streams
@@ -1030,8 +1062,7 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
     # ADR 0178: each update a page follows is a poller with its own pace. A
     # stream runs one poller, as the page asked before; a window stream runs
     # several, so a window holds one stream whatever its number of panes.
-    class StreamEnded(Exception):
-        """The subscription ended: its standing or its object is gone."""
+    StreamEnded = _StreamEnded
 
     def in_flight(turns):
         if isinstance(turns, dict):
