@@ -450,7 +450,7 @@ class DesktopAdmissionTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsynci
         self.assertEqual((await self.ticket()).status, 409)
 
     async def test_failed_open_monitor_recovers_after_delayed_fence(self):
-        attachment = await self.failed_open(monitor=True)
+        await self.failed_open(monitor=True)
         self.fenced = True
         import asyncio
         for _ in range(30):
@@ -506,7 +506,7 @@ class DesktopAdmissionTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsynci
         attachment = await self.failed_open()
         for change in ({'generation': 2}, {'slot': str(uuid4())}, {'scope': 'generation'},
                        {'fenced': False}, {'extra': True}):
-            self.fenced = lambda proof: {**self.channel_receipt(proof), **change}
+            self.fenced = lambda proof, *, _change=change: {**self.channel_receipt(proof), **_change}
             self.assertFalse(self.admission.recover_unplaced(attachment.admission_claim))
             self.assertEqual(self.queue_slot(), attachment.admission_claim['slot'])
 

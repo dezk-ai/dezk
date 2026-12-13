@@ -3,22 +3,16 @@ from copy import deepcopy
 from pathlib import Path
 import time
 from unittest import TestCase
-from unittest.mock import patch
 from uuid import uuid4
 
-import workspaces.review_model as contract
-from scripts.published_reviewer_fixture import (PROFILE, evaluator_for, review_transport_for, reviewer_binding,
-                                                reviewer_profile, scripted_review)
-from scripts.reusable_reviewer import CONFIG_FIELDS, configuration
+from scripts.published_reviewer_fixture import (evaluator_for, reviewer_binding,
+                                                reviewer_profile)
 from .alignment import action_proposal
 from .bot_dispatch import ROLES
 from .firecracker import ProviderDenied
-from .review_model import (SUPPORTED_REVIEW_MODELS, launcher_review_model, profile_digest,
+from .review_model import (launcher_review_model, profile_digest,
                            published_review_model_checked, review_model_checked, review_profile)
-from .reviewer_execution import profile_checked
 from .reviewer_store_memory import memory_ledger
-from .reviewer_transport import _digest
-from .worker_assembly import resolve_statement
 
 HAIKU = 'claude-haiku-4-5-20251001'
 

@@ -10,7 +10,7 @@ from unittest import TestCase
 from unittest.mock import patch, Mock
 from uuid import uuid4
 
-from scripts.reusable_reviewer import CONTROL_LIMIT, REVIEW_CAPACITY, configuration, serve_runtime
+from scripts.reusable_reviewer import CONTROL_LIMIT, configuration, serve_runtime
 from scripts.published_reviewer_fixture import reviewer_binding
 from .alignment import action_proposal
 from .bot_dispatch import ROLES

@@ -6,8 +6,6 @@ from types import SimpleNamespace
 from unittest import TestCase, mock
 
 from guest.hermes.project_context import (
-    MAX_FILE_BYTES,
-    MAX_RESULT_BYTES,
     bounded_project_context,
     install_project_context_tool,
 )

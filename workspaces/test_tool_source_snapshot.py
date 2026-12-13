@@ -3,7 +3,6 @@ from unittest import TestCase
 from uuid import uuid4
 
 
-from .conversations import ConversationStore
 from .firecracker import ProviderDenied
 
 

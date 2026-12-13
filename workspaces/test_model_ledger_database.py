@@ -15,7 +15,7 @@ from django.test import SimpleTestCase
 
 from .firecracker import ProviderDenied
 from .model_ledger_database import (ModelLedgerConnectionFactory,read_model_ledger_profile,
-    model_ledger_descriptor_for_service,require_service_ca_access,service_ca_identity,REFUSAL)
+    model_ledger_descriptor_for_service,require_service_ca_access,REFUSAL)
 from .test_alert_database import AlertProfileFixture
 
 

@@ -5,7 +5,6 @@ from uuid import uuid4
 from guest.hermes.catalog import BRIDGE_DECLARATIONS
 from .firecracker import ProviderDenied
 from testing.model_broker_v2_fixture import ModelBrokerV2Fixture, ToolProfile, BatchTransport, completed, tool_event, text_event
-from .tool_catalog import canonical
 
 
 class CatalogBrokerTests(ModelBrokerV2Fixture):

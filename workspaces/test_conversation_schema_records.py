@@ -1,5 +1,4 @@
 """Current conversation database invariants, not runtime adapter qualification."""
-import os
 from unittest import skipUnless
 from uuid import uuid4
 

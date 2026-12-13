@@ -1,7 +1,6 @@
 """ADR 0133 slice 1b: the room store's membership, audience, and posts."""
 from contextlib import contextmanager
 import hashlib
-import os
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 from uuid import uuid4

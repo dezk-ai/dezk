@@ -1,12 +1,11 @@
 """The pinned remote llama-server transport: closed profile, SSE decoding, preflight pins."""
 import json
 from unittest import IsolatedAsyncioTestCase, TestCase
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 from uuid import uuid4
 
 from .firecracker import ProviderDenied
-from .model_broker import ModelNotAttempted
-from .remote_llama import (MODEL_LABEL, sampling, RemoteLlamaProfileV2, RemoteLlamaTransport, SSEDecoder,
+from .remote_llama import (RemoteLlamaProfileV2, RemoteLlamaTransport, SSEDecoder,
                            _validate_transport_payload, remote_llama_configuration)
 
 TOOL = {'type': 'function', 'function': {'name': 'connector.mail.search', 'parameters': {

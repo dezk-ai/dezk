@@ -1,7 +1,5 @@
 """ADR 0184 application guards and guest helper; not microVM qualification."""
-import base64
 import hashlib
-import os
 from pathlib import Path
 import socket
 import tempfile
@@ -11,7 +9,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
-from guest.workspace_files import CHUNK_LIMIT, FILE_LIMIT, FileError, Files, encode, serve_connection
+from guest.workspace_files import CHUNK_LIMIT, FileError, encode, serve_connection
 from .firecracker import Owner, ProviderDenied
 from .workspace_file_contract import FileTarget
 from .workspace_files import SocketFileChannel, WorkspaceFiles, file_record
@@ -116,18 +114,18 @@ class FileSpikeTests(TestCase):
     def test_corrupt_digest_offset_and_listing_are_refused(self):
         original = self.connect
         for corruption in ('digest', 'offset', 'listing', 'timestamp'):
-            def connect(target):
+            def connect(target, *, _corruption=corruption):
                 channel = original(target)
                 call = channel.call
                 def corrupt(operation, **values):
                     result = call(operation, **values)
-                    if corruption == 'digest' and operation == 'open':
+                    if _corruption == 'digest' and operation == 'open':
                         result['sha256'] = hashlib.sha256(b'wrong').hexdigest()
-                    if corruption == 'offset' and operation == 'chunk':
+                    if _corruption == 'offset' and operation == 'chunk':
                         result['offset'] = True
-                    if corruption == 'timestamp' and operation == 'list':
+                    if _corruption == 'timestamp' and operation == 'list':
                         result['entries'][0]['modified_ns'] = 10**100
-                    if corruption == 'listing' and operation == 'list':
+                    if _corruption == 'listing' and operation == 'list':
                         result['entries'][0]['name'] = '../secret'
                     return result
                 channel.call = corrupt
@@ -145,10 +143,10 @@ class FileSpikeTests(TestCase):
         for response in responses:
             host, guest = socket.socketpair()
             channel = SocketFileChannel(host)
-            def peer():
-                with guest, guest.makefile('rb') as reader:
+            def peer(*, _guest=guest, _response=response):
+                with _guest, _guest.makefile('rb') as reader:
                     reader.readline()
-                    guest.sendall(response)
+                    _guest.sendall(_response)
             thread = threading.Thread(target=peer)
             thread.start()
             try:
@@ -250,14 +248,14 @@ class FileObservationTests(TestCase):
         self.broker.generation = 1
         original = self.connect
         for fault in ('authority', 'digest'):
-            def connect(target):
+            def connect(target, *, _fault=fault):
                 channel = original(target)
                 call = channel.call
                 def changed(operation, **values):
                     result = call(operation, **values)
                     if operation == 'open':
-                        if fault == 'authority': self.authority.target = None
-                        if fault == 'digest': result['sha256'] = 'z' * 64
+                        if _fault == 'authority': self.authority.target = None
+                        if _fault == 'digest': result['sha256'] = 'z' * 64
                     return result
                 channel.call = changed
                 return channel

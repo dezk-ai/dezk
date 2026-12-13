@@ -10,16 +10,14 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 
 from fixture_helpers import (  # noqa: E402
-    HOST_MODEL_GATE, console_json, guest_python, paused_process, require_denial,
+    console_json, guest_python, paused_process, require_denial,
     shell_check,
 )
 
-from .firecracker import ProviderDenied
 
 
 class Stdin:

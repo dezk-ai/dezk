@@ -11,10 +11,8 @@ import time
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from .browser_network import (FIXTURE_ROUTE, GUARDIAN_READINESS_DEADLINE_SECONDS,
-                              GUARDIAN_READINESS_TARGET_SECONDS,
-                              GuardianReadinessUnavailable, guardian_main,
-                              start_guardian)
+from .browser_network import (GUARDIAN_READINESS_DEADLINE_SECONDS,
+                              GuardianReadinessUnavailable, start_guardian)
 from .firecracker import ProviderDenied
 
 

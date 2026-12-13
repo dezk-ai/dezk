@@ -7,8 +7,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase, mock
 
-from guest.hermes.skill_identifiers import (search_metadata, resolve_native_bundle, require_native_provenance,
-                                            SkillIdentityMismatch, SkillLookupUnavailable)
+from guest.hermes.skill_identifiers import (search_metadata)
 from guest.hermes.skills import bounded_skills_search, bounded_skill_install
 
 

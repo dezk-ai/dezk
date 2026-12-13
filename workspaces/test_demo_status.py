@@ -3,7 +3,6 @@ from contextlib import redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
-import socket
 import signal
 import ssl
 import sys
@@ -13,7 +12,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from scripts.demo_status import ACCESS_LIMIT, MAX_PRINCIPALS, status, https_probe
+from scripts.demo_status import ACCESS_LIMIT, status, https_probe
 
 
 class DemoStatusTests(TestCase):

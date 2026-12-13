@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from .service_rpc import rpc, serve
 from .firecracker import FreshnessUnavailable, ProviderDenied
-from .node_authority import AtomicNodeAuthority, NodeAuthorityBinding, NodeAuthorityDocument, _canonical
+from .node_authority import NodeAuthorityDocument
 from .node_authority_runtime import DurableNodeAuthority, NodeAuthorityReadService, read_node_authority
 from .node_fixture_records import FixtureNodeRecords
 from .test_node_authority import Enforcer

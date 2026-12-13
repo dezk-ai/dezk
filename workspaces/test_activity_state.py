@@ -3,7 +3,7 @@ from unittest import TestCase
 
 from testing.edition_test_support import as_open_edition
 
-from .activity_state import LOST_SECONDS, WINDOW_SECONDS, LiveRuns, bot_states, tool_name
+from .activity_state import WINDOW_SECONDS, LiveRuns, bot_states
 
 NOW = 1_800_000_000.0
 

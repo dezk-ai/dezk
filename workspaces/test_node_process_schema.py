@@ -281,8 +281,6 @@ class NodeProcessCases:
             finally:reopened.close()
 
 
-import os
-from unittest import skipUnless
 from django.db import connection
 from testing.service_schema_test_support import ServiceDatabaseFixture
 

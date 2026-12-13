@@ -5,7 +5,6 @@ import hashlib
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
-import os
 from uuid import uuid4
 from .alignment import ActionReviewer, check
 from .conversations import ConversationStore
@@ -17,7 +16,7 @@ from .connector_manifest import add_turn_host_tools
 from .model_broker import PINNED_GUEST_TOOLS
 
 from testing.model_broker_v2_fixture import ModelBrokerV2Fixture, BatchTransport, completed, text_event, tool_event
-from .model_protocol import MAX_DECLARED_TOOLS, MAX_HOST_TOOLS, MAX_PROGRAMMATIC_READS, MAX_TOOLS
+from .model_protocol import MAX_DECLARED_TOOLS, MAX_PROGRAMMATIC_READS, MAX_TOOLS
 
 
 class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
@@ -37,7 +36,7 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         for readable in (True, False):
             fixture = self.subject_fixture()
             original = fixture.agent_context
-            fixture.agent_context = lambda grant: {**original(grant), 'skill_index': index}
+            fixture.agent_context = lambda grant, *, _original=original: {**_original(grant), 'skill_index': index}
             transport = BatchTransport([completed(text_event('Help.'))])
             current_tools = tools if readable else {name: entry for name, entry in tools.items()
                                                     if name != 'attached_skills.view'}
@@ -130,8 +129,8 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
             fixture.prefix['messages'][-1]['content'] = 'Create a Word document with a heading and table.'
             original = fixture.agent_context
             allowed = ['skills_list', 'skill_view'] if restricted else None
-            fixture.agent_context = lambda grant: {
-                **original(grant), **({'bot': {'tools': allowed}} if allowed is not None else {})}
+            fixture.agent_context = lambda grant, *, _original=original, _allowed=allowed: {
+                **_original(grant), **({'bot': {'tools': _allowed}} if _allowed is not None else {})}
             native = ['skills_list', 'skill_view']
             declarations = [fixture.declaration(name) for name in native]
             declarations += ([deepcopy(BRIDGE_BY_NAME[name]) for name in BRIDGE_BY_NAME]
@@ -180,7 +179,7 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
             fixture.guest_hub_skills = True
             fixture.prefix['messages'][-1]['content'] = task
             original = fixture.agent_context
-            fixture.agent_context = lambda grant: {**original(grant), 'skill_index': index}
+            fixture.agent_context = lambda grant, *, _original=original: {**_original(grant), 'skill_index': index}
             transport = BatchTransport([completed(text_event('Help.'))])
             profile = AnthropicProfileV2(model='claude-haiku-4-5-20251001', max_output_tokens=64)
             profile.request = Mock(wraps=profile.request)
@@ -1197,18 +1196,18 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
                 self.delivered.clear()
                 _, tools = self.host_tools()
                 call_receipt = []
-                def append(grant, number, sequence, origin, record):
+                def append(grant, number, sequence, origin, record, *, _call_receipt=call_receipt, _corruption=corruption):
                     receipt = self.agent_append(grant, number, sequence, origin, record)
                     if record['type'] == 'tool_call':
-                        call_receipt.append(receipt)
+                        _call_receipt.append(receipt)
                     if record['type'] == 'provenance_source':
-                        if corruption == 'missing':
+                        if _corruption == 'missing':
                             return None
-                        if corruption == 'call-replay':
-                            return call_receipt[0]
+                        if _corruption == 'call-replay':
+                            return _call_receipt[0]
                         field, value = {'digest': ('record_digest', '0' * 64),
                                         'generation': ('generation', 99),
-                                        'sequence': ('sequence', 0)}[corruption]
+                                        'sequence': ('sequence', 0)}[_corruption]
                         return {**receipt, field: value}
                     return receipt
                 broker = self.broker(BatchTransport([completed(tool_event(str(uuid4()), 'browser.read'))]),
@@ -1949,7 +1948,7 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         for declared, size, runs in ((None, 20_000, False), (65536, 20_000, True), (65536, 70_000, False)):
             fixture, ran = self.subject_fixture(), []
             tools = {'note.write': {'declaration': declaration,
-                                    'execute': lambda grant, request, call: ran.append(call) or 'ok'}}
+                                    'execute': lambda grant, request, call, *, _ran=ran: _ran.append(call) or 'ok'}}
             request = fixture.request()
             if declared is not None:
                 request['argument_bytes'] = declared

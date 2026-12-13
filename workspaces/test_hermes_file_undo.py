@@ -1,15 +1,10 @@
 import json
 from pathlib import Path
-import subprocess
 import tempfile
 from types import SimpleNamespace
 from unittest import TestCase, mock
 
 from guest.hermes.file_undo import (
-    MAX_DIFF_BYTES,
-    MAX_FILE_SIZE_MB,
-    MAX_SNAPSHOTS,
-    MAX_TOTAL_SIZE_MB,
     WorkspaceCheckpointManager,
     bounded_file_undo,
     install_file_undo_tool,

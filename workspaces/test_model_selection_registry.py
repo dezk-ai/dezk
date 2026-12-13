@@ -8,7 +8,7 @@ from django.test import TestCase as DjangoTestCase
 from .denials import DiagnosticDenied, from_exception
 from .firecracker import ProviderDenied
 from .model_selection_registry import (ModelSelectionRegistry, django_current_model_selection,
-                                       launch_model, resolve_turn_model, selection_checked)
+                                       launch_model, selection_checked)
 from tenancy.membership_test_fixtures import cutover_roles
 
 ENDPOINT = {'revision': 3, 'label': 'gpu-vllm', 'kind': 'openai', 'base_url': 'https://gpu.example.test',

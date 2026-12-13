@@ -1,24 +1,20 @@
 """Focused host tests for the fixture-only Hermes local-tool provider."""
 
 from copy import deepcopy
-import asyncio
 import hashlib
 import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase, skipUnless
-from unittest.mock import patch
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from hermes_tool_fixture import (  # noqa: E402
-    FINAL_TEXT, REQUEST_TEXT, TOOL_DECLARATIONS, TOOL_STEPS, ScriptedToolProfile,
-    ScriptedToolTransport, bridge_provider_declarations, declarations, provider_declarations,
+    REQUEST_TEXT, TOOL_STEPS, ScriptedToolProfile,
+    ScriptedToolTransport, declarations, provider_declarations,
 )
 
-from guest.hermes.catalog import BRIDGE_DECLARATIONS
-from guest.hermes.protocol import LOCAL_TOOL_DECLARATIONS
 from .alignment import ActionReviewer, check
 from .conversations import ConversationStore
 from testing.postgresql_test_support import POSTGRESQL

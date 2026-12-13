@@ -1217,8 +1217,8 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.assertEqual(send(target), {'status': 'refused', 'reason': 'not-allowed'})
         # Amendment 2026-11-12: a reply turn sends only under the hop limit; its count comes from the host.
         for hop in (None, 3):
-            with self.subTest(hop=hop), patch.object(ConversationStore, 'history', lambda *args, **values: [
-                    {**item, 'origin': 'agent-reply', **({'hop': hop} if hop else {})}
+            with self.subTest(hop=hop), patch.object(ConversationStore, 'history', lambda *args, _hop=hop, **values: [
+                    {**item, 'origin': 'agent-reply', **({'hop': _hop} if _hop else {})}
                     for item in stored(*args, **values)]):
                 self.assertEqual(send(mail), {'status': 'refused', 'reason': 'not-allowed'})
         from .bot_effects import may_message
@@ -1479,7 +1479,8 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
 
     def test_real_audit_records_pre_write_denials_without_a_write(self):
         first = self.model.authorize(self.model)
-        for index, failure in enumerate(('expiry', 'policy', 'authority')):
+
+        def check_failure(index, failure):
             # The change runs at the turn's reservation, so each case is the first write of its own turn.
             grant = dict(first, message=str(uuid4()))
             with self.subTest(failure=failure):
@@ -1511,6 +1512,9 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                                  [('conversation.append', index, 'denied')])
                 # ADR 0275 amendment of 2026-11-12: the decision is in memory, with no ledger row.
                 self.assertEqual(self.delivery_decisions(), [])
+
+        for index, failure in enumerate(('expiry', 'policy', 'authority')):
+            check_failure(index, failure)
 
     def test_visible_delivery_policy_denies_before_audit_and_content_write(self):
         self.policy_effect = 'deny'
@@ -2821,7 +2825,6 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         from .firecracker import FreshnessUnavailable
         grant = self.model.authorize(self.model)
         attempts = []
-        original_recheck_calls = []
 
         def lapse_then_ok():
             attempts.append(True)
@@ -2880,7 +2883,6 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         self.assertIn(' in America/Chicago (', context['instructions'])
         self.assertIn('pass its IANA name as calendar.timezone', context['instructions'])
         if self.services['content'].content.schedules is not None:
-            import time as clock
             from datetime import datetime, timedelta
             from zoneinfo import ZoneInfo
             tomorrow = (datetime.now(ZoneInfo('America/Chicago')) + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
@@ -4720,7 +4722,7 @@ class SeveralBotsTests(ContentServiceFixture, TestCase):
         m = self.user('submit', conversation=conversation, request=str(uuid4()), text='Go')
         run, model, grant = self.session_for(conversation, m, liar['bot_version'])
         a = model.authorize(model)
-        context = model.context(a)
+        model.context(a)
         # The reviewer sees the assembled prompt with the owner's text inside the
         # "Bot instructions." section, after the company guidance, as owner content.
         reviewed = model.agent_review(a, {**model.agent_context(a)['prefix'], 'tools': []})

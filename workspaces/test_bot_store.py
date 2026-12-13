@@ -1,7 +1,6 @@
 """The bot store on real PostgreSQL content records (ADR 0198, an internal change: no SQLite store)."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-import os
 from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
@@ -191,10 +190,10 @@ class BotStoreTests(BotDatabaseFixture, SimpleTestCase):
         cases = [(0.0, -0.0, True), (1.5, 1, False), (2, 2.0, True),
                  (float('inf'), float('inf'), True), (float('-inf'), float('-inf'), True),
                  (2, float('nan'), False), (float(2**53), 2**53+1, True)]
-        for stored, requested, matches in cases:
-            with self.subTest(stored=stored, requested=requested):
+        for recorded, requested, matches in cases:
+            with self.subTest(stored=recorded, requested=requested):
                 name = str(uuid4())
-                self.store.assistant_mark(self.owner, name, [], closed=True, now=stored)
+                self.store.assistant_mark(self.owner, name, [], closed=True, now=recorded)
                 self.assertEqual(self.store.assistant_forget_marks(self.owner['tenant'], [(name, requested)]),
                                  {name} if matches else set())
                 self.assertEqual(self.store.assistant_marks(self.owner, name)['closed'], not matches)

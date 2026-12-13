@@ -1,16 +1,14 @@
 """ADR 0111 model family presentation: resolution, recording and closed payloads."""
 from copy import deepcopy
-from dataclasses import replace
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
 from . import model_family
-from .anthropic_model import OPUS_THINKING_MODEL, AnthropicProfileV2, _validate_payload
+from .anthropic_model import AnthropicProfileV2, _validate_payload
 from .firecracker import ProviderDenied
 from testing.model_broker_v2_fixture import BatchTransport, ModelBrokerV2Fixture, ToolProfile, completed, text_event, tool_event
 from .model_family import FAMILIES, Presentation, resolve
-from .remote_llama import RemoteLlamaProfileV2, _validate_transport_payload
 
 HAIKU = 'claude-haiku-4-5-20251001'
 CONTEXT = {'instructions': 'Host-owned instructions.',

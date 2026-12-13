@@ -1,18 +1,14 @@
 import json
-import os
-import re
 from pathlib import Path
-from unittest import TestCase, mock
+from unittest import TestCase
 
 from guest.hermes.bootstrap import PROHIBITED_TOOLSETS, clear_provider_environment, fixed_config
 
 from testing.web_search_test_support import FakeSearchTransport
 
-from .hermes_guidance import execution_guidance_text
-from .web_search_contract import (DECLARATION, DEFAULT_LIMIT, MAX_LIMIT, PROVIDERS, RESULT_BYTES, TOOL_NAME,
-                                  SearchArgumentsDenied, SearchFailed,
+from .web_search_contract import (DECLARATION, DEFAULT_LIMIT, MAX_LIMIT, RESULT_BYTES, SearchArgumentsDenied, SearchFailed,
                                   SearchOutcomeUnknown, bound_result, classify, encoded, failure_result,
-                                  validate_arguments, valid_url)
+                                  validate_arguments)
 
 ROOT = Path(__file__).resolve().parent.parent
 

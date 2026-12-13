@@ -79,12 +79,12 @@ class EndpointShapeTests(TestCase):
         so a separator, dot segment or encoding is refused; a dot segment is
         refused for every kind, while dots and slashes inside names stay."""
         from .model_endpoint import normalized_model
-        for probe in ("..", ".", "../messages", "models%2F..", "%2e%2e", "%2E%2E", "a//b", "a/./b", "a%00", "a\\b", "x/y"):
-            with self.subTest(probe=probe), self.assertRaises(EndpointInvalid):
-                normalized_model("anthropic", probe)
-        for kind, probe in (("ollama", ".."), ("llama-server", "/models/../x.gguf"), ("openai", "./x"), ("ollama", ".")):
-            with self.subTest(kind=kind, probe=probe), self.assertRaises(EndpointInvalid):
-                normalized_model(kind, probe)
+        for candidate in ("..", ".", "../messages", "models%2F..", "%2e%2e", "%2E%2E", "a//b", "a/./b", "a%00", "a\\b", "x/y"):
+            with self.subTest(probe=candidate), self.assertRaises(EndpointInvalid):
+                normalized_model("anthropic", candidate)
+        for kind, candidate in (("ollama", ".."), ("llama-server", "/models/../x.gguf"), ("openai", "./x"), ("ollama", ".")):
+            with self.subTest(kind=kind, probe=candidate), self.assertRaises(EndpointInvalid):
+                normalized_model(kind, candidate)
         self.assertEqual(normalized_model("anthropic", "claude-sonnet-5"), "claude-sonnet-5")
         self.assertEqual(normalized_model("anthropic", "Claude-Sonnet-5"), "Claude-Sonnet-5")
         self.assertEqual(normalized_model("ollama", "qwen3.8:27b-mtp-q4_K_M"), "qwen3.8:27b-mtp-q4_K_M")

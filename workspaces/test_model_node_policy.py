@@ -1,14 +1,12 @@
 """Real node socket and broker checks; OS enforcer and provider are test doubles."""
 from copy import deepcopy
 from dataclasses import replace
-from hashlib import sha256
 import os
 import threading
 from unittest.mock import patch
 from uuid import uuid4
 
 from .service_rpc import serve
-from .desktop_authority import canonical_bytes
 from .firecracker import ProviderDenied
 from testing.model_broker_v2_fixture import ModelBrokerV2Fixture, BatchTransport, completed, text_event
 from .model_node_policy import NodeModelPolicyAdapter

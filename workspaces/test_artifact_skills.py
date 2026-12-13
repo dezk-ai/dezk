@@ -629,8 +629,10 @@ class ArtifactSkillsTests(unittest.TestCase):
                 checked(value)
 
     def test_documents_reopen_content_and_preserve_existing_files(self):
+        import importlib
         try:
-            import docx, openpyxl, pptx, pypdf, reportlab
+            for extra in ('docx', 'openpyxl', 'pptx', 'pypdf', 'reportlab'):
+                importlib.import_module(extra)
         except ImportError:
             self.skipTest('document qualification extras not installed')
         generate = helper('create-and-deliver-documents', 'documents.py').generate

@@ -407,12 +407,12 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         with self.assertRaisesRegex(ProviderDenied, 'Conflicting agent message'):
             send(message=str(uuid4()), delivery=repeated, now=1000.0)
         send('x' * 16000, str(uuid4()), now=1000.0)
-        for index in range(3):
+        for _ in range(3):
             send(message=str(uuid4()), now=1000.0)
         with self.assertRaises(AgentMessageBusy):  # The owner's queue holds 8 turns.
             send(message=str(uuid4()), now=1000.0)
         with patch.object(ConversationStore, 'AGENT_MESSAGES_PENDING', 64):
-            for index in range(42):
+            for _ in range(42):
                 send(message=str(uuid4()), now=1000.0)
             with self.assertRaises(AgentMessageLimit):
                 send(message=str(uuid4()), now=1000.0)
@@ -949,7 +949,7 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         }
         for name, read in reads.items():
             with self.subTest(read=name):
-                owner, owner_statements = traced(lambda: read(include_feedback=True))
+                owner, owner_statements = traced(lambda *, _read=read: _read(include_feedback=True))
                 other, other_statements = traced(read)
                 self.assertEqual(owner['feedback'], given)
                 self.assertNotIn('feedback', other)
@@ -974,7 +974,7 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         self.store.authorize = history_only
         for name, read in reads.items():
             with self.subTest(read=name, access='history only'):
-                turn, statements = traced(lambda: read(include_feedback=True))
+                turn, statements = traced(lambda *, _read=read: _read(include_feedback=True))
                 self.assertNotIn('feedback', turn)
                 self.assertEqual(feedback_reads(statements), [])
 
@@ -1040,7 +1040,7 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         self.submit()
         for include_details in (True, False):
             checks = iter((True, False))
-            self.store.authorize = lambda *args: next(checks)
+            self.store.authorize = lambda *args, _checks=checks: next(_checks)
             with self.subTest(include_details=include_details), self.assertRaises(ProviderDenied):
                 self.store.history(self.subject, self.conversation, include_details=include_details)
 
@@ -1405,7 +1405,7 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         self.assertEqual([index for index, action in enumerate(actions) if 'omitted_after' in action], [31])
         self.assertEqual(actions[31]['omitted_after'], 8)
         self.assertEqual([action['call_id'] for action in actions[32:]], ids[-32:])
-        second = self.submit('later question')
+        self.submit('later question')
         limited = self.store.history(self.subject, self.conversation, cursor=2)
         self.assertEqual(len(limited[0]['actions']), 64)
         self.assertEqual(limited[1]['actions'], [])

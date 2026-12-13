@@ -1,18 +1,15 @@
 """Bookkeeping ledgers keep a day (ADR 0078): terminal rows age out, pending
 ones stay, an old schema upgrades in place, and a purge runs before a ceiling
 refuses."""
-import json
-from pathlib import Path
 import time
 from unittest import TestCase
 from uuid import uuid4
 
-from .connector_call_log import ConnectorCallLog
-from .service_rpc import Server, canonical
+from .service_rpc import Server
 from .firecracker import ProviderDenied
 from .policy_decision import compile_policy_input, compile_terminal_outcome
 from .policy_fixture_records import fixture_policy_store
-from .retention import PURGE_INTERVAL_SECONDS, RETENTION_SECONDS, RetainedLedger
+from .retention import RETENTION_SECONDS, RetainedLedger
 
 def later():
     """A moment past the retention window for every row written before this call.

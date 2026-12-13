@@ -298,7 +298,7 @@ class NodeDispatchTests(NodeDispatchFixture):
         self.client.call({'action': 'retire', 'run': later})
         self.assertEqual(poll(epoch, 6), dict(epoch=epoch, sequence=7, gap=False, node=False, runs=[later]))
         # Another epoch, a sequence ahead of the feed, or one older than the kept changes is a gap.
-        for number in range(LIMIT):
+        for _ in range(LIMIT):
             feed.changed(run)
         for stale in ((str(uuid4()), 7), (epoch, LIMIT + 8), (epoch, 6)):
             self.assertTrue(poll(*stale)['gap'])
@@ -447,9 +447,9 @@ class NodeDispatchTests(NodeDispatchFixture):
             client.check(run)
             self.assertEqual(len(reads), 14)
         for moment, retryable in ((grant['expires_at'], True), (grant['run_deadline'], False)):
-            def delayed(*args, **kwargs):
+            def delayed(*args, _moment=moment, **kwargs):
                 result = real(*args, **kwargs)
-                self.now = int(moment * 1000)
+                self.now = int(_moment * 1000)
                 return result
             with self.subTest(retryable=retryable), patch.object(node_dispatch, 'rpc', side_effect=delayed):
                 with self.assertRaises(ProviderDenied) as caught:

@@ -1,12 +1,12 @@
 """Closed storage input and trusted preflight fake; no live profile or service."""
 from dataclasses import FrozenInstanceError, replace
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 import sys
 from unittest import TestCase
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from runtime_storage import STORAGE_MODES, StorageSelection, selection_class, storage_profile_fields
+from runtime_storage import StorageSelection, selection_class, storage_profile_fields
 from testing.edition_test_support import as_open_edition
 
 

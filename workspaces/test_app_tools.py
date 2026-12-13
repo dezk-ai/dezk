@@ -100,7 +100,7 @@ class AppToolTests(TestCase):
                     {'link': 'https://platform.example/7/' + 'A' * 22 + '/x'}, {'link': 7},
                     {'state': 'stopped', 'link': 'https://platform.example/7/' + 'A' * 22 + '/'}):
             with self.subTest(bad=bad), self.assertRaises(ProviderDenied):
-                app_host_tools(AppToolExecutor(lambda grant, action, **values: [item | bad]))['app.list']['execute'](
+                app_host_tools(AppToolExecutor(lambda grant, action, *, _bad=bad, **values: [item | _bad]))['app.list']['execute'](
                     {}, {}, {'name': 'app.list', 'arguments': {}})
 
     def test_list(self):

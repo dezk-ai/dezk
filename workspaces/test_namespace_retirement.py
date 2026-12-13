@@ -6,7 +6,6 @@ maintenance procedure. The authority fake represents the closed operator seam.
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from copy import deepcopy
-import json
 from threading import Event
 from unittest import skipUnless
 from unittest.mock import patch
@@ -356,7 +355,6 @@ class ModelNamespaceLifecycleTests(ModelLedgerPostgreSQLFixture, SimpleTestCase)
         self.assertTrue(self.lifecycle.cleanup(self.authority,page=1,limit=1).retired)
 
     def test_worker_rechecks_closure_after_earlier_validation_and_before_write(self):
-        import os
         import psycopg
         validated, release = Event(), Event()
         owner, run, store, anchor = self.owner, self.run, self.store, self.anchor

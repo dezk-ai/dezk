@@ -1,5 +1,4 @@
 """ADR 0133, 2026-10-11: private routines whose finished answers post to a room."""
-import os
 from types import SimpleNamespace
 from unittest import TestCase, skipUnless
 from unittest.mock import patch

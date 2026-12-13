@@ -3,7 +3,7 @@
 import unittest
 
 from .hostname_policy import HostnamePolicyError, compile_policy, decide_address
-from .network_platform_ranges import (INTRINSIC_PLATFORM_RANGES, platform_address_rules,
+from .network_platform_ranges import (platform_address_rules,
                                       platform_ranges)
 
 

@@ -3,12 +3,10 @@ from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
 import threading
-import time
 from unittest import TestCase
 
-from .service_rpc import RPC_MAX_RESPONSE_LIMIT, RPC_RESPONSE_LIMIT, RPC_NODE_AUTHORITY_RESPONSE_LIMIT, rpc
+from .service_rpc import RPC_NODE_AUTHORITY_RESPONSE_LIMIT, rpc
 from .firecracker import ProviderDenied
-from .model_protocol import MAX_FRAME_BYTES
 
 
 class HostRpcResponseLimitTests(TestCase):

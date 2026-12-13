@@ -1,6 +1,5 @@
 """Source tests for B resource setup. Native filesystem proof is separate."""
 import json
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace

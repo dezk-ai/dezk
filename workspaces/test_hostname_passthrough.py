@@ -6,7 +6,7 @@ import time
 from unittest import TestCase
 
 from .hostname_gateway import HostnameGatewayDenied
-from .hostname_passthrough import relay_stream, unrestricted_passthrough
+from .hostname_passthrough import relay_stream
 
 
 def policy(mode="allow-all", **changes):
@@ -95,7 +95,7 @@ class HostnamePassthroughTests(TestCase):
             # An earlier or absent renewal keeps the admitted deadline.
             for renewed in (None, 20):
                 with self.assertRaisesRegex(ValueError, "expired"):
-                    relay_stream(guest, upstream, current=lambda: renewed, deadline=10, clock=lambda: 50)
+                    relay_stream(guest, upstream, current=lambda *, _renewed=renewed: _renewed, deadline=10, clock=lambda: 50)
             with self.assertRaisesRegex(ValueError, "configuration"):
                 relay_stream(guest, upstream, current=lambda: None, deadline=1, meter="no")
             # An idle stream reads its authority at most once a second,
@@ -171,22 +171,22 @@ class ServerNameValidatedPassthroughTests(TestCase):
             with self.subTest(path=path):
                 readings, destinations = [], Destinations()
                 gateway, _coordinator, upstream_peer, client_hello = self.gateway(
-                    policy("allow-all"), meter=lambda *reading: readings.append(reading), metered=path,
+                    policy("allow-all"), meter=lambda *reading, _readings=readings: _readings.append(reading), metered=path,
                     destinations=destinations)
                 guest, guest_peer = socket.socketpair()
                 self.addCleanup(guest.close); self.addCleanup(guest_peer.close)
                 hello = client_hello("allowed.example")
                 guest_peer.sendall(hello)
                 guest_peer.shutdown(socket.SHUT_WR)
-                def upstream_side():
+                def upstream_side(*, _hello=hello, _upstream_peer=upstream_peer):
                     received = 0
-                    while received < len(hello):
-                        chunk = upstream_peer.recv(65536)
+                    while received < len(_hello):
+                        chunk = _upstream_peer.recv(65536)
                         if not chunk:
                             break
                         received += len(chunk)
-                    upstream_peer.sendall(b"reply")
-                    upstream_peer.shutdown(socket.SHUT_WR)
+                    _upstream_peer.sendall(b"reply")
+                    _upstream_peer.shutdown(socket.SHUT_WR)
                 thread = threading.Thread(target=upstream_side, daemon=True); thread.start()
                 from .hostname_passthrough import relay_stream
                 with patch("workspaces.hostname_passthrough.binding_covers", return_value=True), \

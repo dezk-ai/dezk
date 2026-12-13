@@ -104,9 +104,9 @@ class PublishedReviewerFixtureTests(TestCase):
 
     def test_conflicting_and_expired_grants_deny_without_provider(self):
         for change in ({'generation': 2}, {'issued_at': time.time()-30, 'expires_at': time.time()-1}):
-            def call(target, request):
+            def call(target, request, *, _change=change):
                 grant = self.call(target, request)
-                grant.update(change)
+                grant.update(_change)
                 return grant
             with self.assertRaises(ProviderDenied):
                 self.evaluate(call=call).evaluate_request(self.request)

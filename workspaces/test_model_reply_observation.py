@@ -1,5 +1,4 @@
 """Reply metadata is bounded, content-free, and cannot grant authority."""
-from types import SimpleNamespace
 from unittest import TestCase
 from .conversations import ANSWER_LIMIT
 from .model_reply_observation import reply_observation

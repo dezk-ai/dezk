@@ -3,13 +3,10 @@ import base64
 import hashlib
 import json
 import os
-from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
 from uuid import uuid4
 
-from .bot_dispatch import BINDING
 from .bot_gateway import BotGateway
 from .firecracker import ProviderDenied
 from .page_packages import PAGE_TYPE, RUNTIME, PageCompiler, kept, prepare

@@ -1,6 +1,5 @@
 """ADR 0133, 2026-10-10: sharing an answer to a room, the room folder, and owner context."""
 import base64
-import json
 import hashlib
 from unittest import TestCase
 from uuid import uuid4

@@ -3,8 +3,7 @@
 import unittest
 
 from .hostname_policy import HostnamePolicyError, compile_policy
-from .hostname_policy import (FINDING_CLASSES, MAX_FINDINGS, MAX_SUMMARY_CHARS,
-                                    WIDENING_CLASSES, delta, summary_text, widens)
+from .hostname_policy import (FINDING_CLASSES, WIDENING_CLASSES, delta, widens)
 from .network_platform_ranges import platform_address_rules, platform_ranges
 
 

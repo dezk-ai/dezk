@@ -1,13 +1,7 @@
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import json
-import shlex
 import socket
 import struct
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
-from threading import Event
 from unittest import TestCase, mock
 
 from guest.desktop import browser_ready

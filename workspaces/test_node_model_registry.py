@@ -1,12 +1,11 @@
 """Real node socket and custody authority guards; no external provider calls."""
-from dataclasses import asdict, replace
+from dataclasses import asdict
 import os
 from pathlib import Path
 import tempfile
 import threading
 import time
 from unittest import TestCase
-from unittest.mock import patch
 from uuid import uuid4
 
 from .service_rpc import rpc, serve

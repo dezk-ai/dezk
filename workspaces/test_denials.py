@@ -7,10 +7,8 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from unittest import TestCase, mock
 
-from .anthropic_model import AnthropicResponseDenied
 from .service_rpc import Handler, rpc
-from .denials import (DiagnosticDenied, NoEffectDiagnosticDenied, RecoverableProviderTimeout, checked,
-                      diagnostic, from_exception, public, relabeled)
+from .denials import (DiagnosticDenied, RecoverableProviderTimeout, diagnostic, from_exception, public, relabeled)
 from .firecracker import FreshnessUnavailable, ProviderDenied
 
 

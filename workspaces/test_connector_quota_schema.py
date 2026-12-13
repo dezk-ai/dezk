@@ -9,7 +9,6 @@ from uuid import uuid4
 import psycopg
 from psycopg import sql
 from django.conf import settings
-from django.db import connection
 from testing.postgresql_test_support import create_database
 from .connector_service import QuotaLedger, QuotaExhausted
 from .connector_quota_postgresql import PostgreSQLQuotaRecords

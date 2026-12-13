@@ -3,7 +3,6 @@
 Application guards with a fake guest socketpair on a temporary folder; not microVM qualification."""
 import base64
 import hashlib
-import os
 from pathlib import Path
 import socket
 import tempfile

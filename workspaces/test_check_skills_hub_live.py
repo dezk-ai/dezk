@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
 from scripts import check_skills_hub_live as hub  # noqa: E402
-from .conversations import TERMINAL_OUTCOMES  # noqa: E402
 
 
 class FakePage:
@@ -27,8 +26,8 @@ class TerminalOutcomeTests(TestCase):
                 page, turn = FakePage(), {'text': hub.PROMPT, 'outcome': outcome, 'run': 'run-1'}
                 calls = []
 
-                def chat(page_, action, body, turn=turn):
-                    calls.append(action)
+                def chat(page_, action, body, turn=turn, _calls=calls):
+                    _calls.append(action)
                     return [turn]
                 with patch.object(hub, 'chat', chat):
                     self.assertEqual(hub.wait_for_turn(page, 'conversation-1', 30), turn)

@@ -4,7 +4,6 @@ import threading
 from unittest import TestCase, mock
 
 from scripts.published_model_worker import measured_host_call
-from workspaces.service_rpc import rpc
 from workspaces.firecracker import ProviderDenied
 
 

@@ -1,10 +1,8 @@
 """Durable model round ledger application tests without a provider or guest."""
 import hashlib
 import json
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import threading
 from unittest import TestCase, skipUnless
 from uuid import uuid4
 

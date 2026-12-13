@@ -9,7 +9,6 @@ from .address_egress import (
     GenerationAddressGateway,
     original_ipv4_destination,
 )
-from .hostname_policy import intrinsic_platform_address_denied
 
 
 class OriginalSocket(socket.socket):

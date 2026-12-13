@@ -7,8 +7,6 @@ from uuid import uuid4
 from .firecracker import ProviderDenied
 from .node_network_world import NodeNetworkWorld
 from . import test_hostname_node_application as fixtures
-from . import test_browser_network as guardians
-from .browser_network import Guardian
 from testing.hostname_postgresql_test_support import POSTGRES, HostnameParentFixture
 
 

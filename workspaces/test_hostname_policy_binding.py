@@ -12,8 +12,6 @@ from .hostname_policy_binding import (
     HostnamePolicyBindingDenied,
     HostnamePolicyBindingError,
     HostnamePolicyBindingStore,
-    create_binding,
-    binding_covers,
 )
 
 

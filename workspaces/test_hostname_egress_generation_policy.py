@@ -12,8 +12,6 @@ from .hostname_egress_generation_policy import (
     GenerationPolicyLifecycle,
 )
 from .hostname_egress_runtime import generation_context
-from .hostname_policy import _digest
-from .public_suffixes import public_suffixes
 from .hostname_policy_binding import HostnamePolicyBindingStore
 
 

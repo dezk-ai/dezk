@@ -1,7 +1,6 @@
 """Fencing a generation whose guardian died with a crashed controller (ADR 0043)."""
 import socket
 import tempfile
-import threading
 from pathlib import Path
 from unittest.mock import Mock, patch
 

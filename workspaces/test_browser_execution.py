@@ -6,7 +6,6 @@ import os
 import threading
 import time
 import unittest
-from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -452,8 +451,9 @@ class BrowserBehavior:
 
     def test_binding_and_floor_guards_survive_generated_schema(self):
         def forbidden(query,values=()):
+            import psycopg
             with self.fixture.admin() as db:
-                with self.assertRaises(Exception):
+                with self.assertRaises(psycopg.Error):
                     db.execute(query,values)
         forbidden('UPDATE browser_execution.namespaces SET run=%s WHERE namespace=%s',(str(uuid4()),self.evidence.namespace))
         forbidden('UPDATE browser_execution.configuration SET epoch=epoch+1')
@@ -482,11 +482,12 @@ class CurrentPostgreSQLBrowserTests(BrowserBehavior,unittest.TestCase):
     def test_catalog_fingerprint_and_runtime_role_are_pinned(self):
         from .browser_execution_schema_generated import CATALOG_FINGERPRINT
         self.assertEqual(self.fixture.fingerprint(),CATALOG_FINGERPRINT)
+        import psycopg
         with self.fixture.connect() as db:
             for query in ('SELECT * FROM browser_execution.django_migrations',
                           'CREATE TABLE browser_execution.denied(value int)',
                           "UPDATE browser_execution.configuration SET epoch=epoch+1"):
-                with self.assertRaises(Exception):
+                with self.assertRaises(psycopg.Error):
                     db.execute(query)
         from .browser_execution_records import PostgreSQLBrowserBackend
         with self.assertRaises(ProviderDenied):

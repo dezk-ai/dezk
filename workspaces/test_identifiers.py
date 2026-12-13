@@ -3,7 +3,7 @@
 The migration tests pin each copy that the shared helpers strengthened.
 """
 import math
-from uuid import uuid1, uuid4
+from uuid import uuid4
 
 from django.test import SimpleTestCase
 
@@ -15,8 +15,8 @@ from . import (
 )
 from .firecracker import ProviderDenied
 from .identifiers import (
-    DuplicateKeyError, StrictJSONError, bounded_int, canonical_json, canonical_uuid,
-    strict_loads, workspace_owner,
+    canonical_json, canonical_uuid,
+    workspace_owner,
 )
 
 

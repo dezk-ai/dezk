@@ -11,8 +11,8 @@ from django.test import SimpleTestCase
 
 from guest.hermes.protocol import LOCAL_TOOL_DECLARATIONS
 from guest.hermes.skills import (
-    MAX_RESULT_BYTES, _native_install, bounded_skill_install, bounded_skill_view,
-    bounded_skills_list, bounded_skills_search, install_skills_tools,
+    bounded_skill_view,
+    bounded_skills_list, install_skills_tools,
 )
 
 

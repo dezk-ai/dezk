@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import select
 import stat
 import subprocess
 import sys
@@ -1045,7 +1044,7 @@ class ConsoleV2Tests(TestCase):
             with self.subTest(limit=limit):
                 sizes = iter(heights + [heights[-1]] * 100)
                 fake = SimpleNamespace(scroll=lambda direction: {'position': 1.0, 'text': ''}, command_deadline=None,
-                                       scroll_height=lambda: next(sizes), wait_for_growth=lambda deadline: None,
+                                       scroll_height=lambda *, _sizes=sizes: next(_sizes), wait_for_growth=lambda deadline: None,
                                        page_function=lambda source: {'text': 'Post\n\n' * 5000})
                 with mock.patch.object(relay, 'SCROLL_END_WAIT', 0.5), mock.patch.object(relay, 'SCROLL_END_LOADS', limit):
                     result = relay.Browser.scroll_end(fake)
@@ -1061,7 +1060,7 @@ class ConsoleV2Tests(TestCase):
             with self.subTest(deadline=deadline, expected=expected):
                 waits = []
                 fake = SimpleNamespace(command_deadline=deadline, read_part=read,
-                                       wait_ready=lambda reserve: waits.append(reserve))
+                                       wait_ready=lambda reserve, *, _waits=waits: _waits.append(reserve))
                 self.assertEqual(relay.Browser.navigated_page(fake), expected)
                 self.assertEqual(waits, [] if deadline else [3])
         # A page whose window does not scroll scrolls its largest content panel. LinkedIn keeps the feed in a
@@ -1157,7 +1156,7 @@ class OutlineNavigationDialogTests(TestCase):
         request = {'ref': 'e2', 'role': 'textbox', 'name': 'User name', 'text': '2026-10-23'}
         for reply in replies:
             with self.subTest(reply=reply), self.assertRaises(ValueError):
-                self.browser(lambda params: reply).type_ref(request)
+                self.browser(lambda params, *, _reply=reply: _reply).type_ref(request)
         with self.assertRaises(ValueError):
             self.browser(lambda params: {'focused': True, 'kind': 'date'}
                          if params['arguments'][0]['value'] == 'focus'

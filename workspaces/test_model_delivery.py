@@ -6,7 +6,6 @@ process isolation, publication transport, or browser behavior.
 """
 import asyncio
 from copy import deepcopy
-import hashlib
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, skipUnless
 from uuid import uuid4

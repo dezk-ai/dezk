@@ -50,9 +50,9 @@ class ModelLaunchPairTests(TestCase):
                 pin, marker, value = self.install(service)
                 wanted = dict(schema=1, service=service, launch_sha256=digest(value))
                 calls = []
-                def reader(path):
-                    calls.append(path)
-                    return value if path == pin else wanted
+                def reader(path, *, _calls=calls, _value=value, _pin=pin, _wanted=wanted):
+                    _calls.append(path)
+                    return _value if path == _pin else _wanted
                 self.assertIs(self.read(service, reader, **options), value)
                 self.assertEqual(calls, [pin, marker])
         for service, fields in [('extension-service', None), ('host-model-gate', own), ('extension-service', {}),
@@ -93,10 +93,10 @@ class ModelLaunchPairTests(TestCase):
             for wrong in variants:
                 with self.subTest(service=service, wrong=wrong):
                     calls = []
-                    def reader(path):
-                        calls.append(path)
-                        self.assertEqual(path, pin)
-                        return wrong
+                    def reader(path, *, _calls=calls, _pin=pin, _wrong=wrong):
+                        _calls.append(path)
+                        self.assertEqual(path, _pin)
+                        return _wrong
                     with self.assertRaises(ValueError):
                         self.read(service, reader)
                     self.assertEqual(calls, [pin])
@@ -107,7 +107,7 @@ class ModelLaunchPairTests(TestCase):
                       {'schema': True, 'service': 'host-model-gate', 'launch_sha256': digest(value)},
                       {'schema': 1, 'service': 'host-model-gate', 'launch_sha256': digest(value), 'extra': 1}):
             with self.subTest(marker=wrong), self.assertRaises(ValueError):
-                self.read('host-model-gate', lambda path: value if path == pin else wrong)
+                self.read('host-model-gate', lambda path, *, _wrong=wrong: value if path == pin else _wrong)
         changed = {**value, 'binding': {'changed': True}}
         with self.assertRaises(ValueError):
             self.read('host-model-gate', lambda path: changed if path == pin else json.loads(marker.read_text()))
@@ -117,10 +117,10 @@ class ModelLaunchPairTests(TestCase):
         for fail_path in (pin, marker):
             failure = OSError('original protected reader refusal')
             calls = []
-            def reader(path):
-                calls.append(path)
-                if path == fail_path:
-                    raise failure
+            def reader(path, *, _calls=calls, _fail_path=fail_path, _failure=failure):
+                _calls.append(path)
+                if path == _fail_path:
+                    raise _failure
                 return value
             with self.subTest(fail_path=fail_path), self.assertRaises(OSError) as caught:
                 self.read('host-model-gate', reader)
@@ -141,9 +141,9 @@ class ModelLaunchPairTests(TestCase):
                 self.assertEqual(self.read('host-model-gate', reader), value)
                 for victim in (pin, marker):
                     original = victim.read_text()
-                    mutations = [lambda: victim.write_text(original[:-1] + ',"schema":1}'),
-                                 lambda: victim.write_text(' ' * 16385), lambda: victim.chmod(0o640),
-                                 lambda: os.chown(victim, 12345, -1)]
+                    mutations = [lambda *, _victim=victim, _original=original: _victim.write_text(_original[:-1] + ',"schema":1}'),
+                                 lambda *, _victim=victim: _victim.write_text(' ' * 16385), lambda *, _victim=victim: _victim.chmod(0o640),
+                                 lambda *, _victim=victim: os.chown(_victim, 12345, -1)]
                     for mutate in mutations:
                         try:
                             mutate()
@@ -174,13 +174,14 @@ class ModelLaunchPairTests(TestCase):
                     real_open = os.open
                     replaced = []
                     retained = self.state / 'before-read'
-                    def replace_on_open(path, *args, **kwargs):
-                        if Path(path) == victim and not replaced:
-                            victim.rename(retained)
-                            victim.write_text(original)
-                            victim.chmod(0o600)
-                            replaced.append(True)
-                        return real_open(path, *args, **kwargs)
+                    def replace_on_open(path, *args, _victim=victim, _replaced=replaced, _retained=retained,
+                                        _original=original, _real_open=real_open, **kwargs):
+                        if Path(path) == _victim and not _replaced:
+                            _victim.rename(_retained)
+                            _victim.write_text(_original)
+                            _victim.chmod(0o600)
+                            _replaced.append(True)
+                        return _real_open(path, *args, **kwargs)
                     try:
                         with patch.object(os, 'open', side_effect=replace_on_open), self.assertRaises(ValueError):
                             self.read('host-model-gate', reader)

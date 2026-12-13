@@ -2,10 +2,9 @@
 import json
 from unittest import TestCase
 
-from guest.hermes.bridge import TurnBridge, _split_tools
-from guest.hermes.protocol import (HostProtocolError, LOCAL_TOOL_DECLARATIONS, plugin_files_digest,
+from guest.hermes.protocol import (HostProtocolError, plugin_files_digest,
                                    validate_plugin_frame, validate_turn)
-from workspaces.model_protocol import build_plugin_frame, build_turn_event
+from workspaces.model_protocol import build_plugin_frame
 
 FILES = {'plugin.yaml': 'name: lint-report\n', '__init__.py': 'def register(ctx):\n    pass\n'}
 PARAMETERS = {'type': 'object', 'properties': {'path': {'type': 'string'}}, 'required': ['path'],

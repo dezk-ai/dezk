@@ -440,7 +440,7 @@ class AppEdgeTests(AioHTTPTestCase):
         self.assertTrue((await self.finished(2))[-1][1]['assurance'].startswith('no-response;'))
 
     async def test_a_websocket_is_carried_both_ways_and_audited(self):
-        from .app_websocket import BINARY, CLOSE, TEXT, accept_for, encode, read_message
+        from .app_websocket import CLOSE, accept_for, encode, read_message
         seen = []
 
         async def echo(reader, writer):

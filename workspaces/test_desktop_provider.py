@@ -50,7 +50,7 @@ class DesktopRetirementTests(unittest.TestCase):
         resources = (Path('/run/netns') / ('apb-' + self.state['owner']['workspace'] + '-7'),
                      Path('/dev/mapper') / self.backend.mapping_name(old), self.backend.guard_socket(old))
         for resource in resources:
-            with self.subTest(resource=resource), patch.object(Path, 'exists', lambda path: path == resource):
+            with self.subTest(resource=resource), patch.object(Path, 'exists', lambda path, *, _resource=resource: path == _resource):
                 self.assertFalse(self.backend.retirement_confirmed(self.state, 7))
         self.backend.running.return_value = True
         with patch.object(Path, 'exists', return_value=False):

@@ -4,7 +4,7 @@ import json
 from unittest import IsolatedAsyncioTestCase, TestCase
 from uuid import uuid4
 
-from .app_contract import (APP_ID, AppUnavailable, app_id_digest, checked_cwd, checked_record,
+from .app_contract import (APP_ID, AppUnavailable, app_id_digest, checked_record,
                            checked_halt, checked_relay_reply, checked_relay_stop_reply, checked_visit, checked_visit_end, forwarded_request_headers,
                            new_app_id, new_visit_code, refuses_framing, relay_request, relay_stop_request,
                            RedirectRefused, report_facts, app_policy, sandboxed_response_headers,
@@ -240,7 +240,7 @@ class AppContractTests(TestCase):
         for value, expected in (('/x', '/t/a/x'), ('//evil.example/x', '//evil.example/x'),
                                 ('/\\evil.example', '/\\evil.example'), ('https://example.com/', 'https://example.com/'),
                                 ('next', 'next'), ('https://app.example.test/t/a/x', 'https://app.example.test/t/a/x'), ('../a/x', '../a/x')):
-            located = lambda **platform: dict(sandboxed_response_headers([('Location', value)], prefix='/t/a', null_origin=False,
+            located = lambda *, _value=value, **platform: dict(sandboxed_response_headers([('Location', _value)], prefix='/t/a', null_origin=False,
                                                                         **platform))['Location']
             self.assertEqual(located(), expected)
             self.assertEqual(located(host='app.example.test', base='/t/a', here='https://app.example.test/t/a/sub/page'), expected)

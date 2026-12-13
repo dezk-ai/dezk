@@ -116,7 +116,7 @@ class HeldDescriptorKernelTests(TestCase):
                     valid.replace(' WRITE '+str(os.getpid())+' ',' WRITE 0 ')]
                 for value in variants:
                     with self.subTest(record=value),patch.object(Path,'read_text',
-                            lambda target,*args,**kwargs:value if target==actual else original(target,*args,**kwargs)):
+                            lambda target,*args,_value=value,**kwargs:_value if target==actual else original(target,*args,**kwargs)):
                         with self.assertRaises(ProviderDenied):lease.check()
                 lease.check()
             finally:lease.close()

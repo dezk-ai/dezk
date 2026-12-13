@@ -1,5 +1,4 @@
 """Private process checks for bounded profile hooks and inherited descriptor custody."""
-import os
 from pathlib import Path
 import subprocess
 import sys

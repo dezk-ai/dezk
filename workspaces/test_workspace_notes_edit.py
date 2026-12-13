@@ -18,8 +18,7 @@ from guest.hermes.workspace_notes import read_workspace_notes
 from guest.workspace_files import FileError, Files, serve_connection
 from .firecracker import Owner, ProviderDenied
 from .test_workspace_files import Audit, Authority, effect_record
-from .workspace_files import (FileChangeRefused, NoteTextRefused, SocketFileChannel, WorkspaceFiles, looks_secret,
-                              note_entry)
+from .workspace_files import (FileChangeRefused, NoteTextRefused, SocketFileChannel, WorkspaceFiles, note_entry)
 
 BOT = '30000000-0000-4000-8000-000000000001'
 

@@ -137,7 +137,7 @@ class HostGatePostgreSQLTests(SimpleTestCase):
 
     @skipUnless(dezk_env.get('DEZK_NATIVE_HOST_GATE_PROFILE')=='1','Separate root-to-service credential qualification.')
     def test_native_service_exit_retains_busy_and_legacy_file_identity(self):
-        import json,subprocess,sys
+        import json,subprocess
         # Both schemas use the idle gate row from setUp; the file is only the lock.
         payload=dict(database=self.database,user=self.role,password=self.password,port=int(self.params['port']),
             database_identity=self.identity,store=self.store,service_uid=os.geteuid(),lock_device=self.device,lock_inode=self.inode,
