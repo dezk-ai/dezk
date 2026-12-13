@@ -814,12 +814,6 @@ def _task_families(text):
     return frozenset(words | ({'browser'} if _TASK_URL.search(text) else set()))
 
 
-def _round_tool_bytes():
-    """The byte bound of the tools offered to the provider. It leaves room for the host's reserved tool,
-    which the round's event table adds; a table filled to MAX_TOOL_BYTES failed every round (dev, 2026-11-07)."""
-    return MAX_TOOL_BYTES - len(bounded_model_json([UNAVAILABLE_DECLARATION], MAX_TOOL_BYTES))
-
-
 # The turn budget guidance for a thinking-preserving profile names its limit in
 # words, as the eight-round text always did; the prefix stays fixed for the turn.
 _ONES = ('', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',

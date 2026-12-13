@@ -197,7 +197,7 @@ class ModelNamespaceLifecycleTests(ModelLedgerPostgreSQLFixture, SimpleTestCase)
 
     def test_actual_browser_budget_denial_is_settled_for_retirement(self):
         # ADR 0293: the limit is 96; these limit mechanics run at 32 to stay fast.
-        self.enterContext(patch('workspaces.model_broker.BROWSER_CALL_LIMIT', 32))
+        self.enterContext(patch('workspaces.model_ledger.BROWSER_CALL_LIMIT', 32))
         import hashlib
         grant = dict(owner=self.owner, run=self.run, generation=1, bot_version=str(uuid4()),
             conversation=str(uuid4()), message=str(uuid4()), statement_version=1, session_digest='a'*64,

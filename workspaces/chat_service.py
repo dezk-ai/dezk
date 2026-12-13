@@ -899,17 +899,18 @@ class _ResumeTokenCodec:
 
 
 class _TailReadLimiter:
-    """Edge-wide token bucket bounding in-flight tail reads per second."""
+    """Edge-wide token bucket bounding in-flight tail reads per second.
 
-    def __init__(self, rate):
-        self._rate = float(rate)
+    It reads TAIL_READS_PER_SECOND at each take, as the former closure did."""
+
+    def __init__(self):
         self._tokens = 0.0
         self._at = None
 
     def take(self):
-        now = asyncio.get_running_loop().time()
+        now, rate = asyncio.get_running_loop().time(), float(TAIL_READS_PER_SECOND)
         last = self._at
-        tokens = self._rate if last is None else min(self._rate, self._tokens + (now - last) * self._rate)
+        tokens = rate if last is None else min(rate, self._tokens + (now - last) * rate)
         self._at = now
         if tokens < 1:
             self._tokens = tokens
@@ -989,7 +990,7 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
     # performance review, 2026-10-09), so the edge as a whole takes at most
     # TAIL_READS_PER_SECOND; a stream refused a token keeps the one-second
     # full-page pace.
-    take_tail_read = _TailReadLimiter(TAIL_READS_PER_SECOND).take
+    take_tail_read = _TailReadLimiter().take
     origins = allowed_origins(origin)
     from .rate_limit import TokenBuckets
     from .typing_warmup_contract import WARMUP_SECONDS, WARMUP_STATES

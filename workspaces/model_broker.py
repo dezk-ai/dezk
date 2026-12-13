@@ -172,7 +172,6 @@ from .model_ledger import (
     _TASK_URL,
     _tool_family,
     _task_families,
-    _round_tool_bytes,
     _ONES,
     _TENS,
     ROUND_WORDS,
@@ -225,6 +224,12 @@ from .model_ledger import (
     AFTER_ANSWER_PERCENT,
     _CallLedger,
 )
+
+
+def _round_tool_bytes():
+    """The byte bound of the tools offered to the provider. It leaves room for the host's reserved tool,
+    which the round's event table adds; a table filled to MAX_TOOL_BYTES failed every round (dev, 2026-11-07)."""
+    return MAX_TOOL_BYTES - len(bounded_model_json([UNAVAILABLE_DECLARATION], MAX_TOOL_BYTES))
 
 
 class ModelBroker:
@@ -1598,7 +1603,8 @@ class ModelBroker:
             # The model is told and answers from what it has; the turn goes on
             # (it ended "outcome unconfirmed" when this raised, 2026-09-24).
             from .browser_console import browser_refusal
-            return browser_refusal(f'This turn has used its {BROWSER_CALL_LIMIT} browser calls; answer from '
+            from . import model_ledger
+            return browser_refusal(f'This turn has used its {model_ledger.BROWSER_CALL_LIMIT} browser calls; answer from '
                                    'the results already obtained. Nothing ran.')
         try:
             content = entry['execute'](self._effect_grant(grant), deepcopy(request), deepcopy(call))
