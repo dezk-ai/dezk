@@ -23,21 +23,21 @@
 }
 
 /* Side drawers scroll normally without a permanent thumb crossing their content. */
-.drawer:not(.page) {
-  scrollbar-width: thin; scrollbar-color: transparent transparent;
+.drawer:not(.page) { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+body:has(#app) .drawer:not(.page) {
   display: block; transform: translate3d(0, 0, 0); opacity: 1; visibility: visible; pointer-events: auto;
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, visibility 0s;
   will-change: transform, opacity;
 }
-.drawer:not(.page)[hidden] {
+body:has(#app) .drawer:not(.page)[hidden] {
   display: block !important; transform: translate3d(100%, 0, 0); opacity: 0; visibility: hidden; pointer-events: none;
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease, visibility 0s linear 220ms;
 }
-#scrim.scrim {
+body:has(#app) #scrim.scrim {
   display: block; opacity: 1; visibility: visible; pointer-events: auto;
   transition: opacity 200ms ease, visibility 0s;
 }
-#scrim.scrim[hidden] {
+body:has(#app) #scrim.scrim[hidden] {
   display: block !important; opacity: 0; visibility: hidden; pointer-events: none;
   transition: opacity 180ms ease, visibility 0s linear 180ms;
 }

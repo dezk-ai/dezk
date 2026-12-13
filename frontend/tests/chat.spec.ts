@@ -2005,6 +2005,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect.poll(async () => (await sent()).slice(-4)).toEqual(['fix the heater now', 'typed instead', 'kept words', 'typed draft']);
   expect(await page.evaluate(() => (window as any).spoken.slice(-4))).toEqual([true, false, true, false]);
   // Extended /voice subcommands, inline read-back toggle, playback controls, and configurable timers.
+  await page.evaluate(() => { const account = document.querySelector<HTMLElement>('#account'); if (account) account.hidden = true; });
   const cmdNotice = page.locator('.chat-command-notice:not(.composer-dictation)');
   await input.fill('/voice read on'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Read-back is on');
