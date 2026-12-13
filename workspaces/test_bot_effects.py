@@ -2905,9 +2905,15 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             context = self.model.context(grant)
         self.assertEqual([m['content'] for m in context['messages'] if m['role'] == 'assistant'],
                          [UNCONFIRMED_REPLY, UNCONFIRMED_REPLY, 'Six merge requests (completed).'])
-        # ADR 0305: the model is told that a spoken message came from speech and that its answer can be heard.
+        # ADR 0305: the model is told that a spoken message came from speech, that the member is listening hands-free
+        # without seeing tool calls on screen, and that member_request strips the host note cleanly.
+        from .connector_completion import member_request
+        self.assertIn('hands-free without watching the screen', SPOKEN_NOTE)
+        self.assertIn('cannot see tool calls on screen', SPOKEN_NOTE)
         self.assertEqual([m['content'] for m in context['messages'] if m['role'] == 'user'][2:],
                          ['Review my merge requests (completed)' + SPOKEN_NOTE, 'First question'])
+        self.assertEqual(member_request('Review my merge requests (completed)' + SPOKEN_NOTE),
+                         'Review my merge requests (completed)')
         self.assertEqual(context['messages'][-1], {'role': 'user', 'content': 'First question'})
 
     def test_text_set_aside_before_a_correction_is_withheld_from_the_model_context(self):

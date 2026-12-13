@@ -59,8 +59,8 @@ let preRoll: Float32Array[] = [];
 let capturing = false;
 let captured: Float32Array[] = [];
 let capturedSamples = 0;
-let pendingFrames: Float32Array[] = [];
-let frameDrainScheduled = false;
+let pendingFrames: {samples: Float32Array; epoch: number}[] = [];
+let scheduledDrainEpoch = -1;
 let previewQueued = false;
 let captureEpoch = 0;
 let queue: Promise<void> = Promise.resolve();
@@ -257,26 +257,26 @@ async function decodeFramesWithMoonshine(
   }
 }
 
-async function drainPendingFrames(): Promise<boolean> {
+async function drainPendingFrames(maxEpoch: number): Promise<boolean> {
   let sawSpeech = false;
-  while (pendingFrames.length > 0) {
-    const frame = pendingFrames.shift()!;
-    if (await processFrame(frame)) sawSpeech = true;
+  while (pendingFrames.length > 0 && pendingFrames[0].epoch <= maxEpoch) {
+    const item = pendingFrames.shift()!;
+    if (await processFrame(item.samples)) sawSpeech = true;
   }
   return sawSpeech;
 }
 
-function scheduleFrameDrain() {
-  if (frameDrainScheduled) return;
-  frameDrainScheduled = true;
+function scheduleFrameDrain(epoch: number) {
+  if (scheduledDrainEpoch === epoch) return;
+  scheduledDrainEpoch = epoch;
   queue = queue.then(async () => {
-    frameDrainScheduled = false;
-    await drainPendingFrames();
+    if (scheduledDrainEpoch === epoch) scheduledDrainEpoch = -1;
+    await drainPendingFrames(epoch);
   });
 }
 
-async function runWakeCheck(reqSessionId: number, requestId: number) {
-  await drainPendingFrames();
+async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch: number) {
+  await drainPendingFrames(checkEpoch);
   if (reqSessionId !== sessionId) return;
   if (!wakeEncoder || !wakeDecoder || !wakeVocab || !wakeFrames.length) {
     self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: ''});
@@ -294,9 +294,9 @@ async function runCapturePreview(reqSessionId: number, requestId: number, reqEpo
     self.postMessage({type: 'capture-preview-result', sessionId: reqSessionId, requestId, text: ''});
     return;
   }
-  // Drain any queued VAD frames before, between, and after Moonshine steps so prob messages never
+  // Drain any queued VAD frames for this epoch before, between, and after Moonshine steps so prob messages never
   // stall behind preview decoding and resumed speech immediately invalidates a pause endpoint check.
-  let speechResumed = await drainPendingFrames();
+  let speechResumed = await drainPendingFrames(reqEpoch);
   if (reqSessionId !== sessionId || reqEpoch !== captureEpoch || !capturing) {
     self.postMessage({type: 'capture-preview-result', sessionId: reqSessionId, requestId, text: ''});
     return;
@@ -309,11 +309,11 @@ async function runCapturePreview(reqSessionId: number, requestId: number, reqEpo
   const shouldAbort = () => reqEpoch !== captureEpoch || reqSessionId !== sessionId || (forPause && speechResumed);
   const onYield = async () => {
     if (reqEpoch !== captureEpoch || reqSessionId !== sessionId) return;
-    if (await drainPendingFrames()) speechResumed = true;
+    if (await drainPendingFrames(reqEpoch)) speechResumed = true;
   };
   const text = await decodeFramesWithMoonshine(tail, MOONSHINE_PREVIEW_MAX_TOKENS, shouldAbort, onYield);
   if (reqEpoch === captureEpoch && reqSessionId === sessionId) {
-    if (await drainPendingFrames()) speechResumed = true;
+    if (await drainPendingFrames(reqEpoch)) speechResumed = true;
   }
   const stale = reqEpoch !== captureEpoch || reqSessionId !== sessionId || (forPause && speechResumed);
   self.postMessage({
@@ -477,13 +477,15 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     return;
   }
   if (message.type === 'frame') {
-    pendingFrames.push(message.samples);
-    scheduleFrameDrain();
+    const epoch = captureEpoch;
+    pendingFrames.push({samples: message.samples, epoch});
+    scheduleFrameDrain(epoch);
     return;
   }
   if (message.type === 'capture-start') {
+    const startEpoch = captureEpoch;
     queue = queue.then(async () => {
-      await drainPendingFrames();
+      await drainPendingFrames(startEpoch);
       if (capturing) return;
       capturing = true;
       captured = message.useWakeFrames ? wakeFrames.slice()
@@ -497,9 +499,10 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     return;
   }
   if (message.type === 'capture-stop') {
+    const stopEpoch = captureEpoch;
     captureEpoch++;
     queue = queue.then(async () => {
-      await drainPendingFrames();
+      await drainPendingFrames(stopEpoch);
       const frames = captured;
       capturing = false;
       captured = [];
@@ -551,7 +554,8 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     return;
   }
   if (message.type === 'wake-check') {
-    queue = queue.then(() => runWakeCheck(message.sessionId, message.requestId));
+    const checkEpoch = captureEpoch;
+    queue = queue.then(() => runWakeCheck(message.sessionId, message.requestId, checkEpoch));
     return;
   }
   if (message.type === 'capture-preview') {
