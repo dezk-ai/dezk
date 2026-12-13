@@ -1,5 +1,0 @@
-{
- "entry_points": {
-  "publication/views.py": "Django application stub"
- }
-}
