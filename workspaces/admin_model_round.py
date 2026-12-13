@@ -21,7 +21,7 @@ from uuid import UUID
 
 from .key_protocol import ADMIN_KEY_REASON
 from .denials import DiagnosticDenied
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_protocol import MAX_ROUNDS
 
 REQUEST_FIELDS = {'action', 'grant', 'selection', 'key', 'context'}

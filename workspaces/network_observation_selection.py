@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 from uuid import UUID
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .network_observation_fence import ObservationSourceGuard, marker_path, private, source_path, recovery_pending_path, fresh_pending_path
 from .runtime_postgresql_primitives import _pairs
 from .boot_identity import inodes

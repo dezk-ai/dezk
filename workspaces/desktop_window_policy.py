@@ -9,7 +9,7 @@ import math
 from uuid import UUID, uuid5
 
 from .desktop_authority import canonical_bytes
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .policy_decision import (PolicyDecisionStore, compile_policy_input,
                               compile_terminal_outcome)
 

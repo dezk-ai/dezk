@@ -14,7 +14,7 @@ import psycopg
 from psycopg import IsolationLevel
 from psycopg.pq import TransactionStatus
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .runtime_postgresql_profile import BoundedServiceConnectionFactory, end_service_connection
 from .runtime_postgresql_schema import ServiceSchemaPolicy, apply_connection_settings, verify_service_schema_once
 from .stream_wake import CHANNEL, NOTIFY

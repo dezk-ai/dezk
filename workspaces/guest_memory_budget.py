@@ -3,7 +3,7 @@
 The provider takes the budget of a host memory reserve from here (``SIZES``, ``fixed_memory_catalog`` and
 ``fixed_guest_memory_budget``).
 """
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import bounded_int
 
 # ADR 0139's member sizes as [guest vCPUs, guest memory GiB].

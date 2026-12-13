@@ -8,7 +8,7 @@ select a replacement key when the key source is unavailable.
 from copy import deepcopy
 
 from .key_protocol import binding_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 class ConversationKeys:

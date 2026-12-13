@@ -12,7 +12,7 @@ the round's reservation names the rates it was reserved at. This is an applicati
 estimate for cost control, not a bill and not an authority.
 """
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 MICRO = 1_000_000
 

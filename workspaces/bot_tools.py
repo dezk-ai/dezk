@@ -10,7 +10,7 @@ the exact text from a card under the reply. Every call is reviewed under the
 import json
 import re
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 RESULT_LIMIT = 2 * 1024
 INSTRUCTIONS_LIMIT = 8192

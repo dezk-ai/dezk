@@ -10,7 +10,7 @@ from django.core.exceptions import ValidationError
 from django.db import router, transaction
 from django.utils import timezone
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.skill_catalog_contract import catalog_size_problem
 from workspaces.skill_store import bundle_digest, checked_bundle
 from .catalog_access import require_catalog_administrator

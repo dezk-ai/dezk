@@ -38,7 +38,7 @@ from .desktop_authority import canonical_bytes
 from .admission_owner import owner_checked
 from .denials import DiagnosticDenied
 from .edition import audit_accepted
-from .firecracker import FreshnessUnavailable, ProviderDenied
+from .errors import FreshnessUnavailable, ProviderDenied
 from .model_runtime_clock import clock_rules
 from .model_wording import wording
 from .review_modes import review_modes_checked

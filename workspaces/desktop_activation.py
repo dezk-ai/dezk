@@ -4,7 +4,7 @@ from copy import deepcopy
 
 from .conversations import identifier
 from .admission_owner import owner_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 def check(queue, binding, claim):

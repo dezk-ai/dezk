@@ -81,7 +81,7 @@ def scan(seeds, hub):
     """``{name: {'digest', 'verdict'}}``; a seed the scanner refuses has the verdict `refused`."""
     from workspaces.skill_hub import SkillHubRefused
     from workspaces.skill_store import bundle_digest, seed_files
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     result = {}
     for folder in sorted(path for path in seeds.iterdir() if (path / 'SKILL.md').is_file()):
         files = seed_files(folder)

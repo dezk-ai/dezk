@@ -5,7 +5,7 @@ import time
 
 from .desktop_authority import digest_checked, integer_checked
 from .admission_owner import owner_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .node_authority import NodeAuthorityBinding, _ordered, unsupported_destinations
 from .node_authority_runtime import REQUEST_FRESHNESS_WAIT_SECONDS, company_binding, held, read_node_authority
 

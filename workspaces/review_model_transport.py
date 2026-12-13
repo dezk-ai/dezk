@@ -24,7 +24,7 @@ from .anthropic_model import (
 )
 from .service_rpc import rpc
 from .key_protocol import REVIEW_KEY_REASON
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import strict_loads
 from .model_protocol import MAX_ROUNDS
 from .review_model import HANDLE_PREFIX, REVIEW_API_ORIGIN, REVIEW_ENDPOINT, review_model_checked

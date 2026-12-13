@@ -10,7 +10,7 @@ REVIEW_CLASSES = ('shell', 'connector')
 
 def review_modes_checked(value):
     """Return an exact copy of a complete mode map, or raise ProviderDenied."""
-    from .firecracker import ProviderDenied
+    from .errors import ProviderDenied
     if (type(value) is not dict or set(value) != set(REVIEW_CLASSES)
             or any(type(mode) is not str or mode not in REVIEW_MODES for mode in value.values())):
         raise ProviderDenied('Invalid node review settings.')

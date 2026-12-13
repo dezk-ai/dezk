@@ -14,7 +14,7 @@ import threading
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 def fixture_groups():
     """The node groups of a fixture by role: those of ``workspaces.node_process_database.node_services``."""

@@ -6,7 +6,7 @@ The injected current-authority check remains specific to the admitting broker.
 import time
 
 from .alignment import ActionReviewer
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .reviewer_execution import GovernedReviewerEvaluator
 from .reviewer_transport import UnixActionChecker
 

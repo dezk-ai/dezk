@@ -36,7 +36,7 @@ def checked_model_input_ledger(owner: object) -> ModelInputLedgerView:
     Its profile and key proof remains the trusted opener's responsibility.
     This check accepts its exact class and own stored fields, not delegation.
     """
-    from .firecracker import ProviderDenied
+    from .errors import ProviderDenied
     from .model_broker import ModelLedger
 
     refusal = 'Complete model input evidence unavailable.'

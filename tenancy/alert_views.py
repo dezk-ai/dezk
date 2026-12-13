@@ -14,7 +14,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from workspaces.service_rpc import rpc
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 
 def _call(fields):

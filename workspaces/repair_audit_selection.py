@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import stat
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .network_observation_selection import canonical, publish_record
 
 REFUSAL = 'Selected controller repair audit capability required.'

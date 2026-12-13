@@ -26,7 +26,7 @@ import time
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .local_model import VERSION as OLLAMA_VERSION
 from .model_protocol import MODEL_CORRECTION_LIMIT as CORRECTION_LIMIT
 

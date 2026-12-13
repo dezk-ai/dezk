@@ -27,7 +27,7 @@ from urllib.parse import unquote, urlsplit
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .metric_hooks import turn_events_staged
 from .tool_provenance import (BROWSER_NAVIGATE_TOOLS, BROWSER_PAGE_CONTENT_TOOLS, BROWSER_TOOL_NAMES,
                               browser_page_result, provider_read_tools)

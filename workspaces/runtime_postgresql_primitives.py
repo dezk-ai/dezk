@@ -12,7 +12,7 @@ import time
 
 import psycopg
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 # Keep the existing budget refusal for every current caller.
 REFUSAL = 'Observation database credentials or connection unavailable.'

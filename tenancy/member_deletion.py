@@ -22,7 +22,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from workspaces.service_rpc import rpc
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.models import Workspace
 
 from . import audit_sink

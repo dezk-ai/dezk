@@ -10,7 +10,7 @@ import stat
 import time
 
 from .conversations import identifier
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .controller_records import AdmissionOperation
 
 

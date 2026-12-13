@@ -1,6 +1,6 @@
 """Bounded rendering for a Hermes clarification completed by the host."""
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 MAX_QUESTIONS = 5

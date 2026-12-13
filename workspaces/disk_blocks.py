@@ -12,7 +12,7 @@ import logging
 import os
 import stat
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 CHUNK = 1024 * 1024

@@ -12,7 +12,7 @@ from uuid import UUID
 
 from .service_rpc import rpc
 from .key_protocol import MODEL_PROVIDERS, binding_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 
@@ -133,36 +133,8 @@ def configured_registry(config):
     return registry_client(config['socket'], config['uid'])
 
 
-def django_current_model_key(provider="anthropic"):
-    """The control plane's answer, imported lazily so runtime processes never load Django."""
-    def current(tenant, provider=provider):
-        if provider not in MODEL_PROVIDERS:
-            raise ProviderDenied("Invalid model-key provider.")
-        from tenancy.model_provider_keys import current_key, key_binding
-        from tenancy.models import Organization
-        organization = Organization.objects.filter(pk=UUID(tenant)).first()
-        if organization is None:
-            return None
-        record = current_key(organization, provider)
-        if record is None:
-            return None
-        return {"handle": str(record.handle), "binding": key_binding(record)}
-    return current
-
-
-def django_current_model_key_for():
-    """ADR 0199: the control plane's current version of the named key that holds
-    one version, imported lazily so runtime processes never load Django."""
-    def current_for(tenant, provider, key_version):
-        if provider not in MODEL_PROVIDERS:
-            raise ProviderDenied("Invalid model-key provider.")
-        from tenancy.model_provider_keys import current_for as named_current, key_binding
-        from tenancy.models import Organization
-        organization = Organization.objects.filter(pk=UUID(tenant)).first()
-        if organization is None:
-            return None
-        record = named_current(organization, provider, _version(key_version))
-        if record is None:
-            return None
-        return {"handle": str(record.handle), "binding": key_binding(record)}
-    return current_for
+def __getattr__(name):
+    if name in ('django_current_model_key', 'django_current_model_key_for'):
+        from tenancy import registry_adapters
+        return getattr(registry_adapters, name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

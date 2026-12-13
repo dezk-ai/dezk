@@ -26,7 +26,7 @@ from types import MappingProxyType
 from .connector_call_log import ConnectorCallLog
 from .connector_service import QuotaLedger, _owner, _uuid
 from .edition import EditionRefused
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .service_rpc import caller_denied
 from .mcp_write_approval import MCPWriteApprovals, audit_input
 

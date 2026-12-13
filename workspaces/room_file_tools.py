@@ -11,7 +11,7 @@ service; the tool table is the broker's ordinary one.
 import json
 import logging
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .room_store import BOT_WRITE_LIMIT, READ_CHUNK
 
 RESULT_LIMIT = 2 * READ_CHUNK + 16 * 1024  # Escapes can double the text.

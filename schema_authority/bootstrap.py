@@ -8,10 +8,9 @@ import json
 import os
 from pathlib import Path
 
-from workspaces.operator_records import digest
+from workspaces.operator_records import actor, digest
 from workspaces.model_ledger_launch import root_directory
 from workspaces.network_observation_selection import publish_record
-from workspaces.alert_selection import actor
 from workspaces.browser_execution_database import BrowserDatabaseProfile, read_browser_profile
 from workspaces.controller_database import ControllerDatabaseProfile, read_controller_profile
 from workspaces.content_database import ContentDatabaseProfile, read_content_profile

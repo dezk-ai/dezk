@@ -19,7 +19,7 @@ import sys
 import time
 
 from .desktop_authority import decode_envelope
-from .firecracker import FreshnessUnavailable, ProviderDenied
+from .errors import FreshnessUnavailable, ProviderDenied
 from .model_protocol import MAX_FRAME_BYTES
 from .node_authority import MAX_DOCUMENT_BYTES
 from .retention import maintain_all

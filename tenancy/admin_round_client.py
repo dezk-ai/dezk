@@ -58,7 +58,7 @@ def round_reserve(selection, context, now, rates=None):
     A selection or context the service will refuse gets the cap; the service
     then refuses it. A round whose estimate passes the cap is refused here."""
     from workspaces.admin_model_round import AdministrativeRoundService
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     try:
         profile = _profile(selection)
         if profile is None:
@@ -132,7 +132,7 @@ class ServiceModelRound:
 
     def round(self, grant, context):
         from workspaces.service_rpc import REQUEST_LINE_LIMIT, canonical, rpc
-        from workspaces.firecracker import ProviderDenied
+        from workspaces.errors import ProviderDenied
         from workspaces.model_selection_registry import django_current_model_selection
         if not settings.ADMIN_ROUND_SOCKET:
             raise AdminCommandError(Failure.UNAVAILABLE)

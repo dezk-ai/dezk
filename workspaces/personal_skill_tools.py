@@ -12,7 +12,7 @@ model save, edit, or delete a personal skill. Every call is reviewed under the
 import json
 import re
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 TOOL = 'personal_skills.draft'
 RESULT_LIMIT = 2 * 1024

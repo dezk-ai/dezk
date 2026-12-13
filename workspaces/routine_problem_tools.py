@@ -9,7 +9,7 @@ structured result stays in the turn's encrypted conversation transcript.
 import json
 import re
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 TOOL_NAME = 'routine.report_problem'
 CATEGORIES = ('missing_input', 'credential_or_permission', 'tool_failure', 'environment', 'ambiguous_task')

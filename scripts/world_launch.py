@@ -65,7 +65,7 @@ def company_statement(organization_id, world_id, *, wait=None):
     from publication.services import LeaseDenied
     from publication.statement import pin_company_statement
     from tenancy.models import WorldAssignment
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     close_old_connections()
     if not WorldAssignment.objects.filter(organization_id=organization_id, world_id=world_id,
                                           state=WorldAssignment.State.READY).exists():
@@ -125,7 +125,7 @@ class AttachRetry:
         from django.db import transaction
         from tenancy.models import WorldAssignment
         from tenancy.operator_actions import operator_history
-        from workspaces.firecracker import ProviderDenied
+        from workspaces.errors import ProviderDenied
         if failure is not None:
             # ProviderDenied messages are fixed text; other exceptions keep only their type.
             reason = type(failure).__name__ + (f': {failure}' if isinstance(failure, ProviderDenied) else '')

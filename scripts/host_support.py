@@ -8,7 +8,7 @@ from pathlib import Path
 import socket
 import threading
 import time
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 
 def free_port():

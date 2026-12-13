@@ -18,7 +18,7 @@ from uuid import UUID
 from .anthropic_model import AnthropicCredentialResolver
 from .company_statement import verified_statement
 from .service_rpc import rpc
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_broker import ModelBroker
 from .model_endpoint import endpoint_checked
 from .model_family import Presentation

@@ -19,7 +19,7 @@ import time
 # its closed refusal; an unencodable value is the log's own denial.
 from .desktop_authority import canonical_bytes
 from .admission_owner import owner_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .connector_call_records import CallObservation
 from .retention import RETENTION_SECONDS, RetainedLedger
 

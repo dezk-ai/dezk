@@ -12,7 +12,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
-from publication.skill_catalog import guide_record, platform_guide
+from publication.skill_guides import guide_record, platform_guide
 from workspaces.skill_catalog_contract import ASSISTANT_OFFERED_SKILLS, ASSISTANT_PLATFORM_SKILLS, PLATFORM_GUIDE_TEXT_LIMIT
 from workspaces.skill_store import bundle_digest, seed_files
 

@@ -19,7 +19,7 @@ has none.
 """
 from . import key_protocol
 from .key_protocol import binding_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import canonical_uuid
 from .sign_in_seed_contract import CUSTODY_CLASS
 

@@ -13,7 +13,7 @@ from django.db import DatabaseError
 from .database_profile import _pairs, descriptor_for_service, require_migrated, verify_identity
 from .install_database import selected_profile, source_marker
 from workspaces.host_metadata import read_private
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.network_observation_selection import canonical, publish_record
 from control_plane import dezk_env
 

@@ -15,7 +15,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Protocol
 from urllib.parse import urlsplit
-from control_plane import dezk_env
+from . import env as dezk_env
 
 TOOL_NAME = 'web_search'
 OPERATION = 'web.search'
@@ -242,7 +242,7 @@ class SearchTransport(Protocol):
 
 def key_test_request_checked(value):
     """Closed trusted-adapter metadata; request identifiers are not authority."""
-    from .firecracker import ProviderDenied
+    from .errors import ProviderDenied
     from .identifiers import canonical_uuid
     if (type(value) is not dict or set(value) != KEY_TEST_REQUEST_FIELDS
             or value['action'] != 'test' or value['mode'] not in ('saved', 'candidate')
@@ -273,7 +273,7 @@ def key_test_result_checked(value):
     """The closed key test reply. A failure holds only its outcome. A search holds the
     result count, the first result, the times in milliseconds, the extract or None, and today's use.
     The title and the link are untrusted provider text that was already cleaned and bounded."""
-    from .firecracker import ProviderDenied
+    from .errors import ProviderDenied
     def count(item, low=0, high=None):
         return type(item) is int and item >= low and (high is None or item <= high)
     def text(item):

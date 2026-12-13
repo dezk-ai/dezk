@@ -5,7 +5,7 @@ import threading
 import time
 
 from .service_rpc import rpc
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 class NodeWakeTarget(Protocol):

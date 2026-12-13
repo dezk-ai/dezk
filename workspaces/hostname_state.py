@@ -33,7 +33,7 @@ import time
 from uuid import UUID
 import weakref
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .hostname_egress_runtime import checked_context
 from .identifiers import bounded_int, canonical_json as canonical, canonical_uuid
 from .network_observation_database import _pairs
@@ -41,7 +41,7 @@ from .runtime_postgresql_profile import (ServiceDatabaseProfile, ServiceProfileP
     read_service_profile, BoundedServiceConnectionFactory, protect_service_profile, service_profile_binding)
 from .runtime_postgresql_records import CheckedServiceRecords
 from .boot_identity import same_file
-from control_plane import dezk_env
+from . import env as dezk_env
 
 # How long an egress child's start reuses its own enrollment read of the same generation.
 ENROLLMENT_REUSE_SECONDS = 2.0

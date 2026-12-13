@@ -8,7 +8,7 @@ import threading
 import time
 
 from .admission_owner import owner_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .node_authority import NodeAuthorityBinding, _closed, _digest, _integer, unsupported_destinations
 from .node_authority_runtime import REQUEST_FRESHNESS_WAIT_SECONDS, company_binding, held, read_node_authority, read_node_login
 

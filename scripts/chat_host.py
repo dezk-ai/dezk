@@ -46,7 +46,7 @@ from workspaces.service_rpc import rpc
 from workspaces.edition import COMMERCIAL, OPEN, audit_sink, open_tree
 from workspaces.dispatch_queue import BOT_CONTEXT_FIELDS, RetirementPending, WorkspaceAdmission
 from workspaces.controller_selection import admission_records
-from workspaces.firecracker import ProviderDenied, StartupCapacityUnavailable
+from workspaces.errors import ProviderDenied, StartupCapacityUnavailable
 from workspaces.model_broker import round_timing_checked
 from workspaces.model_protocol import run_seconds_checked
 from workspaces.chat_phase_timing import PhaseTimeline

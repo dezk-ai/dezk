@@ -4,7 +4,7 @@ import logging
 import threading
 import time
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .hostname_node_network import NodeHostnameNetwork
 from .hostname_egress_runtime import generation_context, launch_mode, receipt
 from .node_authority import checked_hostname_policy, _reuse_node_document

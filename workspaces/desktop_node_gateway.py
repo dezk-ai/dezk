@@ -11,7 +11,7 @@ from aiohttp import web
 
 from .desktop_gateway import Gateway, invoke
 from .desktop_renewal import RenewableAttachment
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 def renewal_due(attachment, now):

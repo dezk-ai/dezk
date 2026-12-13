@@ -9,7 +9,7 @@ import json
 import threading
 
 from .alignment import _bounded_digest, _digest_result, default_context, verify_result
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .reviewer_store_contract import ReviewOperation as Op
 from .reviewer_transport import REQUEST_LIMIT, RESPONSE_LIMIT, _binding, _digest, _encode, _request_checked
 

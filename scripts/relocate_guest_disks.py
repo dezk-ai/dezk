@@ -28,7 +28,7 @@ sys.path.insert(0, str(SOURCE / 'scripts'))
 
 from workspaces.disk_relocation import DiskRelocation, RelocationRefused  # noqa: E402
 from workspaces.disk_writeback import disk_writeback_profile  # noqa: E402
-from workspaces.firecracker import ProviderDenied  # noqa: E402
+from workspaces.errors import ProviderDenied  # noqa: E402
 from workspaces.fixture_identities import fixture_root_lock  # noqa: E402
 from workspaces.security_record_sink import AuditSinkClient  # noqa: E402
 

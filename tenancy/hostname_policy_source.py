@@ -5,7 +5,7 @@ from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import DatabaseError
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.hostname_egress_runtime import generation_context, launch_mode
 from workspaces.hostname_policy import HostnamePolicyError
 from workspaces.network_platform_ranges import platform_address_rules, platform_ranges

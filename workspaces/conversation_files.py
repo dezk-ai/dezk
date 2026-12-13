@@ -5,7 +5,7 @@ pinned guest file tools, and the files the host kept for ``file.show``. A path i
 the model's untrusted label; it never authorizes a read. The Files read route
 checks every read again (ADR 0185). This projection is an application guard.
 """
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .shown_files import PATH_LIMIT, WORKSPACE_HOME
 
 # The pinned guest-local file tools (ADR 0096) whose `path` argument names one file.

@@ -8,7 +8,7 @@ This module is an application guard. It grants no provider authority.
 from datetime import datetime, timezone
 import time
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import canonical_uuid, workspace_owner
 
 

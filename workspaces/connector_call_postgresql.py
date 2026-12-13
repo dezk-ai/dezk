@@ -6,7 +6,7 @@ credential, selects no live store and cannot authorize a provider effect.
 from .runtime_postgresql_schema import generated_service_policy
 
 from contextlib import contextmanager
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .connector_call_store import CallQueries
 from .runtime_postgresql_records import CheckedServiceRecords
 from . import connector_calls_schema_generated as generated

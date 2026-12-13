@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from . import browser_network
 from .admission_owner import owner_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .hostname_egress_generation_policy import GenerationPolicyLifecycle
 from .hostname_egress_runtime import generation_context, receipt
 from .hostname_policy import HostnamePolicyError, delta, widens

@@ -2,7 +2,7 @@
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 GUNICORN_VERSION = '26.2.0'
 # The service keeps one process, because the web tier holds process-local state.

@@ -1,7 +1,7 @@
 """Shared validation for managed-policy identifiers, revisions and canonical bytes."""
 import re
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import bounded_int, canonical_json, canonical_uuid
 
 _IDENTIFIER = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}\Z')

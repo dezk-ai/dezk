@@ -7,7 +7,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from publication.models import TenantAuthority
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.managed_policy_compiler import Dimension
 from workspaces.managed_policy_rules import (
     MAX_RULES,

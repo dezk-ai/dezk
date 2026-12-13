@@ -8,7 +8,7 @@ from typing import Protocol
 
 from .conversations import (FEEDBACK_COMMENT_LIMIT, FEEDBACK_RATINGS, bounded_text, conversation_query_checked,
                             conversation_title_checked, identifier, search_cursor_checked)
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 

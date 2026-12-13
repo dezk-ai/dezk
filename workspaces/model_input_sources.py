@@ -5,7 +5,7 @@ copied into these records and no model or guest supplies an access label.
 """
 from uuid import UUID, uuid5
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_protocol import MAX_ROUNDS
 from .model_input_ledger import checked_model_input_ledger
 from .policy_decision import PolicyDecisionStore

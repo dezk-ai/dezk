@@ -15,7 +15,7 @@ from types import MappingProxyType
 from typing import Protocol
 from uuid import UUID
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_protocol import _bounded_tree, _declarations
 
 MAX_REGISTRY_ENTRIES = 1024

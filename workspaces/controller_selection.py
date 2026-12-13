@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .controller_database import ControllerConnectionFactory
 from .controller_execution_schema import REFUSAL
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .runtime_postgresql_profile import read_root_record
 from .network_observation_selection import canonical, publish_record, sync_directory
 

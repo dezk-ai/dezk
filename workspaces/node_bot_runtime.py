@@ -7,7 +7,7 @@ import math
 from .admission_owner import owner_checked
 from .bot_dispatch import grant_binding_fields, grant_checked
 from .conversation_node_authority import NodeConversationAuthority
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_session import ModelSession
 from .node_authority import _closed
 from .node_authority_runtime import company_binding

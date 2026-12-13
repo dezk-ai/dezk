@@ -1,7 +1,7 @@
 """Closed delivery queries over checked current or explicit fixture records."""
 
 from .content_operation_records import ContentRow, ContentRows
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 REFUSAL = 'Content delivery records unavailable or conflicting.'
 

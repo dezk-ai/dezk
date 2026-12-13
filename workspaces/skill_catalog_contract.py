@@ -122,7 +122,7 @@ def runtime_tools_checked(value) -> tuple[str, ...]:
     Missing means no executors; unknown requirements remain unavailable.
     A malformed declaration fails closed rather than granting a tool.
     """
-    from .firecracker import ProviderDenied
+    from .errors import ProviderDenied
     if (type(value) not in (list, tuple) or len(value) > len(RUNTIME_TOOL_REQUIREMENTS)
             or any(type(item) is not str or item not in RUNTIME_TOOL_REQUIREMENTS for item in value)
             or len(set(value)) != len(value)):

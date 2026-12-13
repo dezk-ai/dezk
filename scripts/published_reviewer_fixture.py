@@ -12,7 +12,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workspaces.alignment import check
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.node_bot_runtime import configured_model_session
 from workspaces.model_protocol import MAX_ROUNDS, MAX_TOOL_CALLS
 from workspaces.review_model import review_model_checked, review_profile, review_transport

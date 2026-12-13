@@ -16,7 +16,7 @@ from .runtime_postgresql_primitives import (
     _private, _absolute, _ca, _pairs, ObservationConnectionBudget, _BudgetedConnection,
 )
 from .runtime_postgresql_profile import BoundedServiceConnectionFactory
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 # Note: the store classes and the earlier profiles, imported with this module so that a domain that
 # preloads it needs no late import when a store opens.
 from .service_schema_current import CurrentNetworkObservationStore, former_backend, former_profile_policies

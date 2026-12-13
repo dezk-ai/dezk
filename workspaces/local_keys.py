@@ -19,7 +19,7 @@ import os
 from pathlib import Path
 import stat
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .key_protocol import FurtherKeyCalls
 
 

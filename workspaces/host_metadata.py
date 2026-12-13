@@ -8,7 +8,7 @@ These are application guards, not an operating-system boundary.
 import os
 import stat
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 def read_private(path, uid, limit=1024 * 1024):

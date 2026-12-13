@@ -7,7 +7,7 @@ import json
 from .conversations import identifier
 from .desktop_authority import canonical_bytes
 from .admission_owner import owner_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 TERMINAL_STATUSES = {"completed", "failed", "unresolved"}

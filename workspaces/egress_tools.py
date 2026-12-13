@@ -13,7 +13,7 @@ nothing now, and nothing here changes what a running generation may reach.
 """
 import json
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 RESULT_LIMIT = 8 * 1024
 DESTINATION_LIMIT = 300

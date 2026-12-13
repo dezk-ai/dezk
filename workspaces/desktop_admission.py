@@ -7,7 +7,7 @@ Each operation opens its own SQLite connection for gateway worker threads.
 from .dispatch_queue import WorkspaceAdmission
 from .admission_owner import owner_checked
 from .controller_selection import admission_records
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 class DesktopAdmission:

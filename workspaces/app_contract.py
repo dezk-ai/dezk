@@ -26,7 +26,7 @@ import shlex
 from typing import Protocol
 from urllib.parse import quote, urljoin, urlsplit
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import canonical_uuid
 
 SCHEMA = 1

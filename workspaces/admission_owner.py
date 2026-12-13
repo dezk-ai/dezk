@@ -3,7 +3,7 @@
 import json
 
 from .conversations import identifier
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 def owner_checked(owner):

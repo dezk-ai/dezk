@@ -18,7 +18,7 @@ import time
 from uuid import UUID, uuid4
 
 from .service_rpc import canonical, rpc
-from .firecracker import FreshnessUnavailable, ProviderDenied
+from .errors import FreshnessUnavailable, ProviderDenied
 from .unix_peer import peer_uid
 
 

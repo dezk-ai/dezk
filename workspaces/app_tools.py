@@ -14,7 +14,7 @@ carries a link, and a private or company app has none.
 import json
 
 from .app_contract import BOT_REFUSALS, bot_answer_checked, bot_list_checked, bot_request_checked, bot_run_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 RESULT_LIMIT = 8 * 1024
 # Owner choice 2026-11-02: page.publish asks the member to publish an interactive page

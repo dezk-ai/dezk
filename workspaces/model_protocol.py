@@ -7,7 +7,7 @@ import re
 from uuid import UUID
 
 from .denials import DiagnosticDenied
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 class UndeclaredModelTool(ProviderDenied):
