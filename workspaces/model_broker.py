@@ -3759,7 +3759,7 @@ class ModelBroker:
                      in self.host_tools)
                 for item in request.get('segment', [])):
             raise ProviderDenied('Guest result for a host tool.')
-        return start, prior, existing, outstanding
+        return start, prior, existing, outstanding, host_resolved
 
     def _resolve_round_tools_v2(self, context, request, prior, bot_tools, deliver):
         """Assemble the declared, presented, bridged, and event tool surfaces for one round."""
@@ -3823,7 +3823,8 @@ class ModelBroker:
             claim_round(self._round_sequence, lane, round_number)
         self._mark('round_context_ready')
         self._check_browser_sources(grant, records)
-        start, prior, existing, outstanding = self._validate_round_transcript_v2(request, records, round_number)
+        start, prior, existing, outstanding, host_resolved = self._validate_round_transcript_v2(
+            request, records, round_number)
         bot = self._bot_record(context)
         bot_tools = _bot_tools(bot)
         declared, presented, bridged, event_tools, bot_tools, proxy_stubs, deliver = self._resolve_round_tools_v2(
