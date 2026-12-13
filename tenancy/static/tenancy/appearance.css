@@ -3028,6 +3028,36 @@ button.model-select-option .model-logo { flex: none; font-size: 0.95rem; color: 
 }
 .model-select-check.on { opacity: 1; }
 
+/* Custom AgentSelect in room panel (reuses .model-select shell + agent avatar tile) */
+.room-panel select {
+  appearance: none; -webkit-appearance: none;
+  height: 36px; box-sizing: border-box;
+  padding: 5px 32px 5px 10px;
+  border-radius: 8px;
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%238a929e' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 13px 13px;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.room-inline .agent-select { flex: 1; min-width: 0; width: auto; }
+button.agent-select-trigger { height: 36px; min-height: 36px; padding: 5px 10px; box-sizing: border-box; }
+.room-bot-add.own > button[type="submit"] {
+  height: 36px; min-height: 36px; padding: 0 12px; box-sizing: border-box;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 8px;
+}
+.agent-select-avatar.room-tile.avatar.small {
+  width: 22px; height: 22px; border-radius: 6px; font-size: 0.7rem;
+}
+.agent-select-avatar.room-tile.avatar.small svg { width: 13px; height: 13px; }
+.agent-select-placeholder-icon { flex: none; color: var(--muted); }
+.agent-select-menu { max-height: 224px; }
+.agent-select-menu .model-select-list { max-height: 180px; }
+.agent-select-option-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* Custom VoicePicker (reuses .model-select shell + live sample preview) */
 .voice-select-icon { flex: none; color: var(--muted); }
 .voice-select-menu { max-height: 224px; }
