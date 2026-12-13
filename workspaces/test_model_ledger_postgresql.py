@@ -69,7 +69,7 @@ class ModelLedgerPostgreSQLTests(ModelBrokerV2Fixture):
         self.addCleanup(self.ledger.close)
         self.fix_audit_clock(1000.)
         # 8 browser slots show the same PostgreSQL accounting as 32 at a quarter of the rounds.
-        self.enterContext(patch('workspaces.model_broker.BROWSER_CALL_LIMIT',8))
+        self.enterContext(patch('workspaces.model_ledger.BROWSER_CALL_LIMIT',8))
         self.clock=[10.]
         self.profile=ToolProfile()
         deployment=self.performance_deployment()
