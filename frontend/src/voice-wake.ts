@@ -332,7 +332,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
         : postCheckSpeech;
       postCheckSpeech = [];
       if (capturing) return;
-      const match = matchWakePhrase(msg.text || '', checkedPhrase || wakePhrase());
+      const match = matchWakePhrase(msg.text || '', checkedPhrase);
       if (match.matched) {
         const now = Date.now();
         capturing = true;

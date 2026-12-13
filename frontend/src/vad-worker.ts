@@ -27,6 +27,7 @@ const MOONSHINE_PREVIEW_MAX_TOKENS = 32;
 const PREVIEW_MAX_FRAMES = 160; // 160 * 32 ms = 5.12 s trailing capture window for live preview & endpointing
 const MAX_PENDING_FRAMES = 96; // cap queued standby frames (~3 s) so slow model init or busy CPU never builds unbounded lag
 const MAX_CAPTURE_PENDING_FRAMES = 3840; // hard ceiling (~120 s, matching MAX_SECONDS) so stalled capture cannot grow memory unboundedly
+const WAKE_HANDOFF_TIMEOUT_MS = 2000; // max window to hold expanded wakeFrames across postMessage waiting for capture-start
 const FRAME_DRAIN_SLICE = 16; // yield back to control commands on queue every 16 frames (~512 ms) so wake-check never starves
 
 type InitMessage = {type: 'init'; baseUrl: string};
@@ -60,8 +61,27 @@ let wakeStandby = false;
 let wakeFrames: StoredFrame[] = [];
 let lastWakeSnapshot: StoredFrame[] = [];
 let wakeCheckInFlight = false;
+let wakeHandoffTimer: ReturnType<typeof setTimeout> | null = null;
 let wakeSpeechActive = false;
 let wakeLastSpeechIdx = 0;
+
+function trimWakeFramesToStandbyCap() {
+  if (wakeFrames.length > WAKE_MAX_FRAMES) {
+    const drop = wakeFrames.length - WAKE_MAX_FRAMES;
+    wakeFrames.splice(0, drop);
+    wakeLastSpeechIdx = Math.max(0, wakeLastSpeechIdx - drop);
+  }
+}
+
+function clearWakeHandoff(trimStandby = false) {
+  if (wakeHandoffTimer !== null) {
+    clearTimeout(wakeHandoffTimer);
+    wakeHandoffTimer = null;
+  }
+  wakeCheckInFlight = false;
+  lastWakeSnapshot = [];
+  if (trimStandby && wakeStandby && !capturing) trimWakeFramesToStandbyCap();
+}
 
 let preRoll: StoredFrame[] = [];
 let fallbackSeq = 0;
@@ -88,8 +108,7 @@ function resetVad(nextSessionId: number) {
   preRoll = [];
   fallbackSeq = 0;
   wakeFrames = [];
-  lastWakeSnapshot = [];
-  wakeCheckInFlight = false;
+  clearWakeHandoff();
   wakeSpeechActive = false;
   wakeLastSpeechIdx = 0;
   wakeStandby = false;
@@ -302,12 +321,18 @@ async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch:
   await drainPendingFrames(checkEpoch, MAX_PENDING_FRAMES);
   if (reqSessionId !== sessionId) return;
   if (checkEpoch !== captureEpoch) {
+    clearWakeHandoff(true);
     self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: '', aborted: true});
     return;
   }
   if (!wakeEncoder || !wakeDecoder || !wakeVocab || !wakeFrames.length) {
+    clearWakeHandoff(true);
     self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: ''});
     return;
+  }
+  if (wakeHandoffTimer !== null) {
+    clearTimeout(wakeHandoffTimer);
+    wakeHandoffTimer = null;
   }
   const endIdx = wakeLastSpeechIdx > 0
     ? Math.min(wakeFrames.length, wakeLastSpeechIdx + WAKE_POSTROLL_FRAMES)
@@ -342,27 +367,26 @@ async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch:
       shouldStop,
     );
   } catch (err) {
-    wakeCheckInFlight = false;
-    lastWakeSnapshot = [];
+    clearWakeHandoff(true);
     throw err;
   }
   if (reqSessionId !== sessionId) {
-    wakeCheckInFlight = false;
-    lastWakeSnapshot = [];
+    clearWakeHandoff();
     return;
   }
   if (checkEpoch !== captureEpoch) {
-    wakeCheckInFlight = false;
-    lastWakeSnapshot = [];
+    clearWakeHandoff(true);
     self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: '', aborted: true});
     return;
   }
   // Keep wakeCheckInFlight + lastWakeSnapshot alive across the postMessage handoff when matched so
-  // frames arriving before capture-start cannot trim wakeFrames back to 128; clear immediately on non-match.
-  const matched = !phrase || matchWakePhrase(text, phrase).matched;
-  if (!matched) {
-    wakeCheckInFlight = false;
-    lastWakeSnapshot = [];
+  // frames arriving before capture-start cannot trim wakeFrames back to 128; bound it with a 2 s
+  // deadline so a dropped or timed-out result on the main thread can never retain audio indefinitely.
+  const matched = !error && text.trim().length > 0 && matchWakePhrase(text, phrase || undefined).matched;
+  if (matched) {
+    wakeHandoffTimer = setTimeout(() => { clearWakeHandoff(true); }, WAKE_HANDOFF_TIMEOUT_MS);
+  } else {
+    clearWakeHandoff(true);
   }
   self.postMessage({
     type: 'wake-result',
@@ -603,8 +627,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       capturedSamples = captured.reduce((sum, frame) => sum + frame.length, 0);
       preRoll = [];
       wakeFrames = [];
-      lastWakeSnapshot = [];
-      wakeCheckInFlight = false;
+      clearWakeHandoff();
       wakeSpeechActive = false;
       wakeLastSpeechIdx = 0;
     });
@@ -621,8 +644,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       capturedSamples = 0;
       preRoll = [];
       wakeFrames = [];
-      lastWakeSnapshot = [];
-      wakeCheckInFlight = false;
+      clearWakeHandoff();
       wakeSpeechActive = false;
       wakeLastSpeechIdx = 0;
       const {buffer, seconds} = encodeWav(frames, message.maxSamples);
@@ -639,8 +661,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       capturedSamples = 0;
       preRoll = [];
       wakeFrames = [];
-      lastWakeSnapshot = [];
-      wakeCheckInFlight = false;
+      clearWakeHandoff();
       wakeSpeechActive = false;
       wakeLastSpeechIdx = 0;
     });
@@ -656,8 +677,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       wakeStandby = message.active;
       if (!wakeStandby) {
         wakeFrames = [];
-        lastWakeSnapshot = [];
-        wakeCheckInFlight = false;
+        clearWakeHandoff();
         wakeSpeechActive = false;
         wakeLastSpeechIdx = 0;
       }
@@ -668,8 +688,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     const upToSeq = message.upToSeq;
     const clearEpoch = captureEpoch;
     queue = queue.then(async () => {
-      lastWakeSnapshot = [];
-      wakeCheckInFlight = false;
+      clearWakeHandoff();
       if (typeof upToSeq === 'number') {
         await drainPendingFrames(clearEpoch, MAX_PENDING_FRAMES);
         if (clearEpoch !== captureEpoch || capturing || !wakeStandby) return;
