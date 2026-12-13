@@ -76,7 +76,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
   let speechFrames = 0;
   let speechStartedAt = 0;
   let lastSpeechAt = 0;
-  let checkedContinuous = false;
+  let lastContinuousCheckAt = 0;
   let checking = false;
   let checkWasPause = false;
   let nextRequestId = 0;
@@ -129,7 +129,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     speechFrames = 0;
     speechStartedAt = 0;
     lastSpeechAt = 0;
-    checkedContinuous = false;
+    lastContinuousCheckAt = 0;
     checking = false;
     pendingRequestId = 0;
     activeWorker?.worker.postMessage({type: 'wake-clear'});
@@ -292,11 +292,12 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       if (!wakeReady) return;
       const isSpeech = msg.neural ? msg.p >= SPEECH_PROB : msg.rms >= FALLBACK_RMS;
       if (isSpeech) {
-        if (speechFrames === 0) { speechStartedAt = now; checkedContinuous = false; }
+        if (speechFrames === 0) { speechStartedAt = now; lastContinuousCheckAt = 0; }
         speechFrames++;
         lastSpeechAt = now;
-        if (!checkedContinuous && speechFrames >= MIN_SPEECH_FRAMES && now - speechStartedAt >= CONTINUOUS_CHECK_MS) {
-          checkedContinuous = true;
+        if (speechFrames >= MIN_SPEECH_FRAMES && now - speechStartedAt >= CONTINUOUS_CHECK_MS
+            && now - lastContinuousCheckAt >= CONTINUOUS_CHECK_MS) {
+          lastContinuousCheckAt = now;
           requestWakeCheck(false);
         }
       } else if (speechFrames > 0) {
@@ -312,7 +313,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     if (stillSpeaking) {
       commandHeard = true;
       captureLastSpeechAt = now;
-      if (now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - captureStartedAt >= 600) {
+      if (now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - captureStartedAt >= 400) {
         requestCapturePreview(false, now);
       }
     }

@@ -44,12 +44,48 @@ export type WorkerHandle = {
 };
 
 let sharedWorker: WorkerHandle | null = null;
+let wakeLoadPromise: Promise<boolean> | null = null;
+let resolveWakeLoad: ((ok: boolean) => void) | null = null;
+let wakeLoadTimer = 0;
 let nextSessionId = 0;
+
+function settleWakeLoad(ok: boolean) {
+  if (wakeLoadTimer) { window.clearTimeout(wakeLoadTimer); wakeLoadTimer = 0; }
+  const resolve = resolveWakeLoad;
+  resolveWakeLoad = null;
+  if (!ok) wakeLoadPromise = null;
+  resolve?.(ok);
+}
 
 export function nextVadSessionId(): number { return ++nextSessionId; }
 export function isWakeModelLoaded(): boolean { return sharedWorker?.wakeReady === true; }
 export function vadWorkletUrl(): string { return chatAsset(__VAD_WORKLET__); }
 export function vadDirUrl(): string { return new URL(chatAsset(__VAD_DIR__), window.location.href).href; }
+
+/* Lazy-load local Moonshine Tiny inside the shared worker so plain /voice mode gets live preview
+ * and semantic endpointing even when always-on wake-word standby was never turned on. */
+export function ensureWakeModelLoaded(): Promise<boolean> {
+  const handle = ensureVadWorker();
+  if (!handle) return Promise.resolve(false);
+  if (handle.wakeReady) return Promise.resolve(true);
+  if (wakeLoadPromise) return wakeLoadPromise;
+  let promise: Promise<boolean> | null = null;
+  promise = (async () => {
+    const ready = await handle.ready;
+    if (ready === null || sharedWorker !== handle) {
+      if (wakeLoadPromise === promise) wakeLoadPromise = null;
+      return false;
+    }
+    if (handle.wakeReady) return true;
+    return await new Promise<boolean>(resolve => {
+      resolveWakeLoad = resolve;
+      wakeLoadTimer = window.setTimeout(() => settleWakeLoad(false), 30000);
+      handle.worker.postMessage({type: 'wake-init', baseUrl: vadDirUrl()});
+    });
+  })();
+  wakeLoadPromise = promise;
+  return promise;
+}
 
 export function ensureVadWorker(): WorkerHandle | null {
   if (sharedWorker) return sharedWorker;
@@ -78,7 +114,7 @@ export function ensureVadWorker(): WorkerHandle | null {
     handle.clearTimeout = clearInitTimeout;
     const fail = () => {
       clearInitTimeout();
-      if (sharedWorker === handle) sharedWorker = null;
+      if (sharedWorker === handle) { sharedWorker = null; settleWakeLoad(false); }
       try { worker.terminate(); } catch { /* ignore */ }
       done(null);
       const fatal = handle.onFatal;
@@ -94,7 +130,10 @@ export function ensureVadWorker(): WorkerHandle | null {
         done(msg.neural);
         return;
       }
-      if (msg.type === 'wake-ready') handle.wakeReady = msg.ok;
+      if (msg.type === 'wake-ready') {
+        handle.wakeReady = msg.ok;
+        if (sharedWorker === handle) settleWakeLoad(msg.ok);
+      }
       handle.onMessage?.(msg);
     };
     worker.onerror = fail;
@@ -110,6 +149,8 @@ export function terminateVadWorker() {
   if (!sharedWorker) return;
   const current = sharedWorker;
   sharedWorker = null;
+  settleWakeLoad(false);
+  wakeLoadPromise = null;
   current.clearTimeout();
   current.onMessage = current.onFatal = null;
   try { current.worker.terminate(); } catch { /* ignore */ }
@@ -300,7 +341,7 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
     const stillSpeaking = msg.neural ? msg.p >= CAPTURE_SPEECH_PROB : msg.rms >= FALLBACK_CAPTURE_RMS;
     if (stillSpeaking) {
       lastSpeechAt = now;
-      if (now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - captureStartedAt >= 600) {
+      if (now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - captureStartedAt >= 400) {
         requestPreview(false, now);
       }
     } else if (now - lastSpeechAt >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS

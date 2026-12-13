@@ -8,7 +8,7 @@
  *     paused mid-clause (trailing conjunction, preposition, article, auxiliary, or hesitation). */
 
 export const EARLY_PAUSE_MS = 550;
-export const PREVIEW_INTERVAL_MS = 900;
+export const PREVIEW_INTERVAL_MS = 500;
 
 const INCOMPLETE_ENDINGS = new Set([
   'and', 'or', 'but', 'so', 'because', 'that', 'which', 'who', 'whom', 'whose',
