@@ -42,7 +42,7 @@ from .app_contract import (APP_BURST, APP_CONNECTIONS, APP_ID, APP_RATE, CLIENT_
 from .errors import ProviderDenied
 from .database_tasks import database_task
 from .rate_limit import TokenBuckets
-from tenancy.recovery_address import CLIENT_ADDRESS_SETTING, edge_client_address, trusted_client_address_header
+from .client_address import CLIENT_ADDRESS_SETTING, edge_client_address, trusted_client_address_header
 from . import env as dezk_env
 # The install's app origin, `https://<host>` with no port or path, or unset. The web pages may frame it.
 from .env import APP_ORIGIN as _APP_ORIGIN, APP_ORIGIN_SETTING
