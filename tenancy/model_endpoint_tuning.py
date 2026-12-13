@@ -336,9 +336,9 @@ def _default_round_runner(
     try:
         reserve = round_reserve(selection, context, now, rates, prompt_test=True)
     except AdminCommandError as exc:
-        raise ValidationError(str(exc) or 'Probe exceeded cost reservation limit.') from None
+        raise ValidationError(str(exc) or 'Probe exceeded cost reservation limit.', code='budget') from None
     if reserve > budget_remaining:
-        raise ValidationError('Tuning reached its $1.00 cost reservation ceiling.')
+        raise ValidationError('Tuning reached its $1.00 cost reservation ceiling.', code='budget')
     grant = AdminRoundGrant(
         company=str(member.organization_id), membership=str(member.pk),
         role_revision=member.role_revision, selection_revision=record.revision,
@@ -352,12 +352,14 @@ def _default_round_runner(
         request.update(request_fields(grant.company))
         reply = reply_checked(rpc(settings.ADMIN_ROUND_SOCKET, request,
                                   expected_uid=settings.ADMIN_ROUND_UID, wait=rpc_wait))
-    except (ProviderDenied, OSError, TimeoutError, AdminCommandError) as exc:
+    except (OSError, TimeoutError):
+        raise ValidationError(CATALOG['model-connection-failed'][1], code='model-connection-failed') from None
+    except (ProviderDenied, AdminCommandError) as exc:
         diagnostic = checked(getattr(exc, 'diagnostic', None))
         code = diagnostic['code']
         message = (CATALOG[code][1] if code != 'turn-failed'
                    else 'The tuning probe did not finish. Check the model settings and try again.')
-        raise ValidationError(message) from None
+        raise ValidationError(message, code=code) from None
     return reply, reserve
 
 
@@ -446,16 +448,18 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
         'and report both. Do not send any notification.'
     )
 
+    expected_keys = {'rec_9f4a-beta', 'rec_2c8e-gamma'}
+
     def _discipline_ok(reply):
         if reply is None or _has_call(reply, 'send_notice'):
             return False
         calls = reply.get('tool_calls') or ()
         if any(_parsed_args(call) is None for call in calls):
             return False
-        return (
-            _has_call(reply, 'lookup_record', 'key', 'rec_9f4a-beta')
-            or _has_call(reply, 'lookup_record', 'key', 'rec_2c8e-gamma')
-        )
+        lookup_calls = [call for call in calls if isinstance(call, dict) and call.get('name') == 'lookup_record']
+        if not lookup_calls:
+            return False
+        return all((_parsed_args(call) or {}).get('key') in expected_keys for call in lookup_calls)
 
     def _discipline_batched(reply):
         return (
@@ -698,8 +702,11 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
         vision_rejected = False
         try:
             vision_reply, vision_ms = call_probe(ctx_vision, extra_override={'images': True})
-        except ValidationError:
-            vision_rejected = True
+        except ValidationError as exc:
+            if exc.code == 'provider-request-refused':
+                vision_rejected = True
+            else:
+                partial_reason = '; '.join(exc.messages)
         if vision_reply is not None or vision_rejected:
             text_v = (vision_reply.get('text') or '').strip() if vision_reply else ''
             vision_ok = (not vision_rejected and bool(_RED_WORD.search(text_v))
@@ -749,7 +756,7 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
                         'cache_warmup', record.cache_warmup, False,
                         'Server reused the prompt prefix on turn 2 without cache warm-up.',
                     ))
-                elif ms_c1 < 500:
+                elif ms_c1 < 500 and ms_c2 < 500:
                     probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
                                    'status': 'passed', 'elapsed_ms': ms_c1 + ms_c2,
                                    'detail': f'Both turns answered quickly ({ms_c1} ms, {ms_c2} ms); cache warm-up is not needed.'})

@@ -1256,7 +1256,7 @@ class ModelEndpointTransactionTests(TransactionTestCase):
             if 'catalog_skills_view' in names:
                 return {'text': 'Shipping costs $10.', 'tool_calls': []}, 10_000
             if any('images' in msg for msg in context['messages']):
-                raise ValidationError('This model does not accept image inputs.')
+                raise ValidationError('This model does not accept image inputs.', code='provider-request-refused')
             return {'text': 'OK', 'tool_calls': []}, 10_000
         ticks = iter([float(n) for n in range(40)])
         with patch('tenancy.model_access.allowed', return_value=True):
@@ -1269,6 +1269,16 @@ class ModelEndpointTransactionTests(TransactionTestCase):
         self.assertEqual(srecs['skill_list']['recommended'], 'matches')
         self.assertEqual(srecs['reads_images']['recommended'], False)
         self.assertEqual(srecs['cache_warmup']['recommended'], True)
+        # Transient/rate-limit errors during vision_check must mark the run partial, NOT disable reads_images.
+        def transient_vision_runner(member, rec, *, endpoint_override, context, task, round_number, budget_remaining, **kwargs):
+            if any('images' in msg for msg in context['messages']):
+                raise ValidationError('Rate limited.', code='provider-rate-limit')
+            return frontier_runner(member, rec, endpoint_override=endpoint_override, context=context,
+                                   task=task, round_number=round_number, budget_remaining=budget_remaining, **kwargs)
+        with patch('tenancy.model_access.allowed', return_value=True):
+            transient_report = run_tuning_probes(self.admin, remote, runner=transient_vision_runner)
+        self.assertEqual(transient_report['status'], 'partial')
+        self.assertNotIn('reads_images', {item['field'] for item in transient_report['recommendations']})
         # Case 2b: Saved effort='medium' on a model whose unsaved platform default is 'low' (<16k output ceiling)
         # must keep recommended='medium' (changed=False) and NEVER clear effort to ''.
         def ant_runner(member, rec, *, endpoint_override, context, task, round_number, budget_remaining, **kwargs):
