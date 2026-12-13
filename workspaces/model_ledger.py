@@ -1,77 +1,32 @@
-"""Closed model.respond broker core under ADRs 0021 and 0022.
+"""Durable model-round ledger and pure transcript/windowing helpers (ADRs 0021, 0022, 0243).
 
-Trusted adapters supply channel authority, private context, credential
-resolution, and durable content writes. The local fixture supplies an explicit quota.
-The callback tests do not qualify host channels or a live model provider.
+Owns ``ModelLedger``, transcript normalization, message windowing, pacing/refusal
+constants, and tool-declaration filtering extracted from ``workspaces.model_broker``.
 """
-from dataclasses import replace
-from types import MappingProxyType
-import asyncio
-import aiohttp
-from guest.hermes.protocol import (DELEGATE_TASK, DELEGATE_TASK_HOST_TOOLS_DECLARATION,
-                                   proxy_mcp_stub, proxy_mcp_tool_name,
-                                   single_tool_search_call)
 from contextlib import contextmanager
-import copy
 from copy import deepcopy
 import hashlib
 import json
-import logging
-import re
 import math
-from pathlib import Path
-import threading
-import time
-import traceback
-from uuid import UUID, uuid4, uuid5
+import re
+from uuid import UUID, uuid5
 
-from .agent_message_tools import TOOL_NAME as AGENT_MESSAGE_TOOL, refused as refused_agent_message, roster_note
-from .routine_problem_tools import TOOL_NAME as ROUTINE_PROBLEM_TOOL
-from .model_delegation import (CHILD_REFUSED_TOOLS, PARENT as PARENT_LANE, claim_round, delegated_tool_broker,
-                               respond_delegated, round_gap, turn_other_messages)
-
-from .alignment import (ACTION_CLASSES, ActionReviewer, RequiredCheckDenied, action_proposal,
-                        verify_result)
-from .identifiers import json_copy
-from .conversations import ANSWER_LIMIT, ConversationStore, bounded_text, identifier
-from .desktop_authority import canonical_bytes
-from .admission_owner import owner_checked
-from .denials import DiagnosticDenied
-from .edition import audit_accepted
-from .errors import FreshnessUnavailable, ProviderDenied
-from .model_runtime_clock import clock_rules
-from .model_wording import wording
-from .review_modes import review_modes_checked
-from .observations import PERMITTED_WITH_GAP as OBSERVATION_CLASSES
-from .completion_policy import (CORRECTION, FINAL_CORRECTION, FINAL_TOOL_CALL_CORRECTION,
-                                STOPPED_EARLY_CORRECTION, CONTINUE_SAME_REQUEST, ENDING_CHECK, ENDING_CHECK_OPEN,
-                                OUTPUT_LIMIT_CONTINUATIONS, OUTPUT_LIMIT_CORRECTION, REASONING_LIMIT_CORRECTION,
-                                REPEAT_CORRECTIONS, Facts, decide)
-from .skill_index import COMMON_WORDS, OPERATION_WORDS, message_text, words
-from .hermes_guidance import (CURRENT_TOOL_GUIDANCE, HOST_PRELOAD_NOTICE, adapt_web_search_guidance,
-                              without_strict_tool_rules, WORKSPACE_FILE_GUIDANCE, untrusted_wrapped,
-                              workspace_notes_guidance)
-from .shown_files import FILE_SHOW, FILE_SHOW_GUIDANCE
-from .web_search_contract import ASSISTANT_WEB_SEARCH_GUIDANCE, NEWS_WITHOUT_SEARCH, WEB_SEARCH_GUIDANCE
-from .hermes_clarification import RESEND as CLARIFY_RESEND, render_clarification
-from .tool_provenance import (BROWSER_PAGE_CONTENT_TOOLS, BROWSER_TOOL_NAMES, browser_page_result, browser_tool_aliases,
-                              personal_connector_call_operation)
-from .model_family import Presentation
-from .model_follow_through import RepeatedProse
-from .model_protocol import call_observer
-from .model_protocol import (CORRECTION_LIMITS, MODEL_CORRECTION_LIMIT, DEFAULT_ROUNDS, DEFAULT_RUN_SECONDS, DEFAULT_TURN_ROUNDS, MAX_DECLARED_TOOLS, MAX_FRAME_BYTES, MAX_RECORD_BYTES,
-                             LEGACY_ANSWER_BYTES, LEGACY_ARGUMENT_BYTES, MAX_ROUND_ARGUMENT_BYTES, _encoded_size,
-                             MAX_ROUNDS, MAX_RUN_SECONDS, UNAVAILABLE_DECLARATION, UNAVAILABLE_TOOL, UndeclaredModelTool, build_plugin_frame, round_limit_checked,
-                             MAX_HOST_TOOLS, MAX_TOOLS, MAX_TOOL_BYTES, MAX_TOOL_CALLS, NAME,
-                             MAX_PROGRAMMATIC_READS,
-                             build_programmatic_read_result, build_terminal_event, build_text_event,
-                             build_tool_call_event, build_tool_result_event, build_turn_event, checked_usage,
-                             decode_v2, encode_context, validate_guest_observation_report,
-                             validate_programmatic_read, validate_request, validate_text,
-                             validate_tool_call)
-from .policy_decision import (PolicyDecisionStore, compile_policy_input,
-                              compile_terminal_outcome)
 from guest.hermes.protocol import LOCAL_TOOL_DECLARATIONS, MCP_TOOL_DECLARATIONS
+
+from .admission_owner import owner_checked
+from .alignment import verify_result
+from .conversations import ConversationStore, identifier
+from .desktop_authority import canonical_bytes
+from .errors import ProviderDenied
+from .hermes_guidance import untrusted_wrapped
+from .model_protocol import (CORRECTION_LIMITS, LEGACY_ARGUMENT_BYTES, MAX_FRAME_BYTES,
+                             MAX_RECORD_BYTES, MAX_ROUNDS, MAX_TOOL_BYTES, MAX_TOOL_CALLS, NAME,
+                             call_observer, checked_usage, encode_context, round_limit_checked,
+                             validate_programmatic_read, validate_request, validate_tool_call)
+from .model_runtime_clock import clock_rules
+from .routine_problem_tools import TOOL_NAME as ROUTINE_PROBLEM_TOOL
+from .skill_index import COMMON_WORDS, OPERATION_WORDS, words
+from .tool_provenance import BROWSER_TOOL_NAMES, browser_tool_aliases
 
 
 EXECUTION_MODES = ('in-round', 'guest-called')
@@ -330,6 +285,60 @@ def _step_outcome(content):
                                     or value.get('exit_code') not in (None, 0)):
         return 'failed'
     return 'succeeded'
+
+
+def _ending_check_outcome(content):
+    """Compact outcome tag for one tool result passed into the ending-check classifier."""
+    if not isinstance(content, str):
+        return 'no result'
+    text = content
+    if text.startswith('<untrusted_tool_result') and '\n\n' in text:
+        text = text[text.index('\n\n') + 2:]
+        if text.endswith('\n</untrusted_tool_result>'):
+            text = text[:-len('\n</untrusted_tool_result>')]
+    stripped = text.strip()
+    if not stripped:
+        return 'empty'
+    if stripped.startswith('[Old '):
+        return 'ok'
+    try:
+        value = json.loads(stripped)
+    except ValueError:
+        return 'ok'
+    if isinstance(value, dict):
+        if (value.get('success') is False or value.get('error') or value.get('refused')
+                or value.get('exit_code') not in (None, 0)):
+            return 'failed'
+        for key in ('items', 'results', 'matches', 'messages', 'files'):
+            if key in value and isinstance(value[key], list) and len(value[key]) == 0 and len(value) <= 3:
+                return 'empty'
+    elif isinstance(value, list) and len(value) == 0:
+        return 'empty'
+    return 'ok'
+
+
+def _ending_check_tool_summary(records):
+    """Summarize each called tool in call order with its compact outcome(s) for ENDING_CHECK."""
+    results = {
+        item['record'].get('tool_call_id'): item['record'].get('content')
+        for item in records
+        if item['record'].get('type') == 'tool_result' or item['record'].get('role') == 'tool'
+    }
+    by_name = {}
+    for item in records:
+        record = item['record']
+        if record.get('type') == 'tool_call' and record.get('name'):
+            status = _ending_check_outcome(results.get(record.get('id')))
+            by_name.setdefault(record['name'], []).append(status)
+    parts = []
+    for name, statuses in list(by_name.items())[:40]:
+        unique = list(dict.fromkeys(statuses))
+        if len(unique) == 1:
+            tag = unique[0] if len(statuses) == 1 else f'{len(statuses)} {unique[0]}'
+        else:
+            tag = ', '.join(f'{statuses.count(s)} {s}' for s in unique)
+        parts.append(f'{name} ({tag})')
+    return ', '.join(parts) or 'none'
 
 
 def dropped_turn_steps(dropped):

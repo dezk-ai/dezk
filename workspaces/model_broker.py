@@ -1,13 +1,11 @@
-"""Host-owned model broker and multi-round tool harness (ADR 0111, ADR 0243).
-
-``ModelLedger`` and pure transcript/windowing helpers live in ``workspaces.model_ledger``
-and are re-exported here for backwards compatibility.
-"""
-"""Closed model.respond broker core under ADRs 0021 and 0022.
+"""Closed model.respond broker core and multi-round tool harness (ADRs 0021, 0022, 0111, 0243).
 
 Trusted adapters supply channel authority, private context, credential
 resolution, and durable content writes. The local fixture supplies an explicit quota.
 The callback tests do not qualify host channels or a live model provider.
+
+``ModelLedger`` and pure transcript/windowing helpers live in ``workspaces.model_ledger``
+and are re-exported here for backwards compatibility.
 """
 from dataclasses import replace
 from types import MappingProxyType
@@ -78,6 +76,9 @@ from .policy_decision import (PolicyDecisionStore, compile_policy_input,
                               compile_terminal_outcome)
 from guest.hermes.protocol import LOCAL_TOOL_DECLARATIONS, MCP_TOOL_DECLARATIONS
 
+# Re-exports from model_ledger for backwards compatibility. Constants (such as
+# BROWSER_CALL_LIMIT) are bound by value here; callers or tests patching them
+# must patch workspaces.model_ledger directly.
 from .model_ledger import (
     EXECUTION_MODES,
     ANSWERED,
@@ -127,6 +128,8 @@ from .model_ledger import (
     _STEP_ARGUMENTS,
     _step_argument,
     _step_outcome,
+    _ending_check_outcome,
+    _ending_check_tool_summary,
     dropped_turn_steps,
     agent_tools,
     turn_extension,
@@ -3425,14 +3428,13 @@ class ModelBroker:
         return ''.join(chunks)
 
     async def _ending_check(self, channel, grant, facts, round_number, *, canceled):
-        """An internal issue, ADR 0289 section 10: one host-only call without tools that reads the request, the names of the
-        turn's tool calls and the answer, and says whether the turn is finished. Returns the open step that the
-        call names, or None for a finished turn. A refused or unclear check corrects nothing. Its request
+        """An internal issue, ADR 0289 section 10: one host-only call without tools that reads the request, the names and
+        compact outcomes of the turn's tool calls and the answer, and says whether the turn is finished. Returns the open
+        step that the call names, or None for a finished turn. A refused or unclear check corrects nothing. Its request
         identifier comes from the round, so a replay reads the recorded verdict."""
-        names = list(dict.fromkeys(item['record'].get('name') for item in facts.records
-                                   if item['record'].get('type') == 'tool_call' and item['record'].get('name')))
+        tool_summary = _ending_check_tool_summary(facts.records)
         prompt = (f"Member request:\n{(facts.user_text or '')[:4000]}\n\n"
-                  f"Tools called in this turn: {', '.join(names[:40]) or 'none'}\n\n"
+                  f"Tools called in this turn: {tool_summary}\n\n"
                   f"Assistant answer:\n{(facts.answer or '').strip()[-8000:]}")
         reviewed = self.agent_review(grant, {'instructions': ENDING_CHECK,
                                              'messages': [{'role': 'user', 'content': prompt}], 'tools': []})
@@ -3441,7 +3443,7 @@ class ModelBroker:
             raise ProviderDenied('Ending check tools are prohibited.')
         try:
             outcome, chunks = await self._single_call(channel, grant, f'host-ending-check-{round_number}', reviewed,
-                                                      canceled=canceled, output_tokens=64)
+                                                      canceled=canceled, output_tokens=64, lean=True)
         except ProviderDenied as exc:
             outcome, chunks = 'failed', []
             self.call_refusal = self.call_refusal or f'{type(exc).__name__}: {str(exc)[:160]}'
@@ -3458,11 +3460,12 @@ class ModelBroker:
         self.ending_checks.append(entry)
         return None
 
-    async def _single_call(self, channel, grant, name, reviewed, *, canceled, output_tokens=None):
+    async def _single_call(self, channel, grant, name, reviewed, *, canceled, output_tokens=None, lean=False):
         """One host-only call of the turn's model outside its rounds, on the brokered single-call path: the
         turn's policy decision, audit sink reservation, budget, key resolution and cancellation (ADR 0024). ``name``
         makes its request identifier, one for each admitted message. ``reviewed`` is a reviewed context.
-        With ``output_tokens``, the call's profile and transport allow that many output tokens."""
+        With ``output_tokens``, the call's profile and transport allow that many output tokens. With ``lean``,
+        reasoning is dialed down so short classifier verdicts are not truncated by thinking tokens."""
         request = {'operation': 'model.respond', 'schema': 1,
                    'request': str(uuid5(UUID(grant['message']), name))}
         assembled = reviewed['context']
@@ -3474,12 +3477,18 @@ class ModelBroker:
         observer = getattr(self.ledger, 'call_observer', None)
         if observer is not None:
             observer.unobserved(transport)
-        if output_tokens is not None:
+        lean_request = bool(lean and getattr(profile, 'leans_reasoning', False) is True)
+        thinking_lean = bool(lean and getattr(profile, 'preserves_thinking', False) is True)
+        effective_output = max(output_tokens, 256) if (output_tokens is not None and thinking_lean) else output_tokens
+        if effective_output is not None or thinking_lean:
             profile = copy.copy(self.profile)
-            profile.max_output_tokens = output_tokens
+            if effective_output is not None:
+                profile.max_output_tokens = effective_output
+            if thinking_lean and hasattr(profile, 'effort'):
+                profile.effort = 'low'
             if hasattr(transport, 'profile'):
                 transport.profile = profile
-        payload, _, _ = profile.request(assembled)
+        payload, _, _ = (profile.request(assembled, lean=True) if lean_request else profile.request(assembled))
         metadata = {
             'operation': 'model.respond', 'schema': 2, 'owner': grant['owner'],
             'run': grant['run'], 'model': profile.model, 'profile': profile.version,
@@ -3507,7 +3516,8 @@ class ModelBroker:
             policy_store=self.policy_store, policy_adapter=self.policy_adapter, wall=self.wall)
         child.round_limits = self.round_limits
         child.turn_usage, child.turn_rates = self.turn_usage, self.turn_rates
-        child.capped_output = output_tokens is not None
+        child.capped_output = effective_output is not None
+        child.lean_reasoning = lean_request
         self.call_refusal = None
         try:
             outcome = await child.respond(channel, request, canceled=canceled,
@@ -3968,8 +3978,10 @@ class ModelBroker:
                 (f'\n\nHost turn budget: at most {ROUND_WORDS[round_limit]} model rounds. '
                  if stable_prefix else
                  f'\n\nHost turn budget: this is model round {round_number} of {round_limit}. ') +
-                'Reserve the final round for an answer from the results already obtained. '
-                f'Make at most {MAX_TOOL_CALLS} tool calls in one response; calls past that are dropped unrun. '
+                'Reserve the final round for an answer from the results already obtained. ' +
+                (f'Make at most {MAX_TOOL_CALLS} tool calls in one response; more than {MAX_TOOL_CALLS} will fail the round. '
+                 if getattr(self.profile, 'preserves_thinking', False) else
+                 f'Make at most {MAX_TOOL_CALLS} tool calls in one response; calls past that are dropped unrun. ') +
                 'Bound searches and reads to a useful subset; state any incomplete coverage. '
                 'Cite only sources you actually read, using their returned citation identifiers. '
                 'When citing a browser page with a Markdown link, use the final URL returned by '
@@ -4939,7 +4951,7 @@ class ModelBroker:
             if outcome == 'completed' and not observed and self.delegated_child is None:
                 # The preload calls are in ``prior``, so filtering the turn
                 # once drops the same records from ``prior`` and the segment.
-                model_records = without_context_preload(prior)
+                model_records = without_context_preload(provider_records)
                 # Only trusted call-log evidence can add provider answer sources.
                 if callable(self.proxy_connector_sources):
                     self.proxy_connector_sources(grant)
@@ -5264,7 +5276,9 @@ class ModelBroker:
             # Protocol 1 names no conversation state; the route of the turn checks such a round.
             self.turn_route.check_unstated()
         self._expose_alignment(grant, 1, alignment)
-        payload, input_bound, reserve = self.profile.request(context)
+        payload, input_bound, reserve = (
+            self.profile.request(context, lean=True) if getattr(self, 'lean_reasoning', False)
+            else self.profile.request(context))
         metadata = {'operation': 'model.respond',
             'owner': grant['owner'], 'run': grant['run'], 'generation': grant['generation'],
             'model': self.profile.model, 'profile': self.profile.version,
