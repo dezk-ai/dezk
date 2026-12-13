@@ -88,6 +88,7 @@ export function ConversationTitle() {
   const keys = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
   };
+  if (!editing && !current.renamed) return null;
   return <span className="chat-conversation-title" id="chat-conversation-title">
     <span className="crumb-sep" aria-hidden="true">›</span>
     {editing
@@ -102,12 +103,7 @@ export function ConversationTitle() {
           <span id="chat-rename-hint" className="visually-hidden">Up to {TITLE_LIMIT} characters. Leave it empty to use the first message as the title. Enter saves and Escape cancels.</span>
           {problem && <span id="chat-rename-problem" className="chat-rename-problem" role="alert">{problem}</span>}
         </form>
-      : <>
-          {/* The owner (2026-11-02): the header does not repeat the first question; it shows a title the member chose. */}
-          {current.renamed && <span className="chat-conversation-name" title={shown}>{shown}</span>}
-          <button type="button" ref={control} className="chat-rename" aria-label="Rename conversation" title="Rename conversation" onClick={open}>
-            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M14.5 3.5a1.8 1.8 0 0 1 2.5 2.5L7 16l-3.5 1 1-3.5 10-10z"/></svg></button>
-        </>}
+      : <span className="chat-conversation-name" title={shown}>{shown}</span>}
     <span className="visually-hidden" role="status">{said}</span>
   </span>;
 }

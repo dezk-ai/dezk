@@ -24,7 +24,7 @@ import {setAgentLookup} from './agent-directory';
 import {GETTING_STARTED, TEMPLATES, templateInstructions, templateSkills} from './bot-presets';
 import {renameConversation, setConversationTitle, setRenamer, TitleRefused} from './conversation-title';
 import {SearchRefused, setResultOpener, setSearcher, type SearchResult} from './conversation-search';
-import {PAST_EVENT, setPastLister, setReopener} from './past-conversations';
+import {PAST_EVENT, setPastLister, setPastRenamer, setReopener} from './past-conversations';
 import {NOTES_OFF, NotesError, appendNote, notesStartFailure} from './workspace-notes';
 import {startComputer} from './computer-state';
 import {typingStart} from './typing-start';
@@ -1897,13 +1897,23 @@ export function startChat(page: ChatPage) {
     if (bot === currentBot) { await openWithRetry(target, () => !stopped); renderRail(); }
     else await selectBot(bot);
   });
+  setPastRenamer(async (target, title) => {
+    let result: {title?: unknown; renamed?: unknown};
+    try { result = await request('rename', {conversation: target, title}); }
+    catch (exc) {
+      if ((exc as ClientError).status === 404) throw new TitleRefused('This conversation could not be renamed. Reload the page and try again.');
+      throw exc;
+    }
+    if (!result || typeof result.title !== 'string') throw new Error('The title could not be confirmed.');
+    return {title: result.title, renamed: result.renamed === true};
+  });
   // /resume opens the list that the agent's ⋯ menu opens.
   setCommandHandler('resume', () => {
     const bot = knownBots.find(item => item.id === currentBot);
     if (stopped || !bot || roomOpen()) throw new CommandRefused('Open a conversation with your agent first.');
     if (bot.kind || bot.suspended) throw new CommandRefused(`${bot.name} has no past conversations to reopen.`);
     window.dispatchEvent(new CustomEvent(PAST_EVENT, {detail: {bot: bot.id, name: bot.name}}));
-    return 'Your past conversations with this agent are open.';
+    return done('');
   });
   // ADR 0204: the rail's search box and /search call this one action.
   setSearcher(async (query, cursor) => {

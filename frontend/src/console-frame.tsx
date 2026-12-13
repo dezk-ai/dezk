@@ -9,7 +9,6 @@ import {useClock} from './clock-store';
 import {poll} from './polling';
 import {feedAt, onMemberChange, pushing, STALE_MS, useFeedStarted} from './feed';
 import {timeOfDay} from './time';
-import {Viewing} from './timeline';
 import {useSimpleMode} from './interface-mode';
 import {openAbout} from './about';
 import {pageReader} from './page-reader';
@@ -237,7 +236,6 @@ export function TopBar({organization, logoUrl, lost, account, rooms = false, com
     <GoTo companyPages={companyPages}/>
     <span className="console-spacer"></span>
     {rooms && <ReviewQueue/>}
-    <Viewing/>
     {computer}
     <LiveIndicator lost={lost}/>
     {account}

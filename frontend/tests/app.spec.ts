@@ -7698,47 +7698,8 @@ function timelineFixture() {
   return {base, chat, files};
 }
 
-test('ADR 0178 test 24: before a file\'s first version the pane says it did not exist, and a link reopens that moment', async ({browser, page}) => {
-  const {base, chat, files} = timelineFixture();
-  await start(page, {hash: `#conversation=${conversation}&pane=file%3Aout%2Fplan.md`, chat});
-  await files(page);
-  const pane = page.getByRole('article', {name: 'Pane: out/plan.md'});
-  await expect(pane).toContainText('step two');
-  const timeline = page.getByRole('region', {name: 'Timeline'});
-  await expect(timeline).toBeVisible();
-  // Full shows the turns as bars and a strip for the file and the steps.
-  await timeline.getByRole('button', {name: 'Full'}).click();
-  await expect(timeline.getByRole('button', {name: /^Turn: /})).toHaveCount(2);
-  await expect(timeline.getByRole('button', {name: /^out\/plan\.md · version 1 shown/})).toHaveCount(1);
-  await expect(timeline.getByRole('button', {name: /^Step 1 · file\.show/})).toHaveCount(1);
-  await expect(page.locator('#viewing-indicator')).toHaveCount(0);
-  // The end of the first turn is before the file existed.
-  await timeline.getByRole('button', {name: /^Turn: Question one/}).click();
-  await expect(pane).toContainText('out/plan.md did not exist at this moment.');
-  await expect(page.locator('#chat-history .chat-user')).toHaveText(['Question one']);
-  const viewing = page.locator('#console-top #viewing-indicator');
-  await expect(viewing).toContainText('VIEWING');
-  // The product owner (2026-10-19): no counter of the distance behind live.
-  await expect(viewing).not.toContainText('behind live');
-  await expect(viewing.getByRole('button', {name: 'Live'})).toBeVisible();
-  await expect(page.locator('.composer-past')).toContainText('A message you send goes to now');
-  const hash = new URL(page.url()).hash;
-  expect(new URLSearchParams(hash.slice(1)).get('at')).toBe(String(base + 20));
-  // The link opens the page at the same moment.
-  await start(page, {hash, chat});
-  await files(page);
-  await expect(page.getByRole('article', {name: 'Pane: out/plan.md'})).toContainText('did not exist at this moment');
-  await expect(page.locator('#chat-history .chat-user')).toHaveText(['Question one']);
-  await expect(page.locator('#console-top #viewing-indicator')).toContainText('VIEWING');
-  // A moment while the second answer was written shows its question and no answer yet.
-  await page.getByRole('region', {name: 'Timeline'}).getByRole('button', {name: 'Next event'}).click();
-  await expect(page.locator('#chat-history .chat-user')).toHaveText(['Question one', 'Write the plan']);
-  await expect(page.locator('#chat-history .chat-past-note')).toContainText('still answering');
-  // Live returns to now.
-  await page.locator('#viewing-indicator').getByRole('button', {name: 'Live'}).click();
-  await expect(page.locator('#viewing-indicator')).toHaveCount(0);
-  await expect(page.getByRole('article', {name: 'Pane: out/plan.md'})).toContainText('step two');
-  expect(new URL(page.url()).hash).not.toContain('at=');
+test('ADR 0178 test 24: a deck in a file pane renders slides and shares them', async ({browser, page}) => {
+  const {base} = timelineFixture();
   // A deck in a file pane shows slides, never an empty text file: the PDF that the bot showed
   // with it in the same turn, or else the computer's rendering while its file is the shown version.
   await page.close();
@@ -7804,75 +7765,6 @@ test('ADR 0178 test 24: before a file\'s first version the pane says it did not 
       await view.close();
     }
   }
-});
-
-test('ADR 0178 test 25: scrubbing the timeline writes nothing, and a message typed in the past goes to now', async ({page}) => {
-  const {base, chat, files} = timelineFixture();
-  const personalSkillsRead = '/chat/api/bot_personal_skills';
-  // Release the actual background read only after scrubbing begins.
-  await page.addInitScript(path => {
-    const send = window.fetch.bind(window);
-    const ready = new Promise<void>(resolve => {
-      document.addEventListener('timeline-release-skills', () => resolve(), {once: true});
-    });
-    window.fetch = async (input, init) => {
-      if (String(input) === path) await ready;
-      return send(input, init);
-    };
-  }, personalSkillsRead);
-  await page.route('https://app.test/workspace/files/status', route => {
-    expect(route.request().method()).toBe('POST');
-    expect(route.request().headers()['x-csrftoken']).toBe('runtime-files-csrf');
-    return route.fulfill({json: {state: 'awake', generation: 3}});
-  });
-  const requests = await start(page, {hash: `#conversation=${conversation}&pane=file%3Aout%2Fplan.md`, chat, files: true});
-  await files(page);
-  const writes: string[] = [];
-  page.on('request', request => { if (request.method() !== 'GET') writes.push(new URL(request.url()).pathname); });
-  const pane = page.getByRole('article', {name: 'Pane: out/plan.md'});
-  await expect(pane).toContainText('step two');
-  // Finish the chip's background Files authorization before observing the scrub.
-  await expect(page.locator('#computer-chip')).toHaveAttribute('data-state', 'on');
-  const seen = requests.length, posted = writes.length;
-  const timeline = page.getByRole('region', {name: 'Timeline'});
-  // Drag the slider, click marks and bars, step, and change the size.
-  const slider = timeline.getByRole('slider', {name: 'Time'});
-  await slider.fill(String(base + 10));
-  await page.evaluate(() => document.dispatchEvent(new Event('timeline-release-skills')));
-  await expect.poll(() => requests.slice(seen)).toContain('bot_personal_skills');
-  await expect(page.locator('#chat-history .chat-user')).toHaveText(['Question one']);
-  await slider.fill(String(base + 110));
-  await expect(pane).toContainText('step two');
-  await expect(pane).toContainText('as at');
-  await timeline.getByRole('button', {name: 'Full'}).click();
-  await timeline.getByRole('button', {name: /^Turn: Question one/}).click();
-  await expect(pane).toContainText('did not exist');
-  await timeline.getByRole('button', {name: 'Previous event'}).click();
-  await timeline.getByRole('button', {name: 'Next event'}).click();
-  await timeline.getByRole('button', {name: 'Next event'}).click();
-  await timeline.getByRole('button', {name: 'Hidden'}).click();
-  // The owner (2026-10-19): Hidden removes the timeline line entirely. The composer line offers it back
-  // (owner, 2026-11-07: the Layout menu that held it is gone).
-  await expect(page.locator('#timeline')).toHaveCount(0);
-  await page.locator('.composer-line-timeline').click();
-  await expect(timeline.getByRole('button', {name: 'Compact'})).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('button', {name: 'Show timeline'})).toHaveCount(0);
-  await slider.fill(String(base + 30));
-  // The stream can trigger a service-health probe. The harness verifies that it uses GET.
-  // The chat and workspace requests still have to be reads.
-  const after = requests.slice(seen).filter(action => action !== 'service-health');
-  expect(after.filter(action => !['history_page', 'shown_versions', 'files', 'stream_page', 'authorize', 'run_usage',
-    'bot_personal_skills'].includes(action))).toEqual([]);
-  expect(writes.slice(posted).filter(path => !['/chat/api/history_page', '/chat/api/shown_versions', '/chat/files', '/chat/api/stream_page', '/chat/api/run_usage',
-    '/workspace/files/status', personalSkillsRead].includes(path))).toEqual([]);
-  // A message typed while viewing the past goes to now, and the page returns to live.
-  await expect(page.locator('.composer-past')).toContainText('goes to now');
-  await page.getByRole('textbox', {name: 'Message', exact: true}).fill('What changed since then?');
-  await page.getByRole('button', {name: 'Send', exact: true}).click();
-  await expect.poll(() => requests.includes('submit')).toBe(true);
-  await expect(page.locator('#viewing-indicator')).toHaveCount(0);
-  await expect(page.locator('.composer-past')).toHaveCount(0);
-  expect(new URL(page.url()).hash).not.toContain('at=');
 });
 
 // ADR 0178 test 19: a room pane rides the window's one stream beside the conversation; a refused pane says so
@@ -8458,11 +8350,12 @@ test('ADR 0178 test 21 on a phone: a failed run keeps its steps collapsed, and t
 // The owner (2026-10-19): the phone chat had large blank space above and below the messages.
 test('a phone chat uses its height: no reserved start row, little space under the last answer, and Hidden removes the timeline', async ({page}) => {
   await page.setViewportSize(PHONE);
-  await page.addInitScript(() => localStorage.setItem('platform-timeline-size', 'hidden'));
+  await page.addInitScript(() => { if (!localStorage.getItem('platform-timeline-size')) localStorage.setItem('platform-timeline-size', 'hidden'); });
   const long = Array.from({length: 14}, (_, i) => `- Item ${i}: a long line of answer text that wraps on a phone screen`).join('\n');
-  await start(page, {hash: '#conversation=' + conversation, chat: action => action === 'history_page' ? {json: {next_before: null, turns: [
+  const opts = {hash: '#conversation=' + conversation, chat: (action: string) => action === 'history_page' ? {json: {next_before: null, turns: [
     {message: '00000000-0000-4000-8000-0000000000b1', cursor: 1, run: '10000000-0000-4000-8000-0000000000b1', text: 'Summarise my mail',
-      chunks: ['Here is the summary.\n\n' + long], state: 'completed', outcome: 'completed', actions: [], started_at: 1_800_000_000, finished_at: 1_800_000_029}]}} : undefined});
+      chunks: ['Here is the summary.\n\n' + long], state: 'completed', outcome: 'completed', actions: [], started_at: 1_800_000_000, finished_at: 1_800_000_029}]}} : undefined};
+  await start(page, opts);
   await expect(page.locator('.chat-turn')).toHaveCount(1);
   const gaps = await page.evaluate(() => {
     const head = document.querySelector('.chat-head')!.getBoundingClientRect(), scroll = document.querySelector('.history-scroll')!.getBoundingClientRect();
@@ -8472,18 +8365,14 @@ test('a phone chat uses its height: no reserved start row, little space under th
   expect(gaps.above).toBeLessThanOrEqual(8);
   expect(gaps.below).toBeLessThanOrEqual(12);
   await expect(page.locator('#timeline')).toHaveCount(0);
-  await expect(page.getByRole('button', {name: 'Show timeline'})).toBeInViewport();
+  await expect(page.getByRole('button', {name: 'Show timeline'})).toHaveCount(0);
   await noSidewaysScroll(page);
-  await page.getByRole('button', {name: 'Show timeline'}).click();
-  await expect(page.locator('#timeline')).toBeVisible();
   await page.setViewportSize({width: 320, height: 380});
   const input = page.locator('#chat-text');
   await input.fill('Please review the release notes for open issues.\nSummarize anything that needs follow-up this week.');
-  await expect(page.locator('#timeline')).toBeHidden();
   await expect.poll(async () => (await page.locator('.history-scroll').boundingBox())!.height).toBeGreaterThanOrEqual(100);
   await expect(page.locator('#chat-form').getByRole('button', {name: 'Send', exact: true})).toBeInViewport({ratio: 1});
   await input.blur();
-  await expect(page.locator('#timeline')).toBeVisible();
 });
 
 test('ADR 0178 test 23 on a phone: the composer line is one line, and the model is in the header', async ({page}) => {
@@ -10219,7 +10108,7 @@ test('Files on a phone opens the tree from More and each file full screen with D
   await expect(page.getByRole('dialog', {name: 'Files', exact: true})).toHaveAttribute('aria-modal', 'true');
   await expect(files.getByRole('button', {name: '← Back to the chat'})).toBeFocused();
   releaseHistory();
-  await expect(page.locator('#timeline')).toHaveAttribute('inert', '');
+  await expect(page.locator('#timeline')).toHaveCount(0);
   for (let step = 0; step < 12; step++) {
     await page.keyboard.press('Tab');
     expect(await page.evaluate(() => document.activeElement === document.body || !!document.activeElement?.closest('#panes'))).toBe(true);
@@ -10262,7 +10151,6 @@ test('Files on a phone opens the tree from More and each file full screen with D
   await expect.poll(() => reads(calls).map(body => body.path)).toEqual(['Contracts/indemnity.md', 'Contracts/indemnity.md', name]);
   await files.getByRole('button', {name: '← Back to the chat'}).press('Escape');
   await expect(files).toHaveCount(0);
-  await expect(page.locator('#timeline')).not.toHaveAttribute('inert', '');
 });
 
 /* ADR 0189: the files a bot read or wrote in the conversation, from the chat's own read. */
@@ -10567,67 +10455,7 @@ test('#190: file panes match the file cards, resize with splitters, and the time
   await page.keyboard.press('ArrowLeft');
   expect((await memoPane.boundingBox())!.width).toBeLessThan(memoWidth - 16);
   expect(new URL(page.url()).hash).toBe(`#conversation=${conversation}&pane=file%3Aout%2Fmemo.md&pane=file%3Aout%2Fplan.md`);
-  // Full shows Turns, then Steps, then a row for each file, named by its pane number.
-  const timeline = page.getByRole('region', {name: 'Timeline'});
-  await timeline.getByRole('button', {name: 'Full'}).click();
-  const names = timeline.locator('.timeline-rows .timeline-name');
-  await expect(names).toHaveText(['Turns', 'Steps', 'File 1', 'File 2']);
-  await expect(names.nth(2)).toHaveAttribute('title', 'out/memo.md');
-  await expect(names.first()).toHaveCSS('text-transform', 'uppercase');
-  // At a moment, the link to this moment is copied with the moment in it, and VIEWING has a cyan border.
-  await expect(timeline.getByRole('button', {name: 'Copy link to this moment'})).toHaveCount(0);
-  await timeline.getByRole('button', {name: /^Turn: Write the plan/}).click();
-  await timeline.getByRole('button', {name: 'Copy link to this moment'}).click();
-  await expect(timeline.getByRole('button', {name: 'Copied'})).toBeVisible();
-  const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toBe(page.url());
-  expect(new URLSearchParams(new URL(copied).hash.slice(1)).get('at')).toBe(String(base + 60));
-  const cyan = await page.evaluate(() => {
-    const probe = document.createElement('span');
-    probe.style.color = 'var(--run)'; document.body.append(probe);
-    const value = getComputedStyle(probe).color; probe.remove(); return value;
-  });
-  await expect(page.locator('#viewing-indicator')).toHaveCSS('border-top-color', cyan);
-  await expect(memoPane.locator('.pane-state')).toHaveCount(0);
-});
-
-// The product owner (2026-10-19): the compact timeline is one row with no top line, and its controls still work.
-test('the compact timeline is one row, and its stepping, Live and size controls still work', async ({page}) => {
-  await page.setViewportSize({width: 1440, height: 900});
-  const {chat, files} = timelineFixture();
-  await start(page, {hash: `#conversation=${conversation}&pane=file%3Aout%2Fplan.md`, chat});
-  await files(page);
-  const timeline = page.getByRole('region', {name: 'Timeline'});
-  await timeline.getByRole('button', {name: 'Compact'}).click();
-  await expect(timeline.locator('.timeline-head')).toHaveCount(0);
-  expect((await timeline.boundingBox())!.height).toBeLessThanOrEqual(40);
-  const slider = timeline.getByRole('slider', {name: 'Time'});
-  await expect(slider).toHaveAttribute('title', /Answered: Write the plan · live$/);
-  await expect(timeline.getByRole('button', {name: /^out\/plan\.md · version 1 shown/})).toHaveCount(1);
-  // Stepping back sets a moment; the event at the cursor is read out and is the slider's tooltip.
-  await timeline.getByRole('button', {name: 'Previous event'}).click();
-  await expect(page.locator('#viewing-indicator')).toContainText('VIEWING');
-  await expect(timeline.locator('.timeline-event')).toContainText('Answered: Write the plan');
-  await timeline.getByRole('button', {name: 'Previous event'}).click();
-  await expect(timeline.locator('.timeline-event')).toContainText('out/plan.md · version 1 shown');
-  await expect(slider).toHaveAttribute('title', /out\/plan\.md · version 1 shown$/);
-  expect((await timeline.boundingBox())!.height).toBeLessThanOrEqual(40);
-  await timeline.getByRole('button', {name: 'Live'}).click();
-  await expect(page.locator('#viewing-indicator')).toHaveCount(0);
-  await timeline.getByRole('button', {name: 'Full'}).click();
-  await expect(timeline.locator('.timeline-head')).toBeVisible();
-  await expect(timeline.locator('.timeline-rows .timeline-name').first()).toHaveText('Turns');
-  // A phone keeps 44 px controls, with the track on its own line.
-  await page.setViewportSize({width: 390, height: 800});
-  await start(page, {hash: `#conversation=${conversation}`, chat});
-  const phone = page.getByRole('region', {name: 'Timeline'});
-  await phone.getByRole('button', {name: 'Compact'}).click();
-  for (const name of ['Previous event', 'Next event', 'Full', 'Compact', 'Hidden']) {
-    const box = (await phone.getByRole('button', {name, exact: true}).boundingBox())!;
-    expect(box.height).toBeGreaterThanOrEqual(44);
-    expect(box.x + box.width).toBeLessThanOrEqual(390);
-  }
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(page.locator('#timeline')).toHaveCount(0);
 });
 
 for (const width of [1440, 390]) test(`Files live preview checks bytes, pauses and marks changes at ${width}px`, async ({page}) => {
@@ -14852,6 +14680,8 @@ function titledChat(renames: unknown[], stored = '') {
   return (action: string, body: any): ChatAnswer => {
     if (action === 'conversations') return {json: [{conversation, bot, turns: 1, updated: 1,
       title: stored || 'Question 1', renamed: !!stored}]};
+    if (action === 'past_conversations') return {json: {conversations: [{conversation, turns: 1, updated: 1_800_000_000,
+      title: stored || 'Question 1', renamed: !!stored}], next_before: null}};
     if (action === 'rename') {
       renames.push(body);
       if (body.conversation !== conversation) return {status: 404};
@@ -14861,39 +14691,37 @@ function titledChat(renames: unknown[], stored = '') {
   };
 }
 
-test('conversation rename: the header control renames, the bot list shows the title, and it persists', async ({page}) => {
+test('conversation rename: Past conversations renames, validates, and persists', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-  // The owner (2026-11-03): on a wide screen the title and its Rename control ride in the agent's float.
   const renames: unknown[] = [], chat = titledChat(renames);
   await start(page, {hash: '#conversation=' + conversation, chat});
   const title = page.locator('#chat-conversation-title');
   await expect(title.locator('.chat-conversation-name')).toHaveCount(0);
-  const rename = page.getByRole('button', {name: 'Rename conversation'});
-  // Escape cancels without a request and gives focus back to the control.
+  await expect(title.locator('.chat-rename')).toHaveCount(0);
+  await typeAndSend(page, '/resume');
+  const dialog = page.locator('#past-conversations');
+  await expect(dialog).toBeVisible();
+  const rename = dialog.getByRole('button', {name: 'Rename', exact: true});
+  // Escape cancels without a request.
   await rename.click();
-  const field = page.getByRole('textbox', {name: 'Conversation title'});
+  const field = dialog.getByRole('textbox', {name: 'Conversation title'});
   await expect(field).toBeFocused();
-  await expect(field).toHaveAccessibleDescription(/Up to 120 characters/);
   await field.fill('Not kept');
   await field.press('Escape');
   await expect(field).toHaveCount(0);
-  await expect(rename).toBeFocused();
   expect(renames).toEqual([]);
   // A title over the limit is a plain message and no request.
-  await rename.press('Enter');
+  await rename.click();
   await field.fill('x'.repeat(121));
   await field.press('Enter');
-  await expect(page.getByRole('alert').filter({hasText: 'A title can have at most 120 characters.'})).toBeVisible();
+  await expect(dialog.getByRole('alert').filter({hasText: 'A title can have at most 120 characters.'})).toBeVisible();
   await expect(field).toHaveAttribute('aria-invalid', 'true');
   expect(renames).toEqual([]);
-  // Enter saves; the header and the bot list show the title, and a screen reader hears it.
+  // Enter saves and updates the saved conversation row.
   await field.fill('  Budget review ');
   await field.press('Enter');
   await expect.poll(() => renames).toEqual([{conversation, title: 'Budget review'}]);
-  await expect(title.locator('.chat-conversation-name')).toHaveText('Budget review');
-  await expect(title.getByRole('status')).toHaveText('Conversation renamed to Budget review.');
-  await expect(page.locator(`#bot-list .bot-item[data-bot="${bot}"] .bot-preview`)).toHaveText('Budget review');
-  await expect(rename).toBeFocused();
+  await expect(dialog.locator('.past-conversation-text strong')).toHaveText('Budget review');
   // The title is the server's: a second page of the same member shows it.
   const second = await page.context().newPage();
   await start(second, {hash: '#conversation=' + conversation, chat});
@@ -14904,50 +14732,37 @@ test('conversation rename: the header control renames, the bot list shows the ti
   await rename.click();
   await expect(field).toHaveValue('Budget review');
   await field.fill('');
-  await page.getByRole('button', {name: 'Save', exact: true}).click();
+  await dialog.getByRole('button', {name: 'Save', exact: true}).click();
   await expect.poll(() => renames.length).toBe(2);
   expect(renames[1]).toEqual({conversation, title: ''});
-  await expect(title.locator('.chat-conversation-name')).toHaveCount(0);
-  await expect(title.getByRole('status')).toHaveText('The conversation title is its first message again.');
+  await expect(dialog.locator('.past-conversation-text strong')).toHaveText('Question 1');
   expect(errors).toEqual([]);
 });
 
-test('conversation rename: saving restores focus when an animation frame runs before the DOM commit', async ({page}) => {
+test('conversation rename: Cancel in Past conversations discards edits without a request', async ({page}) => {
   const renames: unknown[] = [];
-  // The owner (2026-11-03): the Rename control rides in the agent's float.
   await start(page, {hash: '#conversation=' + conversation, chat: titledChat(renames)});
-  const rename = page.getByRole('button', {name: 'Rename conversation'});
-  await rename.click();
-  const field = page.getByRole('textbox', {name: 'Conversation title'});
+  await expect(page.locator('#chat-conversation-title .chat-rename')).toHaveCount(0);
+  await typeAndSend(page, '/resume');
+  const dialog = page.locator('#past-conversations');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', {name: 'Rename', exact: true}).click();
+  const field = dialog.getByRole('textbox', {name: 'Conversation title'});
   await expect(field).toBeFocused();
-  await field.fill('Budget review');
-  // A frame can precede an asynchronous React commit. Make that ordering deterministic.
-  await page.evaluate(() => {
-    (window as any).renameOriginalFrame = window.requestAnimationFrame;
-    window.requestAnimationFrame = callback => { callback(performance.now()); return 0; };
-  });
-  try {
-    await field.press('Enter');
-    await expect(page.locator('#chat-conversation-title .chat-conversation-name')).toHaveText('Budget review');
-    await expect(field).toHaveCount(0);
-    await expect(rename).toBeFocused();
-    expect(renames).toEqual([{conversation, title: 'Budget review'}]);
-  } finally {
-    await page.evaluate(() => {
-      window.requestAnimationFrame = (window as any).renameOriginalFrame;
-      delete (window as any).renameOriginalFrame;
-    });
-  }
+  await field.fill('Temporary draft');
+  await dialog.getByRole('button', {name: 'Cancel', exact: true}).click();
+  await expect(field).toHaveCount(0);
+  await expect(dialog.locator('.past-conversation-text strong')).toHaveText('Question 1');
+  expect(renames).toEqual([]);
 });
 
 test('conversation rename: /rename calls the same action, and a missing or long title is a plain message', async ({page}) => {
-  // The owner (2026-11-03): the Rename control rides in the agent's float.
   const renames: unknown[] = [], sent: string[] = [], chat = titledChat(renames);
   await start(page, {hash: '#conversation=' + conversation, chat: (action, body) => {
     if (action === 'submit') { sent.push(body.text); return {json: {}}; }
     return chat(action, body);
   }});
-  await expect(page.locator('#chat-conversation-title .chat-rename')).toBeVisible();
+  await expect(page.locator('#chat-conversation-title .chat-rename')).toHaveCount(0);
   await typeAndSend(page, '/rename');
   await expect(page.locator('.chat-command-notice')).toHaveText('Type /rename and the new title.');
   await expect(page.locator('#chat-text')).toHaveValue('/rename');
@@ -14972,25 +14787,22 @@ test('conversation rename works on a phone with 44 px targets and no sideways sc
   await page.setViewportSize({width: 375, height: 700});
   const renames: unknown[] = [];
   await start(page, {hash: '#conversation=' + conversation, chat: titledChat(renames)});
-  const name = page.locator('#chat-conversation-title .chat-conversation-name');
-  await expect(name).toHaveCount(0);
-  const botHeader = page.locator('#chat-bot-line');
-  await expect(botHeader).toBeVisible();
-  const botLine = await botHeader.boundingBox();
-  const rename = page.getByRole('button', {name: 'Rename conversation'});
-  for (const box of [await rename.boundingBox()]) expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(44);
+  await typeAndSend(page, '/resume');
+  const dialog = page.locator('#past-conversations');
+  await expect(dialog).toBeVisible();
+  const rename = dialog.getByRole('button', {name: 'Rename', exact: true});
+  expect((await rename.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await rename.click();
-  const field = page.getByRole('textbox', {name: 'Conversation title'});
+  const field = dialog.getByRole('textbox', {name: 'Conversation title'});
   await expect(field).toBeFocused();
   expect((await field.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   for (const label of ['Save', 'Cancel'])
-    expect((await page.getByRole('button', {name: label, exact: true}).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await dialog.getByRole('button', {name: label, exact: true}).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-  await field.fill('A long title for the phone header that has to fit');
-  await page.getByRole('button', {name: 'Save', exact: true}).click();
-  await expect(name).toHaveText('A long title for the phone header that has to fit');
-  expect((await name.boundingBox())!.y).toBeGreaterThan(botLine!.y);
-  expect(renames).toEqual([{conversation, title: 'A long title for the phone header that has to fit'}]);
+  await field.fill('A long title for the phone list that has to fit');
+  await dialog.getByRole('button', {name: 'Save', exact: true}).click();
+  await expect(dialog.locator('.past-conversation-text strong')).toHaveText('A long title for the phone list that has to fit');
+  expect(renames).toEqual([{conversation, title: 'A long title for the phone list that has to fit'}]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
 
