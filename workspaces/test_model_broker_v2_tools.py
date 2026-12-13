@@ -1466,6 +1466,20 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         probe._catalog_task = 'What did Maya say?'
         self.assertEqual(probe._directly_presented([], everything), frozenset({'provider_read', 'message_agent'}))
         del probe.host_tools['browser_click'], probe.host_tools['browser_navigate'], probe.host_tools['browser_read']
+        # Explicitly named connector.<label>.* families also match via _tool_family and extend past
+        # host_preload_count (up to the bounded overflow of 6 extra tools) without affecting unmatched turns.
+        gitlab_tools = [f'connector.gitlab.op{i}' for i in range(9)]
+        for name in gitlab_tools:
+            probe.host_tools[name] = {'declaration': self.declaration(name)}
+        probe._catalog_task = 'Check my gitlab merge requests.'
+        gitlab_shown = probe._directly_presented([], [*gitlab_tools, 'provider_read', 'message_agent'])
+        self.assertEqual(len(gitlab_shown), 8)  # 2 base preload_count + 6 bounded overflow
+        self.assertTrue(gitlab_shown <= set(gitlab_tools))
+        probe._catalog_task = 'What did Maya say?'
+        self.assertEqual(probe._directly_presented([], [*gitlab_tools, 'provider_read', 'message_agent']),
+                         frozenset({'provider_read', 'message_agent'}))
+        for name in gitlab_tools:
+            del probe.host_tools[name]
         # The reader of the listed catalog skills comes first, or Haiku 5.5 named it wrongly (live run, 2026-11-13).
         probe.host_tools['catalog_skills.view'] = {'declaration': self.declaration('catalog_skills.view')}
         probe._skill_index = [{'name': 'interactive-charts', 'read': 'catalog'}]
