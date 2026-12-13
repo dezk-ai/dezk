@@ -144,7 +144,7 @@ def verify_protected_node_world(fixture, document, other_document):
 import hashlib,json,multiprocessing,os,sys,tempfile
 from pathlib import Path
 from workspaces.operator_records import canonical,digest
-from testing.fixture_identities import IdentityReservations,fixture_root_lock
+from workspaces.service_identities import IdentityReservations,fixture_root_lock
 from workspaces.runtime_postgresql_profile import service_profile_binding
 from workspaces.node_process_database import NodeConnectionFactory
 from testing.node_process_test_support import node_world_probe,node_reader_probe

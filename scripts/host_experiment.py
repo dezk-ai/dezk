@@ -30,7 +30,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from testing.fixture_identities import IdentityReservations
+from workspaces.service_identities import IdentityReservations
 from workspaces.firecracker import JailerBackend, ProviderDenied
 from workspaces.edition import launch_edition_of
 

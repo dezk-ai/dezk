@@ -19,7 +19,7 @@ from psycopg import sql
 
 from workspaces.operator_records import actor, register_fresh_creation_type
 from workspaces.errors import ProviderDenied
-from testing.fixture_identities import fixture_root_lock
+from workspaces.service_identities import fixture_root_lock
 from workspaces.network_observation_selection import publish_record
 from workspaces.original_baseline_exclusion import (
     HeldOriginalLease, canonical_root, private_directory, process_start,

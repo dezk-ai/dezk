@@ -1,5 +1,5 @@
 {
  "entry_points": {
-  "workspaces/fixture_identities.py": "compatibility re-export shim for testing/fixture_identities.py while extension callers migrate"
+  "workspaces/fixture_identities.py": "compatibility re-export shim for workspaces/service_identities.py while extension callers migrate"
  }
 }
