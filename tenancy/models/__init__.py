@@ -8,19 +8,15 @@ from django.db.models.functions import Now
 from django.utils import timezone
 
 
-def _canonical_uuid_list(value, label, *, required=False):
-    if (not isinstance(value, list) or required and not value
-            or any(not isinstance(item, str) for item in value)
-            or value != sorted(set(value))):
-        raise ValidationError(f"{label} must be a canonical UUID list.")
-    try:
-        canonical = [str(uuid.UUID(item)) for item in value]
-    except ValueError as exc:
-        raise ValidationError(f"{label} must be a canonical UUID list.") from exc
-    if canonical != value:
-        raise ValidationError(f"{label} must be a canonical UUID list.")
-    return value
 
+from ._helpers import (
+    _canonical_uuid_list,
+    connection_label,
+    default_model_key,
+    _is_uuid,
+    everyone_audience,
+    _retention_changed,
+)
 
 class ControlPlaneDatabaseIdentity(models.Model):
     """Operator-bound database copy identity; never tenant authorization."""
@@ -102,7 +98,7 @@ class Organization(models.Model):
         # labels of the stored choices are the edition's words (``sign_in.policy_labels``, tenancy.edition_text).
         if self.sign_in_policy == SIGN_IN_PASSWORD_TOTP:
             return "Password and authenticator app"
-        from .edition_text import text
+        from ..edition_text import text
         return text('sign_in.policy_labels').get(self.sign_in_policy) or self.get_sign_in_policy_display()
     # ADR 0109: a company lock ends every member's access. The open edition creates reviewed companies only.
     class Review(models.TextChoices):
@@ -157,7 +153,7 @@ class MembershipQuerySet(models.QuerySet):
             raise ValueError('Give role or roles, not both.')
         names = [role] if role is not None else (['member'] if roles is None else list(roles))
         if names:
-            from .roles import checked_roles
+            from ..roles import checked_roles
             names = checked_roles(sorted(set(names)))
         with transaction.atomic(using=self.db):
             member = super().create(**kwargs)
@@ -231,18 +227,18 @@ class Membership(models.Model):
 
     @property
     def assigned_roles(self):
-        from .roles import assigned_roles
+        from ..roles import assigned_roles
         return assigned_roles(self)
 
     def has_any_role(self, roles):
-        from .roles import has_any_role
+        from ..roles import has_any_role
         return has_any_role(self, roles)
 
     def has_role(self, role):
         return self.has_any_role((role,))
 
     def has_capability(self, capability, *, acting=False):
-        from .capabilities import has_capability
+        from ..capabilities import has_capability
         return has_capability(self, capability, acting=acting)
 
     def get_role_display(self):
@@ -345,7 +341,6 @@ class CohortInvitation(models.Model):
         ]
 
 
-
 class ActivitySettingChange(models.Model):
     """One immutable record of a security administrator changing a company
     activity setting (ADR 0178): presence on or off, or the run retention."""
@@ -419,93 +414,6 @@ class SpendCapPolicy(models.Model):
                                                name="spend_cap_policy_revision_unique")]
 
 
-class Room(models.Model):
-    """A tenant bot room (ADR 0133): members of one company talk with each other
-    and with bots that other members own. A room identifier is not
-    authorization; a room in another company, or an invitation-only room the
-    viewer is not in, appears not to exist."""
-
-    class Visibility(models.TextChoices):
-        COMPANY = "company", "Anyone in the company may join"
-        INVITATION = "invitation", "Invitation only"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="rooms")
-    name = models.CharField(max_length=64)
-    visibility = models.CharField(max_length=16, choices=Visibility, default=Visibility.COMPANY)
-    created_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="rooms_created")
-    # Room instructions apply to every bot turn in the room, after the platform
-    # statement and the bot's own instructions. Each edit is a new version.
-    instructions = models.TextField(blank=True, max_length=4000)
-    members_edit_instructions = models.BooleanField(default=False)
-    instructions_version = models.PositiveIntegerField(default=0)
-    created_at = models.DateTimeField(auto_now_add=True)
-    # ADR 0133, 2026-10-11: a deleted room is gone for every reader. The row,
-    # its membership history, and its posts stay; its name is free.
-    deleted_at = models.DateTimeField(null=True, blank=True)
-    deleted_by = models.ForeignKey(Membership, null=True, blank=True, on_delete=models.PROTECT,
-                                   related_name="rooms_deleted")
-
-    class Meta:
-        ordering = ("organization_id", "created_at", "id")
-        constraints = [models.UniqueConstraint(fields=("organization", "name"), condition=models.Q(deleted_at=None),
-                                               name="room_name_unique_per_company")]
-
-
-class RoomMember(models.Model):
-    """One member's time in a room. History follows membership, so the join and
-    leave times are kept; a member who rejoins gets a new row."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    room = models.ForeignKey(Room, on_delete=models.PROTECT, related_name="members")
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="room_memberships")
-    # None when the member joined a company-visible room themself.
-    added_by = models.ForeignKey(Membership, null=True, blank=True, on_delete=models.PROTECT,
-                                 related_name="room_members_added")
-    joined_at = models.DateTimeField(auto_now_add=True)
-    left_at = models.DateTimeField(null=True, blank=True)
-    # The room creator who removed this member; None when the member left themself.
-    removed_by = models.ForeignKey(Membership, null=True, blank=True, on_delete=models.PROTECT,
-                                   related_name="room_members_removed")
-
-    class Meta:
-        ordering = ("room_id", "joined_at", "id")
-        constraints = [models.UniqueConstraint(fields=("room", "membership"), condition=models.Q(left_at=None),
-                                               name="room_member_current_once")]
-
-
-class RoomBot(models.Model):
-    """A bot's participation in a room. An invitation names the bot's owner and
-    is only a request; the owner accepts it naming one of their bots, which the
-    content service checks at each room turn. The owner may remove the bot at
-    any time; its earlier posts keep their recorded audience."""
-
-    class State(models.TextChoices):
-        INVITED = "invited", "Invited"
-        ACCEPTED = "accepted", "Accepted"
-        DECLINED = "declined", "Declined"
-        REMOVED = "removed", "Removed"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    room = models.ForeignKey(Room, on_delete=models.PROTECT, related_name="bots")
-    owner = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="room_bots")
-    invited_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="room_bots_invited")
-    # The content service's bot identifier; set when the owner accepts.
-    bot = models.UUIDField(null=True, blank=True)
-    state = models.CharField(max_length=16, choices=State, default=State.INVITED)
-    # The room profile the owner set (ADR 0133): the connector services, by
-    # family name, the bot may read from in this room. Empty, the bot answers
-    # only from the room conversation and its answers post at once; with any
-    # source, every answer waits for the owner's review. Each change is a new version.
-    profile = models.JSONField(default=list, blank=True)
-    profile_version = models.PositiveIntegerField(default=0)
-    invited_at = models.DateTimeField(auto_now_add=True)
-    decided_at = models.DateTimeField(null=True, blank=True)
-
-    class Meta:
-        ordering = ("room_id", "invited_at", "id")
-
-
 class MembershipChange(models.Model):
     """One immutable record of a security administrator changing a membership's
     role or status from the People tab (ADR 0082): who, what, from, to."""
@@ -531,6 +439,7 @@ class MembershipChange(models.Model):
         if not self._state.adding:
             raise ValueError("Membership changes are immutable.")
         super().save(*args, **kwargs)
+
 
 class FederatedIdentity(models.Model):
     """A trusted external subject binding without the provider's raw subject."""
@@ -606,113 +515,6 @@ class CompanyStatement(models.Model):
 
     def __str__(self):
         return f"{self.organization.slug} statement v{self.version} ({self.status})"
-
-
-LABEL_CHARACTERS = re.compile(r'[^A-Za-z0-9._-]')
-
-
-def connection_label(value):
-    """A connection's name as a tool-name segment: the local part of an address
-    keeps its letters, digits, dots, dashes and underscores; anything else is
-    a dash; at most 63 characters (``connector_tools.ACCOUNT_LABEL``)."""
-    local = value.split('@', 1)[0] if '@' in value else value
-    label = LABEL_CHARACTERS.sub('-', local).strip('.-') or 'connection'
-    return label[:63]
-
-
-class ConnectorGrant(models.Model):
-    """One delegated connector grant per subject and provider under ADR 0035.
-
-    The control plane holds the key handle and descriptive fields only.
-    The token secret lives in the key store and never in this database.
-    """
-
-    class Provider(models.TextChoices):
-        GOOGLE = "google", "Google Workspace"
-        # The removed built-in GitLab adapter's grants (ADR 0128): kept so
-        # stored rows still load; no turn resolves them.
-        GITLAB = "gitlab", "GitLab"
-        # A provider value of the shared schema, stored with `offered` False, so that it never reaches a run, a
-        # tool count or a member's connection list.
-        GOOGLE_ADMIN = "google-admin", "Google Workspace admin audit"
-
-    class Status(models.TextChoices):
-        ACTIVE = "active", "Active"
-        REVOKING = "revoking", "Revoking"
-        REVOKED = "revoked", "Revoked"
-
-    class ProviderRevocation(models.TextChoices):
-        NONE = "", "Not requested"
-        CONFIRMED = "confirmed", "Confirmed by the provider"
-        FAILED = "failed", "Provider revocation failed"
-        UNSUPPORTED = "unsupported", "Provider did not recognise the grant"
-        REQUESTED = "requested", "Provider revocation requested"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
-    subject = models.ForeignKey(Membership, on_delete=models.PROTECT)
-    provider = models.CharField(max_length=32, choices=Provider, default=Provider.GOOGLE)
-    handle = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
-    grant_version = models.PositiveBigIntegerField(default=1)
-    scopes = models.JSONField(default=list)
-
-    @property
-    def connection_label(self):
-        """The name this connection carries: the member's label, or the
-        account's local part, made a closed tool-name segment."""
-        # An MCP grant carries the server's label as its provider and often no
-        # account; that label names it.
-        return connection_label(self.label or self.account or self.provider)
-
-    account = models.CharField(max_length=320, blank=True)
-    # ADR 0242: shared-schema external tenant ID; blank unless set by a provider extension.
-    external_tenant = models.CharField(max_length=36, blank=True, db_default="")
-    # ADR 0082: the member's name for this connection ("work", "personal");
-    # the bot's tools carry it when the member has several connections to
-    # the provider. Blank means the account's local part.
-    label = models.CharField(max_length=63, blank=True)
-    # ADR 0082: a connection the member keeps but does not offer to bots this
-    # turn (the round's tool bound holds so many); revocation is separate.
-    offered = models.BooleanField(default=True)
-    # ADR 0264: the member signed in at the provider. False is a pasted token or an older grant.
-    signed_in = models.BooleanField(default=False, db_default=False)
-    status = models.CharField(max_length=16, choices=Status, default=Status.ACTIVE)
-    provider_revocation = models.CharField(max_length=16, choices=ProviderRevocation, default=ProviderRevocation.NONE, blank=True)
-    granted_at = models.DateTimeField(auto_now_add=True)
-    revoked_at = models.DateTimeField(null=True, blank=True)
-
-    def get_provider_display(self):
-        """The provider's name for people. An extension names a provider that is a constant, not a choice,
-        with the text ``connectors.provider_names`` (tenancy.edition_text)."""
-        from .edition_text import text
-        return text('connectors.provider_names').get(self.provider) or dict(self.Provider.choices).get(
-            self.provider, self.provider)
-
-    class Meta:
-        ordering = ("subject_id", "provider", "-granted_at")
-
-    def __str__(self):
-        return f"{self.subject}:{self.provider}:{self.status}"
-
-
-class ConnectorTokenCandidate(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    grant = models.OneToOneField(ConnectorGrant, on_delete=models.PROTECT)
-    session_digest = models.CharField(max_length=64)
-    connector_revision = models.PositiveBigIntegerField()
-    configuration_digest = models.CharField(max_length=64)
-    expires_at = models.DateTimeField()
-    job = models.UUIDField(null=True, blank=True)
-    replaces = models.ForeignKey(ConnectorGrant, null=True, blank=True, on_delete=models.PROTECT,
-                                 related_name='replacement_candidates')
-    state = models.CharField(max_length=16, default='prepared', choices=[
-        ('prepared', 'Prepared'), ('verifying', 'Verifying'),
-        ('connected', 'Connected'), ('discarded', 'Discarded')])
-    retired_at = models.DateTimeField(null=True, blank=True)
-
-    class Meta:
-        indexes = [models.Index(fields=['state', 'expires_at'], name='connector_candidate_expiry')]
 
 
 class PolicyProfile(models.Model):
@@ -1087,8 +889,8 @@ class HostnamePolicyDocument(models.Model):
         ]
 
     def clean(self):
-        from .address_policy import _address_rules, _team_address_grants
-        from .hostname_policy import _delta_counts, _hostnames, _team_grants
+        from ..address_policy import _address_rules, _team_address_grants
+        from ..hostname_policy import _delta_counts, _hostnames, _team_grants
         _delta_counts(self.delta_counts)
         if self.organization_id:
             _hostnames(self.company_defaults, "Company defaults")
@@ -1182,8 +984,8 @@ class NetworkPolicyObservation(models.Model):
         from hashlib import sha256
         from workspaces.service_rpc import canonical
         from workspaces.hostname_policy import FINDING_CLASSES, WIDENING_CLASSES
-        from .address_policy import _address_rules, _team_address_grants
-        from .hostname_policy import _hostnames, _team_grants
+        from ..address_policy import _address_rules, _team_address_grants
+        from ..hostname_policy import _hostnames, _team_grants
         candidate = self.candidate
         if type(candidate) is not dict or set(candidate) != set(self.CANDIDATE_FIELDS):
             raise ValidationError("An observed candidate needs every network policy field.")
@@ -1293,18 +1095,6 @@ class ModelProviderKey(models.Model):
 
     def __str__(self):
         return f"{self.provider} key v{self.key_version} for {self.organization}"
-
-
-def default_model_key(organization, provider, created_by=None):
-    """ADR 0199: the provider's default named key, created on first use."""
-    named = ModelKey.objects.filter(organization=organization, provider=provider, default=True).first()
-    if named is not None:
-        return named
-    label = ModelProviderKey.Provider(provider).label
-    taken = set(ModelKey.objects.filter(organization=organization).values_list("name", flat=True))
-    name = label if label not in taken else next(f"{label} {n}" for n in range(2, 1000) if f"{label} {n}" not in taken)
-    return ModelKey.objects.create(organization=organization, provider=provider, name=name,
-                                   default=True, created_by=created_by)
 
 
 class LiveModelKeys(models.Manager):
@@ -1572,7 +1362,7 @@ class ModelSelection(models.Model):
     def get_transport_display(self):
         """The choice label; an extension gives the former label of a further removed transport."""
         if self.transport not in self.Transport.values:
-            from .removed_models import removed_label
+            from ..removed_models import removed_label
             label = removed_label(self.transport)
             if label is not None:
                 return label
@@ -1911,7 +1701,7 @@ class EgressAccessRequest(models.Model):
         ordering = ("-created_at", "id")
 
     def clean(self):
-        from .egress_requests import check_rule
+        from ..egress_requests import check_rule
         if self.subject_id and self.organization_id and str(self.subject.organization_id) != str(self.organization_id):
             raise ValidationError("Egress request crosses tenants.")
         if self.team_id and self.organization_id and str(self.team.organization_id) != str(self.organization_id):
@@ -1950,16 +1740,6 @@ class EgressAccessRequest(models.Model):
                     raise ValidationError("Egress request fields other than its decision are immutable.")
         self.full_clean()
         return super().save(*args, **kwargs)
-
-
-def _is_uuid(value):
-    try:
-        return str(uuid.UUID(value)) == value
-    except (ValueError, TypeError, AttributeError):
-        return False
-
-
-
 
 
 class ReviewPolicy(models.Model):
@@ -2051,494 +1831,6 @@ class ReviewModelSelection(models.Model):
             raise ValidationError("Review model revisions are immutable.")
         self.full_clean()
         return super().save(*args, **kwargs)
-
-
-class HandoffCode(models.Model):
-    """One single-use browser handoff code. Only the code's digest is kept."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    code_sha256 = models.CharField(max_length=64, unique=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    expires_at = models.DateTimeField()
-    used_at = models.DateTimeField(null=True, blank=True)
-
-    class Meta:
-        abstract = True
-
-
-class DesktopSignInCode(HandoffCode):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    challenge = models.CharField(max_length=43)
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="desktop_sign_in_codes")
-    membership = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="desktop_sign_in_codes")
-    redirect_uri = models.CharField(max_length=64)
-    auth_method = models.CharField(max_length=16, default="password")
-    auth_provider = models.ForeignKey("IdentityProvider", null=True, blank=True, on_delete=models.SET_NULL,
-                                      related_name="desktop_sign_in_codes")
-    auth_provider_revision = models.PositiveBigIntegerField(null=True, blank=True)
-
-
-class InstalledDevice(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    class State(models.TextChoices):
-        ACTIVE = "active", "Active"
-        PAUSED = "paused", "Paused"
-        REVOKED = "revoked", "Revoked"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="installed_devices")
-    public_key = models.CharField(max_length=43, unique=True)
-    label = models.CharField(max_length=80)
-    state = models.CharField(max_length=16, choices=State, default=State.ACTIVE)
-    revision = models.PositiveBigIntegerField(default=1)
-    created_at = models.DateTimeField(auto_now_add=True)
-    revoked_at = models.DateTimeField(null=True, blank=True)
-    removed_at = models.DateTimeField(null=True, blank=True)
-
-
-class DeviceEnrollmentCode(HandoffCode):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    public_key = models.CharField(max_length=43)
-    label = models.CharField(max_length=80)
-    user = models.ForeignKey(User, on_delete=models.PROTECT)
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT)
-    redirect_uri = models.CharField(max_length=64)
-    auth_method = models.CharField(max_length=16)
-
-
-class DeviceFileGrantCode(HandoffCode):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    device = models.ForeignKey(InstalledDevice, on_delete=models.PROTECT)
-    label = models.CharField(max_length=80)
-    access = models.CharField(max_length=8, default='read')
-    user = models.ForeignKey(User, on_delete=models.PROTECT)
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT)
-    auth_method = models.CharField(max_length=16)
-    session_digest = models.CharField(max_length=64)
-
-
-class InstalledFileGrant(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    class State(models.TextChoices):
-        ACTIVE = "active", "Active"
-        REVOKED = "revoked", "Revoked"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    device = models.ForeignKey(InstalledDevice, on_delete=models.PROTECT, related_name="file_grants")
-    label = models.CharField(max_length=80)
-    access = models.CharField(max_length=8, default='read')
-    session_digest = models.CharField(max_length=64)
-    state = models.CharField(max_length=16, choices=State, default=State.ACTIVE)
-    revision = models.PositiveBigIntegerField(default=1)
-    max_file_bytes = models.PositiveBigIntegerField(default=10_485_760)
-    expires_at = models.DateTimeField()
-    created_at = models.DateTimeField(auto_now_add=True)
-    revoked_at = models.DateTimeField(null=True, blank=True)
-
-class DeviceCommandGrantCode(HandoffCode):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    device = models.ForeignKey(InstalledDevice, on_delete=models.PROTECT)
-    access = models.CharField(max_length=2)
-    user = models.ForeignKey(User, on_delete=models.PROTECT)
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT)
-    auth_method = models.CharField(max_length=16)
-
-
-class InstalledCommandGrant(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    class State(models.TextChoices):
-        ACTIVE = "active", "Active"
-        REVOKED = "revoked", "Revoked"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    device = models.ForeignKey(InstalledDevice, on_delete=models.PROTECT, related_name="command_grants")
-    access = models.CharField(max_length=2)
-    state = models.CharField(max_length=16, choices=State, default=State.ACTIVE)
-    revision = models.PositiveBigIntegerField(default=1)
-    expires_at = models.DateTimeField()
-    created_at = models.DateTimeField(auto_now_add=True)
-    revoked_at = models.DateTimeField(null=True, blank=True)
-
-
-class DeviceRouteCode(HandoffCode):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    device = models.ForeignKey(InstalledDevice, on_delete=models.PROTECT)
-    user = models.ForeignKey(User, on_delete=models.PROTECT)
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT)
-    auth_method = models.CharField(max_length=16)
-    session_digest = models.CharField(max_length=64)
-    standing = models.BooleanField(default=False)
-
-
-class RoutePrivateDestination(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="route_destinations")
-    hostname = models.CharField(max_length=253)
-    port = models.PositiveIntegerField()
-    active = models.BooleanField(default=True)
-    created_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="+")
-    created_at = models.DateTimeField(auto_now_add=True)
-    removed_at = models.DateTimeField(null=True, blank=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=["organization", "hostname", "port"],
-                                               condition=models.Q(active=True), name="one_active_route_destination")]
-
-
-class RouteDestinationCode(HandoffCode):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    device = models.ForeignKey(InstalledDevice, on_delete=models.PROTECT)
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT)
-    destinations = models.JSONField()
-
-
-class InstalledRouteDestination(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    class State(models.TextChoices):
-        ACTIVE = "active", "Active"
-        REVOKED = "revoked", "Revoked"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    selection = models.ForeignKey("InstalledRouteSelection", on_delete=models.PROTECT, related_name="destinations")
-    destination = models.ForeignKey(RoutePrivateDestination, on_delete=models.PROTECT, related_name="grants")
-    state = models.CharField(max_length=16, choices=State, default=State.ACTIVE)
-    revision = models.PositiveBigIntegerField(default=1)
-    created_at = models.DateTimeField(auto_now_add=True)
-    revoked_at = models.DateTimeField(null=True, blank=True)
-
-
-class InstalledRouteSelection(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    class State(models.TextChoices):
-        ACTIVE = "active", "Active"
-        REVOKED = "revoked", "Revoked"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    device = models.ForeignKey(InstalledDevice, on_delete=models.PROTECT, related_name="route_selections")
-    session_digest = models.CharField(max_length=64)
-    standing = models.BooleanField(default=False)
-    state = models.CharField(max_length=16, choices=State, default=State.ACTIVE)
-    revision = models.PositiveBigIntegerField(default=1)
-    expires_at = models.DateTimeField()
-    created_at = models.DateTimeField(auto_now_add=True)
-    revoked_at = models.DateTimeField(null=True, blank=True)
-
-
-class DeviceFolderRequest(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    class State(models.TextChoices):
-        PENDING = "pending", "Pending"
-        ACCEPTED = "accepted", "Accepted"
-        GRANTED = "granted", "Granted"
-        DECLINED = "declined", "Declined"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="device_folder_requests")
-    bot = models.CharField(max_length=128)
-    run = models.CharField(max_length=64)
-    access = models.CharField(max_length=8)
-    reason = models.CharField(max_length=200)
-    suggested_name = models.CharField(max_length=80, blank=True)
-    state = models.CharField(max_length=16, choices=State, default=State.PENDING)
-    session_digest = models.CharField(max_length=64, blank=True)
-    auth_method = models.CharField(max_length=32, blank=True)
-    grant = models.OneToOneField(InstalledFileGrant, null=True, blank=True, on_delete=models.PROTECT,
-                                 related_name="folder_request")
-    created_at = models.DateTimeField(auto_now_add=True)
-    expires_at = models.DateTimeField()
-    decided_at = models.DateTimeField(null=True, blank=True)
-
-
-class InboundAppRequest(models.Model):
-    """A bot's request to publish an app at a public link; only its member approves it (ADR 0138)."""
-
-    class State(models.TextChoices):
-        PENDING = "pending", "Pending"
-        APPROVED = "approved", "Approved"
-        DECLINED = "declined", "Declined"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="inbound_app_requests")
-    bot = models.CharField(max_length=128, blank=True)
-    name = models.CharField(max_length=64)
-    port = models.PositiveIntegerField()
-    command = models.JSONField()
-    cwd = models.CharField(max_length=512, blank=True)
-    # The app opens only for its owner (a skill app with signing links); it is never shared.
-    owner_only = models.BooleanField(default=False, db_default=False)
-    state = models.CharField(max_length=16, choices=State, default=State.PENDING)
-    created_at = models.DateTimeField(auto_now_add=True)
-    expires_at = models.DateTimeField()
-    decided_at = models.DateTimeField(null=True, blank=True)
-
-
-class InboundApp(models.Model):
-    """An approved app at `/<tenant>/<app_id>/`; a rotation stops it and creates its successor."""
-
-    class State(models.TextChoices):
-        ACTIVE = "active", "Active"
-        # The owner paused the app; it keeps its link and setup, and Resume makes it active again.
-        PAUSED = "paused", "Paused"
-        STOPPED = "stopped", "Stopped"
-
-    class Visibility(models.TextChoices):
-        PRIVATE = "private", "Only its owner"
-        COMPANY = "company", "Company members"
-        PUBLIC = "public", "Anyone with the link"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="inbound_apps")
-    request = models.ForeignKey(InboundAppRequest, on_delete=models.PROTECT, null=True, blank=True,
-                                related_name="apps")
-    # The bot that asked for the app: a label only; the member owns the app (ADR 0138).
-    bot = models.CharField(max_length=128, blank=True)
-    # The link's secret part; the edge holds only its digest.
-    app_id = models.CharField(max_length=22, unique=True)
-    id_digest = models.CharField(max_length=64, unique=True)
-    name = models.CharField(max_length=64)
-    port = models.PositiveIntegerField()
-    command = models.JSONField()
-    cwd = models.CharField(max_length=512, blank=True)
-    # Copied from its request; only the `private` visibility is allowed.
-    owner_only = models.BooleanField(default=False, db_default=False)
-    state = models.CharField(max_length=16, choices=State, default=State.ACTIVE)
-    # ADR 0138 members-only amendment: company members only, opened in a Dezk pane, or
-    # anyone with the link. An app published before the amendment stays public, and so does a
-    # row that the former release inserts during an upgrade (`db_default`).
-    visibility = models.CharField(max_length=16, choices=Visibility, default=Visibility.COMPANY,
-                                  db_default=Visibility.PUBLIC)
-
-    class Access(models.TextChoices):
-        VIEW = "view", "Can view"
-        EDIT = "edit", "Can edit"
-
-    # ADR 0138 amendment: what a visitor who is not the owner may do. An existing app,
-    # and a row that the former release inserts during an upgrade, keep full access.
-    access = models.CharField(max_length=8, choices=Access, db_default=Access.EDIT)
-    revision = models.PositiveBigIntegerField(default=1)
-    created_at = models.DateTimeField(auto_now_add=True)
-    stopped_at = models.DateTimeField(null=True, blank=True)
-    stopped_reason = models.CharField(max_length=32, blank=True)
-    # docs/editions.md decision 2f: when the app last became public; its public link's life starts here.
-    # A row that exists before the column, or that the former release inserts, starts at the upgrade (`db_default`).
-    public_since = models.DateTimeField(default=timezone.now, db_default=Now())
-
-
-class InboundAppShare(models.Model):
-    """ADR 0138 amendment: one audience of a `company` app, the whole company (no team)
-    or one group, with its access. A `company` app with no share is shared with the whole
-    company at the app's own access. The edge does not know the audiences: the control plane
-    lists the app, and issues each visit with the visitor's highest access among them."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    app = models.ForeignKey(InboundApp, on_delete=models.CASCADE, related_name="shares")
-    team = models.ForeignKey(Team, on_delete=models.PROTECT, null=True, blank=True, related_name="app_shares")
-    access = models.CharField(max_length=8, choices=InboundApp.Access)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=("app", "team"), name="one_share_per_app_group"),
-            models.UniqueConstraint(fields=("app",), condition=models.Q(team__isnull=True),
-                                    name="one_company_share_per_app"),
-        ]
-
-
-class PublishedPage(models.Model):
-    """ADR 0224 amendment: an interactive page that a member published at
-    `/p/<page_id>/`. The platform keeps the checked package: the source, the module that the
-    host compiled from it, a frozen copy of its data, and the runtime version. Replacing a
-    page stops it and creates its successor under a new id."""
-
-    class State(models.TextChoices):
-        ACTIVE = "active", "Active"
-        STOPPED = "stopped", "Stopped"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="published_pages")
-    # The link's secret part: 128 random bits, as for an app id.
-    page_id = models.CharField(max_length=22, unique=True)
-    title = models.CharField(max_length=200)
-    source = models.TextField()
-    module = models.TextField()
-    data = models.JSONField()
-    runtime = models.PositiveSmallIntegerField()
-    digest = models.CharField(max_length=64)
-    state = models.CharField(max_length=16, choices=State, default=State.ACTIVE)
-    created_at = models.DateTimeField(auto_now_add=True)
-    stopped_at = models.DateTimeField(null=True, blank=True)
-    stopped_reason = models.CharField(max_length=32, blank=True)
-    # A `company` page opens only in a Dezk pane for members of the owner's company.
-    visibility = models.CharField(max_length=16, choices=[item for item in InboundApp.Visibility.choices if item[0] != 'private'],
-                                  default=InboundApp.Visibility.COMPANY,
-                                  db_default=InboundApp.Visibility.PUBLIC)
-    # docs/editions.md decision 2f: when the page or file last became public, as for an app.
-    public_since = models.DateTimeField(default=timezone.now, db_default=Now())
-    # ADR 0280: a shared artifact that is not a page is a frozen copy of one shown file: its
-    # bytes, its name and the type the host found in them. A page keeps the fields above.
-    kind = models.CharField(max_length=8, choices=[('page', 'Page'), ('file', 'File')], default='page', db_default='page')
-    file_name = models.CharField(max_length=255, blank=True, default='', db_default='')
-    file_type = models.CharField(max_length=120, blank=True, default='', db_default='')
-    # A file's copy is in the host share store (`tenancy.share_store`), named by `digest`;
-    # the row keeps its size. A file row with size 0 has no stored copy and is stopped.
-    size = models.PositiveBigIntegerField(default=0, db_default=0)
-    # The version before the live one, kept while a visitor may still load it.
-    previous_digest = models.CharField(max_length=64, blank=True, default='', db_default='')
-    # The PDF that the member's computer made from a shared deck, so the page shows its slides.
-    slides_digest = models.CharField(max_length=64, blank=True, default='', db_default='')
-    slides_size = models.PositiveBigIntegerField(default=0, db_default=0)
-    # ADR 0280 (owner, 2026-11-09): a share follows its file. When the host records a new version of
-    # this workspace path in this conversation, the copy above is replaced.
-    # A share without a path, or one its owner paused, stays as it is.
-    conversation = models.UUIDField(null=True, blank=True)
-    path = models.CharField(max_length=512, blank=True, default='', db_default='')
-    follows = models.BooleanField(default=True, db_default=True)
-    updated_at = models.DateTimeField(null=True, blank=True)
-    # Owner, 2026-11-11: a new version of a following link for anyone waits here, as the
-    # host sent it, until its owner publishes it. A members-only link takes it at once.
-    # A page's waiting package is here; a file's waiting version is in the share store.
-    pending = models.BinaryField(null=True, blank=True)
-    pending_digest = models.CharField(max_length=64, blank=True, default='', db_default='')
-    pending_size = models.PositiveBigIntegerField(default=0, db_default=0)
-    pending_name = models.CharField(max_length=255, blank=True, default='', db_default='')
-    pending_at = models.DateTimeField(null=True, blank=True)
-    # Owner, 2026-11-11: the agent of the conversation that the share came from, as the
-    # member's browser named it. A label for the Shared page only; it grants nothing.
-    bot = models.CharField(max_length=36, blank=True, default='', db_default='')
-
-
-def everyone_audience():
-    return Connector.EVERYONE
-
-
-class Connector(models.Model):
-    """One entry of the tenant's connector catalog under ADR 0077: an
-    immutable revision naming a connector by label (the tool-name prefix,
-    `connector.<label>.<operation>`), its kind, where it reaches its provider
-    (the origin, the trust store choice, the pinned addresses; ADR 0075), the
-    operations the administrator enabled, who receives it (everyone, or the
-    members of the named policy teams), how it is credentialed, and whether it
-    is enabled. The runtime reads the newest revision per label per call.
-    """
-
-    class Kind(models.TextChoices):
-        # The removed built-in GitLab adapter (ADR 0064, removed by ADR 0128):
-        # kept so stored rows still load; nothing answers or offers them.
-        GITLAB = "gitlab", "GitLab (built-in adapter)"
-        # A registered remote MCP server (ADR 0051, ADR 0077 step two): the
-        # only type the page registers.
-        MCP = "mcp", "MCP server"
-
-    class TrustStore(models.TextChoices):
-        # Which CA bundle the transport verifies the origin against. The page
-        # names a choice, never a file path; each side maps it to its own path.
-        SYSTEM = "system", "System trust store"
-        LAUNCHER = "launcher", "The launcher's pinned CA bundle"
-
-    class CredentialMode(models.TextChoices):
-        PER_USER = "per-user", "Each member's own credential"
-        TEAM = "team", "A team credential in custody"
-        NONE = "none", "No credential"
-
-    class Route(models.TextChoices):
-        DIRECT_HOST = "direct_host", "Host network"
-        MEMBER_VPN = "member_vpn", "Member VPN"
-
-    EVERYONE = "everyone"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="connectors")
-    revision = models.PositiveBigIntegerField()
-    # A short lowercase identifier, unique per tenant; the tool-name prefix.
-    label = models.CharField(max_length=32)
-    kind = models.CharField(max_length=16, choices=Kind)
-    # One https origin: scheme, host and optional port; no path, query or userinfo.
-    origin = models.CharField(max_length=253)
-    # The MCP endpoint path under the origin (`mcp` only; blank means /mcp).
-    path = models.CharField(max_length=253, blank=True, default="")
-    ca = models.CharField(max_length=16, choices=TrustStore, default=TrustStore.SYSTEM)
-    # IP literals the transport may connect to for the origin; every address
-    # the name resolves to must be one of them. Empty: public addresses only.
-    addresses = models.JSONField(default=list, blank=True)
-    allow_private = models.BooleanField(default=False)
-    # ADR 0156: placement is explicit; old registrations retain their host path.
-    route = models.CharField(max_length=16, choices=Route, default=Route.DIRECT_HOST)
-    # Unused since the company private-service review was removed.
-    # Kept so the release stays additive; a later reviewed RemoveField may drop it.
-    vpn_review = models.JSONField(default=dict, blank=True, editable=False)
-    # The operation names the administrator enabled (the kind's own set for
-    # `gitlab`, discovered tool names for `mcp`); a tool table carries only these.
-    operations = models.JSONField(default=list, blank=True)
-    # `mcp`: per enabled operation, the ADR 0004 effect class the administrator
-    # chose (`read` in this profile).
-    effects = models.JSONField(default=dict, blank=True)
-    # `mcp`: the enabled tools migration 0114 changed from read to
-    # write, each with the date it did, carried to new revisions until an
-    # administrator saves an explicit choice for the tool. A review notice only.
-    changed_to_write = models.JSONField(default=dict, blank=True)
-    # `mcp`: the tools discovery recorded on this revision, each with its name,
-    # description, input schema, fingerprint and whether it is offerable;
-    # untrusted server metadata, never authority.
-    tools = models.JSONField(default=list, blank=True)
-    # `mcp`: operations a re-discovery suspended because their schema changed;
-    # offered to no bot until the administrator enables them on a new revision.
-    suspended = models.JSONField(default=list, blank=True)
-    # `mcp`: the protocol revision discovery proved for this server (ADR
-    # 0095); every call uses it. Blank until discovered, and then no tool is
-    # offered; another origin or path clears it with the tools.
-    protocol_revision = models.CharField(max_length=16, blank=True, default="")
-    # `"everyone"`, or a list of the tenant's policy team ids (strings).
-    audience = models.JSONField(default=everyone_audience)
-    credential_mode = models.CharField(max_length=16, choices=CredentialMode, default=CredentialMode.PER_USER)
-    # Empty means that each member pastes a token. Otherwise this holds the sign-in settings that an
-    # extension confirmed.
-    sign_in = models.JSONField(default=dict, db_default=models.Value({}, models.JSONField()), blank=True)
-    # ADR 0127 amendment of 2026-11-20: per Write tool, the rules that show a readable name for
-    # an identifier on its approval card (`mcp_names.rules_checked`). A page aid, never authority.
-    name_rules = models.JSONField(default=dict, db_default=models.Value({}, models.JSONField()), blank=True)
-    enabled = models.BooleanField(default=True)
-    # A removed connector's final revision: disabled, with no tools, and shown
-    # nowhere; its history stays, and registering the label again starts over.
-    removed = models.BooleanField(default=False)
-    created_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="connectors")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["organization", "label", "revision"],
-                                    name="one_connector_revision_per_tenant_label"),
-        ]
-        ordering = ("organization_id", "label", "-revision")
-
-    def clean(self):
-        from .connector_endpoints import validate_connector
-        validate_connector(self)
-
-    def save(self, *args, **kwargs):
-        if self.pk and type(self).objects.filter(pk=self.pk).exists():
-            raise ValidationError("Connector revisions are immutable.")
-        self.full_clean()
-        return super().save(*args, **kwargs)
-
-    @property
-    def team_ids(self):
-        return [] if self.audience == self.EVERYONE else list(self.audience)
-
-    def __str__(self):
-        return f"{self.label} ({self.kind}) r{self.revision} ({self.origin}) for {self.organization}"
 
 
 class WebSearchSetting(models.Model):
@@ -2693,269 +1985,6 @@ class SpeechUsage(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=("day", "tenant"), name="one_speech_usage_per_company_day")]
-
-
-class PlatformSkill(models.Model):
-    """A public skill revision under ADR 0124. Files and provenance are immutable.
-    This catalog carries no tenant identity or tenant-private files.
-    """
-
-    class State(models.TextChoices):
-        CANDIDATE = "candidate", "Candidate"
-        VERIFIED = "verified", "Verified"
-        PUBLISHED = "published", "Published"
-        UNVERIFIED = "unverified", "Published (unverified)"
-        RETIRED = "retired", "Retired"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    name = models.CharField(max_length=64)
-    revision = models.PositiveBigIntegerField()
-    description = models.CharField(max_length=1024)
-    identifier = models.CharField(max_length=256)
-    source = models.CharField(max_length=32)
-    trust_level = models.CharField(max_length=32)
-    scan_verdict = models.CharField(max_length=32)
-    digest = models.CharField(max_length=64)
-    files = models.JSONField(default=dict)
-    state = models.CharField(max_length=16, choices=State, default=State.CANDIDATE)
-    verification = models.JSONField(default=list, blank=True)
-    created_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="platform_skills")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=["name", "revision"], name="one_platform_skill_revision_per_name")]
-        ordering = ("name", "-revision")
-
-    def clean(self):
-        from .platform_skills import validate_platform_skill
-        validate_platform_skill(self)
-
-    def save(self, *args, **kwargs):
-        self.full_clean()
-        if self.pk:
-            previous = type(self).objects.filter(pk=self.pk).first()
-            if previous is not None:
-                fixed = ("name", "revision", "description", "identifier", "source", "trust_level",
-                         "scan_verdict", "digest", "files", "created_by_id")
-                if any(getattr(self, field) != getattr(previous, field) for field in fixed):
-                    raise ValidationError("Platform skill revision content is immutable.")
-        return super().save(*args, **kwargs)
-
-
-class TenantSkillRevision(models.Model):
-    """Curated tenant revision, separate from ADR 0092 automatic delivery.
-
-    Creating this record cannot change a member's current effective skills.
-    A tenant cutover will consume only published exact revisions.
-    """
-
-    class State(models.TextChoices):
-        CANDIDATE = "candidate", "Candidate"
-        VERIFIED = "verified", "Verified"
-        PUBLISHED = "published", "Published"
-        RETIRED = "retired", "Retired"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="curated_skills")
-    name = models.CharField(max_length=64)
-    revision = models.PositiveBigIntegerField()
-    description = models.CharField(max_length=1024)
-    identifier = models.CharField(max_length=256)
-    source = models.CharField(max_length=32)
-    trust_level = models.CharField(max_length=32)
-    scan_verdict = models.CharField(max_length=32)
-    digest = models.CharField(max_length=64)
-    files = models.JSONField(default=dict)
-    audience = models.JSONField(default=everyone_audience)
-    state = models.CharField(max_length=16, choices=State, default=State.CANDIDATE)
-    verification = models.JSONField(default=list, blank=True)
-    source_scope = models.CharField(max_length=16)
-    source_id = models.CharField(max_length=256)
-    source_digest = models.CharField(max_length=64)
-    created_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="curated_skills")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=["organization", "name", "revision"],
-                                               name="one_tenant_skill_revision_per_name")]
-        ordering = ("organization_id", "name", "-revision")
-
-    def clean(self):
-        from .tenant_skills import validate_tenant_skill
-        validate_tenant_skill(self)
-
-    def save(self, *args, **kwargs):
-        from .tenant_skills import validate_legacy_source
-        database = kwargs.get('using') or router.db_for_write(type(self), instance=self)
-        kwargs['using'] = database
-        fixed = ("organization_id", "name", "revision", "description", "identifier", "source",
-                 "trust_level", "scan_verdict", "digest", "files", "audience", "source_scope",
-                 "source_id", "source_digest", "created_by_id")
-        previous = type(self).objects.using(database).only(*fixed).filter(pk=self.pk).first() if self.pk else None
-        validate_legacy_source(self, database=database, stored=previous is not None,
-                               force_insert=kwargs.get('force_insert', False))
-        if self.source_scope == 'legacy':
-            # A historical update must not fall back to an INSERT if its row disappears.
-            kwargs['force_update'] = True
-        # Reuse the selected write database's result inside clean(), then remove it.
-        self._legacy_source_stored = previous is not None
-        try:
-            self.full_clean()
-        finally:
-            del self._legacy_source_stored
-        if previous is not None:
-            if any(getattr(self, field) != getattr(previous, field) for field in fixed):
-                raise ValidationError("Tenant skill revision content is immutable.")
-        return super().save(*args, **kwargs)
-
-
-class TenantSkillAction(models.Model):
-    """Durable actor and outcome for tenant catalog configuration changes."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="skill_actions")
-    actor = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="skill_actions")
-    skill = models.ForeignKey(TenantSkillRevision, on_delete=models.PROTECT, related_name="actions")
-    action = models.CharField(max_length=32)
-    reason = models.CharField(max_length=500)
-    detail = models.JSONField(default=dict)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class CompanyPlugin(models.Model):
-    """One entry of the tenant's plugin library under ADR 0096: an immutable
-    revision of a Hermes plugin (its text files) a security administrator
-    uploaded, the host scanned with the pinned plugin scanner, and declared:
-    each tool with its schema and action class, and the hooks it registers.
-    The company shares it with everyone or with the members of named policy
-    teams. Plugin code runs with a bot's guest privileges; nothing here makes
-    it trusted, and the library, scan and declaration are application guards.
-    """
-
-    EVERYONE = "everyone"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="plugins")
-    revision = models.PositiveBigIntegerField()
-    # The plugin name: lowercase, unique per tenant, equal to its manifest name.
-    name = models.CharField(max_length=64)
-    version = models.CharField(max_length=32, blank=True)
-    description = models.CharField(max_length=1024)
-    # `safe` or `caution`; a dangerous verdict is never saved.
-    scan_verdict = models.CharField(max_length=16)
-    scanner_version = models.CharField(max_length=32)
-    # The scanner's findings, bounded: [{"id", "severity", "file", "description"}].
-    scan_findings = models.JSONField(default=list, blank=True)
-    # Whether the author acknowledged a caution verdict's findings.
-    acknowledged = models.BooleanField(default=False)
-    # sha256 of the canonical files map; the guest loads only these bytes.
-    digest = models.CharField(max_length=64)
-    # relative path -> text; at most 64 files, 64 KiB each, 256 KiB together.
-    files = models.JSONField(default=dict)
-    # [{"name", "description", "parameters", "action_class"}], declared by the author.
-    tools = models.JSONField(default=list, blank=True)
-    # The allowed hooks the plugin registers, sorted.
-    hooks = models.JSONField(default=list, blank=True)
-    # `"everyone"`, or a list of the tenant's policy team ids (strings).
-    audience = models.JSONField(default=everyone_audience)
-    enabled = models.BooleanField(default=True)
-    created_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="plugins")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["organization", "name", "revision"],
-                                    name="one_company_plugin_revision_per_tenant_name"),
-        ]
-        ordering = ("organization_id", "name", "-revision")
-
-    def clean(self):
-        from .company_plugins import validate_company_plugin
-        validate_company_plugin(self)
-
-    def save(self, *args, **kwargs):
-        if self.pk and type(self).objects.filter(pk=self.pk).exists():
-            raise ValidationError("Company plugin revisions are immutable.")
-        self.full_clean()
-        return super().save(*args, **kwargs)
-
-    @property
-    def team_ids(self):
-        return [] if self.audience == self.EVERYONE else list(self.audience)
-
-    def __str__(self):
-        return f"{self.name} r{self.revision} for {self.organization}"
-
-
-class ConnectorSignInAttempt(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.CASCADE)
-    subject = models.ForeignKey(Membership, on_delete=models.CASCADE)
-    label = models.CharField(max_length=32)
-    connector_revision = models.PositiveBigIntegerField()
-    state_digest = models.CharField(max_length=64, unique=True)
-    session_digest = models.CharField(max_length=64)
-    verifier = models.CharField(max_length=128)
-    name = models.CharField(max_length=63, blank=True)
-    replaces = models.UUIDField(null=True, blank=True)
-    expires_at = models.DateTimeField()
-    claimed = models.BooleanField(default=False, db_default=False)
-
-
-class ConnectorClientSecret(models.Model):
-    """ADR 0264: client secret handle. Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    class State(models.TextChoices):
-        ACTIVE = "active", "Active"
-        RETIRING = "retiring", "Retiring (custody retire not yet confirmed)"
-        RETIRED = "retired", "Retired"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
-    label = models.CharField(max_length=32)
-    handle = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
-    key_id = models.UUIDField(default=uuid.uuid4, editable=False)
-    key_version = models.PositiveBigIntegerField()
-    state = models.CharField(max_length=16, choices=State, default=State.RETIRING)
-    registered_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="connector_client_secrets")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=["organization", "label", "key_version"],
-                                               name="one_connector_client_secret_version")]
-
-
-class ConnectorEndpointTest(models.Model):
-    """One run of the Connectors tab's Test button under ADR 0076: the
-    connector label and catalog revision (or the launcher's environment when
-    none), the fixed outcome, the server version when it answered, who asked
-    and when. No member's token is involved.
-    """
-
-    class Outcome(models.TextChoices):
-        REACHABLE = "reachable", "Reachable, API answered"
-        UNREACHABLE = "unreachable", "Unreachable"
-        TLS_REFUSED = "tls-refused", "TLS refused"
-        # An MCP server that answered at the origin but refused the endpoint
-        # path, or that speaks none of the connector's revisions (ADR 0095).
-        REFUSED = "refused", "Refused at the endpoint path"
-        PROTOCOL = "protocol", "No shared protocol revision"
-        UNSUPPORTED = "unsupported", "Not testable from the page"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="connector_endpoint_tests")
-    # The catalog label tested (`gitlab` for the launcher's environment too).
-    provider = models.CharField(max_length=32)
-    connector = models.ForeignKey(Connector, null=True, blank=True, on_delete=models.PROTECT, related_name="tests")
-    origin = models.CharField(max_length=253)
-    outcome = models.CharField(max_length=24, choices=Outcome)
-    server_version = models.CharField(max_length=64, blank=True, default="")
-    tested_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="connector_endpoint_tests")
-    tested_at = models.DateTimeField(auto_now_add=True)
-
-    def __str__(self):
-        return f"{self.provider} endpoint test {self.outcome} ({self.origin})"
 
 
 class LoginActivity(models.Model):
@@ -3113,35 +2142,6 @@ class SignInDomain(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
-class OperatorAction(models.Model):
-    """ADR 0102: an operator action that has no narrower record."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    action = models.CharField(max_length=96)
-    organization = models.ForeignKey(Organization, null=True, blank=True, on_delete=models.PROTECT,
-                                     related_name="operator_actions")
-    operator = models.CharField(max_length=150)
-    reason = models.CharField(max_length=500)
-    detail = models.JSONField(default=dict, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class AuditBootstrapJournal(models.Model):
-    """One row of an extension's audit journal state. Shared schema (docs/editions.md decision 1): the open edition
-    keeps this table empty."""
-
-    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
-    opened_at = models.DateTimeField(auto_now_add=True)
-
-
-class PendingAuditRecord(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.BigAutoField(primary_key=True)
-    record = models.JSONField()
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
 class DomainCheck(models.Model):
     """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
 
@@ -3175,71 +2175,6 @@ class ScimDirectory(models.Model):
     changed_at = models.DateTimeField(auto_now=True)
     last_request_at = models.DateTimeField(null=True, blank=True)
     delete_after_days = models.PositiveSmallIntegerField(default=30)
-
-
-class AuditExportToken(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="audit_export_tokens")
-    token_sha256 = models.CharField(max_length=64, unique=True)
-    label = models.CharField(max_length=100)
-    created_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="+")
-    created_at = models.DateTimeField(auto_now_add=True)
-    revoked_at = models.DateTimeField(null=True, blank=True)
-    last_used_at = models.DateTimeField(null=True, blank=True)
-    grace_until = models.DateTimeField(null=True, blank=True)
-
-
-class OrganizationEntitlement(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    organization = models.OneToOneField(Organization, on_delete=models.CASCADE, primary_key=True,
-                                        related_name="entitlement")
-    tier = models.CharField(max_length=32)
-    add_ons = models.JSONField(default=list, blank=True)
-    catalog_revision = models.PositiveIntegerField()
-    revision = models.PositiveIntegerField()
-    updated_at = models.DateTimeField(auto_now=True)
-
-
-class EntitlementChange(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="entitlement_changes")
-    operator = models.CharField(max_length=150)
-    member = models.ForeignKey(Membership, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
-    reason = models.CharField(max_length=500)
-    previous = models.JSONField(null=True, blank=True)
-    current = models.JSONField()
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class PlanChangeRequest(models.Model):
-    """ADR 0105: plan change request. Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    class State(models.TextChoices):
-        PENDING = "pending", "Pending"
-        ACTIVATED = "activated", "Activated"
-        DECLINED = "declined", "Declined"
-        WITHDRAWN = "withdrawn", "Withdrawn"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="plan_requests")
-    tier = models.CharField(max_length=32)
-    state = models.CharField(max_length=16, choices=State, default=State.PENDING)
-    requested_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="+")
-    entitlement_revision = models.PositiveIntegerField()
-    price_list_revision = models.PositiveIntegerField()
-    created_at = models.DateTimeField(auto_now_add=True)
-    decided_at = models.DateTimeField(null=True, blank=True)
-    decided_by = models.CharField(max_length=150, blank=True)
-    decision_reason = models.CharField(max_length=500, blank=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=("organization",), condition=models.Q(state="pending"),
-                                               name="one_pending_plan_request")]
 
 
 class SignUpAttempt(models.Model):
@@ -3279,37 +2214,6 @@ class SignUpCode(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
-class World(models.Model):
-    """ADR 0107: one launcher process tree on one run root, as the control
-    plane knows it. The deployment creates its own world once
-    (``world_assignment.deployment_world``)."""
-
-    id = models.SlugField(max_length=64, primary_key=True)
-    seat_capacity = models.PositiveIntegerField(
-        default=0, help_text="Seats the world's host can serve; 0 means capacity is not yet measured.")
-    company_backstop = models.PositiveIntegerField(default=20)
-    active = models.BooleanField(default=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class WorldAssignment(models.Model):
-    """ADR 0107: the world that serves an organization. Only a ready company
-    is published, admitted, or provisioned; an assignment grants nothing."""
-
-    class State(models.TextChoices):
-        PENDING = "pending", "Pending"
-        READY = "ready", "Ready"
-        REFUSED = "refused", "Refused"
-
-    organization = models.OneToOneField(Organization, on_delete=models.PROTECT, primary_key=True,
-                                        related_name="world_assignment")
-    world = models.ForeignKey(World, on_delete=models.PROTECT, related_name="assignments")
-    state = models.CharField(max_length=16, choices=State, default=State.PENDING)
-    revision = models.PositiveIntegerField(default=1)
-    reason = models.CharField(max_length=200, blank=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-
 class SessionMembership(models.Model):
     """Which web session is signed in to which membership.
 
@@ -3327,261 +2231,6 @@ class SessionMembership(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=['membership', 'last_seen'], name='session_membership_seen')]
-
-
-class CompanyNetworkAttachment(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
-    attachment = models.UUIDField(editable=False)
-    revision = models.PositiveBigIntegerField()
-    label = models.CharField(max_length=120)
-    enabled = models.BooleanField(default=False)
-    acknowledged = models.BooleanField(default=False)
-    audience = models.JSONField(default=str)
-    kind = models.CharField(max_length=16, default='custom')
-    client_config = models.JSONField(default=dict)
-    recipe_id = models.CharField(max_length=64, blank=True, default='')
-    recipe_config = models.JSONField(default=dict)
-    rollout_stage = models.CharField(max_length=16, default='draft')
-    test_subjects = models.JSONField(default=list)
-    promoted_from = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT)
-    verification_note = models.CharField(max_length=2000, blank=True)
-    setup = models.TextField()
-    check_script = models.TextField(blank=True)
-    enrollment = models.CharField(max_length=16, default='member')
-    secret = models.ForeignKey('NetworkEnrollmentKey', null=True, blank=True, on_delete=models.PROTECT)
-    created_by = models.ForeignKey(Membership, on_delete=models.PROTECT)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=('organization', 'revision'), name='network_attachment_revision')]
-
-
-class NetworkEnrollmentKey(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    handle = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
-    attachment = models.UUIDField(editable=False)
-    key_version = models.PositiveBigIntegerField()
-    expires_at = models.DateTimeField()
-    state = models.CharField(max_length=12, default='pending')
-    registered_by = models.ForeignKey(Membership, on_delete=models.PROTECT)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=('organization', 'attachment', 'key_version'), name='network_enrollment_key_version')]
-
-
-class MemberNetworkProfile(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    organization = models.ForeignKey(Organization,on_delete=models.PROTECT)
-    certificate_fingerprint = models.CharField(max_length=64)
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    subject = models.ForeignKey(Membership, on_delete=models.PROTECT)
-    attachment = models.UUIDField()
-    config_digest = models.CharField(max_length=64)
-    version = models.PositiveBigIntegerField()
-    handle = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
-    expires_at = models.DateTimeField()
-    enabled = models.BooleanField(default=False)
-    disabled_at = models.DateTimeField(null=True, blank=True)
-    state = models.CharField(max_length=12, default='pending')
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=('subject','version'), name='member_network_profile_version'),
-            models.UniqueConstraint(fields=('subject',),condition=models.Q(state='active'),name='one_active_network_profile'),
-            models.UniqueConstraint(fields=('subject',),condition=models.Q(state='pending'),name='one_pending_network_profile')]
-
-
-class VaultItem(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="vault_items")
-    subject = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="vault_items")
-    origin = models.CharField(max_length=300)
-    label = models.CharField(max_length=80)
-    identifier = models.CharField(max_length=256)
-    all_bots = models.BooleanField(default=True)
-    kind = models.CharField(max_length=8, default="login")
-    command_env = models.CharField(max_length=64, blank=True, default="", db_default="")
-    state = models.CharField(max_length=12, default="active")
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        indexes = [models.Index(fields=["subject", "state"], name="vault_item_subject_state")]
-        constraints = [models.CheckConstraint(condition=models.Q(state__in=("active", "deleting")),
-                                              name="vault_item_state"),
-                       models.CheckConstraint(condition=models.Q(kind__in=("login", "token")), name="vault_item_kind"),
-                       models.UniqueConstraint(fields=["subject", "identifier"],
-                                               condition=models.Q(kind="token", state="active"),
-                                               name="one_active_vault_token_name")]
-
-
-class VaultSecret(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    item = models.ForeignKey(VaultItem, on_delete=models.PROTECT, related_name="secrets")
-    field = models.CharField(max_length=8)
-    handle = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
-    key_version = models.PositiveBigIntegerField()
-    state = models.CharField(max_length=12, default="retiring")
-    retire_attempts = models.PositiveSmallIntegerField(default=0)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [
-            models.CheckConstraint(condition=models.Q(field__in=("password", "seed", "token")), name="vault_secret_field"),
-            models.CheckConstraint(condition=models.Q(state__in=("active", "retiring", "retired")),
-                                   name="vault_secret_state"),
-            models.UniqueConstraint(fields=["item", "field", "key_version"], name="vault_secret_version"),
-            models.UniqueConstraint(fields=["item", "field"], condition=models.Q(state="active"),
-                                    name="one_active_vault_secret"),
-        ]
-
-
-class VaultItemBot(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    item = models.ForeignKey(VaultItem, on_delete=models.CASCADE, related_name="bots")
-    bot = models.UUIDField()
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=["item", "bot"], name="one_vault_item_bot")]
-
-
-class VaultSaveRequest(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="vault_save_requests")
-    subject = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="vault_save_requests")
-    bot = models.UUIDField()
-    run = models.UUIDField()
-    origin = models.CharField(max_length=300)
-    label = models.CharField(max_length=80)
-    state = models.CharField(max_length=10, default="open")
-    item = models.ForeignKey(VaultItem, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
-    created_at = models.DateTimeField(auto_now_add=True)
-    expires_at = models.DateTimeField()
-
-    class Meta:
-        indexes = [models.Index(fields=["subject", "state"], name="vault_save_subject_state")]
-        constraints = [models.CheckConstraint(condition=models.Q(state__in=("open", "saved", "declined")),
-                                              name="vault_save_request_state")]
-
-
-class BillingStatement(models.Model):
-    """ADR 0147: closed-month estimate. Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="billing_statements")
-    month = models.CharField(max_length=7)
-    price_list_revision = models.PositiveIntegerField()
-    body = models.JSONField()
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=["organization", "month"], name="one_statement_per_month")]
-
-
-class PriceAgreement(models.Model):
-    """One immutable revision of a company's agreed prices (ADR 0147). Shared schema (docs/editions.md decision 1): the open
-    edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="price_agreements")
-    revision = models.PositiveIntegerField()
-    effective_month = models.CharField(max_length=7)
-    prices = models.JSONField(default=dict, blank=True)
-    reference = models.CharField(max_length=200, blank=True)
-    operator = models.CharField(max_length=150)
-    reason = models.CharField(max_length=500)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=["organization", "revision"], name="one_price_agreement_revision")]
-
-
-class InstallStack(models.Model):
-    """ADR 0234: one install record. Shared schema (docs/editions.md decision 1): the open edition keeps this table
-    empty."""
-
-    class OperationMode(models.TextChoices):
-        PLATFORM = "platform", "Platform operates"
-        CUSTOMER = "customer", "Customer operates"
-
-    class Status(models.TextChoices):
-        REGISTERED = "registered", "Registered"
-        SERVING = "serving", "Serving"
-        FAILED = "failed", "Failed"
-        UNKNOWN = "unknown", "Unknown"
-
-    class Infrastructure(models.TextChoices):
-        # ADR 0234 decision 9: stored infrastructure values and labels stay (shared schema).
-        TEMPLATE = "template", "Install template"
-        UNMANAGED = "unmanaged", "Registered without the template"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="install_stacks")
-    name = models.CharField(max_length=200)
-    account = models.CharField(max_length=12)
-    region = models.CharField(max_length=32)
-    domain = models.CharField(max_length=253)
-    role_arn = models.CharField(max_length=2048)
-    external_id = models.CharField(max_length=64)
-    operation_mode = models.CharField(max_length=16, choices=OperationMode.choices)
-    infrastructure = models.CharField(max_length=16, choices=Infrastructure.choices, default=Infrastructure.TEMPLATE)
-    checkout_required = models.BooleanField(default=False, db_default=False)
-    ssh_host = models.CharField(max_length=253, blank=True, default="", db_default="")
-    ssh_port = models.PositiveIntegerField(default=22, db_default=22)
-    host_key = models.CharField(max_length=120, blank=True, default="", db_default="")
-    host_instance = models.CharField(max_length=19, blank=True, default="", db_default="")
-    upgrade_document = models.CharField(max_length=128, blank=True, default="", db_default="")
-    release_bucket = models.CharField(max_length=63, blank=True, default="", db_default="")
-    api_port = models.PositiveIntegerField(default=8744, db_default=8744)
-    api_cert_sha256 = models.CharField(max_length=64, blank=True, default="", db_default="")
-    release = models.CharField(max_length=40, blank=True)
-    window_weekday = models.PositiveSmallIntegerField()
-    window_start_hour = models.PositiveSmallIntegerField()
-    window_hours = models.PositiveSmallIntegerField()
-    status = models.CharField(max_length=16, choices=Status.choices, default=Status.REGISTERED)
-    retired_at = models.DateTimeField(null=True, blank=True)
-    revision = models.PositiveIntegerField(default=1)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["account", "region"], name="one_install_per_account_region"),
-            models.CheckConstraint(condition=models.Q(window_weekday__lte=6, window_start_hour__lte=23,
-                                                      window_hours__gte=1, window_hours__lte=24),
-                                   name="install_window_range"),
-        ]
-
-
-class InstallKey(models.Model):
-    """ADR 0234: one registered install key; immutable. Shared schema (docs/editions.md decision 1): the open edition
-    keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    install = models.ForeignKey(InstallStack, on_delete=models.PROTECT, related_name="keys")
-    fingerprint = models.CharField(max_length=64, unique=True)
-    public_key = models.BinaryField(max_length=32)
-    first_valid_day = models.DateField()
-    rotation = models.JSONField(default=dict, blank=True)
-    operator = models.CharField(max_length=150)
-    reason = models.CharField(max_length=500)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=["install", "first_valid_day"], name="one_install_key_per_day")]
-
-
-def _retention_changed(organization_id):
-    """ADR 0229: the publisher sends the company's retention facts again at once."""
-    from publication.authority_changes import record_changes
-    record_changes([organization_id], 'retention')
 
 
 class RetentionPolicy(models.Model):
@@ -3655,361 +2304,6 @@ class LegalHold(models.Model):
         ]
 
 
-class AdminProposal(models.Model):
-    """One server-owned administrative change proposal (ADR 0155). It binds the
-    initiating membership, the exact canonical command, the target state and
-    role revision it was prepared against, and an expiry. Its identifier is a
-    locator held as a digest; confirmation rechecks everything."""
-
-    class State(models.TextChoices):
-        PENDING = "pending", "Waiting for confirmation"
-        APPLIED = "applied", "Applied"
-        REFUSED = "refused", "Refused"
-        EXPIRED = "expired", "Expired"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="admin_proposals")
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="admin_proposals")
-    token_sha256 = models.CharField(max_length=64, unique=True, editable=False)
-    adapter = models.CharField(max_length=16)
-    credential_id = models.CharField(max_length=64, blank=True)
-    action = models.CharField(max_length=32)
-    arguments = models.JSONField()
-    command_sha256 = models.CharField(max_length=64)
-    state_sha256 = models.CharField(max_length=64)
-    role_revision = models.PositiveBigIntegerField()
-    preview = models.JSONField()
-    state = models.CharField(max_length=16, choices=State, default=State.PENDING)
-    outcome = models.JSONField(null=True, blank=True)
-    created_at = models.DateTimeField()
-    expires_at = models.DateTimeField()
-    decided_at = models.DateTimeField(null=True, blank=True)
-
-    class Meta:
-        indexes = [models.Index(fields=("membership", "created_at"), name="admin_proposal_rate")]
-        constraints = [
-            models.CheckConstraint(condition=models.Q(expires_at__gt=models.F("created_at")),
-                                   name="admin_proposal_expires_after_creation"),
-            models.CheckConstraint(
-                condition=models.Q(state="pending", decided_at__isnull=True, outcome__isnull=True)
-                | (~models.Q(state="pending") & models.Q(decided_at__isnull=False)),
-                name="admin_proposal_decision_is_complete"),
-        ]
-
-
-class AdminConversation(models.Model):
-    """One administrator's conversation with the built-in assistant (ADR 0155).
-    Only its membership reads it; it is deleted 30 days after its last change.
-    `messages` is the closed model context; `pending` names the tool calls the
-    website panel must answer from the node before the next round. An internal issue:
-    `closed_at` is set when the administrator starts a new conversation; a
-    closed conversation is kept unchanged and takes no further turns."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="admin_conversations")
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="admin_conversations")
-    messages = models.JSONField(default=list)
-    pending = models.JSONField(null=True, blank=True)
-    proposals = models.JSONField(default=list)
-    task = models.CharField(max_length=64, blank=True)
-    round = models.PositiveSmallIntegerField(default=0)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-    closed_at = models.DateTimeField(null=True, blank=True)
-    # ADR 0209 phase 2: the Admin assistant bot conversation in the data plane whose answered calls this
-    # row serves. It holds only the control plane's own records (proposal cards); the messages stay empty.
-    bot_conversation = models.UUIDField(null=True, blank=True)
-
-    class Meta:
-        indexes = [models.Index(fields=("membership", "updated_at"), name="admin_conversation_owner")]
-        constraints = [models.UniqueConstraint(fields=("membership", "bot_conversation"),
-                                               condition=models.Q(bot_conversation__isnull=False),
-                                               name="admin_conversation_bot_once")]
-
-
-class AdminApiKey(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="admin_api_keys")
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="admin_api_keys")
-    client_name = models.CharField(max_length=80)
-    key_sha256 = models.CharField(max_length=64, unique=True, editable=False)
-    hint = models.CharField(max_length=12)
-    operations = models.JSONField()
-    capabilities = models.JSONField()
-    role_revision = models.PositiveBigIntegerField()
-    created_at = models.DateTimeField()
-    expires_at = models.DateTimeField()
-    last_used_at = models.DateTimeField(null=True, blank=True)
-    revoked_at = models.DateTimeField(null=True, blank=True)
-
-    class Meta:
-        indexes = [models.Index(fields=("membership", "created_at"), name="admin_api_key_owner")]
-        constraints = [models.CheckConstraint(condition=models.Q(expires_at__gt=models.F("created_at")),
-                                              name="admin_api_key_expires_after_creation")]
-
-
-class AdminConnectorDiscovery(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT)
-    proposal = models.OneToOneField(AdminProposal, on_delete=models.PROTECT)
-    connector_label = models.CharField(max_length=64)
-    connector_revision = models.PositiveBigIntegerField()
-    workspace_id = models.UUIDField()
-    session_digest = models.CharField(max_length=64)
-    job = models.UUIDField(null=True)
-    state = models.CharField(max_length=32, default='requested')
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class BillingAccount(models.Model):
-    """ADR 0164: client account. Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.OneToOneField(Organization, on_delete=models.PROTECT, related_name='billing_account')
-    legal_name = models.CharField(max_length=200)
-    contact_email = models.EmailField(blank=True)
-    address = models.TextField(max_length=2000, blank=True)
-    currency = models.CharField(max_length=3, default='USD')
-    start_date = models.DateField()
-    payment_terms = models.CharField(max_length=200, blank=True)
-    auto_close = models.BooleanField(default=False)
-    close_owner = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT, related_name='billing_close_accounts')
-    revision = models.PositiveIntegerField(default=1)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class BillingCycle(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    account = models.ForeignKey(BillingAccount, on_delete=models.PROTECT, related_name='cycles')
-    start = models.DateField()
-    end = models.DateField()
-    service_start = models.DateField()
-    account_revision = models.PositiveIntegerField()
-    identity = models.JSONField()
-    state = models.CharField(max_length=12, default='open', choices=[('open', 'Open'), ('blocked', 'Blocked'), ('closed', 'Closed')])
-    blocker = models.CharField(max_length=500, blank=True)
-    body = models.JSONField(null=True, blank=True)
-    closed_at = models.DateTimeField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=['account', 'start'], name='one_billing_cycle_per_month'),
-                       models.CheckConstraint(condition=models.Q(end__gt=models.F('start')), name='billing_cycle_positive_period'),
-                       models.CheckConstraint(condition=models.Q(service_start__gte=models.F('start'), service_start__lt=models.F('end')), name='billing_cycle_service_period'),
-                       models.CheckConstraint(condition=(models.Q(state='closed', body__isnull=False, closed_at__isnull=False) | models.Q(state__in=['open', 'blocked'], body__isnull=True, closed_at__isnull=True)), name='billing_cycle_close_complete')]
-
-
-class ImmutableBillingRecord(models.Model):
-    """The abstract base of append-only records. An extension that writes them gives their save and delete rules."""
-
-    class Meta:
-        abstract = True
-
-
-class BillingUsageEvidence(ImmutableBillingRecord):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    cycle = models.ForeignKey(BillingCycle, on_delete=models.PROTECT, related_name='usage_evidence')
-    model_micro_usd = models.PositiveBigIntegerField()
-    rating_digest = models.CharField(max_length=64)
-    source_body = models.JSONField(default=dict, blank=True)
-    reference = models.CharField(max_length=200)
-    operator = models.CharField(max_length=150)
-    reason = models.CharField(max_length=500)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class InstallUsageReport(ImmutableBillingRecord):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    install = models.ForeignKey(InstallStack, on_delete=models.PROTECT, related_name='usage_reports')
-    key = models.ForeignKey(InstallKey, on_delete=models.PROTECT, related_name='usage_reports')
-    day = models.DateField()
-    small = models.PositiveIntegerField()
-    medium = models.PositiveIntegerField()
-    large = models.PositiveIntegerField()
-    envelope = models.JSONField()
-    operator = models.CharField(max_length=150)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=['install', 'day'], name='one_install_usage_report_per_day')]
-
-
-class InstallUsageConflict(ImmutableBillingRecord):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    report = models.ForeignKey(InstallUsageReport, on_delete=models.PROTECT, related_name='conflicts')
-    small = models.PositiveIntegerField()
-    medium = models.PositiveIntegerField()
-    large = models.PositiveIntegerField()
-    envelope = models.JSONField()
-    operator = models.CharField(max_length=150)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class MarketplaceMeterHour(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    class State(models.TextChoices):
-        PENDING = 'pending'
-        ACCEPTED = 'accepted'
-        UNMETERED = 'unmetered'
-
-    hour = models.DateTimeField(unique=True)
-    seats = models.PositiveIntegerField()
-    state = models.CharField(max_length=16, choices=State.choices, default=State.PENDING)
-    record_id = models.CharField(max_length=100, blank=True)
-    attempts = models.PositiveSmallIntegerField(default=0)
-    failure = models.CharField(max_length=40, blank=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-
-class InstallUsageSelection(ImmutableBillingRecord):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    report = models.ForeignKey(InstallUsageReport, on_delete=models.PROTECT, related_name='selections')
-    conflict = models.ForeignKey(InstallUsageConflict, null=True, blank=True, on_delete=models.PROTECT,
-                                 related_name='selections')
-    operator = models.CharField(max_length=150)
-    reason = models.CharField(max_length=500)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class BillingInvoice(ImmutableBillingRecord):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    account = models.ForeignKey(BillingAccount, on_delete=models.PROTECT, related_name='invoices')
-    cycle = models.OneToOneField(BillingCycle, on_delete=models.PROTECT, related_name='invoice')
-    source = models.CharField(max_length=100)
-    external_id = models.CharField(max_length=200)
-    number = models.CharField(max_length=100)
-    issued_on = models.DateField()
-    due_on = models.DateField()
-    currency = models.CharField(max_length=3)
-    total = models.DecimalField(max_digits=16, decimal_places=2)
-    identity = models.JSONField()
-    has_document = models.BooleanField(default=False)
-    document = models.BinaryField(null=True, blank=True, max_length=2 * 1024 * 1024)
-    operator = models.CharField(max_length=150)
-    reason = models.CharField(max_length=500)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        indexes = [models.Index(fields=['account', 'due_on'], name='billing_invoice_due_idx')]
-        constraints = [models.UniqueConstraint(fields=['account', 'source', 'external_id'], name='one_external_billing_invoice'),
-                       models.CheckConstraint(condition=models.Q(total__gte=0), name='billing_invoice_nonnegative')]
-
-
-class BillingInvoiceEntry(ImmutableBillingRecord):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    invoice = models.ForeignKey(BillingInvoice, on_delete=models.PROTECT, related_name='entries')
-    operation = models.UUIDField(unique=True)
-    kind = models.CharField(max_length=16, choices=[(s, s.capitalize()) for s in (
-        'payment', 'refund', 'credit', 'debit', 'writeoff', 'void', 'uncollectible', 'reopen', 'dispute', 'dispute_closed')])
-    amount = models.DecimalField(max_digits=16, decimal_places=2, default=0)
-    occurred_on = models.DateField()
-    reference = models.CharField(max_length=200)
-    operator = models.CharField(max_length=150)
-    reason = models.CharField(max_length=500)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        indexes = [models.Index(fields=['invoice', 'created_at'], name='billing_entry_time_idx')]
-        constraints = [models.CheckConstraint(condition=models.Q(amount__gte=0), name='billing_entry_nonnegative')]
-
-
-class BillingTestCustomer(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    account = models.OneToOneField(BillingAccount, primary_key=True, on_delete=models.PROTECT)
-    stripe_account = models.CharField(max_length=100)
-    customer = models.CharField(max_length=100)
-    owner = models.ForeignKey(User, on_delete=models.PROTECT, related_name='billing_test_customers')
-    reason = models.CharField(max_length=500)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=['stripe_account', 'customer'], name='one_billing_test_customer')]
-
-
-class BillingTestExport(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    cycle = models.OneToOneField(BillingCycle, on_delete=models.PROTECT)
-    mapping = models.ForeignKey(BillingTestCustomer, on_delete=models.PROTECT)
-    request = models.JSONField()
-    invoice = models.CharField(max_length=100, blank=True)
-    state = models.CharField(max_length=16, default='pending')
-    blocker = models.CharField(max_length=200, blank=True)
-    lease = models.UUIDField(null=True, blank=True)
-    lease_until = models.DateTimeField(null=True, blank=True)
-    started_at = models.DateTimeField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=['mapping', 'invoice'], condition=~models.Q(invoice=''), name='one_billing_test_invoice')]
-
-
-class BillingTestObservation(ImmutableBillingRecord):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    export = models.ForeignKey(BillingTestExport, on_delete=models.PROTECT, related_name='observations')
-    body = models.JSONField()
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class BillingTestReceipt(ImmutableBillingRecord):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    event = models.CharField(primary_key=True, max_length=100)
-    export = models.ForeignKey(BillingTestExport, on_delete=models.PROTECT, related_name='receipts')
-    event_type = models.CharField(max_length=100)
-    digest = models.CharField(max_length=64)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class MemberTailscaleConnection(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
-    subject = models.ForeignKey(Membership, on_delete=models.PROTECT)
-    attachment = models.UUIDField()
-    revision = models.PositiveBigIntegerField(default=1)
-    enabled = models.BooleanField(default=True)
-    changed_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=('subject', 'attachment'), name='member_tailscale_connection_unique')]
-
-
-class GooglePermissionPolicy(models.Model):
-    """Company connector scope ceiling. Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
-    revision = models.PositiveBigIntegerField()
-    capabilities = models.JSONField(default=list)
-    created_by = models.ForeignKey(Membership, on_delete=models.PROTECT)
-    reason = models.CharField(max_length=500)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=('organization', 'revision'), name='google_permission_policy_revision')]
-
-
 class PasswordRecoveryThrottle(models.Model):
     """Content-free shared request limits; keys use a deployment-keyed digest."""
 
@@ -4055,60 +2349,6 @@ class TextPreferences(models.Model):
     # A new row is due; migration 0202 marked every existing member as not due.
     getting_started_due = models.BooleanField(default=True, db_default=False)
     updated_at = models.DateTimeField(auto_now=True)
-
-
-class AuditPolicy(models.Model):
-    """ADR 0206: one company policy. Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="audit_policies")
-    current_version = models.OneToOneField("AuditPolicyVersion", null=True, blank=True, on_delete=models.PROTECT,
-                                           related_name="current_of")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class AuditPolicyVersion(models.Model):
-    """ADR 0206: one immutable version of a policy. Shared schema (docs/editions.md decision 1): the open edition keeps this
-    table empty."""
-
-    class State(models.TextChoices):
-        ACTIVE = "active", "Active"
-        RETIRED = "retired", "Retired"
-
-    class ScopeKind(models.TextChoices):
-        COMPANY = "company", "Whole company"
-        GROUP = "group", "Group"
-        ATTRIBUTE = "attribute", "Member attribute"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    policy = models.ForeignKey(AuditPolicy, on_delete=models.PROTECT, related_name="versions")
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="audit_policy_versions")
-    version = models.PositiveIntegerField()
-    previous = models.OneToOneField("self", null=True, blank=True, on_delete=models.PROTECT, related_name="next")
-    name = models.CharField(max_length=100)
-    state = models.CharField(max_length=8, choices=State)
-    template = models.CharField(max_length=40)
-    template_version = models.PositiveSmallIntegerField()
-    settings = models.JSONField()
-    scope_kind = models.CharField(max_length=10, choices=ScopeKind)
-    scope_group = models.ForeignKey(Team, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
-    scope_attribute = models.CharField(max_length=40, blank=True)
-    scope_value = models.CharField(max_length=100, blank=True)
-    created_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="+")
-    approval = models.OneToOneField("FourEyesApproval", null=True, blank=True, on_delete=models.PROTECT,
-                                    related_name="audit_policy_version")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ("organization_id", "policy_id", "version")
-        constraints = [
-            models.UniqueConstraint(fields=("policy", "version"), name="one_audit_policy_version_number"),
-            models.CheckConstraint(name="audit_policy_scope_shape", condition=(
-                models.Q(scope_kind="company", scope_group__isnull=True, scope_attribute="", scope_value="")
-                | models.Q(scope_kind="group", scope_group__isnull=False, scope_attribute="", scope_value="")
-                | (models.Q(scope_kind="attribute", scope_group__isnull=True) & ~models.Q(scope_attribute="")
-                   & ~models.Q(scope_value="")))),
-        ]
 
 
 class MemberAttribute(models.Model):
@@ -4183,267 +2423,6 @@ class FourEyesApproval(models.Model):
         ]
 
 
-class AuditPolicyChange(models.Model):
-    """ADR 0206: pending policy change. Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="audit_policy_changes")
-    approval = models.OneToOneField(FourEyesApproval, on_delete=models.PROTECT, related_name="audit_policy_change")
-    # Empty for a new policy.
-    policy = models.ForeignKey(AuditPolicy, null=True, blank=True, on_delete=models.PROTECT, related_name="changes")
-    expected_version = models.PositiveIntegerField(null=True, blank=True)
-    candidate = models.JSONField()
-    changes = models.JSONField()
-    widening = models.JSONField()
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class AuditPseudonymKey(models.Model):
-    """ADR 0207: one company key. Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    organization = models.OneToOneField(Organization, primary_key=True, on_delete=models.PROTECT,
-                                        related_name="audit_pseudonym_key")
-    key = models.BinaryField()
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class AuditConversation(models.Model):
-    """ADR 0207: one conversation record. Shared schema (docs/editions.md decision 1): the open edition keeps this table
-    empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="audit_conversations")
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="audit_conversations")
-    messages = models.JSONField(default=list)
-    pending = models.JSONField(null=True, blank=True)
-    returned = models.JSONField(default=dict)
-    subjects = models.JSONField(default=dict)
-    findings = models.JSONField(default=list)
-    task = models.CharField(max_length=64, blank=True)
-    round = models.PositiveSmallIntegerField(default=0)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-    closed_at = models.DateTimeField(null=True, blank=True)
-    # ADR 0209 phase 2: optional data-plane conversation identifier for this row.
-    bot_conversation = models.UUIDField(null=True, blank=True)
-
-    class Meta:
-        indexes = [models.Index(fields=("organization", "updated_at"), name="audit_conversation_age"),
-                   models.Index(fields=("membership", "updated_at"), name="audit_conversation_owner")]
-        constraints = [models.UniqueConstraint(fields=("membership", "bot_conversation"),
-                                               condition=models.Q(bot_conversation__isnull=False),
-                                               name="audit_conversation_bot_once")]
-
-
-class AuditAccessRequest(models.Model):
-    """ADR 0207: one access request; immutable. Shared schema (docs/editions.md decision 1): the open edition keeps this
-    table empty."""
-
-    class Kind(models.TextChoices):
-        REVEAL = "reveal", "Reveal an identity"
-        CONTENT = "content", "Open conversation content"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="audit_access_requests")
-    conversation = models.ForeignKey(AuditConversation, null=True, blank=True, on_delete=models.SET_NULL,
-                                     related_name="access_requests")
-    requested_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="+")
-    kind = models.CharField(max_length=8, choices=Kind)
-    subject = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="+")
-    pseudonym = models.CharField(max_length=40)
-    bot = models.CharField(max_length=200, blank=True)
-    target_conversation = models.UUIDField(null=True, blank=True)
-    approval = models.OneToOneField("FourEyesApproval", null=True, blank=True, on_delete=models.PROTECT,
-                                    related_name="audit_access_request")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ("organization_id", "created_at", "id")
-        indexes = [models.Index(fields=("requested_by", "kind", "subject"), name="audit_access_lookup")]
-        constraints = [models.CheckConstraint(name="audit_access_request_shape", condition=(
-            models.Q(kind="reveal", target_conversation__isnull=True)
-            | models.Q(kind="content", target_conversation__isnull=False)))]
-
-
-class AuditAccessUse(models.Model):
-    """ADR 0207: one access record. Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="audit_access_uses")
-    request = models.ForeignKey(AuditAccessRequest, on_delete=models.PROTECT, related_name="uses")
-    actor = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="+")
-    # Policy versions in force for this use.
-    policy_versions = models.JSONField(default=list)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class AuditFindingMark(models.Model):
-    """ADR 0207: one mark of a finding; immutable. Shared schema (docs/editions.md decision 1): the open edition keeps this
-    table empty."""
-
-    class Mark(models.TextChoices):
-        TRUE_POSITIVE = "true_positive", "True positive"
-        FALSE_POSITIVE = "false_positive", "False positive"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="audit_finding_marks")
-    finding = models.UUIDField()
-    conversation = models.ForeignKey(AuditConversation, null=True, blank=True, on_delete=models.SET_NULL,
-                                     related_name="marks")
-    marked_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="+")
-    mark = models.CharField(max_length=16, choices=Mark)
-    note = models.CharField(max_length=500, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        indexes = [models.Index(fields=("organization", "finding", "created_at"), name="audit_finding_mark_latest")]
-
-
-class AuditSuppression(models.Model):
-    """ADR 0207: one suppression rule. Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="audit_suppressions")
-    signal = models.CharField(max_length=32)
-    # Empty for every member of the company.
-    subject = models.ForeignKey(Membership, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
-    pseudonym = models.CharField(max_length=40, blank=True)
-    reason = models.CharField(max_length=500)
-    created_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="+")
-    created_at = models.DateTimeField(auto_now_add=True)
-    expires_at = models.DateTimeField()
-    ended_at = models.DateTimeField(null=True, blank=True)
-    ended_by = models.ForeignKey(Membership, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
-
-    class Meta:
-        indexes = [models.Index(fields=("organization", "signal", "expires_at"), name="audit_suppression_active")]
-
-
-class AuditCase(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    class Status(models.TextChoices):
-        OPEN = "open", "Open"
-        CLOSED = "closed", "Closed"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="audit_cases")
-    title = models.CharField(max_length=200)
-    status = models.CharField(max_length=8, choices=Status, default=Status.OPEN)
-    opened_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="+")
-    policy_versions = models.JSONField(default=list)
-    assignee = models.ForeignKey(Membership, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
-    due_on = models.DateField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        indexes = [models.Index(fields=("organization", "updated_at"), name="audit_case_age")]
-
-
-class AuditCaseEntry(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    class Kind(models.TextChoices):
-        NOTE = "note", "Note"
-        FINDING = "finding", "Finding"
-        STATUS = "status", "Status change"
-        ASSIGN = "assign", "Assignment"
-        DUE = "due", "Due date"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="audit_case_entries")
-    case = models.ForeignKey(AuditCase, on_delete=models.CASCADE, related_name="entries")
-    author = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="+")
-    kind = models.CharField(max_length=8, choices=Kind)
-    text = models.CharField(max_length=4000)
-    finding = models.JSONField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ("case_id", "created_at", "id")
-
-
-class AssistantSkillChoice(models.Model):
-    """ADR 0241 amendment: one member's change to the skills of their assistant.
-
-    A row with a revision selects that revision. A row with no revision removes a default.
-    A default with no row uses this release's copy.
-    """
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    membership = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="assistant_skill_choices")
-    assistant = models.CharField(max_length=8, choices=(("admin", "Admin"), ("audit", "Audit")))
-    name = models.CharField(max_length=64)
-    revision = models.PositiveBigIntegerField(null=True, blank=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=["membership", "assistant", "name"],
-                                               name="one_assistant_skill_choice")]
-
-
-class AssistantRoutine(models.Model):
-    """One saved question that an assistant answers on a schedule,
-    for the member who saved it. Only that membership reads or changes it. A
-    run is read-only and is appended to the routine's own conversation, which
-    is created closed so the interactive assistant never shows or continues it.
-    ``next_run_at`` is the next due time in UTC; the scheduler advances it when
-    it claims a run, so a due time runs once. ``runs`` keeps the recent runs
-    and where each starts in the conversation. Application guards in the
-    control plane."""
-
-    class Assistant(models.TextChoices):
-        ADMIN = "admin", "Admin assistant"
-        AUDIT = "audit", "Audit assistant"
-
-    class Frequency(models.TextChoices):
-        DAILY = "daily", "Daily"
-        WEEKLY = "weekly", "Weekly"
-        MONTHLY = "monthly", "Monthly"
-
-    class PauseReason(models.TextChoices):
-        OWNER = "owner", "Paused by its owner"
-        ROLE = "role", "The owner no longer has the role it needs"
-        SUSPENDED = "suspended", "The owner is suspended"
-        LEFT = "left", "The owner left the company"
-        POLICY = "policy", "The audit policy does not allow this schedule"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="assistant_routines")
-    membership = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="assistant_routines")
-    assistant = models.CharField(max_length=8, choices=Assistant)
-    name = models.CharField(max_length=60)
-    prompt = models.CharField(max_length=2000)
-    frequency = models.CharField(max_length=8, choices=Frequency)
-    # Weekly: the ISO weekdays 0 (Monday) to 6; monthly: the day 1 to 31, the last day of a shorter month.
-    days = models.JSONField(default=list)
-    month_day = models.PositiveSmallIntegerField(null=True, blank=True)
-    local_time = models.TimeField()
-    time_zone = models.CharField(max_length=64)
-    revision = models.PositiveIntegerField(default=1)
-    next_run_at = models.DateTimeField(null=True, blank=True)
-    run_requested_at = models.DateTimeField(null=True, blank=True)
-    running_since = models.DateTimeField(null=True, blank=True)
-    run_count = models.PositiveIntegerField(default=0)
-    paused = models.BooleanField(default=False)
-    pause_reason = models.CharField(max_length=16, choices=PauseReason, blank=True)
-    last_run_at = models.DateTimeField(null=True, blank=True)
-    # The last run that read records.
-    last_read_at = models.DateTimeField(null=True, blank=True)
-    last_status = models.CharField(max_length=16, blank=True)
-    runs = models.JSONField(default=list)
-    admin_conversation = models.ForeignKey(AdminConversation, null=True, blank=True, on_delete=models.SET_NULL,
-                                           related_name="+")
-    audit_conversation = models.ForeignKey(AuditConversation, null=True, blank=True, on_delete=models.SET_NULL,
-                                           related_name="+")
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        indexes = [models.Index(fields=("paused", "next_run_at"), name="assistant_routine_due"),
-                   models.Index(fields=("membership", "assistant"), name="assistant_routine_owner")]
-
-
 class Announcement(models.Model):
     """ADR 0208: null organization is platform scope, never client-selected."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -4501,64 +2480,6 @@ class AnnouncementChange(models.Model):
         raise ValueError('Announcement changes are retained.')
 
 
-class AuditFindingFile(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    class Kind(models.TextChoices):
-        FINDING = "finding", "Finding"
-        CASE = "case", "Case"
-
-    class State(models.TextChoices):
-        RESERVED = "reserved", "Waiting for the page"
-        SAVED = "saved", "Saved"
-        EXISTS = "exists", "A file with this name already exists"
-        FAILED = "failed", "Not saved"
-        UNKNOWN = "outcome_unknown", "No outcome reported"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="audit_finding_files")
-    membership = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="audit_finding_files")
-    conversation = models.ForeignKey(AuditConversation, null=True, blank=True, on_delete=models.SET_NULL,
-                                     related_name="finding_files")
-    kind = models.CharField(max_length=8, choices=Kind)
-    subject = models.CharField(max_length=64)
-    name = models.CharField(max_length=200)
-    size = models.PositiveIntegerField()
-    sha256 = models.CharField(max_length=64)
-    policy_versions = models.JSONField(default=list)
-    state = models.CharField(max_length=16, choices=State, default=State.RESERVED)
-    request = models.CharField(max_length=64)
-    call = models.UUIDField()
-    created_at = models.DateTimeField(auto_now_add=True)
-    decided_at = models.DateTimeField(null=True, blank=True)
-    expires_at = models.DateTimeField(null=True, blank=True)
-
-    class Meta:
-        indexes = [models.Index(fields=("membership", "name"), name="audit_finding_file_name"),
-                   models.Index(fields=("state", "expires_at"), name="audit_finding_file_open")]
-        constraints = [models.UniqueConstraint(fields=("membership", "call"), name="audit_finding_file_call"),
-                       models.UniqueConstraint(fields=("membership", "name"), name="audit_finding_file_live_name",
-                                               condition=models.Q(state__in=("reserved", "saved", "exists")))]
-
-
-class AssistantCallAnswered(models.Model):
-    """ADR 0209 phase 2: a marker that the control plane answered one relayed
-    assistant call. It holds no answer, content, or token. A replay of the same
-    signed event gets a fixed refusal, so a read is not run or sent
-    twice and a proposal is not made twice (finding 4). The marker goes
-    after the event's own deadline, when `_verified` refuses the event anyway.
-    Application guard in the control plane."""
-
-    id = models.BigAutoField(primary_key=True)
-    membership = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="+")
-    call = models.UUIDField()
-    expires_at = models.DateTimeField()
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=("membership", "call"), name="assistant_call_answered_once")]
-        indexes = [models.Index(fields=("expires_at",), name="assistant_call_answered_age")]
-
-
 class SetupStepEvent(models.Model):
     """One event of an Admin Overview setup step.
 
@@ -4614,17 +2535,100 @@ class SessionLimitPolicy(models.Model):
         return super().save(*args, **kwargs)
 
 
-class MicrosoftConnectorPolicy(models.Model):
-    """ADR 0242: company connector rule revision. Shared schema (docs/editions.md decision 1): the open edition keeps this
-    table empty."""
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="microsoft_connector_policies")
-    revision = models.PositiveIntegerField()
-    any_tenant = models.BooleanField()
-    scopes = models.JSONField()
-    reason = models.CharField(max_length=500)
-    created_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="+")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=("organization", "revision"), name="microsoft_connector_revision")]
+# Extracted domain model submodules (re-exported at tenancy.models).
+from .connectors import (
+    LABEL_CHARACTERS,
+    ConnectorGrant,
+    ConnectorTokenCandidate,
+    Connector,
+    ConnectorSignInAttempt,
+    ConnectorClientSecret,
+    ConnectorEndpointTest,
+    PlatformSkill,
+    TenantSkillRevision,
+    TenantSkillAction,
+    CompanyPlugin,
+    GooglePermissionPolicy,
+    MicrosoftConnectorPolicy,
+)
+from .devices_and_vault import (
+    HandoffCode,
+    DesktopSignInCode,
+    InstalledDevice,
+    DeviceEnrollmentCode,
+    DeviceFileGrantCode,
+    InstalledFileGrant,
+    DeviceCommandGrantCode,
+    InstalledCommandGrant,
+    DeviceRouteCode,
+    RoutePrivateDestination,
+    RouteDestinationCode,
+    InstalledRouteDestination,
+    InstalledRouteSelection,
+    DeviceFolderRequest,
+    CompanyNetworkAttachment,
+    NetworkEnrollmentKey,
+    MemberNetworkProfile,
+    MemberTailscaleConnection,
+    VaultItem,
+    VaultSecret,
+    VaultItemBot,
+    VaultSaveRequest,
+)
+from .commercial_records import (
+    OperatorAction,
+    AuditBootstrapJournal,
+    PendingAuditRecord,
+    AuditExportToken,
+    OrganizationEntitlement,
+    EntitlementChange,
+    PlanChangeRequest,
+    World,
+    WorldAssignment,
+    BillingStatement,
+    PriceAgreement,
+    InstallStack,
+    InstallKey,
+    BillingAccount,
+    BillingCycle,
+    ImmutableBillingRecord,
+    BillingUsageEvidence,
+    InstallUsageReport,
+    InstallUsageConflict,
+    MarketplaceMeterHour,
+    InstallUsageSelection,
+    BillingInvoice,
+    BillingInvoiceEntry,
+    BillingTestCustomer,
+    BillingTestExport,
+    BillingTestObservation,
+    BillingTestReceipt,
+    AuditPolicy,
+    AuditPolicyVersion,
+    AuditPolicyChange,
+    AuditPseudonymKey,
+    AuditConversation,
+    AuditAccessRequest,
+    AuditAccessUse,
+    AuditFindingMark,
+    AuditSuppression,
+    AuditCase,
+    AuditCaseEntry,
+    AuditFindingFile,
+)
+from .collaboration import (
+    Room,
+    RoomMember,
+    RoomBot,
+    InboundAppRequest,
+    InboundApp,
+    InboundAppShare,
+    PublishedPage,
+    AdminProposal,
+    AdminConversation,
+    AdminApiKey,
+    AdminConnectorDiscovery,
+    AssistantSkillChoice,
+    AssistantRoutine,
+    AssistantCallAnswered,
+)
