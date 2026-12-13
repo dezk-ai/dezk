@@ -39,7 +39,8 @@ DECLARATIONS = {
             'properties': {
                 'name': {'type': 'string', 'description': 'The attached skill name from attached_skills.list.'},
                 'file_path': {'type': 'string', 'description': 'A linked file path relative to the skill; omit for SKILL.md.'},
-                'scope': {'type': 'string', 'enum': ['platform'], 'description': 'Only for the offered product guide row with read_scope=platform; omit for other skills.'},
+                'scope': {'type': 'string', 'enum': ['platform'],
+                          'description': 'Only for the offered product guide with read_scope=platform; omit scope for all other skills, including [platform] skills.'},
                 'offset': {'type': 'integer', 'description': 'Byte offset to continue a long file from; omit to start.'},
             },
             'required': ['name'],
@@ -180,7 +181,8 @@ class AttachedSkillToolExecutor:
             if 'scope' in arguments:
                 if (arguments['scope'] != 'platform' or skill != PLATFORM_GUIDE_NAME
                         or file_path not in (None, 'SKILL.md')):
-                    raise _refused('The platform scope reads only the offered product guide SKILL.md.')
+                    raise _refused('The platform scope reads only the offered product guide SKILL.md. '
+                                   'Omit scope to read other attached or selected skills.')
                 scoped = {'scope': 'platform'}
             result = self.content(grant, 'skill.view', name=skill, file_path=file_path, offset=offset, **scoped)
         else:

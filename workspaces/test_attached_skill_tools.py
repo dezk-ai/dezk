@@ -38,8 +38,10 @@ class AttachedSkillToolTests(TestCase):
         self.assertNotIn('scope', self.calls[-1][2])
         before = list(self.calls)
         for change in ({'name': 'other'}, {'scope': None}, {'scope': 'personal'}, {'file_path': 'reference.md'}):
-            with self.subTest(change=change), self.assertRaises(ProviderDenied):
+            with self.subTest(change=change), self.assertRaises(ProviderDenied) as refused:
                 self.call(VIEW_TOOL, {'name': 'dezk-help-admin', 'scope': 'platform', **change})
+            if change == {'name': 'other'}:
+                self.assertIn('Omit scope', refused.exception.detail)
         self.assertEqual(self.calls, before)
 
     def test_both_tools_are_guest_called_programmatic_host_reads(self):
