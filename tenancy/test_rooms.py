@@ -221,7 +221,7 @@ class RoomTests(TestCase):
 
     def test_a_suspended_owners_bots_leave_every_room(self):
         from .rooms import accept_bot, invite_bot, join_room
-        admin = self.member('admin', role=Membership.Role.SECURITY_ADMIN)
+        self.member('admin', role=Membership.Role.SECURITY_ADMIN)
         rooms = [self.room('One'), self.room('Two')]
         for room in rooms:
             join_room(self.finance, room)

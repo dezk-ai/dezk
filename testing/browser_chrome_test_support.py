@@ -42,7 +42,7 @@ def load_relay(name='guest_browser_relay'):
     module.__file__ = str(RELAY_PATH)
     sys.modules[name] = module
     try:
-        exec(compile(text, str(RELAY_PATH), 'exec'), module.__dict__)
+        exec(compile(text, str(RELAY_PATH), 'exec'), module.__dict__)  # noqa: S102  # loads in-memory patched relay.py for tests
     except BaseException:
         del sys.modules[name]
         raise

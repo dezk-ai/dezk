@@ -210,7 +210,6 @@ class MCPConnectorTests(ConnectorCatalogFixture):
 
 
     def test_removing_a_server_revokes_tokens_hides_it_and_frees_the_label(self):
-        from tenancy.connector_endpoints import remove_connector
         record = self.register(path='/mcp', credential_mode='per-user')
         record, _ = discover_connector(self.admin, record)
         record = set_connector_operations(self.admin, record, ['search'])

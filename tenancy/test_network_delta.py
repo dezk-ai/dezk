@@ -3,7 +3,6 @@ and group editors, the preview and confirmation step, the platform-range
 refusal, and the compile bound."""
 import json
 from datetime import timedelta
-from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
@@ -17,7 +16,7 @@ from .hostname_policy import create_hostname_policy, current_hostname_policy
 from .model_endpoints import register_model_endpoint
 from .models import HostnamePolicyDocument, Membership, Organization, PolicyTeamMembership, Team, User
 from .network_delta import (
-    candidate_document, compiled_by_subject, confirm_token, counts_summary, credentialed_reach, policy_delta,
+    candidate_document, confirm_token, counts_summary, credentialed_reach, policy_delta,
 )
 from .membership_test_fixtures import cutover_roles
 

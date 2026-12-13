@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from uuid import UUID, uuid4
+from uuid import uuid4
 import psycopg
 from psycopg import sql
 

@@ -2,18 +2,13 @@
 follows the administrator's current access. Application guards."""
 import json
 from unittest import mock, skipUnless
-from uuid import uuid4
 
-from django.db import connection, transaction
-from django.test import override_settings
-from django.test.utils import CaptureQueriesContext
 
-from .admin_assistant import ACTION_TOOLS, TOOLS, tools_for
+from .admin_assistant import tools_for
 from .admin_command_service import MembershipPrincipal, access_summary, execute
-from .admin_commands import AdminCommandError, Failure
+from .admin_commands import AdminCommandError
 from .models import ModelProviderKey, RetentionPolicy
-from .role_authoring import replace_roles
-from .test_admin_assistant_access import AccessFixture, RecordingRound
+from .test_admin_assistant_access import AccessFixture
 from testing.edition_test_support import open_edition
 
 INSPECT = ('model_access', 'computer_sizes', 'retention', 'security_profile', 'activity_settings')

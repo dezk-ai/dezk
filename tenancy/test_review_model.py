@@ -6,11 +6,11 @@ from django.test import TestCase
 from django.urls import reverse
 
 from publication.models import AuthorityRecord, TenantAuthority
-from workspaces.review_model import SUPPORTED_REVIEW_MODELS, profile_digest
+from workspaces.review_model import SUPPORTED_REVIEW_MODELS
 from .model_endpoints import register_model_endpoint, set_enabled
 from .models import (Membership, ModelEndpointTest, ModelProviderKey, Organization, PolicyProfile,
                      ReviewModelSelection, ReviewPolicy, User)
-from .review_model import current_review_model_selection, published_review_model, select_review_model
+from .review_model import current_review_model_selection, select_review_model
 from .review_policy import REVIEW_CLASSES, effective_review, save_review_policy
 from .membership_test_fixtures import cutover_roles
 
@@ -61,7 +61,7 @@ class ReviewModelSelectionTests(TestCase):
         self.assertFalse(ReviewModelSelection.objects.exists())
 
     def test_selection_needs_an_enabled_tested_supported_endpoint_with_the_current_key(self):
-        key = anthropic_key(self.admin)
+        anthropic_key(self.admin)
         refused = {
             'untested': review_endpoint(self.admin, label='Untested', tested=None),
             'failed test': review_endpoint(self.admin, label='Refused', tested='key-refused'),

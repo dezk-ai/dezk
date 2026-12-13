@@ -1,5 +1,4 @@
 """ADR 0139: a holder of the SIZES capability assigns computer sizes; the host asks at boot."""
-from unittest.mock import patch
 from uuid import uuid4
 
 from django.core.exceptions import ValidationError

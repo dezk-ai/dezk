@@ -3,7 +3,6 @@ from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
-import os
 
 from workspaces.hostname_state import group_parts
 from testing.service_bootstrap_test_support import bootstrap_without_root

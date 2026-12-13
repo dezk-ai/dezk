@@ -10,8 +10,7 @@ from django.urls import reverse
 from workspaces.firecracker import ProviderDenied
 from workspaces.model_key_registry import ModelKeyRegistry, django_current_model_key, django_current_model_key_for
 from .test_model_endpoints import reachable_registry
-from .model_endpoints import (rebind_to_current_version, register_model_endpoint, revise_model_endpoint,
-                              selectable, stale_key_endpoints)
+from .model_endpoints import (register_model_endpoint, selectable)
 from .group_model_policy import current_group_model_policy, save_group_model_policy
 from .model_provider_keys import current_key, current_version, disable_key, key_binding, register_key
 from .models import Membership, ModelEndpoint, ModelKey, ModelProviderKey, Organization, Team, User

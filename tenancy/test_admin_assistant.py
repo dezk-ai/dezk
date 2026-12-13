@@ -9,7 +9,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from .admin_assistant import RETENTION, _context, answer, command, purge, say, view
+from .admin_assistant import _context, answer, command, say, view
 from .admin_command_service import confirm
 from .admin_command_service import MembershipPrincipal
 from .admin_commands import AdminCommandError, Failure, checked_call
@@ -171,7 +171,6 @@ class AdminAssistantTests(AdminAssistantFixture):
         AdminProposal.objects.update(state='pending', outcome=None, decided_at=None,
                                      created_at=timezone.now() - timedelta(minutes=20),
                                      expires_at=timezone.now() - timedelta(minutes=1))
-        from .admin_assistant import view
         states = [item['state'] for item in view(AdminConversation.objects.get(pk=result['conversation']))['proposals']]
         self.assertEqual(states, ['expired', 'closed'])
 

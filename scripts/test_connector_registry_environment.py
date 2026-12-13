@@ -29,7 +29,7 @@ class RegistryEnvironmentTests(SimpleTestCase):
                 alert = ({'socket': str(root / 'run/alerts/alerts.sock')}, 41, {'ALERT_NOTIFIER_UID': str(roles.registry)})
                 chain = fixture.ConnectorChain(experiment, model=model, admission_path=root / 'admission',
                     database=root / 'source.db', publisher_uid=roles.publisher, service_identities=roles,
-                    **({'alerts_uid': roles.registry, 'alert_prepare': lambda connectors: alert} if selected else {}))
+                    **({'alerts_uid': roles.registry, 'alert_prepare': lambda connectors, *, _alert=alert: _alert} if selected else {}))
                 source = ({'database_profile_fd': 37}, (37,)) if selected else ({}, ())
                 if selected:  # A log kept from an earlier start is narrowed too.
                     (root / 'registry-domain.log').write_bytes(b'earlier\n'); (root / 'registry-domain.log').chmod(0o644)

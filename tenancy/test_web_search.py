@@ -1,5 +1,4 @@
 """ADR 0080 amendment 2026-10-24: the company web search entry, its key, and the registry answer."""
-import base64
 import time
 from unittest import skipUnless
 from unittest.mock import patch
@@ -391,7 +390,6 @@ class WebSearchTests(_WebSearchFixture, TestCase):
 
 
     def test_validation_failure_and_later_off_preserve_the_working_key(self):
-        from workspaces.web_search_contract import SearchFailed
         original, _ = web_search.register_key(self.admin, KEY)
         before = web_search.entry(self.company.pk).updated_at
         for outcome in ('credential-expired', 'throttled', 'provider-failed'):

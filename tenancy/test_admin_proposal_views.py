@@ -1,7 +1,6 @@
 """ADR 0155: reviewing and confirming an assistant proposal in the website."""
 from unittest import mock
 
-from django.conf import settings
 from django.core import mail
 from django.db import transaction
 from django.test import Client, TestCase, override_settings
@@ -10,7 +9,6 @@ from django.urls import reverse
 from .admin_command_service import MembershipPrincipal, execute
 from .models import Membership, Organization, CohortInvitation, User
 from .role_authoring import replace_roles
-from .sign_in import AUTH_AT
 
 
 def invite(principal, email):

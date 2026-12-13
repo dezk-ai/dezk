@@ -19,10 +19,9 @@ from . import assistant_routines as routines
 from .admin_assistant import ROUTINE_INSTRUCTIONS, say
 from .admin_command_service import MembershipPrincipal
 from .admin_commands import AdminCommandError, Failure
-from .models import (AdminConversation, AdminProposal, AssistantRoutine, Membership,
-                     MembershipRoleChange, Organization, CohortInvitation, User)
+from .models import (AdminProposal, AssistantRoutine, Membership,
+                     Organization, CohortInvitation, User)
 from .role_authoring import replace_roles
-from .audit_sink import AuditUnavailable
 from .test_admin_assistant import AdminAssistantFixture, call
 from workspaces.test_alert_notifier import AlertPostgreSQLFixture
 

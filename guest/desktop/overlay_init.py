@@ -196,9 +196,9 @@ def _write_marker(path):
 def _require_directory(path, uid, gid, mode, *, create):
     try:
         details = path.lstat()
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
         if not create:
-            raise OverlayBootstrapError("workspace directory is missing")
+            raise OverlayBootstrapError("workspace directory is missing") from exc
         path.mkdir(mode=mode)
         os.chown(path, uid, gid)
         os.chmod(path, mode)
@@ -407,16 +407,16 @@ def prepare_workspace(path=WORKSPACE, *, owner_uid=0, owner_gid=0,
     initializing = False
     try:
         marker.lstat()
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
         if repair == REPAIR_MODE:
-            raise OverlayBootstrapError("repair requires an existing workspace layout")
+            raise OverlayBootstrapError("repair requires an existing workspace layout") from exc
         entries = list(path.iterdir())
         if any(entry.name != "lost+found" for entry in entries):
-            raise OverlayBootstrapError("unformatted workspace is not empty")
+            raise OverlayBootstrapError("unformatted workspace is not empty") from exc
         if entries:
             details = entries[0].lstat()
             if not stat.S_ISDIR(details.st_mode):
-                raise OverlayBootstrapError("lost+found is not a directory")
+                raise OverlayBootstrapError("lost+found is not a directory") from exc
         _write_marker(marker)
         initializing = True
     _read_marker(marker, owner_uid, owner_gid)

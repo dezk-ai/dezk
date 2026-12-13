@@ -33,10 +33,9 @@ from workspaces.firecracker import durable_json, ProviderDenied
 from scripts.fixture_helpers import HOST_MODEL_GATE
 from workspaces.host_model_gate_launch import protect_host_gate_profile
 from workspaces.async_host_gate import SelectedAsyncHostGate, gate_completion, gate_value
-from workspaces.model_broker import ModelBroker
 from workspaces.model_ledger_launch import (open_model_ledger,protect_worker_profile,
-    MODEL_ATTEMPT_TOKEN_BUDGET,MODEL_ATTEMPT_LIMIT)
-from workspaces.model_protocol import MAX_FRAME_BYTES, MAX_ROUNDS
+    MODEL_ATTEMPT_LIMIT)
+from workspaces.model_protocol import MAX_FRAME_BYTES
 from workspaces.node_bot_runtime import configured_model_session
 from workspaces.model_worker_state import worker_lease
 from workspaces.model_node_policy import configured_node_policy
@@ -306,7 +305,7 @@ async def run(config, guest_fd):
         if activity is not None:
             activity.assembled(assembly.transport)
         STARTUP.mark('worker_assembly_ready')
-        broker, profile = assembly.broker, assembly.profile
+        broker = assembly.broker
         existing_rounds = (ledger.records.round_count()[0]
                            if local_tools else 0)
         stage = 'guest-channel'

@@ -15,18 +15,18 @@ def boot_initial_desktop(store, owner, *, retry_guardian=False):
         command, previous = uuid4(), state['generation']
         try:
             return store.boot(owner, command, previous)
-        except GuardianReadinessUnavailable:
+        except GuardianReadinessUnavailable as exc:
             if not retry_guardian:
                 raise
             failed = store.inspect(owner)
             if (failed['state'] != 'starting' or failed['generation'] != previous + 1
                     or failed.get('last_command') != str(command)
                     or failed.get('boot_mode', 'desktop') != 'desktop'):
-                raise ProviderDenied('Failed demo boot ownership is uncertain.')
+                raise ProviderDenied('Failed demo boot ownership is uncertain.') from exc
             store.stop(owner, failed['generation'])
             state = store.inspect(owner)
             if (state['state'] != 'stopped'
                     or not store.backend.retirement_confirmed(state, failed['generation'])):
-                raise ProviderDenied('Failed demo boot retirement remains unconfirmed.')
+                raise ProviderDenied('Failed demo boot retirement remains unconfirmed.') from exc
             if attempt == 1:
                 raise

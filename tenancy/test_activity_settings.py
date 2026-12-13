@@ -7,10 +7,8 @@ from django.db import transaction
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from .activity_settings import NOT_SHARED, SHARED, notice, set_presence, set_retention, shared_fields
-from .capabilities import ROLE_CAPABILITIES
-from .capability_contract import Capability as C
-from .models import ActivitySettingChange, Membership, MembershipRoleChange, Organization, User
+from .activity_settings import set_presence, set_retention
+from .models import ActivitySettingChange, Membership, Organization, User
 from .role_authoring import replace_roles, set_roles
 
 

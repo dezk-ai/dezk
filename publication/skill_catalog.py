@@ -15,9 +15,9 @@ from tenancy.models import Membership, PlatformSkill, TenantSkillRevision
 from tenancy.teams import active_team_ids, audience_admits
 from workspaces.errors import ProviderDenied
 from workspaces.skill_catalog_contract import (ASSISTANT_ONLY_SKILLS, PRODUCT_HELP_GUIDES, PublishedSkillRevision,
-                                              PLATFORM_GUIDE_NAME, PLATFORM_GUIDE_TEXT_LIMIT, read_only_states)
+                                              read_only_states)
 from workspaces.skill_catalog_snapshot import PROFILE
-from .skill_guides import _verified_profile, guide_record, platform_guide
+from .skill_guides import _verified_profile, platform_guide
 
 SHA256 = re.compile(r'[0-9a-f]{64}\Z')
 

@@ -7,7 +7,7 @@ This fixture does not qualify a production scheduler or compute renewal.
 import hashlib
 import json
 import logging
-import os
+import os  # noqa: F401  # patched by workspaces/test_chat_recovery.py
 import socket
 import sys
 import threading

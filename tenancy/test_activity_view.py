@@ -7,7 +7,6 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from .activity_view import presence_state
 from .models import Membership, Organization, User
 from .role_authoring import replace_roles
 from .sign_in import AUTH_SEEN

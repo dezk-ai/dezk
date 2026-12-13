@@ -29,7 +29,7 @@ from workspaces.firecracker import ProviderDenied
 from workspaces.model_endpoint_transport import select_endpoint_profile
 
 from . import announcements
-from .admin_assistant import _context, say
+from .admin_assistant import say
 from .admin_command_service import confirm
 from .admin_commands import AdminCommandError, Failure
 from .admin_round_client import TOO_LONG, ServiceModelRound

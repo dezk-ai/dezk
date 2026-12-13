@@ -158,7 +158,6 @@ class PublicationLockOrderTests(TestCase):
     publish = NodeAuthorityAssemblyTests.publish
 
     def locked(self, call):
-        from contextlib import contextmanager
         from unittest.mock import patch
         from django.db.models.query import QuerySet
         order, original = [], QuerySet.select_for_update

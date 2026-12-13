@@ -42,8 +42,8 @@ INSTRUCTIONS_LIMIT = 4000
 def _uuid(value):
     try:
         return UUID(str(value))
-    except ValueError:
-        raise Http404
+    except ValueError as exc:
+        raise Http404 from exc
 
 
 def _viewer(request):
@@ -77,8 +77,8 @@ def visible_room(member, pk, *, lock=False):
         rooms = rooms.select_for_update()
     try:
         room = rooms.get(pk=_uuid(pk))
-    except Room.DoesNotExist:
-        raise Http404
+    except Room.DoesNotExist as exc:
+        raise Http404 from exc
     if room.visibility != Room.Visibility.COMPANY and not is_member(room, member):
         raise Http404
     return room
@@ -277,8 +277,8 @@ def invite_bot(member, room, owner, bot=None):
             raise ValidationError('Only an agent\'s owner can add it to a room. Ask them instead.')
         try:
             bot = UUID(str(bot))
-        except ValueError:
-            raise ValidationError('Choose one of your agents.')
+        except ValueError as exc:
+            raise ValidationError('Choose one of your agents.') from exc
         if room.bots.filter(bot=bot, state=RoomBot.State.ACCEPTED).exists():
             raise ValidationError('That agent is already in this room.')
         # A waiting invitation for this owner is answered by the bot they add.
@@ -295,8 +295,8 @@ def invite_bot(member, room, owner, bot=None):
 def _invitation(owner, room, pk):
     try:
         return room.bots.select_for_update().get(pk=_uuid(pk), owner=owner, state=RoomBot.State.INVITED)
-    except RoomBot.DoesNotExist:
-        raise Http404
+    except RoomBot.DoesNotExist as exc:
+        raise Http404 from exc
 
 
 def accept_bot(owner, room, pk, bot):
@@ -306,8 +306,8 @@ def accept_bot(owner, room, pk, bot):
     invitation = _invitation(owner, room, pk)
     try:
         bot = UUID(str(bot))
-    except ValueError:
-        raise ValidationError('Choose one of your agents.')
+    except ValueError as exc:
+        raise ValidationError('Choose one of your agents.') from exc
     if room.bots.filter(bot=bot, state=RoomBot.State.ACCEPTED).exists():
         raise ValidationError('That agent is already in this room.')
     invitation.bot = bot
@@ -329,8 +329,8 @@ def remove_bot(owner, room, pk):
     """The owner takes their accepted bot out of the room."""
     try:
         participant = room.bots.select_for_update().get(pk=_uuid(pk), owner=owner, state=RoomBot.State.ACCEPTED)
-    except RoomBot.DoesNotExist:
-        raise Http404
+    except RoomBot.DoesNotExist as exc:
+        raise Http404 from exc
     participant.state = RoomBot.State.REMOVED
     participant.decided_at = timezone.now()
     participant.save(update_fields=['state', 'decided_at'])
@@ -412,8 +412,8 @@ def set_profile(owner, room, pk, families, available):
     waits for the owner's review; the agent's notes alone do not make it wait."""
     try:
         participant = room.bots.select_for_update().get(pk=_uuid(pk), owner=owner, state=RoomBot.State.ACCEPTED)
-    except RoomBot.DoesNotExist:
-        raise Http404
+    except RoomBot.DoesNotExist as exc:
+        raise Http404 from exc
     offered = {item['value'] for item in available}
     chosen = []
     for family in families:

@@ -5,9 +5,8 @@ from django.urls import reverse
 from .test_model_endpoints import reachable_registry
 from .models import Membership, Organization, User, ModelProviderKey, ModelEndpoint
 from .model_provider_keys import current_key
-from .model_endpoints import selectable, endpoint_answer
+from .model_endpoints import selectable
 from .membership_test_fixtures import assign_roles, cutover_roles
-from workspaces.model_endpoint import endpoint_checked
 
 
 @override_settings(MODEL_PROVIDER_KEYS_ENABLED=True, MODEL_PROVIDER_CUSTODY_SOCKET='/synthetic/custody')

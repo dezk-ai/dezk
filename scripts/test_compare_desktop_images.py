@@ -5,14 +5,13 @@ The tests build two small trees as an ordinary user and never touch a real image
 import io
 import json
 import marshal
-import os
 from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from django.test import SimpleTestCase
 
-from scripts.compare_desktop_images import classify, compare, inventory, main
+from scripts.compare_desktop_images import compare, inventory, main
 
 
 class CompareDesktopImagesTests(SimpleTestCase):

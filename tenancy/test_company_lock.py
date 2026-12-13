@@ -2,12 +2,11 @@
 from datetime import timedelta
 
 from django.test import RequestFactory, TestCase, override_settings
-from django.urls import reverse
 from django.utils import timezone
 
 from workspaces.models import Workspace
 
-from .company_lock import lock, unlock
+from .company_lock import lock
 from .enrollment import EnrollmentDenied, accept_password_invitation, issue_invitation
 from .models import SIGN_IN_PASSWORD_TOTP, Membership, Organization, User
 from .operator_actions import ConsoleDenied

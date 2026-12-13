@@ -10,7 +10,6 @@ This is a measurement. It is not a limit and it does not change any query.
 """
 import collections
 import contextvars
-import os
 import sys
 import threading
 import time

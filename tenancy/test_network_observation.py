@@ -10,8 +10,8 @@ from django.utils import timezone
 from .hostname_policy import create_hostname_policy
 from .models import HostnamePolicyDocument, Membership, NetworkPolicyObservation, Organization, Team, User
 from .network_observation import (
-    OBSERVATION_DAYS, candidate_digest, current_observation, enforce_observation,
-    expire_observations, start_observation, withdraw_observation,
+    OBSERVATION_DAYS, current_observation, enforce_observation,
+    start_observation, withdraw_observation,
 )
 
 

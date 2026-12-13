@@ -56,7 +56,7 @@ def _description(files):
         if end is not None:
             head, body = '\n'.join(lines[1:end]), '\n'.join(lines[end + 1:])
             try:
-                values = yaml.load(head, Loader=Loader) if len(head.encode()) <= 8192 else None
+                values = yaml.load(head, Loader=Loader) if len(head.encode()) <= 8192 else None  # noqa: S506  # SafeLoader subclass disallowing aliases
             except yaml.YAMLError:
                 # Not valid YAML: read it line by line, as before.
                 values = {}

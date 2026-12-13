@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from typing import Protocol
 
-from workspaces.env import CONTROL_PLANE_ENVIRONMENT, strip_control_plane_environment
+from workspaces.env import CONTROL_PLANE_ENVIRONMENT, strip_control_plane_environment  # noqa: F401  # re-exported for callers
 from workspaces.errors import ProviderDenied
 
 MAX_UID = 2**32 - 1

@@ -9,7 +9,6 @@ _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)
 from control_plane import dezk_env  # noqa: E402
 import http.server
 import json
-import select
 import socket
 import struct
 import threading

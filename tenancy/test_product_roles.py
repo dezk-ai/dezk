@@ -1,15 +1,14 @@
 """Behavioral product-role, reviewed migration, and metadata-only reader checks."""
 from datetime import timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.test import override_settings
 from django.utils import timezone
-from workspaces.chat_service import ChatCoordinator
 from workspaces.firecracker import ProviderDenied
 from .capability_contract import Capability as C
 from .capabilities import capabilities
-from .models import Membership, Organization, Team
+from .models import Membership, Organization
 from .role_authoring import replace_roles, set_roles
 from .skill_test_fixtures import SkillCatalogFixture
 from .test_model_endpoints import LLAMA

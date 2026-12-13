@@ -314,9 +314,9 @@ class IdleWakeQueryTests(TestCase):
             clock = Clock()
             companies = tuple(str(uuid4()) for _ in range(count))
             publish = mock.Mock(side_effect=lambda tenants, full: ({tenant: None for tenant in tenants}, {}))
-            loop = PublicationLoop(lambda: companies, publish, wall=clock.wall,
+            loop = PublicationLoop(lambda *, _companies=companies: _companies, publish, wall=clock.wall,
                                    wake=Wake(clock) if connection.vendor == "postgresql" else None,
-                                   monotonic=lambda: clock.seconds, sleep=clock.sleep)
+                                   monotonic=lambda *, _clock=clock: _clock.seconds, sleep=clock.sleep)
             loop.step()
             publish.reset_mock()
             clock.seconds = 1

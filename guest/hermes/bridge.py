@@ -837,7 +837,7 @@ class TurnBridge:
                 send_frame('error', reason='run-failed')
                 _, final = receive('ack', {'next_offset'})
                 if final is None:
-                    raise HostProtocolError('Host did not end the failed room skill run.')
+                    raise HostProtocolError('Host did not end the failed room skill run.') from error
                 return final
             encoded = json.dumps(output, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
             send_frame('output', transfer=transfer, size=len(encoded), sha256=hashlib.sha256(encoded).hexdigest())

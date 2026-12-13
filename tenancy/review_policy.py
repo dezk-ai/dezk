@@ -15,7 +15,7 @@ from .groups import administrator
 from workspaces.review_modes import REVIEW_CLASSES, REVIEW_MODES
 
 from .models import Membership, Organization, ReviewPolicy, Team
-from .review_model import current_review_model_selection, selected_review_endpoint
+from .review_model import selected_review_endpoint
 
 # Without a company baseline every class keeps the platform's required review,
 # once a review model is selected (ADR 0083 amendment, 2026-10-02).

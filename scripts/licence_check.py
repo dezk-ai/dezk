@@ -23,7 +23,6 @@ import argparse
 import json
 from pathlib import Path
 import re
-import sys
 import zipfile
 from email.parser import HeaderParser
 

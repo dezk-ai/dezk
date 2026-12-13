@@ -132,8 +132,8 @@ def people_reset_computer(request):
                 return _people_notice(request, reason)
             workspace = Workspace.objects.filter(subject=target).exclude(
                 observed_state=Workspace.State.DELETED).first()
-    except (ValueError, Membership.DoesNotExist):
-        raise Http404
+    except (ValueError, Membership.DoesNotExist) as exc:
+        raise Http404 from exc
     except ValidationError as exc:
         return _people_notice(request, '; '.join(exc.messages))
     if workspace is None:

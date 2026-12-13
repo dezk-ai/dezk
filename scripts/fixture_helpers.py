@@ -194,7 +194,6 @@ def worker_failure_line(code, result):
     private to the run. This line names the exception type, the stage and the deepest code
     location (file, function, line), each checked against a closed shape; it never names the
     failure message, an argument or provider output."""
-    import logging
     failure = result.get('failure')
     stage = result.get('failure_stage')
     frames = result.get('failure_frames')

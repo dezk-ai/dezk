@@ -2,11 +2,7 @@
 import re
 import uuid
 
-from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
-from django.db import models, router, transaction
-from django.db.models.functions import Now
-from django.utils import timezone
 
 
 LABEL_CHARACTERS = re.compile(r'[^A-Za-z0-9._-]')

@@ -47,8 +47,8 @@ def main():
             assert "Seccomp:\t2" in status
             assert os.readlink(f"/proc/{pid}/ns/net") != os.readlink("/proc/self/ns/net")
             assert (backend.cgroup(state) / "memory.max").read_text().strip() == "536870912"
-            require_denial(lambda: store.boot(Owner(
-                owners[(index + 1) % 3].tenant, owners[(index + 1) % 3].subject, owner.workspace), uuid4(), state["generation"]))
+            require_denial(lambda *, _index=index, _owner=owner, _state=state: store.boot(Owner(
+                owners[(_index + 1) % 3].tenant, owners[(_index + 1) % 3].subject, _owner.workspace), uuid4(), _state["generation"]))
             # A new controller has no saved Popen/PID state. It must fence by generation.
             replacement_backend = JailerBackend(args.root, args.artifacts)
             replacement = LocalWorkspaceStore(args.root, replacement_backend)
@@ -57,7 +57,7 @@ def main():
             backend.processes[backend.jail_id(state)].wait(timeout=5)
             backend.processes[backend.jail_id(state)].stdin.close()
             second = store.boot(owner, uuid4(), stopped["generation"])
-            require_denial(lambda: store.stop(owner, state["generation"]))
+            require_denial(lambda *, _owner=owner, _state=state: store.stop(_owner, _state["generation"]))
             assert backend.running(second)
             marker = f"disk-read-{uuid4()}"
             shell_check(backend, second,

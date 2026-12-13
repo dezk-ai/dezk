@@ -7,13 +7,11 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from workspaces.hostname_policy import FINDING_CLASSES
 
 from .egress_requests import propose
 from .hostname_policy import create_hostname_policy, current_hostname_policy
 from .models import EgressAccessRequest, HostnamePolicyDocument, Membership, Organization, PolicyTeamMembership, Team, User
 from .membership_test_fixtures import assign_roles
-from .network_view import EGRESS_DELTA_LIMIT, egress_request_rows
 
 NOW = datetime(2026, 10, 1, 12, 0, tzinfo=UTC)
 

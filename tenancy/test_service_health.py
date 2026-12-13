@@ -2,12 +2,11 @@
 from unittest.mock import patch
 
 from django.db import connection
-from django.test import Client, TestCase
+from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from .models import User
-from .sign_in import AUTH_SEEN
 
 
 class ServiceHealthTests(TestCase):

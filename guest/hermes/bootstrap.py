@@ -14,7 +14,7 @@ import time
 from . import turn_scope
 from .bridge import MODEL_LABEL
 # ADR 0230 slice 10: local MCP servers run on Hermes's own MCP client.
-from .local_mcp import CONFIG_PATH as MCP_CONFIG_PATH, LocalMCPManager
+from .local_mcp import CONFIG_PATH as MCP_CONFIG_PATH, LocalMCPManager  # noqa: F401  # re-exported for tool_runner
 from .protocol import MCP_TOOL_DECLARATIONS, MCP_TOOL_NAMES, ROUTE_PROXY, MCP_APPROVAL_SECONDS, MCP_APPROVAL_WAITING
 # ADR 0230 slice 7: Hermes's memory store keeps the budgets the notes had.
 from .workspace_notes import NOTES_BUDGET, PROFILE_BUDGET

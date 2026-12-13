@@ -78,7 +78,7 @@ class DriverCostTests(test_renewals.BatchFixture, TestCase):
                 if wait_for_catalog:
                     local = LocalSkillCatalogPublication()
                     publisher.config.update(skill_catalog_profile='desktop-v1', audit_socket='/test-audit')
-                    def call(target, request):
+                    def call(target, request, *, _local=local):
                         action = request['action']
                         if action in ('schedule.standing', 'room.standing', 'skill_catalog.subject_refs'):
                             return []
@@ -87,18 +87,18 @@ class DriverCostTests(test_renewals.BatchFixture, TestCase):
                         if action == 'retention.expire':
                             return {'available': False}
                         if action in ('skill_catalog.commit', 'skill_catalog.confirm'):
-                            return getattr(local, action.split('.')[1])(request['token'])
+                            return getattr(_local, action.split('.')[1])(request['token'])
                         if action == 'skill_catalog.begin':
-                            return local.begin(**{key: value for key, value in request.items() if key != 'action'})
+                            return _local.begin(**{key: value for key, value in request.items() if key != 'action'})
                         raise AssertionError(action)
                     publisher.call = call
                 if wait_for_catalog:
                     original_call = publisher.call
-                    def delayed_call(target, request):
+                    def delayed_call(target, request, *, _original_call=original_call):
                         # Real RPCs take time, so company and subject clocks differ.
                         self.seconds += .007
                         self.now += timedelta(seconds=.007)
-                        return original_call(target, request)
+                        return _original_call(target, request)
                     publisher.call = delayed_call
                 publisher.node_poll_cache = NodePollCache(networks[0].binding.node, world.pk)
                 # All companies in this world use its one assigned node.
@@ -140,11 +140,11 @@ class DriverCostTests(test_renewals.BatchFixture, TestCase):
                     loop.read_at = self.seconds + 60
                 stages = collections.Counter()
                 post_work_reads = [0]
-                def count(execute, sql, params, many, context):
+                def count(execute, sql, params, many, context, *, _stages=stages, _post_work_reads=post_work_reads):
                     label = query_volume.label.get()
-                    stages[label] += 1
+                    _stages[label] += 1
                     if label == 'publisher:ready' and sql.lstrip().upper().startswith('SELECT') and 'publication_authoritychange' in sql:
-                        post_work_reads[0] += 1
+                        _post_work_reads[0] += 1
                     return execute(sql, params, many, context)
                 reads = mock.Mock(wraps=publisher.fingerprint_sweep.reader)
                 publisher.fingerprint_sweep.reader = reads

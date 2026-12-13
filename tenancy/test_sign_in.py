@@ -18,9 +18,9 @@ from django.urls import reverse
 
 from testing.edition_test_support import open_edition
 from workspaces.extensions import NOT_OFFERED
-from .models import (DesktopSignInCode, Membership, Organization, SignInFailure, User)
+from .models import (Membership, Organization, SignInFailure, User)
 from .sign_in import (AUTH_AT, AUTH_SEEN, USERNAME_FAILURES,
-                      client_address, session_is_current, username_digest)
+                      client_address)
 
 PASSWORD = 'correct horse battery staple'
 

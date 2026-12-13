@@ -406,7 +406,7 @@ def restriction_pending(authority):
 def _tombstone(enrollment, reason, now):
     if enrollment.revoked_at is not None:
         return enrollment
-    record = reserve_authority_change(organization_id=enrollment.membership.organization_id,
+    reserve_authority_change(organization_id=enrollment.membership.organization_id,
         kind=AuthorityRecord.Kind.RESTRICTION,
         payload={'operation': 'desktop-revoke', 'session_digest': enrollment.session_digest, 'reason': reason})
     enrollment.revoked_at, enrollment.valid_until = now, now

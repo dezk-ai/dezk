@@ -25,7 +25,7 @@ from .browser_automation import newest_profile
 from .computer_features import (apps_enabled as inbound_apps_enabled, disable_inbound_apps, enable_inbound_apps,
                                 ready as device_files_ready)
 from .edition_features import hidden_security_cards, require_page_action, snapshot as feature_snapshot, table as feature_table
-from .models import Membership, Organization, SignInPolicyChange
+from .models import Membership, SignInPolicyChange
 from .sign_in import method_of
 from .bootstrap_view import offered_slots
 from .capability_contract import Capability as C

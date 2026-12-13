@@ -6,16 +6,11 @@ registration of ADR 0075 migrated into the catalog as the `gitlab` label,
 whose rows answer nothing since the adapter was removed (ADR 0128); a
 loopback or private origin is refused for the `mcp` kind.
 """
-import base64
 from datetime import timedelta
-from pathlib import Path
-import tempfile
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.core.exceptions import ValidationError
-from django.test import override_settings
-from django.urls import reverse
 from django.utils import timezone
 
 from workspaces.connector_endpoint_registry import (ConnectorEndpointRegistry, django_current_connector_endpoint,

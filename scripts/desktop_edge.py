@@ -5,7 +5,6 @@ modules and forwards shell HTTP only, never desktop WebSocket frames to Django.
 """
 import json
 import logging
-import os
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -344,8 +343,8 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
             if (part_download or published_file) and upstream.status == 200:
                 try:
                     size = int(upstream.headers['Content-Length'])
-                except (KeyError, ValueError):
-                    raise web.HTTPBadGateway()
+                except (KeyError, ValueError) as exc:
+                    raise web.HTTPBadGateway() from exc
                 disposition = upstream.headers.get('Content-Disposition', '').lower()
                 if (size < 1 or size > (PUBLISHED_FILE_RESPONSE_LIMIT if published_file else routes.download_limit)
                         or not (disposition == 'attachment' if published_file else disposition.startswith('attachment;'))):

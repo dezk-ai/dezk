@@ -156,7 +156,7 @@ def offered(assistant=False):
     rows = {}
     for entry in entries(assistant):
         newest = PlatformSkill.objects.filter(name=entry['name']).order_by('-revision').first()
-        if _news(entry, newest, lambda: _hub_facts(entry)):
+        if _news(entry, newest, lambda *, _entry=entry: _hub_facts(_entry)):
             rows[entry['name']] = {'scope': 'platform', 'id': '', 'hub': True, 'name': entry['name'],
                                    'revision': 1 if newest is None else newest.revision + 1,
                                    'description': entry['description'][:200]}

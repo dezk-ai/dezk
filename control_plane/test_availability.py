@@ -117,8 +117,8 @@ class AvailabilityHttpTests(SimpleTestCase):
                 try:
                     connection.run('SELECT 1 FOR UPDATE', Status.INTRANS)
                     raise wrapped(psycopg.errors.DeadlockDetected())
-                except DatabaseError:
-                    raise UpdateError
+                except DatabaseError as exc:
+                    raise UpdateError from exc
             return run
         written = ('UPDATE "django_session" SET', Status.INTRANS)
         for side_effect, status in ((wrapped(psycopg.errors.ConnectionFailure()), 503), (after_statement, 500),

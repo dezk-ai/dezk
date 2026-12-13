@@ -228,7 +228,7 @@ def inspect_grants(connection, role):
         tables = cursor.fetchall()
         if {row[1] for row in tables} != set(rules):
             raise ValueError('An application table is missing from public.')
-        for oid, name, kind, owned in tables:
+        for _oid, _name, kind, owned in tables:
             if kind not in ('r', 'p') or owned:
                 raise ValueError('The runtime role owns an application object or its kind is invalid.')
         # Column rights and their grant options can exceed table rights.

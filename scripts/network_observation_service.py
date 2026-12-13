@@ -7,7 +7,6 @@ web account) and expires rows past the thirty-day retention at most hourly.
 The socket is placed where the reader's group reaches it.
 """
 import argparse
-from contextlib import ExitStack
 import os
 import signal
 from pathlib import Path

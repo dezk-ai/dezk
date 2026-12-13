@@ -1,5 +1,4 @@
 import hashlib
-import json
 from types import SimpleNamespace
 from unittest import skipUnless
 from unittest.mock import patch

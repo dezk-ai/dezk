@@ -121,8 +121,8 @@ def people_computer_size(request):
             try:
                 target = Membership.objects.select_for_update().get(
                     pk=UUID(str(request.POST.get('membership', ''))), organization=actor.organization)
-            except (ValueError, Membership.DoesNotExist):
-                raise Http404
+            except (ValueError, Membership.DoesNotExist) as exc:
+                raise Http404 from exc
             changed = set_member_size(actor, target, size)
     except ValidationError as exc:
         return _done(request, '; '.join(exc.messages))

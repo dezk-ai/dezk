@@ -254,7 +254,7 @@ class CommunityUpgradeTests(SimpleTestCase):
             return SimpleNamespace(returncode=1 if step in broken else 0, stdout=out.encode() if binary else out,
                                    stderr=error.encode() if binary else error)
         guard = SimpleNamespace(configuration=lambda rule: {}, configuration_check=lambda value: {})
-        record = community.Journal.record
+        original_record = community.Journal.record
         original_unlink = Path.unlink
 
         def unlink(path, *args, **kwargs):
@@ -284,7 +284,7 @@ class CommunityUpgradeTests(SimpleTestCase):
                 raise OSError(28, 'No space left on device')
             if (step, outcome) == ('activate', 'succeeded') and 'activation journal' in broken:
                 raise OSError(28, 'No space left on device')
-            result = record(self, step, outcome, **detail)
+            result = original_record(self, step, outcome, **detail)
             if (step, outcome) == ('activate', 'succeeded'):
                 live['activated'] = True
             if (step, outcome) == ('activate', 'succeeded') and 'commit signal' in broken:
@@ -542,7 +542,7 @@ class CommunityUpgradeTests(SimpleTestCase):
             for active in ('active', 'inactive'):
                 (kept / 'manifest').write_text(f'unit\t{timer}\t{enabled}\t{active}\n')
                 actions = []
-                def systemctl(argv, **kwargs):
+                def systemctl(argv, actions=actions, **kwargs):
                     self.assertNotEqual(kwargs.get('check'), False)
                     actions.append(argv[1])
                 restore = upgrade('expiry-state')
@@ -809,7 +809,6 @@ class CommunityUpgradeTests(SimpleTestCase):
             with self.subTest(listing=listing):
                 self.assertEqual((result.returncode, result.stdout.splitlines()), (status, output), result.stderr)
         # Community release hardening (owner, 2026-12-01). Each check below runs before the first package or host change.
-        import shutil
         prelude = ('set -euo pipefail\nlog() { echo "log: $*"; }\nfail() { echo "fail: $*" >&2; exit 1; }\n'
                    + installer[installer.index('BUNDLE_NAMES='):installer.index('\n', installer.index('BUNDLE_NAMES='))] + '\n')
 
