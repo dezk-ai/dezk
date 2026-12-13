@@ -614,7 +614,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       let previewWorklet: AudioWorkletNode | null = null;
       let previewHandler: ((msg: any) => void) | null = null;
       let previewSessionId = 0, previewSeq = 0, pendingPreviewId = 0;
-      let previewInFlight = false, previewForPause = false, previewPauseCheckedAt = 0, lastPreviewAt = 0;
+      let previewInFlight = false, previewForPause = false, previewPauseCheckedAt = 0, previewRequestSpeechAt = 0, lastPreviewAt = 0;
       let previewClosed = false;
       const cleanupPreview = () => {
         if (previewClosed) return;
@@ -636,10 +636,11 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         if (previewClosed || !previewWorker || previewInFlight) return;
         previewInFlight = true;
         previewForPause = forPause;
+        previewRequestSpeechAt = loud;
         lastPreviewAt = now;
         if (forPause) previewPauseCheckedAt = loud;
         pendingPreviewId = ++previewSeq;
-        previewWorker.worker.postMessage({type: 'capture-preview', sessionId: previewSessionId, requestId: pendingPreviewId});
+        previewWorker.worker.postMessage({type: 'capture-preview', sessionId: previewSessionId, requestId: pendingPreviewId, forPause});
       };
       // Only attach when no other monitor owns the shared worker; dezk-vad-capture (vad-worklet.ts) resamples the
       // default-rate AudioContext to 16 kHz via boxcar integration, matching voice-wake.ts and voice-barge.ts.
@@ -664,11 +665,13 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
                 if (msg.sessionId !== undefined && msg.sessionId !== previewSessionId) return;
                 if (msg.requestId !== undefined && msg.requestId !== pendingPreviewId) return;
                 const wasPauseCheck = previewForPause;
+                const speechAtRequest = previewRequestSpeechAt;
                 previewInFlight = false;
                 previewForPause = false;
                 const preview = (msg.text || '').trim();
                 if (preview) setState(current => current.phase === 'recording' ? {...current, preview} : current);
-                if (wasPauseCheck && heard && Date.now() - loud >= EARLY_PAUSE_MS && looksCompleteUtterance(preview)) {
+                if (wasPauseCheck && !msg.resumed && heard && loud === speechAtRequest
+                    && Date.now() - loud >= EARLY_PAUSE_MS && looksCompleteUtterance(preview)) {
                   stop();
                 }
               };
