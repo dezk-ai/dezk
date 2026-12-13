@@ -8,11 +8,8 @@ from django.db import models, router, transaction
 from django.db.models.functions import Now
 from django.utils import timezone
 
-from ._helpers import connection_label, everyone_audience
+from ._helpers import LABEL_CHARACTERS, connection_label, everyone_audience
 from . import Membership, Organization, User
-
-
-LABEL_CHARACTERS = re.compile(r'[^A-Za-z0-9._-]')
 
 
 class ConnectorGrant(models.Model):

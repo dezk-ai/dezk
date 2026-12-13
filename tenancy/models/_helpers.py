@@ -9,6 +9,9 @@ from django.db.models.functions import Now
 from django.utils import timezone
 
 
+LABEL_CHARACTERS = re.compile(r'[^A-Za-z0-9._-]')
+
+
 def _canonical_uuid_list(value, label, *, required=False):
     if (not isinstance(value, list) or required and not value
             or any(not isinstance(item, str) for item in value)
@@ -34,6 +37,7 @@ def connection_label(value):
 
 def default_model_key(organization, provider, created_by=None):
     """ADR 0199: the provider's default named key, created on first use."""
+    from . import ModelKey, ModelProviderKey
     named = ModelKey.objects.filter(organization=organization, provider=provider, default=True).first()
     if named is not None:
         return named
@@ -52,6 +56,7 @@ def _is_uuid(value):
 
 
 def everyone_audience():
+    from .connectors import Connector
     return Connector.EVERYONE
 
 
