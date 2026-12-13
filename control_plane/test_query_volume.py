@@ -1,10 +1,8 @@
 """Control-plane queries are counted per caller label."""
-from types import SimpleNamespace
 
-from django.test import RequestFactory, TestCase
+from django.test import TestCase
 
 from tenancy.models import Organization
-from workspaces.service_rpc import _label_queries
 
 from . import query_volume
 

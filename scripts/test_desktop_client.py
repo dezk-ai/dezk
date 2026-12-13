@@ -25,13 +25,13 @@ with sync_playwright() as playwright:
         page.clock.install()
         attempts = []
 
-        def route(request):
+        def route(request, *, _attempts=attempts, _ready_after=ready_after):
             path = request.request.url
             if path.endswith('/authorize'):
                 request.fulfill(json={'csrf': 'published', 'eligibility_pending': True})
             elif path.endswith('/ticket'):
-                attempts.append(1)
-                if len(attempts) <= ready_after:
+                _attempts.append(1)
+                if len(_attempts) <= _ready_after:
                     request.fulfill(status=503)
                 else:
                     request.fulfill(json={'expires_in': 30})

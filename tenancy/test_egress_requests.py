@@ -8,14 +8,13 @@ from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import TestCase, TransactionTestCase
 
-from workspaces.hostname_policy import compile_policy, decide, decide_address
+from workspaces.hostname_policy import compile_policy, decide_address
 
 from . import egress_requests
-from workspaces.hostname_policy import FINDING_CLASSES
 
 from .egress_requests import (
     CEILING_MESSAGES,
-    EgressRefused, approve, ceiling_refusal, expire, grant_delta, list_for_subject, parse_destination, propose,
+    EgressRefused, approve, ceiling_refusal, expire, list_for_subject, parse_destination, propose,
     reject,
 )
 from .hostname_policy import create_hostname_policy, current_hostname_policy, generation_policy_source

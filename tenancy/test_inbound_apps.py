@@ -831,10 +831,6 @@ class InboundAppTests(TestCase):
         self.assertEqual((self.published[-1]['visibility'], self.published[-1]['revision']), ('public', 3))
         # Owner, 2026-11-11: off by default, a public app carries no standing wake. When the company
         # allows it, the record carries one, the next cycle keeps it, and turning it off ends it.
-        from publication.models import DesktopEligibility
-        from types import SimpleNamespace
-        from workspaces.extensions import run
-        from .company_controls import apply, preview
         self.assertEqual(self.published[-1]['wake'], '')
         self.public_link_control_checks(visibility, member_app)
         # The owner shares it with several of their own groups, each to view or to edit,
@@ -886,7 +882,6 @@ class InboundAppTests(TestCase):
         self.assertEqual(access_of(visit(str(member_app.pk)).json()), 'edit')
         opened = visit(str(member_app.pk)).json()
         self.assertTrue(opened['path'].startswith(f'/{self.company.pk}/{member_app.app_id}/~'))
-        from workspaces.app_contract import visit_digest
         code = opened['path'].rstrip('/').rsplit('~', 1)[1]
         admitted = self.registry.visit(visit_digest(code), str(member_app.pk))
         self.assertEqual((admitted['member'], admitted['name'], admitted['owner']), (str(other.pk), 'apps-carol', False))

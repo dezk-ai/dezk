@@ -88,5 +88,5 @@ if __name__ == '__main__':
     except (ValueError, OSError) as exc:
         # One bounded refusal, not a traceback; nothing was summarized.
         print(json.dumps({'refused': str(exc)[:300]}, ensure_ascii=False, separators=(',', ':')))
-        raise SystemExit(2)
+        raise SystemExit(2) from None
     print(json.dumps(result, ensure_ascii=False, separators=(',', ':')))

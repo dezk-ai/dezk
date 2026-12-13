@@ -7,7 +7,7 @@ from unittest import mock
 from testing.edition_test_support import operator_history
 
 from .models import Membership, MembershipRoleChange, User
-from .roles import checked_roles, role_query
+from .roles import role_query
 from .role_authoring import replace_roles, set_roles
 from .skill_test_fixtures import SkillCatalogFixture
 

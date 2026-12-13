@@ -1,16 +1,15 @@
 """Checked memory polls, observed invalidations and database fallback under ADR 0162."""
 from dataclasses import replace
 from datetime import timedelta
-import threading
 from unittest import mock
 from uuid import uuid4
 
-from django.db import IntegrityError, OperationalError, transaction
+from django.db import OperationalError, transaction
 from django.test import SimpleTestCase, TestCase
 
 from workspaces.firecracker import ProviderDenied
-from workspaces.node_authority import NodeAuthorityBinding, NodeAuthorityDocument, SessionEligibility, SubjectAuthority
-from .authority_changes import Change, ChangeBatch
+from workspaces.node_authority import NodeAuthorityBinding, NodeAuthorityDocument
+from .authority_changes import ChangeBatch
 from .models import AuthorityRecord, DesktopEligibility
 from .node_authority import NodePublicationService
 from .node_poll import NodePollCache

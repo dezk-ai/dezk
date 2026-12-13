@@ -4,7 +4,6 @@ These present catalog evidence. They do not grant tools or permissions.
 """
 import json
 from pathlib import Path
-from urllib.parse import urlencode
 
 from workspaces.skill_catalog_contract import ASSISTANT_ONLY_SKILLS, read_only_skills, read_only_states
 from .capability_contract import Capability as C
@@ -21,7 +20,6 @@ from django.views.decorators.http import require_http_methods
 
 from . import skill_hub_pull
 from .tenant_skills import published_for_subject
-from .connector_endpoints import ENDPOINT_ROLES
 from .models import PlatformSkill, Team, TenantSkillRevision
 from .views import selected
 from workspaces.errors import ProviderDenied

@@ -42,7 +42,7 @@ class SweepTests(SimpleTestCase):
 
 
     def test_company_phases_spread_one_hundred_checks_within_five_minutes(self):
-        for index in range(100):
+        for _ in range(100):
             binding = replace(self.binding, tenant=str(uuid4()))
             self.sweep.remember(binding, self.reader.return_value, self.clock.wall(), document(binding, self.clock.wall()), None)
         deadlines = list(self.sweep.deadlines.values())

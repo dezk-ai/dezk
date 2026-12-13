@@ -21,7 +21,7 @@ from workspaces.worker_assembly import native_mcp_image, workspace_images_image
 from workspaces.browser_tool_config import browser_tool_configuration
 from workspaces.bot_dispatch import MAX_RUN_SECONDS
 from workspaces.service_rpc import RPC_HISTORY_RESPONSE_LIMIT, RPC_MAX_RESPONSE_LIMIT, rpc
-from workspaces.firecracker import ProviderDenied, durable_json
+from workspaces.firecracker import ProviderDenied
 from workspaces.admission_owner import owner_checked
 from workspaces.desktop_authority import sign_envelope
 from workspaces.hermes_guidance import hermes_guidance

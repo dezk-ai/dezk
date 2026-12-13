@@ -13,7 +13,7 @@ from workspaces.model_selection_registry import django_current_model_selection, 
 from .model_endpoints import (KEY_ARTICLES, current_model_endpoints, describe_test, effort_choices, endpoint_answer, recorded_digest,
                               register_model_endpoint, revise_model_endpoint, selectable, test_model_endpoint)
 from .model_selection import current_model_selection, select_model
-from .models import (ConnectorEndpointTest, Membership, ModelEndpoint, ModelEndpointTest, ModelKey, ModelProviderKey,
+from .models import (Membership, ModelEndpoint, ModelEndpointTest, ModelKey, ModelProviderKey,
                      ModelSelection, Organization, User)
 from .membership_test_fixtures import cutover_roles
 

@@ -1,6 +1,5 @@
 #!/usr/bin/python3
 """Untrusted guest relay: fixed browser operations, no host identity authority."""
-import base64
 import calendar
 import errno
 import fcntl
@@ -3084,9 +3083,9 @@ def serve_proxy(path=CONTROLLER_SOCKET):
                 connection.settimeout(1)
                 connection.connect(path)
             break
-        except OSError:
+        except OSError as exc:
             if time.monotonic() >= deadline:
-                raise RuntimeError('Visible browser controller unavailable')
+                raise RuntimeError('Visible browser controller unavailable') from exc
             time.sleep(.2)
     serve(SessionRouter(path), concurrent=True)
 

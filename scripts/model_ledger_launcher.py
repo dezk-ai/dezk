@@ -131,7 +131,6 @@ class ModelLedgerLauncher:
 def configured_model_ledger_launcher(state,*,runtime,python,service_uid,service_gid=None,supplementary_groups=()):
     """Read only an operator-selected launch pin; never enable a backend here."""
     from workspaces.alert_selection import read_private,profile_binding
-    from workspaces.operator_records import canonical
     from workspaces.model_ledger_database import ModelLedgerConnectionFactory
     from workspaces.model_ledger_launch import root_directory
     descriptor=None;factory=None

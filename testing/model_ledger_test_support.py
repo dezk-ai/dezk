@@ -3,10 +3,8 @@
 Not collected by the test runner. Each test class gets one private database.
 Each test gets its own ledger namespace (store), as one serving process does.
 """
-import os
 from uuid import uuid4
 
-import psycopg
 from psycopg import sql
 
 from workspaces import model_ledger_schema_generated

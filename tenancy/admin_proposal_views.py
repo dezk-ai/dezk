@@ -12,14 +12,12 @@ preview values that the page renders, built from the stored proposal; a POST
 runs the same checks and the same confirmation. Only the format differs.
 """
 from contextlib import nullcontext
-from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
-from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 

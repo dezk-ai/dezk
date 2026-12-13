@@ -1,11 +1,9 @@
 from django.test import SimpleTestCase
 
 from .admin_commands import (
-    Action, Adapter, AdminCommandError, AdminRoundGrant, Failure, Operation, ReadKind, TRANSPORTS, authorize,
-    checked_call,
+    Action, Adapter, AdminCommandError, AdminRoundGrant, Failure, ReadKind, checked_call,
 )
 from .capability_contract import Capability as C
-from .models import ModelSelection
 from unittest import skipUnless
 from testing.edition_test_support import open_edition
 

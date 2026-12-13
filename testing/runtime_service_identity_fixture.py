@@ -127,7 +127,6 @@ def entry_child(value):
 
 
 def gateway_child(value):
-    import struct
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
         channel.settimeout(3)
         try:

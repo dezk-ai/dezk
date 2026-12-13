@@ -1,14 +1,10 @@
 """Connector registrations, member grants, skills catalog, and company plugins."""
-import re
 import uuid
 
-from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
-from django.db import models, router, transaction
-from django.db.models.functions import Now
-from django.utils import timezone
+from django.db import models, router
 
-from ._helpers import LABEL_CHARACTERS, connection_label, everyone_audience
+from ._helpers import LABEL_CHARACTERS as LABEL_CHARACTERS, connection_label, everyone_audience
 from . import Membership, Organization, User
 
 

@@ -1,7 +1,6 @@
 """Real standard-Django history compatibility on owned private databases."""
 from contextlib import contextmanager
 from datetime import datetime, timezone
-import os
 import unittest
 from unittest.mock import patch
 from uuid import uuid4

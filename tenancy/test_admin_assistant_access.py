@@ -9,7 +9,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from .admin_assistant import command, say
-from .admin_command_service import MembershipPrincipal, execute
+from .admin_command_service import MembershipPrincipal
 from .admin_commands import (
     FIELDS, AdminCommandError, Failure, Reason, checked_call,
 )

@@ -37,7 +37,7 @@ from .admin_commands import (
 from workspaces.skill_catalog_contract import PLATFORM_GUIDE_NAME
 
 from . import assistant_skills
-from .assistant_routines import SUGGEST_TOOL, drafts_of, suggest_declaration, suggestion_result
+from .assistant_routines import drafts_of, suggest_declaration, suggestion_result
 from .models import AdminConversation, AdminProposal, AssistantRoutine
 
 RETENTION = timedelta(days=30)

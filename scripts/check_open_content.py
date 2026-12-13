@@ -906,10 +906,10 @@ def base_families(root, base, listed):
     the registry change of 2026-11-26"""
     try:
         return json.loads(at_base(root, base, 'show', f'{base}:{listed}'))
-    except (subprocess.CalledProcessError, ValueError):
+    except (subprocess.CalledProcessError, ValueError) as exc:
         old = json.loads(at_base(root, base, 'show', f'{base}:{CONTENT}'))
         if 'families' not in old:
-            raise ValueError(f'{CONTENT} of {base} holds no families')
+            raise ValueError(f'{CONTENT} of {base} holds no families') from exc
         return old
 
 

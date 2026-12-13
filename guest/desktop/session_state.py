@@ -32,7 +32,8 @@ def load():
         return []
 
 
-def process_applications(proc=Path("/proc"), uid=os.getuid()):
+def process_applications(proc=Path("/proc"), uid=None):
+    uid = os.getuid() if uid is None else uid
     applications = set()
     for entry in proc.iterdir():
         if not entry.name.isdigit():

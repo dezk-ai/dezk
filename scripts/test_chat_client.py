@@ -364,9 +364,9 @@ with sync_playwright() as p:
  for a in links.all():
   expect(a).to_have_attribute('target','_blank')
   expect(a).to_have_attribute('rel','noopener noreferrer')
- with page.expect_popup() as opened:
+ with page.expect_popup() as popup_info:
   links.nth(0).click()
- popup=opened.value
+ popup=popup_info.value
  popup.wait_for_load_state()
  assert popup.url=='https://news.example.test/story_(update)?a=1&b=2'
  assert popup.evaluate('window.opener === null')

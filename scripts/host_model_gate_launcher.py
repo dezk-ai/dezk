@@ -3,9 +3,7 @@ from workspaces.boot_identity import same_binding
 from contextlib import contextmanager
 import hashlib
 import os
-from pathlib import Path
 from workspaces.alert_selection import sha,read_private,profile_binding
-from workspaces.operator_records import canonical
 from workspaces.errors import ProviderDenied
 from workspaces.host_model_gate_database import host_gate_descriptor_for_service,HostGateConnectionFactory
 from workspaces.model_ledger_database import service_ca_identity

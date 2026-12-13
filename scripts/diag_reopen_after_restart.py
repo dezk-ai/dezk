@@ -74,7 +74,7 @@ def main():
             if not args.preserve_login:
                 driver = Driver(access)
             page = driver.page
-            page.on('response', lambda r: log.append((round(time.time() - t_start, 2), r.url.split('/')[-1][:40], r.status))
+            page.on('response', lambda r, *, _log=log, _t_start=t_start: _log.append((round(time.time() - _t_start, 2), r.url.split('/')[-1][:40], r.status))
                     if '/chat/' in r.url or '/accounts/' in r.url else None)
             page.add_init_script('''
                 window.__apErrors = [];

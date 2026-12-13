@@ -105,7 +105,8 @@ def serve_runtime(control, directory, database_configuration):
                         try:
                             from scripts.reviewer_execution_provenance import execution_config,execution_provenance
                             records.check_execution_provenance(
-                                lambda:execution_provenance(execution_config(config),transport=selected_transport))
+                                lambda *, _config=config, _selected_transport=selected_transport:
+                                execution_provenance(execution_config(_config), transport=_selected_transport))
                             ledger=ReviewerExecutionLedger.from_records(records,binding=candidate,profile=profile,usage_sink=sink)
                         except BaseException:
                             try:records.close()

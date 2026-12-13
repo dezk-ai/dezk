@@ -257,7 +257,7 @@ def release_git(source, *arguments, **options):
 
 
 def git_blob(data):
-    return hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()
+    return hashlib.sha1(b'blob %d\0' % len(data) + data, usedforsecurity=False).hexdigest()
 
 
 def test_module(path):
@@ -524,7 +524,7 @@ def licence_checker(source):
     if not path.is_file() or not (source / 'scripts/licence_approved.json').is_file():
         return None
     namespace = {'__file__': str(path), '__name__': 'release_licence_check'}
-    exec(compile(path.read_text(), str(path), 'exec'), namespace)
+    exec(compile(path.read_text(), str(path), 'exec'), namespace)  # noqa: S102  # loads release tree check without bytecode
     return namespace
 
 

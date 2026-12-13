@@ -1,7 +1,6 @@
 """The Security initializer is scoped, explicit, and cannot replace policy."""
 
-from django.conf import settings
-from django.test import Client, TestCase
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 

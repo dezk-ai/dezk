@@ -9,7 +9,7 @@ from unittest.mock import patch
 from workspaces.skill_store import bundle_digest
 from workspaces.tool_preload import SIDECAR, sidecar_hints
 
-from .models import Membership, TenantSkillAction, TenantSkillRevision, User
+from .models import TenantSkillRevision, User
 from .platform_skills import create_candidate as create_platform_candidate, publish as publish_platform
 from .tenant_skills import published_for_subject, publish, retire, stage_from_source, verify
 from .skill_test_fixtures import SkillCatalogFixture, legacy_skill_source

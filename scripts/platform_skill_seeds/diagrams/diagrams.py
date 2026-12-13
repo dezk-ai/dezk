@@ -195,7 +195,7 @@ def _order(layer, edges, nodes):
         place = {n: i for row in rows.values() for i, n in enumerate(row)}
         for key in keys[1:]:
             near = key - 1 if sweep % 2 == 0 else key + 1
-            def score(n):
+            def score(n, place=place, near=near):
                 linked = [place[m] for m in neighbours[n] if layer[m] == near]
                 return sum(linked) / len(linked) if linked else place[n]
             rows[key].sort(key=score)
@@ -255,7 +255,7 @@ def _routes(edges, where, layer, back, across, bands):
 
 def layout(spec):
     """Boxes, lines and labels in points, with the problems that the member would see."""
-    theme, problems = spec['theme'], []
+    problems = []
     boxes, lines, bands, labels = [], [], [], []
     top = PAD + (34 if spec['title'] else 0) + (44 if spec['kind'] == 'swimlane' else 16 if spec['kind'] == 'flowchart' else 0)
     if spec['kind'] == 'timeline':
@@ -417,7 +417,7 @@ def svg(spec, drawn):
            f'viewBox="0 0 {drawn["width"]:.0f} {drawn["height"]:.0f}" font-family="{FONT}, Arial, sans-serif" font-size="{SIZE}">',
            '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">'
            f'<path d="M0,0 L10,5 L0,10 z" fill="{c("line")}"/></marker></defs>',
-           f'<rect width="100%" height="100%" fill="#FFFFFF"/>']
+           '<rect width="100%" height="100%" fill="#FFFFFF"/>']
     if spec['title']:
         out.append(f'<text x="{PAD}" y="{PAD + 16}" font-size="20" font-weight="bold" fill="{c("accent")}">{escape(spec["title"])}</text>')
     for band in drawn['bands']:

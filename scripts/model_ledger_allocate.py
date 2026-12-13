@@ -11,11 +11,10 @@ import sys
 
 import psycopg
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from workspaces.errors import ProviderDenied
 from workspaces.model_ledger_database import (model_ledger_descriptor_for_service,
     read_model_ledger_profile,ModelLedgerConnectionFactory,service_ca_identity)
 from workspaces.model_ledger_launch import prepare_run_namespace
-from workspaces.model_ledger_source import ModelLedgerSourceGuard,private
+from workspaces.model_ledger_source import private
 from workspaces.admission_owner import owner_checked
 from workspaces.operator_records import identifier
 

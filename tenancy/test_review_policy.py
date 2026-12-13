@@ -6,10 +6,9 @@ from django.urls import reverse
 
 from publication.models import AuthorityRecord, TenantAuthority
 from testing.edition_test_support import open_edition
-from workspaces.firecracker import ProviderDenied
 from .groups import save_group
 from .models import Membership, Organization, PolicyProfile, ReviewPolicy, User
-from .review_policy import REVIEW_CLASSES, effective_review, save_review_policy
+from .review_policy import save_review_policy
 from .test_review_model import select_supported_review_model
 from .membership_test_fixtures import cutover_roles
 

@@ -27,7 +27,7 @@ from django.db import transaction
 
 from workspaces.errors import ProviderDenied
 from workspaces.skill_store import bundle_digest
-from .connector_endpoints import ENDPOINT_ROLES, active_team_ids
+from .connector_endpoints import active_team_ids
 from .teams import team_names
 from .models import CompanyPlugin, Membership, Organization
 

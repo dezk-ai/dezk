@@ -2,12 +2,15 @@
 from django.db import models
 from django.db.models import Q
 from schema_authority.constraints import CompositeForeignKey
-from .bot_models import (AssistantCall, AssistantConversation, Bot, BotInstructionProposal,
-                         BotShare, BotVersion)
-from .room_models import (RoomContext, RoomFile, RoomPost, RoomRelay, RoomRoutine,
-                          RoomRoutineAlert, RoomSnapshot, RoomTurn, RoomUpload, RoomUploadChunk)
-from .schedule_models import Schedule, ScheduleTurn
-from .conversation_models import (
+from .bot_models import (  # noqa: F401  # Django model registration
+    AssistantCall, AssistantConversation, Bot, BotInstructionProposal, BotShare, BotVersion,
+)
+from .room_models import (  # noqa: F401  # Django model registration
+    RoomContext, RoomFile, RoomPost, RoomRelay, RoomRoutine,
+    RoomRoutineAlert, RoomSnapshot, RoomTurn, RoomUpload, RoomUploadChunk,
+)
+from .schedule_models import Schedule, ScheduleTurn  # noqa: F401  # Django model registration
+from .conversation_models import (  # noqa: F401  # Django model registration
     ActiveConversation, ConversationActivity, ConversationActivityAck,
     ConversationAttachmentKey, ConversationAttachmentMessage, ConversationBot, ConversationCursor,
     ConversationExpiredAttachment, ConversationFeedback, ConversationNamespace, ConversationPerformanceCurrent,

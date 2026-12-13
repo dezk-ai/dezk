@@ -30,7 +30,7 @@ SEAMS = 'guest/hermes/seams.py'
 def edition_seams(repository=ROOT):
     """The seams module of the tree's edition. ``seams.py`` holds only data, so this runs no other guest code."""
     module = ModuleType('guest_hermes_edition_seams')
-    exec(compile(hermes_files(repository)[SEAMS], str(Path(repository) / SEAMS), 'exec'), module.__dict__)
+    exec(compile(hermes_files(repository)[SEAMS], str(Path(repository) / SEAMS), 'exec'), module.__dict__)  # noqa: S102  # loads repository seams.py data module
     return module
 
 

@@ -361,7 +361,7 @@ def summary(folder, today=None):
         facts = schedule(plan, today)
         scheduled.append(dict(facts))
         tasks = facts.pop('tasks')
-        brief = lambda task: {'plan': plan['name'], 'id': task['id'], 'text': task['text'],
+        brief = lambda task, plan=plan: {'plan': plan['name'], 'id': task['id'], 'text': task['text'],
                               'start': task['start_date'], 'finish': task['finish_date'], 'due': task['due'],
                               'days_late': task['days_late'], 'progress': task['progress']}
         active = [task for task in tasks if task['status'] in ACTIVE]

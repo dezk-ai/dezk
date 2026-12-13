@@ -10,7 +10,6 @@ def node_world_probe(capability, root, sockets, binding, placements, profile, no
     """Actual selected NodeWorldRuntime under a reserved UID and protected FD."""
     import os
     import sys
-    from dataclasses import asdict
     from unittest.mock import patch
     from workspaces.node_authority import NodeAuthorityBinding,NodeAuthorityDocument
     from workspaces.node_authority_runtime import DurableNodeAuthority

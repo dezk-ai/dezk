@@ -26,18 +26,17 @@ from host_support import private_file, replace_private_file, wait_for, service_l
 from control_plane import dezk_env
 from workspaces.fixture_identities import fixture_root_lock
 # ADR 0211: the dev world's selection is one closed composition.
-from runtime_composition import (CompositionRefused, DEFAULT_SKILL_RUNTIME_PROFILE, DEPLOYMENT_FIELDS,
-                                 FULL_PROFILE_EGRESS, FULL_PROFILE_FEATURES,
+from runtime_composition import (CompositionRefused, DEFAULT_SKILL_RUNTIME_PROFILE, FULL_PROFILE_EGRESS, FULL_PROFILE_FEATURES,
                                  HOSTNAME_EGRESS_MODES, composed, selects as launch_selects,
                                  SKILL_RUNTIME_PROFILE, dev_composition, dev_selected)
 from runtime_storage import (check_launch_classes, check_storage, fixture_class, further_consumers, launch_watch,
                              requested_storage, storage_fields,
                              storage_modes)
 from desktop_runtime import prepare_runtime, GatewayBackend, launch_record, launch_records
-from workspaces.service_rpc import rpc, serve
+from workspaces.service_rpc import rpc
 from workspaces.local_keys import LocalKeys
 from workspaces.desktop_provider import RESOURCE_PROFILES, DesktopBackend
-from workspaces.firecracker import LocalWorkspaceStore, Owner, ProviderDenied, durable_json
+from workspaces.firecracker import Owner, ProviderDenied, durable_json
 from workspaces.edition import launch_edition_of
 from workspaces.hostname_resolver_endpoint import parse_resolver_endpoint
 
@@ -1040,7 +1039,7 @@ def run(args):
     if creation is None:
         require_state_authority(getattr(args, 'state_root', None),
                                 bool(getattr(args, 'node_authority', False)))
-    from workspaces.extensions import launch_part, require_launch_part, required_launch_part
+    from workspaces.extensions import launch_part, required_launch_part
     steps = start_steps(args)
     # docs/editions.md: the world of this start; the launcher asks it at each step where a world's start differs.
     world = launch_world(args)
@@ -1068,7 +1067,6 @@ def run(args):
     selected_node = bool(getattr(args, 'node_authority', False))
     # docs/editions.md: a launch service gives the first values of the report fields of its own steps (its part
     # ``report_fields``), at their place.
-    from workspaces.extensions import launch_part
     report_fields = launch_part('report_fields')
     report = {'completed': False, 'real_django_source': True, 'real_guest': True,
               'model_invoked': False, 'denial_only_probe_broker': True,

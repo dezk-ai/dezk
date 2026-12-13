@@ -61,7 +61,7 @@ def read_accounts():
         if not title:
             continue
         fields = dict(re.findall(r'^- (Owner|Stage|Value|Next step|Due|Updated): (.*)$', text, re.M))
-        section = lambda heading: [line[2:] for line in re.search(
+        section = lambda heading, text=text: [line[2:] for line in re.search(
             rf'^## {heading}\n\n?((?:- .*\n?)*)', text, re.M).group(1).splitlines()] if re.search(
             rf'^## {heading}', text, re.M) else []
         accounts[title.group(1).strip()] = {'name': title.group(1).strip(), 'path': path,
@@ -347,7 +347,7 @@ def change(accounts, op, today, contacts):
     # The "Name, role, email" text also makes or updates the contact's record, checked before any write.
     person = contact_from_text(op['contact']) if op.get('contact') else None
     if person:
-        for field, (one, many) in LISTS.items():
+        for field, (_one, many) in LISTS.items():
             checked_items(field, person.get(many))
     account, close = find(accounts, name)
     kind = op.get('op', 'update')

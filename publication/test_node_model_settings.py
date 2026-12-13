@@ -9,7 +9,6 @@ from django.test import TestCase, override_settings
 from tenancy.models import Membership, ModelProviderKey
 from tenancy.model_provider_keys import register_key, disable_key
 from tenancy.groups import save_group
-from tenancy.group_model_policy import save_group_model_policy
 from workspaces.firecracker import ProviderDenied
 from workspaces.node_authority import AtomicNodeAuthority
 from workspaces.test_node_authority import Enforcer

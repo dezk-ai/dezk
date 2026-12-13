@@ -6,7 +6,6 @@ from django.test import TestCase
 
 
 from .company_logo import LogoDenied, checked
-from .test_company_drawer import CompanyDrawerTests
 
 
 def png(width=64, height=32):

@@ -4,25 +4,23 @@ The tests sign each call as the content service does (workspaces.assistant_contr
 and relay it through the page's endpoints, with the session, CSRF, and recent
 sign-in of the website. No model is called.
 """
-from contextlib import nullcontext
 import json
 import time
 from unittest import mock
 from uuid import uuid4
 
 from django.db import connection, transaction
-from django.test import Client, TestCase, override_settings
-from django.test.utils import CaptureQueriesContext
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from workspaces import assistant_contract as contract
 from workspaces.assistant_contract import ADMIN
 
-from . import assistant_bots, audit_sink
+from . import assistant_bots
 from .admin_command_service import MembershipPrincipal, execute
 from .admin_assistant import command
 from .membership_test_fixtures import assign_roles
-from .models import (AdminProposal, AssistantCallAnswered, Membership, Organization, User)
+from .models import (AdminProposal, Membership, Organization, User)
 from .role_authoring import replace_roles
 from .test_admin_assistant import AdminAssistantFixture
 from unittest import skipUnless
@@ -87,7 +85,6 @@ class ProfileTests(TestCase):
     def test_the_data_plane_profile_is_the_control_plane_profile(self):
         from tenancy.management.commands.write_assistant_profile import PATH, texts
         from workspaces import assistant_tools
-        from workspaces.firecracker import ProviderDenied
         for path, text in texts().items():
             self.assertEqual(path.read_text(encoding='utf-8'), text,
                              f'Run manage.py write_assistant_profile and commit workspaces/{path.name}.')
@@ -105,8 +102,6 @@ class ProfileTests(TestCase):
         self.assertEqual(assistant_bots.qualifies(assign_roles(member, *roles, 'company_admin')), kinds)
         # docs/editions.md: the open file names no commercial tool, read kind or role. The commercial edition adds
         # them from its own file, at the places of the control plane's tools, and refuses without the plugin.
-        from unittest.mock import patch
-        from workspaces.edition import EditionRefused
         from .admin_assistant import SUGGEST_ROUTINE, tools
         shared = json.loads(PATH.read_text(encoding='utf-8'))[ADMIN]
         for word in self.ADDED_WORDS:

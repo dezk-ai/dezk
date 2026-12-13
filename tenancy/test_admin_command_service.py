@@ -561,7 +561,7 @@ class Issue110CommandTests(ServiceFixture):
             answer = execute(admin, propose('invite_members', changes={'emails': [f'{outcome}@admin.example']}))
             records = []
             with self.subTest(outcome=outcome), \
-                    mock.patch.object(audit_sink, 'emit', side_effect=lambda record, **_: records.append(record)), \
+                    mock.patch.object(audit_sink, 'emit', side_effect=lambda record, *, _records=records, **_: _records.append(record)), \
                     mock.patch('tenancy.admin_command_service._apply', side_effect=raised):
                 if outcome == 'failed':
                     with self.assertRaises(AdminCommandError) as caught:

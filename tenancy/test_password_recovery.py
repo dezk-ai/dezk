@@ -6,7 +6,6 @@ from threading import Barrier
 from unittest import skipUnless
 from unittest.mock import patch
 
-from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.db import close_old_connections, connection
@@ -326,7 +325,7 @@ class PasswordRecoveryTests(RecoveryFixture, TestCase):
     def test_refused_email_requests_consume_no_other_allowance(self):
         now = timezone.now()
         self.assertTrue(recovery.reserve_request(self.user.email, '198.51.100.20', now=now))
-        for i in range(recovery.GLOBAL_LIMIT):
+        for _ in range(recovery.GLOBAL_LIMIT):
             self.assertFalse(recovery.reserve_request(self.user.email, '198.51.100.20', now=now))
         for key in ('global', 'address:198.51.100.20', 'email:' + self.user.email):
             self.assertEqual(PasswordRecoveryThrottle.objects.get(pk=recovery._digest(key)).count, 1)

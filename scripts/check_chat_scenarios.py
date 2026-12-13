@@ -704,7 +704,7 @@ def run(args):
             # The token is the one the page last sent, so a rotation is picked
             # up by waiting for the page's own next request.
             status = None
-            for attempt in range(4):
+            for _ in range(4):
                 response = driver.page.request.post(driver.origin + '/chat/api/history',
                     headers={'X-CSRFToken': token[0], 'Origin': driver.origin, 'Referer': driver.origin + '/'},
                     data={'conversation': conversation}, timeout=30000)

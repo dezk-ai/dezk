@@ -3,8 +3,6 @@ use, resolved as the runtime resolves it. Application guards."""
 from unittest import mock
 from uuid import uuid4
 
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from .admin_command_service import MembershipPrincipal, execute

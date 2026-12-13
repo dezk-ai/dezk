@@ -139,13 +139,13 @@ class PresentationImageTests(TestCase):
             with self.subTest(output=output), TemporaryDirectory() as directory:
                 root, work = self.snapshot_root(directory)
                 calls = []
-                def command(args, **options):
+                def command(args, *, _calls=calls, _output=output, **options):
                     if 'dpkg-query' in args:
                         return subprocess.CompletedProcess(args, 0, 'existing\t1\n')
-                    calls.append(args)
-                    if output is None:
+                    _calls.append(args)
+                    if _output is None:
                         raise subprocess.CalledProcessError(100, args)
-                    options['stdout'].write(output)
+                    options['stdout'].write(_output)
                     return subprocess.CompletedProcess(args, 0)
                 with patch.object(apt.subprocess, 'run', side_effect=command):
                     with self.assertRaises((ValueError, subprocess.CalledProcessError)):
