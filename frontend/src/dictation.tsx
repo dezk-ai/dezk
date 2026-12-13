@@ -24,7 +24,7 @@ import {NO_SPEECH_SECONDS, PAUSE_SECONDS, RATES, SEND_DELAYS, autoRead, chosenVo
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, formatLivePreview, looksCompleteUtterance} from './speech-endpoint';
 import {type SpeechStreamSession, startSpeechStream, streamingDictationEnabled} from './speech-stream';
 import {teardownAecOutput} from './voice-aec';
-import {type BargeSession, type WorkerHandle, bargeInSupported, ensureVadWorker, ensureWakeModelLoaded, isWakeModelLoaded,
+import {type BargeSession, type WorkerHandle, bargeInSupported, ensureVadWorker, ensureWakeModelLoaded,
   nextVadSessionId, startBargeMonitor, terminateVadWorker, vadWorkletUrl} from './voice-barge';
 import {type WakeSession, startWakeMonitor, wakeWordSupported} from './voice-wake';
 import {MAX_WAKE_PHRASE_CHARS, WAKE_PHRASE, isValidWakePhrase, stripWakePrefix} from './wake-match';
@@ -407,7 +407,7 @@ export function setWakeWordPolicy(on: boolean | undefined) {
   notify();
 }
 
-type State = {phase: 'idle'} | {phase: 'recording'; seconds: number; preview?: string} | {phase: 'sending'}
+type State = {phase: 'idle'} | {phase: 'recording'; seconds: number; preview?: string; live?: boolean} | {phase: 'sending'}
   | {phase: 'notice'; text: string; error: boolean} | {phase: 'pending'; text: string; seconds: number};
 
 async function transcribe(blob: Blob, seconds: number): Promise<string> {
@@ -588,15 +588,17 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     let heard = !auto;
     let loud = 0;
     let speechStream: SpeechStreamSession | null = null;
-    let streamWorklet: AudioWorkletNode | null = null;
+    let streamHasText = false;
+    let captureWorklet: AudioWorkletNode | null = null;
+    let previewWorker: WorkerHandle | null = null;
     let streamPreRoll: Float32Array[] = [];
     let streamClosed = false;
     const cleanupStream = () => {
       streamClosed = true;
       streamPreRoll = [];
-      if (streamWorklet) {
-        try { streamWorklet.port.postMessage({type: 'stop'}); streamWorklet.port.onmessage = null; streamWorklet.disconnect(); } catch { /* ignore */ }
-        streamWorklet = null;
+      if (captureWorklet) {
+        try { captureWorklet.port.postMessage({type: 'stop'}); captureWorklet.port.onmessage = null; captureWorklet.disconnect(); } catch { /* ignore */ }
+        captureWorklet = null;
       }
       if (!auto && context) {
         const ctx = context; context = null;
@@ -606,13 +608,23 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     const openLiveStream = () => {
       if (streamClosed || speechStream || !streamingDictationEnabled()) return;
       const session = startSpeechStream({
+        onReady: () => {
+          if (streamClosed || recorder.current !== media) return;
+          setState(current => current.phase === 'recording' ? {...current, live: true} : current);
+        },
         onText: preview => {
           if (streamClosed || recorder.current !== media) return;
-          setState(current => current.phase === 'recording' ? {...current, preview} : current);
+          streamHasText = true;
+          setState(current => current.phase === 'recording' ? {...current, preview, live: true} : current);
         },
         onSegmentComplete: fullText => {
           if (streamClosed || recorder.current !== media) return;
+          streamHasText = true;
           if (auto && heard && Date.now() - loud >= EARLY_PAUSE_MS && looksCompleteUtterance(fullText)) stop();
+        },
+        onError: () => {
+          if (streamClosed || recorder.current !== media) return;
+          setState(current => current.phase === 'recording' ? {...current, live: false} : current);
         },
       });
       if (!session) return;
@@ -674,25 +686,33 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     started.current = Date.now();
     if (!auto) latest.current.onWarmup?.();
     setState({phase: 'recording', seconds: 0});
-    if (context && mediaSource && streamingDictationEnabled() && bargeInSupported()) {
+    // Shared 16 kHz capture worklet fans each frame out to both the Realtime WebSocket stream (if enabled)
+    // and local Moonshine preview (when loaded) so words appear immediately even mid-sentence.
+    const wantCaptureWorklet = Boolean(context && mediaSource && bargeInSupported()
+      && (streamingDictationEnabled() || (analyser && wakeAllowed)));
+    if (wantCaptureWorklet && context && mediaSource) {
       const ctx = context, src = mediaSource;
-      if (!auto) openLiveStream();
+      if (!auto && streamingDictationEnabled()) openLiveStream();
       void (async () => {
         try {
           await ctx.audioWorklet.addModule(vadWorkletUrl());
           if (streamClosed || recorder.current !== media) return;
           const node = new AudioWorkletNode(ctx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 0});
           src.connect(node);
-          streamWorklet = node;
+          captureWorklet = node;
           node.port.onmessage = (event: MessageEvent<Float32Array>) => {
             if (streamClosed || recorder.current !== media) return;
             const frame = event.data;
             if (!(frame instanceof Float32Array) || frame.length === 0) return;
             if (speechStream && speechStream.isHealthy()) {
               speechStream.sendAudio(frame);
-            } else if (auto && !heard) {
+            } else if (auto && !heard && streamingDictationEnabled()) {
               streamPreRoll.push(frame);
               if (streamPreRoll.length > 20) streamPreRoll.shift();
+            }
+            if (previewWorker && !streamHasText) {
+              const copy = new Float32Array(frame);
+              previewWorker.worker.postMessage({type: 'frame', samples: copy}, [copy.buffer]);
             }
           };
         } catch {
@@ -702,12 +722,10 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     }
     if (context && analyser) {
       // The recording ends after a pause that follows speech, or after the wait for speech.
-      // When local Moonshine is already loaded in the shared worker, tap the same AudioContext to
-      // show a live preview and finish early on a complete utterance without waiting the full pause.
+      // Local Moonshine runs live preview every 500 ms while speaking continuously (even alongside
+      // Realtime streaming, until server deltas arrive) so words always appear right away.
       const level = analyser, samples = new Float32Array(level.fftSize);
       let speechStartedAt = 0;
-      let previewWorker: WorkerHandle | null = null;
-      let previewWorklet: AudioWorkletNode | null = null;
       let previewHandler: ((msg: any) => void) | null = null;
       let previewSessionId = 0, previewSeq = 0, pendingPreviewId = 0;
       let previewInFlight = false, previewForPause = false, previewPauseCheckedAt = 0, previewRequestSpeechAt = 0, lastPreviewAt = 0;
@@ -715,10 +733,6 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       const cleanupPreview = () => {
         if (previewClosed) return;
         previewClosed = true;
-        if (previewWorklet) {
-          try { previewWorklet.port.postMessage({type: 'stop'}); previewWorklet.port.onmessage = null; previewWorklet.disconnect(); } catch { /* ignore */ }
-          previewWorklet = null;
-        }
         if (previewWorker) {
           if (previewWorker.onMessage === previewHandler) {
             previewWorker.onMessage = null;
@@ -729,7 +743,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         }
       };
       const requestPreview = (forPause: boolean, now: number) => {
-        if (previewClosed || !previewWorker || previewInFlight) return;
+        if (previewClosed || !previewWorker || previewInFlight || streamHasText) return;
         previewInFlight = true;
         previewForPause = forPause;
         previewRequestSpeechAt = loud;
@@ -738,24 +752,13 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         pendingPreviewId = ++previewSeq;
         previewWorker.worker.postMessage({type: 'capture-preview', sessionId: previewSessionId, requestId: pendingPreviewId, forPause});
       };
-      // Lazy-load local Moonshine when voice mode starts (if company policy allows local voice models) so plain
-      // /voice mode gets live preview and semantic endpointing without requiring /voice wake on first.
-      // dezk-vad-capture (vad-worklet.ts) resamples the default-rate AudioContext to 16 kHz via boxcar integration,
-      // matching voice-wake.ts and voice-barge.ts.
-      if (mediaSource && bargeInSupported() && wakeAllowed && !streamingDictationEnabled()) {
-        const ctx = context, src = mediaSource;
+      if (mediaSource && bargeInSupported() && wakeAllowed) {
         void (async () => {
           try {
             const loaded = await ensureWakeModelLoaded();
             if (!loaded || previewClosed || recorder.current !== media || barge.current || wake.current) return;
             const handle = ensureVadWorker();
             if (!handle || !handle.wakeReady || handle.onMessage) return;
-            await ctx.audioWorklet.addModule(vadWorkletUrl());
-            if (previewClosed || recorder.current !== media || !isWakeModelLoaded() || ensureVadWorker() !== handle
-              || handle.onMessage || barge.current || wake.current) return;
-            const node = new AudioWorkletNode(ctx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 0});
-            src.connect(node);
-            previewWorklet = node;
             previewWorker = handle;
             previewSessionId = nextVadSessionId();
             handle.worker.postMessage({type: 'reset', sessionId: previewSessionId});
@@ -769,7 +772,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
               previewInFlight = false;
               previewForPause = false;
               const preview = (msg.text || '').trim();
-              if (preview) setState(current => current.phase === 'recording' ? {...current, preview} : current);
+              if (preview && !streamHasText) {
+                setState(current => current.phase === 'recording' ? {...current, preview} : current);
+              }
               if (wasPauseCheck && !msg.resumed && heard && loud === speechAtRequest
                   && Date.now() - loud >= EARLY_PAUSE_MS && looksCompleteUtterance(preview)) {
                 stop();
@@ -777,13 +782,6 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
             };
             previewHandler = onMsg;
             handle.onMessage = onMsg;
-            node.port.onmessage = (event: MessageEvent<Float32Array>) => {
-              if (previewClosed || !previewWorker) return;
-              const frame = event.data;
-              if (frame instanceof Float32Array && frame.length > 0) {
-                previewWorker.worker.postMessage({type: 'frame', samples: frame}, [frame.buffer]);
-              }
-            };
           } catch {
             cleanupPreview();
           }
@@ -803,7 +801,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
           }
           loud = now;
         }
-        if (speechStream && speechStream.isHealthy()) {
+        if (speechStream && speechStream.isHealthy() && streamHasText) {
           if (heard && now - loud >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
               && looksCompleteUtterance(speechStream.currentText())) {
             stop();
@@ -1054,9 +1052,10 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   const recording = state.phase === 'recording';
   const handsFree = mode || wakeActive;
   const previewText = state.phase === 'recording' && state.preview ? formatLivePreview(state.preview) : '';
+  const listenLabel = state.phase === 'recording' && state.live ? 'Listening (live)' : 'Listening';
   const status = state.phase === 'recording'
-    ? (previewText ? `Listening · “${previewText}”`
-      : listening.current ? 'Listening · pause when you are done' : `Recording · ${state.seconds} s of ${MAX_SECONDS}`)
+    ? (previewText ? `${listenLabel} · “${previewText}”`
+      : listening.current ? `${listenLabel} · pause when you are done` : `Recording · ${state.seconds} s of ${MAX_SECONDS}`)
     : state.phase === 'sending' ? 'Turning speech into text…' : state.phase === 'notice' ? state.text
     : state.phase === 'pending' ? `Sending in ${state.seconds} s`
     : handsFree ? (voiceRead.speaking && interrupt && bargeInSupported() ? 'Reading · speak to interrupt'

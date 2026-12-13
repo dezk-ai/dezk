@@ -898,16 +898,19 @@ class RegistryTestActionTests(TestCase):
         with self.assertRaises(ProviderDenied):
             session_request_checked({'action': 'transcribe_session', 'tenant': self.tenant,
                                      'endpoint': endpoint, 'language': None})
-        Speech.answers.append((200, b'{"client_secret": {"value": "ek_live_secret_123", "expires_at": 1800000000}}'))
+        Speech.answers.append((200, b'{"value": "ek_live_secret_123", "expires_at": 1800000000}'))
         local_ep = {'provider': 'openai', 'base_url': f'http://127.0.0.1:{server.server_port}',
                     'model': 'gpt-4o-mini-transcribe', 'key': KEY}
         minted = mint_session(local_ep, 'en', 'sk-speech-company')
         self.assertEqual(session_answer_checked(minted),
                          {'outcome': 'succeeded', 'client_secret': 'ek_live_secret_123', 'expires_at': 1800000000})
-        self.assertEqual(Speech.posts[-1][0], '/v1/realtime/transcription_sessions')
+        self.assertEqual(Speech.posts[-1][0], '/v1/realtime/client_secrets')
         self.assertEqual(Speech.posts[-1][1], 'Bearer sk-speech-company')
-        self.assertEqual(json.loads(Speech.posts[-1][2])['input_audio_transcription'],
+        req_body = json.loads(Speech.posts[-1][2])
+        self.assertEqual(req_body['session']['type'], 'transcription')
+        self.assertEqual(req_body['session']['audio']['input']['transcription'],
                          {'model': 'gpt-4o-mini-transcribe', 'language': 'en'})
+        self.assertEqual(req_body['session']['audio']['input']['format'], {'type': 'audio/pcm', 'rate': 24000})
         custody_api = FakeModelKeyCustody(self.tenant, KEY, 'sk-openai-live', provider='openai-api')
         self.addCleanup(custody_api.close)
         seen_mint = []

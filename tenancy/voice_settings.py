@@ -610,7 +610,7 @@ def speech_stream_session(request):
         audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'unknown'}, composer))
         return _refused(FAILURE_TEXT['unreachable'], PROVIDER_FAILED)
     if answer['outcome'] != 'succeeded':
-        if allowance is not None and answer['failure'] in NO_CALL:
+        if allowance is not None:
             allowance.release(member.organization_id, reserved_seconds)
         audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'failed', 'failure': answer['failure']},
                                             composer))

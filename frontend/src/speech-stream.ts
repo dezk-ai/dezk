@@ -50,6 +50,7 @@ export type SpeechStreamSession = {
 };
 
 export type SpeechStreamOptions = {
+  onReady?: () => void;
   onText?: (text: string) => void;
   onSegmentComplete?: (fullText: string) => void;
   onError?: () => void;
@@ -162,6 +163,7 @@ export function startSpeechStream(options: SpeechStreamOptions = {}): SpeechStre
     if (msg.type === 'ready') {
       ready = true;
       flushBuffered();
+      options.onReady?.();
       return;
     }
     if (msg.type === 'committed') {

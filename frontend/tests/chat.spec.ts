@@ -2540,7 +2540,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     w.streamSockets[0].onmessage({data: JSON.stringify({type: 'delta', item_id: 's1', text: 'Check my inbox'})});
   });
   expect(await page.evaluate(() => (window as any).streamSentBinary)).toBe(768 * 2); // 512 @ 16 kHz -> 768 @ 24 kHz PCM16
-  await expect(status).toContainText('Listening · “Check my inbox”');
+  await expect(status).toContainText('Listening (live) · “Check my inbox”');
   // Send a second audio frame, then pause 700 ms: commit must wait for s2 after s1 completes, with ZERO HTTP uploads.
   await page.evaluate(() => {
     const w = window as any;

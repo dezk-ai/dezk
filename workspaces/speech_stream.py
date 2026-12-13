@@ -20,9 +20,8 @@ from .firecracker import ProviderDenied
 from .model_endpoint import OPENAI_API_BASE
 from .speech_transcription import FAILURES, MAX_TEXT_CHARS, endpoint_checked, exchange, failure
 
-STREAM_SESSION_SUFFIX = 'realtime/transcription_sessions'
+STREAM_SESSION_SUFFIX = 'realtime/client_secrets'
 STREAM_WS_URL = 'wss://api.openai.com/v1/realtime?intent=transcription'
-STREAM_BETA_HEADER = 'realtime=v1'
 STREAM_SAMPLE_RATE = 24000
 MAX_STREAM_SECONDS = 120
 MAX_STREAM_AUDIO_BYTES = STREAM_SAMPLE_RATE * 2 * MAX_STREAM_SECONDS
@@ -68,18 +67,26 @@ def _secret_checked(value):
 
 
 def mint_session(endpoint, language, credential, *, deadline=SESSION_DEADLINE_SECONDS, connection=None):
-    """Mint one short-lived OpenAI Realtime transcription client secret for the loopback chat edge."""
+    """Mint one short-lived OpenAI Realtime transcription client secret (GA `/v1/realtime/client_secrets`)."""
     transcription = {'model': endpoint['model']}
     if language:
         transcription['language'] = language
     payload = {
-        'input_audio_format': 'pcm16',
-        'input_audio_transcription': transcription,
-        'turn_detection': {
-            'type': 'server_vad',
-            'threshold': 0.5,
-            'prefix_padding_ms': SERVER_VAD_PREFIX_MS,
-            'silence_duration_ms': SERVER_VAD_SILENCE_MS,
+        'expires_after': {'anchor': 'created_at', 'seconds': MAX_STREAM_SECONDS + 60},
+        'session': {
+            'type': 'transcription',
+            'audio': {
+                'input': {
+                    'format': {'type': 'audio/pcm', 'rate': STREAM_SAMPLE_RATE},
+                    'transcription': transcription,
+                    'turn_detection': {
+                        'type': 'server_vad',
+                        'threshold': 0.5,
+                        'prefix_padding_ms': SERVER_VAD_PREFIX_MS,
+                        'silence_duration_ms': SERVER_VAD_SILENCE_MS,
+                    },
+                },
+            },
         },
     }
     body = json.dumps(payload).encode('utf-8')
@@ -90,9 +97,15 @@ def mint_session(endpoint, language, credential, *, deadline=SESSION_DEADLINE_SE
         return answer
     try:
         parsed = json.loads(answer['data'])
-        secret_obj = parsed.get('client_secret') if isinstance(parsed, dict) else None
-        secret = secret_obj.get('value') if isinstance(secret_obj, dict) else None
-        expires_at = secret_obj.get('expires_at') if isinstance(secret_obj, dict) else None
+        if not isinstance(parsed, dict):
+            return failure('malformed')
+        secret = parsed.get('value')
+        expires_at = parsed.get('expires_at')
+        if secret is None:
+            secret_obj = parsed.get('client_secret')
+            if isinstance(secret_obj, dict):
+                secret = secret_obj.get('value')
+                expires_at = secret_obj.get('expires_at')
     except (ValueError, AttributeError):
         return failure('malformed')
     if not _secret_checked(secret) or type(expires_at) is not int or expires_at < 0:
@@ -198,7 +211,7 @@ async def relay_speech_stream(request, csrf, speech_stream, headers):
                     cookie_jar=DummyCookieJar())
                 upstream_ws = await upstream_session.ws_connect(
                     STREAM_WS_URL,
-                    headers={'Authorization': f'Bearer {client_secret}', 'OpenAI-Beta': STREAM_BETA_HEADER},
+                    headers={'Authorization': f'Bearer {client_secret}'},
                     max_msg_size=MAX_UPSTREAM_MESSAGE_BYTES,
                     heartbeat=15)
         except Exception:
