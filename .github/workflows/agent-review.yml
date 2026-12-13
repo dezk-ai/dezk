@@ -74,6 +74,7 @@ jobs:
             printf '\n## Title\n\n%s\n\n## Description\n\n%s\n\n## Diff\n\n' "$PR_TITLE" "${PR_BODY:0:20000}"
             # Attributes from the base commit, so a .gitattributes of the pull request cannot hide its diff.
             git --attr-source="$PR_BASE" diff --no-color --no-ext-diff "$PR_BASE...$PR_HEAD"
+            printf '\n---\nEnd of diff. Reply now with ONLY one raw JSON object matching the schema above (verdict, summary, findings with at most 30 items and integer line >= 0). No markdown fences or prose outside the JSON.\n'
           } > "$input"
           size=$(stat -c %s "$input")
           echo "Review input: $size bytes."
@@ -116,26 +117,34 @@ jobs:
               text = raw_text
               meta = f"non_json_envelope raw_bytes={len(raw_text)}"
 
-          def is_valid_review(obj):
-              if not isinstance(obj, dict) or obj.get('verdict') not in ('approve', 'block'):
-                  return False
+          def review_error(obj):
+              if not isinstance(obj, dict):
+                  return 'not_dict'
+              if obj.get('verdict') not in ('approve', 'block'):
+                  return 'bad_verdict'
               if not isinstance(obj.get('summary', ''), str):
-                  return False
+                  return 'bad_summary'
               findings = obj.get('findings', [])
-              if not isinstance(findings, list) or len(findings) > 30:
-                  return False
+              if not isinstance(findings, list):
+                  return 'bad_findings_type'
+              if len(findings) > 30:
+                  return f'too_many_findings:{len(findings)}'
               for item in findings:
                   if not isinstance(item, dict) or item.get('severity') not in ('blocker', 'suggestion', 'nit'):
-                      return False
+                      return 'bad_severity'
                   line = item.get('line', 0)
                   if type(line) is not int or line < 0:
-                      return False
+                      return 'bad_line'
                   if not isinstance(item.get('file', ''), str) or not isinstance(item.get('body', ''), str):
-                      return False
-              return len(json.dumps(obj)) <= 60000
+                      return 'bad_field_type'
+              if len(json.dumps(obj)) > 60000:
+                  return 'oversize_json'
+              return None
 
           decoder = json.JSONDecoder()
           found = False
+          json_objs = 0
+          last_reason = 'no_json_object'
           pos = 0
           while (idx := text.find('{', pos)) != -1:
               try:
@@ -143,13 +152,18 @@ jobs:
               except ValueError:
                   pos = idx + 1
                   continue
-              if is_valid_review(obj):
+              json_objs += 1
+              err = review_error(obj)
+              if err is None:
                   found = True
+                  last_reason = 'ok'
+              elif not found:
+                  last_reason = err
               pos = end
           is_error = isinstance(envelope, dict) and bool(envelope.get('is_error'))
           ok = rc == 0 and not is_error and found
           open(reply_path, 'w').write(text if ok else '')
-          print(f"Review attempt {attempt}: rc={rc} {meta} reply_bytes={len(text)} valid={found}", file=sys.stderr)
+          print(f"Review attempt {attempt}: rc={rc} {meta} reply_bytes={len(text)} json_objs={json_objs} valid={found} reason={last_reason}", file=sys.stderr)
           sys.exit(0 if ok else 1)
           PY
               then
