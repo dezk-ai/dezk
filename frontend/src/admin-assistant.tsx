@@ -188,7 +188,7 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
   const send = async () => {
     const text = draft.trim();
     if (!text || busy) return;
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setDraft('');
     const before = view;
     sentFrom.current = before?.messages.length ?? 0;
     setView(current => ({conversation: current?.conversation || null, proposals: current?.proposals || [], pending: [],
@@ -196,9 +196,8 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
     let sent = false;
     try {
       const first = await post({conversation: before?.conversation || undefined, message: text});
-      if (!first) { setView(before); return; }
+      if (!first) { setView(before); setDraft(text); return; }
       sent = true;
-      setDraft('');
       const next = await resume(first);
       if (next) setView(next);
     } catch {
@@ -279,7 +278,18 @@ function Conversation({active, shell, linked}: {active: boolean; shell?: Bootstr
         </Said>
         {cardsAfter(index + 1)}
       </div>)}
-      {busy && <p className="muted small" role="status">Working…</p>}
+      {busy && <div className="said-item assistant assistant-working">
+        <Said who={NAME} person={false} className="chat-turn log-row bot running">
+          <div className="assistant-working-row">
+            <span className="run-track">
+              <span className="run-bar" role="progressbar" aria-label="Working">
+                <span className="run-bar-sweep assistant-run-sweep"/>
+              </span>
+            </span>
+            <span className="visually-hidden" role="status">Working…</span>
+          </div>
+        </Said>
+      </div>}
       <div ref={end}/>
     </section>
     {skillsOff && !results && <SkillsComputerOff onDismiss={() => setSkillsOff(false)}/>}
