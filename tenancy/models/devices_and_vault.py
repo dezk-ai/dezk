@@ -8,7 +8,7 @@ from django.db import models, router, transaction
 from django.db.models.functions import Now
 from django.utils import timezone
 
-from . import Membership, Organization, User
+from .core import Membership, Organization, User
 
 
 class HandoffCode(models.Model):

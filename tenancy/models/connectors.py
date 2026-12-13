@@ -9,7 +9,7 @@ from django.db.models.functions import Now
 from django.utils import timezone
 
 from ._helpers import LABEL_CHARACTERS, connection_label, everyone_audience
-from . import Membership, Organization, User
+from .core import Membership, Organization, User
 
 
 class ConnectorGrant(models.Model):

@@ -9,7 +9,7 @@ from django.db.models.functions import Now
 from django.utils import timezone
 
 from .commercial_records import AuditConversation
-from . import Membership, Organization, Team
+from .core import Membership, Organization, Team
 
 
 class Room(models.Model):
