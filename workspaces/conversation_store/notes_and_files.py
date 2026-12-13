@@ -1,0 +1,427 @@
+"""Agent messages, workspace notes, skill drafts, attachments, and shown files."""
+
+import base64
+import hashlib
+import json
+import re
+
+from cryptography.exceptions import InvalidTag
+
+from ..conversation_records import ConversationConflict, ConversationOperation as Op
+from ..conversation_validators import AgentMessageBusy, AgentMessageLimit, identifier
+from ..errors import ProviderDenied
+from . import _conv
+
+
+class NotesAndFilesMixin:
+    """Encrypted agent messages, member workspace notes, skill drafts, attachments, and shown files."""
+
+    # ADR 0260 section 5: the limits of a message, checked in one transaction at the send.
+    AGENT_MESSAGE_CHARACTERS = 16000
+    AGENT_MESSAGES_PER_TURN = 4
+    AGENT_MESSAGES_PER_TARGET = 1  # To one agent in one turn.
+    AGENT_MESSAGES_PER_DAY = 50
+    AGENT_MESSAGES_PENDING = 8  # The turns that the owner's queue holds.
+
+    def _agent_aad(self, subject, delivery, part='message'):
+        return json.dumps(['agent-message', 1, self.tenant, subject, delivery, part], separators=(',', ':')).encode()
+
+    def agent_message_text(self, row, reply=False):
+        """The text of one stored message, or of its reply, for the turn that delivers it."""
+        cipher = self.key(row['subject'], 'history', row['conversation'])
+        nonce, encrypted = (row['reply_nonce'], row['reply_ciphertext']) if reply else (row['nonce'], row['ciphertext'])
+        try:
+            return cipher.decrypt(bytes(nonce), bytes(encrypted),
+                                  self._agent_aad(row['subject'], row['id'], 'reply' if reply else 'message')
+                                  ).decode('utf-8')
+        except (InvalidTag, ValueError, TypeError):
+            raise ProviderDenied('Content authentication failed.') from None
+
+    def agent_message_answered(self, row, text):
+        """Keep the target's final answer until the reply turn takes it. Only a running message answers."""
+        cipher = self.key(row['subject'], 'history', row['conversation'])
+        nonce = _conv().os.urandom(12)
+        encrypted = cipher.encrypt(nonce, text.encode('utf-8'), self._agent_aad(row['subject'], row['id'], 'reply'))
+        with self.transaction():
+            return self.records.execute(Op.AGENT_MESSAGE_ANSWERED, (nonce, encrypted, row['id'])).rowcount == 1
+
+    def agent_message_send(self, subject, conversation, message, delivery, sender, sender_version, target, text,
+                           *, workspace, run, session_digest, permission_revision, sender_name, target_name,
+                           now=None):
+        """Store one pending message, or raise ``AgentMessageLimit`` when a limit stops it.
+        ``delivery`` comes from the run and the call, so a repeated call stores nothing new."""
+        for value in (conversation, message, delivery, sender, sender_version, target):
+            identifier(value)
+        if type(text) is not str or not text or len(text) > self.AGENT_MESSAGE_CHARACTERS:
+            raise AgentMessageLimit('Agent message limit.')
+        moment = _conv().time.time() if now is None else now
+        cipher = self.key(subject, 'append', conversation, message)
+        aad = self._agent_aad(subject, delivery)
+        with self.transaction():
+            old = self.records.execute(Op.AGENT_MESSAGE_SELECT, (delivery,)).fetchone()
+            if old is not None:
+                if (old[0], old[1], old[2]) != (subject, message, target):
+                    raise ProviderDenied('Conflicting agent message.')
+                return
+            turn, day, pending, same = self.records.execute(Op.AGENT_MESSAGE_COUNTS,
+                                                            (subject, message, moment - 86400, target)).fetchone()
+            # One message to each agent in a turn. Its reply comes in a later turn, so asking again only
+            # repeats the request; a turn on dev asked one agent eight times "please send your answer now".
+            if (turn >= self.AGENT_MESSAGES_PER_TURN or day >= self.AGENT_MESSAGES_PER_DAY
+                    or same >= self.AGENT_MESSAGES_PER_TARGET):
+                raise AgentMessageLimit('Agent message limit.')
+            if pending >= self.AGENT_MESSAGES_PENDING:
+                raise AgentMessageBusy('Agent message queue full.')
+            nonce = _conv().os.urandom(12)
+            self.records.execute(Op.AGENT_MESSAGE_INSERT, (
+                delivery, subject, sender, sender_version, target, conversation, message, moment, nonce,
+                cipher.encrypt(nonce, text.encode('utf-8'), aad), workspace, run, session_digest,
+                permission_revision, sender_name, target_name))
+
+    # ADR 0243 section 5: the notes of a member's workspace, on the host.
+    NOTE_SCOPES = ('shared', 'profile', 'bot')
+    # ADR 0243 section 6: the host's copy of two computer reads, as bot notes of fixed identifiers
+    # that name no agent. The table's closed scope check needs no incompatible migration for them.
+    CONTEXT_NOTES = {'project_context': ('bot', '28d55738-6959-5d9f-a7eb-571e2b63a830'),
+                     'skills_list': ('bot', 'da433a44-c910-5cd3-a9bb-a3b05f3740c0')}
+    NOTE_BYTES = 16 * 1024
+    # An import before this time missed notes (an export cut off at 32 agents), so it counts as none.
+    # Only one dev member had one. The last slice of ADR 0243 removes this.
+    NOTE_IMPORT_FLOOR = 1793820000.0
+
+    def _note_cipher(self, subject, action):
+        """A note belongs to the member, not to one conversation, so the member names the access."""
+        return self.key(subject, action, subject)
+
+    def _note_aad(self, subject, scope, bot):
+        return json.dumps(['workspace-note', 1, self.tenant, subject, scope, bot], separators=(',', ':')).encode()
+
+    def _note_checked(self, scope, bot):
+        if scope not in self.NOTE_SCOPES or (scope == 'bot') != bool(bot):
+            raise ProviderDenied('Invalid workspace note.')
+        if bot:
+            identifier(bot)
+
+    def note_read(self, subject, scope, bot=''):
+        """One note's text, or None when the member has no such note."""
+        self._note_checked(scope, bot)
+        cipher = self._note_cipher(subject, 'note-read')
+        row = self.records.execute(Op.NOTE_SELECT, (subject, scope, bot)).fetchone()
+        if row is None:
+            return None
+        try:
+            return cipher.decrypt(bytes(row[0]), bytes(row[1]), self._note_aad(subject, scope, bot)).decode('utf-8')
+        except (InvalidTag, ValueError):
+            raise ProviderDenied('Content authentication failed.') from None
+
+    def note_write(self, subject, scope, text, bot='', *, now=None):
+        self._note_checked(scope, bot)
+        if type(text) is not str or len(text.encode('utf-8')) > self.NOTE_BYTES:
+            raise ProviderDenied('Invalid workspace note.')
+        cipher = self._note_cipher(subject, 'note-write')
+        nonce = _conv().os.urandom(12)
+        encrypted = cipher.encrypt(nonce, text.encode('utf-8'), self._note_aad(subject, scope, bot))
+        with self.transaction():
+            self.records.execute(Op.NOTE_UPSERT, (subject, scope, bot, nonce, encrypted,
+                                                  _conv().time.time() if now is None else now))
+
+    # Set by ConversationService.open_conversation: the members whose notes are known to be on the host
+    # (decision D), or None to read each time. Only notes_delete and a member's erase end that state.
+    notes_known = None
+
+    def notes_imported(self, subject):
+        """Whether this member's notes came from their computer. It reads no note."""
+        identifier(subject)
+        known = self.notes_known
+        if known is not None and (self.tenant, subject) in known:
+            return True
+        row = self.records.execute(Op.NOTE_IMPORT_SELECT, (subject,)).fetchone()
+        imported = row is not None and row[0] >= self.NOTE_IMPORT_FLOOR
+        if imported and known is not None and not self.records.in_transaction:
+            # Not inside a write, whose rollback would undo an import that this read saw.
+            if len(known) >= 65536:
+                known.clear()
+            known.add((self.tenant, subject))
+        return imported
+
+    def note_import(self, subject, notes, *, now=None):
+        """The one import from a member's computer: ``[(scope, bot, text)]``, all or nothing.
+        A note that the member wrote on the host first stays; a repeat changes nothing."""
+        identifier(subject)
+        moment = _conv().time.time() if now is None else now
+        cipher = self._note_cipher(subject, 'note-write')
+        with self.transaction():
+            if self.notes_imported(subject):
+                return False
+            held = {(row[0], row[1]) for row in self.records.execute(Op.NOTE_LIST, (subject,)).fetchall()}
+            for scope, bot, text in notes:
+                self._note_checked(scope, bot)
+                if type(text) is not str or len(text.encode('utf-8')) > self.NOTE_BYTES:
+                    raise ProviderDenied('Invalid workspace note.')
+                if (scope, bot) in held:
+                    continue
+                nonce = _conv().os.urandom(12)
+                encrypted = cipher.encrypt(nonce, text.encode('utf-8'), self._note_aad(subject, scope, bot))
+                self.records.execute(Op.NOTE_UPSERT, (subject, scope, bot, nonce, encrypted, moment))
+            self.records.execute(Op.NOTE_IMPORT_DELETE, (subject,))
+            self.records.execute(Op.NOTE_IMPORT_INSERT, (subject, moment))
+        return True
+
+    def notes_delete(self, subject):
+        """Remove a member's notes and import record, for a workspace deletion."""
+        identifier(subject)
+        if self.notes_known is not None:
+            self.notes_known.discard((self.tenant, subject))
+        with self.transaction():
+            self.records.execute(Op.NOTE_DELETE_ALL, (subject,))
+            self.records.execute(Op.NOTE_IMPORT_DELETE, (subject,))
+        if self.notes_known is not None:
+            self.notes_known.discard((self.tenant, subject))
+
+    # ADR 0202 /learn: an inactive personal skill draft, encrypted with the turn that made it.
+    SKILL_DRAFTS = 4
+    SKILL_DRAFT_SECONDS = 24 * 3600
+
+    def _skill_draft_rows(self, cipher, subject, conversation):
+        """(message, sequence, value) of each live draft; expired drafts are removed."""
+        rows = self.records.execute(Op.SKILL_DRAFT_ROWS_SELECT, (conversation, subject)).fetchall()
+        live = []
+        for message, sequence in rows:
+            value = self.read(cipher, subject, conversation, message, 'skill-draft', sequence)
+            if (not isinstance(value, dict) or set(value) != {'id', 'bot', 'name', 'description', 'text', 'created'}
+                    or type(value['created']) not in (int, float)):
+                raise ProviderDenied('Skill draft authentication failed.')
+            if value['created'] + self.SKILL_DRAFT_SECONDS <= _conv().time.time():
+                self.records.execute(Op.SKILL_DRAFT_ROWS_DELETE, (conversation, subject, message, sequence))
+                continue
+            live.append((message, sequence, value))
+        return live
+
+    def add_skill_draft(self, subject, conversation, message, bot, name, description, text, *, operation='history'):
+        """Keep one inactive draft for the conversation's owner; nothing is saved on the computer."""
+        for value in (subject, conversation, message, bot):
+            identifier(value)
+        cipher = self.key(subject, operation, conversation)
+        with self.transaction():
+            self.read(cipher, subject, conversation, conversation, 'conversation', 0)
+            live = self._skill_draft_rows(cipher, subject, conversation)
+            if len(live) >= self.SKILL_DRAFTS:
+                return {'refused': 'This conversation already has four skill drafts. Ask the user to save or '
+                                   'cancel one first.'}
+            used = {sequence for row_message, sequence, _ in live if row_message == message}
+            used |= {row[0] for row in self.records.execute(Op.ADD_SKILL_DRAFT_SELECT, (conversation, subject, message))}
+            sequence = next(index for index in range(self.SKILL_DRAFTS + 1) if index not in used)
+            draft = {'id': str(_conv().uuid4()), 'bot': bot, 'name': name, 'description': description, 'text': text,
+                     'created': _conv().time.time()}
+            self.write(cipher, subject, conversation, message, 'skill-draft', sequence, draft)
+        return {'id': draft['id'], 'state': 'pending', 'name': name}
+
+    def skill_draft(self, subject, conversation, draft):
+        """The owner's live draft, or not found when it was closed, expired, or is another's."""
+        identifier(subject)
+        identifier(conversation)
+        identifier(draft)
+        cipher = self.key(subject, 'history', conversation)
+        with self.transaction():
+            self.read(cipher, subject, conversation, conversation, 'conversation', 0)
+            for _message, _sequence, value in self._skill_draft_rows(cipher, subject, conversation):
+                if value['id'] == draft:
+                    return {key: value[key] for key in ('id', 'name', 'description', 'text', 'created')}
+        raise ProviderDenied('Skill draft not found.')
+
+    def close_skill_draft(self, subject, conversation, draft):
+        """Remove one draft after the member's Save or Cancel."""
+        identifier(subject)
+        identifier(conversation)
+        identifier(draft)
+        cipher = self.key(subject, 'feedback', conversation)
+        with self.transaction():
+            self.read(cipher, subject, conversation, conversation, 'conversation', 0)
+            for message, sequence, value in self._skill_draft_rows(cipher, subject, conversation):
+                if value['id'] == draft:
+                    self.records.execute(Op.SKILL_DRAFT_ROWS_DELETE, (conversation, subject, message, sequence))
+                    return True
+        raise ProviderDenied('Skill draft not found.')
+
+    def attachments(self, subject, conversation, message):
+        """ADR 0141: the message's attachment records, from the user record."""
+        from ..chat_attachments import attachment_records
+        cipher = self.key(subject, 'history', conversation)
+        user = self.read(cipher, subject, conversation, message, 'user', 0)
+        return attachment_records(user.get('attachments', []))
+
+    # ADR 0141 "Encrypted attachments" (2026-10-09): each attached file's data
+    # key, kept wrapped under the member's content key. Deleting a row makes
+    # that file's ciphertext unreadable wherever a copy survives.
+    def _attachment_key_aad(self, subject, attachment, size, sha256):
+        return json.dumps([1, 'attachment-key', self.tenant, subject, attachment, size, sha256],
+                          separators=(',', ':')).encode()
+
+    def _member_cipher(self, subject):
+        key = self.resolve_key(self.tenant, subject)
+        if not isinstance(key, bytes) or len(key) != 32:
+            raise ProviderDenied('Conversation custody unavailable.')
+        return _conv().AESGCM(key)
+
+    def wrap_attachment_key(self, subject, attachment, key, size, sha256):
+        """Keep one new file's data key under the member's own key, released
+        for the member's own login; a second wrap of one file is refused."""
+        from ..chat_attachments import ATTACHMENT_LIMIT
+        identifier(subject)
+        identifier(attachment)
+        if (not isinstance(key, bytes) or len(key) != 32 or type(size) is not int
+                or not 0 < size <= ATTACHMENT_LIMIT or type(sha256) is not str
+                or not re.fullmatch(r'[0-9a-f]{64}', sha256)):
+            raise ProviderDenied('Invalid attachment key.')
+        cipher = self._member_cipher(subject)
+        nonce = _conv().os.urandom(12)
+        wrapped = cipher.encrypt(nonce, key, self._attachment_key_aad(subject, attachment, size, sha256))
+        with self.transaction():
+            try:
+                self.records.execute(Op.WRAP_ATTACHMENT_KEY_INSERT,
+                                (attachment, subject, size, sha256, nonce, wrapped, _conv().time.time()))
+            except ConversationConflict:
+                raise ProviderDenied('Conflicting attachment key.') from None
+        return True
+
+    def _attachment_key(self, cipher, subject, attachment, size=None, sha256=None):
+        row = self.records.execute(Op.ATTACHMENT_KEY_SELECT, (attachment, subject)).fetchone()
+        if row is None or (size is not None and (row[0], row[1]) != (size, sha256)):
+            raise ProviderDenied('Attachment not found.')
+        try:
+            return cipher.decrypt(row[2], row[3], self._attachment_key_aad(subject, attachment, row[0], row[1]))
+        except InvalidTag:
+            raise ProviderDenied('Attachment not found.') from None
+
+    def own_attachment_key(self, subject, attachment):
+        """The data key of one of the member's own files, for their own login."""
+        identifier(subject)
+        identifier(attachment)
+        return self._attachment_key(self._member_cipher(subject), subject, attachment)
+
+    def turn_attachment_key(self, subject, conversation, message, attachment):
+        """The data key of one file the admitted message carries; any other
+        file, the member's or another's, does not exist here."""
+        return self.turn_attachment(subject, conversation, message, attachment)[1]
+
+    def turn_attachment(self, subject, conversation, message, attachment):
+        """One file's record on the message and its data key, released
+        through this store's custody access."""
+        from ..chat_attachments import attachment_records
+        identifier(attachment)
+        cipher = self.key(subject, 'history', conversation)
+        user = self.read(cipher, subject, conversation, message, 'user', 0)
+        record = next((item for item in attachment_records(user.get('attachments', []))
+                       if item['id'] == attachment), None)
+        if record is None:
+            raise ProviderDenied('Attachment not found.')
+        return record, self._attachment_key(cipher, subject, attachment, record['size'], record['sha256'])
+
+    def record_shown_file(self, subject, conversation, message, name, title, data, path=None, of=None):
+        """ADR 0145: keep one file the turn shows as its own encrypted content.
+
+        The type comes from the bytes and the name; the record holds the
+        digest, and the bytes are stored in bounded parts under the same key
+        as the answer. Returns the summary, or a refusal when the turn already
+        shows its limit of files. ADR 0178: the workspace path, when the bot
+        named one, groups the file's versions within the conversation."""
+        from ..shown_files import PRESENTATIONS, SHOWN_PER_TURN, STORE_CHUNK, meta_checked, sniff, summary
+        cipher = self.key(subject, 'append', conversation, message)
+        with self.transaction():
+            self.read(cipher, subject, conversation, message, 'user', 0)
+            if self.terminal_exists(subject, conversation, message):
+                raise ProviderDenied('Turn already ended.')
+            index = self.records.execute(Op.RECORD_SHOWN_FILE_SELECT, (subject, conversation, message)).fetchone()[0] + 1
+            if index > SHOWN_PER_TURN:
+                return {'refused': 'limit'}
+            if of is not None:
+                # Slides name a deck that this turn showed and that has no slides yet.
+                shown = [meta for _index, meta in self._shown_meta(cipher, subject, conversation, message)]
+                if (not any(meta['id'] == of and meta['type'] in PRESENTATIONS for meta in shown)
+                        or any(meta.get('of') == of for meta in shown)):
+                    raise ProviderDenied('Slides name no shown deck.')
+            meta = meta_checked({'id': str(_conv().uuid4()), 'name': name, 'title': title, 'type': sniff(name, data),
+                                 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest(),
+                                 'parts': -(-len(data) // STORE_CHUNK), 'created': round(_conv().time.time(), 3),
+                                 **({'path': path} if path is not None else {}), **({'of': of} if of is not None else {})})
+            self.write(cipher, subject, conversation, message, 'shown', index, meta)
+            for part in range(meta['parts']):
+                piece = data[part * STORE_CHUNK:(part + 1) * STORE_CHUNK]
+                self.write(cipher, subject, conversation, message, 'shown-part', index * 1024 + part,
+                           {'data': base64.b64encode(piece).decode('ascii')})
+        return summary(meta)
+
+    def _shown_meta(self, cipher, subject, conversation, message):
+        from ..shown_files import meta_checked
+        rows = self.records.execute(Op.SHOWN_META_SELECT, (subject, conversation, message)).fetchall()
+        return [(row[0], meta_checked(self.read(cipher, subject, conversation, message, 'shown', row[0])))
+                for row in rows]
+
+    def shown_open(self, subject, conversation, message, file):
+        """ADR 0178: one key release for one file read: the key, the file's place
+        in the turn, and its record. The parts are then read with `shown_read`."""
+        identifier(message)
+        identifier(file)
+        cipher = self.key(subject, 'history', conversation)
+        with self.transaction():
+            self.read(cipher, subject, conversation, conversation, 'conversation', 0)
+            found = next(((index, meta) for index, meta in self._shown_meta(cipher, subject, conversation, message)
+                          if meta['id'] == file), None)
+        if found is None:
+            raise ProviderDenied('Shown file not found.')
+        return cipher, found[0], found[1]
+
+    def shown_read(self, cipher, subject, conversation, message, index, meta, part):
+        """One stored part of a file `shown_open` found, read with its key. A
+        conversation deleted since the file was opened has no parts to read."""
+        if type(part) is not int or not 0 <= part < meta['parts']:
+            raise ProviderDenied('Shown file not found.')
+        self.read(cipher, subject, conversation, conversation, 'conversation', 0)
+        data = self.read(cipher, subject, conversation, message, 'shown-part', index * 1024 + part)
+        if type(data) is not dict or set(data) != {'data'} or type(data['data']) is not str:
+            raise ProviderDenied('Shown file part is invalid.')
+        return data['data']
+
+    def shown_versions(self, subject, conversation, path, limit=100):
+        """ADR 0178: the versions of one workspace file the conversation's turns
+        showed, oldest first, read under one key. A record kept before paths were
+        recorded has none and is not a version of any path."""
+        from ..shown_files import history_summary, meta_checked, workspace_path
+        if workspace_path(path) != path:
+            raise ProviderDenied('Invalid shown file path.')
+        cipher = self.key(subject, 'history', conversation)
+        versions = []
+        with self.transaction():
+            self.read(cipher, subject, conversation, conversation, 'conversation', 0)
+            rows = self.records.execute(Op.SHOWN_VERSIONS_SELECT, (subject, conversation)).fetchall()
+            for message, sequence in rows:
+                meta = meta_checked(self.read(cipher, subject, conversation, message, 'shown', sequence))
+                if meta.get('path') == path:
+                    versions.append({**history_summary(meta), 'message': message, 'sha256': meta['sha256']})
+        return versions[-limit:]
+
+    def conversation_files(self, subject, conversation):
+        """ADR 0189: the home files the newest turns' bots read or wrote, from
+        host-observed file tool calls and shown files, as untrusted path labels.
+        No file content, tool result or other argument leaves this read."""
+        from ..conversation_files import TURN_LIMIT, home_path, merged, tool_events
+        cipher = self.key(subject, 'history', conversation)
+        with self.read_snapshot(), self.record_scope():
+            self.read(cipher, subject, conversation, conversation, 'conversation', 0)
+            rows = self.records.execute(Op.CONVERSATION_FILES_SELECT, (subject, conversation, TURN_LIMIT + 1)).fetchall()
+            messages = [row[0] for row in rows[:TURN_LIMIT]]
+            finished = self._turn_times(subject, conversation, messages)
+            started = self._turn_times(subject, conversation, messages, 'turn.started')
+            events = []
+            for message in messages:
+                at = finished.get(message) or started.get(message)
+                if self.records.execute(Op.AGENT_TURN_EXISTS_SELECT, (subject, conversation, message)).fetchone():
+                    records = self.agent_records_with_cipher(cipher, subject, conversation, message)
+                    events.extend((path, op, at) for path, op in tool_events(records))
+                for _, meta in self._shown_meta(cipher, subject, conversation, message):
+                    path = home_path(meta.get('path'))
+                    if path is not None:
+                        events.append((path, 'read', meta.get('created', at)))
+        if self.authorize(self.tenant, subject, 'history', conversation, None) is not True:
+            raise ProviderDenied('Content access denied.')
+        return merged(events, truncated=len(rows) > TURN_LIMIT)
