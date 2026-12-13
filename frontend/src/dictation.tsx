@@ -44,6 +44,7 @@ export const PAUSE_MS = 1500, NO_SPEECH_MS = 30000;
 export const SEND_DELAY_MS = 2000;
 const SPEECH_LEVEL = 0.02;
 let mode = false, wakeActive = false, ended = '';
+let activeWakeSession: WakeSession | null = null;
 export function voiceMode() { return mode || wakeActive; }
 export function wakeStandby() { return wakeActive; }
 /* The cue's audio context. Safari (and every browser on iOS) starts or resumes a context only during a tap or key
@@ -362,7 +363,15 @@ setCommandHandler('voice', async (argument = '') => {
       items.push('Read-back: unavailable');
     }
     if (enabled) {
-      items.push(`Wake word: ${wakeAllowed ? (wakeActive ? `on ("${wakePhrase()}")` : `off ("${wakePhrase()}")`) : 'disabled by company'}`);
+      let wakeSummary = wakeAllowed ? (wakeActive ? `on ("${wakePhrase()}")` : `off ("${wakePhrase()}")`) : 'disabled by company';
+      if (wakeActive && activeWakeSession) {
+        const d = activeWakeSession.diagnostics();
+        const detail = [`audio ${d.audioState}`, `${d.frames} frames`, `VAD ${d.maxProb.toFixed(2)}`];
+        if (d.lastHeard) detail.push(`last heard "${d.lastHeard}"`);
+        if (d.lastError) detail.push(`error: ${d.lastError}`);
+        wakeSummary = `on ("${wakePhrase()}", ${detail.join(', ')})`;
+      }
+      items.push(`Wake word: ${wakeSummary}`);
       items.push(`Interrupt: ${interruptsReading() ? 'on' : 'off'}`);
       items.push(`Auto-send: ${sendsDictation() ? `on (${sendDelaySeconds()} s)` : 'off'}`);
       items.push(`Pause: ${pauseSeconds()} s · Idle timeout: ${formatDuration(noSpeechSeconds())}`);
@@ -437,6 +446,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   const barge = useRef<BargeSession | null>(null);
   const wake = useRef<WakeSession | null>(null);
   const [wakeLoading, setWakeLoading] = useState(false);
+  const [wakeSuspended, setWakeSuspended] = useState(false);
   // Whether the open recording is voice mode's own, and whether its audio is dropped (voice mode turned off).
   const listening = useRef(false), drop = useRef(false);
   const shown = useRef(draft), origin = useRef(draft);
@@ -470,9 +480,12 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   function cancelWake(terminate = false) {
     if (!wake.current) { if (terminate && !mode) terminateVadWorker(); return; }
     const wasCapturing = wake.current.isCapturing();
-    wake.current.cancel(terminate);
+    const session = wake.current;
     wake.current = null;
+    if (activeWakeSession === session) activeWakeSession = null;
+    session.cancel(terminate);
     setWakeLoading(false);
+    setWakeSuspended(false);
     if (!wasCapturing) return;
     listening.current = false; drop.current = false;
     holdReading(false);
@@ -590,6 +603,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     let speechStream: SpeechStreamSession | null = null;
     let streamHasText = false;
     let captureWorklet: AudioWorkletNode | null = null;
+    let captureGain: GainNode | null = null;
     let previewWorker: WorkerHandle | null = null;
     let streamPreRoll: Float32Array[] = [];
     let streamClosed = false;
@@ -599,6 +613,10 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       if (captureWorklet) {
         try { captureWorklet.port.postMessage({type: 'stop'}); captureWorklet.port.onmessage = null; captureWorklet.disconnect(); } catch { /* ignore */ }
         captureWorklet = null;
+      }
+      if (captureGain) {
+        try { captureGain.disconnect(); } catch { /* ignore */ }
+        captureGain = null;
       }
       if (!auto && context) {
         const ctx = context; context = null;
@@ -698,8 +716,15 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         try {
           await ctx.audioWorklet.addModule(vadWorkletUrl());
           if (streamClosed || recorder.current !== media) return;
-          const node = new AudioWorkletNode(ctx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 0});
+          const node = new AudioWorkletNode(ctx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1]});
           src.connect(node);
+          if (typeof node.connect === 'function' && typeof ctx.createGain === 'function' && ctx.destination) {
+            const gain = ctx.createGain();
+            if (gain.gain) gain.gain.value = 0;
+            node.connect(gain);
+            gain.connect(ctx.destination);
+            captureGain = gain;
+          }
           captureWorklet = node;
           node.port.onmessage = (event: MessageEvent<Float32Array>) => {
             if (streamClosed || recorder.current !== media) return;
@@ -937,9 +962,11 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     if (barge.current) cancelBarge();
     if (wake.current) return;
     setWakeLoading(true);
+    setWakeSuspended(false);
     const session = startWakeMonitor({
       maxSeconds: MAX_SECONDS,
       onReady: ok => { if (wake.current === session) setWakeLoading(!ok); },
+      onAudioState: suspended => { if (wake.current === session) setWakeSuspended(suspended); },
       onWake: () => {
         if (wake.current !== session) return;
         armed.current = false;
@@ -965,7 +992,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       },
       onClip: (blob, seconds, singleBreath) => {
         wake.current = null;
+        if (activeWakeSession === session) activeWakeSession = null;
         setWakeLoading(false);
+        setWakeSuspended(false);
         listening.current = false;
         holdReading(false);
         if (origin.current !== shown.current || drop.current) { drop.current = false; setState({phase: 'idle'}); return; }
@@ -973,7 +1002,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       },
       onTranscript: (raw, singleBreath) => {
         wake.current = null;
+        if (activeWakeSession === session) activeWakeSession = null;
         setWakeLoading(false);
+        setWakeSuspended(false);
         listening.current = false;
         holdReading(false);
         if (origin.current !== shown.current || drop.current) { drop.current = false; setState({phase: 'idle'}); return; }
@@ -982,7 +1013,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       onEnded: reason => {
         if (wake.current !== session) return;
         wake.current = null;
+        if (activeWakeSession === session) activeWakeSession = null;
         setWakeLoading(false);
+        setWakeSuspended(false);
         listening.current = false;
         holdReading(false);
         setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);
@@ -990,6 +1023,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       },
     });
     wake.current = session;
+    activeWakeSession = session;
   }, [wakeActive, wakeAllowed, available, mode, voiceRead.speaking, turnRunning, disabled, state.phase]);
   // Voice barge-in: monitor with local Silero VAD during read-aloud or an in-flight turn when voice mode or wake standby and interrupt are on.
   useEffect(() => {
@@ -1061,7 +1095,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     : state.phase === 'pending' ? `Sending in ${state.seconds} s`
     : handsFree ? (voiceRead.speaking && interrupt && bargeInSupported() ? 'Reading · speak to interrupt'
       : turnRunning && interrupt && bargeInSupported() ? 'Working · speak to interrupt'
-      : wakeActive ? (wakeLoading ? 'Loading wake word…' : `Listening for "${activePhrase}"`)
+      : wakeActive ? (wakeLoading ? 'Loading wake word…'
+        : wakeSuspended ? `Click anywhere to activate "${activePhrase}"`
+        : `Listening for "${activePhrase}"`)
       : voiceRead.auto ? 'Voice mode · the microphone listens again after the reply' : 'Voice mode · read-back is off')
     : voiceRead.speaking ? 'Reading reply aloud' : ended;
   return <>

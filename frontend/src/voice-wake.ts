@@ -28,14 +28,29 @@ const PAUSE_CHECK_MS = 380; // pause after wake phrase to trigger local decode
 const CONTINUOUS_CHECK_MS = 900; // mid-utterance check for single-breath "Hey Dezk, ..."
 const COMMAND_WAIT_MS = 5000; // wait for a follow-up command after wake-only phrase
 const WAKE_INIT_TIMEOUT_MS = 35000;
+const WAKE_CHECK_TIMEOUT_MS = 8000;
 
 export function wakeWordSupported(): boolean { return bargeInSupported(); }
+
+export type WakeDiagnostics = {
+  audioState: string;
+  ready: boolean;
+  neural: boolean | null;
+  frames: number;
+  maxRms: number;
+  maxProb: number;
+  checks: number;
+  lastHeard: string;
+  lastError: string;
+};
 
 export type WakeSession = {
   /** Whether the wake phrase already triggered and we are capturing the user's command. */
   isCapturing(): boolean;
   /** Manually finish an active command capture and deliver the WAV clip. */
   finishCapture(): void;
+  /** Live local diagnostics for /voice status (no network calls). */
+  diagnostics(): WakeDiagnostics;
   /** Immediately abort standby or capture, stop every microphone track, and optionally terminate the worker. */
   cancel(terminate?: boolean): void;
 };
@@ -44,6 +59,8 @@ export type WakeOptions = {
   maxSeconds: number;
   /** Called once Moonshine wake-word assets have loaded (ok=false means unavailable). */
   onReady?: (ok: boolean) => void;
+  /** Called when the AudioContext enters or leaves the suspended state. */
+  onAudioState?: (suspended: boolean) => void;
   /** Called the instant the wake phrase confirms: play wake cue, cut read-aloud, switch UI to Listening. */
   onWake: () => void;
   /** Called periodically while capturing the post-wake command. */
@@ -70,10 +87,22 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
   let commandHeard = false;
   let stream: MediaStream | null = null;
   let context: AudioContext | null = null;
+  let sourceNode: MediaStreamAudioSourceNode | null = null;
+  let silentGain: GainNode | null = null;
   let worklet: AudioWorkletNode | null = null;
   let tickTimer = 0;
   let wakeInitTimer = 0;
+  let wakeCheckTimer = 0;
   let activeWorker: WorkerHandle | null = null;
+
+  // Live local diagnostics for /voice status.
+  let diagNeural: boolean | null = null;
+  let diagFrames = 0;
+  let diagMaxRms = 0;
+  let diagMaxProb = 0;
+  let diagChecks = 0;
+  let diagLastHeard = '';
+  let diagLastError = '';
 
   // Stage 1 standby tracking.
   let speechFrames = 0;
@@ -113,6 +142,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
   const clearTimers = () => {
     if (tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
     if (wakeInitTimer) { clearTimeout(wakeInitTimer); wakeInitTimer = 0; }
+    if (wakeCheckTimer) { clearTimeout(wakeCheckTimer); wakeCheckTimer = 0; }
   };
 
   const releaseAudio = () => {
@@ -121,6 +151,14 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     if (worklet) {
       try { worklet.port.postMessage({type: 'stop'}); worklet.port.onmessage = null; worklet.disconnect(); } catch { /* ignore */ }
       worklet = null;
+    }
+    if (sourceNode) {
+      try { sourceNode.disconnect(); } catch { /* ignore */ }
+      sourceNode = null;
+    }
+    if (silentGain) {
+      try { silentGain.disconnect(); } catch { /* ignore */ }
+      silentGain = null;
     }
     if (stream) {
       stream.getTracks().forEach(track => { track.onended = null; track.stop(); });
@@ -234,6 +272,16 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     checking = true;
     checkWasPause = wasPause;
     pendingRequestId = ++nextRequestId;
+    diagChecks++;
+    if (wakeCheckTimer) clearTimeout(wakeCheckTimer);
+    const reqId = pendingRequestId;
+    wakeCheckTimer = window.setTimeout(() => {
+      if (closed || !checking || pendingRequestId !== reqId) return;
+      wakeCheckTimer = 0;
+      checking = false;
+      diagLastError = 'wake check timed out';
+      if (checkWasPause) resetStandby();
+    }, WAKE_CHECK_TIMEOUT_MS);
     activeWorker.worker.postMessage({type: 'wake-check', sessionId, requestId: pendingRequestId});
   };
 
@@ -254,7 +302,10 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     if (msg.type === 'wake-result') {
       if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
       if (msg.requestId !== undefined && msg.requestId !== pendingRequestId) return;
+      if (wakeCheckTimer) { clearTimeout(wakeCheckTimer); wakeCheckTimer = 0; }
       checking = false;
+      if (msg.error) diagLastError = msg.error;
+      if (msg.text && msg.text.trim()) diagLastHeard = msg.text.trim();
       if (capturing) return;
       const match = matchWakePhrase(msg.text || '', wakePhrase());
       if (match.matched) {
@@ -341,6 +392,9 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     }
     if (msg.type !== 'prob') return;
     if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
+    diagNeural = msg.neural;
+    if (msg.rms > diagMaxRms) diagMaxRms = msg.rms;
+    if (msg.p > diagMaxProb) diagMaxProb = msg.p;
     const now = Date.now();
     if (!capturing) {
       if (!wakeReady) return;
@@ -418,13 +472,23 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     try {
       audioCtx = new AudioContext();
       context = audioCtx;
-      detachResume = attachAudioResume(audioCtx);
+      detachResume = attachAudioResume(audioCtx, suspended => {
+        if (!closed) options.onAudioState?.(suspended);
+      });
       await audioCtx.audioWorklet.addModule(vadWorkletUrl());
       if (closed) { releaseAudio(); return; }
-      node = new AudioWorkletNode(audioCtx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 0});
+      node = new AudioWorkletNode(audioCtx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1]});
       worklet = node;
       const source = audioCtx.createMediaStreamSource(mediaStream);
+      sourceNode = source;
       source.connect(node);
+      if (typeof node.connect === 'function' && typeof audioCtx.createGain === 'function' && audioCtx.destination) {
+        const gain = audioCtx.createGain();
+        if (gain.gain) gain.gain.value = 0;
+        node.connect(gain);
+        gain.connect(audioCtx.destination);
+        silentGain = gain;
+      }
     } catch {
       endWithReason('Wake-word standby could not start audio capture.', true);
       return;
@@ -439,11 +503,12 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     wakeInitTimer = window.setTimeout(() => {
       if (!closed && !wakeReady) endWithReason('Wake-word standby timed out loading its local model.', true);
     }, WAKE_INIT_TIMEOUT_MS);
-    workerHandle.worker.postMessage({type: 'wake-init', baseUrl: vadDirUrl()});
+    workerHandle.worker.postMessage({type: 'wake-init', baseUrl: vadDirUrl(), activate: true});
     node.port.onmessage = (event: MessageEvent<Float32Array>) => {
       if (closed || finishing || !activeWorker) return;
       const frame = event.data;
       if (frame instanceof Float32Array && frame.length > 0) {
+        diagFrames++;
         if (capturing && speechStream && speechStream.isHealthy()) speechStream.sendAudio(frame);
         activeWorker.worker.postMessage({type: 'frame', samples: frame}, [frame.buffer]);
       }
@@ -453,6 +518,17 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
   return {
     isCapturing: () => capturing,
     finishCapture,
+    diagnostics: () => ({
+      audioState: context?.state || 'none',
+      ready: wakeReady,
+      neural: diagNeural,
+      frames: diagFrames,
+      maxRms: diagMaxRms,
+      maxProb: diagMaxProb,
+      checks: diagChecks,
+      lastHeard: diagLastHeard,
+      lastError: diagLastError,
+    }),
     cancel,
   };
 }

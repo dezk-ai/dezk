@@ -2317,8 +2317,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(35_000);
   expect(posts).toHaveLength(postsBeforeWake);
   await expect(status).toContainText('Listening for "Hey Dezk"');
-  // 1b) Ordinary phrases like "Okay, does..." and "Hey, does..." stay in standby without false-waking.
-  for (const nonWake of ['Okay, does the meeting start at 3?', 'Hey, does it work?']) {
+  // 1b) Ordinary phrases like "Okay, does...", "Okay, test...", and "Hey, does..." stay in standby without false-waking.
+  for (const nonWake of ['Okay, does the meeting start at 3?', 'Okay, test the build', 'Hey, does it work?']) {
     await page.evaluate(text => {
       const w = window as any; w.wakeNextText = text;
       for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
@@ -2327,9 +2327,12 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
     await expect(status).toContainText('Listening for "Hey Dezk"');
   }
+  await input.fill('/voice status'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('VAD 0.90');
+  await expect(cmdNotice).toContainText('last heard "Hey, does it work?"');
   expect(posts).toHaveLength(postsBeforeWake);
-  // 2) Speaking only "Hey Dezk" (plain or with a short leading filler like "Um,") with no follow-up command times out cleanly without calling /api/speech/transcribe.
-  for (const wakeOnly of ['Hey desk.', 'Um, hey desk.', 'So, hey desk.']) {
+  // 2) Speaking only "Hey Dezk" (plain, punctuated, or with a short leading filler) with no follow-up command times out cleanly without calling /api/speech/transcribe.
+  for (const wakeOnly of ['Hey desk.', 'Hey. Desk.', 'Um, hey desk.', 'So, hey desk.', 'Hey, Beth.']) {
     await page.evaluate(text => {
       const w = window as any; w.wakeNextText = text; w.cueTones = [];
       for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});

@@ -29,7 +29,7 @@ export type WorkerOut =
   | {type: 'prob'; p: number; rms: number; neural: boolean; sessionId?: number}
   | {type: 'wav'; buffer: ArrayBuffer; seconds: number; sessionId?: number}
   | {type: 'wake-ready'; ok: boolean}
-  | {type: 'wake-result'; sessionId?: number; requestId?: number; text: string}
+  | {type: 'wake-result'; sessionId?: number; requestId?: number; text: string; error?: string}
   | {type: 'capture-preview-result'; sessionId?: number; requestId?: number; text: string; resumed?: boolean};
 
 export type WorkerHandle = {
@@ -65,22 +65,46 @@ export function vadDirUrl(): string { return new URL(chatAsset(__VAD_DIR__), win
 
 /* Resume a suspended AudioContext without blocking startup when there is no recent user gesture
  * (such as auto-restoring wake-word standby on page reload or starting barge-in during a reply). */
-export function attachAudioResume(audioCtx: AudioContext): () => void {
-  if (audioCtx.state !== 'suspended' || typeof audioCtx.resume !== 'function') return () => {};
+export function attachAudioResume(audioCtx: AudioContext, onStateChange?: (suspended: boolean) => void): () => void {
   let detached = false;
-  const detach = () => {
+  let lastSuspended: boolean | null = null;
+  const report = () => {
+    const suspended = audioCtx.state === 'suspended';
+    if (suspended !== lastSuspended) {
+      lastSuspended = suspended;
+      onStateChange?.(suspended);
+    }
+  };
+  const onCtxState = () => {
     if (detached) return;
-    detached = true;
+    report();
+    if (audioCtx.state !== 'suspended') detachGesture();
+  };
+  const detachGesture = () => {
     window.removeEventListener('pointerdown', unlock, true);
     window.removeEventListener('keydown', unlock, true);
   };
-  const unlock = () => {
-    if (detached || audioCtx.state !== 'suspended') { detach(); return; }
-    void audioCtx.resume().then(() => { if (audioCtx.state !== 'suspended') detach(); }, () => undefined);
+  const detach = () => {
+    if (detached) return;
+    detached = true;
+    detachGesture();
+    audioCtx.removeEventListener?.('statechange', onCtxState);
   };
-  window.addEventListener('pointerdown', unlock, true);
-  window.addEventListener('keydown', unlock, true);
-  unlock();
+  const unlock = () => {
+    if (detached || audioCtx.state !== 'suspended') { report(); detachGesture(); return; }
+    if (typeof audioCtx.resume !== 'function') return;
+    void audioCtx.resume().then(() => {
+      report();
+      if (audioCtx.state !== 'suspended') detachGesture();
+    }, () => { report(); });
+  };
+  audioCtx.addEventListener?.('statechange', onCtxState);
+  report();
+  if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+    window.addEventListener('pointerdown', unlock, true);
+    window.addEventListener('keydown', unlock, true);
+    unlock();
+  }
   return detach;
 }
 
@@ -222,6 +246,8 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
   let finishing = false;
   let stream: MediaStream | null = null;
   let context: AudioContext | null = null;
+  let sourceNode: MediaStreamAudioSourceNode | null = null;
+  let silentGain: GainNode | null = null;
   let worklet: AudioWorkletNode | null = null;
   let tickTimer = 0;
   let streak = 0;
@@ -258,6 +284,14 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
     if (worklet) {
       try { worklet.port.postMessage({type: 'stop'}); worklet.port.onmessage = null; worklet.disconnect(); } catch { /* ignore */ }
       worklet = null;
+    }
+    if (sourceNode) {
+      try { sourceNode.disconnect(); } catch { /* ignore */ }
+      sourceNode = null;
+    }
+    if (silentGain) {
+      try { silentGain.disconnect(); } catch { /* ignore */ }
+      silentGain = null;
     }
     if (stream) {
       stream.getTracks().forEach(track => track.stop());
@@ -457,10 +491,18 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
       detachResume = attachAudioResume(audioCtx);
       await audioCtx.audioWorklet.addModule(chatAsset(__VAD_WORKLET__));
       if (closed) { releaseAudio(); return; }
-      node = new AudioWorkletNode(audioCtx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 0});
+      node = new AudioWorkletNode(audioCtx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1]});
       worklet = node;
       const source = audioCtx.createMediaStreamSource(mediaStream);
+      sourceNode = source;
       source.connect(node);
+      if (typeof node.connect === 'function' && typeof audioCtx.createGain === 'function' && audioCtx.destination) {
+        const gain = audioCtx.createGain();
+        if (gain.gain) gain.gain.value = 0;
+        node.connect(gain);
+        gain.connect(audioCtx.destination);
+        silentGain = gain;
+      }
     } catch {
       endWithoutClip();
       return;
