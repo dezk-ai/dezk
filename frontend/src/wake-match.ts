@@ -17,6 +17,12 @@ const DEFAULT_WAKE_RE = new RegExp(
   `^${LEADING_FILLER}(?:(?:hey|hay)[\\s,.:;!?-]*(?:${DEZK_STRICT}|${DEZK_HEY_EXTRA})(?![\\p{L}\\p{N}])[\\s,.:;!?-]*|(?:he|ok|okay)[\\s,.:;!?-]+${DEZK_STRICT}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*|hi[\\s,.:;!?-]+${DEZK_CORE}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*|${DROPPED_H_ONLY}[\\s,.:;!?-]+${DEZK_CORE}(?:$|[,.:;!?]+[\\s,.:;!?-]*))`,
   'iu',
 );
+// Strict mid-utterance fallback: recovers "Wait, hey Dezk" or a cough/stray word right before "Hey Dezk"
+// without allowing dropped-H ("a desk") or permissive variants ("hey dev") inside ordinary sentences.
+const DEFAULT_MID_WAKE_RE = new RegExp(
+  `(?<![\\p{L}\\p{N}])(?:hey|hay)[\\s,.:;!?-]+${DEZK_CORE}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`,
+  'iu',
+);
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -36,29 +42,60 @@ export function isValidWakePhrase(raw: string): boolean {
   return (collapsed.match(/[\p{L}\p{N}]/gu) || []).length >= MIN_WAKE_PHRASE_CHARS;
 }
 
-function wakeRegexFor(phrase: string): RegExp {
+function wakePatternsFor(phrase: string): {start: RegExp; mid?: RegExp} {
   const clean = normalizeWakePhrase(phrase);
-  if (!clean || clean.toLowerCase() === WAKE_PHRASE.toLowerCase()) return DEFAULT_WAKE_RE;
+  if (!clean || clean.toLowerCase() === WAKE_PHRASE.toLowerCase()) {
+    return {start: DEFAULT_WAKE_RE, mid: DEFAULT_MID_WAKE_RE};
+  }
   const rawWords = clean.split(' ').filter(Boolean);
-  if (!rawWords.length) return DEFAULT_WAKE_RE;
+  if (!rawWords.length) return {start: DEFAULT_WAKE_RE, mid: DEFAULT_MID_WAKE_RE};
   if (rawWords.length > 1 && /^(?:hey|hay)$/i.test(rawWords[0])) {
     const rest = rawWords.slice(1).map(escapeRegex).join('[\\s,.:;!?-]+');
-    // Standard "Hey/Hay/Hi/He <rest>" matches anywhere at the start; dropped-H "A/Eh/Ay/Aye <rest>"
-    // requires end-of-utterance or punctuation after <rest> so "A computer crashed" never false-wakes.
-    return new RegExp(
-      `^${LEADING_FILLER}(?:(?:hey|hay|hi|he)[\\s,.:;!?-]+${rest}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*|${DROPPED_H_ONLY}[\\s,.:;!?-]+${rest}(?:$|[,.:;!?]+[\\s,.:;!?-]*))`,
-      'iu',
-    );
+    // Standard "Hey/Hay/Hi/He <rest>" matches at the start; dropped-H "A/Eh/Ay/Aye <rest>" requires
+    // end-of-utterance or punctuation after <rest>; mid-utterance fallback requires explicit "Hey/Hay <rest>".
+    return {
+      start: new RegExp(
+        `^${LEADING_FILLER}(?:(?:hey|hay|hi|he)[\\s,.:;!?-]+${rest}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*|${DROPPED_H_ONLY}[\\s,.:;!?-]+${rest}(?:$|[,.:;!?]+[\\s,.:;!?-]*))`,
+        'iu',
+      ),
+      mid: new RegExp(
+        `(?<![\\p{L}\\p{N}])(?:hey|hay)[\\s,.:;!?-]+${rest}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`,
+        'iu',
+      ),
+    };
+  }
+  if (rawWords.length > 1 && /^yo$/i.test(rawWords[0])) {
+    const rest = rawWords.slice(1).map(escapeRegex).join('[\\s,.:;!?-]+');
+    // Moonshine often transcribes "Yo <rest>" as "Your <rest>" or "You <rest>"; require end-of-utterance
+    // or punctuation on those near-homophones so "Your baby is sleeping" never false-wakes.
+    return {
+      start: new RegExp(
+        `^${LEADING_FILLER}(?:yo[\\s,.:;!?-]+${rest}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*|(?:you|your)[\\s,.:;!?-]+${rest}(?:$|[,.:;!?]+[\\s,.:;!?-]*))`,
+        'iu',
+      ),
+      mid: new RegExp(
+        `(?<![\\p{L}\\p{N}])yo[\\s,.:;!?-]+${rest}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`,
+        'iu',
+      ),
+    };
+  }
+  if (rawWords.length > 1 && /^(?:ok|okay)$/i.test(rawWords[0])) {
+    const rest = rawWords.slice(1).map(escapeRegex).join('[\\s,.:;!?-]+');
+    return {
+      start: new RegExp(`^${LEADING_FILLER}(?:ok|okay)[\\s,.:;!?-]+${rest}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`, 'iu'),
+      mid: new RegExp(`(?<![\\p{L}\\p{N}])(?:ok|okay)[\\s,.:;!?-]+${rest}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`, 'iu'),
+    };
   }
   const parts = rawWords.map(escapeRegex);
-  return new RegExp(`^${LEADING_FILLER}${parts.join('[\\s,.:;!?-]+')}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`, 'iu');
+  return {start: new RegExp(`^${LEADING_FILLER}${parts.join('[\\s,.:;!?-]+')}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`, 'iu')};
 }
 
 export function matchWakePhrase(transcript: string, phrase = WAKE_PHRASE): {matched: boolean; remainder: string} {
   const cleaned = transcript.trim().replace(/^[\s"'([{.,!?-]+/, '');
-  const match = wakeRegexFor(phrase).exec(cleaned);
+  const {start, mid} = wakePatternsFor(phrase);
+  const match = start.exec(cleaned) || (mid ? mid.exec(cleaned) : null);
   if (!match) return {matched: false, remainder: ''};
-  return {matched: true, remainder: cleaned.slice(match[0].length).trim()};
+  return {matched: true, remainder: cleaned.slice(match.index + match[0].length).trim()};
 }
 
 /* Strip a leading wake phrase from a transcribed single-breath command (e.g. "Hey Dezk, check my calendar" ->

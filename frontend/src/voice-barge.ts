@@ -29,7 +29,7 @@ export type WorkerOut =
   | {type: 'prob'; p: number; rms: number; neural: boolean; sessionId?: number}
   | {type: 'wav'; buffer: ArrayBuffer; seconds: number; sessionId?: number}
   | {type: 'wake-ready'; ok: boolean}
-  | {type: 'wake-result'; sessionId?: number; requestId?: number; text: string; error?: string}
+  | {type: 'wake-result'; sessionId?: number; requestId?: number; text: string; startSeq?: number; checkedEndSeq?: number; error?: string}
   | {type: 'capture-preview-result'; sessionId?: number; requestId?: number; text: string; resumed?: boolean};
 
 export type WorkerHandle = {
@@ -235,8 +235,8 @@ export type BargeOptions = {
   onInterrupt: () => void;
   /** Called periodically while capturing with elapsed seconds. */
   onTick?: (seconds: number) => void;
-  /** Called with a local live preview transcript while capturing (when Moonshine is loaded). */
-  onPreview?: (text: string) => void;
+  /** Called with a local or live-streaming preview transcript while capturing. */
+  onPreview?: (text: string, live?: boolean) => void;
   /** Called once the interrupted utterance finishes with the encoded 16 kHz mono WAV clip. */
   onClip: (blob: Blob, seconds: number) => void;
   /** Called directly when real-time streaming STT produces the final transcript without a WAV upload. */
@@ -427,7 +427,7 @@ export function startBargeMonitor(options: BargeOptions): BargeSession {
           activeWorker?.worker.postMessage({type: 'capture-start'});
           if (streamingDictationEnabled() && options.onTranscript) {
             const session = startSpeechStream({
-              onText: preview => { if (!closed && capturing && !finishing) { streamHasText = true; options.onPreview?.(preview); } },
+              onText: preview => { if (!closed && capturing && !finishing) { streamHasText = true; options.onPreview?.(preview, true); } },
               onSegmentComplete: fullText => {
                 if (!closed && capturing && !finishing) {
                   streamHasText = true;
