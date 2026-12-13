@@ -186,10 +186,9 @@ def select_fresh_leaf_source(state_root, profile_path, operator, attempt, *, ser
             records = launch_records()
         if not open_tree() and not callable(getattr(records, 'launch_record', None)):
             raise ValueError
-        from scripts.current_database_creation import FreshCurrentDatabaseCreation
         from .alert_selection import _fresh_record
-        from .operator_records import digest
-        if (os.geteuid() != 0 or type(creation) is not FreshCurrentDatabaseCreation
+        from .operator_records import digest, is_fresh_creation
+        if (os.geteuid() != 0 or not is_fresh_creation(creation)
                 or service not in _leaves()): raise ValueError
         state = absolute_syntax(str(state_root))
         path = absolute_syntax(str(profile_path))

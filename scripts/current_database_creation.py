@@ -17,7 +17,7 @@ from uuid import uuid4
 import psycopg
 from psycopg import sql
 
-from workspaces.alert_selection import actor
+from workspaces.operator_records import actor, register_fresh_creation_type
 from workspaces.errors import ProviderDenied
 from workspaces.fixture_identities import fixture_root_lock
 from workspaces.network_observation_selection import publish_record
@@ -356,3 +356,6 @@ def _kept_private_state(args):
     from workspaces.extensions import launch_part
     part = launch_part('kept_state')
     return part is not None and bool(part(args))
+
+
+register_fresh_creation_type(FreshCurrentDatabaseCreation)

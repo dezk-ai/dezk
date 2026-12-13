@@ -18,8 +18,24 @@ BINDING = {'database', 'user', 'host', 'port', 'database_identity', 'store', 'ep
 
 __all__ = (
     'BINDING', 'MAX_BYTES', 'MAX_ROWS', 'actor', 'binding_checked',
-    'canonical', 'digest', 'identifier', 'read_record', 'sha',
+    'canonical', 'digest', 'identifier', 'is_fresh_creation',
+    'read_record', 'register_fresh_creation_type', 'sha',
 )
+
+_FRESH_CREATION_TYPE = None
+
+
+def register_fresh_creation_type(cls):
+    """Register the single non-serializable fresh-creation authority class once."""
+    global _FRESH_CREATION_TYPE
+    if not isinstance(cls, type) or (_FRESH_CREATION_TYPE is not None and _FRESH_CREATION_TYPE is not cls):
+        raise ValueError('Fresh database creation type is already registered.')
+    _FRESH_CREATION_TYPE = cls
+
+
+def is_fresh_creation(value):
+    """True only when ``value`` is an exact instance of the registered fresh-creation class."""
+    return _FRESH_CREATION_TYPE is not None and type(value) is _FRESH_CREATION_TYPE
 
 
 def actor(value):
