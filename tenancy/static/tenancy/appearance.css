@@ -2663,11 +2663,6 @@ button.context-meter-compact-icon.full { color: var(--fail) !important; }
 .context-meter-seg.seg-3 { opacity: 0.25; }
 .context-meter-seg.near { background: var(--stale); }
 .context-meter-seg.full { background: var(--fail); }
-.context-meter-seg.is-cache { background: var(--run, #4ba87a); }
-.context-meter-cache { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
-.context-meter-cache .context-meter-bar { margin-top: 0; }
-.context-meter-cache .context-meter-list { margin-top: 8px; }
-.context-meter-dot.is-cache { background: var(--run, #4ba87a); }
 .context-meter-gap {
   position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px;
   background: var(--surface); pointer-events: none;

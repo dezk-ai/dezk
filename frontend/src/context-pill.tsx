@@ -5,7 +5,6 @@
  * Owner 2026-11-23: the explanation also gives the tokens: the window, the summary point, the history and what
  * is left of it, the latest reply's largest request, and whether the provider read input from its cache. */
 import {useEffect, useRef, useState} from 'react';
-import {useRunUsage} from './run-usage';
 import {useTurns} from './turns-store';
 import type {ChatTurn} from './turn';
 
@@ -48,8 +47,6 @@ export function ContextPill() {
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
   }, [open]);
   const latest = [...turns].reverse().find(turn => typeof turn.context_percent === 'number');
-  // The run's usage is read when the explanation opens, once for the page (run-usage batches and keeps it).
-  const usage = useRunUsage(latest?.run as string | undefined, !!latest && open);
   if (!latest) return null;
   const tokens = latest.context_tokens as ChatTurn['context_tokens'];
   const percent = Math.min(100, Math.max(0, latest.context_percent as number));
@@ -61,10 +58,6 @@ export function ContextPill() {
   const usedPct = displayLimit > 0 ? Math.min(100, Math.round((usedTokens / displayLimit) * 100)) : Math.round(percent);
   const freePct = Math.max(0, 100 - usedPct);
   const fillRatio = displayLimit > 0 ? Math.min(1, usedTokens / displayLimit) : percent / 100;
-  const hasCache = !tokens?.caching_off && Boolean(usage && usage.cache_read_tokens !== undefined && usage.input_tokens > 0);
-  const cacheReadTokens = hasCache ? (usage!.cache_read_tokens || 0) : 0;
-  const cachePct = hasCache ? Math.min(100, Math.round((cacheReadTokens / usage!.input_tokens) * 100)) : 0;
-  const cacheRatio = hasCache ? Math.min(1, cacheReadTokens / usage!.input_tokens) : 0;
 
   const radius = 7, circumference = 2 * Math.PI * radius;
   const offset = circumference * (1 - percent / 100);
@@ -129,26 +122,6 @@ export function ContextPill() {
             <span className="context-meter-item-pct num">{freePct}%</span>
           </li>
         </ul>}
-
-        {(hasCache || tokens?.caching_off) && <div className="context-meter-cache">
-          {hasCache && <div className="context-meter-bar is-cache" aria-hidden="true">
-            {cacheRatio > 0 && <span className="context-meter-seg is-cache"
-              style={{transform: `scaleX(${Math.max(cacheRatio, 0.025)})`}}/>}
-          </div>}
-          <ul className="context-meter-list">
-            {hasCache ? <li className="context-meter-item">
-              <span aria-hidden="true" className="context-meter-dot is-cache"/>
-              <span className="context-meter-item-label">Cache</span>
-              <span className="context-meter-item-tok num">{fmtTokens(cacheReadTokens)}</span>
-              <span className="context-meter-item-pct num">{cachePct}%</span>
-            </li> : <li className="context-meter-item is-free">
-              <span aria-hidden="true" className="context-meter-dot is-free"/>
-              <span className="context-meter-item-label">Cache</span>
-              <span className="context-meter-item-tok">Off</span>
-              <span className="context-meter-item-pct num"/>
-            </li>}
-          </ul>
-        </div>}
 
         {tone && <p className={'context-meter-warn' + tone}>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>
