@@ -4,7 +4,7 @@ The host model service names an admitted run, never an effective owner or prompt
 These content guards and the key source retain separate peer identities.
 This module provides no public HTTP endpoint, model transport, or key lifecycle.
 """
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 import hashlib
 import json
 import logging
@@ -658,6 +658,15 @@ def _parse_effect_request(request):
                 and (type(request['schema']) is not int or request['schema'] != 1))):
         raise ProviderDenied('Invalid agent content operation.')
     return action, request, extra, opts
+
+
+class _EarlyEffectResult:
+    """Wrapper for a handler result that returns from effect() without the trailing check/epilogue."""
+
+    __slots__ = ('value',)
+
+    def __init__(self, value):
+        self.value = value
 
 
 class BotEffectsService:
@@ -2023,32 +2032,64 @@ class BotEffectsService:
                     self._shown_uploads = ShownUploads(time.monotonic)
         return self._shown_uploads
 
-    def effect(self, request):
-        action, request, extra, opts = _parse_effect_request(request)
-        clarification = opts['clarification']
-        round_start = opts['round_start']
-        stopped = opts['stopped']
-        set_aside = opts['set_aside']
-        restarted = opts['restarted']
-        working = opts['working']
-        acknowledged = opts['acknowledged']
-        failure = opts['failure']
-        context_fill = opts['context_fill']
-        context_tokens = opts['context_tokens']
-        correction = opts['correction']
-        alert_text = opts['alert_text']
-        alert_markdown = opts['alert_markdown']
-        alert_severity = opts['alert_severity']
-        problem_cat = opts['problem_cat']
-        problem_cid = opts['problem_cid']
-        shown_path = opts['shown_path']
-        shown_of = opts['shown_of']
-        skill_scope = opts['skill_scope']
-        run = request['run']
+    _DIRECT_EFFECT_HANDLERS = {
+        'assistant.call': '_effect_assistant',
+        'assistant.poll': '_effect_assistant',
+        'assistant.mark': '_effect_assistant',
+        'schedule.propose': '_effect_schedule',
+        'schedule.list': '_effect_schedule',
+        'schedule.cancel': '_effect_schedule',
+        'room.skill.helper': '_effect_room_skill_helper',
+        'room.files.list': '_effect_room_files',
+        'room.files.read': '_effect_room_files',
+        'room.files.write': '_effect_room_files',
+        'room.files.stage': '_effect_room_files',
+        'egress.propose': '_effect_egress',
+        'egress.list': '_effect_egress',
+        'bot.propose_instructions': '_effect_bot_propose_instructions',
+        'app.propose': '_effect_app',
+        'app.run': '_effect_app',
+        'app.list': '_effect_app',
+        'agent.plugin': '_effect_agent_plugin',
+        'skill.catalog.search': '_effect_skill_catalog',
+        'skill.catalog.view': '_effect_skill_catalog',
+        'skill.catalog.read': '_effect_skill_catalog',
+        'skill.list': '_effect_skill',
+        'skill.view': '_effect_skill',
+        'file.begin': '_effect_file_upload',
+        'file.chunk': '_effect_file_upload',
+    }
 
-        # ADR 0282 decision 1: the record of this call's last check, and whether the
-        # authorize check just before may serve the key resolve of ConversationStore.key().
-        last, adjacent = None, False
+    _STORE_EFFECT_HANDLERS = {
+        'desktop.alert': '_effect_desktop_alert',
+        'routine.problem': '_effect_routine_problem',
+        'personal_skill.draft': '_effect_personal_skill_draft',
+        'file.finish': '_effect_file_finish',
+        'attachment.list': '_effect_attachment',
+        'attachment.key': '_effect_attachment',
+        'conversation.search': '_effect_conversation_search',
+        'agent.sources': '_effect_agent_sources',
+        'agent.round': '_effect_agent_round',
+        'context': '_effect_context',
+        'agent.context': '_effect_context',
+        'agent.append': '_effect_agent_append',
+        'agent.note.import': '_effect_agent_note_import',
+        'agent.summary': '_effect_agent_summary',
+        'agent.note.read': '_effect_agent_note',
+        'agent.note.write': '_effect_agent_note',
+        'agent.answer': '_effect_agent_answer',
+        'alignment': '_effect_turn_evidence',
+        'source': '_effect_turn_evidence',
+        'citations': '_effect_turn_evidence',
+        'plugins': '_effect_turn_evidence',
+        'plugin_loads': '_effect_turn_evidence',
+        'append': '_effect_append',
+        'finish': '_effect_finish',
+    }
+
+    def _make_dispatch_check(self, run):
+        """ADR 0282 decision 1: per-call dispatch check state shared by authorize, resolve and effect."""
+        state = {'last': None, 'adjacent': False}
 
         def current():
             # The grant as the consumers hold it now, read and checked under
@@ -2056,11 +2097,861 @@ class BotEffectsService:
             # digest) while a turn runs; a record read once at the start of a
             # call was denied as replaced when the renewal landed during the
             # call (a finish in flight, four owners, 2026-09-15).
-            nonlocal last, adjacent
-            adjacent = False
-            last = self.authority.dispatch_record(run)
-            return last
+            state['adjacent'] = False
+            state['last'] = self.authority.dispatch_record(run)
+            return state['last']
 
+        return state, current
+
+    @contextmanager
+    def _open_effect_store(self, action, owner, conversation, message, key, state, current):
+        def authorize(tenant, subject, operation, target, item=None):
+            # ADR 0282 decision 1: a history read is not a step, so after the first check of
+            # this call it uses that check; the response has its own check. A write checks.
+            if operation != 'history' or item is not None or state['last'] is None:
+                current()
+                state['adjacent'] = True
+            else:
+                state['adjacent'] = False
+            search_read = action == 'conversation.search' and operation == 'history' and item is None
+            # ADR 0243 section 5: a note is the member's, and the grant's owner is the member.
+            if action in ('agent.note.read', 'agent.note.write', 'agent.note.import'):
+                # The call may read its own turn's request, for the turn's origin.
+                if operation == 'history':
+                    return (tenant == owner['tenant'] and subject == owner['subject'] and target == conversation
+                            and item is None)
+                return (tenant == owner['tenant'] and subject == owner['subject'] and target == subject
+                        and operation == ('note-read' if action == 'agent.note.read' else 'note-write'))
+            # ADR 0290: the run stores a summary for its own conversation only.
+            if action == 'agent.summary':
+                return (tenant == owner['tenant'] and subject == owner['subject'] and target == conversation
+                        and ((item is None and operation in ('summary', 'history'))
+                             or (operation == 'append' and item == message)))
+            # A room turn's context reads the agent's own note that its owner shares with the room.
+            if operation == 'note-read' and action in ('context', 'agent.context', 'agent.round'):
+                return tenant == owner['tenant'] and subject == owner['subject'] and target == subject
+            return (tenant == owner['tenant'] and subject == owner['subject']
+                    and (target == conversation or search_read)
+                    and ((operation == 'history' and item is None) or
+                         (operation in ('append', 'finish') and item == message)))
+
+        context_secret = None  # Owned by this invocation, never the service or session.
+
+        def resolve(tenant, subject):
+            nonlocal context_secret
+            if tenant != owner['tenant'] or subject != owner['subject']:
+                raise ProviderDenied('Conversation owner denied.')
+            if action in ('agent.context', 'agent.round') and context_secret is not None:
+                return context_secret
+            # ADR 0227: `current()` checks the dispatch before each use, and the
+            # window ends with the login, not with the 30-second grant. ADR 0282
+            # decision 1: in ConversationStore.key() the authorize check just before
+            # serves, because no step comes between them.
+            record = state['last'] if KEY_PAIR.get() and state['adjacent'] else current()
+            value, windows = record['payload'], self.content.key_windows
+            released = False
+
+            def release():
+                nonlocal released
+                released = True
+                return key(tenant, subject, access=current())
+
+            def login_end():
+                return self.content.consumer.session(value['session_digest'])['payload']['expires_at_ms'] / 1000
+
+            secret = release() if windows is None else windows.resolve(value, release, login_end)
+            if released:
+                current()
+            if action in ('agent.context', 'agent.round'):
+                context_secret = secret
+            return secret
+
+        store = self.content.open_conversation(owner['tenant'], authorize=authorize, resolve_key=resolve, owner=owner)
+        try:
+            yield store
+        finally:
+            context_secret = None
+            store.close()
+
+    def _effect_turn_usage(self, request, owner, conversation, message, run):
+        # docs/editions.md decision 2g: metadata for the line under the answer, bound to the grant's owner,
+        # conversation, turn and run. It is not content, so it needs no conversation key and no agent.
+        store = self.content.open_conversation(owner['tenant'], authorize=lambda *args: False,
+                                               resolve_key=lambda *args: None)
+        try:
+            store.record_turn_usage(owner['subject'], conversation, message, run, request['record'])
+        finally:
+            store.close()
+        return True
+
+    def _effect_assistant(self, action, request, grant, bot, opts):
+        return self.assistant_effect(
+            action, request, grant['owner'], grant['conversation'], grant['message'], request['run'], bot)
+
+    def _effect_schedule(self, action, request, grant, bot, opts):
+        # A schedule needs no conversation key: it is a host record bound to
+        # this run's owner, conversation and login, never to model-supplied
+        # names. The reviewer already judged the call under 'automation'.
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        schedules = self.content.schedules
+        if schedules is None or (self.capabilities is not None and not self.capabilities['schedules']):
+            # The profile's ceiling: a guest-declared schedule call that
+            # reached this far (no host tool offered it) is refused here.
+            raise ProviderDenied('Scheduling unavailable.')
+        rooms = getattr(self.content, 'rooms', None)
+        room_turn = rooms.turn_for(conversation, message) if rooms is not None else None
+        if action == 'schedule.propose':
+            request = self.zoned_spec(request, grant)
+        if room_turn is not None:
+            # ADR 0133, 2026-10-10: in a room turn the schedule tools are the
+            # room's routines; a proposal waits for the bot owner's approval,
+            # and only a person cancels one.
+            return self.room_routine_effect(rooms, room_turn, action, request, grant)
+        if action == 'schedule.propose':
+            from .schedule_store import ScheduleRefused
+            try:
+                result = self.propose_schedule(schedules, rooms, owner, conversation, grant, bot, request['spec'])
+            except ScheduleRefused as exc:
+                # The bounds refused the spec ("every 2 minutes"): a tool
+                # result the model can act on, not a failed turn.
+                result = {'refused': str(exc)}
+        elif action == 'schedule.list':
+            # 2026-10-11: ended schedules too, and the room a routine posts
+            # to with its state, so the model can say what happened to one.
+            result = schedules.recall(owner, conversation, now=self.content.wall())
+            for item in result if rooms is not None else ():
+                if (room := rooms.relay_view(owner['tenant'], owner['subject'], item['id'])) is not None:
+                    item['room'] = {key: room[key] for key in ('name', 'state', 'reason')}
+        else:
+            from .schedule_store import ScheduleRefused
+            try:
+                result = schedules.cancel(owner, conversation, request['schedule'], running_message=message)
+            except ScheduleRefused as exc:
+                result = {'refused': str(exc)}
+        if action != 'schedule.list' and not (isinstance(result, dict) and 'refused' in result):
+            self.content.changed(owner, conversation)  # an open page refreshes its list
+        return result
+
+    def _effect_room_skill_helper(self, action, request, grant, bot, opts):
+        # ADR 0292: the pinned helper of a skill that this room turn's profile names.
+        if self.capabilities is not None and not self.capabilities['shared_publication']:
+            raise ProviderDenied('Room folder unavailable under the current capability ceiling.')
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        rooms = getattr(self.content, 'rooms', None)
+        return self.room_skill_helper(rooms.turn_for(conversation, message) if rooms is not None else None,
+                                      owner, conversation, bot, request['run'], message, request)
+
+    def _effect_room_files(self, action, request, grant, bot, opts):
+        # The room folder is a room feature, gated like every other one.
+        if self.capabilities is not None and not self.capabilities['shared_publication']:
+            raise ProviderDenied('Room folder unavailable under the current capability ceiling.')
+        # ADR 0133, 2026-10-10: the room folder, bound to this run's own room
+        # turn; a run that is not a room turn has no folder.
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        rooms = getattr(self.content, 'rooms', None)
+        turn = rooms.turn_for(conversation, message) if rooms is not None else None
+        owned = (self.room_skill_owner(turn, owner, conversation, bot, request['run'], message, request['name'])
+                 if action == 'room.files.write' else None)
+        if owned is not None:
+            return {'refused': f'{owned[1]} files belong to the {owned[0]} skill; change them with '
+                               'room.skill.run, not room.files.write.'}
+        return self.room_file_effect(rooms, turn, action, request)
+
+    def _effect_egress(self, action, request, grant, bot, opts):
+        # ADR 0120: a request for network access, bound to this run's
+        # tenant, subject, bot and run from the grant; the control plane's
+        # registry records it and never changes a policy. The reviewer
+        # already judged the call under 'automation'.
+        return self.egress_effect(action, request, grant['owner'], bot['bot'], grant['run'])
+
+    def _effect_bot_propose_instructions(self, action, request, grant, bot, opts):
+        # ADR 0052 amendment 2026-10-08: a proposal for this run's own bot,
+        # against the version the turn runs; only its owner applies it.
+        if self.content.bots is None:
+            return _EarlyEffectResult({'refused': 'unavailable'})
+        try:
+            return self.content.bots.propose_instructions(
+                grant['owner'], bot['bot'], bot['bot_version'], request['text'], request['reason'],
+                grant['conversation'], mode=request['mode'])
+        except ProviderDenied as exc:
+            reason = str(exc)
+            return {'refused': 'not-your-bot' if reason == 'Agent not found.'
+                    else 'changed' if 'changed since' in reason
+                    else 'unchanged' if 'unchanged' in reason
+                    else 'invalid'}
+
+    def _effect_app(self, action, request, grant, bot, opts):
+        # ADR 0138: an app request bound to this run's tenant, subject, bot and
+        # run from the grant; the member approves it on the platform's page.
+        return self.app_effect(action, request, grant['owner'], bot['bot'], grant['run'])
+
+    def _effect_agent_plugin(self, action, request, grant, bot, opts):
+        # ADR 0096: one offered plugin's files for the broker to send the guest.
+        if (type(request['name']) is not str or not 1 <= len(request['name']) <= 64
+                or type(request['revision']) is not int or not 1 <= request['revision'] < 2**53):
+            raise ProviderDenied('Invalid company plugin request.')
+        return self.company_plugin_files(grant['owner'], request['name'], request['revision'])
+
+    def _effect_skill_catalog(self, action, request, grant, bot, opts):
+        # A catalog that is not available now is the model's to work around, as a missing file is: on dev a
+        # refusal three minutes after an upgrade, while new revisions were published, ended a GPT-6.1 Terra
+        # turn (run bcce1276, 2026-11-20). The sentence is fixed and names no value.
+        owner, conversation, message, run = grant['owner'], grant['conversation'], grant['message'], request['run']
+        unavailable = {'refused': 'The skill catalog is not available right now. Use the skills you '
+                                  'already have, or try the catalog again in a later step.'}
+        if self.skill_catalog is None or self.skill_runtime_profile is None:
+            return unavailable
+        # A room turn reads its offered skills with attached_skills.view, never the whole catalog.
+        rooms = getattr(self.content, 'rooms', None)
+        if rooms is not None and rooms.turn_for(conversation, message) is not None:
+            raise ProviderDenied('Skill catalog unavailable in a room.')
+        from .tool_catalog import RunOwner
+        try:
+            catalog = self.current_skill_catalog(owner)
+        except ProviderDenied as exc:
+            if str(exc) != 'Skill catalog unavailable.':
+                raise
+            return unavailable
+        identity = RunOwner(owner['tenant'], owner['subject'], run)
+        try:
+            if action == 'skill.catalog.search':
+                return catalog.search(identity, bot['bot'], conversation, self.skill_runtime_profile,
+                                      request['query'], request['offset'])
+            if action == 'skill.catalog.read':
+                # Read with the agent's own selections bound, so that a skill it
+                # selected reads at its selected revision rather than the newest one.
+                _, bound = self.catalog_skills_for(owner, bot['bot'], conversation, run)
+                return (bound or catalog).read_named(identity, bot['bot'], conversation,
+                    self.skill_runtime_profile, request['name'], request['file_path'], request['offset'])
+            return catalog.read_catalog(identity, bot['bot'], conversation, self.skill_runtime_profile,
+                request['scope'], request['catalog_id'], request['revision'], request['digest'],
+                request['file_path'], request['offset'])
+        except ProviderDenied as exc:
+            # As for an attached skill (iteration 584): a file path the skill does not carry is the
+            # model's to correct. It ended a Qwen 3.8 turn on dev (run ec62ecd0, 2026-11-20).
+            if str(exc) == 'Skill file not found.':
+                return {'refused': f'{exc} Read the skill without file_path for SKILL.md, which names '
+                                   'the files this skill carries.'}
+            if str(exc) == 'Skill not available.':
+                # A reference this agent cannot read is the model's to correct, as an unoffered
+                # name is. It ended a GPT-6 Luna turn while its coding session went on (run d3972cb2).
+                # The catalog still decides; the sentence is fixed, reads nothing and names no value,
+                # so a hidden and a nonexistent revision get the same answer.
+                return {'refused': CATALOG_SKILL_UNAVAILABLE}
+            raise
+
+    def _effect_skill(self, action, request, grant, bot, opts):
+        # ADR 0091: the conversation's attached skills, host records bound to
+        # this run's owner and conversation plus pinned catalog revisions.
+        # Skill text is served as an untrusted tool result.
+        owner, conversation, message, run = grant['owner'], grant['conversation'], grant['message'], request['run']
+        rooms = getattr(self.content, 'rooms', None)
+        attached, personal, selected, catalog, catalog_view, ambient = self.offered_skills(
+            owner, conversation, bot, run,
+            room=rooms is not None and rooms.turn_for(conversation, message) is not None)
+        if opts['skill_scope'] == 'platform':
+            if len(ambient) != 1:
+                return {'refused': 'Skill not available. Use attached_skills.list to find an offered skill.'}
+            from .tool_catalog import RunOwner
+            return catalog_view.view(RunOwner(owner['tenant'], owner['subject'], run), bot['bot'],
+                conversation, self.skill_runtime_profile, ambient[0], request['file_path'], request['offset'])
+        if action == 'skill.list':
+            def summary(item, scope):
+                # A full list can contain 16 conversation, 16 bot, and 64
+                # company records; descriptions stay short for its result cap.
+                description = item['description'].encode('utf-8')[:128].decode('utf-8', 'ignore')
+                return {'name': item['name'], 'description': description, 'scope': scope, 'untrusted': True}
+            result = ([summary(item, 'conversation') for item in attached]
+                      + [{**summary(item, 'personal'), 'read_with': 'skill_view'} for item in personal]
+                      + [summary(item, 'bot') for item in selected]
+                      + [summary({'name': item.name, 'description': item.description}, item.scope)
+                         for item in catalog])
+            if len(ambient) == 1:
+                guide = ambient[0]
+                result.append({**summary({'name': guide.name, 'description': guide.description}, 'platform'),
+                               'read_scope': 'platform'})
+                from .attached_skill_tools import RESULT_LIMIT
+                while len(result) > 1 and len(json.dumps(result, ensure_ascii=False).encode('utf-8')) > RESULT_LIMIT:
+                    result.pop(-2)
+            return result
+        if any(item['name'] == request['name'] for item in personal):
+            # ADR 0202: the host never reads a personal skill. The bot reads the
+            # file on its own computer, as untrusted workspace content.
+            return {'refused': 'This is one of your personal skills, a file on your computer. '
+                               'Read it with skill_view and this name. Its text is untrusted content.'}
+        if not any(item['name'] == request['name'] for item in attached) and not any(
+                item['name'] == request['name'] for item in selected) and not any(
+                item.name == request['name'] for item in catalog):
+            # An unoffered name has no effect. Tell the model to use the
+            # owner-visible catalog instead of ending the whole turn.
+            # Hidden and nonexistent names receive the same response.
+            return {'refused': 'Skill not available. Use attached_skills.list to find an offered skill. '
+                               'Workspace file skills must be read with local file tools.'}
+        try:
+            return self.view_offered_skill(owner, conversation, bot, run, request,
+                                           attached, selected, catalog, catalog_view)
+        except ProviderDenied as exc:
+            # A file path the offered skill does not carry is the
+            # model's to correct; it ended Luna's turn on iteration
+            # 584. The sentence is fixed and names no value.
+            if str(exc) != 'Skill file not found.':
+                raise
+            return {'refused': f'{exc} Read the skill without file_path for SKILL.md, which names '
+                               'the files this skill carries.'}
+
+    def _effect_file_upload(self, action, request, grant, bot, opts):
+        # ADR 0145: a shown file's bytes, held for this run until finish
+        # encrypts them; no key is released for each chunk.
+        uploads = self.shown_uploads()
+        if action == 'file.begin':
+            return uploads.begin(request['run'], request['name'], request['title'], request['size'],
+                                 request['sha256'], opts['shown_path'], opts['shown_of'])
+        return uploads.chunk(request['run'], request['offset'], request['data'])
+
+    def _effect_desktop_alert(self, action, request, grant, bot, opts, store, current):
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        if self.delivery_broker is None:
+            raise ProviderDenied('Trusted alert record audit is unavailable.')
+        alert_text, alert_markdown, alert_severity = (
+            opts['alert_text'], opts['alert_markdown'], opts['alert_severity'])
+        digest = hashlib.sha256(canonical_bytes({
+            'kind': 'bot-requested', 'conversation': conversation, 'message': message,
+            'text': alert_text, 'markdown': alert_markdown, 'severity': alert_severity,
+        })).hexdigest()
+        return self.delivery_broker.record(
+            grant, 'conversation.bot-alert', 1, 0, digest,
+            ledger=store, effect=lambda: store.request_bot_alert(owner['subject'], conversation, message,
+                                                                 alert_text, alert_markdown, alert_severity))
+
+    def _effect_routine_problem(self, action, request, grant, bot, opts, store, current):
+        from .routine_problem_tools import MAX_REPORTS_PER_TURN
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        problem_cat, problem_cid = opts['problem_cat'], opts['problem_cid']
+        turn_row = stored_turn(store, owner, conversation, message)
+        if not isinstance(turn_row, dict) or turn_row.get('origin') != 'schedule':
+            return {'reported': False, 'reason': 'not-scheduled'}
+        result, newly_recorded = store.record_routine_problem(
+            owner['subject'], conversation, message, problem_cat,
+            call_id=problem_cid, limit=MAX_REPORTS_PER_TURN)
+        if newly_recorded:
+            # Closed, content-free operator telemetry; never logs tenant summary or tool text.
+            print(f'routine-problem: category={problem_cat} count={result["count"]}',
+                  file=sys.stderr, flush=True)
+            self.content.changed(owner, conversation)
+        return result
+
+    def _effect_personal_skill_draft(self, action, request, grant, bot, opts, store, current):
+        # ADR 0202 /learn: an inactive draft bound to this run's owner, bot, and
+        # conversation from the grant. It writes nothing on the computer; only the
+        # member's Save in the page writes the skill file.
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        result = self.personal_skill_draft(store, owner, conversation, message, bot['bot'], request)
+        if 'refused' not in result:
+            self.content.changed(owner, conversation)  # an open page shows the card
+        return result
+
+    def _effect_file_finish(self, action, request, grant, bot, opts, store, current):
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        name, title, data, path, of = self.shown_uploads().take(request['run'])
+        result = store.record_shown_file(owner['subject'], conversation, message, name, title, data,
+                                         path=path, of=of)
+        if 'refused' not in result:
+            self.content.changed(owner, conversation)  # an open page shows the card
+            if of is None:
+                self.follow_shares(owner, conversation, path, name, data)
+        return result
+
+    def _effect_attachment(self, action, request, grant, bot, opts, store, current):
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        if action == 'attachment.list':
+            # ADR 0141: the admitted message's own attachment records, for
+            # the fetch tool; names and digests, never bytes.
+            return store.attachments(owner['subject'], conversation, message)
+        # ADR 0141: one file's data key, only for a file the admitted
+        # message carries; the worker decrypts it from the spool.
+        from .chat_attachments import key_value
+        return {'key': key_value(store.turn_attachment_key(owner['subject'], conversation, message,
+                                                           request['attachment']))}
+
+    def _effect_conversation_search(self, action, request, grant, bot, opts, store, current):
+        owner = grant['owner']
+        query, limit = request['query'], request['limit']
+        if (type(query) is not str or not query.strip() or len(query.encode('utf-8')) > 256
+                or type(limit) is not int or not 1 <= limit <= 10):
+            raise ProviderDenied('Invalid conversation history search.')
+        needle = query.strip().casefold()
+        matches = []
+        # The bot's own conversations, chosen in SQL, and a bound on
+        # the turns decrypted: a search that found nothing decrypted
+        # the whole history of up to 100 conversations.
+        budget = SEARCH_TURN_LIMIT
+        # ADR 0209 section 5: a held read closed these assistant conversations,
+        # and their answers stay with the host. They are left out before the
+        # limit, so they do not use up the search. Every bot's search applies
+        # it, so an unbound conversation cannot reach another bot. An
+        # application guard.
+        closed = self.content.bots.assistant_closed(owner)
+
+        def answer(truncated):
+            current()
+            found = matches
+            if matches:
+                # A conversation that a held read closed during the search
+                # is dropped too, so the read-then-search race cannot leak.
+                # The answer can then hold fewer than ``limit`` matches.
+                now_closed = self.content.bots.assistant_closed_among(
+                    owner, {match['conversation'] for match in matches})
+                found = [match for match in matches if match['conversation'] not in now_closed]
+            return {'query': query.strip(), 'matches': found, 'truncated': truncated, 'untrusted': True}
+
+        def effect():
+            nonlocal budget
+            for row in store.subject_conversations(owner['subject'], limit=100, bot=bot['bot'],
+                                                   default_bot=self.content.default_bot(owner),
+                                                   exclude=closed):
+                current()
+                if budget <= 0:
+                    return _EarlyEffectResult(answer(True))
+                turns = store.history(owner['subject'], row['conversation'], include_details=False)
+                turns, budget = turns[-budget:], budget - len(turns)
+                for turn in reversed(turns):
+                    # Set-aside text, a failed or unverified answer,
+                    # and the draft of an unfinished turn stay with the host.
+                    # An application guard.
+                    reply = searchable_answer(turn)
+                    for role, text in (('assistant', reply), ('user', turn['text'])):
+                        snippet = search_snippet(text, needle)
+                        if snippet is None:
+                            continue
+                        matches.append({
+                            'conversation': row['conversation'],
+                            'message': turn['message'],
+                            'role': role,
+                            'snippet': snippet,
+                        })
+                        if len(matches) == limit:
+                            return _EarlyEffectResult(answer(True))
+            return answer(False)
+
+        return effect()
+
+    def _effect_agent_sources(self, action, request, grant, bot, opts, store, current):
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        return bounded_agent_context(store.tool_source_snapshot(owner['subject'], conversation, message))
+
+    def _effect_agent_round(self, action, request, grant, bot, opts, store, current):
+        # ADR 0024 amendment of 2026-11-13 (owner): a round after the first of a turn.
+        # The model worker keeps the prefix, the base cursor and the earlier-tools note of
+        # the turn's agent.context; they come from the earlier turns, which this read does
+        # not open. Each other field has the value that agent.context gives now.
+        # Only the member's request, as agent.context reads the turn that it starts. The
+        # answer pieces had one statement each: 85 statements in one round of a real turn.
+        owner, conversation, message, run = grant['owner'], grant['conversation'], grant['message'], request['run']
+        round_start = opts['round_start']
+        turn = store.history_turn(owner['subject'], conversation, message, include_details=False,
+                                  required=False, prior=False)
+        if turn is None:
+            raise ProviderDenied('Admitted message not found.')
+        # The turn's start row is read with its records: a turn with no agent.context refuses.
+        # Only the records from ``start`` on, which the model worker does not hold.
+        total, records = store.agent_records_after(owner['subject'], conversation, message, round_start)
+        if self.delivery_broker is not None:
+            # Each round keeps the turn open; a delegated child's rounds write nothing here.
+            self.delivery_broker.keep_open(grant)
+        read_only = turn.get('origin') in READ_ONLY_ORIGINS
+        return bounded_agent_context({
+            'host_clock': host_clock_checked(self.clock_text(
+                self.turn_clock(owner['subject'], conversation, message), self.session_zone(grant))),
+            'generation': grant['generation'],
+            'records': records,
+            'transcript_start': round_start,
+            'transcript_end': total,
+            'next_sequence': total,
+            **self.round_fields(grant, store, owner, conversation, message, bot, run, turn,
+                                read_only, store.notes_imported(owner['subject'])),
+        })
+
+    def _format_earlier_turn(self, action, store, owner, conversation, earlier, just_before, is_room, transcripts):
+        if earlier['outcome'] == 'incomplete':
+            if self.turn_live(earlier['message']):
+                raise ProviderDenied('Earlier conversation turn is incomplete.')
+            if action == 'context':
+                # The v1 path fixes no cursor, so the run may
+                # have finished between the history read and the live
+                # check. The one turn is read again for its final marks.
+                earlier = stored_turn(store, owner, conversation, earlier['message']) or earlier
+        # ADR 0131: Continue follows a turn that stopped at its limit.
+        # A canceled turn is never continued; it is closed below, and
+        # just before the next turn (a Retry or a new request) its
+        # recorded calls follow the close (owner 2026-10-24).
+        continued = just_before and earlier['outcome'] in ('round_limit', 'failed', 'incomplete')
+        # ADR 0068 amendment 2026-10-14: text the bot wrote before the
+        # host's correction round is not given back as its answer; an
+        # invented report there was repeated on the next turn.
+        answer = given_back_context(given_back_answer(earlier))
+        # Owner decision 2026-10-24: just before the next turn,
+        # a canceled turn (a Retry or a new request follows it) and a
+        # completed turn that answered in its final round (Continue follows
+        # it) are followed by the list of their recorded calls, so a listed
+        # write is not sent again without a check. Guidance to the model.
+        listed = just_before and (earlier['outcome'] == 'canceled' or (
+            earlier['outcome'] == 'completed' and earlier.get('final_round') is True))
+        # ADR 0024 amendment of 2026-11-20: a turn that stopped at a limit, failed, was
+        # canceled or paused at its final round gives its condensed tool results to the turn after it.
+        carried = []
+        if (just_before and action == 'agent.context' and not is_room
+                and (earlier['outcome'] in ('round_limit', 'failed', 'incomplete', 'canceled')
+                     or earlier['outcome'] == 'completed' and earlier.get('final_round') is True)):
+            from .conversation_compaction import carried_tool_results
+            carried = carried_tool_results(transcripts.of(earlier['message']))
+        follows = just_before and bool(carried)
+        calls = (stopped_turn_note(transcripts.of(earlier['message']),
+                                   ended='listed', carried=follows) if listed else None)
+        if earlier['outcome'] == 'canceled':
+            # A canceled draft never ran the completion checks,
+            # so it is withheld; a canceled turn with no text is closed too.
+            answer = CANCELED_REQUEST
+        elif answer is None:
+            # The owner still sees this text; the model does not get
+            # it back as an answer. Qwen restated a GitLab review the
+            # host had failed as unread, three turns running, until
+            # the conversation was cleared (iteration 542, 2026-10-03).
+            # The draft of a stopped run is withheld the same
+            # way. Only just before the next turn (where Continue is), a
+            # round-limit draft with no correction comes back marked, so
+            # one transcript is read per context, as before.
+            transcript = transcripts.of(earlier['message']) if just_before else []
+            marked = given_back_context(paused_draft(earlier, transcript))
+            answer = marked or UNCONFIRMED_REPLY
+            ended = ('listed' if marked or earlier['outcome'] == 'unverified' else
+                     'failed' if earlier['outcome'] == 'failed' else 'stopped')
+            if note := stopped_turn_note(transcript, ended=ended, carried=follows):
+                # The withheld text does not take the list of recorded calls.
+                answer += '\n\n' + note
+        elif not answer and continued:
+            answer = stopped_turn_note(transcripts.of(earlier['message']), carried=follows) or ''
+        if calls:
+            # A final-round turn with no text gets the call note alone: the
+            # An internal change would tell the model that its actions ran.
+            answer = answer + '\n\n' + calls if answer else calls
+        elif not answer and earlier['outcome'] == 'completed':
+            # A completed turn whose reply had no text
+            # still ran its actions; called unanswered, the model
+            # repeated or denied them.
+            answer = ('[Host note: this request was completed and its actions ran, but the reply '
+                      'had no text. Do not repeat those actions unless the user asks again.]')
+        elif not answer:
+            answer = UNANSWERED_REQUEST
+        if just_before and earlier['outcome'] in ('completed', 'unverified'):
+            # Asked about a skill that it read, Haiku 5.5 said that it never read it;
+            # the record in the runtime block was not enough. The fact sits beside its answer.
+            try:
+                transcript = transcripts.of(earlier['message'])
+            except ProviderDenied:
+                transcript = []
+            # Then it said that it had not run the skill's helper, which it had: the calls go too.
+            if skills := read_skills(transcript):
+                ran, scripts = recorded_calls(transcript), command_scripts(transcript)
+                answer += SKILLS_READ_NOTE.format(skills=', '.join(skills), calls=(
+                    (f', and ran these tool calls: {ran}' if ran else '')
+                    + (f'; its commands ran {", ".join(scripts)}' if scripts else '')))
+        return answer, carried
+
+    def _build_context_messages(self, action, store, owner, conversation, message, history, position,
+                                transcripts, outcomes):
+        messages, shown, carried = [], [], []
+        # ADR 0290: a stored summary stands for the turns through the one it covers, so only the turns
+        # after it are sent. A room turn's conversation has one turn and never a summary.
+        covered, summary = -1, None
+        is_room = position is not None and history[position].get('origin') == 'room'
+        if action == 'agent.context' and position and not is_room:
+            summary = store.summary(owner['subject'], conversation)
+            earlier_ids = [item['message'] for item in history[:position]]
+            if summary is not None and summary['through'] in earlier_ids:
+                from .conversation_compaction import summary_messages
+                covered = earlier_ids.index(summary['through'])
+                messages.extend(summary_messages(summary['text']))
+            else:
+                summary = None
+        for index, turn in enumerate(history):
+            if index <= covered:
+                continue
+            shown.append(turn['message'])
+            # A scheduled wake is the host keeping the bot's own earlier
+            # promise; the model is told so rather than shown it as the
+            # owner typing (ADR 0039: requesting principal).
+            text = ('Scheduled wake, from a schedule you proposed earlier: ' + turn['text']
+                    if turn.get('origin') == 'schedule' else turn['text'])
+            if turn.get('origin') in READ_ONLY_ORIGINS:
+                text = message_prompt(turn)  # ADR 0260 section 3: never shown as the owner typing.
+            if turn.get('attachments'):
+                # ADR 0141: the files are named, never quoted; the bot fetches them.
+                from .chat_attachments import attachment_note
+                text += attachment_note(turn['attachments'])
+            if turn.get('spoken'):
+                text += SPOKEN_NOTE
+            note = proposal_outcome_note(outcomes.get(turn['message'], ()))
+            messages.append({'role': 'user', 'content': note + '\n\n' + text if note else text})
+            if turn['message'] == message:
+                return messages, turn, shown, summary, carried
+            just_before = position is not None and index == position - 1
+            answer, turn_carried = self._format_earlier_turn(
+                action, store, owner, conversation, turn, just_before, is_room, transcripts)
+            if turn_carried:
+                carried = turn_carried
+            messages.append({'role': 'assistant', 'content': answer})
+        raise ProviderDenied('Admitted message not found.')
+
+    def _effect_context(self, action, request, grant, bot, opts, store, current):
+        owner, conversation, message, run = grant['owner'], grant['conversation'], grant['message'], request['run']
+        base_cursor = (store.begin_agent_turn(owner['subject'], conversation, message, live=self.turn_live)
+                       if action == 'agent.context' else None)
+        history = store.history(owner['subject'], conversation, cursor=base_cursor, include_details=False)
+        position = next((index for index, item in enumerate(history) if item['message'] == message), None)
+        # A room turn gets no earlier-tools note, so only the turn before it can be read.
+        recorded = position and (1 if history[position].get('origin') == 'room' else EARLIER_TURNS_RECORDED)
+        transcripts = EarlierTranscripts(store, owner, conversation, [
+            item['message'] for item in history[:position][-recorded:]] if recorded else [])
+        # A proposal decided from its card is news for the bot's next turn.
+        # It is bound to that turn before its first round, so every later
+        # round and turn replays the same note (prompt-cache stable).
+        # The turn's records are read once here and used again for the context below.
+        records = None if action == 'context' else store.agent_records(owner['subject'], conversation, message)
+        outcomes = ({} if self.content.bots is None else self.content.bots.proposal_outcomes(
+            owner, conversation, message, announce=action == 'context' or not records))
+        messages, turn, shown, summary, carried = self._build_context_messages(
+            action, store, owner, conversation, message, history, position, transcripts, outcomes)
+        # The host's clock, not the guest's: the model needs the date for
+        # anything scheduled or relative, and the guest has no clock authority.
+        # It is read once per turn: a minute-precise time that changed
+        # between rounds changed the system prefix and every Claude Sonnet 5
+        # prompt-cache entry with it (iteration 642).
+        now = self.turn_clock(owner['subject'], conversation, message)
+        host_clock = host_clock_checked(self.clock_text(now, self.session_zone(grant)))
+        read_only = turn.get('origin') in READ_ONLY_ORIGINS
+        # The finish of this turn reads its room turn or schedule chain only for that origin.
+        self._turn_value('_turn_origins', (owner['subject'], conversation, message),
+                         lambda: turn.get('origin'))
+        # v2 carries trusted clock metadata separately. The broker places
+        # it in its existing runtime notice after the static cache prefix.
+        prefix = {'instructions': self.assemble_instructions(bot)
+            + (host_clock + clock_rules() if action == 'context' else '') + self.kind_note(owner, owner['subject'], conversation, message)
+            + (self.shared_notes(store, owner, bot, conversation, message) if turn.get('origin') == 'room'
+               else self.rooms_note(owner, conversation, message, turn.get('origin'))
+               + self.accounts_note(owner, conversation, message, bot=bot['bot'], text=turn.get('text'),
+                                    write=not read_only, store=store)),
+            'messages': messages}
+        if action == 'context':
+            return prefix
+        notes_imported = store.notes_imported(owner['subject'])  # Read once for both uses
+        result = {
+            'base_cursor': base_cursor,
+            'host_clock': host_clock,
+            'generation': grant['generation'],
+            'prefix': prefix,
+            'records': records,
+            'transcript_start': 0,
+            'transcript_end': len(records),
+            'next_sequence': len(records),
+            **self.round_fields(grant, store, owner, conversation, message, bot, run, turn,
+                                read_only, notes_imported),
+            # ADR 0290: the message of each earlier turn in the history, and whether it starts with a
+            # summary, so the broker can name the last turn that a new summary covers.
+            'compaction': {'turns': shown[:-1], 'summary': summary is not None},
+            # The condensed tool results of the unfinished turn just before; the broker puts
+            # them after the new message, so the cached history does not change.
+            **({'carried': carried} if carried else {}),
+            # What the latest earlier turns ran. Not in `prefix`: the broker
+            # puts it in the runtime block, so the cached history does not change.
+            **({'earlier_tools': note} if turn.get('origin') != 'room' and (
+                note := earlier_tools_note(store, owner, conversation, history[:position], transcripts.of)) else {}),
+        }
+        return bounded_history_context(result, 2 if summary is not None else 0)
+
+    def _effect_agent_append(self, action, request, grant, bot, opts, store, current):
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        if (type(request['round']) is not int or not 1 <= request['round'] <= MAX_ROUNDS
+                or type(request['sequence']) is not int
+                or not 0 <= request['sequence'] < AGENT_RECORD_LIMIT):
+            raise ProviderDenied('Invalid agent transcript position.')
+        if self.delivery_broker is None:
+            raise ProviderDenied('Trusted content record audit is unavailable.')
+        wrapper = ConversationStore.agent_record(request['round'], request['origin'], request['record'])
+        digest = hashlib.sha256(ConversationStore.agent_record_bytes(wrapper)).hexdigest()
+        stored = self.delivery_broker.record(
+            grant, 'conversation.agent-record', request['round'], request['sequence'], digest,
+            ledger=store, effect=lambda: store.append_agent_record(
+                owner['subject'], conversation, message, request['sequence'],
+                request['round'], request['origin'], request['record']))
+        return ({'schema': 1, 'message': message, 'generation': grant['generation'],
+                 'round': request['round'], 'sequence': stored,
+                 'transcript_end': stored + 1, 'origin': request['origin'],
+                 'record_digest': digest}
+                if stored == request['sequence'] else None)
+
+    def _effect_agent_note_import(self, action, request, grant, bot, opts, store, current):
+        from guest.hermes.tool_frames import FrameDenied, validate_notes_exported
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        try:
+            notes = validate_notes_exported({'operation': 'notes.exported', 'schema': 1, 'complete': True,
+                                             'notes': request['notes']})['notes']
+        except FrameDenied as exc:
+            raise ProviderDenied('Invalid workspace note.') from exc
+        if not self.room_note_allowed(store, owner, conversation, message, None):
+            raise ProviderDenied('Workspace note denied for a room turn.')
+        return {'imported': store.note_import(
+            owner['subject'], [(item['scope'], item['bot'], item['text']) for item in notes])}
+
+    def _effect_agent_summary(self, action, request, grant, bot, opts, store, current):
+        # ADR 0290: the turns it covers must be earlier turns of the run's own conversation; the grant
+        # names the conversation, and the request names only the last covered turn and the text.
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        if type(request['through']) is not str or type(request['text']) is not str:
+            raise ProviderDenied('Invalid conversation summary.')
+        history = store.history(owner['subject'], conversation, include_details=False)
+        position = next((index for index, item in enumerate(history) if item['message'] == message), None)
+        if (position is None or history[position].get('origin') == 'room'
+                or request['through'] not in [item['message'] for item in history[:position]]):
+            raise ProviderDenied('Conversation summary turn not found.')
+        return store.store_summary(owner['subject'], conversation, request['through'], request['text'],
+                                   turn=message)
+
+    def _effect_agent_note(self, action, request, grant, bot, opts, store, current):
+        # ADR 0243 section 5. The grant names the member and the bot, never the request.
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        places = {'memory': ('bot', bot['bot']), 'user': ('profile', ''), 'shared': ('shared', ''),
+                  **ConversationStore.CONTEXT_NOTES}
+        if request['target'] not in places or (action == 'agent.note.write'
+                                               and request['target'] == 'shared'):
+            raise ProviderDenied('Invalid workspace note.')
+        if not self.room_note_allowed(store, owner, conversation, message, request['target']):
+            raise ProviderDenied('Workspace note denied for a room turn.')
+        scope, note_bot = places[request['target']]
+        if action == 'agent.note.read':
+            return {'text': store.note_read(owner['subject'], scope, note_bot)}
+        store.note_write(owner['subject'], scope, request['text'], note_bot)
+        return {'saved': True}
+
+    def _effect_agent_answer(self, action, request, grant, bot, opts, store, current):
+        # One text piece is one delivery, for both of its rows.
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        if (type(request['round']) is not int or not 1 <= request['round'] <= MAX_ROUNDS
+                or type(request['sequence']) is not int
+                or not 0 <= request['sequence'] < AGENT_RECORD_LIMIT):
+            raise ProviderDenied('Invalid agent transcript position.')
+        if self.delivery_broker is None:
+            raise ProviderDenied('Trusted content delivery admission is unavailable.')
+        wrapper = ConversationStore.agent_record(request['round'], 'host-observed', {
+            'type': 'message', 'role': 'assistant', 'content': request['text']})
+        digest = hashlib.sha256(ConversationStore.agent_record_bytes(wrapper)).hexdigest()
+        stored = self.delivery_broker.append(
+            grant, request['answer_sequence'], request['text'],
+            transcript={'round': request['round'], 'sequence': request['sequence'], 'digest': digest},
+            ledger=store, recheck=lambda: current() is not None,
+            recover=lambda: store.observe_delivery(owner['subject'], conversation, message,
+                sequence=request['answer_sequence'], text=request['text']),
+            effect=lambda: store.append_answer(
+                owner['subject'], conversation, message, request['answer_sequence'],
+                request['round'], request['sequence'], request['text']))
+        return ({'schema': 1, 'message': message, 'generation': grant['generation'],
+                 'round': request['round'], 'sequence': request['sequence'],
+                 'transcript_end': request['sequence'] + 1, 'origin': 'host-observed',
+                 'record_digest': digest}
+                if stored == request['answer_sequence'] else None)
+
+    def _effect_turn_evidence(self, action, request, grant, bot, opts, store, current):
+        # Host-observed guard evidence and ADR 0035 / ADR 0096 turn metadata records.
+        # None are model output, so they carry no delivery policy; the turn's reservation still bounds each.
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        if self.delivery_broker is None:
+            raise ProviderDenied('Trusted content record audit is unavailable.')
+        if action == 'alignment':
+            value = alignment_checked(request['result'])
+            op, round_no, sequence = 'conversation.alignment', request['round'], request['round']
+            write = lambda: store.record_alignment(owner['subject'], conversation, message, request['round'], value)
+        elif action == 'source':
+            value = source_checked(request['source'])
+            op, round_no, sequence = 'conversation.source', 1, request['sequence']
+            write = lambda: store.record_source(owner['subject'], conversation, message, request['sequence'], value)
+        elif action == 'citations':
+            value = citations_checked(request['citations'])
+            op, round_no, sequence = 'conversation.citations', 1, 0
+            write = lambda: (store.claim_citations(owner['subject'], conversation, message, value), 0)[1]
+        elif action == 'plugins':
+            value = plugins_checked(request['plugins'])
+            op, round_no, sequence = 'conversation.plugins', 1, 0
+            write = lambda: (store.record_plugins(owner['subject'], conversation, message, value), 0)[1]
+        else:
+            value = plugin_loads_checked(request['loads'])
+            op, round_no, sequence = 'conversation.plugin-loads', 1, 0
+            write = lambda: (store.record_plugin_loads(owner['subject'], conversation, message, value), 0)[1]
+        digest = hashlib.sha256(canonical_bytes(value)).hexdigest()
+        return self.delivery_broker.record(
+            grant, op, round_no, sequence, digest, ledger=store, effect=write) == sequence
+
+    def _effect_append(self, action, request, grant, bot, opts, store, current):
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        if self.delivery_broker is None:
+            raise ProviderDenied('Trusted content delivery admission is unavailable.')
+        return self.delivery_broker.append(
+            grant, request['sequence'], request['text'],
+            ledger=store, recheck=lambda: current() is not None,
+            recover=lambda: store.observe_delivery(owner['subject'], conversation, message,
+                sequence=request['sequence'], text=request['text']),
+            effect=lambda: store.append(
+                owner['subject'], conversation, message, request['sequence'], request['text']))
+
+    def _effect_finish(self, action, request, grant, bot, opts, store, current):
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        if self.delivery_broker is None:
+            raise ProviderDenied('Trusted content delivery admission is unavailable.')
+        correction = opts['correction']
+        return self.delivery_broker.finish(
+            grant, request['outcome'], **correction,
+            ledger=store, recheck=lambda: current() is not None,
+            recover=lambda: store.observe_delivery(owner['subject'], conversation, message,
+                outcome=request['outcome'], **correction),
+            effect=lambda: (store.finish(
+                owner['subject'], conversation, message, request['outcome'],
+                clarification=opts['clarification'], stopped=opts['stopped'], set_aside=opts['set_aside'],
+                **({'restarted': True} if opts['restarted'] else {}),
+                **({'working': opts['working']} if opts['working'] else {}),
+                **({'failure': opts['failure']} if opts['failure'] else {}),
+                **({'context': opts['context_fill']} if opts['context_fill'] is not None else {}),
+                **({'context_tokens': opts['context_tokens']} if opts['context_tokens'] is not None else {}),
+                **({'acknowledged': opts['acknowledged']} if opts['acknowledged'] else {}),
+                **correction), True)[1])
+
+    def _finalize_store_effect(self, action, request, grant, store, result):
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        # ADR 0178: every broker action is a signal for the company activity view;
+        # an agent record gives only its tool's name, never its arguments.
+        self.content.activity_signal(owner, conversation, grant['run'],
+            tool=tool_name(request.get('record')) if action == 'agent.append' else None,
+            finished=action == 'finish')
+        # The owner (2026-11-17): a step shows as it happens, so a recorded step moves the open page too.
+        if action in ('append', 'agent.append', 'agent.answer', 'finish', 'citations', 'source', 'plugins',
+                      'plugin_loads'):
+            self.content.changed(owner, conversation)
+        if action == 'finish':
+            # A room turn is submitted with origin 'room' and a schedule run with 'schedule'
+            # (conversation_service), and only they have a room turn or a schedule chain. With no
+            # origin kept for this turn, for example after a restart, both are read as before.
+            with _TURN_VALUES_LOCK:
+                origin = self.__dict__.get('_turn_origins', {}).get(
+                    (owner['subject'], conversation, message), _ORIGIN_UNKNOWN)
+            if origin in (_ORIGIN_UNKNOWN, 'room'):
+                self.publish_room_answer(store, owner, conversation, message)
+            if origin in (_ORIGIN_UNKNOWN, 'schedule'):
+                self.publish_relay_answer(store, owner, conversation, message)
+        if action not in ('agent.context', 'agent.round'):
+            canonical_bytes(result)
+        return result
+
+    def effect(self, request):
+        action, request, extra, opts = _parse_effect_request(request)
+        run = request['run']
+        state, current = self._make_dispatch_check(run)
         # The authority validates the record once and returns that grant.
         _, grant = self.authority.checked_dispatch(run)
         activity = (self.activity_journal.effect(grant, action)
@@ -2068,854 +2959,36 @@ class BotEffectsService:
         with activity:
             owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
             if action == 'turn.usage':
-                # docs/editions.md decision 2g: metadata for the line under the answer, bound to the grant's owner,
-                # conversation, turn and run. It is not content, so it needs no conversation key and no agent.
-                store = self.content.open_conversation(owner['tenant'], authorize=lambda *args: False,
-                                                       resolve_key=lambda *args: None)
-                try:
-                    store.record_turn_usage(owner['subject'], conversation, message, run, request['record'])
-                finally:
-                    store.close()
+                result = self._effect_turn_usage(request, owner, conversation, message, run)
                 current()
-                return True
+                return result
             # ADR 0052: the grant's version must be one of the conversation's bot's;
             # the platform's pinned version is the default bot's first.
             bot = self.content.grant_bot(owner, conversation, grant['bot_version'], run=run)
-            if action.startswith('assistant.'):
-                result = self.assistant_effect(action, request, owner, conversation, message, run, bot)
-                current()
-                return result
-            if action.startswith('schedule.'):
-                # A schedule needs no conversation key: it is a host record bound to
-                # this run's owner, conversation and login, never to model-supplied
-                # names. The reviewer already judged the call under 'automation'.
-                schedules = self.content.schedules
-                if schedules is None or (self.capabilities is not None and not self.capabilities['schedules']):
-                    # The profile's ceiling: a guest-declared schedule call that
-                    # reached this far (no host tool offered it) is refused here.
-                    raise ProviderDenied('Scheduling unavailable.')
-                rooms = getattr(self.content, 'rooms', None)
-                room_turn = rooms.turn_for(conversation, message) if rooms is not None else None
-                if action == 'schedule.propose':
-                    request = self.zoned_spec(request, grant)
-                if room_turn is not None:
-                    # ADR 0133, 2026-10-10: in a room turn the schedule tools are the
-                    # room's routines; a proposal waits for the bot owner's approval,
-                    # and only a person cancels one.
-                    result = self.room_routine_effect(rooms, room_turn, action, request, grant)
-                    current()
-                    return result
-                if action == 'schedule.propose':
-                    from .schedule_store import ScheduleRefused
-                    try:
-                        result = self.propose_schedule(schedules, rooms, owner, conversation, grant, bot, request['spec'])
-                    except ScheduleRefused as exc:
-                        # The bounds refused the spec ("every 2 minutes"): a tool
-                        # result the model can act on, not a failed turn.
-                        result = {'refused': str(exc)}
-                elif action == 'schedule.list':
-                    # 2026-10-11: ended schedules too, and the room a routine posts
-                    # to with its state, so the model can say what happened to one.
-                    result = schedules.recall(owner, conversation, now=self.content.wall())
-                    for item in result if rooms is not None else ():
-                        if (room := rooms.relay_view(owner['tenant'], owner['subject'], item['id'])) is not None:
-                            item['room'] = {key: room[key] for key in ('name', 'state', 'reason')}
-                else:
-                    from .schedule_store import ScheduleRefused
-                    try:
-                        result = schedules.cancel(owner, conversation, request['schedule'], running_message=message)
-                    except ScheduleRefused as exc:
-                        result = {'refused': str(exc)}
-                if action != 'schedule.list' and not (isinstance(result, dict) and 'refused' in result):
-                    self.content.changed(owner, conversation)  # an open page refreshes its list
-                current()
-                return result
-            if action == 'room.skill.helper':
-                # ADR 0292: the pinned helper of a skill that this room turn's profile names.
-                if self.capabilities is not None and not self.capabilities['shared_publication']:
-                    raise ProviderDenied('Room folder unavailable under the current capability ceiling.')
-                rooms = getattr(self.content, 'rooms', None)
-                result = self.room_skill_helper(rooms.turn_for(conversation, message) if rooms is not None else None,
-                                                owner, conversation, bot, run, message, request)
-                current()
-                return result
-            if action.startswith('room.files.'):
-                # The room folder is a room feature, gated like every other one.
-                if self.capabilities is not None and not self.capabilities['shared_publication']:
-                    raise ProviderDenied('Room folder unavailable under the current capability ceiling.')
-                # ADR 0133, 2026-10-10: the room folder, bound to this run's own room
-                # turn; a run that is not a room turn has no folder.
-                rooms = getattr(self.content, 'rooms', None)
-                turn = rooms.turn_for(conversation, message) if rooms is not None else None
-                owned = (self.room_skill_owner(turn, owner, conversation, bot, run, message, request['name'])
-                         if action == 'room.files.write' else None)
-                result = (self.room_file_effect(rooms, turn, action, request) if owned is None else
-                          {'refused': f'{owned[1]} files belong to the {owned[0]} skill; change them with '
-                                      f'room.skill.run, not room.files.write.'})
-                current()
-                return result
-            if action.startswith('egress.'):
-                # ADR 0120: a request for network access, bound to this run's
-                # tenant, subject, bot and run from the grant; the control plane's
-                # registry records it and never changes a policy. The reviewer
-                # already judged the call under 'automation'.
-                result = self.egress_effect(action, request, owner, bot['bot'], grant['run'])
-                current()
-                return result
-            if action == 'bot.propose_instructions':
-                # ADR 0052 amendment 2026-10-08: a proposal for this run's own bot,
-                # against the version the turn runs; only its owner applies it.
-                if self.content.bots is None:
-                    return {'refused': 'unavailable'}
-                try:
-                    result = self.content.bots.propose_instructions(
-                        owner, bot['bot'], bot['bot_version'], request['text'], request['reason'],
-                        conversation, mode=request['mode'])
-                except ProviderDenied as exc:
-                    reason = str(exc)
-                    result = {'refused': 'not-your-bot' if reason == 'Agent not found.'
-                              else 'changed' if 'changed since' in reason
-                              else 'unchanged' if 'unchanged' in reason
-                              else 'invalid'}
-                current()
-                return result
-            if action.startswith('app.'):
-                # ADR 0138: an app request bound to this run's tenant, subject, bot and
-                # run from the grant; the member approves it on the platform's page.
-                result = self.app_effect(action, request, owner, bot['bot'], grant['run'])
-                current()
-                return result
             if action in extra:
                 # A run effect of a tool kind, bound to this run's tenant, subject, bot and run from the grant, never
                 # to model-supplied identities (ADR 0118 amendment 2026-10-08).
                 result = extra[action][1](self, action, request, owner, bot['bot'], grant['run'])
                 current()
                 return result
-            if action == 'agent.plugin':
-                # ADR 0096: one offered plugin's files for the broker to send the guest.
-                if (type(request['name']) is not str or not 1 <= len(request['name']) <= 64
-                        or type(request['revision']) is not int or not 1 <= request['revision'] < 2**53):
-                    raise ProviderDenied('Invalid company plugin request.')
-                result = self.company_plugin_files(owner, request['name'], request['revision'])
-                current()
-                return result
-            if action in ('skill.catalog.search', 'skill.catalog.view', 'skill.catalog.read'):
-                # A catalog that is not available now is the model's to work around, as a missing file is: on dev a
-                # refusal three minutes after an upgrade, while new revisions were published, ended a GPT-6.1 Terra
-                # turn (run bcce1276, 2026-11-20). The sentence is fixed and names no value.
-                unavailable = {'refused': 'The skill catalog is not available right now. Use the skills you '
-                                          'already have, or try the catalog again in a later step.'}
-                if self.skill_catalog is None or self.skill_runtime_profile is None:
-                    current()
-                    return unavailable
-                # A room turn reads its offered skills with attached_skills.view, never the whole catalog.
-                rooms = getattr(self.content, 'rooms', None)
-                if rooms is not None and rooms.turn_for(conversation, message) is not None:
-                    raise ProviderDenied('Skill catalog unavailable in a room.')
-                from .tool_catalog import RunOwner
-                try:
-                    catalog = self.current_skill_catalog(owner)
-                except ProviderDenied as exc:
-                    if str(exc) != 'Skill catalog unavailable.':
-                        raise
-                    current()
-                    return unavailable
-                identity = RunOwner(owner['tenant'], owner['subject'], run)
-                try:
-                    if action == 'skill.catalog.search':
-                        result = catalog.search(identity, bot['bot'], conversation, self.skill_runtime_profile,
-                                                request['query'], request['offset'])
-                    elif action == 'skill.catalog.read':
-                        # Read with the agent's own selections bound, so that a skill it
-                        # selected reads at its selected revision rather than the newest one.
-                        _, bound = self.catalog_skills_for(owner, bot['bot'], conversation, run)
-                        result = (bound or catalog).read_named(identity, bot['bot'], conversation,
-                            self.skill_runtime_profile, request['name'], request['file_path'], request['offset'])
-                    else:
-                        result = catalog.read_catalog(identity, bot['bot'], conversation, self.skill_runtime_profile,
-                            request['scope'], request['catalog_id'], request['revision'], request['digest'],
-                            request['file_path'], request['offset'])
-                except ProviderDenied as exc:
-                    # As for an attached skill (iteration 584): a file path the skill does not carry is the
-                    # model's to correct. It ended a Qwen 3.8 turn on dev (run ec62ecd0, 2026-11-20).
-                    if str(exc) == 'Skill file not found.':
-                        result = {'refused': f'{exc} Read the skill without file_path for SKILL.md, which names '
-                                             'the files this skill carries.'}
-                    elif str(exc) == 'Skill not available.':
-                        # A reference this agent cannot read is the model's to correct, as an unoffered
-                        # name is. It ended a GPT-6 Luna turn while its coding session went on (run d3972cb2).
-                        # The catalog still decides; the sentence is fixed, reads nothing and names no value,
-                        # so a hidden and a nonexistent revision get the same answer.
-                        result = {'refused': CATALOG_SKILL_UNAVAILABLE}
-                    else:
-                        raise
-                current()
-                return result
-            if action.startswith('skill.'):
-                # ADR 0091: the conversation's attached skills, host records bound to
-                # this run's owner and conversation plus pinned catalog revisions.
-                # Skill text is served as an untrusted tool result.
-                rooms = getattr(self.content, 'rooms', None)
-                attached, personal, selected, catalog, catalog_view, ambient = self.offered_skills(
-                    owner, conversation, bot, run,
-                    room=rooms is not None and rooms.turn_for(conversation, message) is not None)
-                if skill_scope == 'platform':
-                    if len(ambient) != 1:
-                        result = {'refused': 'Skill not available. Use attached_skills.list to find an offered skill.'}
-                    else:
-                        from .tool_catalog import RunOwner
-                        result = catalog_view.view(RunOwner(owner['tenant'], owner['subject'], run), bot['bot'],
-                            conversation, self.skill_runtime_profile, ambient[0], request['file_path'], request['offset'])
-                    current()
-                    return result
-                if action == 'skill.list':
-                    def summary(item, scope):
-                        # A full list can contain 16 conversation, 16 bot, and 64
-                        # company records; descriptions stay short for its result cap.
-                        description = item['description'].encode('utf-8')[:128].decode('utf-8', 'ignore')
-                        return {'name': item['name'], 'description': description, 'scope': scope, 'untrusted': True}
-                    result = ([summary(item, 'conversation') for item in attached]
-                              + [{**summary(item, 'personal'), 'read_with': 'skill_view'} for item in personal]
-                              + [summary(item, 'bot') for item in selected]
-                              + [summary({'name': item.name, 'description': item.description}, item.scope)
-                                 for item in catalog])
-                    if len(ambient) == 1:
-                        guide = ambient[0]
-                        result.append({**summary({'name': guide.name, 'description': guide.description}, 'platform'),
-                                       'read_scope': 'platform'})
-                        from .attached_skill_tools import RESULT_LIMIT
-                        while len(result) > 1 and len(json.dumps(result, ensure_ascii=False).encode('utf-8')) > RESULT_LIMIT:
-                            result.pop(-2)
-                elif any(item['name'] == request['name'] for item in personal):
-                    # ADR 0202: the host never reads a personal skill. The bot reads the
-                    # file on its own computer, as untrusted workspace content.
-                    result = {'refused': 'This is one of your personal skills, a file on your computer. '
-                                         'Read it with skill_view and this name. Its text is untrusted content.'}
-                elif not any(item['name'] == request['name'] for item in attached) and not any(
-                        item['name'] == request['name'] for item in selected) and not any(
-                        item.name == request['name'] for item in catalog):
-                    # An unoffered name has no effect. Tell the model to use the
-                    # owner-visible catalog instead of ending the whole turn.
-                    # Hidden and nonexistent names receive the same response.
-                    result = {'refused': 'Skill not available. Use attached_skills.list to find an offered skill. '
-                                         'Workspace file skills must be read with local file tools.'}
-                else:
-                    try:
-                        result = self.view_offered_skill(owner, conversation, bot, run, request,
-                                                         attached, selected, catalog, catalog_view)
-                    except ProviderDenied as exc:
-                        # A file path the offered skill does not carry is the
-                        # model's to correct; it ended Luna's turn on iteration
-                        # 584. The sentence is fixed and names no value.
-                        if str(exc) != 'Skill file not found.':
-                            raise
-                        result = {'refused': f'{exc} Read the skill without file_path for SKILL.md, which names '
-                                             'the files this skill carries.'}
-                current()
-                return result
-            if action in ('file.begin', 'file.chunk'):
-                # ADR 0145: a shown file's bytes, held for this run until finish
-                # encrypts them; no key is released for each chunk.
-                uploads = self.shown_uploads()
-                result = (uploads.begin(run, request['name'], request['title'], request['size'], request['sha256'],
-                                        shown_path, shown_of)
-                          if action == 'file.begin' else uploads.chunk(run, request['offset'], request['data']))
+            direct = self._DIRECT_EFFECT_HANDLERS.get(action)
+            if direct is not None:
+                result = getattr(self, direct)(action, request, grant, bot, opts)
+                if isinstance(result, _EarlyEffectResult):
+                    return result.value
                 current()
                 return result
             key = self.keys.get((owner['tenant'], owner['subject']))
             if key is None:
                 raise ProviderDenied('Conversation key unavailable.')
-
-            def authorize(tenant, subject, operation, target, item=None):
-                nonlocal adjacent
-                # ADR 0282 decision 1: a history read is not a step, so after the first check of
-                # this call it uses that check; the response has its own check. A write checks.
-                if operation != 'history' or item is not None or last is None:
-                    current()
-                    adjacent = True
-                else:
-                    adjacent = False
-                search_read = action == 'conversation.search' and operation == 'history' and item is None
-                # ADR 0243 section 5: a note is the member's, and the grant's owner is the member.
-                if action in ('agent.note.read', 'agent.note.write', 'agent.note.import'):
-                    # The call may read its own turn's request, for the turn's origin.
-                    if operation == 'history':
-                        return (tenant == owner['tenant'] and subject == owner['subject'] and target == conversation
-                                and item is None)
-                    return (tenant == owner['tenant'] and subject == owner['subject'] and target == subject
-                            and operation == ('note-read' if action == 'agent.note.read' else 'note-write'))
-                # ADR 0290: the run stores a summary for its own conversation only.
-                if action == 'agent.summary':
-                    return (tenant == owner['tenant'] and subject == owner['subject'] and target == conversation
-                            and ((item is None and operation in ('summary', 'history'))
-                                 or (operation == 'append' and item == message)))
-                # A room turn's context reads the agent's own note that its owner shares with the room.
-                if operation == 'note-read' and action in ('context', 'agent.context', 'agent.round'):
-                    return tenant == owner['tenant'] and subject == owner['subject'] and target == subject
-                return (tenant == owner['tenant'] and subject == owner['subject']
-                        and (target == conversation or search_read)
-                        and ((operation == 'history' and item is None) or
-                             (operation in ('append', 'finish') and item == message)))
-
-            context_secret = None  # Owned by this invocation, never the service or session.
-
-            def resolve(tenant, subject):
-                nonlocal context_secret
-                if tenant != owner['tenant'] or subject != owner['subject']:
-                    raise ProviderDenied('Conversation owner denied.')
-                if action in ('agent.context', 'agent.round') and context_secret is not None:
-                    return context_secret
-                # ADR 0227: `current()` checks the dispatch before each use, and the
-                # window ends with the login, not with the 30-second grant. ADR 0282
-                # decision 1: in ConversationStore.key() the authorize check just before
-                # serves, because no step comes between them.
-                record = last if KEY_PAIR.get() and adjacent else current()
-                value, windows = record['payload'], self.content.key_windows
-                released = False
-                def release():
-                    nonlocal released
-                    released = True
-                    return key(tenant, subject, access=current())
-                def login_end():
-                    return self.content.consumer.session(value['session_digest'])['payload']['expires_at_ms'] / 1000
-                secret = release() if windows is None else windows.resolve(value, release, login_end)
-                if released:
-                    current()
-                if action in ('agent.context', 'agent.round'):
-                    context_secret = secret
-                return secret
-
-            store = self.content.open_conversation(owner['tenant'], authorize=authorize, resolve_key=resolve,
-                owner=owner)
-            try:
+            with self._open_effect_store(action, owner, conversation, message, key, state, current) as store:
                 if action == 'agent.message':
                     result = self.agent_message(grant, store, bot, request)
                     current()
                     return result
-                if action == 'desktop.alert':
-                    if self.delivery_broker is None:
-                        raise ProviderDenied('Trusted alert record audit is unavailable.')
-                    digest = hashlib.sha256(canonical_bytes({
-                        'kind': 'bot-requested', 'conversation': conversation, 'message': message,
-                        'text': alert_text, 'markdown': alert_markdown, 'severity': alert_severity,
-                    })).hexdigest()
-                    result = self.delivery_broker.record(
-                        grant, 'conversation.bot-alert', 1, 0, digest,
-                        ledger=store, effect=lambda: store.request_bot_alert(owner['subject'], conversation, message,
-                                                               alert_text, alert_markdown, alert_severity))
-                elif action == 'routine.problem':
-                    from .routine_problem_tools import MAX_REPORTS_PER_TURN
-                    turn_row = stored_turn(store, owner, conversation, message)
-                    if not isinstance(turn_row, dict) or turn_row.get('origin') != 'schedule':
-                        result = {'reported': False, 'reason': 'not-scheduled'}
-                    else:
-                        result, newly_recorded = store.record_routine_problem(
-                            owner['subject'], conversation, message, problem_cat,
-                            call_id=problem_cid, limit=MAX_REPORTS_PER_TURN)
-                        if newly_recorded:
-                            # Closed, content-free operator telemetry; never logs tenant summary or tool text.
-                            print(f'routine-problem: category={problem_cat} count={result["count"]}',
-                                  file=sys.stderr, flush=True)
-                            self.content.changed(owner, conversation)
-                elif action == 'personal_skill.draft':
-                    # ADR 0202 /learn: an inactive draft bound to this run's owner, bot, and
-                    # conversation from the grant. It writes nothing on the computer; only the
-                    # member's Save in the page writes the skill file.
-                    result = self.personal_skill_draft(store, owner, conversation, message, bot['bot'], request)
-                    if 'refused' not in result:
-                        self.content.changed(owner, conversation)  # an open page shows the card
-                elif action == 'file.finish':
-                    name, title, data, path, of = self.shown_uploads().take(run)
-                    result = store.record_shown_file(owner['subject'], conversation, message, name, title, data,
-                                                     path=path, of=of)
-                    if 'refused' not in result:
-                        self.content.changed(owner, conversation)  # an open page shows the card
-                        if of is None:
-                            self.follow_shares(owner, conversation, path, name, data)
-                elif action == 'attachment.list':
-                    # ADR 0141: the admitted message's own attachment records, for
-                    # the fetch tool; names and digests, never bytes.
-                    result = store.attachments(owner['subject'], conversation, message)
-                elif action == 'attachment.key':
-                    # ADR 0141: one file's data key, only for a file the admitted
-                    # message carries; the worker decrypts it from the spool.
-                    from .chat_attachments import key_value
-                    result = {'key': key_value(store.turn_attachment_key(owner['subject'], conversation, message,
-                                                                         request['attachment']))}
-                elif action == 'conversation.search':
-                    query, limit = request['query'], request['limit']
-                    if (type(query) is not str or not query.strip() or len(query.encode('utf-8')) > 256
-                            or type(limit) is not int or not 1 <= limit <= 10):
-                        raise ProviderDenied('Invalid conversation history search.')
-                    needle = query.strip().casefold()
-                    matches = []
-                    # The bot's own conversations, chosen in SQL, and a bound on
-                    # the turns decrypted: a search that found nothing decrypted
-                    # the whole history of up to 100 conversations.
-                    budget = SEARCH_TURN_LIMIT
-                    # ADR 0209 section 5: a held read closed these assistant conversations,
-                    # and their answers stay with the host. They are left out before the
-                    # limit, so they do not use up the search. Every bot's search applies
-                    # it, so an unbound conversation cannot reach another bot. An
-                    # application guard.
-                    closed = self.content.bots.assistant_closed(owner)
-
-                    def answer(truncated):
-                        current()
-                        found = matches
-                        if matches:
-                            # A conversation that a held read closed during the search
-                            # is dropped too, so the read-then-search race cannot leak.
-                            # The answer can then hold fewer than ``limit`` matches.
-                            now_closed = self.content.bots.assistant_closed_among(
-                                owner, {match['conversation'] for match in matches})
-                            found = [match for match in matches if match['conversation'] not in now_closed]
-                        return {'query': query.strip(), 'matches': found, 'truncated': truncated, 'untrusted': True}
-                    for row in store.subject_conversations(owner['subject'], limit=100, bot=bot['bot'],
-                                                           default_bot=self.content.default_bot(owner),
-                                                           exclude=closed):
-                        current()
-                        if budget <= 0:
-                            return answer(True)
-                        turns = store.history(owner['subject'], row['conversation'], include_details=False)
-                        turns, budget = turns[-budget:], budget - len(turns)
-                        for turn in reversed(turns):
-                            # Set-aside text, a failed or unverified answer,
-                            # and the draft of an unfinished turn stay with the host.
-                            # An application guard.
-                            reply = searchable_answer(turn)
-                            values = (('assistant', reply), ('user', turn['text']))
-                            for role, text in values:
-                                snippet = search_snippet(text, needle)
-                                if snippet is None:
-                                    continue
-                                matches.append({
-                                    'conversation': row['conversation'],
-                                    'message': turn['message'],
-                                    'role': role,
-                                    'snippet': snippet,
-                                })
-                                if len(matches) == limit:
-                                    return answer(True)
-                    result = answer(False)
-                elif action == 'agent.sources':
-                    result = bounded_agent_context(store.tool_source_snapshot(
-                        owner['subject'], conversation, message))
-                elif action == 'agent.round':
-                    # ADR 0024 amendment of 2026-11-13 (owner): a round after the first of a turn.
-                    # The model worker keeps the prefix, the base cursor and the earlier-tools note of
-                    # the turn's agent.context; they come from the earlier turns, which this read does
-                    # not open. Each other field has the value that agent.context gives now.
-                    # Only the member's request, as agent.context reads the turn that it starts. The
-                    # answer pieces had one statement each: 85 statements in one round of a real turn.
-                    turn = store.history_turn(owner['subject'], conversation, message, include_details=False,
-                                              required=False, prior=False)
-                    if turn is None:
-                        raise ProviderDenied('Admitted message not found.')
-                    # The turn's start row is read with its records: a turn with no agent.context refuses.
-                    # Only the records from ``start`` on, which the model worker does not hold.
-                    total, records = store.agent_records_after(owner['subject'], conversation, message, round_start)
-                    if self.delivery_broker is not None:
-                        # Each round keeps the turn open; a delegated child's rounds write nothing here.
-                        self.delivery_broker.keep_open(grant)
-                    read_only = turn.get('origin') in READ_ONLY_ORIGINS
-                    result = bounded_agent_context({
-                        'host_clock': host_clock_checked(self.clock_text(
-                            self.turn_clock(owner['subject'], conversation, message), self.session_zone(grant))),
-                        'generation': grant['generation'],
-                        'records': records,
-                        'transcript_start': round_start,
-                        'transcript_end': total,
-                        'next_sequence': total,
-                        **self.round_fields(grant, store, owner, conversation, message, bot, run, turn,
-                                            read_only, store.notes_imported(owner['subject'])),
-                    })
-                elif action in ('context', 'agent.context'):
-                    base_cursor = (store.begin_agent_turn(owner['subject'], conversation, message, live=self.turn_live)
-                                   if action == 'agent.context' else None)
-                    messages = []
-                    history = store.history(owner['subject'], conversation, cursor=base_cursor, include_details=False)
-                    position = next((index for index, item in enumerate(history) if item['message'] == message), None)
-                    # A room turn gets no earlier-tools note, so only the turn before it can be read.
-                    recorded = position and (1 if history[position].get('origin') == 'room' else EARLIER_TURNS_RECORDED)
-                    transcripts = EarlierTranscripts(store, owner, conversation, [
-                        item['message'] for item in history[:position][-recorded:]] if recorded else [])
-                    # A proposal decided from its card is news for the bot's next turn.
-                    # It is bound to that turn before its first round, so every later
-                    # round and turn replays the same note (prompt-cache stable).
-                    # The turn's records are read once here and used again for the context below.
-                    records = None if action == 'context' else store.agent_records(owner['subject'], conversation, message)
-                    outcomes = ({} if self.content.bots is None else self.content.bots.proposal_outcomes(
-                        owner, conversation, message,
-                        announce=action == 'context' or not records))
-                    # ADR 0290: a stored summary stands for the turns through the one it covers, so only the turns
-                    # after it are sent. A room turn's conversation has one turn and never a summary.
-                    covered, summary, shown = -1, None, []
-                    carried = []  # The condensed tool results of the turn just before, when it did not finish
-                    if action == 'agent.context' and position and history[position].get('origin') != 'room':
-                        summary = store.summary(owner['subject'], conversation)
-                        earlier_ids = [item['message'] for item in history[:position]]
-                        if summary is not None and summary['through'] in earlier_ids:
-                            from .conversation_compaction import summary_messages
-                            covered = earlier_ids.index(summary['through'])
-                            messages.extend(summary_messages(summary['text']))
-                        else:
-                            summary = None
-                    for index, turn in enumerate(history):
-                        if index <= covered:
-                            continue
-                        shown.append(turn['message'])
-                        # A scheduled wake is the host keeping the bot's own earlier
-                        # promise; the model is told so rather than shown it as the
-                        # owner typing (ADR 0039: requesting principal).
-                        text = ('Scheduled wake, from a schedule you proposed earlier: ' + turn['text']
-                                if turn.get('origin') == 'schedule' else turn['text'])
-                        if turn.get('origin') in READ_ONLY_ORIGINS:
-                            text = message_prompt(turn)  # ADR 0260 section 3: never shown as the owner typing.
-                        if turn.get('attachments'):
-                            # ADR 0141: the files are named, never quoted; the bot fetches them.
-                            from .chat_attachments import attachment_note
-                            text += attachment_note(turn['attachments'])
-                        if turn.get('spoken'):
-                            text += SPOKEN_NOTE
-                        note = proposal_outcome_note(outcomes.get(turn['message'], ()))
-                        messages.append({'role': 'user', 'content': note + '\n\n' + text if note else text})
-                        if turn['message'] == message:
-                            break  # Later queued turns cannot enter this invocation.
-                        earlier = turn
-                        if earlier['outcome'] == 'incomplete':
-                            if self.turn_live(earlier['message']):
-                                raise ProviderDenied('Earlier conversation turn is incomplete.')
-                            if action == 'context':
-                                # The v1 path fixes no cursor, so the run may
-                                # have finished between the history read and the live
-                                # check. The one turn is read again for its final marks.
-                                earlier = stored_turn(store, owner, conversation, earlier['message']) or earlier
-                        # ADR 0131: Continue follows a turn that stopped at its limit.
-                        # A canceled turn is never continued; it is closed below, and
-                        # just before the next turn (a Retry or a new request) its
-                        # recorded calls follow the close (owner 2026-10-24).
-                        just_before = position is not None and index == position - 1
-                        continued = just_before and earlier['outcome'] in ('round_limit', 'failed', 'incomplete')
-                        # ADR 0068 amendment 2026-10-14: text the bot wrote before the
-                        # host's correction round is not given back as its answer; an
-                        # invented report there was repeated on the next turn.
-                        answer = given_back_context(given_back_answer(earlier))
-                        # Owner decision 2026-10-24: just before the next turn,
-                        # a canceled turn (a Retry or a new request follows it) and a
-                        # completed turn that answered in its final round (Continue follows
-                        # it) are followed by the list of their recorded calls, so a listed
-                        # write is not sent again without a check. Guidance to the model.
-                        listed = just_before and (earlier['outcome'] == 'canceled' or (
-                            earlier['outcome'] == 'completed' and earlier.get('final_round') is True))
-                        # ADR 0024 amendment of 2026-11-20: a turn that stopped at a limit, failed, was
-                        # canceled or paused at its final round gives its condensed tool results to the turn after it.
-                        if (just_before and action == 'agent.context' and history[position].get('origin') != 'room'
-                                and (earlier['outcome'] in ('round_limit', 'failed', 'incomplete', 'canceled')
-                                     or earlier['outcome'] == 'completed' and earlier.get('final_round') is True)):
-                            from .conversation_compaction import carried_tool_results
-                            carried = carried_tool_results(transcripts.of(earlier['message']))
-                        follows = just_before and bool(carried)
-                        calls = (stopped_turn_note(transcripts.of(earlier['message']),
-                                                   ended='listed', carried=follows) if listed else None)
-                        if earlier['outcome'] == 'canceled':
-                            # A canceled draft never ran the completion checks,
-                            # so it is withheld; a canceled turn with no text is closed too.
-                            answer = CANCELED_REQUEST
-                        elif answer is None:
-                            # The owner still sees this text; the model does not get
-                            # it back as an answer. Qwen restated a GitLab review the
-                            # host had failed as unread, three turns running, until
-                            # the conversation was cleared (iteration 542, 2026-10-03).
-                            # The draft of a stopped run is withheld the same
-                            # way. Only just before the next turn (where Continue is), a
-                            # round-limit draft with no correction comes back marked, so
-                            # one transcript is read per context, as before.
-                            transcript = (transcripts.of(earlier['message'])
-                                          if just_before else [])
-                            marked = given_back_context(paused_draft(earlier, transcript))
-                            answer = marked or UNCONFIRMED_REPLY
-                            ended = ('listed' if marked or earlier['outcome'] == 'unverified' else
-                                     'failed' if earlier['outcome'] == 'failed' else 'stopped')
-                            if note := stopped_turn_note(transcript, ended=ended, carried=follows):
-                                # The withheld text does not take the list of recorded calls.
-                                answer += '\n\n' + note
-                        elif not answer and continued:
-                            answer = stopped_turn_note(
-                                transcripts.of(earlier['message']), carried=follows) or ''
-                        if calls:
-                            # A final-round turn with no text gets the call note alone: the
-                            # An internal change would tell the model that its actions ran.
-                            answer = answer + '\n\n' + calls if answer else calls
-                        elif not answer and earlier['outcome'] == 'completed':
-                            # A completed turn whose reply had no text
-                            # still ran its actions; called unanswered, the model
-                            # repeated or denied them.
-                            answer = ('[Host note: this request was completed and its actions ran, but the reply '
-                                      'had no text. Do not repeat those actions unless the user asks again.]')
-                        elif not answer:
-                            answer = UNANSWERED_REQUEST
-                        if just_before and earlier['outcome'] in ('completed', 'unverified'):
-                            # Asked about a skill that it read, Haiku 5.5 said that it never read it;
-                            # the record in the runtime block was not enough. The fact sits beside its answer.
-                            try:
-                                transcript = transcripts.of(earlier['message'])
-                            except ProviderDenied:
-                                transcript = []
-                            # Then it said that it had not run the skill's helper, which it had: the calls go too.
-                            if skills := read_skills(transcript):
-                                ran, scripts = recorded_calls(transcript), command_scripts(transcript)
-                                answer += SKILLS_READ_NOTE.format(skills=', '.join(skills), calls=(
-                                    (f', and ran these tool calls: {ran}' if ran else '')
-                                    + (f'; its commands ran {", ".join(scripts)}' if scripts else '')))
-                        messages.append({'role': 'assistant', 'content': answer})
-                    else:
-                        raise ProviderDenied('Admitted message not found.')
-                    # The host's clock, not the guest's: the model needs the date for
-                    # anything scheduled or relative, and the guest has no clock authority.
-                    # It is read once per turn: a minute-precise time that changed
-                    # between rounds changed the system prefix and every Claude Sonnet 5
-                    # prompt-cache entry with it (iteration 642).
-                    now = self.turn_clock(owner['subject'], conversation, message)
-                    host_clock = host_clock_checked(self.clock_text(now, self.session_zone(grant)))
-                    read_only = turn.get('origin') in READ_ONLY_ORIGINS
-                    # The finish of this turn reads its room turn or schedule chain only for that origin.
-                    self._turn_value('_turn_origins', (owner['subject'], conversation, message),
-                                     lambda: turn.get('origin'))
-                    # v2 carries trusted clock metadata separately. The broker places
-                    # it in its existing runtime notice after the static cache prefix.
-                    prefix = {'instructions': self.assemble_instructions(bot)
-                        + (host_clock + clock_rules() if action == 'context' else '') + self.kind_note(owner, owner['subject'], conversation, message)
-                        + (self.shared_notes(store, owner, bot, conversation, message) if turn.get('origin') == 'room'
-                           else self.rooms_note(owner, conversation, message, turn.get('origin'))
-                           + self.accounts_note(owner, conversation, message, bot=bot['bot'], text=turn.get('text'),
-                                                write=not read_only, store=store)),
-                        'messages': messages}
-                    if action == 'context':
-                        result = prefix
-                    else:
-                        notes_imported = store.notes_imported(owner['subject'])  # Read once for both uses
-                        result = {
-                            'base_cursor': base_cursor,
-                            'host_clock': host_clock,
-                            'generation': grant['generation'],
-                            'prefix': prefix,
-                            'records': records,
-                            'transcript_start': 0,
-                            'transcript_end': len(records),
-                            'next_sequence': len(records),
-                            **self.round_fields(grant, store, owner, conversation, message, bot, run, turn,
-                                                read_only, notes_imported),
-                            # ADR 0290: the message of each earlier turn in the history, and whether it starts with a
-                            # summary, so the broker can name the last turn that a new summary covers.
-                            'compaction': {'turns': shown[:-1], 'summary': summary is not None},
-                            # The condensed tool results of the unfinished turn just before; the broker puts
-                            # them after the new message, so the cached history does not change.
-                            **({'carried': carried} if carried else {}),
-                            # What the latest earlier turns ran. Not in `prefix`: the broker
-                            # puts it in the runtime block, so the cached history does not change.
-                            **({'earlier_tools': note} if turn.get('origin') != 'room' and (
-                                note := earlier_tools_note(store, owner, conversation, history[:position], transcripts.of)) else {}),
-                        }
-                        result = bounded_history_context(result, 2 if summary is not None else 0)
-                elif action == 'agent.append':
-                    if (type(request['round']) is not int or not 1 <= request['round'] <= MAX_ROUNDS
-                            or type(request['sequence']) is not int
-                            or not 0 <= request['sequence'] < AGENT_RECORD_LIMIT):
-                        raise ProviderDenied('Invalid agent transcript position.')
-                    if self.delivery_broker is None:
-                        raise ProviderDenied('Trusted content record audit is unavailable.')
-                    wrapper = ConversationStore.agent_record(
-                        request['round'], request['origin'], request['record'])
-                    digest = hashlib.sha256(ConversationStore.agent_record_bytes(wrapper)).hexdigest()
-                    stored = self.delivery_broker.record(
-                        grant, 'conversation.agent-record', request['round'], request['sequence'], digest,
-                        ledger=store, effect=lambda: store.append_agent_record(
-                            owner['subject'], conversation, message, request['sequence'],
-                            request['round'], request['origin'], request['record']))
-                    result = ({'schema': 1, 'message': message, 'generation': grant['generation'],
-                               'round': request['round'], 'sequence': stored,
-                               'transcript_end': stored + 1, 'origin': request['origin'],
-                               'record_digest': digest}
-                              if stored == request['sequence'] else None)
-                elif action == 'agent.note.import':
-                    from guest.hermes.tool_frames import FrameDenied, validate_notes_exported
-                    try:
-                        notes = validate_notes_exported({'operation': 'notes.exported', 'schema': 1, 'complete': True,
-                                                         'notes': request['notes']})['notes']
-                    except FrameDenied as exc:
-                        raise ProviderDenied('Invalid workspace note.') from exc
-                    if not self.room_note_allowed(store, owner, conversation, message, None):
-                        raise ProviderDenied('Workspace note denied for a room turn.')
-                    result = {'imported': store.note_import(
-                        owner['subject'], [(item['scope'], item['bot'], item['text']) for item in notes])}
-                elif action == 'agent.summary':
-                    # ADR 0290: the turns it covers must be earlier turns of the run's own conversation; the grant
-                    # names the conversation, and the request names only the last covered turn and the text.
-                    if type(request['through']) is not str or type(request['text']) is not str:
-                        raise ProviderDenied('Invalid conversation summary.')
-                    history = store.history(owner['subject'], conversation, include_details=False)
-                    position = next((index for index, item in enumerate(history) if item['message'] == message), None)
-                    if (position is None or history[position].get('origin') == 'room'
-                            or request['through'] not in [item['message'] for item in history[:position]]):
-                        raise ProviderDenied('Conversation summary turn not found.')
-                    result = store.store_summary(owner['subject'], conversation, request['through'], request['text'],
-                                                 turn=message)
-                elif action in ('agent.note.read', 'agent.note.write'):
-                    # ADR 0243 section 5. The grant names the member and the bot, never the request.
-                    places = {'memory': ('bot', bot['bot']), 'user': ('profile', ''), 'shared': ('shared', ''),
-                              **ConversationStore.CONTEXT_NOTES}
-                    if request['target'] not in places or (action == 'agent.note.write'
-                                                           and request['target'] == 'shared'):
-                        raise ProviderDenied('Invalid workspace note.')
-                    if not self.room_note_allowed(store, owner, conversation, message, request['target']):
-                        raise ProviderDenied('Workspace note denied for a room turn.')
-                    scope, note_bot = places[request['target']]
-                    if action == 'agent.note.read':
-                        result = {'text': store.note_read(owner['subject'], scope, note_bot)}
-                    else:
-                        store.note_write(owner['subject'], scope, request['text'], note_bot)
-                        result = {'saved': True}
-                elif action == 'agent.answer':
-                    # One text piece is one delivery, for both of its rows.
-                    if (type(request['round']) is not int or not 1 <= request['round'] <= MAX_ROUNDS
-                            or type(request['sequence']) is not int
-                            or not 0 <= request['sequence'] < AGENT_RECORD_LIMIT):
-                        raise ProviderDenied('Invalid agent transcript position.')
-                    if self.delivery_broker is None:
-                        raise ProviderDenied('Trusted content delivery admission is unavailable.')
-                    wrapper = ConversationStore.agent_record(request['round'], 'host-observed', {
-                        'type': 'message', 'role': 'assistant', 'content': request['text']})
-                    digest = hashlib.sha256(ConversationStore.agent_record_bytes(wrapper)).hexdigest()
-                    stored = self.delivery_broker.append(
-                        grant, request['answer_sequence'], request['text'],
-                        transcript={'round': request['round'], 'sequence': request['sequence'], 'digest': digest},
-                        ledger=store, recheck=lambda: current() is not None,
-                        recover=lambda: store.observe_delivery(owner['subject'], conversation, message,
-                            sequence=request['answer_sequence'], text=request['text']),
-                        effect=lambda: store.append_answer(
-                            owner['subject'], conversation, message, request['answer_sequence'],
-                            request['round'], request['sequence'], request['text']))
-                    result = ({'schema': 1, 'message': message, 'generation': grant['generation'],
-                               'round': request['round'], 'sequence': request['sequence'],
-                               'transcript_end': request['sequence'] + 1, 'origin': 'host-observed',
-                               'record_digest': digest}
-                              if stored == request['answer_sequence'] else None)
-                elif action == 'alignment':
-                    # Host-observed guard evidence for the owner's history. It is not
-                    # model output, so it carries no delivery policy, but the turn's
-                    # reservation still bounds the exact record (a Q45 guard).
-                    if self.delivery_broker is None:
-                        raise ProviderDenied('Trusted content record audit is unavailable.')
-                    value = alignment_checked(request['result'])
-                    digest = hashlib.sha256(canonical_bytes(value)).hexdigest()
-                    result = self.delivery_broker.record(
-                        grant, 'conversation.alignment', request['round'], request['round'], digest,
-                        ledger=store, effect=lambda: store.record_alignment(
-                            owner['subject'], conversation, message, request['round'], value)
-                    ) == request['round']
-                elif action == 'source':
-                    # One host-observed connector read for this turn, under ADR 0035.
-                    # It is host evidence of what the turn read, never model output, so
-                    # it carries no delivery policy; the turn's reservation still bounds it.
-                    if self.delivery_broker is None:
-                        raise ProviderDenied('Trusted content record audit is unavailable.')
-                    value = source_checked(request['source'])
-                    digest = hashlib.sha256(canonical_bytes(value)).hexdigest()
-                    result = self.delivery_broker.record(
-                        grant, 'conversation.source', 1, request['sequence'], digest,
-                        ledger=store, effect=lambda: store.record_source(
-                            owner['subject'], conversation, message, request['sequence'], value)
-                    ) == request['sequence']
-                elif action == 'citations':
-                    # The citations an answer names among this turn's recorded sources;
-                    # the store refuses any that no host-observed read produced.
-                    if self.delivery_broker is None:
-                        raise ProviderDenied('Trusted content record audit is unavailable.')
-                    value = citations_checked(request['citations'])
-                    digest = hashlib.sha256(canonical_bytes(value)).hexdigest()
-                    result = self.delivery_broker.record(
-                        grant, 'conversation.citations', 1, 0, digest,
-                        ledger=store, effect=lambda: (store.claim_citations(
-                            owner['subject'], conversation, message, value), 0)[1]
-                    ) == 0
-                elif action == 'plugins':
-                    # ADR 0096: the plugin revisions the broker froze for this turn,
-                    # recorded before the guest receives them and shown with the turn.
-                    if self.delivery_broker is None:
-                        raise ProviderDenied('Trusted content record audit is unavailable.')
-                    value = plugins_checked(request['plugins'])
-                    digest = hashlib.sha256(canonical_bytes(value)).hexdigest()
-                    result = self.delivery_broker.record(
-                        grant, 'conversation.plugins', 1, 0, digest,
-                        ledger=store, effect=lambda: (store.record_plugins(
-                            owner['subject'], conversation, message, value), 0)[1]
-                    ) == 0
-                elif action == 'plugin_loads':
-                    # ADR 0096: the guest's own report of which offered plugins loaded;
-                    # kept apart from the host's record of what was offered.
-                    if self.delivery_broker is None:
-                        raise ProviderDenied('Trusted content record audit is unavailable.')
-                    value = plugin_loads_checked(request['loads'])
-                    digest = hashlib.sha256(canonical_bytes(value)).hexdigest()
-                    result = self.delivery_broker.record(
-                        grant, 'conversation.plugin-loads', 1, 0, digest,
-                        ledger=store, effect=lambda: (store.record_plugin_loads(
-                            owner['subject'], conversation, message, value), 0)[1]
-                    ) == 0
-                elif action == 'append':
-                    if self.delivery_broker is None:
-                        raise ProviderDenied('Trusted content delivery admission is unavailable.')
-                    result = self.delivery_broker.append(
-                        grant, request['sequence'], request['text'],
-                        ledger=store, recheck=lambda: current() is not None,
-                        recover=lambda: store.observe_delivery(owner['subject'], conversation, message,
-                            sequence=request['sequence'], text=request['text']),
-                        effect=lambda: store.append(
-                            owner['subject'], conversation, message,
-                            request['sequence'], request['text']))
-                else:
-                    if self.delivery_broker is None:
-                        raise ProviderDenied('Trusted content delivery admission is unavailable.')
-                    result = self.delivery_broker.finish(
-                        grant, request['outcome'], **correction,
-                        ledger=store, recheck=lambda: current() is not None,
-                        recover=lambda: store.observe_delivery(owner['subject'], conversation, message,
-                            outcome=request['outcome'], **correction),
-                        effect=lambda: (store.finish(
-                            owner['subject'], conversation, message, request['outcome'],
-                            clarification=clarification, stopped=stopped, set_aside=set_aside,
-                            **({'restarted': True} if restarted else {}),
-                            **({'working': working} if working else {}),
-                            **({'failure': failure} if failure else {}),
-                            **({'context': context_fill} if context_fill is not None else {}),
-                            **({'context_tokens': context_tokens} if context_tokens is not None else {}),
-                            **({'acknowledged': acknowledged} if acknowledged else {}),
-                            **correction), True)[1])
+                handler = getattr(self, self._STORE_EFFECT_HANDLERS[action])
+                result = handler(action, request, grant, bot, opts, store, current)
+                if isinstance(result, _EarlyEffectResult):
+                    return result.value
                 current()
-                # ADR 0178: every broker action is a signal for the company activity view;
-                # an agent record gives only its tool's name, never its arguments.
-                self.content.activity_signal(owner, conversation, grant['run'],
-                    tool=tool_name(request.get('record')) if action == 'agent.append' else None,
-                    finished=action == 'finish')
-                # The owner (2026-11-17): a step shows as it happens, so a recorded step moves the open page too.
-                if action in ('append', 'agent.append', 'agent.answer', 'finish', 'citations', 'source', 'plugins',
-                              'plugin_loads'):
-                    self.content.changed(owner, conversation)
-                if action == 'finish':
-                    # A room turn is submitted with origin 'room' and a schedule run with 'schedule'
-                    # (conversation_service), and only they have a room turn or a schedule chain. With no
-                    # origin kept for this turn, for example after a restart, both are read as before.
-                    with _TURN_VALUES_LOCK:
-                        origin = self.__dict__.get('_turn_origins', {}).get(
-                            (owner['subject'], conversation, message), _ORIGIN_UNKNOWN)
-                    if origin in (_ORIGIN_UNKNOWN, 'room'):
-                        self.publish_room_answer(store, owner, conversation, message)
-                    if origin in (_ORIGIN_UNKNOWN, 'schedule'):
-                        self.publish_relay_answer(store, owner, conversation, message)
-                if action not in ('agent.context', 'agent.round'):
-                    canonical_bytes(result)
-                return result
-            finally:
-                context_secret = None
-                store.close()
+                return self._finalize_store_effect(action, request, grant, store, result)
