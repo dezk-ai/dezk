@@ -66,7 +66,7 @@ LABELS = {
     'rates': 'Price per million tokens', 'provider': 'Provider', 'context_tokens': 'Context window',
     'max_output_tokens': 'Maximum response',
     'strict_tool_rules': 'Strict tool rules', 'check_ending': 'Check before ending',
-    'skill_list': 'Skill list', 'effort': 'Effort', 'cache_warmup': 'Cache warm-up',
+    'skill_list': 'Skill list', 'effort': 'Effort', 'cache_warmup': 'Cache warm-up', 'reads_images': 'Reads images',
 }
 RECEIPTS = {
     'pending': 'Saved. Agents follow it within a few minutes.',
@@ -144,7 +144,7 @@ def _text(key, value, code=None):
         return {'described': 'Full list', 'matches': 'Names plus matches'}.get(value, value)
     if key == 'effort' and value == '':
         return 'Model default'
-    if key in ('strict_tool_rules', 'check_ending', 'cache_warmup') and isinstance(value, bool):
+    if key in ('strict_tool_rules', 'check_ending', 'cache_warmup', 'reads_images') and isinstance(value, bool):
         return 'On' if value else 'Off'
     if key == 'provider' and isinstance(value, str):
         return {'anthropic': 'Anthropic', 'openai': 'OpenAI'}.get(value, value)

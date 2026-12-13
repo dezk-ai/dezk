@@ -1660,7 +1660,7 @@ def _parse_tuned_changes(post):
         if field not in TUNABLE_FIELDS:
             raise ValidationError('Only ergonomic model settings may be applied from tuning.')
         raw = post.get(f'tune_{field}')
-        if field in ('strict_tool_rules', 'check_ending', 'cache_warmup'):
+        if field in ('strict_tool_rules', 'check_ending', 'cache_warmup', 'reads_images'):
             if raw not in ('on', 'off', 'true', 'false'):
                 raise ValidationError(f'Invalid value for {field}.')
             changes[field] = raw in ('on', 'true')

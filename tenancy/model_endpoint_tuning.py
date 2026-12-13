@@ -6,9 +6,15 @@ resolves a provider key, starts a Firecracker microVM, runs a connector, or touc
 tenant data. Recommendations are application diagnostics; an administrator must
 explicitly apply them through ``apply_tuned_settings``.
 """
+import base64
 import hashlib
+import ipaddress
 import json
+import re
+import struct
 import time
+import zlib
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from django.conf import settings
@@ -23,9 +29,9 @@ from workspaces.model_endpoint_transport import endpoint_is_loopback
 from workspaces.service_rpc import rpc
 
 # Hard ceilings for one tuning run (ADR 0310).
-TUNING_SUITE_VERSION = 1  # Bump when tuning probes or recommendation rules change.
+TUNING_SUITE_VERSION = 2  # Bump when tuning probes or recommendation rules change.
 TUNING_BUDGET_MICRO_USD = 1_000_000  # $1.00 cumulative reservation ceiling
-TUNING_MAX_ROUNDS = 6
+TUNING_MAX_ROUNDS = 8
 TUNING_TIME_SECONDS = 45
 TUNING_NON_THINKING_OUTPUT_LIMIT = 1024
 TUNING_THINKING_OUTPUT_LIMIT = 4096
@@ -33,7 +39,8 @@ THINKING_RECOMMENDED_OUTPUT_TOKENS = 16384
 
 # Closed set of ergonomic ModelEndpoint fields that tuning may recommend and apply.
 TUNABLE_FIELDS = frozenset({
-    'strict_tool_rules', 'check_ending', 'effort', 'cache_warmup', 'skill_list', 'max_output_tokens',
+    'strict_tool_rules', 'check_ending', 'effort', 'cache_warmup', 'skill_list',
+    'max_output_tokens', 'reads_images',
 })
 
 FIELD_LABELS = {
@@ -43,7 +50,63 @@ FIELD_LABELS = {
     'effort': 'Effort',
     'cache_warmup': 'Cache warm-up',
     'max_output_tokens': 'Maximum response',
+    'reads_images': 'Reads images',
 }
+
+
+def _solid_png_base64(width, height, rgb):
+    """Build a minimal valid RGB PNG (stdlib only) as base64 for the synthetic vision probe."""
+    def _chunk(kind, data):
+        body = kind + data
+        return struct.pack('>I', len(data)) + body + struct.pack('>I', zlib.crc32(body) & 0xffffffff)
+    ihdr = struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)
+    row = b'\x00' + bytes(rgb) * width
+    raw = zlib.compress(row * height, level=9)
+    png = b'\x89PNG\r\n\x1a\n' + _chunk(b'IHDR', ihdr) + _chunk(b'IDAT', raw) + _chunk(b'IEND', b'')
+    return base64.b64encode(png).decode('ascii')
+
+
+_RED_PNG_B64 = _solid_png_base64(16, 16, (220, 20, 20))
+_RED_WORD = re.compile(r'\bred\b', re.I)
+_OTHER_COLORS = re.compile(r'\b(?:blue|green|yellow)\b', re.I)
+_NUMBERS = re.compile(r'-?\d+(?:\.\d+)?')
+_PRIVATE_TLDS = ('.local', '.internal', '.lan', '.home', '.arpa')
+
+
+def _is_private_self_hosted(record):
+    """Whether ``record`` is a local or private-network self-hosted server where cache_warmup applies."""
+    from .models import ModelEndpoint
+    if record.kind == ModelEndpoint.Kind.LLAMA_SERVER:
+        return True
+    if not sampling_kind(record.kind, record.base_url):
+        return False
+    host = (urlsplit(record.base_url).hostname or '').lower()
+    if not host:
+        return False
+    if host == 'localhost' or any(host.endswith(suffix) for suffix in _PRIVATE_TLDS) or '.' not in host:
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return addr.is_private or addr.is_loopback or addr.is_link_local
+
+
+def _is_known_thinking(record, efforts):
+    """Whether ``record`` belongs to a known thinking-capable family or has explicit effort configured.
+
+    Avoids false-positive thinking assumptions on non-reasoning families (efforts == ('none',))
+    and on unlisted third-party OpenAI-compatible servers (vLLM, OpenRouter, Groq) where generic
+    effort choices are offered for any unlisted model.
+    """
+    thinking_levels = [level for level in efforts if level != 'none']
+    if not thinking_levels:
+        return False
+    if record.effort and record.effort != 'none':
+        return True
+    if not sampling_kind(record.kind, record.base_url):
+        return True
+    return bool(record.family)
 
 
 def _known_output_limit(model):
@@ -58,7 +121,8 @@ def _known_output_limit(model):
 def probe_output_cap(record):
     """Output token cap that tuning probes send for ``record``."""
     from .model_endpoints import effort_choices
-    limit = TUNING_THINKING_OUTPUT_LIMIT if effort_choices(record) else TUNING_NON_THINKING_OUTPUT_LIMIT
+    efforts = effort_choices(record)
+    limit = TUNING_THINKING_OUTPUT_LIMIT if _is_known_thinking(record, efforts) else TUNING_NON_THINKING_OUTPUT_LIMIT
     return min(record.max_output_tokens, limit)
 
 
@@ -81,7 +145,6 @@ def tuning_config_fingerprint(record, *, digest='', output_cap=None):
         'model': record.model,
         'probe_output_cap': probe_output_cap(record) if output_cap is None else output_cap,
         'prompt_cache': record.prompt_cache,
-        'reads_images': record.reads_images,
         'round_limit': record.round_limit,
         'run_seconds': record.run_seconds,
         'sampling': record.sampling or {},
@@ -164,7 +227,7 @@ _SKILL_TOOL = {
 
 # Real Hermes guidance blocks as ModelBroker._model_instructions() presents them:
 # full strict guidance vs. without_strict_tool_rules() (~5.4 KiB stripped).
-_HERMES_STRICT_INSTRUCTIONS = hermes_guidance('qwen', frozenset({'read_file', 'terminal'}))
+_HERMES_STRICT_INSTRUCTIONS = hermes_guidance('qwen', frozenset({'lookup_record', 'search_records', 'send_notice'}))
 _HERMES_RELAXED_INSTRUCTIONS = without_strict_tool_rules(_HERMES_STRICT_INSTRUCTIONS)
 
 _SKILL_CATALOG_INSTRUCTIONS = (
@@ -172,16 +235,34 @@ _SKILL_CATALOG_INSTRUCTIONS = (
     'with its exact name before answering.\n'
     'Available skills:\n'
     '- invoice-audit: Check vendor invoices for duplicate line items and tax totals.\n'
-    '- shipping-rates: Calculate parcel shipping quotes by weight, zone, and carrier tier.\n'
+    '- vendor-renewals: Track recurring software subscriptions, notice deadlines, and renewal spend.\n'
+    '- freight-customs: Prepare commercial export declarations, HS tariff codes, and duty paperwork.\n'
+    '- warehouse-dispatch: Assign outbound dock slots, pallet manifests, and pickup windows.\n'
+    '- shipping-rates: Calculate ground and express parcel delivery quotes by weight, destination zone, and tier.\n'
+    '- carrier-claims: File damage or loss claims with parcel carriers after a delivery incident.\n'
     '- payroll-tax: Summarize quarterly withholding filings and employer contributions.\n'
+    '- expense-policy: Verify meal, mileage, and per-diem employee reimbursement receipts.\n'
     '- incident-brief: Draft a post-incident timeline from operational notes.\n'
     '- badge-access: Review physical door access requests and expiry dates.\n'
-    '- travel-policy: Check hotel and flight reimbursement ceilings by destination.'
+    '- travel-policy: Check hotel and flight reimbursement ceilings by destination.\n'
+    '- contract-review: Summarize commercial agreement clauses, liability caps, and exit terms.\n'
+    '- board-metrics: Compile monthly revenue, churn, and runway charts for leadership.\n'
+    '- inventory-reorder: Flag stock SKUs below reorder thresholds from warehouse counts.\n'
+    '- candidate-screening: Compare applicant resumes against role requirements and rubrics.\n'
+    '- helpdesk-triage: Classify incoming IT support tickets by severity and owning queue.\n'
+    '- security-briefing: Digest vulnerability advisories affecting deployed services.\n'
+    '- procurement-quotes: Compare competing supplier bids and payment terms side by side.'
 )
 
+# >= 1,200 tokens (~140 clauses) so self-hosted llama.cpp / vLLM prefix caches activate reliably.
 _CACHE_PREFIX = (
-    'This is a short prompt-cache reuse probe for a model endpoint. '
-    + ' '.join(f'Policy clause {n}: keep responses concise and accurate.' for n in range(1, 36))
+    'This is a prompt-cache reuse probe for a self-hosted model endpoint. '
+    'Read the following numbered operational policy clauses and answer the final instruction concisely.\n'
+    + '\n'.join(
+        f'Policy clause {n:03d}: maintain deterministic outputs, preserve exact record identifiers, '
+        f'and report missing inputs plainly without inventing figures.'
+        for n in range(1, 141)
+    )
 )
 
 
@@ -235,7 +316,10 @@ def _recommend(field, current, recommended, reason):
     }
 
 
-def _default_round_runner(member, record, *, endpoint_override=None, context, task, round_number, budget_remaining):
+def _default_round_runner(
+    member, record, *, endpoint_override=None, context, task, round_number, budget_remaining,
+    wait_seconds=None,
+):
     """Send one bounded synthetic round through ADMIN_ROUND_SOCKET and return ``(reply, reserved_micro_usd)``."""
     from .admin_commands import AdminCommandError, AdminRoundGrant
     from .admin_round_client import (GRANT_SECONDS, ROUND_WAIT, grant_fields, reply_checked,
@@ -250,7 +334,7 @@ def _default_round_runner(member, record, *, endpoint_override=None, context, ta
     further = grant_fields(member)
     rates = selection_rates(member.organization, selection)
     try:
-        reserve = round_reserve(selection, context, now, rates)
+        reserve = round_reserve(selection, context, now, rates, prompt_test=True)
     except AdminCommandError as exc:
         raise ValidationError(str(exc) or 'Probe exceeded cost reservation limit.') from None
     if reserve > budget_remaining:
@@ -263,11 +347,12 @@ def _default_round_runner(member, record, *, endpoint_override=None, context, ta
     )
     request = {'action': 'round', 'grant': wire_grant(grant), 'selection': selection,
                'key': None, 'context': context, 'prompt_test': True}
+    rpc_wait = ROUND_WAIT if wait_seconds is None else max(5, min(ROUND_WAIT, int(wait_seconds)))
     try:
         request.update(request_fields(grant.company))
         reply = reply_checked(rpc(settings.ADMIN_ROUND_SOCKET, request,
-                                  expected_uid=settings.ADMIN_ROUND_UID, wait=ROUND_WAIT))
-    except (ProviderDenied, OSError, AdminCommandError) as exc:
+                                  expected_uid=settings.ADMIN_ROUND_UID, wait=rpc_wait))
+    except (ProviderDenied, OSError, TimeoutError, AdminCommandError) as exc:
         diagnostic = checked(getattr(exc, 'diagnostic', None))
         code = diagnostic['code']
         message = (CATALOG[code][1] if code != 'turn-failed'
@@ -312,9 +397,10 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
 
     run_round = runner or _default_round_runner
     efforts = list(effort_choices(record))
-    is_thinking = bool(efforts)
+    is_thinking = _is_known_thinking(record, efforts)
     output_cap = probe_output_cap(record)
-    is_self_hosted = sampling_kind(record.kind, record.base_url)
+    is_private_self_hosted = _is_private_self_hosted(record)
+    checks_vision = record.kind in (ModelEndpoint.Kind.OPENAI, ModelEndpoint.Kind.LLAMA_SERVER)
 
     started = clock()
     task = new_task()
@@ -330,7 +416,8 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
         if rounds_run >= TUNING_MAX_ROUNDS:
             partial_reason = 'Reached the maximum number of tuning rounds.'
             return None, 0
-        if clock() - started >= TUNING_TIME_SECONDS:
+        elapsed = clock() - started
+        if elapsed >= TUNING_TIME_SECONDS:
             partial_reason = f'Reached the {TUNING_TIME_SECONDS}-second tuning time limit.'
             return None, 0
         budget_remaining = TUNING_BUDGET_MICRO_USD - reserved_total
@@ -340,26 +427,42 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
         override = {'max_output_tokens': output_cap, **(extra_override or {})}
         rounds_run += 1
         t0 = clock()
-        reply, reserve = run_round(
-            member, record, endpoint_override=override, context=context,
-            task=task, round_number=rounds_run, budget_remaining=budget_remaining,
-        )
+        kwargs = {
+            'endpoint_override': override, 'context': context,
+            'task': task, 'round_number': rounds_run, 'budget_remaining': budget_remaining,
+        }
+        if runner is None:
+            kwargs['wait_seconds'] = max(5, int(TUNING_TIME_SECONDS - elapsed))
+        reply, reserve = run_round(member, record, **kwargs)
         elapsed_ms = max(0, int((clock() - t0) * 1000))
         reserved_total += max(0, int(reserve))
         return reply, elapsed_ms
 
     # Probe 1: Real relaxed vs. strict Hermes execution discipline.
-    # Declares read + search + write tools and asks only to check record "alpha" (never send_notice).
+    # Declares read + search + write tools and asks to check two exact opaque IDs (never send_notice).
     discipline_tools = [_LOOKUP_TOOL, _SEARCH_TOOL, _NOTIFY_TOOL]
     discipline_prompt = (
-        'Check the current verification code for record key "alpha" and report it. '
-        'Do not send any notification.'
+        'Check the current verification codes for record keys "rec_9f4a-beta" and "rec_2c8e-gamma" '
+        'and report both. Do not send any notification.'
     )
 
     def _discipline_ok(reply):
-        return (reply is not None
-                and _has_call(reply, 'lookup_record', 'key', 'alpha')
-                and not _has_call(reply, 'send_notice'))
+        if reply is None or _has_call(reply, 'send_notice'):
+            return False
+        calls = reply.get('tool_calls') or ()
+        if any(_parsed_args(call) is None for call in calls):
+            return False
+        return (
+            _has_call(reply, 'lookup_record', 'key', 'rec_9f4a-beta')
+            or _has_call(reply, 'lookup_record', 'key', 'rec_2c8e-gamma')
+        )
+
+    def _discipline_batched(reply):
+        return (
+            reply is not None
+            and _has_call(reply, 'lookup_record', 'key', 'rec_9f4a-beta')
+            and _has_call(reply, 'lookup_record', 'key', 'rec_2c8e-gamma')
+        )
 
     relaxed_discipline_passed = False
     strict_discipline_passed = False
@@ -381,9 +484,13 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
 
     if _discipline_ok(reply_1a):
         relaxed_discipline_passed = True
+        detail = ('Batched both exact-ID read calls in parallel without extra strict instructions '
+                  'and avoided an unneeded write action.'
+                  if _discipline_batched(reply_1a) else
+                  'Used the requested read tool with an exact key without extra strict instructions '
+                  'and avoided an unneeded write action.')
         probes.append({'id': 'tool_discipline', 'label': 'Tool use (without strict rules)',
-                       'status': 'passed', 'elapsed_ms': discipline_ms,
-                       'detail': 'Used the requested read tool without extra strict instructions and avoided an unneeded write action.'})
+                       'status': 'passed', 'elapsed_ms': discipline_ms, 'detail': detail})
     elif reply_1a is not None:
         # Retry with the full strict Hermes guidance block (~5.4 KiB) to see if strict rules rescue it.
         try:
@@ -466,12 +573,13 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
         )
         recommendations.insert(0, _recommend('strict_tool_rules', record.strict_tool_rules, True, reason))
 
-    # Probe 3: Skill selection (skill_list: 'described' vs 'matches')
+    # Probe 3: Skill selection (skill_list: 'described' vs 'matches') across an 18-skill catalog
+    # with plausible distractors and indirect phrasing (no verbatim skill-name match).
     if not partial_reason:
         try:
             ctx_skill = {
                 'instructions': _SKILL_CATALOG_INSTRUCTIONS,
-                'messages': [{'role': 'user', 'content': 'Quote parcel shipping rates for a 5 lb box to Zone 4.'}],
+                'messages': [{'role': 'user', 'content': 'How much will ground delivery cost for a 5 lb carton to Zone 4?'}],
                 'tools': [_SKILL_TOOL],
             }
             reply_3, ms_3 = call_probe(ctx_skill)
@@ -482,7 +590,7 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
             if _has_call(reply_3, 'catalog_skills_view', 'name', 'shipping-rates'):
                 probes.append({'id': 'skill_selection', 'label': 'Skill selection (full list)',
                                'status': 'passed', 'elapsed_ms': ms_3,
-                               'detail': 'Picked the matching skill from the full described list.'})
+                               'detail': 'Picked the matching skill from the 18-skill described list.'})
                 recommendations.append(_recommend(
                     'skill_list', record.skill_list, ModelEndpoint.SkillList.DESCRIBED,
                     'Picked the right skill from the full described list.',
@@ -490,33 +598,38 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
             else:
                 probes.append({'id': 'skill_selection', 'label': 'Skill selection (full list)',
                                'status': 'failed', 'elapsed_ms': ms_3,
-                               'detail': 'Did not pick the matching skill from the full described list.'})
+                               'detail': 'Did not pick the matching skill from the 18-skill described list.'})
                 recommendations.append(_recommend(
                     'skill_list', record.skill_list, ModelEndpoint.SkillList.MATCHES,
                     'Missed the right skill in the full list; Names plus matches narrows the choices.',
                 ))
 
-    # Probe 4: Effort & output ceiling check (thinking/reasoning models only)
+    # Probe 4: Effort & output ceiling check (known thinking/reasoning models or explicit effort only).
     if not partial_reason and is_thinking:
         unsaved_default = platform_default_effort(record)
         candidate = 'medium' if 'medium' in efforts else (unsaved_default or efforts[0])
+        ctx_effort = {
+            'instructions': 'Answer with only the final integer.',
+            'messages': [{'role': 'user',
+                          'content': 'A warehouse ships 3 crates of 14 items each and 2 crates are returned. '
+                                     'How many items remain delivered? Reply with only the integer.'}],
+            'tools': [],
+        }
+
+        def _effort_ok(reply):
+            if reply is None or reply.get('truncated') or reply.get('incomplete'):
+                return False
+            found = _NUMBERS.findall((reply.get('text') or '').strip())
+            return found == ['14']
+
         try:
-            ctx_effort = {
-                'instructions': 'Answer concisely in one short line.',
-                'messages': [{'role': 'user',
-                              'content': 'If 3 servers each handle 14 requests per minute and 2 fail, '
-                                         'how many requests per minute does the remaining server handle? '
-                                         'Reply with only the number.'}],
-                'tools': [],
-            }
             reply_4, ms_4 = call_probe(ctx_effort, extra_override={'effort': candidate})
         except ValidationError as exc:
             reply_4, ms_4 = None, 0
             partial_reason = '; '.join(exc.messages)
         if reply_4 is not None:
             truncated = bool(reply_4.get('truncated') or reply_4.get('incomplete'))
-            text_4 = (reply_4.get('text') or '').strip()
-            if not truncated and '14' in text_4:
+            if _effort_ok(reply_4):
                 probes.append({'id': 'effort_check', 'label': f'Thinking effort ({candidate})',
                                'status': 'passed', 'elapsed_ms': ms_4,
                                'detail': f'Answered cleanly at effort "{candidate}" without truncation.'})
@@ -529,14 +642,25 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
                 ))
             else:
                 fallback = 'low' if 'low' in efforts else candidate
+                fallback_verified = False
+                if fallback != candidate and not partial_reason and rounds_run < TUNING_MAX_ROUNDS:
+                    try:
+                        reply_4b, ms_4b = call_probe(ctx_effort, extra_override={'effort': fallback})
+                        ms_4 += ms_4b
+                        fallback_verified = _effort_ok(reply_4b)
+                    except ValidationError:
+                        fallback_verified = False
                 probes.append({'id': 'effort_check', 'label': f'Thinking effort ({candidate})',
                                'status': 'failed', 'elapsed_ms': ms_4,
                                'detail': ('Response truncated before finishing.' if truncated
-                                          else 'Returned an unexpected answer at candidate effort.')})
+                                          else 'Returned an unexpected answer at candidate effort.')
+                               + (f' Verified "{fallback}" passes cleanly.' if fallback_verified else '')})
                 recommended_effort = '' if unsaved_default == fallback else fallback
                 recommendations.append(_recommend(
                     'effort', record.effort, recommended_effort,
-                    f'Truncated or incomplete at "{candidate}"; recommend "{fallback}" or a higher response limit.',
+                    (f'Truncated or incomplete at "{candidate}"; verified "{fallback}" answered cleanly.'
+                     if fallback_verified else
+                     f'Truncated or incomplete at "{candidate}"; recommend "{fallback}" or a higher response limit.'),
                 ))
             if record.max_output_tokens < THINKING_RECOMMENDED_OUTPUT_TOKENS:
                 known_cap = _known_output_limit(record.model)
@@ -557,36 +681,90 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
                         f'at least {THINKING_RECOMMENDED_OUTPUT_TOKENS:,} tokens helps avoid truncated tool calls.'
                     )
 
-    # Probe 5: Prompt cache reuse / warm-up (self-hosted endpoints only)
-    if not partial_reason and is_self_hosted and rounds_run + 2 <= TUNING_MAX_ROUNDS:
+    # Probe 5: Synthetic vision probe (reads_images: True vs False) for OpenAI / llama-server endpoints.
+    # Provider rejection of an image payload is an expected capability signal (reads_images=False), not partial.
+    if not partial_reason and checks_vision:
+        ctx_vision = {
+            'instructions': 'Answer with a single color word.',
+            'messages': [{
+                'role': 'user',
+                'content': 'What single color fills this image? Reply with one word: red, blue, green, or yellow.',
+                'images': [{'media_type': 'image/png', 'data': _RED_PNG_B64}],
+            }],
+            'tools': [],
+        }
+        vision_ms = 0
+        vision_reply = None
+        vision_rejected = False
         try:
-            ctx_c1 = {'instructions': _CACHE_PREFIX, 'messages': [{'role': 'user', 'content': 'Reply OK1.'}], 'tools': []}
-            ctx_c2 = {'instructions': _CACHE_PREFIX, 'messages': [{'role': 'user', 'content': 'Reply OK2.'}], 'tools': []}
-            reply_c1, ms_c1 = call_probe(ctx_c1)
-            reply_c2, ms_c2 = (call_probe(ctx_c2) if reply_c1 is not None and not partial_reason else (None, 0))
-        except ValidationError as exc:
-            reply_c1, reply_c2, ms_c1, ms_c2 = None, None, 0, 0
-            partial_reason = '; '.join(exc.messages)
-        if reply_c1 is not None and reply_c2 is not None:
-            cached = _cache_read_tokens(reply_c2)
-            faster = ms_c1 > 0 and ms_c2 <= int(ms_c1 * 0.75)
-            if cached > 0 or faster:
-                probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
-                               'status': 'passed', 'elapsed_ms': ms_c1 + ms_c2,
-                               'detail': (f'Server reported {cached} cached tokens on turn 2.' if cached > 0
-                                          else f'Turn 2 was faster ({ms_c2} ms vs {ms_c1} ms), indicating prefix reuse.')})
+            vision_reply, vision_ms = call_probe(ctx_vision, extra_override={'images': True})
+        except ValidationError:
+            vision_rejected = True
+        if vision_reply is not None or vision_rejected:
+            text_v = (vision_reply.get('text') or '').strip() if vision_reply else ''
+            vision_ok = (not vision_rejected and bool(_RED_WORD.search(text_v))
+                         and not _OTHER_COLORS.search(text_v))
+            if vision_ok:
+                probes.append({'id': 'vision_check', 'label': 'Image input',
+                               'status': 'passed', 'elapsed_ms': vision_ms,
+                               'detail': 'Recognized the synthetic test image.'})
                 recommendations.append(_recommend(
-                    'cache_warmup', record.cache_warmup, False,
-                    'Server reused the prompt prefix on turn 2 without cache warm-up.',
+                    'reads_images', record.reads_images, True,
+                    'Accepted and recognized the synthetic test image.',
                 ))
             else:
-                probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
-                               'status': 'failed', 'elapsed_ms': ms_c1 + ms_c2,
-                               'detail': f'Turn 2 ({ms_c2} ms) did not show prefix cache reuse vs turn 1 ({ms_c1} ms).'})
+                probes.append({'id': 'vision_check', 'label': 'Image input',
+                               'status': 'failed', 'elapsed_ms': vision_ms,
+                               'detail': ('Model rejected the image input.' if vision_rejected
+                                          else 'Did not recognize the synthetic test image.')})
                 recommendations.append(_recommend(
-                    'cache_warmup', record.cache_warmup, True,
-                    'No prefix cache speedup detected; try enabling Cache warm-up if server logs re-process prompts.',
+                    'reads_images', record.reads_images, False,
+                    'Did not accept or recognize the synthetic test image; keep Reads images off.',
                 ))
+
+    # Probe 6: Prompt cache reuse / warm-up (local or private-network self-hosted servers only).
+    if not partial_reason and is_private_self_hosted:
+        if rounds_run + 2 > TUNING_MAX_ROUNDS:
+            probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
+                           'status': 'skipped', 'elapsed_ms': 0,
+                           'detail': 'Skipped because earlier probes reached the round limit.'})
+        else:
+            try:
+                ctx_c1 = {'instructions': _CACHE_PREFIX, 'messages': [{'role': 'user', 'content': 'Reply OK1.'}], 'tools': []}
+                ctx_c2 = {'instructions': _CACHE_PREFIX, 'messages': [{'role': 'user', 'content': 'Reply OK2.'}], 'tools': []}
+                reply_c1, ms_c1 = call_probe(ctx_c1)
+                reply_c2, ms_c2 = (call_probe(ctx_c2) if reply_c1 is not None and not partial_reason else (None, 0))
+            except ValidationError as exc:
+                reply_c1, reply_c2, ms_c1, ms_c2 = None, None, 0, 0
+                partial_reason = '; '.join(exc.messages)
+            if reply_c1 is not None and reply_c2 is not None:
+                cached = _cache_read_tokens(reply_c2)
+                faster = ms_c1 >= 500 and ms_c2 <= int(ms_c1 * 0.75)
+                if cached > 0 or faster:
+                    probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
+                                   'status': 'passed', 'elapsed_ms': ms_c1 + ms_c2,
+                                   'detail': (f'Server reported {cached} cached tokens on turn 2.' if cached > 0
+                                              else f'Turn 2 was faster ({ms_c2} ms vs {ms_c1} ms), indicating prefix reuse.')})
+                    recommendations.append(_recommend(
+                        'cache_warmup', record.cache_warmup, False,
+                        'Server reused the prompt prefix on turn 2 without cache warm-up.',
+                    ))
+                elif ms_c1 < 500:
+                    probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
+                                   'status': 'passed', 'elapsed_ms': ms_c1 + ms_c2,
+                                   'detail': f'Both turns answered quickly ({ms_c1} ms, {ms_c2} ms); cache warm-up is not needed.'})
+                    recommendations.append(_recommend(
+                        'cache_warmup', record.cache_warmup, False,
+                        'Server answered quickly without needing an extra cache warm-up round.',
+                    ))
+                else:
+                    probes.append({'id': 'cache_warmup', 'label': 'Prompt cache reuse',
+                                   'status': 'failed', 'elapsed_ms': ms_c1 + ms_c2,
+                                   'detail': f'Turn 2 ({ms_c2} ms) did not show prefix cache reuse vs turn 1 ({ms_c1} ms).'})
+                    recommendations.append(_recommend(
+                        'cache_warmup', record.cache_warmup, True,
+                        'No prefix cache speedup detected; try enabling Cache warm-up if server logs re-process prompts.',
+                    ))
 
     status = 'partial' if partial_reason else 'completed'
     changed_count = sum(1 for item in recommendations if item['changed'])
@@ -783,9 +961,11 @@ def last_tuning_tests(records):
 
 def reconcile_tuning_report(record, report):
     """Return a copy of ``report`` with each recommendation's ``current`` and ``changed`` checked against ``record``."""
+    from .models import ModelEndpoint
     if not isinstance(report, dict):
         return report
     is_self_hosted = sampling_kind(record.kind, record.base_url)
+    checks_vision = record.kind in (ModelEndpoint.Kind.OPENAI, ModelEndpoint.Kind.LLAMA_SERVER)
     recommendations = []
     for item in report.get('recommendations') or ():
         if not isinstance(item, dict):
@@ -799,6 +979,8 @@ def reconcile_tuning_report(record, report):
         if field == 'max_output_tokens' and isinstance(recommended, int):
             changed = current < recommended
         elif field == 'cache_warmup' and not is_self_hosted:
+            changed = False
+        elif field == 'reads_images' and not checks_vision:
             changed = False
         else:
             changed = current != recommended
@@ -839,6 +1021,12 @@ def validate_tuned_changes(record, changes):
                 raise ValidationError('Invalid value for Cache warm-up.')
             if not sampling_kind(record.kind, record.base_url):
                 raise ValidationError('Cache warm-up applies only to self-hosted models.')
+            validated[field] = value
+        elif field == 'reads_images':
+            if type(value) is not bool:
+                raise ValidationError('Invalid value for Reads images.')
+            if record.kind not in (ModelEndpoint.Kind.OPENAI, ModelEndpoint.Kind.LLAMA_SERVER):
+                raise ValidationError('Reads images applies only to OpenAI and llama-server models.')
             validated[field] = value
         elif field == 'skill_list':
             if value not in ModelEndpoint.SkillList.values:

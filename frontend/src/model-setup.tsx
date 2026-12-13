@@ -265,7 +265,7 @@ function Registration({data,csrf,openKey,editing,draft,cancel}: {data: SetupSnap
       {editing && editing.kind===kind && <CheckEnding endpoint={editing} drafted={values?.check_ending}/>}
       {editing && editing.kind===kind && <CorrectionLimit endpoint={editing} drafted={values?.correction_limit}/>}
       <label className="check"><input type="checkbox" name="enabled" defaultChecked={values ? values.enabled==='on' : editing?.enabled ?? true}/> Available for selection</label>
-      {!editing && data.tests_offered && <label className="check"><input type="checkbox" name="auto_tune" defaultChecked={values ? values.auto_tune==='on' : true}/> Tune settings automatically (runs up to 6 short prompts, max $1.00, and applies recommended behavior settings)</label>}
+      {!editing && data.tests_offered && <label className="check"><input type="checkbox" name="auto_tune" defaultChecked={values ? values.auto_tune==='on' : true}/> Tune settings automatically (runs up to 8 short prompts, max $1.00, and applies recommended behavior settings)</label>}
       {replacing ? <span className="room-confirm" role="group" aria-label="Confirm replacing a model" onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();setReplacing('');}}}>
         <span className="small">A model named “{replacing}” is already registered. Adding this replaces its registration; agents using it switch to the new settings on their next turn.</span>
         <button type="button" className="secondary small-button danger" autoFocus onClick={event=>{confirmed.current=replacing;const form=event.currentTarget.form;setReplacing('');form?.requestSubmit();}}>Replace {replacing}</button>
@@ -570,7 +570,7 @@ function TuningPanel({endpoint, report, tested, csrf, applying, onApplyStart}: {
     {stale && <p>{endpoint.tuning_state?.summary} Run Tune settings again before applying changes.</p>}
     <p>{report.message}{report.rounds_run > 0 && ` (${report.rounds_run} probe round${report.rounds_run === 1 ? '' : 's'}, ${(report.elapsed_ms / 1000).toFixed(1)} s)`}</p>
     {report.probes.length > 0 && <ul className="muted small">
-      {report.probes.map(probe => <li key={probe.id}><strong>{probe.status === 'passed' ? 'Pass' : 'Check'}:</strong> {probe.label} — {probe.detail}</li>)}
+      {report.probes.map(probe => <li key={probe.id}><strong>{probe.status === 'passed' ? 'Pass' : probe.status === 'skipped' ? 'Skipped' : 'Check'}:</strong> {probe.label} — {probe.detail}</li>)}
     </ul>}
     {report.advisories.length > 0 && <ul className="small">
       {report.advisories.map((note, idx) => <li key={idx}><strong>Note:</strong> {note}</li>)}
@@ -625,7 +625,7 @@ function EndpointCard({endpoint,data,csrf,onEdit,refreshed,busy=false}: {endpoin
         </form>
       : <button type="button" className="secondary danger" onClick={()=>setRemoving(true)}>Remove</button>}</div>}
     <section className="model-test-result" aria-label={`Test results for ${endpoint.label}`} aria-busy={locked}>
-      {testing&&<p role="status">{testing==='tune'?'Running model tuning probes (up to 6 short prompts)…':testing==='apply'?'Applying recommended settings…':testing==='model'?'Testing connectivity and a short model response…':'Testing connectivity…'}</p>}
+      {testing&&<p role="status">{testing==='tune'?'Running model tuning probes (up to 8 short prompts)…':testing==='apply'?'Applying recommended settings…':testing==='model'?'Testing connectivity and a short model response…':'Testing connectivity…'}</p>}
       <p className={endpoint.test_ok===false?'field-error':'muted small'} role={endpoint.test_ok===false?'alert':undefined}>
         <strong>Connectivity:</strong> {endpoint.generation?.connection_error||endpoint.test_text}{endpoint.tested&&` · ${endpoint.tested}`}
       </p>
@@ -658,7 +658,7 @@ function EndpointCard({endpoint,data,csrf,onEdit,refreshed,busy=false}: {endpoin
       <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(locked)event.preventDefault();else setTesting('connection');}}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/><button className="secondary small" type="submit" disabled={!data.tests_offered||locked}>Test connection</button></form>
       <form className="model-card-toggle" method="post" action={endpoint.actions.enable}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>{!endpoint.enabled&&<input type="hidden" name="enabled" value="on"/>}<button className="secondary small" type="submit" disabled={locked}>{endpoint.enabled?'Disable':'Enable'}</button></form>
     </div>
-    <p className="muted small">Test model sends “Reply with the single word OK.” after connecting, with up to 1,024 response tokens. Tune settings runs up to 6 short synthetic probes (capped at $1.00) to recommend tool, ending-check, skill-list, and effort settings without changing anything until you apply them. Checks may use provider credits. Neither verifies full context or response capacity.</p>
+    <p className="muted small">Test model sends “Reply with the single word OK.” after connecting, with up to 1,024 response tokens. Tune settings runs up to 8 short synthetic probes (capped at $1.00) to recommend tool, ending-check, skill-list, effort, and image-support settings without changing anything until you apply them. Checks may use provider credits. Neither verifies full context or response capacity.</p>
   </article>;
 }
 
@@ -839,7 +839,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
           const shouldAutoTune=wantsAutoTune&&saved.enabled&&!!saved.actions.tune&&!!next?.tests_offered&&saved.tuning_state?.status!=='unsupported';
           if(shouldAutoTune){
             setAutoTuningId(saved.id);
-            setNotice({text:`Model ${saved.label} added. Running automatic tuning probes (up to 6 short prompts)…`,box:'model-box-endpoint-'+saved.id,error:false});
+            setNotice({text:`Model ${saved.label} added. Running automatic tuning probes (up to 8 short prompts)…`,box:'model-box-endpoint-'+saved.id,error:false});
             openAfterRender.current='model-box-endpoint-'+saved.id;
             try{
               const tuneRes=await runTuneCall(saved,true,next?.endpoints??[]);
@@ -877,11 +877,11 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     {setup&&<>{GROUP('Models')}
       {setup.tests_offered && (untunedEndpoints.length > 0 || bulkProgress || bulkNotice) && <div className="model-bulk-tune" role="region" aria-label="Untuned models">
         {bulkProgress ? <div className="model-bulk-tune-row">
-          <p role="status" className="small">Tuning {bulkProgress.index} of {bulkProgress.total}: {bulkProgress.label} (up to 6 short prompts each)…</p>
+          <p role="status" className="small">Tuning {bulkProgress.index} of {bulkProgress.total}: {bulkProgress.label} (up to 8 short prompts each)…</p>
           <button type="button" className="secondary small" onClick={()=>{bulkStopRef.current=true;}}>Stop</button>
         </div> : untunedEndpoints.length > 0 && <div className="model-bulk-tune-row">
           <div className="model-bulk-tune-copy">
-            <p className="small"><strong>{untunedEndpoints.length === 1 ? '1 enabled model needs tuning' : `${untunedEndpoints.length} enabled models need tuning`}</strong> <span className="muted">(skips already-tuned models; up to 6 short prompts and $1.00 max per model).</span></p>
+            <p className="small"><strong>{untunedEndpoints.length === 1 ? '1 enabled model needs tuning' : `${untunedEndpoints.length} enabled models need tuning`}</strong> <span className="muted">(skips already-tuned models; up to 8 short prompts and $1.00 max per model).</span></p>
             <label className="check small"><input type="checkbox" checked={bulkAutoApply} onChange={e=>setBulkAutoApply(e.target.checked)}/> Apply recommended ergonomic settings automatically</label>
           </div>
           <button type="button" className="small" disabled={!!autoTuningId} onClick={()=>void runBulkTune()}>

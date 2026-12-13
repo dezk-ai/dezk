@@ -230,6 +230,7 @@ TOOLS = [
                            'endpoint': {'type': 'string'}, 'expected_revision': _REVISION,
                            'strict_tool_rules': {'type': 'boolean'}, 'check_ending': {'type': 'boolean'},
                            'cache_warmup': {'type': 'boolean', 'description': 'Self-hosted models only.'},
+                           'reads_images': {'type': 'boolean', 'description': 'OpenAI and llama-server models only.'},
                            'skill_list': {'type': 'string', 'enum': ['described', 'matches']},
                            'effort': {'type': 'string', 'description': 'Empty for model default.'},
                            'max_output_tokens': {'type': 'integer',
