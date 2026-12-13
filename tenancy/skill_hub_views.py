@@ -13,7 +13,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Q
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
@@ -96,6 +96,10 @@ def hub(request):
         # ADR 0269: a member browses, reads and selects skills in the agent's Skills list.
         return redirect('home')
     error = None
+    if request.method != 'POST' and 'action' in request.GET:
+        # A change is a POST only. A GET that names an action changes nothing, and it gets no page that looks like
+        # the answer of that change.
+        return HttpResponseNotAllowed(['POST'])
     if request.method == 'POST':
         try:
             notice = _manage(request, member)

@@ -45,6 +45,8 @@ class SkillHubPageTests(TestCase):
         self.assertRedirects(self.client.post(reverse('skills-hub'), {'action': 'publish'}), reverse('home'),
                              fetch_redirect_response=False)
         self.client.force_login(self.admin_user)
+        # A change is a POST only: a GET that names an action is refused.
+        self.assertEqual(self.client.get(reverse('skills-hub'), {'action': 'publish'}).status_code, 405)
         page = self.client.get(reverse('skills-hub'))
         self.assertContains(page, 'published')
         self.assertEqual(page.context['platform_count'], 1)

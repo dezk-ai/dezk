@@ -11,7 +11,7 @@ from control_plane.content_security import PERMISSIONS_POLICY
 from control_plane.web_templates import VAD_ASSETS
 from testing.edition_test_support import edge_route_part
 
-from .desktop_gateway import RELEASE_ASSET_CACHE, private_headers
+from .desktop_gateway import RELEASE_ASSET_CACHE, UNCACHED, private_headers
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from desktop_edge import (  # noqa: E402
@@ -97,6 +97,8 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         self.assertEqual(missing.headers['Strict-Transport-Security'], 'max-age=31536000')
         # CASA F6: an answer of the edge itself, and a proxied answer without them, carry the browser policies.
         echoed = await self.client.post('/company/echo', data=b'{}', headers={'Content-Type': 'application/json'})
+        # An answer that is not a release asset is uncached, with every directive that says so.
+        self.assertEqual((echoed.headers['Cache-Control'], UNCACHED), ('no-cache, no-store, must-revalidate',) * 2)
         for answer in (missing, echoed):
             self.assertEqual([answer.headers.get(name) for name in ('Permissions-Policy', 'Cross-Origin-Resource-Policy')],
                              [PERMISSIONS_POLICY, 'same-origin'])
