@@ -82,9 +82,9 @@ class AvailabilityHttpTests(SimpleTestCase):
         self.assertEqual([log_path(path) for path in (
             '/accounts/password/recovery/Mg/d1x2y3-0123456789abcdef0123456789abcdef/', '/p/Zk3vQ0aBcDeFgHiJkLmNoP/file',
             '/p/abcdefghijklmnopqrstu/', '/connectors/6f1c2d3e-0000-4000-8000-000000000001/revoke',
-            '/manifest.webmanifest', '/company/sign-in-sessions/api/')], [
+            '/manifest.webmanifest', '/account/files-preferences')], [
             '/accounts/password/recovery/*/*/', '/p/*/file', '/p/*/', '/connectors/*/revoke',
-            '/manifest.webmanifest', '/company/sign-in-sessions/api/'])
+            '/manifest.webmanifest', '/account/files-preferences'])
 
 
     @override_settings(MIDDLEWARE=[__name__+'.FailingMiddleware'])
