@@ -238,10 +238,13 @@ FAMILIES = {
     # Revision 1: the platform round limit and 600-second turns, as claude-sonnet revision 5.
     # At the default eight rounds, Opus 5.5 built a dashboard page and stopped before it
     # showed it, and Sonnet 5.5 paused after its answer (dev, 2026-10-29). Pinned Hermes
-    # sets no tool-call limit (run_agent.py max_iterations). Thinking forbids direct host
-    # tools and a temperature, and the broker keeps every notice out of signed thinking
+    # sets no tool-call limit (run_agent.py max_iterations). Thinking forbids full direct host
+    # tool rewriting and temperature, and the broker keeps every notice out of signed thinking
     # history, so the family sets none of those.
-    ('anthropic-messages', 'claude-thinking'): Presentation('claude-thinking', 2, max_rounds=100, run_seconds=600),
+    # Revision 3: preload up to five hinted/relevant host tools directly (ADR 0119), replaying
+    # their native tool names from AnthropicProfileV2._tool_replay so signed thinking blocks match.
+    ('anthropic-messages', 'claude-thinking'): Presentation('claude-thinking', 3, max_rounds=100, run_seconds=600,
+                                                            host_preload_count=5),
     # Revision 2: the family runs to the platform maximum like gpt-luna and qwen-flash;
     # at the default eight rounds every skill run paused (iteration 613, 2026-10-06).
     # Revision 3: the final-round notice also reaches the newest tool result (iteration 615).

@@ -373,6 +373,9 @@ async def run(config, guest_fd):
         report['follow_through_correction_count'] = int(getattr(broker, 'follow_through_count', 0) or 0)
         # The ending checks (round and verdict), not corrections; a verdict holds no model text.
         report['ending_checks'] = list(getattr(broker, 'ending_checks', ()))[:8]
+        # Closed numeric trajectory counts (tool_calls, tool_errors, tool_errors_unrecovered, repeated_tool_calls).
+        if getattr(broker, 'trajectory_facts', None):
+            report['trajectory_facts'] = dict(broker.trajectory_facts)
         if getattr(broker, 'correction_limit_reached', None):
             report['correction_limit_reached'] = int(broker.correction_limit_reached)
         if getattr(broker, 'correction_limit_final_round', None):

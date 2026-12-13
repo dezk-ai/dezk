@@ -1480,6 +1480,64 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         self.assertEqual(probe._directly_presented([], ['app.publish', 'app.run', 'provider_read', 'message_agent']),
                          frozenset({'app.run', 'provider_read'}))
         del probe.host_tools['app.publish'], probe.host_tools['app.run']
+        # Wave 2: thinking profiles allow hybrid preload (while blocking full direct_host_tools) and
+        # _model_message preserves native names when _tool_replay matches; unlisted openai-chat defaults to preload 5.
+        probe.profile = SimpleNamespace(preserves_thinking=True, presentation=SimpleNamespace(
+            host_preload_count=2, direct_host_tools=False, frequent_host_tools=()))
+        self.assertEqual(probe._directly_presented([], ['aaa', 'provider_read', 'message_agent']),
+                         frozenset({'provider_read', 'message_agent'}))
+        probe.profile = SimpleNamespace(preserves_thinking=True, presentation=SimpleNamespace(
+            host_preload_count=None, direct_host_tools=True, frequent_host_tools=()))
+        self.assertEqual(probe._directly_presented([], ['aaa', 'provider_read']), frozenset())
+        probe._catalog = SimpleNamespace(preload=lambda *_args, **_kwargs: ['aaa'])
+        probe.profile = SimpleNamespace(dialect='openai-chat', presentation=SimpleNamespace(
+            revision=0, host_preload_count=None, direct_host_tools=False, frequent_host_tools=()))
+        self.assertEqual(probe._directly_presented([], ['aaa', 'provider_read', 'message_agent']),
+                         frozenset({'aaa', 'provider_read', 'message_agent'}))
+        # Listed openai-chat family (revision > 0) or thinking openai-chat keeps its explicit setting.
+        probe.profile = SimpleNamespace(dialect='openai-chat', presentation=SimpleNamespace(
+            revision=1, host_preload_count=None, direct_host_tools=False, frequent_host_tools=()))
+        self.assertEqual(probe._directly_presented([], ['aaa', 'provider_read']), frozenset())
+        probe.profile = SimpleNamespace(dialect='openai-chat', preserves_thinking=True, presentation=SimpleNamespace(
+            revision=0, host_preload_count=None, direct_host_tools=False, frequent_host_tools=()))
+        self.assertEqual(probe._directly_presented([], ['aaa', 'provider_read']), frozenset())
+        cid = str(uuid4())
+        probe.profile = SimpleNamespace(_tool_replay={cid: {'calls': {cid: {'name': 'provider_read'}}}})
+        replayed_msg = probe._model_message({
+            'type': 'tool_call', 'id': cid, 'name': 'provider_read', 'arguments': {'q': 'x'},
+            'bridge_name': 'tool_call', 'bridge_arguments': {'calls': [{'name': 'provider_read', 'arguments': {'q': 'x'}}]},
+        })
+        self.assertEqual(replayed_msg['tool_calls'][0]['function']['name'], 'provider_read')
+        # Compact description fallback fits verbose tools inside MAX_TOOL_BYTES (including leading newlines);
+        # schema keys enrich argument refusals; ordered trajectory facts catch late unrecovered failures.
+        from .model_broker import _compact_declaration, _turn_trajectory_facts
+        from .bot_turn_loop import MAX_CONCURRENT_READ_CALLS
+        from .model_protocol import MAX_TOOL_CALLS
+        self.assertEqual(MAX_CONCURRENT_READ_CALLS, MAX_TOOL_CALLS)
+        verbose = self.declaration('verbose_tool')
+        verbose['function']['description'] = '\nFirst crisp sentence. ' + ('extra detail ' * 30)
+        compacted = _compact_declaration(verbose)
+        self.assertEqual(compacted['function']['description'], 'First crisp sentence.')
+        probe.host_tools['schema_tool'] = {'declaration': {
+            'type': 'function', 'function': {'name': 'schema_tool', 'description': 'Test', 'parameters': {
+                'type': 'object', 'properties': {'key': {'type': 'string'}, 'limit': {'type': 'integer'}},
+                'required': ['key'], 'additionalProperties': False}}}}
+        corr = json.loads(probe._argument_correction('schema_tool', ProviderDenied('bad args')))
+        self.assertEqual((corr['accepted'], corr['required']), (['key', 'limit'], ['key']))
+        del probe.host_tools['schema_tool']
+        self.assertEqual(
+            _turn_trajectory_facts([
+                {'record': {'type': 'tool_call', 'id': 'c1', 'name': 'a', 'arguments': {'k': 1}}},
+                {'record': {'type': 'tool_result', 'tool_call_id': 'c1', 'name': 'a', 'content': '{"error": "503"}'}},
+                {'record': {'type': 'tool_call', 'id': 'c2', 'name': 'a', 'arguments': {'k': 1}}},
+                {'record': {'type': 'tool_result', 'tool_call_id': 'c2', 'name': 'a', 'content': '{"ok": true}'}},
+                {'record': {'type': 'tool_call', 'id': 'c3', 'name': 'b', 'arguments': {'k': 2}}},
+                {'record': {'type': 'tool_result', 'tool_call_id': 'c3', 'name': 'b', 'content': '{"ok": true}'}},
+                {'record': {'type': 'tool_call', 'id': 'c4', 'name': 'b', 'arguments': {'k': 2}}},
+                {'record': {'type': 'tool_result', 'tool_call_id': 'c4', 'name': 'b', 'content': '{"error": "403"}'}},
+            ]),
+            {'tool_calls': 4, 'tool_errors': 2, 'tool_errors_unrecovered': 1, 'repeated_tool_calls': 2},
+        )
         del probe.host_tools['aaa'], probe.host_tools['provider_read'], probe.host_tools['message_agent']
         probe._catalog = None
         self.assertEqual(sorted(name for name in probe.host_tools if name.startswith('mcp__')),

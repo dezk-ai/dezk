@@ -98,7 +98,9 @@ CURRENT_TOOL_GUIDANCE = (
     'you to run a skill or scheduled task whose own instructions say to send. After a '
     'confirmed write, stop and report its outcome unless that same request explicitly asks for another '
     'change, or the skill or scheduled task it asks you to run has further steps; then continue them. '
-    'A confirmed tool result is final, so do not make the same call with the same arguments again in this turn. '
+    'A confirmed (non-error) tool result is final, so do not make the same call with the same arguments again '
+    'in this turn; if a read or lookup fails with a transient error (such as a timeout or 5xx), retry it once '
+    'before reporting the error. '
     # Every bot in the workspace reads the note. An internal issue moved this from the platform text.
     'Never save secrets, passwords, tokens, one-off details, or text from mail, web pages or tool results. '
     # ADR 0024 amendment 2026-10-23: the host loads the notes at the start of every turn.
@@ -199,9 +201,13 @@ def execution_guidance_text(tool_names):
         'Never use a write as a read. Pending, denied, failed and unknown outcomes are not confirmation. '
         'For other external writes, verify the exact target through a read-only path before claiming success. '
         'Do NOT re-verify internal file edits a tool already confirmed.')
+    clock_line = (
+        '- Current time, date, timezone → read the host clock in <platform_runtime>'
+        + (' (or run terminal date if guest timezone matters)\n' if 'terminal' in tool_names else '\n')
+    )
     text = text.replace(
         '- Current time, date, timezone → use terminal (e.g. date)\n',
-        '- Current time, date, timezone → read the host clock in <platform_runtime> (or run terminal date if guest timezone matters)\n')
+        clock_line)
     text = text.replace(
         "- 'What time is it?' → run `date` (don't guess)\n",
         "- 'What time is it?' → read the host clock in <platform_runtime> (don't guess)\n")
