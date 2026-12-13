@@ -1308,17 +1308,22 @@ class ModelBroker:
         # The family's preload count does not cut the browser when the task asks for it: a part of the
         # browser is no browser. GPT-6 Sol (gpt-luna, 5) got only browser_dialog and browser_navigate for a
         # LinkedIn scan, read pages through tool_call, and said the browser stopped accepting reads (dev,
-        # 2026-11-17). Other explicitly named connector families (e.g. gitlab, slack) may also extend past
-        # preload_count by up to MAX_ASKED_OVERFLOW tools within MAX_DECLARED_TOOLS and _round_tool_bytes,
-        # since skill readers and app.run already take 3 of the 5 base slots.
+        # 2026-11-17). Explicitly named connector families (connector.<label>.* or mcp__<label>__) may also
+        # extend past preload_count by up to asked_overflow_limit extra tools within MAX_DECLARED_TOOLS and
+        # _round_tool_bytes, since skill readers and app.run already take 3 of the 5 base slots. Other named
+        # families still stop at preload_count.
         asked_overflow_limit = 6
         asked_overflow = 0
         for name in dict.fromkeys([*readers, *private, *asked, *providers, *ranked]):
             over_count = preload_count is not None and len(presented) >= preload_count
+            is_connector = name.startswith(('connector.', PROXY_MCP_PREFIX))
             if over_count:
                 if preload_count == 0 or name not in asked:
                     continue
-                if _tool_family(name) != 'browser' and asked_overflow >= asked_overflow_limit:
+                if is_connector:
+                    if asked_overflow >= asked_overflow_limit:
+                        continue
+                elif _tool_family(name) != 'browser':
                     continue
             if name not in bridged:
                 continue
@@ -1341,7 +1346,7 @@ class ModelBroker:
                 chosen = compact
             combined, presented = candidate, presented + [name]
             chosen_decls[name] = chosen
-            if over_count and _tool_family(name) != 'browser':
+            if over_count and is_connector:
                 asked_overflow += 1
         self._direct_declarations = chosen_decls
         return frozenset(presented)
