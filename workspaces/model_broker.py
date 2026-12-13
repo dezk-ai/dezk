@@ -3724,6 +3724,68 @@ class ModelBroker:
                 and isinstance(getattr(self.profile, 'endpoint', None), dict)
                 and callable(getattr(self.note_session, 'summary_write', None)))
 
+    def _validate_round_transcript_v2(self, request, records, round_number):
+        """Verify round contiguity, validate the guest segment, and reject guest host-tool results."""
+        transcript_rounds = [wrapper.get('round') for wrapper in records]
+        if (any(type(value) is not int for value in transcript_rounds)
+                or any(left > right for left, right in zip(
+                    transcript_rounds, transcript_rounds[1:]))):
+            raise ProviderDenied('Model round transcript is not contiguous.')
+        current = [index for index, wrapper in enumerate(records)
+                   if wrapper.get('round') == round_number]
+        start = current[0] if current else len(records)
+        end = current[-1] + 1 if current else start
+        if (current != list(range(start, end))
+                or (type(round_number) is int and not current
+                    and any(value >= round_number for value in transcript_rounds))):
+            raise ProviderDenied('Model round transcript is not contiguous.')
+        prior, existing = records[:start], records[start:end]
+        outstanding = self._outstanding(prior)
+        host_resolved = [wrapper['record']['tool_call_id'] for wrapper in prior
+                         if wrapper['origin'] == 'host-observed'
+                         and wrapper['record']['type'] == 'tool_result']
+        validate_request(request, outstanding=[(wire['id'], wire['name'])
+                                               for call in outstanding
+                                               for wire in (self._bridge_call(call),)],
+                         host_resolved=host_resolved)
+        # A host tool's result comes only from the host: in-round, or when the
+        # guest called it. Check the semantic outstanding call as well as the
+        # wire name because a tool-search result names the wrapper.
+        outstanding_by_id = {item['id']: item for item in outstanding}
+        if self.host_tools is not None and any(
+                item.get('role') == 'tool'
+                and (item.get('name') in self.host_tools
+                     or outstanding_by_id.get(item.get('tool_call_id'), {}).get('name')
+                     in self.host_tools)
+                for item in request.get('segment', [])):
+            raise ProviderDenied('Guest result for a host tool.')
+        return start, prior, existing, outstanding
+
+    def _resolve_round_tools_v2(self, context, request, prior, bot_tools, deliver):
+        """Assemble the declared, presented, bridged, and event tool surfaces for one round."""
+        proxy_stubs = frozenset()
+        if self.assistant is not None:
+            # ADR 0209 phase 2: the assistant's closed surface, built by the host for each round.
+            declared, presented, event_tools, bot_tools = self._assistant_round(
+                context, request.get('tools', []), prior)
+            bridged = []
+            if deliver is not None:
+                deliver = self._assistant_deliver(deliver)
+        else:
+            declared = self._declared_tools(request.get('tools', []), bot_tools)
+            proxy_stubs = self._proxy_mcp_stubs(request.get('tools', []))
+            bridged = self._bridged_host_tools(request.get('tools', []), bot_tools)
+            presented = self._directly_presented(declared, bridged)
+            if presented:
+                declared = declared + [deepcopy(self.host_tools[name]['declaration'])
+                                       for name in sorted(presented)]
+                bridged = [name for name in bridged if name not in presented]
+            event_tools = declared
+        if getattr(self.profile, 'accepts_closed_tools', False):
+            # An event may name the host's reserved tool; the provider is not offered it.
+            event_tools = event_tools + [deepcopy(UNAVAILABLE_DECLARATION)]
+        return declared, presented, bridged, event_tools, bot_tools, proxy_stubs, deliver
+
     async def _respond_v2(self, channel, request, *, canceled=None, deliver=None):
         if (not callable(self.agent_context) or not callable(self.agent_append)
                 or not callable(self.agent_review) or not hasattr(self.profile, 'request')):
@@ -3761,62 +3823,11 @@ class ModelBroker:
             claim_round(self._round_sequence, lane, round_number)
         self._mark('round_context_ready')
         self._check_browser_sources(grant, records)
-        transcript_rounds = [wrapper.get('round') for wrapper in records]
-        if (any(type(value) is not int for value in transcript_rounds)
-                or any(left > right for left, right in zip(
-                    transcript_rounds, transcript_rounds[1:]))):
-            raise ProviderDenied('Model round transcript is not contiguous.')
-        current = [index for index, wrapper in enumerate(records)
-                   if wrapper.get('round') == round_number]
-        start = current[0] if current else len(records)
-        end = current[-1] + 1 if current else start
-        if (current != list(range(start, end))
-                or type(round_number) is int and not current
-                and any(value >= round_number for value in transcript_rounds)):
-            raise ProviderDenied('Model round transcript is not contiguous.')
-        prior, existing = records[:start], records[start:end]
-        outstanding = self._outstanding(prior)
-        host_resolved = [wrapper['record']['tool_call_id'] for wrapper in prior
-                         if wrapper['origin'] == 'host-observed'
-                         and wrapper['record']['type'] == 'tool_result']
-        validate_request(request, outstanding=[(wire['id'], wire['name'])
-                                               for call in outstanding
-                                               for wire in (self._bridge_call(call),)],
-                         host_resolved=host_resolved)
-        # A host tool's result comes only from the host: in-round, or when the
-        # guest called it. Check the semantic outstanding call as well as the
-        # wire name because a tool-search result names the wrapper.
-        outstanding_by_id = {item['id']: item for item in outstanding}
-        if self.host_tools is not None and any(
-                item.get('role') == 'tool'
-                and (item.get('name') in self.host_tools
-                     or outstanding_by_id.get(item.get('tool_call_id'), {}).get('name')
-                     in self.host_tools)
-                for item in request.get('segment', [])):
-            raise ProviderDenied('Guest result for a host tool.')
+        start, prior, existing, outstanding = self._validate_round_transcript_v2(request, records, round_number)
         bot = self._bot_record(context)
         bot_tools = _bot_tools(bot)
-        proxy_stubs = frozenset()
-        if self.assistant is not None:
-            # ADR 0209 phase 2: the assistant's closed surface, built by the host for each round.
-            declared, presented, event_tools, bot_tools = self._assistant_round(
-                context, request.get('tools', []), prior)
-            bridged = []
-            if deliver is not None:
-                deliver = self._assistant_deliver(deliver)
-        else:
-            declared = self._declared_tools(request.get('tools', []), bot_tools)
-            proxy_stubs = self._proxy_mcp_stubs(request.get('tools', []))
-            bridged = self._bridged_host_tools(request.get('tools', []), bot_tools)
-            presented = self._directly_presented(declared, bridged)
-            if presented:
-                declared = declared + [deepcopy(self.host_tools[name]['declaration'])
-                                       for name in sorted(presented)]
-                bridged = [name for name in bridged if name not in presented]
-            event_tools = declared
-        if getattr(self.profile, 'accepts_closed_tools', False):
-            # An event may name the host's reserved tool; the provider is not offered it.
-            event_tools = event_tools + [deepcopy(UNAVAILABLE_DECLARATION)]
+        declared, presented, bridged, event_tools, bot_tools, proxy_stubs, deliver = self._resolve_round_tools_v2(
+            context, request, prior, bot_tools, deliver)
         guest_records = [self._segment_record(item, outstanding)
                          for item in request.get('segment', [])]
         expected = [ConversationStore.agent_record(
