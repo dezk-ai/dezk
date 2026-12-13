@@ -76,6 +76,12 @@ class HermesGuidanceTests(unittest.TestCase):
         self.assertIn('Current facts (weather, news, versions) → use web_search', with_search)
         self.assertNotIn('curl or Python over HTTPS', with_search)
         self.assertEqual(turn({'model': 'qwen3.8-flash-next', 'strict_tools': False}, web=True), relaxed)
+        # Strict-tool stripping matches the section heading rather than exact upstream prose,
+        # and execution_guidance_text points clock queries to <platform_runtime>.
+        tweaked = published.replace('You MUST use your tools to take action', 'Use tools to act')
+        self.assertEqual(without_strict_tool_rules(tweaked), relaxed)
+        self.assertIn('read the host clock in <platform_runtime>', qwen)
+        self.assertNotIn("run `date` (don't guess)", qwen)
 
     def test_current_facts_keep_a_real_lookup_path_without_web_search(self):
         terminal = execution_guidance_text({'terminal'})

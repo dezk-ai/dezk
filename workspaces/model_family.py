@@ -307,8 +307,10 @@ FAMILIES = {
     # GPT-6.1 calls tools only on the Responses API, at any effort.
     # Revision 1: the platform round limit and 600-second turns, as claude-thinking.
     # Revision 3: default reasoning effort raised from low to medium (ADR 0289 section 5).
-    ('openai-api', 'gpt-responses'): Presentation('gpt-responses', 3, reasoning_effort='medium', max_rounds=100,
-                                                  run_seconds=600),
+    # Revision 4: preload up to five hinted/relevant host tools directly, matching gpt-luna (ADR 0119),
+    # so common connector and skill tools carry native JSON schemas without a tool_search/tool_describe round.
+    ('openai-api', 'gpt-responses'): Presentation('gpt-responses', 4, reasoning_effort='medium', max_rounds=100,
+                                                  run_seconds=600, host_preload_count=5),
     # Eight rounds ended a GitLab review on its answer round after two refused
     # argument guesses (iteration 539, 2026-10-03); the platform maximum
     # matches gpt-luna. At about 14 s a round, long skills reached the 300 s

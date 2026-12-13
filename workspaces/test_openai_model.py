@@ -511,11 +511,13 @@ class OpenAIAPIPresentationTests(TestCase):
         with patch.dict(MEMBERS['openai-api'], {'gpt-synthetic-1': 'gpt-synthetic'}), patch.dict(
                 FAMILIES, {('openai-api', 'gpt-synthetic'): Presentation('gpt-synthetic', 1, direct_host_tools=True)}):
             self.assertEqual(OpenAIProfile(api).version, 'endpoint-r1-openai-api-v1+gpt-synthetic-r1')
-        # GPT-6.1 and GPT-6.2 take the Responses API from their family, with medium reasoning effort and the platform round limit.
+        # GPT-6.1 and GPT-6.2 take the Responses API from their family, with medium reasoning effort,
+        # hybrid direct preloading of up to 5 host tools (ADR 0119), and the platform round limit.
         for model in ('gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.2-astra'):
             prof = OpenAIProfile({**api, 'model': model})
-            self.assertEqual((prof.responses, prof.presentation.round_limit, prof.presentation.reasoning_effort, prof.version),
-                             (True, 100, 'medium', 'endpoint-r1-openai-api-v1+gpt-responses-r3'))
+            self.assertEqual((prof.responses, prof.presentation.round_limit, prof.presentation.reasoning_effort,
+                              prof.presentation.host_preload_count, prof.version),
+                             (True, 100, 'medium', 5, 'endpoint-r1-openai-api-v1+gpt-responses-r4'))
         self.assertFalse(OpenAIProfile({**api, 'model': 'gpt-6-sol'}).responses)
         self.assertTrue(OpenAIProfile({**api, 'model': 'gpt-6-astra'}).responses)
         unlisted = OpenAIProfile({**api, 'model': 'gpt-6.9-unlisted'})

@@ -134,8 +134,19 @@ class FollowThroughTests(ModelBrokerV2Fixture):
         self.assertEqual(transport.calls[2][0]['messages'][-2]['role'], 'tool')
         check = transport.calls[3][0]
         self.assertEqual((check.get('tools') or [], check['messages'][0]['role']), ([], 'system'))
-        self.assertIn('Tools called in this turn: terminal', check['messages'][-1]['content'])
+        self.assertIn('Tools called in this turn: terminal (ok)', check['messages'][-1]['content'])
         self.assertIn('Assistant answer:\nCreated and checked.', check['messages'][-1]['content'])
+        # Compact outcome helper reports failed and empty results distinctly for the ending checker.
+        from .model_broker import _ending_check_tool_summary
+        self.assertEqual(
+            _ending_check_tool_summary([
+                {'record': {'type': 'tool_call', 'id': 'c1', 'name': 'mail.search'}},
+                {'record': {'type': 'tool_result', 'tool_call_id': 'c1', 'name': 'mail.search', 'content': '{"items": []}'}},
+                {'record': {'type': 'tool_call', 'id': 'c2', 'name': 'terminal'}},
+                {'record': {'type': 'tool_result', 'tool_call_id': 'c2', 'name': 'terminal', 'content': '{"exit_code": 1, "error": "boom"}'}},
+            ]),
+            'mail.search (empty), terminal (failed)',
+        )
         self.assertEqual(broker.ending_checks, [{'round': 3, 'verdict': 'not_finished'}])
         fourth = await broker.respond_v2('trusted', self.request(4, tools=tools))
         self.assertEqual(fourth['outcome'], 'tool_results_required')

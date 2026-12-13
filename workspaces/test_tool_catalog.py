@@ -38,10 +38,9 @@ class CatalogTests(TestCase):
         found = view.search(self.owner, {'queries': ['egress']})
         self.assertEqual({match['name'] for match in found['results'][0]['matches']},
                          {'egress.propose', 'egress.list'})
-        # The best match carries its exact parameters, so a model need not guess them.
-        best = found['results'][0]['matches'][0]
-        self.assertEqual(best['parameters'], table[best['name']]['declaration']['function']['parameters'])
-        self.assertNotIn('parameters', found['results'][0]['matches'][1])
+        # Top matches (up to 3) carry their exact parameters so a model need not guess them.
+        for match in found['results'][0]['matches']:
+            self.assertEqual(match['parameters'], table[match['name']]['declaration']['function']['parameters'])
         described = view.describe(self.owner, {'names': ['egress.propose', 'egress.list']})
         self.assertEqual([tool['declaration'] for tool in described['tools']],
                          [table['egress.propose']['declaration'], table['egress.list']['declaration']])
@@ -100,6 +99,15 @@ class CatalogTests(TestCase):
         self.assertEqual(small['tools'][0]['declaration'], definitions[0])
 
     def test_encoded_ledger_record_and_search_limits(self):
+        # Top-3 hits embed parameters so models do not guess schemas on secondary matches;
+        # oversized responses trim secondary parameters before dropping the top match's parameters.
+        four = [declaration(f'files.op_{index}', f'Files operation {index}') for index in range(4)]
+        top_hits = CatalogView(self.owner, four).search(self.owner, {'queries': ['files'], 'limit': 4})['results'][0]['matches']
+        self.assertEqual(['parameters' in hit for hit in top_hits], [True, True, True, False])
+        big_props = {f'field_{i}': {'type': 'string', 'description': 'x' * 500} for i in range(10)}
+        tight = [declaration(f'files.big_{index}', 'Files big op', properties=big_props) for index in range(3)]
+        tight_hits = CatalogView(self.owner, tight).search(self.owner, {'queries': ['files'], 'limit': 3})['results'][0]['matches']
+        self.assertEqual(['parameters' in hit for hit in tight_hits], [True, False, False])
         definitions = [declaration(f'files.tool_{index}', '\\"' * 1000) for index in range(10)]
         view = CatalogView(self.owner, definitions)
         result = view.search(self.owner, {'queries': ['files'] * 4, 'limit': 10})
