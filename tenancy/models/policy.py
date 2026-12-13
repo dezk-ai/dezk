@@ -8,7 +8,7 @@ from django.db import models, router, transaction
 from django.db.models.functions import Now
 from django.utils import timezone
 
-from ._helpers import _canonical_uuid_list
+from ._helpers import _canonical_uuid_list, _is_uuid
 from .core import Membership, Organization, Team
 
 

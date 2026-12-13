@@ -37,7 +37,7 @@ def connection_label(value):
 
 def default_model_key(organization, provider, created_by=None):
     """ADR 0199: the provider's default named key, created on first use."""
-    from . import ModelKey, ModelProviderKey
+    from .ai_models import ModelKey, ModelProviderKey
     named = ModelKey.objects.filter(organization=organization, provider=provider, default=True).first()
     if named is not None:
         return named
