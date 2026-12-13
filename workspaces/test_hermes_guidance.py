@@ -82,6 +82,8 @@ class HermesGuidanceTests(unittest.TestCase):
         self.assertEqual(without_strict_tool_rules(tweaked), relaxed)
         self.assertIn('read the host clock in <platform_runtime>', qwen)
         self.assertNotIn("run `date` (don't guess)", qwen)
+        self.assertNotIn('terminal date', execution_guidance_text({'read_file'}))
+        self.assertIn('retry it once', guidance.CURRENT_TOOL_GUIDANCE)
 
     def test_current_facts_keep_a_real_lookup_path_without_web_search(self):
         terminal = execution_guidance_text({'terminal'})

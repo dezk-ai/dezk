@@ -229,6 +229,67 @@ from .model_ledger import (
 )
 
 
+def _compact_declaration(declaration, *, limit=160):
+    """Return a copy of declaration with a compact first-sentence description (<= limit chars)
+    so verbose connector/MCP schemas fit inside MAX_TOOL_BYTES before deferring to tool_search."""
+    fn = (declaration or {}).get('function')
+    desc = fn.get('description') if isinstance(fn, dict) else None
+    if not isinstance(desc, str) or len(desc) <= limit:
+        return declaration
+    first = desc.strip().split('
+', 1)[0].strip()
+    period = first.find('. ')
+    if 0 < period + 1 <= limit:
+        short = first[:period + 1]
+    elif len(first) <= limit:
+        short = first
+    else:
+        short = first[:limit - 3].rstrip() + '...'
+    compact = deepcopy(declaration)
+    compact['function']['description'] = short
+    return compact
+
+
+def _turn_trajectory_facts(records):
+    """Closed numeric trajectory counts for one turn's tool calls and results (no model text or values)."""
+    results = {
+        item['record'].get('tool_call_id'): item['record'].get('content')
+        for item in records
+        if item['record'].get('type') == 'tool_result' or item['record'].get('role') == 'tool'
+    }
+    seen_calls = set()
+    unrecovered = set()
+    tool_calls = 0
+    tool_errors = 0
+    repeated_tool_calls = 0
+    for item in records:
+        record = item['record']
+        if record.get('type') != 'tool_call' or not record.get('name'):
+            continue
+        tool_calls += 1
+        name = record['name']
+        try:
+            arg_sig = json.dumps(record.get('arguments') or {}, sort_keys=True, separators=(',', ':'))
+        except (TypeError, ValueError):
+            arg_sig = ''
+        key = (name, arg_sig)
+        if key in seen_calls:
+            repeated_tool_calls += 1
+        seen_calls.add(key)
+        outcome = _ending_check_outcome(results.get(record.get('id')))
+        if outcome == 'failed':
+            tool_errors += 1
+            unrecovered.add(key)
+        elif outcome in ('ok', 'empty'):
+            unrecovered.discard(key)
+    return {
+        'tool_calls': tool_calls,
+        'tool_errors': tool_errors,
+        'tool_errors_unrecovered': len(unrecovered),
+        'repeated_tool_calls': repeated_tool_calls,
+    }
+
+
 def _round_tool_bytes():
     """The byte bound of the tools offered to the provider. It leaves room for the host's reserved tool,
     which the round's event table adds; a table filled to MAX_TOOL_BYTES failed every round (dev, 2026-11-07)."""
@@ -352,6 +413,8 @@ class ModelBroker:
         self.follow_through_corrections = []
         # The ending checks of the turn for the run report, and the open step each one named.
         self.ending_checks, self._ending_open, self.call_refusal = [], {}, None
+        self.trajectory_facts = {}
+        self._direct_declarations = {}
         self.follow_through_count = 0
         self.follow_through_kinds = set()
         # The round whose answer stood because the model's correction limit was used up.
@@ -1184,10 +1247,18 @@ class ModelBroker:
         """
         presentation = getattr(self.profile, 'presentation', None)
         preload_count = getattr(presentation, 'host_preload_count', None)
-        if (not bridged or (preload_count is None and not getattr(presentation, 'direct_host_tools', False))
-                or getattr(self.profile, 'preserves_thinking', False)):
+        direct_all = bool(getattr(presentation, 'direct_host_tools', False))
+        # Unlisted self-hosted / OpenAI-compatible models (openai-chat dialect with neutral presentation)
+        # default to preloading up to 5 relevant host tools (ADR 0119), avoiding deferred tool_call wrapper errors.
+        if (preload_count is None and not direct_all
+                and getattr(self.profile, 'dialect', None) == 'openai-chat'
+                and getattr(self, '_catalog', None) is not None):
+            preload_count = 5
+        thinking = bool(getattr(self.profile, 'preserves_thinking', False))
+        if not bridged or (preload_count is None and (not direct_all or thinking)):
+            self._direct_declarations = {}
             return frozenset()
-        combined, presented = list(declared), []
+        combined, presented, chosen_decls = list(declared), [], {}
         # ADR 0263: a remote MCP tool on the host table can already be declared from its guest stub.
         bridged = [name for name in bridged if name not in {item['function']['name'] for item in declared}]
         if not bridged:
@@ -1242,14 +1313,26 @@ class ModelBroker:
                 continue
             if name not in bridged:
                 continue
-            candidate = combined + [self.host_tools[name]['declaration']]
+            full_decl = self.host_tools[name]['declaration']
+            candidate = combined + [full_decl]
             if len(candidate) > MAX_DECLARED_TOOLS:
                 break
+            chosen = full_decl
             try:
                 bounded_model_json(candidate, _round_tool_bytes())
             except ProviderDenied:
-                continue
+                compact = _compact_declaration(full_decl)
+                if compact is full_decl:
+                    continue
+                candidate = combined + [compact]
+                try:
+                    bounded_model_json(candidate, _round_tool_bytes())
+                except ProviderDenied:
+                    continue
+                chosen = compact
             combined, presented = candidate, presented + [name]
+            chosen_decls[name] = chosen
+        self._direct_declarations = chosen_decls
         return frozenset(presented)
 
     @staticmethod
@@ -1540,6 +1623,15 @@ class ModelBroker:
         if names:
             # Closed argument names from the connector manifest, never a value.
             correction.update({key: list(value) for key, value in names.items()})
+        elif name in (self.host_tools or {}):
+            # Include closed schema keys from the tool declaration so the model can recover in one round.
+            params = (self.host_tools[name].get('declaration') or {}).get('function', {}).get('parameters') or {}
+            props = sorted(params.get('properties') or ())
+            if props:
+                correction['accepted'] = props
+            req = list(params.get('required') or ())
+            if req:
+                correction['required'] = req
         detail = getattr(exc, 'detail', None)
         if isinstance(detail, str) and detail:
             correction['detail'] = detail
@@ -1929,6 +2021,16 @@ class ModelBroker:
         if self.assistant is not None:
             # An assistant round declares no bridge, so its model called the tool by its own name.
             record = {key: value for key, value in record.items() if key not in ('bridge_name', 'bridge_arguments')}
+        else:
+            # When a thinking model called a preloaded host tool directly, replay its native name
+            # and arguments so AnthropicProfileV2._tool_replay matches the signed thinking block.
+            replay = getattr(self.profile, '_tool_replay', None)
+            if replay and record.get('type') in ('tool_call', 'tool_result'):
+                cid = record['id'] if record['type'] == 'tool_call' else record.get('tool_call_id')
+                entry = (replay.get(cid) or {}).get('calls', {}).get(cid)
+                if entry is not None and entry.get('name') == record.get('name'):
+                    record = {key: value for key, value in record.items()
+                              if key not in ('bridge_name', 'bridge_arguments')}
         message = self._provider_message(record)
         if record['type'] == 'tool_result':
             message['content'] = untrusted_wrapped(record['name'], message['content'])
@@ -3820,7 +3922,8 @@ class ModelBroker:
             bridged = self._bridged_host_tools(request.get('tools', []), bot_tools)
             presented = self._directly_presented(declared, bridged)
             if presented:
-                declared = declared + [deepcopy(self.host_tools[name]['declaration'])
+                direct_decls = getattr(self, '_direct_declarations', {})
+                declared = declared + [deepcopy(direct_decls.get(name, self.host_tools[name]['declaration']))
                                        for name in sorted(presented)]
                 bridged = [name for name in bridged if name not in presented]
             event_tools = declared
@@ -4952,6 +5055,7 @@ class ModelBroker:
                 # The preload calls are in ``prior``, so filtering the turn
                 # once drops the same records from ``prior`` and the segment.
                 model_records = without_context_preload(provider_records)
+                self.trajectory_facts = _turn_trajectory_facts(model_records)
                 # Only trusted call-log evidence can add provider answer sources.
                 if callable(self.proxy_connector_sources):
                     self.proxy_connector_sources(grant)

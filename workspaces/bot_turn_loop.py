@@ -39,8 +39,8 @@ CONCURRENT_READ_ONLY_TOOLS = frozenset({
     'skill_view',
     'workspace_notes',
 })
-# Bound concurrent read-only calls per round so one large fan-out cannot exhaust threads or upstream connections.
-MAX_CONCURRENT_READ_CALLS = 6
+# Bound concurrent read-only calls per round to match MAX_TOOL_CALLS (8).
+MAX_CONCURRENT_READ_CALLS = 8
 
 
 def recorded(content, name):

@@ -176,13 +176,14 @@ class FamilyRoundLimitTests(TestCase):
                 Presentation('f', 1, max_rounds=value)
         # ADR 0289: a turn bound, not presentation: a neutral revision takes an administrator's limit.
         self.assertEqual(Presentation('f', 0, max_rounds=12).round_limit, 12)
-        # The Claude models that always think take the platform limit, and
-        # their family sets nothing the thinking profile refuses.
+        # The Claude models that always think take the platform limit and preload up to 5 host tools
+        # (replaying native tool names from _tool_replay so signed thinking blocks stay valid).
         from .anthropic_model import AnthropicProfileV2
         for model in ('claude-opus-5-5', 'claude-sonnet-5-5'):
             profile = AnthropicProfileV2(model=model, version='t')
             self.assertEqual((profile.preserves_thinking, profile.presentation.round_limit,
-                              profile.presentation.run_limit), (True, 100, 600))
+                              profile.presentation.run_limit, profile.presentation.host_preload_count),
+                             (True, 100, 600, 5))
         # Haiku 5.5 runs without thinking by default, with host tools declared directly.
         haiku = AnthropicProfileV2(model='claude-haiku-5-5', version='t', thinking='optional')
         self.assertEqual((haiku.preserves_thinking, haiku.presentation.direct_host_tools,
