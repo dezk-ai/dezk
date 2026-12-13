@@ -279,6 +279,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       if (closed || !checking || pendingRequestId !== reqId) return;
       wakeCheckTimer = 0;
       checking = false;
+      pendingRequestId = 0;
       diagLastError = 'wake check timed out';
       if (checkWasPause) resetStandby();
     }, WAKE_CHECK_TIMEOUT_MS);
@@ -301,9 +302,11 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     }
     if (msg.type === 'wake-result') {
       if (msg.sessionId !== undefined && msg.sessionId !== sessionId) return;
+      if (!checking) return;
       if (msg.requestId !== undefined && msg.requestId !== pendingRequestId) return;
       if (wakeCheckTimer) { clearTimeout(wakeCheckTimer); wakeCheckTimer = 0; }
       checking = false;
+      pendingRequestId = 0;
       if (msg.error) diagLastError = msg.error;
       if (msg.text && msg.text.trim()) diagLastHeard = msg.text.trim();
       if (capturing) return;
