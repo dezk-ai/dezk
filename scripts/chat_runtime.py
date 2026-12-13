@@ -1147,7 +1147,8 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
     def django_ready():
         if experiment.processes['web'].poll() is not None:
             raise ReadinessFailed('Django chat shell exited during startup.')
-        with socket.create_connection(('127.0.0.1', django_port), timeout=.25):
+        with socket.create_connection(('127.0.0.1', django_port), timeout=.25) as probe:
+            probe.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             return True
     # An exited process fails at once; a slow but live start may take a minute.
     wait_for(django_ready, timeout=60)

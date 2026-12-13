@@ -46,6 +46,7 @@ def _dns_ready():
 
 def _http_ready():
     with socket.create_connection(HTTP_ADDRESS, timeout=IO_TIMEOUT) as client:
+        client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         # Keep this probe distinct from Chrome navigation in fixture evidence.
         client.sendall(b'GET /__browser_ready__ HTTP/1.1\r\nHost: allowed.test:8080\r\nConnection: close\r\n\r\n')
         # A fixed overall deadline and byte bound also cover fragmented replies.

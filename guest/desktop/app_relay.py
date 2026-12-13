@@ -167,7 +167,12 @@ def stop(port, *, seconds=STOP_SECONDS, listeners=_listeners, clock=time.monoton
 
 
 def _connect(port, timeout=1.0):
-    return socket.create_connection(('127.0.0.1', port), timeout=timeout)
+    connection = socket.create_connection(('127.0.0.1', port), timeout=timeout)
+    try:
+        connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    return connection
 
 
 def _folder(home, cwd):
