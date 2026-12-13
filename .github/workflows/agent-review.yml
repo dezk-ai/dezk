@@ -115,7 +115,6 @@ jobs:
           else:
               text = raw_text
               meta = f"non_json_envelope raw_bytes={len(raw_text)}"
-          open(reply_path, 'w').write(text)
 
           def is_valid_review(obj):
               if not isinstance(obj, dict) or obj.get('verdict') not in ('approve', 'block'):
@@ -148,8 +147,11 @@ jobs:
                   found = True
               pos = end
           is_error = isinstance(envelope, dict) and bool(envelope.get('is_error'))
+          ok = rc == 0 and not is_error and found
+          # Fail closed: never pass an errored or incomplete attempt's text to the posting job.
+          open(reply_path, 'w').write(text if ok else '')
           print(f"Review attempt {attempt}: rc={rc} {meta} reply_bytes={len(text)} valid={found}", file=sys.stderr)
-          sys.exit(0 if (rc == 0 and not is_error and found) else 1)
+          sys.exit(0 if ok else 1)
           PY
               then
                 break
