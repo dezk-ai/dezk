@@ -77,7 +77,7 @@ def notices():
             ('Prism', '1.30.0', 'Source-code previews', 'Copyright (c) 2012 Lea Verou', MIT, None),
             ('noVNC', '1.7.0', 'The computer screen in the browser', 'Copyright (C) 2022 The noVNC authors',
              'Mozilla Public License 2.0', 'https://www.mozilla.org/en-US/MPL/2.0/'),
-            ('Django', '5.2.17', 'The web server', 'Copyright (c) Django Software Foundation and individual contributors.',
+            ('Django', '5.2.20', 'The web server', 'Copyright (c) Django Software Foundation and individual contributors.',
              'BSD 3-Clause License', 'https://github.com/django/django/blob/main/LICENSE'),
         ]),
     ]
