@@ -3,7 +3,7 @@
 Interactive start waits for readiness without running browser/model probes.
 """
 import asyncio
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 import json
 import logging
 import os
@@ -203,7 +203,7 @@ def serve_interactive(experiment, origin, password, report, thread, errors, prin
     first_admin = password is None
     access = {'origin': origin, 'username': None if first_admin else principal_names[0], 'password': password,
         'principals': {
-            name: owner.fields() for name, owner in zip(principal_names, principals)},
+            name: owner.fields() for name, owner in zip(principal_names, principals, strict=True)},
         'expires_at': time.time() + duration, 'synthetic_only': not first_admin, 'model_attempt_limit': 10,
         'desktop_verified': report['interactive_desktop_verified'],
         'chat_verified': report.get('interactive_chat_verified', False),
@@ -1207,7 +1207,7 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
                          channel_state=experiment.state,
                          app_state=experiment.state / 'app-registry.json', **options)
         steps.fixture_gateway(experiment, app['gateway'], owner, owners)
-        from workspaces.member_vm_recovery import MemberVmRecovery, system_update
+        from workspaces.member_vm_recovery import MemberVmRecovery
         app['gateway'].member_vm_recovery = MemberVmRecovery(router.hosts)
         def announce(keys):
             # ADR 0225: an attached service wakes the open pages of the accounts whose shown state it changed.
@@ -1260,7 +1260,7 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
             model.statement_notices = StatementNotices()
             wake_hub.observers.append(model.statement_notices)
         inspect_fields, stream_of = computers.inspect, computers.stream
-        watch = mount_bot_watch(app, registry, origins, inspect=inspect_fields,
+        mount_bot_watch(app, registry, origins, inspect=inspect_fields,
                         endpoint=lambda state: backend.jail(state) / 'browser.vsock',
                         active_bot=coordinator.active_bot, take_control=coordinator.take_control,
                         cursor=app['gateway'].watch_cursor,
@@ -1335,7 +1335,6 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
         # One dispatch loop per owner: a turn is synchronous inside its tick,
         # and one owner's model round must not hold up another's preparation.
         tasks = [asyncio.create_task(dispatch(chat_host)) for chat_host in hosts]
-        task = tasks[0]
         # The publisher's room-due notice reads the due room turns before the next poll.
         from workspaces.stream_wake import ROOM_DUE
         room_notices = wake_hub.follow((ROOM_DUE,)) if wake_hub is not None else None
@@ -1419,8 +1418,11 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
                 # A launch service's calls while this start serves, and its report after.
                 served = workload(experiment, backend=backend, store=store, owner=owner, host=host, model=model,
                                   origin=origin, password=password)
-            idle = lambda: all(each.idle() for each in list(router.hosts.values()))
-            busy = lambda: [str(each.owner.workspace)[:8] for each in list(router.hosts.values()) if not each.idle()]
+            def idle():
+                return all(each.idle() for each in list(router.hosts.values()))
+
+            def busy():
+                return [str(each.owner.workspace)[:8] for each in list(router.hosts.values()) if not each.idle()]
             # The world serves until its deadline or stop marker.
             world.serve(experiment, report, thread, errors, origin=origin, password=password,
                         principal_owners=principal_owners, principal_names=principal_names,

@@ -76,7 +76,7 @@ def publish_templates(source, destination, *, static_source=None, owner_uid=0, t
                 assets |= copied
         names = []
         engine = Engine(libraries=template_libraries())
-        for path, folder in sorted((path, folder) for folder in sources for path in folder.rglob('*')):
+        for path, folder in sorted((candidate, source_dir) for source_dir in sources for candidate in source_dir.rglob('*')):
             info = path.lstat()
             if stat.S_ISDIR(info.st_mode):
                 continue

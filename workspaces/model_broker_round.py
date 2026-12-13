@@ -123,7 +123,7 @@ class _RespondV2Round:
         transcript_rounds = [wrapper.get('round') for wrapper in records]
         if (any(type(value) is not int for value in transcript_rounds)
                 or any(left > right for left, right in zip(
-                    transcript_rounds, transcript_rounds[1:]))):
+                    transcript_rounds, transcript_rounds[1:], strict=False))):
             raise mb.ProviderDenied('Model round transcript is not contiguous.')
         current = [index for index, wrapper in enumerate(records)
                    if wrapper.get('round') == round_number]
@@ -1001,7 +1001,7 @@ class _RespondV2Round:
                 value = await self._poll_stream_event()
             except StopAsyncIteration:
                 if not self.terminal:
-                    raise mb.ProviderDenied('Provider ended without terminal usage.')
+                    raise mb.ProviderDenied('Provider ended without terminal usage.') from None
                 return False, None
             except mb.aiohttp.ConnectionTimeoutError:
                 await self._retry_connect_timeout()

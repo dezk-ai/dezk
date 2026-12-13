@@ -1276,9 +1276,9 @@ class HostnameGatewayCoordinator:
         request = _dial_request(attempt)
         try:
             result = _result(result, request)
-        except HostnameGatewayError:
+        except HostnameGatewayError as exc:
             self._finish(attempt, "uncertain", now)
-            raise HostnameGatewayUncertain("Trusted dial result conflicted with its request.")
+            raise HostnameGatewayUncertain("Trusted dial result conflicted with its request.") from exc
         if result["status"] == "connected":
             with self.lock, self.db:
                 _hostname_begin(self.db)

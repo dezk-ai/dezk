@@ -17,15 +17,17 @@ import time
 STARTED = time.monotonic()
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workspaces import browser_network
-from workspaces.connector_proxy_stream import (connect_proxy as connect_unix,
-                                                gateway_configuration as connector_proxy_socket,
-                                                relay_bound_stream)
-from workspaces.address_egress import GenerationAddressGateway, original_ipv4_destination
-from workspaces.hostname_egress_runtime import component_receipt, generation_context
-from workspaces.hostname_egress_world import process_identity, unix_address, write_record
-from workspaces.hostname_dns import GenerationDNSAuthority
-from workspaces.hostname_passthrough import RELAY_LEASE, GenerationPassthroughGateway, StreamLease
+from workspaces import browser_network  # noqa: E402
+from workspaces.connector_proxy_stream import (  # noqa: E402
+    connect_proxy as connect_unix,
+    gateway_configuration as connector_proxy_socket,
+    relay_bound_stream,
+)
+from workspaces.address_egress import GenerationAddressGateway, original_ipv4_destination  # noqa: E402
+from workspaces.hostname_egress_runtime import component_receipt, generation_context  # noqa: E402
+from workspaces.hostname_egress_world import process_identity, unix_address, write_record  # noqa: E402
+from workspaces.hostname_dns import GenerationDNSAuthority  # noqa: E402
+from workspaces.hostname_passthrough import RELAY_LEASE, GenerationPassthroughGateway, StreamLease  # noqa: E402
 
 
 MAX_DNS_BYTES = 4096
@@ -555,7 +557,7 @@ def serve(config, *, records_factory=None, steps=None, children=None):
                         response = refused_dns(message)
                     else:
                         response = question(counts, authority,
-                                            lambda: authority.handle_udp(message))
+                                            lambda message=message: authority.handle_udp(message))
                     if response is not None:
                         try:
                             udp.sendto(response, peer)

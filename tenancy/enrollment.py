@@ -61,7 +61,7 @@ def normalize_email(value):
     try:
         validate_email(canonical)
     except ValidationError:
-        raise EnrollmentDenied("Enrollment is unavailable.")
+        raise EnrollmentDenied("Enrollment is unavailable.") from None
     return canonical
 
 
@@ -125,9 +125,12 @@ def issue_invitation(*, organization, actor, email, expires_at, now=None, role=M
             or not isinstance(role, str) or role not in ROLE_CATALOG):
         raise EnrollmentDenied("Enrollment is unavailable.")
     if roles is not None:
-        try:roles=checked_roles(roles)
-        except ValidationError:raise EnrollmentDenied('Enrollment is unavailable.') from None
-    if Membership.Role.COMPANY_OWNER in (roles or [role]):raise EnrollmentDenied('Ownership is assigned separately.')
+        try:
+            roles = checked_roles(roles)
+        except ValidationError:
+            raise EnrollmentDenied('Enrollment is unavailable.') from None
+    if Membership.Role.COMPANY_OWNER in (roles or [role]):
+        raise EnrollmentDenied('Ownership is assigned separately.')
     locked = Organization.objects.select_for_update().get(pk=organization.pk)
     authorized = Membership.objects.select_for_update().filter(
         organization=organization,
@@ -235,10 +238,13 @@ def join_invitation(invitation, user, now):
         from .role_authoring import replace_roles
         from .models import MembershipRoleChange
         roles=checked_roles(invitation.roles)
-        if Membership.Role.COMPANY_OWNER in roles:raise EnrollmentDenied('Ownership is assigned separately.')
-        inviter=Membership.objects.select_for_update().filter(organization=invitation.organization,user=invitation.invited_by,
+        if Membership.Role.COMPANY_OWNER in roles:
+            raise EnrollmentDenied('Ownership is assigned separately.')
+        inviter = Membership.objects.select_for_update().filter(
+            organization=invitation.organization, user=invitation.invited_by,
             status__in=acting_statuses()).first()
-        if inviter is None:raise EnrollmentDenied('Invitation authority changed.')
+        if inviter is None:
+            raise EnrollmentDenied('Invitation authority changed.')
         if (not inviter.has_capability(C.PEOPLE,acting=True)
                 or set(roles)-{'member'} and inviter.role_revision!=invitation.issued_role_revision):
             raise EnrollmentDenied('Invitation authority changed.')
