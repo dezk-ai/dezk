@@ -442,3 +442,17 @@ class DesktopEnrollmentRaceTests(TransactionTestCase):
             Organization.objects.select_for_update().get(pk=organization.pk)
             Membership.objects.select_for_update().get(pk=administrator.pk)
             self.assertEqual(commits(refresh_and_computer), [])
+        # The other direction: a refresh holds the user and member rows of a login, and the commit of a company
+        # change checks the keys of that member and that user.
+        from tenancy.models import MembershipRole
+        from .renewals import locked_eligibilities
+        roles = iter((Membership.Role.AUDITOR, Membership.Role.NETWORK_ADMIN))
+
+        def change():
+            role = next(roles)
+            MembershipRole.objects.create(membership=member, role=role)
+            Membership.objects.create(user=user, organization=Organization.objects.create(name=role, slug=role))
+        for lock in (lambda: desktop._load(winner.pk), lambda: locked_eligibilities([organization.pk])):
+            with transaction.atomic():
+                lock()
+                self.assertEqual(commits(change), [])

@@ -364,8 +364,10 @@ def revoke_schedule(schedule, reason):
 
 
 def _load(digest):
-    # The same rows locked as before; the organization is read, not locked.
-    return DesktopEligibility.objects.select_for_update(of=('self', 'user', 'membership', 'workspace')).select_related(
+    # The same rows locked as before; the organization is read, not locked. The lock is FOR NO KEY UPDATE: the
+    # foreign-key check of a company change that commits a row of this user or member does not wait for it.
+    return DesktopEligibility.objects.select_for_update(
+        of=('self', 'user', 'membership', 'workspace'), no_key=True).select_related(
         'user', 'membership__organization', 'workspace').get(session_digest=digest)
 
 
