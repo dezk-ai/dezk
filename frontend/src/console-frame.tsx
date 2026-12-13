@@ -75,7 +75,7 @@ export function GoTo({companyPages = []}: {companyPages?: CompanyDestination[]})
   const [active, setActive] = useState(0);
   function show() {
     const element = dialog.current;
-    if (!element || element.open || simple) return;
+    if (!element || element.open) return;
     setItems(targets(companyPages)); setQuery(''); setActive(0);
     element.showModal();
     input.current?.focus();
@@ -88,8 +88,7 @@ export function GoTo({companyPages = []}: {companyPages?: CompanyDestination[]})
     };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
-  }, [companyPages, simple]);
-  useEffect(() => { if (simple) dialog.current?.close(); }, [simple]);
+  }, [companyPages]);
   const wanted = query.trim().toLowerCase();
   const shown = items.filter(item => !wanted || item.label.toLowerCase().includes(wanted) || item.group.toLowerCase().includes(wanted));
   function choose(item: Target | undefined) {

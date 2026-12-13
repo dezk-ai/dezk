@@ -536,7 +536,7 @@ function RailActiveIndicator({view}: {view: RailView}) {
   useLayoutEffect(() => {
     const el = ref.current, rail = el?.parentElement;
     if (!rail || !el) return;
-    let frame = 0, scrollReset = 0;
+    let frame = 0, scrollReset = 0, viewReset1 = 0, viewReset2 = 0;
     const measure = () => {
       if ((view !== 'bots' && view !== 'rooms') || !rail.offsetHeight) {
         setBox(b => (b.height || b.ready ? {...b, height: 0, ready: false} : b));
@@ -574,7 +574,11 @@ function RailActiveIndicator({view}: {view: RailView}) {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(measure);
     };
+    el.style.transition = 'none';
     measure();
+    viewReset1 = requestAnimationFrame(() => {
+      viewReset2 = requestAnimationFrame(() => { el.style.transition = ''; });
+    });
     const mo = new MutationObserver(records => {
       if (records.every(r => r.target === el)) return;
       schedule();
@@ -598,6 +602,9 @@ function RailActiveIndicator({view}: {view: RailView}) {
     return () => {
       cancelAnimationFrame(frame);
       cancelAnimationFrame(scrollReset);
+      cancelAnimationFrame(viewReset1);
+      cancelAnimationFrame(viewReset2);
+      el.style.transition = '';
       mo.disconnect();
       ro.disconnect();
       botList?.removeEventListener('scroll', onScroll);

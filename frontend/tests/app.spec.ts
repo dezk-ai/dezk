@@ -12187,6 +12187,8 @@ test('Simple mode saves without replacing the conversation, draft, selection or 
   await expect(page.locator('#bot-list .bot-item .avatar').first()).toHaveCSS('border-radius', '6px');
   await expect(page.locator('.rail-strip-button').first()).toHaveCSS('border-radius', '0px');
   await page.keyboard.press('Control+k');
+  await expect(page.locator('#go-to-dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(page.locator('#go-to-dialog')).toBeHidden();
   await expect(page.locator('#panel')).toBeHidden();
   await expect(page.locator('#timeline')).toBeHidden();
