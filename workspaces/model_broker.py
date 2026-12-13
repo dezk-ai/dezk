@@ -1303,14 +1303,21 @@ class ModelBroker:
         # app.run comes before app.publish, which sorts first. When only app.publish fit the bound,
         # Haiku 5.5 asked to share a member's private status page (dev, 2026-11-15).
         private = [name for name in ('app.run',) if name in bridged]
+        # The family's preload count does not cut the browser when the task asks for it: a part of the
+        # browser is no browser. GPT-6 Sol (gpt-luna, 5) got only browser_dialog and browser_navigate for a
+        # LinkedIn scan, read pages through tool_call, and said the browser stopped accepting reads (dev,
+        # 2026-11-17). Other explicitly named connector families (e.g. gitlab, slack) may also extend past
+        # preload_count by up to MAX_ASKED_OVERFLOW tools within MAX_DECLARED_TOOLS and _round_tool_bytes,
+        # since skill readers and app.run already take 3 of the 5 base slots.
+        asked_overflow_limit = 6
+        asked_overflow = 0
         for name in dict.fromkeys([*readers, *private, *asked, *providers, *ranked]):
-            # The family's preload count does not cut the browser when the task asks for it: a part of the
-            # browser is no browser. GPT-6 Sol (gpt-luna, 5) got only browser_dialog and browser_navigate for a
-            # LinkedIn scan, read pages through tool_call, and said the browser stopped accepting reads (dev,
-            # 2026-11-17). Other named families still stop at the count.
-            if (preload_count is not None and len(presented) >= preload_count
-                    and (preload_count == 0 or name not in asked or _tool_family(name) != 'browser')):
-                continue
+            over_count = preload_count is not None and len(presented) >= preload_count
+            if over_count:
+                if preload_count == 0 or name not in asked:
+                    continue
+                if _tool_family(name) != 'browser' and asked_overflow >= asked_overflow_limit:
+                    continue
             if name not in bridged:
                 continue
             full_decl = self.host_tools[name]['declaration']
@@ -1332,6 +1339,8 @@ class ModelBroker:
                 chosen = compact
             combined, presented = candidate, presented + [name]
             chosen_decls[name] = chosen
+            if over_count and _tool_family(name) != 'browser':
+                asked_overflow += 1
         self._direct_declarations = chosen_decls
         return frozenset(presented)
 
