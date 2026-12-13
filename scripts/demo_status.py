@@ -107,6 +107,7 @@ def https_probe(host, port, ca, *, timeout=2, monotonic=time.monotonic):
     try:
         context = ssl.create_default_context(cadata=ca.decode('ascii'))
         with socket.create_connection((host, port), timeout=remaining()) as connection:
+            connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             with context.wrap_socket(connection, server_hostname=host, do_handshake_on_connect=False) as tls:
                 tls.settimeout(remaining())
                 tls.do_handshake()
