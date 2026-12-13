@@ -230,8 +230,14 @@ CSRF_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SAMESITE = 'Strict'
 # A CSRF rejection is marked, so a stale page fetches the current token and retries.
 CSRF_FAILURE_VIEW = 'tenancy.csrf_views.csrf_failure'
+def _env_uid(name, default=-1):
+    """Parse a peer-UID environment variable; an unset or empty value fails closed to ``default``."""
+    raw = os.environ.get(name, '').strip()
+    return int(raw) if raw else default
+
+
 DESKTOP_AUTHORITY_SOCKET = os.environ.get('DESKTOP_AUTHORITY_SOCKET', '')
-DESKTOP_AUTHORITY_UID = int(os.environ['DESKTOP_AUTHORITY_UID']) if 'DESKTOP_AUTHORITY_UID' in os.environ else None
+DESKTOP_AUTHORITY_UID = _env_uid('DESKTOP_AUTHORITY_UID', default=None)
 # The publication cycle's own edge socket; it can only end an expired public app link (docs/editions.md decision 2f).
 APP_EXPIRY_SOCKET = os.environ.get('APP_EXPIRY_SOCKET', '')
 NODE_AUTHORITY_ENABLED = os.environ.get('NODE_AUTHORITY_ENABLED', '0') == '1'
@@ -260,7 +266,7 @@ MODEL_PROVIDER_KEYS_ENABLED = bool(MODEL_PROVIDER_CUSTODY_SOCKET)
 WEB_SEARCH_CUSTODY_SOCKET = os.environ.get('WEB_SEARCH_CUSTODY_SOCKET', '')
 WEB_SEARCH_ENABLED = bool(WEB_SEARCH_CUSTODY_SOCKET)
 WEB_SEARCH_SERVICE_SOCKET = os.environ.get('WEB_SEARCH_SERVICE_SOCKET', '')
-WEB_SEARCH_SERVICE_UID = int(os.environ['WEB_SEARCH_SERVICE_UID']) if os.environ.get('WEB_SEARCH_SERVICE_UID') else None
+WEB_SEARCH_SERVICE_UID = _env_uid('WEB_SEARCH_SERVICE_UID', default=None)
 # The install's SearXNG origin, which the connector fixture checked; empty offers no SearXNG.
 WEB_SEARCH_SEARXNG_ORIGIN = os.environ.get('WEB_SEARCH_SEARXNG_ORIGIN', '')
 # ADR 0092: the Company drawer adds library skills from the hub through the
@@ -277,8 +283,7 @@ SKILL_HUB = ({'python': os.environ['SKILL_HUB_PYTHON'], 'source': os.environ['SK
 # the runtime to test an endpoint. Empty: the Test buttons report that the
 # deployment runs no registry.
 MODEL_SELECTION_REGISTRY_SOCKET = os.environ.get('MODEL_SELECTION_REGISTRY_SOCKET', '')
-MODEL_SELECTION_REGISTRY_UID = (int(os.environ['MODEL_SELECTION_REGISTRY_UID'])
-                                if 'MODEL_SELECTION_REGISTRY_UID' in os.environ else None)
+MODEL_SELECTION_REGISTRY_UID = _env_uid('MODEL_SELECTION_REGISTRY_UID', default=None)
 # The hostname egress mode the launcher serves (ADR 0026); '' when the launcher did not say.
 HOSTNAME_EGRESS_SERVED_MODE = os.environ.get('HOSTNAME_EGRESS_SERVED_MODE', '')
 # ADR 0026 amendment 2026-10-13 (ADR 0157 decision 6): the modes a node-authority
@@ -289,11 +294,11 @@ HOSTNAME_EGRESS_SERVED_MODES = tuple(
 # in-process NullAudit, which keeps nothing (docs/editions.md decision 5); a tree with extensions refuses each required record
 # (AuditUnavailable).
 SECURITY_AUDIT_SOCKET = os.environ.get('SECURITY_AUDIT_SOCKET', '')
-SECURITY_AUDIT_UID = int(os.environ.get('SECURITY_AUDIT_UID', '-1'))
+SECURITY_AUDIT_UID = _env_uid('SECURITY_AUDIT_UID', default=-1)
 # ADR 0120 observe mode: the node's observation report socket and account.
 # Empty: the Network tab states that this deployment collects no observations.
 NETWORK_OBSERVATION_SOCKET = os.environ.get('NETWORK_OBSERVATION_SOCKET', '')
-NETWORK_OBSERVATION_UID = int(os.environ.get('NETWORK_OBSERVATION_UID', '-1'))
+NETWORK_OBSERVATION_UID = _env_uid('NETWORK_OBSERVATION_UID', default=-1)
 # docs/editions.md: the provider connectors and provider sign-in come from an extension. The open settings name no
 # provider client and no flag of them. An extension's dezk.settings entry gives the provider clients, their callbacks
 # and their flags from the environment.
@@ -379,10 +384,10 @@ ADMIN_ASSISTANT_ENABLED = os.environ.get('ADMIN_ASSISTANT_ENABLED', '0') == '1'
 ASSISTANT_BOTS_ENABLED = os.environ.get('ASSISTANT_BOTS_ENABLED', '0') == '1'
 # ADR 0015 administrative round section: the administrative round service's socket and uid.
 ADMIN_ROUND_SOCKET = os.environ.get('ADMIN_ROUND_SOCKET', '')
-ADMIN_ROUND_UID = int(os.environ.get('ADMIN_ROUND_UID', '0'))
+ADMIN_ROUND_UID = _env_uid('ADMIN_ROUND_UID', default=-1)
 # ADR 0097: the alert notifier's socket and service uid; empty turns alerts off.
 ALERT_NOTIFIER_SOCKET = os.environ.get('ALERT_NOTIFIER_SOCKET', '')
-ALERT_NOTIFIER_UID = int(os.environ.get('ALERT_NOTIFIER_UID', '0'))
+ALERT_NOTIFIER_UID = _env_uid('ALERT_NOTIFIER_UID', default=-1)
 # The bot's computer's host sizing, from the launcher; None where it is not reported.
 try:
     DESKTOP_RESOURCES = json.loads(dezk_env.require('DEZK_DESKTOP_RESOURCES'))
@@ -402,7 +407,7 @@ SHARE_STORE_ROOT = dezk_env.get('DEZK_SHARE_STORE_ROOT', '')
 # ADR 0245, an internal change: the custody of sign-in authenticator seeds. Empty: the open edition keeps the seeds in its open
 # secret store (docs/editions.md decision 4a). An extension's dezk.settings entry may give another custody.
 SIGN_IN_FACTOR_CUSTODY_SOCKET = os.environ.get('SIGN_IN_FACTOR_CUSTODY_SOCKET', '')
-SIGN_IN_FACTOR_CUSTODY_UID = int(os.environ.get('SIGN_IN_FACTOR_CUSTODY_UID') or '0')
+SIGN_IN_FACTOR_CUSTODY_UID = _env_uid('SIGN_IN_FACTOR_CUSTODY_UID', default=-1)
 
 # Issue 146: account recovery links expire after one hour.
 PASSWORD_RESET_TIMEOUT = 3600

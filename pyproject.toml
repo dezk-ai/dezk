@@ -45,3 +45,12 @@ include = ["control_plane*", "tenancy*", "workspaces*", "publication*", "schema_
 
 [tool.setuptools.package-data]
 # The data files of the workspaces folders go into the wheel. The export keeps the items of the folders that it ships.
+
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+exclude = ["*/migrations/*", "frontend/*", "guest/*"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]
