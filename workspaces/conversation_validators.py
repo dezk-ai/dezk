@@ -5,8 +5,6 @@ This module does not implement session publication, dispatch admission, provider
 calls, retention scheduling, or rollback-resistant backup activation.
 """
 
-from contextlib import ExitStack, contextmanager
-import base64
 import functools
 import bisect
 import contextvars
@@ -14,31 +12,19 @@ from guest.hermes.protocol import single_tool_search_call
 import hashlib
 import html
 import json
-import math
-import os
 import re
 import threading
-import time
 import unicodedata
 from types import MappingProxyType
-from uuid import UUID, uuid4
+from uuid import UUID
 from urllib.parse import unquote, urlsplit
 
-from cryptography.exceptions import InvalidTag
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
 from .errors import ProviderDenied
-from .metric_hooks import turn_events_staged
-from .tool_provenance import (BROWSER_NAVIGATE_TOOLS, BROWSER_PAGE_CONTENT_TOOLS, BROWSER_TOOL_NAMES,
-                              browser_page_result, provider_read_tools)
+from .tool_provenance import browser_page_result, provider_read_tools
 from .web_search_contract import DESCRIPTION_BYTES, TITLE_BYTES, plain_text
-from .citation_evidence import (citation_details, details_checked,
-                                has_unread_citations)
-from .conversation_records import ConversationConflict, ConversationOperation as Op
 from .connector_completion import verification_codes
-from .model_follow_through import ROUTINE_RESULT
-from .model_protocol import (MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_RECORD_BYTES, MAX_ROUNDS, MAX_SEGMENT_RECORDS,
-                             NAME, validate_text)
+from .model_protocol import (MAX_ANSWER_BYTES, MAX_RECORD_BYTES, MAX_ROUNDS, MAX_SEGMENT_RECORDS,
+                             NAME)
 
 
 MESSAGE_LIMIT = 16 * 1024

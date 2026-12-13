@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import ipaddress
 import math
-import os
 from pathlib import Path
 import select
 import socket
@@ -24,7 +23,6 @@ import threading
 import time
 from uuid import uuid4
 
-from .errors import ProviderDenied
 from .hostname_gateway import (
     DIAL_REQUEST_FIELDS,
     CachedHostnameAuthority,

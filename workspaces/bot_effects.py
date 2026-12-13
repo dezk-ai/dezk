@@ -1457,7 +1457,6 @@ class BotEffectsService:
         from .attached_skill_tools import LIST_TOOL, VIEW_TOOL
         from .skill_store import hub_skills_offered
         from .tool_preload import SIDECAR, merge_hints, sidecar_hints
-        skills = self.content.skills
         # Only a scheduled wake's user record carries preload hints (ConversationStore.submit refuses
         # them on any other origin), so another turn does not read its user record again for them.
         sources = [(store.preload_tools(owner['subject'], conversation, message) if origin == 'schedule' else [], 0)]

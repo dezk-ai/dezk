@@ -1,7 +1,6 @@
 """Shared node login application guard; no retained consumer session copy."""
 from contextlib import contextmanager
 from .identifiers import json_copy
-from dataclasses import asdict
 import hashlib
 from pathlib import Path
 import threading

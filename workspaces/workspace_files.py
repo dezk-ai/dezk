@@ -387,16 +387,19 @@ class SocketFileChannel:
             # The guest answers a deck rendering only when LibreOffice ends.
             raw = self._line(monotonic() + (RENDER_SECONDS if operation == 'render' else 0) + REPLY_SECONDS)
         except TimeoutError as exc:
-            raise tagged(exc, 'guest-timeout')
+            tagged(exc, 'guest-timeout')
+            raise
         except OSError as exc:
-            raise tagged(exc, 'guest-closed')
+            tagged(exc, 'guest-closed')
+            raise
         if not raw:
             # The guest service closes a connection it has no slot for, with no reply.
             raise tagged(FileError('unavailable'), 'guest-closed')
         try:
             response = decode(raw)
         except FileError as exc:
-            raise tagged(exc, 'guest-reply')
+            tagged(exc, 'guest-reply')
+            raise
         if (set(response) not in ({'v', 'id', 'result'}, {'v', 'id', 'error'})
                 or type(response['v']) is not int or response['v'] != VERSION
                 or response['id'] != identifier):
@@ -440,7 +443,8 @@ class WorkspaceFiles:
         try:
             target = self.authority.current(self.owner)
         except Exception as exc:
-            raise tagged(exc, getattr(exc, 'reason', 'not-current'))
+            tagged(exc, getattr(exc, 'reason', 'not-current'))
+            raise
         if (not isinstance(target, FileTarget) or target.owner != self.owner
                 or type(target.generation) is not int or target.generation < 1
                 or type(target.endpoint) is not str or not target.endpoint):
@@ -463,7 +467,8 @@ class WorkspaceFiles:
         except Exception as exc:
             cause = exc.__cause__ if exc.__cause__ is not None else exc
             slow = isinstance(cause, TimeoutError) or getattr(cause, 'rpc_error_class', None) == 'TimeoutError'
-            raise tagged(exc, 'audit-timeout' if slow else 'audit-unavailable')
+            tagged(exc, 'audit-timeout' if slow else 'audit-unavailable')
+            raise
         if type(reservation) is not str or not reservation:
             raise tagged(FileError('unavailable'), 'audit-unavailable')
         return reservation
@@ -485,7 +490,8 @@ class WorkspaceFiles:
         try:
             return self.connect(target)
         except Exception as exc:
-            raise tagged(exc, 'computer-unreachable')
+            tagged(exc, 'computer-unreachable')
+            raise
 
     def _run(self, action, path, operation, *, with_generation=False, checked=True):
         """One guest read of the owner's own computer for the current generation. ADR 0228

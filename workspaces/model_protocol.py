@@ -259,7 +259,7 @@ def validate_text(value, limit=MAX_RECORD_BYTES):
         if not isinstance(value, str) or not value or len(value.encode("utf-8")) > limit:
             raise ValueError
     except (ValueError, UnicodeError):
-        raise ProviderDenied("Invalid v2 text.")
+        raise ProviderDenied("Invalid v2 text.") from None
     return value
 
 

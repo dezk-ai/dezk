@@ -9,7 +9,6 @@ tool result, never as part of the host-pinned prompt.
 import functools
 import hashlib
 import json
-import os
 import re
 import time
 from uuid import UUID, uuid4

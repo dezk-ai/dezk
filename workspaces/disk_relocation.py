@@ -48,7 +48,7 @@ class _Journal(LocalWorkspaceStore):
     """The provider journal's own lock, path and authenticated save, without
     the store's start-up reconciliation or any backend effect."""
 
-    def __init__(self, root, key):  # noqa: the parent constructor performs effects
+    def __init__(self, root, key):  # The parent constructor performs effects.
         self.root, self.key, self.backend = Path(root), key, None
 
 

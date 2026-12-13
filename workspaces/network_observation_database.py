@@ -13,7 +13,9 @@ from uuid import UUID
 
 # ObservationConnectionBudget and _BudgetedConnection stay importable from here.
 from .runtime_postgresql_primitives import (
-    _private, _absolute, _ca, _pairs, ObservationConnectionBudget, _BudgetedConnection,
+    _private, _absolute, _ca, _pairs,
+    ObservationConnectionBudget as ObservationConnectionBudget,
+    _BudgetedConnection as _BudgetedConnection,
 )
 from .runtime_postgresql_profile import BoundedServiceConnectionFactory
 from .errors import ProviderDenied

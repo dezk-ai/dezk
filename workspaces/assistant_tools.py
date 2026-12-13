@@ -361,6 +361,6 @@ def assistant_host_tools(executor, kind):
     return table
 
 
-__all__ = ['AnsweredExecutor', 'BOT_TOOLS', 'HELD_ANSWER', 'LOCAL_TOOLS', 'SHARED_HOST_TOOLS',
+__all__ = ['AnsweredExecutor', 'BOT_TOOLS', 'HELD_ANSWER', 'LOCAL_TOOLS', 'SHARED_HOST_TOOLS',  # noqa: F822  # PEP 562 __getattr__
            'assistant_host_tools', 'bot_tools', 'declarations', 'extended', 'held', 'instructions', 'local_tools',
            'outside_kind', 'placeholder', 'profile', 'stopped']

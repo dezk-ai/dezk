@@ -9,7 +9,6 @@ from contextlib import contextmanager
 from .errors import ProviderDenied
 from .connector_call_store import CallQueries
 from .runtime_postgresql_records import CheckedServiceRecords
-from . import connector_calls_schema_generated as generated
 
 REFUSAL = 'Connector call storage unavailable or conflicting.'
 SCHEMA_POLICY = generated_service_policy('connector_calls', refusal=REFUSAL)

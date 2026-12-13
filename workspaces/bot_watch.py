@@ -15,7 +15,7 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 
 from .conversations import identifier
-from .desktop_gateway import allowed_origins, private_headers
+from .desktop_gateway import allowed_origins
 from .desktop_cursor_contract import CursorState, WatchCursor
 from .desktop_rfb import RFBFilter, RFBRejected
 from .errors import ProviderDenied

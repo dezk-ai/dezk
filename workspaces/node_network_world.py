@@ -110,7 +110,7 @@ class NodeNetworkWorld:
 
     def _close_states(self, tenant=None):
         errors = []
-        for key, state in list(self.states.items()):
+        for _key, state in list(self.states.items()):
             if tenant is not None and state['owner']['tenant'] != tenant:
                 continue
             try:

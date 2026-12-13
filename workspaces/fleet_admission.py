@@ -34,7 +34,7 @@ class FleetAdmissionMixin:
                         return
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
-                        raise ProviderDenied('Fleet admission lock deadline expired.')
+                        raise ProviderDenied('Fleet admission lock deadline expired.') from None
                     time.sleep(min(.01, remaining))
             if deadline is not None and time.monotonic() >= deadline:
                 raise ProviderDenied('Fleet admission lock deadline expired.')

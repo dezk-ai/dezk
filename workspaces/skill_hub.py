@@ -7,7 +7,6 @@ network from the host at authoring time, never from a run; a run reads only
 what was stored. This adapter is an application guard: it bounds and validates,
 it does not make the fetched text trusted.
 """
-import grp
 import json
 import os
 import pwd

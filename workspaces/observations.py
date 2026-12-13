@@ -14,7 +14,6 @@ evidence, and no observation content is interpreted.
 Operations whose review depends on knowing what ran are withheld while a gap is
 open. The gap does not revoke authority; policy and admission do that.
 """
-from copy import deepcopy
 import json
 import time
 

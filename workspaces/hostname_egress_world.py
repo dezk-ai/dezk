@@ -344,7 +344,6 @@ class GenerationEgressServices:
                 raise ProviderDenied("Hostname egress service configuration conflicts.")
         else:
             _write(config, configuration)
-        name = configuration["namespace"]
         try:
             # The service's own log, private beside its configuration: refused
             # streams and relay failures were invisible (2026-10-03).

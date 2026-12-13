@@ -10,7 +10,11 @@ from .errors import ProviderDenied
 from .runtime_postgresql_profile import (
     ServiceDatabaseProfile, ServiceProfilePolicy, read_service_profile, BoundedServiceConnectionFactory,
 )
-from .connector_call_postgresql import PostgreSQLCallRecords, connector_schema_policy, connector_member
+from .connector_call_postgresql import (
+    PostgreSQLCallRecords,
+    connector_member as connector_member,
+    connector_schema_policy,
+)
 
 REFUSAL = 'Connector call database credentials or connection unavailable.'
 FIELDS = frozenset({'schema', 'service', 'database', 'user', 'password', 'host', 'port', 'sslrootcert',
