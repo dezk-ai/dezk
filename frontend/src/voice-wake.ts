@@ -455,8 +455,10 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     if (closed) return;
     let mediaStream: MediaStream;
     try {
+      // Keep echoCancellation on so speaker playback does not false-wake, but disable noiseSuppression
+      // because WebRTC NS attenuates the unvoiced /h/ onset in "Hey", turning "Hey Dezk" into "A desk".
       mediaStream = await navigator.mediaDevices.getUserMedia({
-        audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true},
+        audio: {echoCancellation: true, noiseSuppression: false, autoGainControl: true},
       });
     } catch {
       endWithReason('The microphone is blocked. Allow it in your browser settings, or type your message.');
