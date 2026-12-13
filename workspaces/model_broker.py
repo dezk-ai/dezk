@@ -332,6 +332,60 @@ def _step_outcome(content):
     return 'succeeded'
 
 
+def _ending_check_outcome(content):
+    """Compact outcome tag for one tool result passed into the ending-check classifier."""
+    if not isinstance(content, str):
+        return 'no result'
+    text = content
+    if text.startswith('<untrusted_tool_result') and '\n\n' in text:
+        text = text[text.index('\n\n') + 2:]
+        if text.endswith('\n</untrusted_tool_result>'):
+            text = text[:-len('\n</untrusted_tool_result>')]
+    stripped = text.strip()
+    if not stripped:
+        return 'empty'
+    if stripped.startswith('[Old '):
+        return 'ok'
+    try:
+        value = json.loads(stripped)
+    except ValueError:
+        return 'ok'
+    if isinstance(value, dict):
+        if (value.get('success') is False or value.get('error') or value.get('refused')
+                or value.get('exit_code') not in (None, 0)):
+            return 'failed'
+        for key in ('items', 'results', 'matches', 'messages', 'files'):
+            if key in value and isinstance(value[key], list) and len(value[key]) == 0 and len(value) <= 3:
+                return 'empty'
+    elif isinstance(value, list) and len(value) == 0:
+        return 'empty'
+    return 'ok'
+
+
+def _ending_check_tool_summary(records):
+    """Summarize each called tool in call order with its compact outcome(s) for ENDING_CHECK."""
+    results = {
+        item['record'].get('tool_call_id'): item['record'].get('content')
+        for item in records
+        if item['record'].get('type') == 'tool_result' or item['record'].get('role') == 'tool'
+    }
+    by_name = {}
+    for item in records:
+        record = item['record']
+        if record.get('type') == 'tool_call' and record.get('name'):
+            status = _ending_check_outcome(results.get(record.get('id')))
+            by_name.setdefault(record['name'], []).append(status)
+    parts = []
+    for name, statuses in list(by_name.items())[:40]:
+        unique = list(dict.fromkeys(statuses))
+        if len(unique) == 1:
+            tag = unique[0] if len(statuses) == 1 else f'{len(statuses)} {unique[0]}'
+        else:
+            tag = ', '.join(f'{statuses.count(s)} {s}' for s in unique)
+        parts.append(f'{name} ({tag})')
+    return ', '.join(parts) or 'none'
+
+
 def dropped_turn_steps(dropped):
     """The tool steps of the current turn that the window dropped, as instruction text, or ''. A pure function
     of the dropped messages, so a replayed round builds the same instructions."""
@@ -5558,14 +5612,13 @@ class ModelBroker:
         return ''.join(chunks)
 
     async def _ending_check(self, channel, grant, facts, round_number, *, canceled):
-        """An internal issue, ADR 0289 section 10: one host-only call without tools that reads the request, the names of the
-        turn's tool calls and the answer, and says whether the turn is finished. Returns the open step that the
-        call names, or None for a finished turn. A refused or unclear check corrects nothing. Its request
+        """An internal issue, ADR 0289 section 10: one host-only call without tools that reads the request, the names and
+        compact outcomes of the turn's tool calls and the answer, and says whether the turn is finished. Returns the open
+        step that the call names, or None for a finished turn. A refused or unclear check corrects nothing. Its request
         identifier comes from the round, so a replay reads the recorded verdict."""
-        names = list(dict.fromkeys(item['record'].get('name') for item in facts.records
-                                   if item['record'].get('type') == 'tool_call' and item['record'].get('name')))
+        tool_summary = _ending_check_tool_summary(facts.records)
         prompt = (f"Member request:\n{(facts.user_text or '')[:4000]}\n\n"
-                  f"Tools called in this turn: {', '.join(names[:40]) or 'none'}\n\n"
+                  f"Tools called in this turn: {tool_summary}\n\n"
                   f"Assistant answer:\n{(facts.answer or '').strip()[-8000:]}")
         reviewed = self.agent_review(grant, {'instructions': ENDING_CHECK,
                                              'messages': [{'role': 'user', 'content': prompt}], 'tools': []})
@@ -5574,7 +5627,7 @@ class ModelBroker:
             raise ProviderDenied('Ending check tools are prohibited.')
         try:
             outcome, chunks = await self._single_call(channel, grant, f'host-ending-check-{round_number}', reviewed,
-                                                      canceled=canceled, output_tokens=64)
+                                                      canceled=canceled, output_tokens=64, lean=True)
         except ProviderDenied as exc:
             outcome, chunks = 'failed', []
             self.call_refusal = self.call_refusal or f'{type(exc).__name__}: {str(exc)[:160]}'
@@ -5591,11 +5644,12 @@ class ModelBroker:
         self.ending_checks.append(entry)
         return None
 
-    async def _single_call(self, channel, grant, name, reviewed, *, canceled, output_tokens=None):
+    async def _single_call(self, channel, grant, name, reviewed, *, canceled, output_tokens=None, lean=False):
         """One host-only call of the turn's model outside its rounds, on the brokered single-call path: the
         turn's policy decision, audit sink reservation, budget, key resolution and cancellation (ADR 0024). ``name``
         makes its request identifier, one for each admitted message. ``reviewed`` is a reviewed context.
-        With ``output_tokens``, the call's profile and transport allow that many output tokens."""
+        With ``output_tokens``, the call's profile and transport allow that many output tokens. With ``lean``,
+        reasoning is dialed down so short classifier verdicts are not truncated by thinking tokens."""
         request = {'operation': 'model.respond', 'schema': 1,
                    'request': str(uuid5(UUID(grant['message']), name))}
         assembled = reviewed['context']
@@ -5607,12 +5661,18 @@ class ModelBroker:
         observer = getattr(self.ledger, 'call_observer', None)
         if observer is not None:
             observer.unobserved(transport)
-        if output_tokens is not None:
+        lean_request = bool(lean and getattr(profile, 'leans_reasoning', False) is True)
+        thinking_lean = bool(lean and getattr(profile, 'preserves_thinking', False) is True)
+        effective_output = max(output_tokens, 256) if (output_tokens is not None and thinking_lean) else output_tokens
+        if effective_output is not None or thinking_lean:
             profile = copy.copy(self.profile)
-            profile.max_output_tokens = output_tokens
+            if effective_output is not None:
+                profile.max_output_tokens = effective_output
+            if thinking_lean and hasattr(profile, 'effort'):
+                profile.effort = 'low'
             if hasattr(transport, 'profile'):
                 transport.profile = profile
-        payload, _, _ = profile.request(assembled)
+        payload, _, _ = (profile.request(assembled, lean=True) if lean_request else profile.request(assembled))
         metadata = {
             'operation': 'model.respond', 'schema': 2, 'owner': grant['owner'],
             'run': grant['run'], 'model': profile.model, 'profile': profile.version,
@@ -5640,7 +5700,8 @@ class ModelBroker:
             policy_store=self.policy_store, policy_adapter=self.policy_adapter, wall=self.wall)
         child.round_limits = self.round_limits
         child.turn_usage, child.turn_rates = self.turn_usage, self.turn_rates
-        child.capped_output = output_tokens is not None
+        child.capped_output = effective_output is not None
+        child.lean_reasoning = lean_request
         self.call_refusal = None
         try:
             outcome = await child.respond(channel, request, canceled=canceled,
@@ -6101,8 +6162,10 @@ class ModelBroker:
                 (f'\n\nHost turn budget: at most {ROUND_WORDS[round_limit]} model rounds. '
                  if stable_prefix else
                  f'\n\nHost turn budget: this is model round {round_number} of {round_limit}. ') +
-                'Reserve the final round for an answer from the results already obtained. '
-                f'Make at most {MAX_TOOL_CALLS} tool calls in one response; calls past that are dropped unrun. '
+                'Reserve the final round for an answer from the results already obtained. ' +
+                (f'Make at most {MAX_TOOL_CALLS} tool calls in one response; more than {MAX_TOOL_CALLS} will fail the round. '
+                 if getattr(self.profile, 'preserves_thinking', False) else
+                 f'Make at most {MAX_TOOL_CALLS} tool calls in one response; calls past that are dropped unrun. ') +
                 'Bound searches and reads to a useful subset; state any incomplete coverage. '
                 'Cite only sources you actually read, using their returned citation identifiers. '
                 'When citing a browser page with a Markdown link, use the final URL returned by '
@@ -7072,7 +7135,7 @@ class ModelBroker:
             if outcome == 'completed' and not observed and self.delegated_child is None:
                 # The preload calls are in ``prior``, so filtering the turn
                 # once drops the same records from ``prior`` and the segment.
-                model_records = without_context_preload(prior)
+                model_records = without_context_preload(provider_records)
                 # Only trusted call-log evidence can add provider answer sources.
                 if callable(self.proxy_connector_sources):
                     self.proxy_connector_sources(grant)
@@ -7397,7 +7460,9 @@ class ModelBroker:
             # Protocol 1 names no conversation state; the route of the turn checks such a round.
             self.turn_route.check_unstated()
         self._expose_alignment(grant, 1, alignment)
-        payload, input_bound, reserve = self.profile.request(context)
+        payload, input_bound, reserve = (
+            self.profile.request(context, lean=True) if getattr(self, 'lean_reasoning', False)
+            else self.profile.request(context))
         metadata = {'operation': 'model.respond',
             'owner': grant['owner'], 'run': grant['run'], 'generation': grant['generation'],
             'model': self.profile.model, 'profile': self.profile.version,

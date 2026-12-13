@@ -199,6 +199,12 @@ def execution_guidance_text(tool_names):
         'Never use a write as a read. Pending, denied, failed and unknown outcomes are not confirmation. '
         'For other external writes, verify the exact target through a read-only path before claiming success. '
         'Do NOT re-verify internal file edits a tool already confirmed.')
+    text = text.replace(
+        '- Current time, date, timezone → use terminal (e.g. date)\n',
+        '- Current time, date, timezone → read the host clock in <platform_runtime> (or run terminal date if guest timezone matters)\n')
+    text = text.replace(
+        "- 'What time is it?' → run `date` (don't guess)\n",
+        "- 'What time is it?' → read the host clock in <platform_runtime> (don't guess)\n")
     if "web_search" not in tool_names:
         replacement = NO_WEB_SEARCH_FACTS_LINES if "terminal" in tool_names else ""
         text = text.replace(GENERIC_FACTS_LINE, replacement)
@@ -220,6 +226,7 @@ def adapt_web_search_guidance(instructions):
             .replace(NO_WEB_SEARCH_LOOKUP, WEB_SEARCH_LOOKUP))
 
 
+_TOOL_ENFORCEMENT_BLOCK = re.compile(r'\n\n# Tool-use enforcement\n.*?(?=\n\n# |\Z)', re.S)
 _EXECUTION_BLOCK = re.compile(r'\n\n# Execution discipline\n.*?(?=\n\n# |\Z)', re.S)
 
 
@@ -227,7 +234,7 @@ def without_strict_tool_rules(instructions):
     """ADR 0289: the instructions without Hermes's tool-use enforcement and execution discipline,
     for a model whose administrator turned Strict tool rules off. Which models get them is a setting of
     each model, not a list of model names in code (owner, 2026-11-15)."""
-    return _EXECUTION_BLOCK.sub('', instructions.replace('\n\n' + TOOL_USE_ENFORCEMENT_GUIDANCE, ''))
+    return _EXECUTION_BLOCK.sub('', _TOOL_ENFORCEMENT_BLOCK.sub('', instructions))
 
 
 def hermes_guidance(model, tool_names):

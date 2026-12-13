@@ -227,10 +227,10 @@ class CatalogView:
                     ranked.append((name != query, -score, name))
             hits = [{'name': name, 'description': self._tools[name]['function'].get('description', '')}
                     for _, _, name in sorted(ranked)[:limit]]
-            # The best match carries its parameters, so a model that calls it without
-            # tool_describe does not guess them (Haiku guessed cronjob_manage's in a live run, 2026-11-06).
-            if hits:
-                hits[0]['parameters'] = deepcopy(self._tools[hits[0]['name']]['function'].get('parameters', {}))
+            # Carry parameters on the top matches so a model that calls them without
+            # tool_describe does not guess arguments (Haiku guessed cronjob_manage's in a live run, 2026-11-06).
+            for hit in hits[:3]:
+                hit['parameters'] = deepcopy(self._tools[hit['name']]['function'].get('parameters', {}))
             groups.append({'matches': hits})
         result = {'revision': self.revision, 'results': groups}
         words = {term for query in queries for term in _tokens(query)}
@@ -239,8 +239,12 @@ class CatalogView:
             result['skills'] = skills
         if not any(group['matches'] for group in groups):
             result['capabilities'] = self.manifest(owner)
-        # Drop the best matches' parameters first (tool_describe still gives them), then
-        # description detail, before reducing the number of hits.
+        # Drop secondary matches' parameters first, then top matches' parameters (tool_describe still
+        # gives them), then description detail, before reducing the number of hits.
+        if bounded_result(result) is None:
+            for group in groups:
+                for hit in group['matches'][1:]:
+                    hit.pop('parameters', None)
         if bounded_result(result) is None:
             for group in groups:
                 for hit in group['matches']:
