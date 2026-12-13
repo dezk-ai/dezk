@@ -65,7 +65,7 @@ class TwoCompanyNode(TestCase):
         node = str(uuid4())
         self.a, self.b = Company(node, self.now), Company(node, self.now)
         (self.root / 'node').mkdir(mode=0o700)
-        from .node_fixture_records import FixtureNodeRecords
+        from testing.node_fixture_records import FixtureNodeRecords
         self.node_records = FixtureNodeRecords(self.a.binding)
         self.launch = DurableNodeAuthority(self.root / 'node', self.a.binding, records=self.node_records.open_backend(),
                                            wall_ms=lambda: self.now)

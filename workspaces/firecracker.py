@@ -1709,7 +1709,7 @@ class JailerBackend:
         # The choice is made under the host allocation lock and reserved while
         # this controller lives, so concurrent roots never pick the same uid
         # between the scan and the guest's first process.
-        from .fixture_identities import IdentityReservations
+        from testing.fixture_identities import IdentityReservations
         journal = set()
         for path in self.root.glob("*.json"):
             try:

@@ -537,9 +537,9 @@ class WireTests(SelectedHostnameStores, TestCase):
         from .browser_console import BrowserConsole, BrowserToolClient, browser_host_tools
         from .browser_destination import GenerationDestinations
         from .browser_review import BrowserReviewStore
-        from .review_fixture_records import fixture_review_store
+        from testing.review_fixture_records import fixture_review_store
         from .browser_tool_service import BrowserToolService
-        from .policy_fixture_records import fixture_policy_store
+        from testing.policy_fixture_records import fixture_policy_store
         from .reviewer_adapters import required_action_reviewer
         from .reviewer_transport import ReviewerConnectionHandler
         from .test_browser_tool_service import NOW, GenerationStores

@@ -15,14 +15,14 @@ from .browser_console import (BrowserConsole, BrowserToolClient, GuestCommandRej
                               browser_host_tools)
 from .browser_destination import GenerationDestinations
 from .browser_review import BrowserReviewStore
-from .review_fixture_records import fixture_review_store
+from testing.review_fixture_records import fixture_review_store
 from .browser_tool_service import BrowserToolService
 from .firecracker import ProviderDenied
 from .hostname_egress_generation_policy import (GenerationHostnamePolicyStore,
                                                 compile_hostname_policy)
 from .hostname_egress_runtime import generation_context
 from .hostname_policy_binding import HostnamePolicyBindingStore
-from .policy_fixture_records import fixture_policy_store
+from testing.policy_fixture_records import fixture_policy_store
 from .reviewer_adapters import GovernedActionReviewer
 
 NOW = 1_800_000_000

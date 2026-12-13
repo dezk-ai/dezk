@@ -22,7 +22,7 @@ from .firecracker import ProviderDenied
 from testing.model_ledger_test_support import CurrentLedgerSchema, ModelLedgerPostgreSQLFixture
 from testing.edition_test_support import model_audit_support
 from .model_broker import ModelBroker
-from .policy_fixture_records import fixture_policy_store
+from testing.policy_fixture_records import fixture_policy_store
 
 # docs/editions.md: the model audit of the tree; the open edition uses NullAudit.
 ModelAuditFixture = model_audit_support()[0]

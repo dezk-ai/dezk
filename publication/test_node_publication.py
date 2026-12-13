@@ -369,7 +369,7 @@ class NodePublicationTransportTests(PublicationFixture, TransactionTestCase):
             for request in ({'action': 'node.current', 'tenant': self.binding.tenant}, {'action': 'install'}):
                 with self.assertRaises(ProviderDenied):
                     rpc(path, request, expected_uid=os.getuid())
-            from workspaces.node_fixture_records import FixtureNodeRecords
+            from testing.node_fixture_records import FixtureNodeRecords
             records = FixtureNodeRecords(self.binding)
             store = DurableNodeAuthority(directory, self.binding, records=records.open_backend())
             try:

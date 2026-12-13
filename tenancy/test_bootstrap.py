@@ -9,7 +9,7 @@ from workspaces.models import Workspace
 from .bootstrap_view import SNAPSHOTS, current_bundle
 from .announcements import owner_context
 from .models import Membership, Organization, PolicyProfile, User
-from .membership_test_fixtures import assign_roles, cutover_roles
+from testing.membership_test_fixtures import assign_roles, cutover_roles
 from testing.edition_test_support import as_open_edition, no_extensions, open_edition
 
 FIELDS = {'schema', 'bundle', 'member', 'account', 'about', 'shell', 'notices', 'snapshots', 'announcements',

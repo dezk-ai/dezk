@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from host_support import private_file, replace_private_file, wait_for, service_log
 from control_plane import dezk_env
-from workspaces.fixture_identities import fixture_root_lock
+from testing.fixture_identities import fixture_root_lock
 # ADR 0211: the dev world's selection is one closed composition.
 from runtime_composition import (CompositionRefused, DEFAULT_SKILL_RUNTIME_PROFILE, FULL_PROFILE_EGRESS, FULL_PROFILE_FEATURES,
                                  HOSTNAME_EGRESS_MODES, composed, selects as launch_selects,

@@ -18,7 +18,7 @@ from workspaces.skill_store import bundle_digest
 from .company_plugins import (current_company_plugins, plugins_for_subject, register_company_plugin,
                               set_company_plugin_enabled, unpack_archive, update_company_plugin)
 from .models import CompanyPlugin
-from .skill_test_fixtures import SkillCatalogFixture
+from testing.skill_test_fixtures import SkillCatalogFixture
 
 FILES = {'plugin.yaml': 'name: lint-report\nversion: "1.0"\ndescription: Summarise lint results.\n',
          '__init__.py': 'def register(ctx):\n    pass\n'}

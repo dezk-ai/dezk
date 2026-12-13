@@ -11,7 +11,7 @@ from django.utils import timezone
 from .egress_requests import propose
 from .hostname_policy import create_hostname_policy, current_hostname_policy
 from .models import EgressAccessRequest, HostnamePolicyDocument, Membership, Organization, PolicyTeamMembership, Team, User
-from .membership_test_fixtures import assign_roles
+from testing.membership_test_fixtures import assign_roles
 
 NOW = datetime(2026, 10, 1, 12, 0, tzinfo=UTC)
 

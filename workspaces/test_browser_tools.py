@@ -14,9 +14,9 @@ from .alignment import ActionReviewer, check
 from .browser_console import (BrowserConsole, BrowserToolExecutor, NAVIGATION_FAILURES,
                               UNKNOWN_RESULT, _hermes_call, _tool_result, browser_host_tools)
 from .browser_review import BrowserReviewStore
-from .review_fixture_records import fixture_review_store
+from testing.review_fixture_records import fixture_review_store
 from .firecracker import ProviderDenied
-from .policy_fixture_records import fixture_policy_store
+from testing.policy_fixture_records import fixture_policy_store
 
 PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 16).decode()
 

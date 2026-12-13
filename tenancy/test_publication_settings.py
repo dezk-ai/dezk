@@ -17,7 +17,7 @@ from .models import (GroupModelPolicy, Membership, ModelAccessPolicy, Organizati
 from .publication_settings import PublicationSettings
 from .review_policy import save_review_policy
 from .test_review_model import select_supported_review_model
-from .membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 
 
 class PublicationSettingsTests(TestCase):

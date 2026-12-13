@@ -20,7 +20,7 @@ from .model_ledger_test_support import (CurrentLedgerSchema, LedgerTables, Model
                                        share_ledger_database)
 from workspaces.model_family import Presentation
 from workspaces.model_protocol import DEFAULT_ROUNDS, encode_context
-from workspaces.policy_fixture_records import fixture_policy_store
+from testing.policy_fixture_records import fixture_policy_store
 
 # docs/editions.md: the PostgreSQL model audit of an extension, or the NullAudit of the open edition.
 ModelAuditFixture, share_audit_database = model_audit_support()

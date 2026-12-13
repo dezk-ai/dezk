@@ -7,7 +7,7 @@ from unittest import TestCase,skipUnless
 from unittest.mock import patch
 
 from .firecracker import ProviderDenied
-from .fixture_identities import IdentityReservations
+from testing.fixture_identities import IdentityReservations
 from .model_ledger_database import require_service_ca_access
 
 

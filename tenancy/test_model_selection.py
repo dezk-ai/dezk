@@ -7,7 +7,7 @@ from django.urls import reverse
 from .model_endpoints import register_model_endpoint
 from .model_selection import current_model_selection, select_model
 from .models import Membership, ModelSelection, Organization, User
-from .membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 from unittest import skipUnless
 from testing.edition_test_support import open_edition
 

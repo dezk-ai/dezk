@@ -14,7 +14,7 @@ from .model_endpoints import (register_model_endpoint, selectable)
 from .group_model_policy import current_group_model_policy, save_group_model_policy
 from .model_provider_keys import current_key, current_version, disable_key, key_binding, register_key
 from .models import Membership, ModelEndpoint, ModelKey, ModelProviderKey, Organization, Team, User
-from .membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 
 VLLM = {'kind': 'openai', 'model': 'qwen3.8-flash-next', 'context_tokens': 65536, 'max_output_tokens': 1024}
 

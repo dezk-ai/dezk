@@ -5,7 +5,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from publication.models import AuthorityRecord
-from .membership_test_fixtures import assign_roles
+from testing.membership_test_fixtures import assign_roles
 from .models import Membership, Organization, PolicyProfile, User
 from .operations_policy import initialize
 from .sign_in import AUTH_AT

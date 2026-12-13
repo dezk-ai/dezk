@@ -10,7 +10,7 @@ from .capability_contract import Capability as C
 from .capabilities import capabilities
 from .models import Membership, Organization
 from .role_authoring import replace_roles, set_roles
-from .skill_test_fixtures import SkillCatalogFixture
+from testing.skill_test_fixtures import SkillCatalogFixture
 from .test_model_endpoints import LLAMA
 from unittest import skipUnless
 from testing.edition_test_support import open_edition

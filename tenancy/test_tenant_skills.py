@@ -12,7 +12,7 @@ from workspaces.tool_preload import SIDECAR, sidecar_hints
 from .models import TenantSkillRevision, User
 from .platform_skills import create_candidate as create_platform_candidate, publish as publish_platform
 from .tenant_skills import published_for_subject, publish, retire, stage_from_source, verify
-from .skill_test_fixtures import SkillCatalogFixture, legacy_skill_source
+from testing.skill_test_fixtures import SkillCatalogFixture, legacy_skill_source
 from .test_platform_skills import add_evidence as verify_platform, evidence
 
 

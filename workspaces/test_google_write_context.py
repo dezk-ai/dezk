@@ -15,7 +15,7 @@ from .firecracker import ProviderDenied
 from .provider_write_context import NodeProviderWriteContext
 from .node_authority import NodeAuthorityBinding, NodeAuthorityDocument, SessionEligibility, SubjectAuthority
 from .node_authority_runtime import DurableNodeAuthority, NodeAuthorityReadService
-from .node_fixture_records import FixtureNodeRecords
+from testing.node_fixture_records import FixtureNodeRecords
 from .test_node_authority import Enforcer
 
 

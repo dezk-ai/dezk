@@ -30,7 +30,7 @@ class OriginalExclusionTests(TestCase):
 class HeldDescriptorKernelTests(TestCase):
     @contextmanager
     def actual_file(self, flags=os.O_RDWR):
-        from .fixture_identities import fixture_root_lock_path
+        from testing.fixture_identities import fixture_root_lock_path
         with TemporaryDirectory(prefix='held-descriptor-test-') as directory:
             root=Path(directory)/'state';root.mkdir(mode=0o700)
             path=fixture_root_lock_path(root)

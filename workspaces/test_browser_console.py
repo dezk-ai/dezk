@@ -12,9 +12,9 @@ from uuid import uuid4
 from .alignment import ActionReviewer, check
 from .browser_console import BrowserConsole, GuestCommandRejected, command_checked, relay_rpc
 from .browser_review import BrowserReviewStore
-from .review_fixture_records import fixture_review_store
+from testing.review_fixture_records import fixture_review_store
 from .firecracker import ProviderDenied
-from .policy_fixture_records import fixture_policy_store
+from testing.policy_fixture_records import fixture_policy_store
 
 
 class BrowserConsoleTests(unittest.TestCase):

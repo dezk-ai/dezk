@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from .models import PolicyTeamMembership, Team
 from .teams import RETIRED_TEAM, active_team_ids, memberships_in_force, subject_memberships_in_force, team_names
-from .skill_test_fixtures import SkillCatalogFixture
+from testing.skill_test_fixtures import SkillCatalogFixture
 from .views import _active_group_names
 
 

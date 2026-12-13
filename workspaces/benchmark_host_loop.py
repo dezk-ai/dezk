@@ -18,7 +18,7 @@ from uuid import uuid4
 
 from .conversations import ConversationStore
 from testing.model_broker_v2_fixture import ModelBrokerV2Fixture, completed, text_event
-from .policy_fixture_records import fixture_policy_store
+from testing.policy_fixture_records import fixture_policy_store
 
 
 class ScriptedProvider:

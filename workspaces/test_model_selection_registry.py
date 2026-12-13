@@ -9,7 +9,7 @@ from .denials import DiagnosticDenied, from_exception
 from .firecracker import ProviderDenied
 from .model_selection_registry import (ModelSelectionRegistry, django_current_model_selection,
                                        launch_model, selection_checked)
-from tenancy.membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 
 ENDPOINT = {'revision': 3, 'label': 'gpu-vllm', 'kind': 'openai', 'base_url': 'https://gpu.example.test',
             'model': 'qwen3.8-flash-next', 'context_tokens': 131072, 'max_output_tokens': 4096,

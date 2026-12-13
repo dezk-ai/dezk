@@ -11,7 +11,7 @@ from workspaces.node_authority import NodeAuthorityDocument, SubjectAuthority
 from .models import TenantAuthority
 from .node_network import NodeNetworkPublisher
 from . import test_node_authority as fixtures
-from tenancy.membership_test_fixtures import assign_roles
+from testing.membership_test_fixtures import assign_roles
 from testing.edition_test_support import open_edition
 
 
@@ -139,7 +139,7 @@ class NodeNetworkTransportTests(transport_fixtures.PublicationFixture, HostnameP
         from testing.audit_sink_test_support import MemoryAudit
         from workspaces.firecracker import ProviderDenied
         from workspaces.node_authority_runtime import DurableNodeAuthority
-        from workspaces.node_fixture_records import FixtureNodeRecords
+        from testing.node_fixture_records import FixtureNodeRecords
         from workspaces.node_authority_source import LocalNodeAuthoritySource, NodePublicationAudit
         from workspaces.node_network_world import NodeNetworkWorld
         from workspaces.test_hostname_egress_supervisor import Component

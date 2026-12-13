@@ -9,7 +9,7 @@ from django.urls import reverse
 from testing.edition_test_support import open_edition
 from workspaces.firecracker import ProviderDenied
 from .models import Membership, ModelProviderKey, Organization, User, World, WorldAssignment
-from .membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 
 KEY = "sk-ant-api03-" + "x" * 40
 

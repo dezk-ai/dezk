@@ -14,7 +14,7 @@ from workspaces.node_authority import AtomicNodeAuthority
 from workspaces.test_node_authority import Enforcer
 from .node_authority import current_node_authority
 from .test_node_publication import PublicationFixture
-from tenancy.membership_test_fixtures import assign_roles, cutover_roles
+from testing.membership_test_fixtures import assign_roles, cutover_roles
 from testing.edition_test_support import open_edition
 
 # Without a review model the configurable classes are off (ADR 0083 amendment, 2026-10-02).

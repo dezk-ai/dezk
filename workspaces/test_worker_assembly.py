@@ -18,7 +18,7 @@ from .model_endpoint_transport import EndpointOllamaProfileV2, EndpointOllamaTra
 from .test_profiles import CAPACITY, ollama_endpoint, ollama_profile
 
 from .model_protocol import MAX_ROUNDS
-from .policy_fixture_records import fixture_policy_store
+from testing.policy_fixture_records import fixture_policy_store
 from .worker_assembly import (assemble, build_broker, configured_model_credential, extension_host_tools,
                               model_policy_adapter, resolve_statement, select_profile, select_transport,
                               worker_mode)

@@ -10,7 +10,7 @@ import stat
 import threading
 
 from .errors import ProviderDenied
-from .fixture_identities import fixture_root_lock_path
+from testing.fixture_identities import fixture_root_lock_path
 
 REFUSAL = 'Original baseline writer exclusion is unconfirmed.'
 

@@ -15,7 +15,7 @@ from .groups import save_group
 from .group_model_policy import bot_model, bot_selections, effective_group_model, save_group_model_policy
 from .models import BotModelChoice, Membership, Organization, PolicyProfile, Room, RoomBot, User
 from .model_selection import select_model
-from .membership_test_fixtures import cutover_roles
+from testing.membership_test_fixtures import cutover_roles
 
 
 def register(admin, label, model, origin):

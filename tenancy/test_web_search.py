@@ -17,7 +17,7 @@ from .models import (HostnamePolicyDocument, Membership, Organization, PolicyTea
                      Team, User, WebSearchKey)
 from .security_control_contract import DEFAULTS
 from .sign_in import AUTH_AT
-from .membership_test_fixtures import assign_roles, cutover_roles
+from testing.membership_test_fixtures import assign_roles, cutover_roles
 from . import web_search
 from .edition_text import text
 

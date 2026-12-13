@@ -9,7 +9,7 @@ from .content_delivery import (
     ContentDeliveryBroker, _marks_advanced, configured_content_delivery_broker)
 from .content_node_policy import NodeContentPolicyAdapter
 from .firecracker import ProviderDenied
-from .policy_fixture_records import FixtureDeliveryLedger, fixture_content_audit
+from testing.policy_fixture_records import FixtureDeliveryLedger, fixture_content_audit
 from .test_model_node_policy import NodeModelPolicyFixture
 
 
