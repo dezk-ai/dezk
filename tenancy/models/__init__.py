@@ -70,7 +70,22 @@ class ComputerSize(models.TextChoices):
     LARGE = "large", "Large"
 
 
+class RowLockQuerySet(models.QuerySet):
+    """The lock of a company row or of a member row, which serializes the changes of one company.
+
+    ``select_for_update()`` takes FOR NO KEY UPDATE on these rows. It still excludes each other change that locks
+    the row. It does not make a foreign-key check wait: PostgreSQL makes that check at the commit of each new row
+    that names the company or the member. With FOR UPDATE, the publisher (member and authority rows first, the
+    company key check at its commit) and a company change (the company row first) deadlocked.
+    No product code deletes these rows or changes their keys. ``no_key=False`` asks for FOR UPDATE."""
+
+    def select_for_update(self, nowait=False, skip_locked=False, of=(), no_key=True):
+        return super().select_for_update(nowait=nowait, skip_locked=skip_locked, of=of, no_key=no_key)
+
+
 class Organization(models.Model):
+    objects = RowLockQuerySet.as_manager()
+
     class WorkspaceProfile(models.TextChoices):
         BASELINE = "baseline", "Baseline"
         LOCKDOWN = "lockdown", "Lockdown"
@@ -142,7 +157,7 @@ class Organization(models.Model):
 INVITATION_ROLE_SET = 'role_set'
 
 
-class MembershipQuerySet(models.QuerySet):
+class MembershipQuerySet(RowLockQuerySet):
     def create(self, *, role=None, roles=None, **kwargs):
         """Create a membership and its role rows in one transaction.
 
