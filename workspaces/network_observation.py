@@ -54,10 +54,14 @@ OVERFLOW = 'overflow'
 RETENTION_SECONDS = 30 * 86400
 MAX_REPORT_ROWS = 500
 DEFAULT_CAPACITY = 4096
-_IDENTIFIER = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
-_DIGEST = re.compile(r'^[0-9a-f]{64}$')
-_REASON = re.compile(r'^[a-z][a-z-]{0,31}$')
-_DESTINATION = re.compile(r'^[a-z0-9.:*-]{1,260}$')
+IDENTIFIER_PATTERN = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+DIGEST_PATTERN = re.compile(r'^[0-9a-f]{64}$')
+REASON_PATTERN = re.compile(r'^[a-z][a-z-]{0,31}$')
+DESTINATION_PATTERN = re.compile(r'^[a-z0-9.:*-]{1,260}$')
+_IDENTIFIER = IDENTIFIER_PATTERN
+_DIGEST = DIGEST_PATTERN
+_REASON = REASON_PATTERN
+_DESTINATION = DESTINATION_PATTERN
 
 
 def _identifier(value, label):

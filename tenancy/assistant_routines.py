@@ -751,7 +751,7 @@ def run_claimed(taken, model, now=None):
         AssistantRoutine.objects.filter(pk=routine.pk, run_count=taken.number).update(running_since=None)
 
 
-def _pause(routine, taken, reason):
+def pause_run(routine, taken, reason):
     composer = audit_sink.records()
     with transaction.atomic():
         locked = AssistantRoutine.objects.select_for_update().filter(pk=routine.pk, run_count=taken.number).first()
@@ -765,7 +765,10 @@ def _pause(routine, taken, reason):
     return 'paused'
 
 
-def _record(routine, taken, status, now, start=None, extra=None):
+_pause = pause_run
+
+
+def record_run(routine, taken, status, now, start=None, extra=None):
     """Record one run; `extra` holds further routine fields that the side of the kind records with it."""
     run = {'n': taken.number, 'at': now.isoformat(), 'status': status}
     if start is not None:
@@ -781,7 +784,10 @@ def _record(routine, taken, status, now, start=None, extra=None):
         locked.save(update_fields=[*fields, 'runs', 'updated_at'])
 
 
-def _conversation(routine, member):
+_record = record_run
+
+
+def ensure_conversation(routine, member):
     """The routine's conversation, created again when retention deleted it."""
     if routine.assistant == AssistantRoutine.Assistant.ADMIN:
         if routine.admin_conversation_id is not None:
@@ -796,6 +802,9 @@ def _conversation(routine, member):
     conversation = side.assistant.routine_conversation(member)
     AssistantRoutine.objects.filter(pk=routine.pk).update(**{side.ROUTINE_FIELD: conversation})
     return conversation.pk
+
+
+_conversation = ensure_conversation
 
 
 def _trim(routine, conversation_id):

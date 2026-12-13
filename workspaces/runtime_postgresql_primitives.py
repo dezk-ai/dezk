@@ -180,7 +180,7 @@ class ObservationConnectionBudget:
         if hasattr(self, 'lock'):
             self.close()
 
-class _BudgetedConnection(psycopg.Connection):
+class BudgetedConnection(psycopg.Connection):
     """Keep admission until libpq has closed, including failed context exit."""
 
     @classmethod
@@ -222,3 +222,6 @@ class _BudgetedConnection(psycopg.Connection):
     def __del__(self):
         if hasattr(self, 'pgconn'):
             self.close()
+
+
+_BudgetedConnection = BudgetedConnection

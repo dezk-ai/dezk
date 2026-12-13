@@ -160,7 +160,8 @@ class Loader(FilesystemLoader):
             raise ImproperlyConfigured("Web template deployment is unavailable.") from exc
 
 
-_RELEASE = re.compile(r"release-[0-9a-f]{32}\Z")
+RELEASE_PATTERN = re.compile(r"release-[0-9a-f]{32}\Z")
+_RELEASE = RELEASE_PATTERN
 _ASSET = re.compile(r"[A-Za-z0-9_./-]+\Z")
 _STATIC = re.compile(r"{%\s*static\s+(['\"])([^'\"]+)\1\s*%}")
 _request_release = ContextVar('web_release', default=None)

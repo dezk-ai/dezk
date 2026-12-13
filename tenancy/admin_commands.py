@@ -411,11 +411,14 @@ ROLES = tuple(value for _, value in _members(
     [(role, role) for role in ('member', 'security_admin', 'network_admin', 'company_admin', 'activity_viewer')],
     [(after, role, role) for added in _REGISTERED for after, role in added.get('ROLES', ())]))
 
-_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
+# Public extension seams for argument validation patterns.
+ID_PATTERN = re.compile(r'[A-Za-z0-9_-]{1,64}')
+_ID = ID_PATTERN
 _TOKEN = re.compile(r'[A-Za-z0-9_-]{20,256}')
 _MODEL_KEY = re.compile(r'[A-Za-z0-9][A-Za-z0-9:._/-]{0,127}')
 _EMAIL = re.compile(r'[^@\s]{1,64}@[A-Za-z0-9.-]{1,189}\.[A-Za-z]{2,63}')
-_UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+UUID_PATTERN = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+_UUID = UUID_PATTERN
 # One connector or plugin by name, or one skill or model by identifier.
 _ACCESS_TARGET = re.compile(r'connector:[A-Za-z0-9_-]{1,32}|plugin:[A-Za-z0-9_-]{1,64}|(skill|model):[0-9a-f]{8}-[0-9a-f]{4}-'
                             r'[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
@@ -444,11 +447,14 @@ def _kinds(member):
 R = Reason
 
 
-def _invalid(field=None, reason=Reason.NOT_ALLOWED_VALUE):
+def invalid_argument(field=None, reason=Reason.NOT_ALLOWED_VALUE):
     return AdminCommandError(Failure.INVALID_ARGUMENTS, field=field, reason=reason)
 
 
-def _object(value, required, optional=(), field=None):
+_invalid = invalid_argument
+
+
+def checked_object(value, required, optional=(), field=None):
     """A dict with every required key and no other than the optional ones.
     A missing key is named; an unknown key never is, because it is caller input."""
     if type(value) is not dict:
@@ -459,6 +465,9 @@ def _object(value, required, optional=(), field=None):
     if missing:
         raise _invalid(missing[0], R.MISSING)
     return value
+
+
+_object = checked_object
 
 
 def _list(value, field, most, least=0):
@@ -478,7 +487,7 @@ def _distinct(values, field):
     return values
 
 
-def _choice(value, choices, field):
+def checked_choice(value, choices, field):
     """One of a closed set of strings."""
     if type(value) is not str:
         raise _invalid(field, R.WRONG_TYPE)
@@ -487,7 +496,10 @@ def _choice(value, choices, field):
     return value
 
 
-def _prose(value, field, most):
+_choice = checked_choice
+
+
+def checked_prose(value, field, most):
     """Free text that must not be blank."""
     if type(value) is not str:
         raise _invalid(field, R.WRONG_TYPE)
@@ -496,6 +508,9 @@ def _prose(value, field, most):
     if len(value) > most:
         raise _invalid(field, R.TOO_LONG)
     return value.strip()
+
+
+_prose = checked_prose
 
 
 def _email(value, field='emails'):
@@ -512,7 +527,7 @@ def _email(value, field='emails'):
     return value
 
 
-def _text(value, pattern, field=None):
+def checked_text(value, pattern, field=None):
     if value is None:
         raise _invalid(field, R.MISSING)
     if type(value) is not str:
@@ -522,19 +537,28 @@ def _text(value, pattern, field=None):
     return value
 
 
-def _audience(value, field='audience'):
+_text = checked_text
+
+
+def checked_audience(value, field='audience'):
     """'everyone', or 1 to 64 distinct group identifiers, sorted."""
     if value == 'everyone':
         return value
     return sorted(_distinct([_text(item, _UUID, field) for item in _list(value, field, 64, 1)], field))
 
 
-def _int(value, field, least=0, most=2**63 - 1):
+_audience = checked_audience
+
+
+def checked_int(value, field, least=0, most=2**63 - 1):
     if type(value) is not int:
         raise _invalid(field, R.WRONG_TYPE)
     if not least <= value <= most:
         raise _invalid(field, R.OUT_OF_RANGE)
     return value
+
+
+_int = checked_int
 
 
 def _at_most(value, most):

@@ -21,9 +21,12 @@ EXPECTED_SETS = frozenset({
 EXPECTED_LINKS = frozenset({"lo", "tap0"})
 
 
-def _state(context):
+def namespace_state(context):
     checked_context(context, "Invalid hostname egress namespace context.")
     return {"owner": context["owner"], "generation": context["generation"]}
+
+
+_state = namespace_state
 
 
 def _json_command(*arguments):
@@ -35,7 +38,7 @@ def _json_command(*arguments):
     return value
 
 
-def _empty_sets(value):
+def empty_sets(value):
     if not isinstance(value, dict) or set(value) != {"nftables"}:
         raise ProviderDenied("Hostname egress nftables observation is invalid.")
     observed = set()
@@ -60,7 +63,10 @@ def _empty_sets(value):
         raise ProviderDenied("Hostname egress deny-default sets are incomplete.")
 
 
-def _closed_routes(value):
+_empty_sets = empty_sets
+
+
+def closed_routes(value):
     if not isinstance(value, list) or any(not isinstance(item, dict) for item in value):
         raise ProviderDenied("Hostname egress route observation is invalid.")
     for route in value:
@@ -68,12 +74,18 @@ def _closed_routes(value):
             raise ProviderDenied("Hostname egress namespace has an unapproved uplink.")
 
 
-def _closed_links(value):
+_closed_routes = closed_routes
+
+
+def closed_links(value):
     if not isinstance(value, list) or any(not isinstance(item, dict) for item in value):
         raise ProviderDenied("Hostname egress link observation is invalid.")
     names = {item.get("ifname") for item in value}
     if names != EXPECTED_LINKS or None in names:
         raise ProviderDenied("Hostname egress namespace has an unapproved interface.")
+
+
+_closed_links = closed_links
 
 
 def observe_namespace_denial(context):

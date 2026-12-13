@@ -140,12 +140,18 @@ def _token_digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _encode(payload):
+def encode_cursor(payload):
     return base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b'=').decode()
 
 
-def _decode(cursor):
+_encode = encode_cursor
+
+
+def decode_cursor(cursor):
     return json.loads(base64.urlsafe_b64decode(cursor + '=' * (-len(cursor) % 4)))
+
+
+_decode = decode_cursor
 
 
 def _cursor(after):
@@ -179,9 +185,12 @@ def _member_row(row):
             'role_revision': row.role_revision, 'status': row.status}
 
 
-def _visible_members(organization_id):
+def visible_members(organization_id):
     return Membership.objects.filter(organization_id=organization_id).exclude(
         status__in=HIDDEN_STATUSES).select_related('user').prefetch_related('role_assignments')
+
+
+_visible_members = visible_members
 
 
 def _pending_invitations(organization_id, now):
@@ -305,11 +314,14 @@ def _read(member, call, now):
     raise AdminCommandError(Failure.UNKNOWN_OPERATION)
 
 
-def _audience_view(organization_id, audience):
+def audience_view(organization_id, audience):
     from .teams import team_names
     if audience == 'everyone':
         return {'audience': 'everyone', 'audience_names': ['Everyone']}
     return {'audience': sorted(audience), 'audience_names': team_names(organization_id, audience)}
+
+
+_audience_view = audience_view
 
 
 def _connector_rows(organization):
@@ -464,12 +476,15 @@ def _network_candidate(member, organization, call):
     return document, fields, result, confirm_token(result), where, before, after
 
 
-def _uuid(value):
+def is_uuid(value):
     try:
         UUID(value)
     except (TypeError, ValueError):
         return False
     return True
+
+
+_uuid = is_uuid
 
 
 def _invitation_state(organization_id, emails, now):
@@ -484,17 +499,23 @@ def _invitation_state(organization_id, emails, now):
     return digest({'emails': emails, 'new': True})
 
 
-def _expected(current, call):
+def expected_revision(current, call):
     if call.arguments['expected_revision'] != current:
         raise AdminCommandError(Failure.STALE_REVISION)
 
 
-def _expected_price(current, call):
+_expected = expected_revision
+
+
+def expected_price_revision(current, call):
     """A revision of the company prices, where 0 and an absent value both mean "none yet"
     (``tenancy.company_prices.same_revision``), as inspect gives 0 and the tool schema says to use 0."""
     from .company_prices import same_revision
     if not same_revision(call.arguments['expected_revision'], current):
         raise AdminCommandError(Failure.STALE_REVISION)
+
+
+_expected_price = expected_price_revision
 
 
 def _bind(member, call, now):
@@ -770,13 +791,16 @@ def _receipt(proposal, now):
             'expires_at': proposal.expires_at.isoformat(), 'outcome': proposal.outcome}
 
 
-def _owned(member, token, *, lock=False):
+def owned_proposal(member, token, *, lock=False):
     rows = AdminProposal.objects.select_for_update() if lock else AdminProposal.objects
     proposal = rows.filter(token_sha256=_token_digest(token), organization_id=member.organization_id,
                            membership=member).first()
     if proposal is None:
         raise AdminCommandError(Failure.NOT_FOUND)
     return proposal
+
+
+_owned = owned_proposal
 
 
 def access_summary(principal):

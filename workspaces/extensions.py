@@ -660,12 +660,15 @@ def check_required(kind, entries):
     return entries
 
 
-def _edition(environment):
+def resolve_edition(environment):
     # The tree's edition when the caller names none; the edition that ``environment`` selects otherwise.
     if environment is None:
         from .edition import own_edition
         return own_edition()
     return selected_edition(environment)
+
+
+_edition = resolve_edition
 
 
 @functools.cache
