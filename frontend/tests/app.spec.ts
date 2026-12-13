@@ -6260,6 +6260,27 @@ test('ADR 0178 the rail names the company, its footer shows the live state, and 
   await dialog.getByRole('combobox').press('Enter');
   await expect(dialog).toBeHidden();
   await expect(page.locator('#connectors')).toBeVisible();
+  // Selecting an already-open destination in Go to keeps it open instead of toggling it closed.
+  await page.keyboard.press('Control+k');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('combobox').fill('conn');
+  await dialog.getByRole('combobox').press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#connectors')).toBeVisible();
+  // Same idempotency for the Files strip button in Go to.
+  await page.keyboard.press('Control+k');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('combobox').fill('files');
+  await dialog.getByRole('combobox').press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#navigation-rail')).toHaveAttribute('data-view', 'files');
+  await page.keyboard.press('Control+k');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('combobox').fill('files');
+  await dialog.getByRole('combobox').press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#navigation-rail')).toHaveAttribute('data-view', 'files');
+  await expect(page.locator('html')).not.toHaveAttribute('data-rail-list', 'closed');
 });
 
 // Go To includes exact allowed company tabs even before their parent page opens.
