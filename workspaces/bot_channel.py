@@ -14,7 +14,13 @@ import sys
 import threading
 from uuid import uuid4
 
-from guest.hermes.protocol import single_tool_search_call
+from guest.hermes.protocol import (
+    DELEGATE_TASK_HOST_TOOLS_DECLARATION, build_delegate_tool_frame, build_tool_call, single_tool_search_call,
+)
+from guest.hermes.tool_frames import (
+    CONTEXT_EXPORT, NOTES_EXPORT, PARENT_TASK, TURN_CLOSE, FrameDenied, build_tool_cancel, build_tool_run,
+    validate_context_exported, validate_notes_exported, validate_tool_catalog, validate_tool_result,
+)
 
 from .denials import DiagnosticDenied
 from .errors import ProviderDenied
@@ -149,24 +155,64 @@ def turn_web_tools(broker):
     return table() if callable(table) else ()
 
 
-async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SECONDS, attach=None):
-    """Serve one admitted turn across bounded sequential model v2 rounds.
+def _loads_unique_json(raw, *, duplicate_message, error_message):
+    """Parse one JSON frame rejecting duplicate object keys and NaN/Infinity constants."""
+    def unique(pairs):
+        result = {}
+        for key, item in pairs:
+            if key in result:
+                raise ValueError(duplicate_message)
+            result[key] = item
+        return result
 
-    ADR 0243: with ``attach``, the turn starts with no guest. ``reader`` and
-    ``writer`` stay None until the first guest tool awaits ``attach()``.
-    """
-    turn_deadline = asyncio.get_running_loop().time() + turn_seconds
-    copies = copy_steps()
-    channel_active = asyncio.get_running_loop().time()  # The last frame either way.
-    observation_binding = None
-    final_observation = False
-    last_observation_sequence = None
-    terminal_outcome = None
-    pending_bytes = bytearray()
-    # ADR 0230: the latest round of each delegated child that awaits tool results.
-    child_lanes = {}
-    async def send(value, *, maximum=MAX_FRAME_BYTES):
-        nonlocal channel_active
+    try:
+        return json.loads(raw, object_pairs_hook=unique,
+                          parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+    except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
+        raise ProviderDenied(error_message) from exc
+
+
+async def _ignore_event(_event):
+    return None
+
+
+class _TurnV2Session:
+    """Mutable state and wire/loop driver for one model v2 turn."""
+
+    def __init__(self, reader, writer, broker, channel, *, turn_seconds, attach):
+        self.reader = reader
+        self.writer = writer
+        self.broker = broker
+        self.channel = channel
+        self.attach = attach
+        loop = asyncio.get_running_loop()
+        self.turn_deadline = loop.time() + turn_seconds
+        self.copies = copy_steps()
+        self.channel_active = loop.time()  # The last frame either way.
+        self.observation_binding = None
+        self.final_observation = False
+        self.last_observation_sequence = None
+        self.terminal_outcome = None
+        self.pending_bytes = bytearray()
+        # ADR 0230: the latest round of each delegated child that awaits tool results.
+        self.child_lanes = {}
+        self.turn = None
+        self.round_state = {}
+        # Concurrent delegated subtasks overlap provider and host tool I/O, while serializing
+        # frames over the single guest vsock stream.
+        self.guest_lock = asyncio.Lock()
+        self.catalog = None
+        self.tools = None
+        self.context_stale = False
+        self.attach_task = None
+        self.guest_ready = False
+        self.host_called = None
+
+    # --- Wire framing & observations ---
+
+    async def send(self, value, *, maximum=None):
+        if maximum is None:
+            maximum = MAX_FRAME_BYTES
         try:
             raw = json.dumps(value, sort_keys=True, separators=(',', ':'),
                              ensure_ascii=False, allow_nan=False).encode('utf-8')
@@ -175,69 +221,77 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
         if not raw or len(raw) > maximum:
             raise ProviderDenied('Guest response frame exceeded limit.')
         try:
-            writer.write(raw + b'\n')
-            await asyncio.wait_for(writer.drain(), 2)
+            self.writer.write(raw + b'\n')
+            await asyncio.wait_for(self.writer.drain(), 2)
         except ConnectionError as exc:
             # One closed line for a lost channel; it holds no frame content.
-            quiet = asyncio.get_running_loop().time() - channel_active
-            print(f'guest-channel-lost: {type(exc).__name__} quiet_seconds={quiet:.0f} peer_closed={reader.at_eof()}',
-                  file=sys.stderr, flush=True)
+            quiet = asyncio.get_running_loop().time() - self.channel_active
+            print(
+                f'guest-channel-lost: {type(exc).__name__} quiet_seconds={quiet:.0f} '
+                f'peer_closed={self.reader.at_eof()}',
+                file=sys.stderr, flush=True,
+            )
             raise ProviderDenied('The computer connection was lost.') from exc
-        channel_active = asyncio.get_running_loop().time()
+        self.channel_active = asyncio.get_running_loop().time()
 
-    async def read_frame(maximum=MAX_FRAME_BYTES):
-        nonlocal channel_active
+    async def read_frame(self, maximum=None):
+        if maximum is None:
+            maximum = MAX_FRAME_BYTES
         while True:
-            newline = pending_bytes.find(b'\n')
+            newline = self.pending_bytes.find(b'\n')
             if newline >= 0:
-                raw = bytes(pending_bytes[:newline])
-                del pending_bytes[:newline + 1]
+                raw = bytes(self.pending_bytes[:newline])
+                del self.pending_bytes[:newline + 1]
                 if len(raw) > maximum:
                     raise ProviderDenied('Guest request framing denied.')
                 return raw
-            if len(pending_bytes) > maximum:
+            if len(self.pending_bytes) > maximum:
                 raise ProviderDenied('Guest request framing denied.')
-            remaining = turn_deadline - asyncio.get_running_loop().time()
+            remaining = self.turn_deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
                 raise ProviderDenied('Guest turn deadline expired.')
             try:
                 chunk = await asyncio.wait_for(
-                    reader.read(min(65536 if maximum > MAX_FRAME_BYTES else 4096,
-                                    maximum + 1 - len(pending_bytes))),
+                    self.reader.read(min(65536 if maximum > MAX_FRAME_BYTES else 4096,
+                                         maximum + 1 - len(self.pending_bytes))),
                     min(AUTHORITY_CHECK_SECONDS, remaining))
             except TimeoutError:
-                broker.check(channel)
+                self.broker.check(self.channel)
                 continue
             if not chunk:
                 raise ProviderDenied('Guest disconnected before the next request.')
-            pending_bytes.extend(chunk)
-            channel_active = asyncio.get_running_loop().time()
+            self.pending_bytes.extend(chunk)
+            self.channel_active = asyncio.get_running_loop().time()
 
-    async def receive():
-        value = decode_v2(await read_frame())
+    async def receive(self):
+        value = decode_v2(await self.read_frame())
         copying = (value.get('operation') == 'tool.call'
-                   and (copy_tool(_called_tool(value), copies) or value.get('result_files') == 1))
+                   and (copy_tool(_called_tool(value), self.copies) or value.get('result_files') == 1))
         # ADR 0243: a runner sends its catalog right after the acknowledgement, so the two can coalesce.
         ready = value.get('operation') == 'catalog.ready'
-        if value.get('operation') != 'model.observation' and pending_bytes and not copying and not ready:
+        if value.get('operation') != 'model.observation' and self.pending_bytes and not copying and not ready:
             raise ProviderDenied('Guest request framing denied.')
         return value
 
-    async def receive_copy(request, shape=None):
+    async def receive_request(self):
+        """Consume identity-free guest observations before the next request."""
+        while True:
+            value = await self.receive()
+            if value.get('operation') != 'model.observation':
+                return value
+            if self.observation_binding is None:
+                raise ProviderDenied('Guest observations are unavailable.')
+            self.last_observation_sequence = self.broker.record_observation(
+                self.observation_binding, value)
+
+    # --- Streaming file & result-file transfers ---
+
+    async def receive_copy(self, request, shape=None):
         """Read and validate one guest copy frame for ``request`` using default or supplied ``shape``."""
-        raw = await read_frame(6_000_000)
-        def unique(pairs):
-            result = {}
-            for key, item in pairs:
-                if key in result:
-                    raise ValueError('Duplicate copy field.')
-                result[key] = item
-            return result
-        try:
-            value = json.loads(raw, object_pairs_hook=unique,
-                               parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
-        except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
-            raise ProviderDenied('Invalid guest copy frame.') from exc
+        raw = await self.read_frame(6_000_000)
+        value = _loads_unique_json(
+            raw, duplicate_message='Duplicate copy field.', error_message='Invalid guest copy frame.',
+        )
         prefix, stages, fields_of = shape or ('tool.copy.', COPY_STAGES, _copy_fields)
         if (type(value) is not dict or value.get('operation') not in tuple(prefix + stage for stage in stages)
                 or value.get('schema') != 1
@@ -251,21 +305,12 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             raise ProviderDenied('Invalid guest copy frame.')
         return ('source-error' if stage == 'error' and shape is None else stage), {key: value[key] for key in fields}
 
-    async def receive_room_skill(request):
+    async def receive_room_skill(self, request):
         """ADR 0292: one guest frame of a room.skill.run, read with the copy frame bound."""
-        raw = await read_frame(6_000_000)
-        def unique(pairs):
-            result = {}
-            for key, item in pairs:
-                if key in result:
-                    raise ValueError('Duplicate room skill field.')
-                result[key] = item
-            return result
-        try:
-            value = json.loads(raw, object_pairs_hook=unique,
-                               parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
-        except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
-            raise ProviderDenied('Invalid guest room skill frame.') from exc
+        raw = await self.read_frame(6_000_000)
+        value = _loads_unique_json(
+            raw, duplicate_message='Duplicate room skill field.', error_message='Invalid guest room skill frame.',
+        )
         prefix = 'tool.room_skill.'
         stage = value.get('operation', '')[len(prefix):] if type(value) is dict and type(
             value.get('operation')) is str and value['operation'].startswith(prefix) else None
@@ -277,9 +322,9 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             raise ProviderDenied('Invalid guest room skill frame.')
         return stage, {key: value[key] for key in ROOM_SKILL_FRAMES[stage]}
 
-    async def receive_result_file(request, transfer):
+    async def receive_result_file(self, request, transfer):
         """One guest frame of a host-offered result file (ADR 0129)."""
-        raw = await read_frame()
+        raw = await self.read_frame()
         try:
             value = json.loads(raw)
         except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
@@ -301,7 +346,7 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             raise ProviderDenied('Invalid guest result file frame.')
         return stage, value
 
-    async def offer_result_file(request, result_file):
+    async def offer_result_file(self, request, result_file):
         """Offer a truncated read's whole result to the guest as a workspace
         file; the guest pulls it in pieces. Returns the relative path the
         guest saved it at, or False when it did not."""
@@ -310,11 +355,11 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
         transfer = str(uuid4())
         common = {'schema': 1, 'request': request['request'], 'round': request['round'],
                   'call_id': request['call_id']}
-        await send({'operation': 'tool.result_file.offer', **common, 'transfer': transfer, 'name': name,
-                    'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
+        await self.send({'operation': 'tool.result_file.offer', **common, 'transfer': transfer, 'name': name,
+                         'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
         sent = 0
         while True:
-            stage, frame = await receive_result_file(request, transfer)
+            stage, frame = await self.receive_result_file(request, transfer)
             if stage == 'error':
                 return False
             if stage == 'finish':
@@ -325,23 +370,66 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
                 raise ProviderDenied('Invalid guest result file chunk.')
             piece = data[offset:offset + limit]
             sent = offset + len(piece)
-            await send({'operation': 'tool.result_file.data', **common, 'transfer': transfer, 'offset': offset,
-                        'data': base64.b64encode(piece).decode('ascii'),
-                        'sha256': hashlib.sha256(piece).hexdigest(), 'eof': sent == len(data)},
-                       maximum=2 * RESULT_FILE_CHUNK)
+            await self.send({'operation': 'tool.result_file.data', **common, 'transfer': transfer, 'offset': offset,
+                             'data': base64.b64encode(piece).decode('ascii'),
+                             'sha256': hashlib.sha256(piece).hexdigest(), 'eof': sent == len(data)},
+                            maximum=2 * RESULT_FILE_CHUNK)
 
-    async def serve_delegated(frame, emit=None):
+    async def _stream_room_skill(self, target, request):
+        # ADR 0292: the guest pulls the helper and the files, runs the helper, and streams the
+        # changed files back; the host answers each step, then sends the run's summary as the result.
+        request_id, round_number = request['request'], request['round']
+        while True:
+            stage, payload = await self.receive_room_skill(request)
+            result = target.room_skill_step(self.channel, request, stage, payload)
+            if result['final']:
+                break
+            operation = ('meta' if stage == 'begin' else 'data' if stage == 'chunk' else 'ack')
+            await self.send({'operation': 'tool.room_skill.' + operation, 'schema': 1,
+                             'request': request_id, 'round': round_number, 'call_id': request['call_id'],
+                             **{key: value for key, value in result.items() if key != 'final'}},
+                            maximum=6_000_000 if stage == 'chunk' else MAX_FRAME_BYTES)
+
+    async def _stream_copy(self, target, request, called, kind):
+        request_id, round_number = request['request'], request['round']
+        while True:
+            stage, payload = await self.receive_copy(request)
+            result = (target.file_show_step(self.channel, request, stage, payload)
+                      if called in ('file.show', 'vision_analyze')
+                      else target.guest_file_step(self.channel, request, stage, payload, kind))
+            if result['final']:
+                break
+            await self.send({'operation': 'tool.copy.ack', 'schema': 1,
+                             'request': request_id, 'round': round_number,
+                             'call_id': request['call_id'],
+                             'transfer': payload['transfer'],
+                             'next_offset': result['next_offset']})
+
+    # --- Host & delegated tool serving ---
+
+    async def _emit_tool_result(self, event, request_id, round_number, declared_tools,
+                                observed_call_ids, observed_calls, resolved_call_ids, emit=None):
+        validate_host_event(
+            event, declared_tools=declared_tools, observed_call_ids=observed_call_ids,
+            observed_calls=observed_calls, resolved_call_ids=resolved_call_ids)
+        if (event.get('type') != 'tool_result' or event.get('request') != request_id
+                or event.get('round') != round_number):
+            raise ProviderDenied('Tool result conflicts with guest round.')
+        resolved_call_ids.append(event['result']['tool_call_id'])
+        await (emit or self.send)(event)
+
+    async def serve_delegated(self, frame, emit=None):
         """ADR 0230: one child round, under its own request and round."""
         inner = frame.get('respond') if isinstance(frame.get('respond'), dict) else {}
         child_request, child_round = inner.get('request'), inner.get('round')
         child_tools = list(inner.get('tools', [])) if isinstance(inner.get('tools'), list) else []
         child_bytes, child_calls, child_resolved = 0, [], []
         key = (frame.get('call_id'), frame.get('task'))
-        child_lanes.pop(key, None)
+        self.child_lanes.pop(key, None)
 
         def child_declared():
             # Slice 9b: the child broker's own host table is declared too, as for the parent.
-            state = (getattr(broker, '_delegations', None) or {}).get(key) or {}
+            state = (getattr(self.broker, '_delegations', None) or {}).get(key) or {}
             return round_declared(child_tools, state.get('broker'))
 
         async def deliver_child(event):
@@ -360,9 +448,9 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             elif event['type'] == 'tool_result':
                 # Slice 9b: a host-executed result for one of this child round's calls.
                 child_resolved.append(event['result']['tool_call_id'])
-            await (emit or send)(event)
+            await (emit or self.send)(event)
 
-        terminal = await broker.respond_delegated(channel, frame, deliver=deliver_child)
+        terminal = await self.broker.respond_delegated(self.channel, frame, deliver=deliver_child)
         if (not isinstance(terminal, dict) or terminal.get('type') != 'terminal'
                 or terminal.get('request') != child_request or terminal.get('round') != child_round):
             raise ProviderDenied('Model terminal conflicts with delegated round.')
@@ -370,86 +458,60 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
         if (terminal['outcome'] in ('tool_results_required', 'round_limit')) != bool(child_calls):
             raise ProviderDenied('Model terminal conflicts with observed calls.')
         if terminal['outcome'] == 'tool_results_required':
-            child_lanes[key] = {'request': child_request, 'round': child_round, 'tools': child_declared(),
-                                'calls': child_calls, 'resolved': child_resolved}
-        await (emit or send)(terminal)
+            self.child_lanes[key] = {'request': child_request, 'round': child_round, 'tools': child_declared(),
+                                     'calls': child_calls, 'resolved': child_resolved}
+        await (emit or self.send)(terminal)
 
-    async def serve_delegated_tool(frame, emit=None):
+    async def serve_delegated_tool(self, frame, emit=None):
         """ADR 0230: one child's host tool call, served by the child's broker
         under the child's latest round; its result goes to that child only."""
-        target = broker.delegated_tool_broker(channel, frame)
-        lane = child_lanes.get((frame['call_id'], frame['task']))
+        target = self.broker.delegated_tool_broker(self.channel, frame)
+        lane = self.child_lanes.get((frame['call_id'], frame['task']))
         inner = frame['call']
         if lane is None or inner['request'] != lane['request'] or inner['round'] != lane['round']:
             raise ProviderDenied('Tool call conflicts with delegated round.')
-        await serve_tool_call(target, inner, lane['tools'], [item[0] for item in lane['calls']],
-                              lane['calls'], lane['resolved'], emit=emit)
+        await self.serve_tool_call(target, inner, lane['tools'], [item[0] for item in lane['calls']],
+                                   lane['calls'], lane['resolved'], emit=emit)
 
-    async def serve_tool_call(target, request, declared_tools, observed_call_ids, observed_calls,
+    async def serve_tool_call(self, target, request, declared_tools, observed_call_ids, observed_calls,
                               resolved_call_ids, emit=None):
         """Serve one guest-called host tool of ``target``'s latest round (the turn's broker, or a
         delegated child's broker under ADR 0230 slice 9b) and send its result."""
         request_id, round_number = request['request'], request['round']
         called = _called_tool(request)
-        kind, frames = copies.get(called, (None, None))
+        kind, frames = self.copies.get(called, (None, None))
         copy_call = called in ('file.show', 'vision_analyze') or kind is not None and frames is None
         if called == 'room.skill.run':
-            # ADR 0292: the guest pulls the helper and the files, runs the helper, and streams the
-            # changed files back; the host answers each step, then sends the run's summary as the result.
-            while True:
-                stage, payload = await receive_room_skill(request)
-                result = target.room_skill_step(channel, request, stage, payload)
-                if result['final']:
-                    break
-                operation = ('meta' if stage == 'begin' else 'data' if stage == 'chunk' else 'ack')
-                await send({'operation': 'tool.room_skill.' + operation, 'schema': 1,
-                            'request': request_id, 'round': round_number, 'call_id': request['call_id'],
-                            **{key: value for key, value in result.items() if key != 'final'}},
-                           maximum=6_000_000 if stage == 'chunk' else MAX_FRAME_BYTES)
+            await self._stream_room_skill(target, request)
         if copy_call:
-            while True:
-                stage, payload = await receive_copy(request)
-                result = (target.file_show_step(channel, request, stage, payload) if called in ('file.show', 'vision_analyze')
-                          else target.guest_file_step(channel, request, stage, payload, kind))
-                if result['final']:
-                    break
-                await send({'operation': 'tool.copy.ack', 'schema': 1,
-                            'request': request_id, 'round': round_number,
-                            'call_id': request['call_id'],
-                            'transfer': payload['transfer'],
-                            'next_offset': result['next_offset']})
+            await self._stream_copy(target, request, called, kind)
         if kind is not None and not copy_call:
             # Tool step with a custom frame loop; drive it until the broker step returns final.
-            await frames(request, receive=lambda shape: receive_copy(request, shape),
-                         step=lambda stage, payload: target.guest_file_step(channel, request, stage, payload, kind),
-                         send=send, frame_bytes=MAX_FRAME_BYTES)
+            await frames(request, receive=lambda shape: self.receive_copy(request, shape),
+                         step=lambda stage, payload: target.guest_file_step(self.channel, request, stage, payload, kind),
+                         send=self.send, frame_bytes=MAX_FRAME_BYTES)
         stage_call = getattr(target, 'stage_tool_call', None)
         if request.get('result_files') == 1 and callable(stage_call):
-            staged = stage_call(channel, request)
+            staged = stage_call(self.channel, request)
             if staged.get('type') == 'tool_result':
                 event = staged  # a replayed durable result
             else:
-                saved = (await offer_result_file(request, staged['result_file'])
+                saved = (await self.offer_result_file(request, staged['result_file'])
                          if staged.get('result_file') is not None else None)
-                event = target.finish_tool_call(channel, request, staged, saved)
+                event = target.finish_tool_call(self.channel, request, staged, saved)
         else:
-            event = target.call_tool(channel, request)
-        validate_host_event(
-            event, declared_tools=declared_tools, observed_call_ids=observed_call_ids,
-            observed_calls=observed_calls, resolved_call_ids=resolved_call_ids)
-        if (event.get('type') != 'tool_result' or event.get('request') != request_id
-                or event.get('round') != round_number):
-            raise ProviderDenied('Tool result conflicts with guest round.')
-        resolved_call_ids.append(event['result']['tool_call_id'])
-        await (emit or send)(event)
+            event = target.call_tool(self.channel, request)
+        await self._emit_tool_result(
+            event, request_id, round_number, declared_tools,
+            observed_call_ids, observed_calls, resolved_call_ids, emit=emit)
 
-    async def serve_host_read_batch(target, frames, declared_tools, observed_call_ids, observed_calls,
+    async def serve_host_read_batch(self, target, frames, declared_tools, observed_call_ids, observed_calls,
                                     resolved_call_ids, emit=None, limit=None):
         """Prepare a batch of read-only host tools serially, execute their RPCs concurrently with
         shielded thread ownership on cancellation/error, and commit durable results in call order.
         A mixed read batch passes its own limit, which its other read calls share."""
         from .bot_turn_loop import MAX_CONCURRENT_READ_CALLS
-        prepared = [(frame, target.prepare_tool_call(channel, frame)) for frame in frames]
+        prepared = [(frame, target.prepare_tool_call(self.channel, frame)) for frame in frames]
         cancelled = threading.Event()
         limit = asyncio.Semaphore(MAX_CONCURRENT_READ_CALLS) if limit is None else limit
         works = []
@@ -485,452 +547,440 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
             if item.get('type') == 'tool_result':
                 event = item
             else:
-                event = target.commit_prepared_tool_call(channel, frame, item, executed_by_index[idx])
-            validate_host_event(
-                event, declared_tools=declared_tools, observed_call_ids=observed_call_ids,
-                observed_calls=observed_calls, resolved_call_ids=resolved_call_ids)
-            if (event.get('type') != 'tool_result' or event.get('request') != request_id
-                    or event.get('round') != round_number):
-                raise ProviderDenied('Tool result conflicts with guest round.')
-            resolved_call_ids.append(event['result']['tool_call_id'])
-            await (emit or send)(event)
+                event = target.commit_prepared_tool_call(self.channel, frame, item, executed_by_index[idx])
+            await self._emit_tool_result(
+                event, request_id, round_number, declared_tools,
+                observed_call_ids, observed_calls, resolved_call_ids, emit=emit)
 
-    async def receive_request():
-        """Consume identity-free guest observations before the next request."""
-        nonlocal last_observation_sequence
-        while True:
-            value = await receive()
-            if value.get('operation') != 'model.observation':
-                return value
-            if observation_binding is None:
-                raise ProviderDenied('Guest observations are unavailable.')
-            last_observation_sequence = broker.record_observation(
-                observation_binding, value)
+    # --- Guest handshake, deferred attach, keepalive & teardown ---
 
-    async def drive_turn(turn):
-        """ADR 0243: the host runs the loop; the guest runs one tool at a time."""
-        nonlocal final_observation, last_observation_sequence
-        from guest.hermes.protocol import (
-            DELEGATE_TASK_HOST_TOOLS_DECLARATION, build_delegate_tool_frame, build_tool_call,
-        )
-        from guest.hermes.tool_frames import (
-            CONTEXT_EXPORT, NOTES_EXPORT, PARENT_TASK, FrameDenied, TURN_CLOSE, build_tool_cancel,
-            validate_context_exported, validate_notes_exported, build_tool_run, validate_tool_catalog, validate_tool_result,
-        )
-        from .bot_turn_loop import TurnLoop
-
-        nonlocal reader, writer
-        round_state = {}
-        # Concurrent delegated subtasks overlap provider and host tool I/O, while serializing
-        # frames over the single guest vsock stream.
-        guest_lock = asyncio.Lock()
-
-        async def guest_catalog():
-            try:
-                return validate_tool_catalog(await receive_request())
-            except FrameDenied:
-                raise ProviderDenied('The computer sent an invalid tool catalog.') from None
-
-        # A per-turn surface is not in the image's table, so that turn starts its computer now.
-        due = getattr(broker, 'notes_import_due', None)
-        table = getattr(broker, 'turn_table', None)
-        catalog = None if attach is None else table() if callable(table) else getattr(broker, 'deferred_catalog', None)
-        if catalog is not None and (callable(due) and due() or any(
-                turn.get(name) for name in ('plugins',))):
-            catalog = None
-        if attach is not None and catalog is None:
-            reader, writer = await attach()
-            await open_guest(turn)
-        if catalog is None:
-            catalog = await guest_catalog()
-        broker.guest_absent = writer is None
-        context_stale = writer is not None and getattr(broker, 'runner_context', False)
-        # The broker checks this table each round, as it checks a guest's request.
-        tools = catalog['tools']
-
-        attach_task = None
-        guest_ready = writer is not None
-
-        async def _attach_guest():
-            nonlocal reader, writer, guest_ready
-            reader, writer = await attach()
-            broker.guest_absent = False
-            await open_guest(turn)
-            guest = await guest_catalog()
-            from .image_tool_catalog import image_tools, table_difference
-            difference = table_difference(catalog['tools'], guest['tools'])
-            if image_tools(guest['tools']) != image_tools(catalog['tools']):
-                print(f'catalog-image-tools-differ: {json.dumps(difference)}', file=sys.stderr, flush=True)
-                raise ProviderDenied('The computer sent a different tool catalog.')
-            if guest['sha256'] != catalog['sha256']:
-                print(f'catalog-per-turn-tools-differ: {json.dumps(difference)}', file=sys.stderr, flush=True)
-            # A tool only this computer has, such as a local MCP tool, joins the later rounds.
-            known = {tool['function']['name'] for tool in tools}
-            tools.extend(tool for tool in guest['tools'] if tool['function']['name'] not in known)
-            guest_ready = True
-
-        async def ensure_guest():
-            """Start the deferred computer once. Concurrent callers share one attach task and
-            wait until open_guest and guest_catalog finish before running any tool."""
-            nonlocal attach_task
-            if guest_ready:
-                return
-            if attach_task is None:
-                attach_task = asyncio.create_task(_attach_guest())
-            await asyncio.shield(attach_task)
-
-        broker.ensure_guest = ensure_guest
-
-        async def keep_alive():
-            """One round trip on a quiet guest channel. A failed one only logs; the next guest
-            tool reports a lost channel as before."""
-            await send(CONTEXT_EXPORT)
-            try:
-                value = validate_context_exported(await asyncio.wait_for(receive_request(), CONTEXT_EXPORT_SECONDS))
-                if getattr(broker, 'runner_context', False):
-                    broker.context_saved(channel, value)
-            except (FrameDenied, ProviderDenied, TimeoutError) as exc:
-                print(f'guest-keepalive-lost: {type(exc).__name__}: {str(exc)[:120]}', file=sys.stderr, flush=True)
-
-        async def respond(request, deliver):
-            if context_stale:
-                await save_context()
-            elif guest_ready and asyncio.get_running_loop().time() - channel_active > GUEST_KEEPALIVE_SECONDS:
-                await keep_alive()
-            declared = round_declared(request['tools'], broker)
-            calls, resolved = [], []
-            state = {'answer_bytes': 0}
-
-            async def checked(event):
-                if (not isinstance(event, dict) or event.get('type') == 'terminal'
-                        or event.get('request') != request['request'] or event.get('round') != request['round']):
-                    raise ProviderDenied('Model event conflicts with its round.')
-                validate_host_event(event, declared_tools=declared, answer_bytes=state['answer_bytes'],
-                                    observed_call_ids=[item[0] for item in calls], observed_calls=calls,
-                                    resolved_call_ids=resolved, answer_limit=request['answer_bytes'])
-                if event['type'] == 'text':
-                    state['answer_bytes'] += len(event['text'].encode('utf-8'))
-                elif event['type'] == 'tool_call':
-                    calls.append((event['call']['id'], event['call']['name']))
-                elif event['type'] == 'tool_result':
-                    resolved.append(event['result']['tool_call_id'])
-                await deliver(event)
-
-            terminal = await broker.respond_v2(channel, request, deliver=checked)
-            if (not isinstance(terminal, dict) or terminal.get('type') != 'terminal'
-                    or terminal.get('request') != request['request'] or terminal.get('round') != request['round']):
-                raise ProviderDenied('Model terminal conflicts with its round.')
-            validate_host_event(terminal)
-            # The broker's bound limit, not a frame value: the host counts the turn's rounds.
-            outcome, limit = terminal['outcome'], broker.round_limit
-            if ((outcome == 'tool_results_required' and (not calls or request['round'] == limit))
-                    or (outcome == 'continuation_required' and request['round'] == limit)
-                    or (outcome == 'round_limit' and (request['round'] != limit or not calls))
-                    or (outcome not in ('tool_results_required', 'round_limit') and calls)):
-                raise ProviderDenied('Model terminal conflicts with observed calls.')
-            round_state.update(request=request['request'], declared=declared, calls=calls, resolved=resolved)
-            return terminal
-
-        async def save_context():
-            """ADR 0243 section 6: a copy for the next turn, before a round can finish the turn. A
-            lost copy only starts a computer."""
-            nonlocal context_stale
-            context_stale = False
-            await send(CONTEXT_EXPORT)
-            try:
-                value = await asyncio.wait_for(receive_request(), CONTEXT_EXPORT_SECONDS)
-                broker.context_saved(channel, validate_context_exported(value))
-            except (FrameDenied, ProviderDenied, TimeoutError) as exc:
-                print(f'context-copy-lost: {type(exc).__name__}: {str(exc)[:120]}', file=sys.stderr, flush=True)
-
-        def _invoke_host_web_tool(call, cancelled):
-            if cancelled.is_set():
-                return ''
-            fn = broker.host_web_tool
-            if 'cancelled' in inspect.signature(fn).parameters:
-                return fn(channel, call, cancelled=cancelled)
-            return fn(channel, call)
-
-        async def run_guest_tool(call, round_number, task_id=PARENT_TASK, delegation=None):
-            nonlocal context_stale
-            # ADR 0259: the host runs the web tools, so a search starts no computer.
-            # Retain ownership of any submitted worker thread through completion on failure or
-            # cancellation so no RPC or source publication outlives a failed concurrent batch.
-            if call['name'] in turn_web_tools(broker):
-                cancelled = threading.Event()
-                work = asyncio.ensure_future(asyncio.to_thread(_invoke_host_web_tool, call, cancelled))
-                try:
-                    return await asyncio.shield(work)
-                except BaseException:
-                    cancelled.set()
-                    while not work.done():
-                        try:
-                            await asyncio.shield(work)
-                        except BaseException:
-                            if work.done():
-                                break
-                    raise
-            async with guest_lock:
-                await ensure_guest()
-                context_stale = getattr(broker, 'runner_context', False)
-                await send(build_tool_run(call['id'], call['name'], call['arguments'], round_number=round_number,
-                                          task_id=task_id))
-                try:
-                    return await tool_outcome(call, round_number, delegation)
-                except ProviderDenied:
-                    # The turn deadline, a stop, or a lost authority: stop the call, then fail the turn.
-                    # The turn ends either way, so a failed send changes nothing.
-                    try:
-                        await send(build_tool_cancel(call['id']))
-                    except (ProviderDenied, OSError, TimeoutError):
-                        pass
-                    raise
-
-        def reader_of(delegation):
-            """The broker that serves a code cell's reads: the turn's, or the delegated child's own (ADR 0230
-            slice 9b), whose transcript holds the cell's execute_code call."""
-            if delegation is None:
-                return broker
-            child = ((getattr(broker, '_delegations', None) or {}).get(delegation) or {}).get('broker')
-            if child is None:
-                raise ProviderDenied('Delegated tool read is not available.')
-            return child
-
-        async def tool_outcome(call, round_number, delegation=None):
-            while True:
-                frame = await receive_request()
-                operation = frame.get('operation')
-                if operation == 'tool.result':
-                    try:
-                        return validate_tool_result(frame, outstanding=call['id'])['content']
-                    except FrameDenied:
-                        raise ProviderDenied('The computer sent an invalid tool result.') from None
-                # Dispatch an extension-registered guest request operation if present.
-                answer = None
-                if operation not in ('tool.call', 'tool.read'):
-                    answer = guest_request_handler(operation)
-                    if answer is None:
-                        raise ProviderDenied('Unexpected frame during a tool call.')
-                expected_request = (child_lanes[delegation]['request']
-                                    if delegation is not None and delegation in child_lanes
-                                    else round_state['request'])
-                if frame.get('request') != expected_request or frame.get('round') != round_number:
-                    raise ProviderDenied('Tool frame conflicts with its round.')
-                if answer is not None:
-                    await send(answer(broker, channel, frame))
-                elif operation == 'tool.read':
-                    await send(reader_of(delegation).call_programmatic_read(channel, frame))
-                else:
-                    await serve_tool_call(broker, frame, round_state['declared'],
-                                          [item[0] for item in round_state['calls']], round_state['calls'],
-                                          round_state['resolved'])
-
-        # ADR 0263: a tool that the host runs itself needs no computer, and a running one stays out of it.
-        host_called = getattr(broker, 'host_mcp_tool', None)
-
-        def _batchable_host_read(target, call, *, child=False):
-            if target is None or not all(callable(getattr(target, name, None)) for name in (
-                    'is_concurrent_read_host_tool', 'prepare_tool_call',
-                    'execute_prepared_tool_call', 'commit_prepared_tool_call')):
-                return False
-            called = _called_tool(call)
-            if not called or copy_tool(called, copies) or needs_guest(called):
-                return False
-            return bool(target.is_concurrent_read_host_tool(called))
-
-        def host_read_batchable(call, *, delegation=None):
-            if delegation is None:
-                return _batchable_host_read(broker, call)
-            child_entry = (getattr(broker, '_delegations', None) or {}).get(delegation) or {}
-            return _batchable_host_read(child_entry.get('broker'), call, child=True)
-
-        async def run_host_tool(call, request):
-            # A runner that passes host calls on lets a copy tool stream its file and a whole
-            # result reach the workspace; the host records the result either way.
-            frame = build_tool_call(request['request'], request['round'], call)
-            copying = copy_tool(_called_tool(frame), copies)
-            # A host tool does not start a computer unless it needs that computer.
-            if attach is not None and needs_guest(_called_tool(frame)):
-                await ensure_guest()
-            hosted = callable(host_called) and host_called(_called_tool(frame))
-            if not hosted and getattr(broker, 'runner_host_calls', False) and (writer is not None or copying):
-                await run_guest_tool(call, request['round'])
-                return
-            # An older runner cannot: Hermes unwraps tool_call in its own dispatcher.
-            if copying:
-                raise ProviderDenied('This host-driven turn asks for a feature that is not built yet.')
-            await serve_tool_call(broker, frame, round_state['declared'],
-                                  [item[0] for item in round_state['calls']], round_state['calls'],
-                                  round_state['resolved'], emit=ignore_event)
-
-        async def run_host_tool_batch(calls, request, limit=None):
-            frames = [build_tool_call(request['request'], request['round'], call) for call in calls]
-            await serve_host_read_batch(broker, frames, round_state['declared'],
-                                        [item[0] for item in round_state['calls']], round_state['calls'],
-                                        round_state['resolved'], emit=ignore_event, limit=limit)
-
-        async def ignore_event(_event):
-            return None
-
-        async def respond_child(frame):
-            events = []
-
-            async def collect(event):
-                events.append(event)
-
-            await serve_delegated(frame, emit=collect)
-            child = (getattr(broker, '_delegations', None) or {}).get((frame['call_id'], frame['task'])) or {}
-            failure = getattr(child.get('broker'), 'last_failure', None)
-            if failure:
-                # Exception type and code frames only, as in the worker report; no task or provider text.
-                print(f"delegation-failure: round={frame['respond']['round']} type={failure.get('type')} "
-                      f"frames={failure.get('frames')}", file=sys.stderr, flush=True)
-            calls = [event['call'] for event in events if event.get('type') == 'tool_call']
-            results = {event['result']['tool_call_id'] for event in events if event.get('type') == 'tool_result'}
-            text = ''.join(event['text'] for event in events if event.get('type') == 'text')
-            return events[-1]['outcome'], calls, results, text
-
-        async def run_child_host_tool(call_id, index, call, request):
-            if attach is not None and needs_guest(call['name']):
-                async with guest_lock:
-                    await ensure_guest()
-            frame = build_delegate_tool_frame(call_id, index, build_tool_call(request['request'], request['round'], call))
-            if copy_tool(_called_tool(frame['call']), copies):
-                raise ProviderDenied('This host-driven turn asks for a feature that is not built yet.')
-            await serve_delegated_tool(frame, emit=ignore_event)
-
-        async def run_child_host_tool_batch(call_id, index, calls, request, limit=None):
-            delegate_frames = [
-                build_delegate_tool_frame(call_id, index, build_tool_call(request['request'], request['round'], call))
-                for call in calls
-            ]
-            targets = [broker.delegated_tool_broker(channel, item) for item in delegate_frames]
-            target = targets[0]
-            if any(item is not target for item in targets):
-                raise ProviderDenied('Tool call conflicts with delegated round.')
-            lane = child_lanes.get((call_id, index))
-            inner_frames = [item['call'] for item in delegate_frames]
-            if lane is None or any(
-                    inner['request'] != lane['request'] or inner['round'] != lane['round']
-                    for inner in inner_frames):
-                raise ProviderDenied('Tool call conflicts with delegated round.')
-            await serve_host_read_batch(target, inner_frames, lane['tools'],
-                                        [item[0] for item in lane['calls']], lane['calls'],
-                                        lane['resolved'], emit=ignore_event, limit=limit)
-
-        async def run_note_tool(call):
-            return broker.note_call(channel, call['name'], call['arguments'])
-
-        async def run_context_tool(call):
-            # ADR 0243 section 6: a running computer answers for its own files. A skill that the host
-            # holds is not a file on the computer: with the computer on, its skill_view answered "not
-            # found" and Haiku 5.5 built the chart without the skill (live run, 2026-11-13).
-            if (guest_ready and call['name'] != 'skill_view') or not callable(getattr(broker, 'context_call', None)):
-                return None
-            return broker.context_call(channel, call)
-
-        if callable(due) and due():
-            # ADR 0243 section 5: one copy, before the first round reads the notes.
-            await send(NOTES_EXPORT)
-            try:
-                exported = validate_notes_exported(await receive_request())
-            except FrameDenied:
-                raise ProviderDenied('The computer sent invalid notes.') from None
-            if exported['complete']:
-                broker.notes_imported(channel, exported['notes'])
-
-        if getattr(broker, 'host_delegation', False):
-            tools = [*tools, DELEGATE_TASK_HOST_TOOLS_DECLARATION]
-        if callable(getattr(broker, 'room_note_tools', None)):
-            tools = broker.room_note_tools(tools)
-        try:
-            outcome = await TurnLoop(turn, tools, round_limit=broker.round_limit, respond=respond, run_guest_tool=run_guest_tool,
-                                     correction_limit=getattr(broker, 'correction_limit', None),
-                                     final_continuation=(
-                                         (lambda round_number: broker.is_correction_limit_final(channel, round_number))
-                                         if callable(getattr(broker, 'is_correction_limit_final', None)) else None),
-                                     run_host_tool=run_host_tool, respond_child=respond_child,
-                                     run_child_host_tool=run_child_host_tool,
-                                     run_host_tool_batch=run_host_tool_batch,
-                                     run_child_host_tool_batch=run_child_host_tool_batch,
-                                     host_read_batchable=host_read_batchable,
-                                     run_todo_tool=broker.todo_call if getattr(broker, 'todo_call', None) else None,
-                                     run_note_tool=run_note_tool if getattr(broker, 'host_notes', False) else None,
-                                     host_called=host_called,
-                                     run_context_tool=run_context_tool).run()
-        finally:
-            if attach_task is not None and not attach_task.done():
-                attach_task.cancel()
-                try:
-                    await attach_task
-                except BaseException:
-                    pass
-        if not guest_ready:
-            return outcome  # No computer started, so nothing observed this turn.
-        await send(TURN_CLOSE)
-        if observation_binding is not None:
-            try:
-                value = await asyncio.wait_for(receive(), 2)
-                if value.get('operation') != 'model.observation':
-                    raise ProviderDenied('Final guest observation is unavailable.')
-                last_observation_sequence = broker.record_observation(observation_binding, value)
-                final_observation = True
-            except (ProviderDenied, TimeoutError):
-                # The completed turn stands; teardown records the gap.
-                pass
-        return outcome
-
-    async def open_guest(turn=None):
+    async def open_guest(self, turn=None):
         """Open the guest's part of the turn: observations, turn event, plugin files."""
-        nonlocal observation_binding
-        begin_observations = getattr(broker, 'begin_observations', None)
+        begin_observations = getattr(self.broker, 'begin_observations', None)
         if begin_observations is not None:
-            observation_binding = begin_observations(channel)
+            self.observation_binding = begin_observations(self.channel)
         if turn is None:
-            turn = broker.turn(channel)
-        if observation_binding is not None:
-            turn = {**turn, 'observation_sequence_start': observation_binding['next_sequence']}
+            turn = self.broker.turn(self.channel)
+        if self.observation_binding is not None:
+            turn = {**turn, 'observation_sequence_start': self.observation_binding['next_sequence']}
         validate_turn_event(turn)
-        await send(turn)
+        await self.send(turn)
         if turn['schema'] == 2:
             from guest.hermes.catalog import acknowledgement
             from .tool_catalog import CatalogDenied
             try:
-                ready = await asyncio.wait_for(receive(), CATALOG_READY_SECONDS)
+                ready = await asyncio.wait_for(self.receive(), CATALOG_READY_SECONDS)
             except (TimeoutError, ProviderDenied):
                 raise CatalogDenied('catalog-version-mismatch') from None
             if ready != acknowledgement(turn['catalog']) or type(ready.get('schema')) is not int:
                 raise CatalogDenied('catalog-version-mismatch')
         # ADR 0096: one frame of files per offered company plugin, in the turn's order.
-        plugin_frames = getattr(broker, 'plugin_frames', None)
+        plugin_frames = getattr(self.broker, 'plugin_frames', None)
         frames = plugin_frames() if callable(plugin_frames) else []
         if len(frames) != len(turn.get('plugins', [])):
             raise ProviderDenied('Company plugin frames conflict with the turn.')
         for frame, entry in zip(frames, turn.get('plugins', [])):
-            await send(validate_plugin_frame(frame, entry))
+            await self.send(validate_plugin_frame(frame, entry))
         return turn
 
+    async def _guest_catalog(self):
+        try:
+            return validate_tool_catalog(await self.receive_request())
+        except FrameDenied:
+            raise ProviderDenied('The computer sent an invalid tool catalog.') from None
+
+    async def _attach_guest(self):
+        self.reader, self.writer = await self.attach()
+        self.broker.guest_absent = False
+        await self.open_guest(self.turn)
+        guest = await self._guest_catalog()
+        from .image_tool_catalog import image_tools, table_difference
+        difference = table_difference(self.catalog['tools'], guest['tools'])
+        if image_tools(guest['tools']) != image_tools(self.catalog['tools']):
+            print(f'catalog-image-tools-differ: {json.dumps(difference)}', file=sys.stderr, flush=True)
+            raise ProviderDenied('The computer sent a different tool catalog.')
+        if guest['sha256'] != self.catalog['sha256']:
+            print(f'catalog-per-turn-tools-differ: {json.dumps(difference)}', file=sys.stderr, flush=True)
+        # A tool only this computer has, such as a local MCP tool, joins the later rounds.
+        known = {tool['function']['name'] for tool in self.tools}
+        self.tools.extend(tool for tool in guest['tools'] if tool['function']['name'] not in known)
+        self.guest_ready = True
+
+    async def ensure_guest(self):
+        """Start the deferred computer once. Concurrent callers share one attach task and
+        wait until open_guest and guest_catalog finish before running any tool."""
+        if self.guest_ready:
+            return
+        if self.attach_task is None:
+            self.attach_task = asyncio.create_task(self._attach_guest())
+        await asyncio.shield(self.attach_task)
+
+    async def keep_alive(self):
+        """One round trip on a quiet guest channel. A failed one only logs; the next guest
+        tool reports a lost channel as before."""
+        await self.send(CONTEXT_EXPORT)
+        try:
+            value = validate_context_exported(await asyncio.wait_for(self.receive_request(), CONTEXT_EXPORT_SECONDS))
+            if getattr(self.broker, 'runner_context', False):
+                self.broker.context_saved(self.channel, value)
+        except (FrameDenied, ProviderDenied, TimeoutError) as exc:
+            print(f'guest-keepalive-lost: {type(exc).__name__}: {str(exc)[:120]}', file=sys.stderr, flush=True)
+
+    async def save_context(self):
+        """ADR 0243 section 6: a copy for the next turn, before a round can finish the turn. A
+        lost copy only starts a computer."""
+        self.context_stale = False
+        await self.send(CONTEXT_EXPORT)
+        try:
+            value = await asyncio.wait_for(self.receive_request(), CONTEXT_EXPORT_SECONDS)
+            self.broker.context_saved(self.channel, validate_context_exported(value))
+        except (FrameDenied, ProviderDenied, TimeoutError) as exc:
+            print(f'context-copy-lost: {type(exc).__name__}: {str(exc)[:120]}', file=sys.stderr, flush=True)
+
+    async def close(self):
+        if self.observation_binding is not None:
+            self.broker.stop_observations(
+                self.observation_binding,
+                final_sequence=(self.last_observation_sequence if self.final_observation else None),
+                channel_lost=not self.final_observation,
+                fence_outcome=self.terminal_outcome)
+        if self.writer is not None:
+            self.writer.close()
+            try:
+                await self.writer.wait_closed()
+            except OSError:
+                pass
+
+    # --- Host-driven turn loop & callbacks (ADR 0243) ---
+
+    async def respond(self, request, deliver):
+        if self.context_stale:
+            await self.save_context()
+        elif self.guest_ready and asyncio.get_running_loop().time() - self.channel_active > GUEST_KEEPALIVE_SECONDS:
+            await self.keep_alive()
+        declared = round_declared(request['tools'], self.broker)
+        calls, resolved = [], []
+        state = {'answer_bytes': 0}
+
+        async def checked(event):
+            if (not isinstance(event, dict) or event.get('type') == 'terminal'
+                    or event.get('request') != request['request'] or event.get('round') != request['round']):
+                raise ProviderDenied('Model event conflicts with its round.')
+            validate_host_event(event, declared_tools=declared, answer_bytes=state['answer_bytes'],
+                                observed_call_ids=[item[0] for item in calls], observed_calls=calls,
+                                resolved_call_ids=resolved, answer_limit=request['answer_bytes'])
+            if event['type'] == 'text':
+                state['answer_bytes'] += len(event['text'].encode('utf-8'))
+            elif event['type'] == 'tool_call':
+                calls.append((event['call']['id'], event['call']['name']))
+            elif event['type'] == 'tool_result':
+                resolved.append(event['result']['tool_call_id'])
+            await deliver(event)
+
+        terminal = await self.broker.respond_v2(self.channel, request, deliver=checked)
+        if (not isinstance(terminal, dict) or terminal.get('type') != 'terminal'
+                or terminal.get('request') != request['request'] or terminal.get('round') != request['round']):
+            raise ProviderDenied('Model terminal conflicts with its round.')
+        validate_host_event(terminal)
+        # The broker's bound limit, not a frame value: the host counts the turn's rounds.
+        outcome, limit = terminal['outcome'], self.broker.round_limit
+        if ((outcome == 'tool_results_required' and (not calls or request['round'] == limit))
+                or (outcome == 'continuation_required' and request['round'] == limit)
+                or (outcome == 'round_limit' and (request['round'] != limit or not calls))
+                or (outcome not in ('tool_results_required', 'round_limit') and calls)):
+            raise ProviderDenied('Model terminal conflicts with observed calls.')
+        self.round_state.update(request=request['request'], declared=declared, calls=calls, resolved=resolved)
+        return terminal
+
+    def _invoke_host_web_tool(self, call, cancelled):
+        if cancelled.is_set():
+            return ''
+        fn = self.broker.host_web_tool
+        if 'cancelled' in inspect.signature(fn).parameters:
+            return fn(self.channel, call, cancelled=cancelled)
+        return fn(self.channel, call)
+
+    async def _run_host_web_tool(self, call):
+        # ADR 0259: the host runs the web tools, so a search starts no computer.
+        # Retain ownership of any submitted worker thread through completion on failure or
+        # cancellation so no RPC or source publication outlives a failed concurrent batch.
+        cancelled = threading.Event()
+        work = asyncio.ensure_future(asyncio.to_thread(self._invoke_host_web_tool, call, cancelled))
+        try:
+            return await asyncio.shield(work)
+        except BaseException:
+            cancelled.set()
+            while not work.done():
+                try:
+                    await asyncio.shield(work)
+                except BaseException:
+                    if work.done():
+                        break
+            raise
+
+    async def run_guest_tool(self, call, round_number, task_id=PARENT_TASK, delegation=None):
+        if call['name'] in turn_web_tools(self.broker):
+            return await self._run_host_web_tool(call)
+        async with self.guest_lock:
+            await self.ensure_guest()
+            self.context_stale = getattr(self.broker, 'runner_context', False)
+            await self.send(build_tool_run(call['id'], call['name'], call['arguments'], round_number=round_number,
+                                           task_id=task_id))
+            try:
+                return await self._tool_outcome(call, round_number, delegation)
+            except ProviderDenied:
+                # The turn deadline, a stop, or a lost authority: stop the call, then fail the turn.
+                # The turn ends either way, so a failed send changes nothing.
+                try:
+                    await self.send(build_tool_cancel(call['id']))
+                except (ProviderDenied, OSError, TimeoutError):
+                    pass
+                raise
+
+    def _reader_of(self, delegation):
+        """The broker that serves a code cell's reads: the turn's, or the delegated child's own (ADR 0230
+        slice 9b), whose transcript holds the cell's execute_code call."""
+        if delegation is None:
+            return self.broker
+        child = ((getattr(self.broker, '_delegations', None) or {}).get(delegation) or {}).get('broker')
+        if child is None:
+            raise ProviderDenied('Delegated tool read is not available.')
+        return child
+
+    async def _tool_outcome(self, call, round_number, delegation=None):
+        while True:
+            frame = await self.receive_request()
+            operation = frame.get('operation')
+            if operation == 'tool.result':
+                try:
+                    return validate_tool_result(frame, outstanding=call['id'])['content']
+                except FrameDenied:
+                    raise ProviderDenied('The computer sent an invalid tool result.') from None
+            # Dispatch an extension-registered guest request operation if present.
+            answer = None
+            if operation not in ('tool.call', 'tool.read'):
+                answer = guest_request_handler(operation)
+                if answer is None:
+                    raise ProviderDenied('Unexpected frame during a tool call.')
+            expected_request = (self.child_lanes[delegation]['request']
+                                if delegation is not None and delegation in self.child_lanes
+                                else self.round_state['request'])
+            if frame.get('request') != expected_request or frame.get('round') != round_number:
+                raise ProviderDenied('Tool frame conflicts with its round.')
+            if answer is not None:
+                await self.send(answer(self.broker, self.channel, frame))
+            elif operation == 'tool.read':
+                await self.send(self._reader_of(delegation).call_programmatic_read(self.channel, frame))
+            else:
+                await self.serve_tool_call(self.broker, frame, self.round_state['declared'],
+                                           [item[0] for item in self.round_state['calls']], self.round_state['calls'],
+                                           self.round_state['resolved'])
+
+    def _batchable_host_read(self, target, call):
+        if target is None or not all(callable(getattr(target, name, None)) for name in (
+                'is_concurrent_read_host_tool', 'prepare_tool_call',
+                'execute_prepared_tool_call', 'commit_prepared_tool_call')):
+            return False
+        called = _called_tool(call)
+        if not called or copy_tool(called, self.copies) or needs_guest(called):
+            return False
+        return bool(target.is_concurrent_read_host_tool(called))
+
+    def host_read_batchable(self, call, *, delegation=None):
+        if delegation is None:
+            return self._batchable_host_read(self.broker, call)
+        child_entry = (getattr(self.broker, '_delegations', None) or {}).get(delegation) or {}
+        return self._batchable_host_read(child_entry.get('broker'), call)
+
+    async def run_host_tool(self, call, request):
+        # A runner that passes host calls on lets a copy tool stream its file and a whole
+        # result reach the workspace; the host records the result either way.
+        frame = build_tool_call(request['request'], request['round'], call)
+        copying = copy_tool(_called_tool(frame), self.copies)
+        # A host tool does not start a computer unless it needs that computer.
+        if self.attach is not None and needs_guest(_called_tool(frame)):
+            await self.ensure_guest()
+        hosted = callable(self.host_called) and self.host_called(_called_tool(frame))
+        if not hosted and getattr(self.broker, 'runner_host_calls', False) and (self.writer is not None or copying):
+            await self.run_guest_tool(call, request['round'])
+            return
+        # An older runner cannot: Hermes unwraps tool_call in its own dispatcher.
+        if copying:
+            raise ProviderDenied('This host-driven turn asks for a feature that is not built yet.')
+        await self.serve_tool_call(self.broker, frame, self.round_state['declared'],
+                                   [item[0] for item in self.round_state['calls']], self.round_state['calls'],
+                                   self.round_state['resolved'], emit=_ignore_event)
+
+    async def run_host_tool_batch(self, calls, request, limit=None):
+        frames = [build_tool_call(request['request'], request['round'], call) for call in calls]
+        await self.serve_host_read_batch(self.broker, frames, self.round_state['declared'],
+                                         [item[0] for item in self.round_state['calls']], self.round_state['calls'],
+                                         self.round_state['resolved'], emit=_ignore_event, limit=limit)
+
+    async def respond_child(self, frame):
+        events = []
+
+        async def collect(event):
+            events.append(event)
+
+        await self.serve_delegated(frame, emit=collect)
+        child = (getattr(self.broker, '_delegations', None) or {}).get((frame['call_id'], frame['task'])) or {}
+        failure = getattr(child.get('broker'), 'last_failure', None)
+        if failure:
+            # Exception type and code frames only, as in the worker report; no task or provider text.
+            print(f"delegation-failure: round={frame['respond']['round']} type={failure.get('type')} "
+                  f"frames={failure.get('frames')}", file=sys.stderr, flush=True)
+        calls = [event['call'] for event in events if event.get('type') == 'tool_call']
+        results = {event['result']['tool_call_id'] for event in events if event.get('type') == 'tool_result'}
+        text = ''.join(event['text'] for event in events if event.get('type') == 'text')
+        return events[-1]['outcome'], calls, results, text
+
+    async def run_child_host_tool(self, call_id, index, call, request):
+        if self.attach is not None and needs_guest(call['name']):
+            async with self.guest_lock:
+                await self.ensure_guest()
+        frame = build_delegate_tool_frame(call_id, index, build_tool_call(request['request'], request['round'], call))
+        if copy_tool(_called_tool(frame['call']), self.copies):
+            raise ProviderDenied('This host-driven turn asks for a feature that is not built yet.')
+        await self.serve_delegated_tool(frame, emit=_ignore_event)
+
+    async def run_child_host_tool_batch(self, call_id, index, calls, request, limit=None):
+        delegate_frames = [
+            build_delegate_tool_frame(call_id, index, build_tool_call(request['request'], request['round'], call))
+            for call in calls
+        ]
+        targets = [self.broker.delegated_tool_broker(self.channel, item) for item in delegate_frames]
+        target = targets[0]
+        if any(item is not target for item in targets):
+            raise ProviderDenied('Tool call conflicts with delegated round.')
+        lane = self.child_lanes.get((call_id, index))
+        inner_frames = [item['call'] for item in delegate_frames]
+        if lane is None or any(
+                inner['request'] != lane['request'] or inner['round'] != lane['round']
+                for inner in inner_frames):
+            raise ProviderDenied('Tool call conflicts with delegated round.')
+        await self.serve_host_read_batch(target, inner_frames, lane['tools'],
+                                         [item[0] for item in lane['calls']], lane['calls'],
+                                         lane['resolved'], emit=_ignore_event, limit=limit)
+
+    async def run_note_tool(self, call):
+        return self.broker.note_call(self.channel, call['name'], call['arguments'])
+
+    async def run_context_tool(self, call):
+        # ADR 0243 section 6: a running computer answers for its own files. A skill that the host
+        # holds is not a file on the computer: with the computer on, its skill_view answered "not
+        # found" and Haiku 5.5 built the chart without the skill (live run, 2026-11-13).
+        if (self.guest_ready and call['name'] != 'skill_view') or not callable(getattr(self.broker, 'context_call', None)):
+            return None
+        return self.broker.context_call(self.channel, call)
+
+    async def _prepare_catalog(self, turn):
+        # A per-turn surface is not in the image's table, so that turn starts its computer now.
+        due = getattr(self.broker, 'notes_import_due', None)
+        table = getattr(self.broker, 'turn_table', None)
+        catalog = (None if self.attach is None else
+                   table() if callable(table) else getattr(self.broker, 'deferred_catalog', None))
+        if catalog is not None and (callable(due) and due() or any(
+                turn.get(name) for name in ('plugins',))):
+            catalog = None
+        if self.attach is not None and catalog is None:
+            self.reader, self.writer = await self.attach()
+            await self.open_guest(turn)
+        if catalog is None:
+            catalog = await self._guest_catalog()
+        self.broker.guest_absent = self.writer is None
+        self.context_stale = self.writer is not None and getattr(self.broker, 'runner_context', False)
+        # The broker checks this table each round, as it checks a guest's request.
+        self.catalog = catalog
+        self.tools = catalog['tools']
+        self.guest_ready = self.writer is not None
+        self.broker.ensure_guest = self.ensure_guest
+        # ADR 0263: a tool that the host runs itself needs no computer, and a running one stays out of it.
+        self.host_called = getattr(self.broker, 'host_mcp_tool', None)
+        return due
+
+    async def _import_notes_if_due(self, due):
+        if callable(due) and due():
+            # ADR 0243 section 5: one copy, before the first round reads the notes.
+            await self.send(NOTES_EXPORT)
+            try:
+                exported = validate_notes_exported(await self.receive_request())
+            except FrameDenied:
+                raise ProviderDenied('The computer sent invalid notes.') from None
+            if exported['complete']:
+                self.broker.notes_imported(self.channel, exported['notes'])
+
+    async def _close_guest_turn(self, outcome):
+        if not self.guest_ready:
+            return outcome  # No computer started, so nothing observed this turn.
+        await self.send(TURN_CLOSE)
+        if self.observation_binding is not None:
+            try:
+                value = await asyncio.wait_for(self.receive(), 2)
+                if value.get('operation') != 'model.observation':
+                    raise ProviderDenied('Final guest observation is unavailable.')
+                self.last_observation_sequence = self.broker.record_observation(self.observation_binding, value)
+                self.final_observation = True
+            except (ProviderDenied, TimeoutError):
+                # The completed turn stands; teardown records the gap.
+                pass
+        return outcome
+
+    async def drive_turn(self, turn):
+        """ADR 0243: the host runs the loop; the guest runs one tool at a time."""
+        from .bot_turn_loop import TurnLoop
+        self.turn = turn
+        due = await self._prepare_catalog(turn)
+        await self._import_notes_if_due(due)
+        if getattr(self.broker, 'host_delegation', False):
+            self.tools = [*self.tools, DELEGATE_TASK_HOST_TOOLS_DECLARATION]
+        if callable(getattr(self.broker, 'room_note_tools', None)):
+            self.tools = self.broker.room_note_tools(self.tools)
+        try:
+            outcome = await TurnLoop(
+                turn, self.tools, round_limit=self.broker.round_limit,
+                respond=self.respond, run_guest_tool=self.run_guest_tool,
+                correction_limit=getattr(self.broker, 'correction_limit', None),
+                final_continuation=(
+                    (lambda round_number: self.broker.is_correction_limit_final(self.channel, round_number))
+                    if callable(getattr(self.broker, 'is_correction_limit_final', None)) else None),
+                run_host_tool=self.run_host_tool, respond_child=self.respond_child,
+                run_child_host_tool=self.run_child_host_tool,
+                run_host_tool_batch=self.run_host_tool_batch,
+                run_child_host_tool_batch=self.run_child_host_tool_batch,
+                host_read_batchable=self.host_read_batchable,
+                run_todo_tool=self.broker.todo_call if getattr(self.broker, 'todo_call', None) else None,
+                run_note_tool=self.run_note_tool if getattr(self.broker, 'host_notes', False) else None,
+                host_called=self.host_called,
+                run_context_tool=self.run_context_tool,
+            ).run()
+        finally:
+            if self.attach_task is not None and not self.attach_task.done():
+                self.attach_task.cancel()
+                try:
+                    await self.attach_task
+                except BaseException:
+                    pass
+        return await self._close_guest_turn(outcome)
+
+
+async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SECONDS, attach=None):
+    """Serve one admitted turn across bounded sequential model v2 rounds.
+
+    ADR 0243: with ``attach``, the turn starts with no guest. ``reader`` and
+    ``writer`` stay None until the first guest tool awaits ``attach()``.
+    """
+    session = _TurnV2Session(reader, writer, broker, channel, turn_seconds=turn_seconds, attach=attach)
     try:
         if attach is None:
-            turn = await open_guest()
+            turn = await session.open_guest()
         else:
             turn = broker.turn(channel)
             validate_turn_event(turn)
         # ADR 0243 slice 11: the host loop is the only turn path, so a computer with no runner fails closed.
         if turn.get('driver') != 'host':
             raise ProviderDenied('This computer needs the current image.')
-        terminal_outcome = await drive_turn(turn)
-        return terminal_outcome
+        session.terminal_outcome = await session.drive_turn(turn)
+        return session.terminal_outcome
     finally:
-        if observation_binding is not None:
-            broker.stop_observations(
-                observation_binding,
-                final_sequence=(last_observation_sequence if final_observation else None),
-                channel_lost=not final_observation,
-                fence_outcome=terminal_outcome)
-        if writer is not None:
-            writer.close()
-            try:
-                await writer.wait_closed()
-            except OSError:
-                pass
+        await session.close()
