@@ -66,7 +66,8 @@ class SourceBatch:
 
 
 def locked_eligibilities(tenants, *, due_before=None):
-    rows = (DesktopEligibility.objects.select_for_update(of=('self', 'user', 'membership', 'workspace'))
+    # FOR NO KEY UPDATE, as publication.desktop._load takes these rows.
+    rows = (DesktopEligibility.objects.select_for_update(of=('self', 'user', 'membership', 'workspace'), no_key=True)
         .select_related('user', 'membership__organization', 'workspace', 'schedule', 'room_turn', 'app_wake')
         .filter(membership__organization_id__in=tenants, revoked_at__isnull=True).order_by('pk'))
     if due_before is not None:

@@ -409,3 +409,50 @@ class DesktopEnrollmentRaceTests(TransactionTestCase):
         self.assertEqual(loser.csrf, 'winner')
         self.assertEqual(DesktopEligibility.objects.get(pk=winner.pk).csrf, 'winner')
         self.assertEqual(DesktopEligibility.objects.filter(session_key=client.session.session_key).count(), 1)
+
+        # A security scan of a staging install changed one company from four threads at one time. The changes and
+        # the publisher deadlocked on PostgreSQL. A company change holds the company row and the administrator's
+        # row. The commit of a refresh checks the company key of its publication row. A check that waits for the
+        # row lock makes the cycle, so the commit of a refresh and of a new computer must not wait for these locks.
+        from django.db import transaction
+        administrator = Membership.objects.create(
+            user=User.objects.create_user(username='administrator'), organization=organization)
+
+        def commits(write):
+            """The failures of ``write`` in a second connection that cannot wait for a row lock."""
+            def run():
+                try:
+                    with transaction.atomic():
+                        with connection.cursor() as cursor:
+                            cursor.execute("SET LOCAL lock_timeout = '500ms'")
+                        write()
+                except Exception as exc:
+                    failures.append(exc)
+                finally:
+                    connection.close()
+            thread = threading.Thread(target=run)
+            thread.start()
+            thread.join(20)
+            return failures
+
+        def refresh_and_computer():
+            self.assertTrue(DesktopIssuer(issuer_incarnation=uuid4()).refresh(winner.pk))
+            Workspace.objects.create(subject=administrator)
+        with transaction.atomic():
+            Organization.objects.select_for_update().get(pk=organization.pk)
+            Membership.objects.select_for_update().get(pk=administrator.pk)
+            self.assertEqual(commits(refresh_and_computer), [])
+        # The other direction: a refresh holds the user and member rows of a login, and the commit of a company
+        # change checks the keys of that member and that user.
+        from tenancy.models import MembershipRole
+        from .renewals import locked_eligibilities
+        roles = iter((Membership.Role.AUDITOR, Membership.Role.NETWORK_ADMIN))
+
+        def change():
+            role = next(roles)
+            MembershipRole.objects.create(membership=member, role=role)
+            Membership.objects.create(user=user, organization=Organization.objects.create(name=role, slug=role))
+        for lock in (lambda: desktop._load(winner.pk), lambda: locked_eligibilities([organization.pk])):
+            with transaction.atomic():
+                lock()
+                self.assertEqual(commits(change), [])
