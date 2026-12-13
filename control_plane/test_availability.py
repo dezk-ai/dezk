@@ -6,13 +6,13 @@ from unittest.mock import patch
 
 from django.core.exceptions import PermissionDenied
 from django.contrib.sessions.backends.base import UpdateError
-from django.db import DatabaseError, IntegrityError, OperationalError, ProgrammingError
-from django.http import Http404, HttpResponse
+from django.db import DatabaseError, DataError, IntegrityError, OperationalError, ProgrammingError
+from django.http import Http404, HttpResponse, RawPostDataException
 from django.test import SimpleTestCase, override_settings
 from django.urls import path
 import psycopg
 
-from control_plane.availability import HANDLER_HEADER, MESSAGE, counted, database_unavailable, log_path
+from control_plane.availability import HANDLER_HEADER, MESSAGE, UNUSABLE, counted, database_unavailable, log_path
 
 
 def wrapped(cause, wrapper=OperationalError):
@@ -127,9 +127,14 @@ class AvailabilityHttpTests(SimpleTestCase):
                                     (deadlock_after((' SELECT 1', Status.IDLE)), 503), (deadlock_after(written, written), 503),
                                     (deadlock_after(('UPDATE "tenancy_user" SET', Status.IDLE)), 500),
                                     (deadlock_after(written, commit=True), 500),
-                                    (wrapped(psycopg.errors.UniqueViolation(), IntegrityError), 500)):
+                                    (wrapped(psycopg.errors.UniqueViolation(), IntegrityError), 500),
+                                    # Data of the request that the database or the view could not use: a fixed 400.
+                                    (wrapped(psycopg.DataError('private value'), DataError), 400),
+                                    (RawPostDataException('body'), 400)):
             with self.subTest(status=status), patch(__name__+'.source', side_effect=side_effect), \
                     self.assertLogs('control_plane.availability', 'ERROR'):
                 response = self.client.post('/read/')
             self.assertEqual((response.status_code, response[HANDLER_HEADER]), (status, '1'))
             self.assertEqual(response.get('Retry-After'), '5' if status == 503 else None)
+            if status == 400:
+                self.assertEqual(response.content.decode(), UNUSABLE)

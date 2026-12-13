@@ -1,5 +1,6 @@
 """Fixed failure responses for database-dependent web reads, for requests that ran no statement,
-and for lock contention that rolled back a request that committed no write.
+for lock contention that rolled back a request that committed no write, and for request data that
+the application could not use.
 
 This application guard does not authorize a request or replay an operation.
 Mutation outcome reconciliation and database failover are outside its scope.
@@ -12,14 +13,16 @@ import sys
 import traceback
 from pathlib import Path
 
-from django.db import DatabaseError, OperationalError
-from django.http import HttpResponse, JsonResponse
+from django.db import DatabaseError, DataError, OperationalError
+from django.http import HttpResponse, JsonResponse, RawPostDataException
 from django.views.defaults import server_error as default_server_error
 import psycopg
 
 
 ROOT = str(Path(__file__).resolve().parents[1]) + '/'
 MESSAGE = 'The service is temporarily unavailable. Try again in a moment.'
+# The answer for a request whose data the application could not use.
+UNUSABLE = 'The request is not valid.'
 # The mark of an answer that this handler made. The chat edge reads it, so that
 # its log tells a Django 500 from the WSGI server's own error page; the edge does not pass it on.
 HANDLER_HEADER = 'X-Dezk-Error-Handler'
@@ -131,6 +134,17 @@ def contention(exception):
     return False
 
 
+def unusable_request(exception):
+    """A request whose data the application could not use, and not a failure of the service.
+
+    The database refused a value of the request: a text with a NUL character, a text longer than its
+    column or a number out of range (`DataError`). Or the view read the body of a request that has
+    another content type than the view takes, such as a multipart form to a JSON route
+    (`RawPostDataException`). The answer is a fixed 400. A write that the request made before the refused
+    statement, outside its transaction, is kept, as it is for a 500."""
+    return isinstance(exception, (DataError, RawPostDataException))
+
+
 def frame_path(filename):
     """The last two parts of a source path, such as tenancy/views.py."""
     return filename.replace('\\', '/').split('/')[-2:]
@@ -195,6 +209,8 @@ def server_error(request):
     nothing in the database. After a statement, a write's outcome is unknown, and it
     keeps the 500.
 
+    A request with data that the application could not use answers 400 (`unusable_request`).
+
     A deadlock or serialization failure also answers 503 when each write of this request ran
     in the transaction that failed. The database reported the failure and rolled that
     transaction back, so it kept nothing; a write in autocommit or in an earlier transaction
@@ -205,6 +221,15 @@ def server_error(request):
     """
     exception = sys.exception()
     log_server_error(request, exception)
+    if unusable_request(exception):
+        # The log line above keeps the class and the place, so a defect that reads as bad data still shows.
+        if 'application/json' in request.headers.get('Accept', ''):
+            response = JsonResponse({'error': UNUSABLE}, status=400)
+        else:
+            response = HttpResponse(UNUSABLE, status=400, content_type='text/plain; charset=utf-8')
+        response['Cache-Control'] = 'no-store'
+        response[HANDLER_HEADER] = '1'
+        return response
     retryable = (request.method in ('GET', 'HEAD') or statements.get() == 0) and database_unavailable(exception)
     if not retryable and not (contention(exception) and rolled_back_only()):
         response = default_server_error(request)
