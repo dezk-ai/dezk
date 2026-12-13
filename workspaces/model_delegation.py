@@ -26,7 +26,7 @@ from guest.hermes.protocol import (DELEGATE_BLOCKED_TOOLS, DELEGATE_TASK, MAX_DE
                                    delegated_tasks)
 
 from .conversations import ConversationStore
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_protocol import (MIN_ROUND_LIMIT, build_terminal_event, validate_delegate_request,
                              validate_delegate_tool_request)
 

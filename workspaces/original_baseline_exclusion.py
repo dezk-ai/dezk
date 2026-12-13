@@ -9,7 +9,7 @@ from pathlib import Path
 import stat
 import threading
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .fixture_identities import fixture_root_lock_path
 
 REFUSAL = 'Original baseline writer exclusion is unconfirmed.'

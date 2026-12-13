@@ -19,7 +19,7 @@ import os
 from pathlib import Path
 import threading
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .managed_policy_state import _private_file
 from .node_authority import _integer, _uuid
 from .hostname_egress_runtime import checked_context, generation_context

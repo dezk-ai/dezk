@@ -17,7 +17,7 @@ from django.http import Http404, JsonResponse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 from .group_model_policy import bot_model, effective_group_model, model_choices, picked_rows
 from .models import BotModelChoice, Membership, ModelEndpoint

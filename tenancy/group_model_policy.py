@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from publication.models import AuthorityRecord
 from publication.services import reserve_authority_change
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 from .groups import administrator
 from .capability_contract import Capability as C

@@ -9,7 +9,7 @@ from uuid import UUID
 
 from .runtime_postgresql_version import current_profile_policy
 from .runtime_postgresql_profile import BoundedServiceConnectionFactory, ServiceProfilePolicy, read_service_profile
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .profile_fork import protect_profile_descriptor
 from .runtime_postgresql_primitives import _absolute, _ca
 

@@ -31,7 +31,7 @@ def connect_jail_socket(path, *, timeout):
     import os
     import stat
     from pathlib import Path
-    from .firecracker import ProviderDenied
+    from .errors import ProviderDenied
     path = Path(path)
     if not path.is_absolute() or path.name in ('', '.', '..'):
         raise ProviderDenied('Guest socket path is invalid.')

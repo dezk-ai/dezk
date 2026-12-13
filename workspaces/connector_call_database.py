@@ -5,7 +5,7 @@ It selects no live root and grants no connector or tenant authority.
 from dataclasses import dataclass
 from pathlib import Path
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 from .runtime_postgresql_profile import (
     ServiceDatabaseProfile, ServiceProfilePolicy, read_service_profile, BoundedServiceConnectionFactory,

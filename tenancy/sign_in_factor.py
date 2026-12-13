@@ -20,7 +20,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.service_rpc import rpc
 from workspaces.sign_in_seed_contract import CODE_DIGITS, CODE_PERIOD_SECONDS, CUSTODY_CLASS, SIGN_IN_REASON
 

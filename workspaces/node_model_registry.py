@@ -88,7 +88,7 @@ def _document_entry(field, read, check, value, document, checked):
 
 
 def settings_checked(value, tenant):
-    from .firecracker import ProviderDenied
+    from .errors import ProviderDenied
     from .model_key_registry import current_checked
     from .model_selection_registry import selection_checked
     from .review_model import published_review_model_checked
@@ -187,7 +187,7 @@ def settings_checked(value, tenant):
 def assistant_checked(value):
     from uuid import UUID
     from .assistant_contract import AssistantContractError, key_checked, summary_checked
-    from .firecracker import ProviderDenied
+    from .errors import ProviderDenied
     try:
         # Each qualifying subject has its own call key (finding 8): the same
         # subjects in both maps, and no key for a subject with no summary.
@@ -213,7 +213,7 @@ def assistant_checked(value):
 def model_keys_checked(value, tenant):
     """ADR 0199: the company's named keys, each with its current version when active."""
     from uuid import UUID
-    from .firecracker import ProviderDenied
+    from .errors import ProviderDenied
     from .model_key_registry import current_checked
     if type(value) is not list or len(value) > MAX_MODEL_KEYS:
         raise ProviderDenied('Invalid node model keys.')
@@ -253,7 +253,7 @@ class NodeModelRegistry:
         from dataclasses import asdict
         import time
         from .service_rpc import rpc, RPC_MAX_RESPONSE_LIMIT
-        from .firecracker import ProviderDenied
+        from .errors import ProviderDenied
         from .node_authority import _closed, _digest, _integer
         from .node_authority_runtime import current_company_binding, held
         # ADR 0107: each company's settings come from its own journal.
@@ -334,7 +334,7 @@ class NodeModelRegistry:
         return value['keys'].get(subject), value['subjects'].get(subject)
 
     def key(self, tenant, provider="anthropic"):
-        from .firecracker import ProviderDenied
+        from .errors import ProviderDenied
         fields = {provider: field for field, provider in SETTINGS_KEY_FIELDS.items()}
         if provider not in fields:
             raise ProviderDenied('Invalid model-key provider.')
@@ -350,7 +350,7 @@ class NodeModelRegistry:
         Settings list each named key's current version only, so a published
         current version answers itself and any other version answers none.
         A document without `model_keys` knows only the provider's legacy entry."""
-        from .firecracker import ProviderDenied
+        from .errors import ProviderDenied
         if provider not in set(SETTINGS_KEY_FIELDS.values()):
             raise ProviderDenied('Invalid model-key provider.')
         settings = self._settings(tenant)

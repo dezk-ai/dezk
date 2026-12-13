@@ -19,7 +19,7 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_endpoint import EndpointInvalid, key_reference_checked, normalized_base_url, openai_api_path
 
 MAX_CLIP_BYTES = 4 * 1024 * 1024

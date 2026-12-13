@@ -18,7 +18,7 @@ from typing import Protocol
 
 from .admission_owner import owner_checked
 from .conversations import identifier
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .controller_records import AdmissionOperation
 from .fleet_admission import FleetAdmissionMixin
 from .stream_wake import owner_key

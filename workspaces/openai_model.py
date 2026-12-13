@@ -22,7 +22,7 @@ from dataclasses import replace
 
 from .anthropic_model import AnthropicCredentialResolver, _credential, tool_aliases
 from .denials import DiagnosticDenied
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_endpoint import OPENAI_API_BASE, PROBE_LIMIT, endpoint_checked, endpoint_key_provider, listed_model, openai_relative_path
 from .model_family import admin_efforts, with_sampling, with_turn_limits
 from .model_performance_timing import decoded_output, unobserved_output

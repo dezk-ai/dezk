@@ -16,7 +16,7 @@ import json
 import uuid
 import posixpath
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .page_packages import PAGE_TYPE, is_page_name, kept, prepare
 
 SHOWN_LIMIT = 20 * 1024 * 1024           # One shown file.

@@ -8,7 +8,7 @@ This application guard does not authorize or observe semantic website effects.
 import json
 
 from .desktop_authority import canonical_bytes
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .review_store import ReviewStore
 
 

@@ -27,7 +27,7 @@ from .model_performance_timing import decoded_output, unobserved_output, produce
 
 from .conversations import bounded_text
 from .denials import DiagnosticDenied
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import strict_loads
 from .local_model import PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS, TOOL_CALL_NAMESPACE, TextBatcher
 from .model_family import resolve as resolve_family

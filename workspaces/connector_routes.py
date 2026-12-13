@@ -23,7 +23,7 @@ from dataclasses import dataclass
 import re
 from urllib.parse import parse_qsl
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 EFFECT_CLASSES = ("read", "write-reversible", "write-irreversible", "write-cascading")
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")

@@ -39,7 +39,7 @@ from django.views.decorators.http import require_POST
 
 from django.conf import settings
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from .capability_contract import Capability as C
 from .models import ModelKey, ModelProviderKey, SpeechSetting
 

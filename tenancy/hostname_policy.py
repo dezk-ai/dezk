@@ -106,7 +106,7 @@ def require_saved_policy_mode(organization, mode):
     replaced (2026-09-17, allow-all over a saved defaults-plus-team). Changing
     the mode is the network administrator's action on the page, not the
     launcher's. Returns the saved document, or None when there is none."""
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     from workspaces.hostname_egress_runtime import launch_mode
     mode = launch_mode(mode)
     document = current_hostname_policy(organization)

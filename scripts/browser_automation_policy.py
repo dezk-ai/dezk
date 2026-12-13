@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from control_plane.database_launch import configure_operator_database
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 
 def launch_defaults():
@@ -42,7 +42,7 @@ def members_with_capability(company):
     from tenancy.browser_automation import CAPABILITY
     from tenancy.managed_policy import resolve_subject_policy
     from tenancy.models import Membership
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     report = {}
     for member in Membership.objects.filter(organization=company, status=Membership.Status.ACTIVE).order_by('user__username'):
         try:

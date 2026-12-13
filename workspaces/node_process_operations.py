@@ -8,7 +8,7 @@ from .desktop_authority import canonical_bytes, integer_checked, uuid_checked
 from .dispatch_changes import report
 from .admission_owner import owner_checked
 from .bot_dispatch import MAX_RUN_SECONDS
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .node_authority import _closed
 
 # The drain and seal reads of a node service group.

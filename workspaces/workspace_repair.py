@@ -2,7 +2,7 @@
 
 import hashlib
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .desktop_authority import canonical_bytes
 from .identifiers import canonical_uuid
 

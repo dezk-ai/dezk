@@ -6,7 +6,7 @@ A missing commit report does not prove whether cancellation took effect.
 """
 from typing import Literal, Protocol
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 CancelState = Literal['canceled', 'canceling', 'retired']

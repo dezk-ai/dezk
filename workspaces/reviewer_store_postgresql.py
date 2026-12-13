@@ -10,7 +10,7 @@ from uuid import UUID
 import psycopg
 from psycopg import IsolationLevel
 from psycopg.pq import TransactionStatus
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_ledger_shapes import AuditRows
 from .reviewer_store_contract import ReviewOperation as Op
 from .runtime_postgresql_profile import end_service_connection

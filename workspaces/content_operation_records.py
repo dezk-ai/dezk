@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import psycopg
 
 from .content_postgresql_schema import REFUSAL
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .runtime_postgresql_records import ThreadTransactions
 
 

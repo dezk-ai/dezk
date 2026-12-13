@@ -3,7 +3,7 @@
 The protected manifest supplies only checked metadata. No public CLI, live activation or bootstrap authority is
 added. This module does not replay the service identities of an earlier run.
 """
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.edition import EditionRefused, launch_edition_of
 
 # These are logical service instances, not tables or tenant-supplied names. The members of an edition that only it

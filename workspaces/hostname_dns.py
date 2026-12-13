@@ -25,7 +25,7 @@ import struct
 import threading
 import time
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .hostname_egress_generation_policy import GenerationHostnamePolicyStore
 from .hostname_egress_runtime import checked_context
 from .hostname_mapping import (

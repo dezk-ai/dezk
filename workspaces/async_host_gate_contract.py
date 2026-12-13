@@ -3,7 +3,7 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 OPERATIONS = frozenset({'open', 'acquire', 'attempted', 'terminal', 'release', 'idle', 'close'})
 

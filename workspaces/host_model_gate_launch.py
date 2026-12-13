@@ -3,7 +3,7 @@ import fcntl
 import hashlib
 import os
 from .alert_selection import sha
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .host_model_gate_database import HostGateConnectionFactory
 from .local_model import HostModelGate
 from .network_observation_database import _private

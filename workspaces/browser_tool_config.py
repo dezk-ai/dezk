@@ -13,7 +13,7 @@ from uuid import UUID
 
 from .browser_console import (BROWSER_FEATURES, BrowserToolClient, browser_host_tools,
                               checked_browser_features)
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 CAPABILITY = 'bot:dispatch'
 ENTRY_FIELDS = frozenset({'enabled', 'owner', 'generation', 'run', 'service'})

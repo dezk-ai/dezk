@@ -272,7 +272,7 @@ class NullAudit:
 
     def _round_event(self, metadata):
         """The event of a v2 round reservation: the remembered event of an exact replay, or a new one."""
-        from .firecracker import ProviderDenied
+        from .errors import ProviderDenied
         key = metadata['run'], metadata['round']
         try:
             encoded = json.dumps(metadata, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
@@ -302,7 +302,7 @@ class NullAudit:
             if not open_tree():
                 raise EditionRefused('This edition reserves no audit in NullAudit.')
             if capped(request.get('budget')):
-                from .firecracker import ProviderDenied
+                from .errors import ProviderDenied
                 raise ProviderDenied('A published budget limit needs the commercial edition.')
             if type(request.get('event')) is str:
                 return request['event']
@@ -316,7 +316,7 @@ class NullAudit:
             return dict(UNRECORDED)
         if action == 'ping':
             return True
-        from .firecracker import ProviderDenied
+        from .errors import ProviderDenied
         raise ProviderDenied(NOT_OFFERED)
 
 

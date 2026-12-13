@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from workspaces.alert_selection import sha,read_private,profile_binding
 from workspaces.operator_records import canonical
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.host_model_gate_database import host_gate_descriptor_for_service,HostGateConnectionFactory
 from workspaces.model_ledger_database import service_ca_identity
 from workspaces.host_model_gate_launch import REFUSAL

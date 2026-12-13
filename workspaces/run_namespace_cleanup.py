@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .alert_selection import profile_binding
 from .operator_records import read_record
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_ledger_launch import checked_request
 from .model_protocol import MAX_RUN_SECONDS
 from .namespace_retirement_contract import NamespaceState

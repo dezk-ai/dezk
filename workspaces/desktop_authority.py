@@ -13,7 +13,7 @@ from uuid import UUID
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import strict_loads
 
 MAX_ENVELOPE = 65536

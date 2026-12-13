@@ -18,7 +18,7 @@ import ipaddress
 from urllib.parse import urlsplit
 
 from .anthropic_model import AnthropicProfileV2, AnthropicTransport, thinking_required
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .local_model import OllamaProfileV2, OllamaTransport, TEXT_BATCH_SECONDS, _validate_v2_transport_payload
 from .model_endpoint import endpoint_checked, ollama_version_supported
 from .model_family import with_sampling, with_turn_limits

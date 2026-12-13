@@ -10,7 +10,7 @@ import subprocess
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from host_support import wait_for
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from chat_runtime import serve_interactive, run_guest_command
 
 # The renewal sequences an interactive qualification observes before its handoff; the former

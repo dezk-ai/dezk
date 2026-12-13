@@ -2,7 +2,7 @@
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from .firecracker import FreshnessUnavailable, ProviderDenied
+from .errors import FreshnessUnavailable, ProviderDenied
 
 # Stages and messages are host constants. No remote message or field name is rendered.
 _OPEN_CATALOG = {

@@ -4,7 +4,7 @@ import re
 
 from django.core.exceptions import ValidationError
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 
 def preload_sidecar(text):

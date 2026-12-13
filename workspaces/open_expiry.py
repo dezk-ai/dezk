@@ -31,7 +31,7 @@ no key.
 This module does not cover the erase of a company, room turns, backups, or the computers.
 """
 from .assistant_contract import ADMIN
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 PAGE = 128
 MAX_PAGES = 256

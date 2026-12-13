@@ -28,7 +28,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from workspaces.service_rpc import rpc
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from .models import Membership, ModelKey, ModelProviderKey, Organization, WorldAssignment, default_model_key
 
 ROTATION_READY_SECONDS = 5

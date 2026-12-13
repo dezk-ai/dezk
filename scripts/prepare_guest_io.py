@@ -9,7 +9,7 @@ import sys
 from typing import Protocol
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.firecracker_host import guest_io_readiness
 
 

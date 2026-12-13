@@ -13,7 +13,7 @@ from .bot_dispatch import MAX_RUN_SECONDS, ROLES, grant_checked
 from .service_rpc import rpc
 from .desktop_authority import digest_checked, identity_checked, integer_checked, uuid_checked
 from .admission_owner import owner_checked
-from .firecracker import FreshnessUnavailable, ProviderDenied
+from .errors import FreshnessUnavailable, ProviderDenied
 from .managed_policy_state import _private_file
 from .node_authority import NodeAuthorityBinding, _closed, _ordered, unsupported_destinations
 from .node_authority_runtime import company_binding, current_company_binding, held, read_node_authority

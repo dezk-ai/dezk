@@ -18,7 +18,7 @@ import time
 from typing import Protocol
 from uuid import UUID
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .hostname_policy import MODES
 from .identifiers import validators
 

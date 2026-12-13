@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import stat
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .upgrade_capture import observation_backup_selection
 from .network_observation_database import observation_descriptor_for_service
 from .network_observation_selection import canonical, open_observation_store, _pairs, absolute_syntax

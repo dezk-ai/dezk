@@ -8,7 +8,7 @@ import subprocess
 
 from workspaces.alert_selection import sha
 from workspaces.operator_records import canonical
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.network_observation_selection import absolute_syntax
 from workspaces.reviewer_database import ReviewerConnectionFactory
 from workspaces.model_launch_pair import read_model_launch_pair

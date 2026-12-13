@@ -21,10 +21,7 @@ import re
 from django.conf import settings
 
 from control_plane import dezk_env
-
-# The install's app origin, `https://<host>` with no port or path, or unset (workspaces.app_edge reads it too).
-APP_ORIGIN_SETTING = 'DEZK_APP_ORIGIN'
-APP_ORIGIN = re.compile(r'https://((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})/?\Z')
+from workspaces.env import APP_ORIGIN, APP_ORIGIN_SETTING
 
 
 def app_origin():

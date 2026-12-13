@@ -9,7 +9,7 @@ These records end with their process; they are not durable evidence.
 from contextlib import contextmanager, nullcontext
 import threading
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 class FixturePolicyRecords:

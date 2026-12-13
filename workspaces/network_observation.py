@@ -42,7 +42,7 @@ import time
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import canonical_uuid
 from .runtime_postgresql_profile import end_service_connection
 from .runtime_postgresql_schema import transaction_settings

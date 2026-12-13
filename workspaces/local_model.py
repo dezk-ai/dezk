@@ -28,7 +28,7 @@ from .async_host_gate import async_gate, gate_completion, gate_value
 from .conversations import bounded_text
 from .chat_phase_timing import PhaseTimeline
 from .denials import DiagnosticDenied, metadata_refusal, model_preflight_denied
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .identifiers import DuplicateKeyError, strict_loads
 from .model_broker import ModelNotAttempted
 from .model_protocol import (

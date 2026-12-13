@@ -14,7 +14,7 @@ from django.db import transaction
 
 from publication.models import AuthorityRecord
 from publication.services import reserve_authority_change
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.review_model import (REVIEW_API_ORIGIN, SUPPORTED_REVIEW_MODELS, profile_digest)
 
 from .groups import administrator

@@ -22,7 +22,7 @@ import psycopg
 from psycopg import sql
 
 from workspaces.operator_records import digest
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.edition import own_edition
 from workspaces.network_observation_selection import publish_record, sync_directory
 

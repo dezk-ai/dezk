@@ -7,7 +7,7 @@ from django.http import Http404, JsonResponse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 from . import audit_sink
 from .models import Membership

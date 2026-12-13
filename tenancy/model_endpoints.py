@@ -16,7 +16,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from workspaces.service_rpc import RPC_HISTORY_RESPONSE_LIMIT, rpc
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.model_endpoint import (ANTHROPIC_API_BASE, CONTEXT_TOKENS, EFFORTS, KINDS_WITH_KEY, OPENAI_API_BASE,
                                        OUTPUT_TOKENS, EndpointInvalid, anthropic_alias_refusal, checked_kind, checked_tokens,
                                        clamp_effort, discover_result_checked, efforts_checked, endpoint_key_provider,
@@ -514,7 +514,7 @@ def register_model_endpoint(member, *, label, kind, base_url, model, context_tok
     if record.family:
         # A choice the model cannot run with, such as a family that forbids thinking for a model that
         # must think, is refused now rather than at its first turn.
-        from workspaces.firecracker import ProviderDenied
+        from workspaces.errors import ProviderDenied
         from workspaces.model_endpoint_transport import select_endpoint_profile
         try:
             select_endpoint_profile(endpoint_answer(record))

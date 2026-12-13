@@ -24,13 +24,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 def core(config):
     """The registry core over the control plane's records; Django is set up."""
-    from workspaces.connector_endpoint_registry import (ConnectorEndpointRegistry, django_catalog_skill,
-                                                        django_company_plugins,
-                                                        django_company_skills, django_computer_size,
-                                                        django_connector_catalog, django_current_connector_endpoint,
-                                                        django_egress_requests,
-                                                        django_inbound_apps, django_shared_files,
-                                                        django_team_memberships, django_web_search, django_web_search_test)
+    from tenancy.registry_adapters import (
+        django_catalog_skill,
+        django_company_plugins,
+        django_company_skills,
+        django_computer_size,
+        django_connector_catalog,
+        django_current_connector_endpoint,
+        django_egress_requests,
+        django_inbound_apps,
+        django_shared_files,
+        django_team_memberships,
+        django_web_search,
+        django_web_search_test,
+    )
+    from workspaces.connector_endpoint_registry import ConnectorEndpointRegistry
     skills, skill = django_company_skills()
     plugins, plugin = django_company_plugins()
     egress_propose, egress_list = django_egress_requests()

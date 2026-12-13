@@ -4,7 +4,7 @@ import os
 
 from .runtime_postgresql_version import current_profile_policy
 from .runtime_postgresql_profile import BoundedServiceConnectionFactory, ServiceProfilePolicy, read_service_profile
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 # Note: the store classes and the earlier profiles, imported with this module so that a domain that
 # preloads it needs no late import when a store opens.
 from .service_schema_current import CurrentAlertStore, former_backend, former_profile_policies

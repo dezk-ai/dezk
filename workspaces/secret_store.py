@@ -31,7 +31,7 @@ import stat
 from uuid import UUID, uuid4
 
 from .key_service import KeyServiceCore
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .service_rpc import ServiceStop, rpc, serve
 
 

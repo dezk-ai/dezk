@@ -19,7 +19,7 @@ from uuid import uuid4
 
 from . import browser_network
 from .address_egress import AddressEgressAuditStore
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .hostname_dns import PublicDNSResolver, PublicDNSResolverError
 from .hostname_egress_generation_policy import GenerationHostnamePolicyStore, GenerationPolicyLifecycle
 from .hostname_egress_namespace import NamespacePacketBoundary

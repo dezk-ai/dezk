@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from hashlib import sha256
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .managed_policy_compiler import Dimension, NormalizedPolicy, VISIBILITY
 from .managed_policy_contract import _canonical, _integer, _uuid
 

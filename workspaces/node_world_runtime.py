@@ -7,7 +7,7 @@ import threading
 import time
 
 from .service_rpc import serve
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .node_authority import NodeAuthorityBinding
 from .node_authority_runtime import DurableNodeAuthority, NodeAuthorityReadService, NodeAuthorityRegistry
 from .node_bot_runtime import configured_dispatch_client

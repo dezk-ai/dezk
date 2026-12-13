@@ -2,7 +2,7 @@
 import json
 
 from .admission_owner import owner_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 FIELDS = {"schema", "format", "lower_digest", "architecture", "kernel_digest",

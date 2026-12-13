@@ -12,7 +12,7 @@ from pathlib import Path
 import sqlite3
 import stat
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 def private_owner(path, *, directory, allow_root=False):

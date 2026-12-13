@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 
 from . import browser_network
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .hostname_egress_runtime import checked_context, component_receipt
 
 

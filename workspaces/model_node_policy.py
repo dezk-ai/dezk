@@ -6,7 +6,7 @@ import time
 
 from .desktop_authority import canonical_bytes, digest_checked, integer_checked, uuid_checked
 from .admission_owner import owner_checked
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .node_authority import NodeAuthorityBinding, _ordered
 from .node_authority_runtime import held, read_node_authority
 

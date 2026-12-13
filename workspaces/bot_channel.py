@@ -17,7 +17,7 @@ from uuid import uuid4
 from guest.hermes.protocol import single_tool_search_call
 
 from .denials import DiagnosticDenied
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_protocol import (
     LEGACY_ANSWER_BYTES, MAX_FRAME_BYTES, MAX_RUN_SECONDS, decode_v2, validate_host_event, validate_plugin_frame,
     validate_turn_event,

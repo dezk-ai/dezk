@@ -5,7 +5,7 @@ controller database the runtime refuses. This does not change policy evaluation.
 """
 from pathlib import Path
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 REFUSAL = 'Dispatch policy database required.'
 

@@ -1,6 +1,6 @@
 """One checked record operation per public content store call."""
 import functools
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 class RefusedAfterCommit:

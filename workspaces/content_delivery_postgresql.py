@@ -6,7 +6,7 @@ from contextlib import contextmanager
 import threading
 
 from .content_delivery_store import DeliveryPolicyQueries,REFUSAL
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .runtime_postgresql_records import ThreadTransactions
 from .retention import TURN_LEDGER_PURGE_INTERVAL_SECONDS, TURN_LEDGER_RETENTION_SECONDS
 

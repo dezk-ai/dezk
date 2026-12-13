@@ -109,7 +109,7 @@ def save(member, *, model, rates, expected_revision):
     """The open edition: set the company's own price of `model` (`rates`), or remove it (`rates` None). It binds
     the revision that the change was prepared at, and returns the new revision. An edition with the part refuses,
     because there the part writes the prices."""
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     from workspaces.model_prices import company_rates_checked
     from .admin_commands import Action, action_capability
     from .models import Membership, Organization

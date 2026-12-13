@@ -4,7 +4,7 @@ This fixture grants no production authority and does not replace published sourc
 """
 import math
 
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 
 
 def context(source, now):

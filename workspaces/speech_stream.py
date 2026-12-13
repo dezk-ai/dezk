@@ -16,7 +16,7 @@ from collections import deque
 import json
 import time
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .model_endpoint import OPENAI_API_BASE
 from .speech_transcription import FAILURES, MAX_TEXT_CHARS, endpoint_checked, exchange, failure
 

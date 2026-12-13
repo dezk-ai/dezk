@@ -21,7 +21,7 @@ import time
 from .browser_tool_config import CAPABILITY, worker_entry
 from .browser_tool_contract import browser_features
 from .service_rpc import rpc
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 READY_SECONDS = 10
 SOCKET_NAME = 'b.sock'

@@ -4,7 +4,7 @@ Cursors are positions within an already authorized conversation, not authority.
 This is an application contract, not a new isolation boundary.
 """
 
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 
 MAX_HISTORY_PAGE_TURNS = 50

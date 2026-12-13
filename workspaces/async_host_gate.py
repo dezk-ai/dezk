@@ -8,7 +8,7 @@ from threading import Thread
 
 from .async_host_gate_contract import AsyncHostGate, GateCompletion
 from .conversations import identifier
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 
 REFUSAL = 'Selected host gate owner unavailable or conflicting.'
 

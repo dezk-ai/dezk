@@ -16,7 +16,7 @@ def required_leaf(args, state, name):
     is not required."""
     import os
     from pathlib import Path
-    from .firecracker import ProviderDenied
+    from .errors import ProviderDenied
     value = getattr(args, 'current_leaf_databases', None)
     if value is None:
         return False

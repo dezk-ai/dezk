@@ -25,7 +25,7 @@ from workspaces.connector_endpoint_registry import (EndpointInvalid, KINDS, LABE
                                                     normalized_label, normalized_origin, resolve_endpoint)
 from workspaces.connector_service import GrantRevoked, TransportFailed
 from workspaces.extensions import around, required_run
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.mcp_names import rules_checked, rules_published
 from workspaces.mcp_tools import (EFFECT_CLASSES, MCP_CATALOG_BYTES, MCP_CATALOG_TOOLS, READ_NAME_PREFIXES, TOOL_NAME,
                                   declaration, default_effect, tool_checked, tool_name, tool_records)

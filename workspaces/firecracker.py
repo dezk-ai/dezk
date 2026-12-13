@@ -59,23 +59,10 @@ def console_scan(console, markers, offset=0):
             tail = data[-keep:] if keep else b""
 
 
-class ProviderDenied(Exception):
-    """Missing, foreign, corrupt, stale, or unsupported provider state."""
-
+from .errors import FreshnessUnavailable, ProviderDenied, StartupCapacityUnavailable
 
 # ADR 0287 rule 4: the out-of-memory score of each computer's processes (host services keep 0).
 COMPUTER_OOM_SCORE_ADJ = 500
-
-
-class StartupCapacityUnavailable(ProviderDenied):
-    """No preparation slot or guest memory is free; no new boot effect has started."""
-
-
-class FreshnessUnavailable(ProviderDenied):
-    """A denial that is transient by construction: the consumer's published
-    authority is not current (a lease lapsed, a barrier is pending). Nothing
-    may run on it, and nothing about the request is wrong; a caller may wait
-    a bounded time and ask again."""
 
 
 @dataclass(frozen=True)

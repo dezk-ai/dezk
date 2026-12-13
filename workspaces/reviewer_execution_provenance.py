@@ -1,7 +1,7 @@
 """Closed immutable execution metadata; it contains no secret configuration."""
 import json
 import re
-from .firecracker import ProviderDenied
+from .errors import ProviderDenied
 from .reviewer_store_contract import EXECUTION_PROVENANCE_FIELDS
 from .token_usage import projected_provenance
 

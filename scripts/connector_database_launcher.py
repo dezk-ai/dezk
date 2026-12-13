@@ -7,7 +7,7 @@ import re
 from workspaces.connector_database_delivery import ConnectorDatabaseInput
 from workspaces.connector_call_database import (ConnectorCallConnectionFactory,connector_member,
     require_distinct_connector_profiles)
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.runtime_postgresql_profile import checked_spawn_profile
 
 REFUSAL = 'Exact current connector database delivery required.'

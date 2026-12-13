@@ -18,7 +18,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from workspaces.service_rpc import RPC_MAX_RESPONSE_LIMIT, rpc
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.models import Workspace
 
 from .connector_log import configured_peer

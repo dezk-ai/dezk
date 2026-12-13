@@ -19,7 +19,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from workspaces.service_rpc import canonical
-from workspaces.firecracker import ProviderDenied
+from workspaces.errors import ProviderDenied
 from workspaces.hostname_policy import widens
 from workspaces.network_observation import MAX_REPORT_ROWS, NetworkObservationClient
 

@@ -114,7 +114,7 @@ def passthrough(args):
 def provision_actor(organization, *, user_model, membership_model):
     """The fixture administrator who registers the model: the company
     administrator role only (company models among its permissions), no workspace."""
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     user = user_model.objects.filter(username=ACTOR).first()
     if user is None:
         user = user_model.objects.create_user(username=ACTOR, password=None)
@@ -142,7 +142,7 @@ def command(python, spec, company, actor=ACTOR):
 def register(spec, *, company, python, runtime, environment, uid, groups, pass_fds, log_path,
              run=subprocess.run, launcher_environment=None, actor=ACTOR):
     """Run the registration as the web shell's identity; a refusal stops the start."""
-    from workspaces.firecracker import ProviderDenied
+    from workspaces.errors import ProviderDenied
     launcher_environment = os.environ if launcher_environment is None else launcher_environment
     child = dict(environment)
     if spec['key_env']:
