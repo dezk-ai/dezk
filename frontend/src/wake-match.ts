@@ -8,9 +8,11 @@ export const WAKE_PHRASE = 'Hey Dezk';
 export const MIN_WAKE_PHRASE_CHARS = 3;
 export const MAX_WAKE_PHRASE_CHARS = 40;
 
-const LEADING_FILLER = '(?:(?:um|uh|ah|oh|er|well|so|yeah|yes|ok|okay|and)[\\s,]+)?';
+const LEADING_FILLER = '(?:(?:um|uh|ah|oh|er|well|so|yeah|yes|ok|okay|and|hey|hay)[\\s,.:;!?-]+)?';
+const DEZK_STRICT = "(?:dezk|desk|desks|desk's|dezk's|desck|desc|dest|dask|das|daz|des|dez|dezz|dex|desque|disc|disk|dusk|dec|deck|decs|debs|deaths|death|debts|debt|dev)";
+const DEZK_HEY_EXTRA = '(?:beth|best|test|text|task|jess|tech)';
 const DEFAULT_WAKE_RE = new RegExp(
-  `^${LEADING_FILLER}(?:hey|hay|he|ok|okay)[\\s,]+(?:dezk|desk|desks|desck|desc|dest|dask|das|daz|des|dez|dezz|dex|desque|disc|disk|dusk|dec|deck|decs|debs|deaths|death|debts|debt|dev)(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`,
+  `^${LEADING_FILLER}(?:(?:hey|hay)[\\s,.:;!?-]*(?:${DEZK_STRICT}|${DEZK_HEY_EXTRA})|(?:he|ok|okay)[\\s,.:;!?-]+${DEZK_STRICT})(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`,
   'iu',
 );
 

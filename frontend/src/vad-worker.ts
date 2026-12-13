@@ -24,6 +24,8 @@ const MOONSHINE_EOS = 2;
 const MOONSHINE_MAX_TOKENS = 16;
 const MOONSHINE_PREVIEW_MAX_TOKENS = 32;
 const PREVIEW_MAX_FRAMES = 160; // 160 * 32 ms = 5.12 s trailing capture window for live preview & endpointing
+const MAX_PENDING_FRAMES = 96; // cap queued frames (~3 s) so slow model init or busy CPU never builds unbounded lag
+const FRAME_DRAIN_SLICE = 16; // yield back to control commands on queue every 16 frames (~512 ms) so wake-check never starves
 
 type InitMessage = {type: 'init'; baseUrl: string};
 type ResetMessage = {type: 'reset'; sessionId: number};
@@ -31,7 +33,7 @@ type FrameMessage = {type: 'frame'; samples: Float32Array};
 type CaptureStartMessage = {type: 'capture-start'; includePreRoll?: boolean; useWakeFrames?: boolean};
 type CaptureStopMessage = {type: 'capture-stop'; maxSamples: number};
 type CaptureCancelMessage = {type: 'capture-cancel'};
-type WakeInitMessage = {type: 'wake-init'; baseUrl: string};
+type WakeInitMessage = {type: 'wake-init'; baseUrl: string; activate?: boolean};
 type WakeModeMessage = {type: 'wake-mode'; active: boolean};
 type WakeClearMessage = {type: 'wake-clear'};
 type WakeCheckMessage = {type: 'wake-check'; sessionId: number; requestId: number};
@@ -101,8 +103,9 @@ function decodeMoonshineTokens(ids: number[], vocab: string[]): string {
   return utf8Decoder.decode(new Uint8Array(bytes)).trim();
 }
 
-async function initWakeModels(baseUrl: string) {
+async function initWakeModels(baseUrl: string, activate = false) {
   if (wakeEncoder && wakeDecoder && wakeVocab) {
+    if (activate) wakeStandby = true;
     self.postMessage({type: 'wake-ready', ok: true});
     return;
   }
@@ -137,6 +140,7 @@ async function initWakeModels(baseUrl: string) {
       graphOptimizationLevel: 'all',
     });
     wakeVocab = vocabJson as string[];
+    if (activate) wakeStandby = true;
     self.postMessage({type: 'wake-ready', ok: true});
   } catch {
     wakeEncoder = null;
@@ -153,6 +157,7 @@ async function decodeFramesWithMoonshine(
   maxTokens: number,
   shouldAbort?: () => boolean,
   onYield?: () => Promise<void>,
+  onError?: (reason: string) => void,
 ): Promise<string> {
   if (!wakeEncoder || !wakeDecoder || !wakeVocab || !frames.length) return '';
   let total = 0;
@@ -248,7 +253,8 @@ async function decodeFramesWithMoonshine(
     }
     if (shouldAbort?.()) return '';
     return decodeMoonshineTokens(tokens, wakeVocab);
-  } catch {
+  } catch (err) {
+    onError?.(err instanceof Error ? err.message : String(err));
     return '';
   } finally {
     inputTensor.dispose();
@@ -257,10 +263,12 @@ async function decodeFramesWithMoonshine(
   }
 }
 
-async function drainPendingFrames(maxEpoch: number): Promise<boolean> {
+async function drainPendingFrames(maxEpoch: number, maxCount = Infinity): Promise<boolean> {
   let sawSpeech = false;
-  while (pendingFrames.length > 0 && pendingFrames[0].epoch <= maxEpoch) {
+  let processed = 0;
+  while (processed < maxCount && pendingFrames.length > 0 && pendingFrames[0].epoch <= maxEpoch) {
     const item = pendingFrames.shift()!;
+    processed++;
     if (await processFrame(item.samples)) sawSpeech = true;
   }
   return sawSpeech;
@@ -271,12 +279,15 @@ function scheduleFrameDrain(epoch: number) {
   scheduledDrainEpoch = epoch;
   queue = queue.then(async () => {
     if (scheduledDrainEpoch === epoch) scheduledDrainEpoch = -1;
-    await drainPendingFrames(epoch);
+    await drainPendingFrames(epoch, FRAME_DRAIN_SLICE);
+    if (pendingFrames.length > 0 && pendingFrames[0].epoch <= epoch) {
+      scheduleFrameDrain(epoch);
+    }
   });
 }
 
 async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch: number) {
-  await drainPendingFrames(checkEpoch);
+  await drainPendingFrames(checkEpoch, MAX_PENDING_FRAMES);
   if (reqSessionId !== sessionId) return;
   if (!wakeEncoder || !wakeDecoder || !wakeVocab || !wakeFrames.length) {
     self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: ''});
@@ -285,8 +296,15 @@ async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch:
   const endIdx = wakeLastSpeechIdx > 0
     ? Math.min(wakeFrames.length, wakeLastSpeechIdx + WAKE_POSTROLL_FRAMES)
     : wakeFrames.length;
-  const text = await decodeFramesWithMoonshine(wakeFrames.slice(0, endIdx), MOONSHINE_MAX_TOKENS);
-  self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text});
+  let error = '';
+  const text = await decodeFramesWithMoonshine(
+    wakeFrames.slice(0, endIdx),
+    MOONSHINE_MAX_TOKENS,
+    undefined,
+    undefined,
+    reason => { error = reason; },
+  );
+  self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text, ...(error ? {error} : {})});
 }
 
 async function runCapturePreview(reqSessionId: number, requestId: number, reqEpoch: number, forPause: boolean) {
@@ -479,6 +497,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
   if (message.type === 'frame') {
     const epoch = captureEpoch;
     pendingFrames.push({samples: message.samples, epoch});
+    if (pendingFrames.length > MAX_PENDING_FRAMES) pendingFrames.splice(0, pendingFrames.length - MAX_PENDING_FRAMES);
     scheduleFrameDrain(epoch);
     return;
   }
@@ -531,7 +550,8 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     return;
   }
   if (message.type === 'wake-init') {
-    queue = queue.then(() => initWakeModels(message.baseUrl));
+    const activate = message.activate === true;
+    queue = queue.then(() => initWakeModels(message.baseUrl, activate));
     return;
   }
   if (message.type === 'wake-mode') {
