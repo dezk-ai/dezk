@@ -2329,7 +2329,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   }
   expect(posts).toHaveLength(postsBeforeWake);
   // 2) Speaking only "Hey Dezk" (plain or with a short leading filler like "Um,") with no follow-up command times out cleanly without calling /api/speech/transcribe.
-  for (const wakeOnly of ['Hey desk.', 'Um, hey desk.']) {
+  for (const wakeOnly of ['Hey desk.', 'Um, hey desk.', 'So, hey desk.']) {
     await page.evaluate(text => {
       const w = window as any; w.wakeNextText = text; w.cueTones = [];
       for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
@@ -2540,7 +2540,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     w.streamSockets[0].onmessage({data: JSON.stringify({type: 'delta', item_id: 's1', text: 'Check my inbox'})});
   });
   expect(await page.evaluate(() => (window as any).streamSentBinary)).toBe(768 * 2); // 512 @ 16 kHz -> 768 @ 24 kHz PCM16
-  await expect(status).toContainText('Listening · “Check my inbox”');
+  await expect(status).toContainText('Listening (live) · “Check my inbox”');
   // Send a second audio frame, then pause 700 ms: commit must wait for s2 after s1 completes, with ZERO HTTP uploads.
   await page.evaluate(() => {
     const w = window as any;

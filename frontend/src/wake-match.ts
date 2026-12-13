@@ -8,9 +8,9 @@ export const WAKE_PHRASE = 'Hey Dezk';
 export const MIN_WAKE_PHRASE_CHARS = 3;
 export const MAX_WAKE_PHRASE_CHARS = 40;
 
-const LEADING_FILLER = '(?:(?:um|uh|ah|oh|er|well)[\\s,]+)?';
+const LEADING_FILLER = '(?:(?:um|uh|ah|oh|er|well|so|yeah|yes|ok|okay|and)[\\s,]+)?';
 const DEFAULT_WAKE_RE = new RegExp(
-  `^${LEADING_FILLER}(?:hey|hay|he|ok|okay)[\\s,]+(?:dezk|desk|desks|desck|desc|dest|dask|das|daz|des|dez|dezz|dex|desque|disc|disk|dusk|dec|deck|decs)(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`,
+  `^${LEADING_FILLER}(?:hey|hay|he|ok|okay)[\\s,]+(?:dezk|desk|desks|desck|desc|dest|dask|das|daz|des|dez|dezz|dex|desque|disc|disk|dusk|dec|deck|decs|debs|deaths|death|debts|debt|dev)(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`,
   'iu',
 );
 
