@@ -2305,6 +2305,18 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
   await expect(input).toHaveValue('check staging instead');
   expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeSilent);
+  await input.fill('');
+  await page.evaluate(() => {
+    const worker = (window as any).vadWorker;
+    for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
+  });
+  await expect(status).toContainText('Listening · pause when you are done');
+  answers.push({status: 200, body: {text: 'Never mind.'}});
+  await page.clock.runFor(2200);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(status).toContainText('Stopped the running turn.');
+  await expect(input).toHaveValue('');
+  expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeSilent + 1);
   await page.evaluate(done => {
     (window as any).composer.setAvailability({running: null});
     (window as any).view.update('one', [done], false);
