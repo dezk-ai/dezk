@@ -20,6 +20,7 @@ from uuid import UUID, uuid4
 from .service_rpc import canonical, rpc
 from .errors import FreshnessUnavailable, ProviderDenied
 from .unix_peer import peer_uid
+from .desktop_node_guardian import NodeDesktopGuardian
 
 
 AUTOMATED_WINDOW_SECONDS = 180
@@ -392,9 +393,6 @@ def teardown(state):
         raise ProviderDenied('Generation cleanup had unconfirmed or failed steps.') from errors[0]
 
 
-from .desktop_node_guardian import NodeDesktopGuardian
-
-
 class Guardian(NodeDesktopGuardian):
     def __init__(self, state, providerroot, auditsocket, dispatch='fixture-dispatch', authority_config=None,
                  mandatory_routes=(), route_authority=(FIXTURE_ROUTE,), window_seconds=30,
@@ -581,214 +579,208 @@ class Guardian(NodeDesktopGuardian):
                 raise ProviderDenied('Guardian provider fleet is draining.')
             return self._handle(req, uid)
 
-    def _handle(self, req, uid):
-        if uid != 0:
-            raise ProviderDenied('Operator peer denied.')
-        action = req['action']
-        if self.node_authority:
-            self.node_watchdog()
-            if action == 'node_desktop_renew':
-                if self.fenced:
-                    raise ProviderDenied('Generation fenced.')
-                return self.renew_node_desktop(req)
-        if action == 'retire':
-            if req != {'action': 'retire'}:
-                raise ProviderDenied('Invalid guardian retirement.')
-            self.fence()
-            return {'retired': True}
-        if action == 'ping':
-            return {'ready': True, 'fenced': self.fenced,
-                    'expired': bool(self.deadline and time.monotonic() >= self.deadline),
-                    'opened': self.window is not None, 'consumer': self.consumer_record(),
-                    'renewal': None}
-        if action != 'status' and self.deadline is not None and time.monotonic() >= self.deadline and not self.fenced:
-            self.fence()
-        if action == 'revoke':
-            self.fence()
-            return {'fenced': self.fenced}
-        if self.fenced:
-            raise ProviderDenied('Generation fenced.')
-        if action == 'channel_status':
-            if (set(req) != {'action', 'slot', 'generation', 'kind'}
-                    or req['kind'] != 'desktop'):
-                raise ProviderDenied('Invalid channel retirement query.')
-            expected = {
-                'owner': self.state['owner'], 'generation': req['generation'],
-                'slot': req['slot'], 'kind': 'desktop',
-                'scope': 'channel', 'fenced': True,
-            }
-            return expected if self.closed_channel == expected else {'fenced': False}
-        if action == 'bind_bot_channel':
-            if (set(req) != {'action', 'slot', 'generation', 'kind'}
-                    or req['kind'] != 'bot' or req['generation'] != self.state['generation']
-                    or self.window is None or self.mode != 'user-interactive'):
-                raise ProviderDenied('Bot coexistence requires the active desktop window.')
-            from .conversations import identifier
-            identifier(req['slot'])
-            if type(req['generation']) is not int:
-                raise ProviderDenied('Invalid bot channel generation.')
-            channel = {'slot': req['slot'], 'generation': req['generation'], 'kind': 'bot'}
-            if self.closed_bot_channel == channel:
-                raise ProviderDenied('Bot channel is retired.')
-            if self.bot_channel not in (None, channel):
-                raise ProviderDenied('Workspace bot channel is busy.')
-            self.bot_channel = channel
-            # ADR 0110 (2026-11-14): the run shares this window; its browser steps name it.
-            return {'bound': True, **channel, 'window': self.window}
-        if action == 'close_bot_channel':
-            expected = {'slot': req.get('slot'), 'generation': req.get('generation'), 'kind': 'bot'}
-            from .conversations import identifier
-            identifier(req.get('slot'))
-            if (set(req) != {'action', 'slot', 'generation', 'kind'} or req['kind'] != 'bot'
-                    or type(req['generation']) is not int or req['generation'] != self.state['generation']):
-                raise ProviderDenied('Bot channel retirement conflicts.')
-            if self.closed_bot_channel == expected:
-                return {**expected, 'fenced': True}
-            if self.bot_channel != expected:
-                raise ProviderDenied('Bot channel retirement conflicts.')
-            self.bot_channel = None
-            self.closed_bot_channel = expected
+    def _handle_retire(self, req):
+        if req != {'action': 'retire'}:
+            raise ProviderDenied('Invalid guardian retirement.')
+        self.fence()
+        return {'retired': True}
+
+    def _handle_ping(self):
+        return {'ready': True, 'fenced': self.fenced,
+                'expired': bool(self.deadline and time.monotonic() >= self.deadline),
+                'opened': self.window is not None, 'consumer': self.consumer_record(),
+                'renewal': None}
+
+    def _handle_channel_status(self, req):
+        if set(req) != {'action', 'slot', 'generation', 'kind'} or req['kind'] != 'desktop':
+            raise ProviderDenied('Invalid channel retirement query.')
+        expected = {
+            'owner': self.state['owner'], 'generation': req['generation'],
+            'slot': req['slot'], 'kind': 'desktop',
+            'scope': 'channel', 'fenced': True,
+        }
+        return expected if self.closed_channel == expected else {'fenced': False}
+
+    def _handle_bind_bot_channel(self, req):
+        if (set(req) != {'action', 'slot', 'generation', 'kind'}
+                or req['kind'] != 'bot' or req['generation'] != self.state['generation']
+                or self.window is None or self.mode != 'user-interactive'):
+            raise ProviderDenied('Bot coexistence requires the active desktop window.')
+        from .conversations import identifier
+        identifier(req['slot'])
+        if type(req['generation']) is not int:
+            raise ProviderDenied('Invalid bot channel generation.')
+        channel = {'slot': req['slot'], 'generation': req['generation'], 'kind': 'bot'}
+        if self.closed_bot_channel == channel:
+            raise ProviderDenied('Bot channel is retired.')
+        if self.bot_channel not in (None, channel):
+            raise ProviderDenied('Workspace bot channel is busy.')
+        self.bot_channel = channel
+        # ADR 0110 (2026-11-14): the run shares this window; its browser steps name it.
+        return {'bound': True, **channel, 'window': self.window}
+
+    def _handle_close_bot_channel(self, req):
+        expected = {'slot': req.get('slot'), 'generation': req.get('generation'), 'kind': 'bot'}
+        from .conversations import identifier
+        identifier(req.get('slot'))
+        if (set(req) != {'action', 'slot', 'generation', 'kind'} or req['kind'] != 'bot'
+                or type(req['generation']) is not int or req['generation'] != self.state['generation']):
+            raise ProviderDenied('Bot channel retirement conflicts.')
+        if self.closed_bot_channel == expected:
             return {**expected, 'fenced': True}
-        if action == 'close_window':
-            if set(req) != {'action', 'window', 'generation', 'slot', 'kind'}:
-                raise ProviderDenied('Stale window or generation.')
-            expected = {
-                'owner': self.state['owner'], 'generation': req['generation'],
-                'slot': req['slot'], 'kind': req['kind'],
-                'scope': 'channel', 'fenced': True,
-            }
-            if self.closed_channel == expected:
-                return expected
-            if (req['kind'] != 'desktop'
-                    or req['window'] != self.window
-                    or req['generation'] != self.state['generation']
-                    or self.mode != 'user-interactive'):
-                raise ProviderDenied('Stale window or generation.')
-            try:
-                if not self.node_network:
-                    nft(self.state, 'flush set inet browser sites\nflush set inet browser dns\n'
-                        'flush set ip hostname_dns clients\n', timeout=1)
-            except BaseException as exc:
-                self._fence_for('window-close', exc)
-                raise
-            self.window = self.mode = self.route = None
-            self.node_viewer = None
-            self.window_deadline = None
-            self.deadline = self.preboot_deadline
-            self.closed_channel = expected
+        if self.bot_channel != expected:
+            raise ProviderDenied('Bot channel retirement conflicts.')
+        self.bot_channel = None
+        self.closed_bot_channel = expected
+        return {**expected, 'fenced': True}
+
+    def _handle_close_window(self, req):
+        if set(req) != {'action', 'window', 'generation', 'slot', 'kind'}:
+            raise ProviderDenied('Stale window or generation.')
+        expected = {
+            'owner': self.state['owner'], 'generation': req['generation'],
+            'slot': req['slot'], 'kind': req['kind'],
+            'scope': 'channel', 'fenced': True,
+        }
+        if self.closed_channel == expected:
             return expected
-        if self.preboot_deadline is not None and action != 'status':
-            # A status read grants nothing and answers through a barrier; the
-            # host's hold check depends on it.
-            try:
-                self.authority.authority(self.state['owner']['tenant'])
-            except ProviderDenied as exc:
-                if self.node_authority and getattr(exc, 'retryable', False) is True:
-                    raise  # No new effect and no extension during node installation.
-                if barrier_pending(exc):
-                    self._hold_on_barrier('request')
-                    raise  # no new authority for this request; the generation stands
-                self._fence_for('request-tenant-authority', exc)
-                raise
-        self.current()
-        if self.fenced:
-            raise ProviderDenied('Generation fenced.')
-        if action == 'hold':
-            # Keep an automated generation alive between bot turns. Without
-            # node networking the default-deny packet policy remains; with it,
-            # the node world's generation binding stays the hostname authority.
-            # Repeating the same hold never creates or extends authority.
-            if (set(req) != {'action', 'mode', 'dispatch', 'deadline'} or req['mode'] != 'automated'
-                    or req['dispatch'] != self.dispatch):
-                raise ProviderDenied('Invalid hold request.')
-            if self.window and self.mode != 'held':
-                raise ProviderDenied('Exclusive access window required.')
-            cap = req['deadline']
-            if type(cap) not in (int, float) or not math.isfinite(cap) or cap <= time.monotonic():
-                raise ProviderDenied('Invalid desktop authority deadline.')
-            if self.mode != 'held':
-                cap = min(cap, time.monotonic() + HOLD_SECONDS)
-                event = rpc(self.audit, {'action': 'reserve', 'metadata': self.record('browser-network-hold', {
-                    'operator_uid': uid, 'owner': self.state['owner'], 'generation': self.state['generation'],
-                    'mode': req['mode']})})
-                try:
-                    if self.fence_event is None:
-                        self.fence_event = rpc(self.audit, {'action': 'reserve', 'metadata': self.fence_record(uid)})
-                    self.current()
-                    if self.node_network:
-                        # Node networking owns the generation's hostname binding;
-                        # the hold still names one window, so a host tool can bind
-                        # a run to it (ADR 0030). It grants no network authority.
-                        self.window = str(uuid4())
-                    self.mode, self.window_deadline = 'held', cap
-                    self.deadline = cap if self.deadline is None else min(self.deadline + HELD_LEASE_GRACE_SECONDS, cap)
-                    rpc(self.audit, {'action': 'finish', 'event': event, 'outcome': 'created'})
-                except BaseException as exc:
-                    self._fence_for('hold', exc)
-                    raise
-            return self.held_status()
-        if action == 'open':
-            if (self.window or self.mode == 'held'
-                    or (self.bot_channel is not None and req.get('mode') != 'user-interactive')
-                    or req.get('mode') not in ('automated', 'user-interactive')):
-                raise ProviderDenied('Exclusive access window required.')
-            fields = {'action', 'mode', 'deadline'} if 'deadline' in req else {'action', 'mode'}
-            if req['mode'] == 'automated':
-                fields.add('dispatch')
-            if 'route' in req:
-                fields.add('route')
-            if set(req) != fields:
-                raise ProviderDenied('Invalid access window request.')
-            if req['mode'] == 'automated' and req.get('dispatch') != self.dispatch:
-                raise ProviderDenied('Fixture dispatch required.')
-            route = FIXTURE_ROUTE if 'route' not in req else route_request_checked(req['route'])
-            if route not in self.route_authority:
-                raise ProviderDenied('Browser route authority denied.')
-            if route in self.mandatory_routes:
-                raise ProviderDenied('Destination requires qualified mediation.')
-            requested_deadline = req.get('deadline')
-            # An interactive window is bounded by this guardian's budget and renewed;
-            # an automated window is one bot turn of up to eight provider rounds with
-            # no renewal path, bounded by the channel's 120-second turn deadline, and
-            # the guardian may have been prepared before the boot mode was known, so
-            # its bound is fixed here rather than at guardian start.
-            window_seconds = AUTOMATED_WINDOW_SECONDS if req['mode'] == 'automated' else self.window_seconds
-            if 'deadline' in req:
-                if type(requested_deadline) not in (int, float) or not math.isfinite(requested_deadline) or requested_deadline <= time.monotonic():
-                    raise ProviderDenied('Invalid desktop authority deadline.')
-                requested_deadline = min(requested_deadline, time.monotonic()+window_seconds)
-            event = rpc(self.audit, {'action': 'reserve', 'metadata': self.record('browser-network-window', {
+        if (req['kind'] != 'desktop'
+                or req['window'] != self.window
+                or req['generation'] != self.state['generation']
+                or self.mode != 'user-interactive'):
+            raise ProviderDenied('Stale window or generation.')
+        try:
+            if not self.node_network:
+                nft(self.state, 'flush set inet browser sites\nflush set inet browser dns\n'
+                    'flush set ip hostname_dns clients\n', timeout=1)
+        except BaseException as exc:
+            self._fence_for('window-close', exc)
+            raise
+        self.window = self.mode = self.route = None
+        self.node_viewer = None
+        self.window_deadline = None
+        self.deadline = self.preboot_deadline
+        self.closed_channel = expected
+        return expected
+
+    def _check_preboot_authority(self, action):
+        if self.preboot_deadline is None or action == 'status':
+            return
+        # A status read grants nothing and answers through a barrier; the
+        # host's hold check depends on it.
+        try:
+            self.authority.authority(self.state['owner']['tenant'])
+        except ProviderDenied as exc:
+            if self.node_authority and getattr(exc, 'retryable', False) is True:
+                raise  # No new effect and no extension during node installation.
+            if barrier_pending(exc):
+                self._hold_on_barrier('request')
+                raise  # no new authority for this request; the generation stands
+            self._fence_for('request-tenant-authority', exc)
+            raise
+
+    def _handle_hold(self, req, uid):
+        # Keep an automated generation alive between bot turns. Without
+        # node networking the default-deny packet policy remains; with it,
+        # the node world's generation binding stays the hostname authority.
+        # Repeating the same hold never creates or extends authority.
+        if (set(req) != {'action', 'mode', 'dispatch', 'deadline'} or req['mode'] != 'automated'
+                or req['dispatch'] != self.dispatch):
+            raise ProviderDenied('Invalid hold request.')
+        if self.window and self.mode != 'held':
+            raise ProviderDenied('Exclusive access window required.')
+        cap = req['deadline']
+        if type(cap) not in (int, float) or not math.isfinite(cap) or cap <= time.monotonic():
+            raise ProviderDenied('Invalid desktop authority deadline.')
+        if self.mode != 'held':
+            cap = min(cap, time.monotonic() + HOLD_SECONDS)
+            event = rpc(self.audit, {'action': 'reserve', 'metadata': self.record('browser-network-hold', {
                 'operator_uid': uid, 'owner': self.state['owner'], 'generation': self.state['generation'],
-                'mode': req['mode'], 'route': {'protocol': route[0], 'address': route[1], 'port': route[2]}})})
+                'mode': req['mode']})})
             try:
                 if self.fence_event is None:
                     self.fence_event = rpc(self.audit, {'action': 'reserve', 'metadata': self.fence_record(uid)})
                 self.current()
-                self.window, self.mode, self.route = str(uuid4()), req['mode'], route
-                rpc(self.audit, {'action': 'annotate', 'event': self.fence_event,
-                                'metadata': {'window': self.window}})
-                self.deadline = time.monotonic()+window_seconds if requested_deadline is None else requested_deadline
-                self.window_deadline = self.deadline
-                if self.preboot_deadline is not None:
-                    self.deadline = min(self.deadline, self.preboot_deadline)
-                # A supplied upstream deadline includes admission work. Reserve
-                # one second for the bounded nft subprocess so its relative
-                # kernel timeout cannot consume that installation allowance.
-                milliseconds = 30000 if requested_deadline is None and self.preboot_deadline is None else math.floor((self.deadline-time.monotonic()-1)*1000)
-                if milliseconds <= 0:
-                    raise ProviderDenied('Desktop authority exhausted before packet admission.')
-                if not self.node_network:
-                    nft(self.state, site_rule(route, milliseconds) +
-                        dns_interception_rules(milliseconds), timeout=1)
-                rpc(self.audit, {'action': 'annotate', 'event': event, 'metadata': {
-                    'window': self.window,
-                    'observed': ('channel-opened-node-network' if self.node_network else 'packet-policy-installed')}})
+                if self.node_network:
+                    # Node networking owns the generation's hostname binding;
+                    # the hold still names one window, so a host tool can bind
+                    # a run to it (ADR 0030). It grants no network authority.
+                    self.window = str(uuid4())
+                self.mode, self.window_deadline = 'held', cap
+                self.deadline = cap if self.deadline is None else min(self.deadline + HELD_LEASE_GRACE_SECONDS, cap)
                 rpc(self.audit, {'action': 'finish', 'event': event, 'outcome': 'created'})
             except BaseException as exc:
-                self._fence_for('window', exc)
+                self._fence_for('hold', exc)
                 raise
-        elif action != 'status':
-            raise ProviderDenied('Unsupported guardian operation.')
+        return self.held_status()
+
+    def _validate_open_request(self, req):
+        if (self.window or self.mode == 'held'
+                or (self.bot_channel is not None and req.get('mode') != 'user-interactive')
+                or req.get('mode') not in ('automated', 'user-interactive')):
+            raise ProviderDenied('Exclusive access window required.')
+        fields = {'action', 'mode', 'deadline'} if 'deadline' in req else {'action', 'mode'}
+        if req['mode'] == 'automated':
+            fields.add('dispatch')
+        if 'route' in req:
+            fields.add('route')
+        if set(req) != fields:
+            raise ProviderDenied('Invalid access window request.')
+        if req['mode'] == 'automated' and req.get('dispatch') != self.dispatch:
+            raise ProviderDenied('Fixture dispatch required.')
+        route = FIXTURE_ROUTE if 'route' not in req else route_request_checked(req['route'])
+        if route not in self.route_authority:
+            raise ProviderDenied('Browser route authority denied.')
+        if route in self.mandatory_routes:
+            raise ProviderDenied('Destination requires qualified mediation.')
+        requested_deadline = req.get('deadline')
+        # An interactive window is bounded by this guardian's budget and renewed;
+        # an automated window is one bot turn of up to eight provider rounds with
+        # no renewal path, bounded by the channel's 120-second turn deadline, and
+        # the guardian may have been prepared before the boot mode was known, so
+        # its bound is fixed here rather than at guardian start.
+        window_seconds = AUTOMATED_WINDOW_SECONDS if req['mode'] == 'automated' else self.window_seconds
+        if 'deadline' in req:
+            if type(requested_deadline) not in (int, float) or not math.isfinite(requested_deadline) or requested_deadline <= time.monotonic():
+                raise ProviderDenied('Invalid desktop authority deadline.')
+            requested_deadline = min(requested_deadline, time.monotonic()+window_seconds)
+        return route, window_seconds, requested_deadline
+
+    def _handle_open(self, req, uid):
+        route, window_seconds, requested_deadline = self._validate_open_request(req)
+        event = rpc(self.audit, {'action': 'reserve', 'metadata': self.record('browser-network-window', {
+            'operator_uid': uid, 'owner': self.state['owner'], 'generation': self.state['generation'],
+            'mode': req['mode'], 'route': {'protocol': route[0], 'address': route[1], 'port': route[2]}})})
+        try:
+            if self.fence_event is None:
+                self.fence_event = rpc(self.audit, {'action': 'reserve', 'metadata': self.fence_record(uid)})
+            self.current()
+            self.window, self.mode, self.route = str(uuid4()), req['mode'], route
+            rpc(self.audit, {'action': 'annotate', 'event': self.fence_event,
+                            'metadata': {'window': self.window}})
+            self.deadline = time.monotonic()+window_seconds if requested_deadline is None else requested_deadline
+            self.window_deadline = self.deadline
+            if self.preboot_deadline is not None:
+                self.deadline = min(self.deadline, self.preboot_deadline)
+            # A supplied upstream deadline includes admission work. Reserve
+            # one second for the bounded nft subprocess so its relative
+            # kernel timeout cannot consume that installation allowance.
+            milliseconds = 30000 if requested_deadline is None and self.preboot_deadline is None else math.floor((self.deadline-time.monotonic()-1)*1000)
+            if milliseconds <= 0:
+                raise ProviderDenied('Desktop authority exhausted before packet admission.')
+            if not self.node_network:
+                nft(self.state, site_rule(route, milliseconds) +
+                    dns_interception_rules(milliseconds), timeout=1)
+            rpc(self.audit, {'action': 'annotate', 'event': event, 'metadata': {
+                'window': self.window,
+                'observed': ('channel-opened-node-network' if self.node_network else 'packet-policy-installed')}})
+            rpc(self.audit, {'action': 'finish', 'event': event, 'outcome': 'created'})
+        except BaseException as exc:
+            self._fence_for('window', exc)
+            raise
+        return self._active_status(req)
+
+    def _active_status(self, req):
         if ('window' in req and req['window'] != self.window) or ('generation' in req and req['generation'] != self.state['generation']):
             raise ProviderDenied('Stale window or generation.')
         if self.mode == 'held':
@@ -808,6 +800,48 @@ class Guardian(NodeDesktopGuardian):
                 **({'shared': True} if shared else {}),
                 'renewable': False, 'renewal_sequence': 0,
                 'consumer': self.consumer_record(), 'renewal': None}
+
+    _EARLY_ACTIONS = {
+        'channel_status': _handle_channel_status,
+        'bind_bot_channel': _handle_bind_bot_channel,
+        'close_bot_channel': _handle_close_bot_channel,
+        'close_window': _handle_close_window,
+    }
+
+    def _handle(self, req, uid):
+        if uid != 0:
+            raise ProviderDenied('Operator peer denied.')
+        action = req['action']
+        if self.node_authority:
+            self.node_watchdog()
+            if action == 'node_desktop_renew':
+                if self.fenced:
+                    raise ProviderDenied('Generation fenced.')
+                return self.renew_node_desktop(req)
+        if action == 'retire':
+            return self._handle_retire(req)
+        if action == 'ping':
+            return self._handle_ping()
+        if action != 'status' and self.deadline is not None and time.monotonic() >= self.deadline and not self.fenced:
+            self.fence()
+        if action == 'revoke':
+            self.fence()
+            return {'fenced': self.fenced}
+        if self.fenced:
+            raise ProviderDenied('Generation fenced.')
+        if (early := self._EARLY_ACTIONS.get(action)) is not None:
+            return early(self, req)
+        self._check_preboot_authority(action)
+        self.current()
+        if self.fenced:
+            raise ProviderDenied('Generation fenced.')
+        if action == 'hold':
+            return self._handle_hold(req, uid)
+        if action == 'open':
+            return self._handle_open(req, uid)
+        if action == 'status':
+            return self._active_status(req)
+        raise ProviderDenied('Unsupported guardian operation.')
 
 
 def guardian_main(state, providerroot, auditsocket, socketpath, dispatch, authority_config=None,
@@ -834,7 +868,10 @@ def guardian_main(state, providerroot, auditsocket, socketpath, dispatch, author
             except OSError:
                 pass
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
-        server.bind(str(path)); path.chmod(0o600); server.listen(4); server.settimeout(.1)
+        server.bind(str(path))
+        path.chmod(0o600)
+        server.listen(4)
+        server.settimeout(.1)
         try:
             while True:
                 guardian.watchdog()
