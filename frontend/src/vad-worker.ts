@@ -190,31 +190,52 @@ async function initWakeModels(baseUrl: string, activate = false) {
       executionProviders: ['wasm'],
       graphOptimizationLevel: 'all',
     };
+    const releaseSession = async (s: ort.InferenceSession | null) => {
+      if (!s) return;
+      try { await s.release(); } catch { /* ignore */ }
+    };
     const loadOww = async () => {
-      if (owwMel && owwEmb && owwHeyDezk) return;
-      try {
-        const [melRes, embRes, clfRes] = await Promise.all([
-          fetch(prefix + 'melspectrogram.onnx', {credentials: 'same-origin', signal: controller.signal}),
-          fetch(prefix + 'embedding_model.onnx', {credentials: 'same-origin', signal: controller.signal}),
-          fetch(prefix + 'hey_dezk.onnx', {credentials: 'same-origin', signal: controller.signal}),
-        ]);
-        if (melRes.ok && embRes.ok) {
-          const [melBytes, embBytes] = await Promise.all([melRes.arrayBuffer(), embRes.arrayBuffer()]);
-          owwMel = await ort.InferenceSession.create(new Uint8Array(melBytes), opts);
-          owwEmb = await ort.InferenceSession.create(new Uint8Array(embBytes), opts);
+      if (!owwMel || !owwEmb) {
+        let nextMel: ort.InferenceSession | null = null;
+        let nextEmb: ort.InferenceSession | null = null;
+        try {
+          const [melRes, embRes] = await Promise.all([
+            fetch(prefix + 'melspectrogram.onnx', {credentials: 'same-origin', signal: controller.signal}),
+            fetch(prefix + 'embedding_model.onnx', {credentials: 'same-origin', signal: controller.signal}),
+          ]);
+          if (melRes.ok && embRes.ok) {
+            const [melBytes, embBytes] = await Promise.all([melRes.arrayBuffer(), embRes.arrayBuffer()]);
+            nextMel = await ort.InferenceSession.create(new Uint8Array(melBytes), opts);
+            nextEmb = await ort.InferenceSession.create(new Uint8Array(embBytes), opts);
+            await releaseSession(owwMel);
+            await releaseSession(owwEmb);
+            owwMel = nextMel;
+            owwEmb = nextEmb;
+          }
+        } catch {
+          await releaseSession(nextMel);
+          await releaseSession(nextEmb);
+        }
+      }
+      if (owwMel && owwEmb && !owwHeyDezk) {
+        let nextClf: ort.InferenceSession | null = null;
+        try {
+          const clfRes = await fetch(prefix + 'hey_dezk.onnx', {credentials: 'same-origin', signal: controller.signal});
           if (clfRes.ok) {
             const clfBytes = await clfRes.arrayBuffer();
-            owwHeyDezk = await ort.InferenceSession.create(new Uint8Array(clfBytes), opts);
+            nextClf = await ort.InferenceSession.create(new Uint8Array(clfBytes), opts);
+            await releaseSession(owwHeyDezk);
+            owwHeyDezk = nextClf;
           }
+        } catch {
+          await releaseSession(nextClf);
         }
-      } catch {
-        owwMel = null;
-        owwEmb = null;
-        owwHeyDezk = null;
       }
     };
     const loadAsr = async () => {
       if (wakeEncoder && wakeDecoder && wakeVocab) return;
+      let nextEnc: ort.InferenceSession | null = null;
+      let nextDec: ort.InferenceSession | null = null;
       try {
         const [encRes, decRes, vocRes] = await Promise.all([
           fetch(prefix + 'moonshine-tiny-encoder-int8.onnx', {credentials: 'same-origin', signal: controller.signal}),
@@ -228,13 +249,16 @@ async function initWakeModels(baseUrl: string, activate = false) {
           vocRes.json(),
         ]);
         if (!Array.isArray(vocabJson) || vocabJson.length < 1000) return;
-        wakeEncoder = await ort.InferenceSession.create(new Uint8Array(encBytes), opts);
-        wakeDecoder = await ort.InferenceSession.create(new Uint8Array(decBytes), opts);
+        nextEnc = await ort.InferenceSession.create(new Uint8Array(encBytes), opts);
+        nextDec = await ort.InferenceSession.create(new Uint8Array(decBytes), opts);
+        await releaseSession(wakeEncoder);
+        await releaseSession(wakeDecoder);
+        wakeEncoder = nextEnc;
+        wakeDecoder = nextDec;
         wakeVocab = vocabJson as string[];
       } catch {
-        wakeEncoder = null;
-        wakeDecoder = null;
-        wakeVocab = null;
+        await releaseSession(nextEnc);
+        await releaseSession(nextDec);
       }
     };
     await Promise.all([loadOww(), loadAsr()]);

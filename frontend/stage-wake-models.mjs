@@ -52,7 +52,7 @@ const LOCAL_FILES = [
   {
     src: resolve(HERE, 'models/hey_dezk.onnx'),
     outName: 'hey_dezk.onnx',
-    sha256: '007c418d6ba70b421f38b30af691f43330dbc45caea8abfaf10e6df8af2899e9',
+    sha256: '83fbe03b257d838b7d27b099903b1b7af42f6b2932dc746faee4beba7d1e3b7a',
   },
 ];
 

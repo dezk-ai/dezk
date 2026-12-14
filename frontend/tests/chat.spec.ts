@@ -2790,6 +2790,9 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   });
   await expect(input).toHaveValue('Open my tasks.');
   await expect(status).toContainText('Listening for "Hey Dezk"');
+  // Training is refused for the default "Hey Dezk" phrase since it already uses the built-in neural model.
+  await input.fill('/voice wake train'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('built-in neural wake model');
   // Custom phrase switches to local ASR until trained with 3 local samples via /voice wake train, then activates custom neural spotting.
   await input.fill('/voice wake phrase Yo Baby'); await input.press('Enter');
   await expect(status).toContainText('Listening for "Yo Baby"');

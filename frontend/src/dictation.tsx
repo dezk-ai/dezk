@@ -72,37 +72,48 @@ export function cancelWakeTraining() {
   stopEnrollSession(true, 'Wake-phrase training cancelled.');
 }
 
-export function beginWakeTraining(targetPhrase = wakePhrase()) {
-  if (!enabled || !wakeAllowed || !wakeWordSupported()) return;
+export function beginWakeTraining(targetPhrase = wakePhrase()): {ok: true} | {ok: false; reason: string} {
+  if (!enabled) return {ok: false, reason: 'Dictation is off for your company. An administrator turns it on in Admin › Voice.'};
+  if (!wakeAllowed) return {ok: false, reason: 'Wake-word standby is off for your company. An administrator can allow it in Admin › Voice.'};
+  if (!wakeWordSupported()) return {ok: false, reason: 'This browser cannot run local wake-phrase training.'};
+  const clean = targetPhrase.trim();
+  if (!clean || clean.toLowerCase() === WAKE_PHRASE.toLowerCase()) {
+    return {ok: false, reason: `"${WAKE_PHRASE}" already uses the built-in neural wake model. Set a custom phrase first with /voice wake phrase <words>.`};
+  }
   if (activeEnrollSession) {
     activeEnrollSession.cancel();
     activeEnrollSession = null;
   }
   const resume = wakeActive;
+  // Tear down any active voice mode or wake monitor synchronously before starting enrollment so
+  // the shared VAD worker is never owned by two sessions at once.
+  if (activeWakeSession) {
+    activeWakeSession.cancel(false);
+    activeWakeSession = null;
+  }
+  if (mode) setVoiceMode(false);
+  if (wakeActive) setWakeStandby(false);
   enrollResumeWake = resume;
-  if (mode) mode = false;
-  if (wakeActive) wakeActive = false;
-  setModeReading(false);
-  enrollStatus = `Loading local model to train "${targetPhrase}"…`;
+  enrollStatus = `Loading local model to train "${clean}"…`;
   ended = '';
   notify();
   let session: WakeEnrollSession | null = null;
-  session = startWakeEnrollment(targetPhrase, {
+  session = startWakeEnrollment(clean, {
     onReady: () => {
       if (activeEnrollSession !== session) return;
-      enrollStatus = `Say "${targetPhrase}" (1 of ${REQUIRED_ENROLL_SAMPLES})…`;
+      enrollStatus = `Say "${clean}" (1 of ${REQUIRED_ENROLL_SAMPLES})…`;
       notify();
     },
     onSample: (count, total) => {
       if (activeEnrollSession !== session) return;
       if (count < total) {
-        enrollStatus = `Got ${count} of ${total} — say "${targetPhrase}" again…`;
+        enrollStatus = `Got ${count} of ${total} — say "${clean}" again…`;
         notify();
       }
     },
     onRetry: reason => {
       if (activeEnrollSession !== session) return;
-      enrollStatus = `${reason} Say "${targetPhrase}" again…`;
+      enrollStatus = `${reason} Say "${clean}" again…`;
       notify();
     },
     onDone: (savedPhrase, count) => {
@@ -127,6 +138,7 @@ export function beginWakeTraining(targetPhrase = wakePhrase()) {
     },
   });
   activeEnrollSession = session;
+  return {ok: true};
 }
 export function voiceMode() { return mode || wakeActive; }
 export function wakeStandby() { return wakeActive; }
@@ -368,7 +380,8 @@ setCommandHandler('voice', async (argument = '') => {
       }
       if (parts.length > 2) throw new CommandRefused('Use /voice wake train, /voice wake train clear, or /voice wake train cancel.');
       const phraseNow = wakePhrase();
-      beginWakeTraining(phraseNow);
+      const started = beginWakeTraining(phraseNow);
+      if (!started.ok) throw new CommandRefused(started.reason);
       return `Say "${phraseNow}" ${REQUIRED_ENROLL_SAMPLES} times to train local wake detection. Type /voice wake train cancel to stop.`;
     }
     if (parts.length > 2) throw new CommandRefused('Use /voice wake on, /voice wake off, /voice wake phrase <words>, or /voice wake train.');

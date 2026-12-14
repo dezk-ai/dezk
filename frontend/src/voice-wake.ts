@@ -138,6 +138,12 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     } else if (owwReady && hasWakeTemplates(phrase)) {
       nextEngine = 'custom';
       templates = loadWakeTemplates(phrase).map(t => Array.from(t));
+    } else if (!asrReady) {
+      endWithReason(
+        `Wake-word standby cannot listen for "${phrase || WAKE_PHRASE}" because local speech recognition did not load. Train this phrase or switch to "${WAKE_PHRASE}".`,
+        false,
+      );
+      return;
     }
     const count = templates ? templates.length : 0;
     if (!force && nextEngine === configuredEngine && phrase === configuredPhrase && count === configuredTemplateCount) {
