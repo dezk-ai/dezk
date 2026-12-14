@@ -29,7 +29,7 @@ function statusText(params: {
   if (state.phase === 'pending') return `Sending in ${state.seconds} s`;
   if (handsFree) {
     if (voiceRead.speaking && interrupt && bargeInSupported()) return 'Reading · speak to interrupt';
-    if (turnRunning && interrupt && bargeInSupported()) return 'Working · speak to interrupt';
+    if (turnRunning && interrupt && bargeInSupported()) return 'Working · speak to follow up, or say "stop"';
     if (dictationState.wakeActive) {
       if (wakeLoading) return 'Loading wake word…';
       if (wakeSuspended) return `Click anywhere to activate "${activePhrase}"`;

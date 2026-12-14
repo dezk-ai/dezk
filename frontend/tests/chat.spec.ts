@@ -2192,7 +2192,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(600);
   await page.evaluate(() => { (window as any).level = 0; });
   await page.clock.runFor(2200);
-  // Reply streams while the turn is still running; barge-in stops read-aloud AND cancels the running turn.
+  // Reply streams while the turn is still running; barge-in mutes read-aloud immediately but keeps
+  // the running turn alive until the member either cancels explicitly ("stop") or adds a follow-up.
   await page.evaluate(running => {
     (window as any).composer.setAvailability({running: 'admitted'});
     (window as any).view.update('one', [running], false);
@@ -2208,23 +2209,38 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   });
   expect(await page.evaluate(() => [(window as any).cancels, (window as any).stopCalls])).toEqual([cancelsBeforeBarge, stopsBeforeBarge]);
   await expect(status).toContainText('Reading · speak to interrupt');
-  // After the grace window, 7 sustained speech frames confirm barge-in, stop read-aloud, cancel the turn and switch to Listening.
+  // After the grace window, 7 sustained speech frames confirm barge-in, mute read-aloud, keep the turn running and switch to Listening.
   await page.clock.runFor(400);
   await page.evaluate(() => {
     const worker = (window as any).vadWorker;
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
   expect(await page.evaluate(() => (window as any).cancels)).toBeGreaterThan(cancelsBeforeBarge);
-  expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeBarge + 1);
+  expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeBarge);
   await expect(status).toContainText('Listening · pause when you are done');
-  // Silence past pauseSeconds() (2 s) ends capture and posts an audio/wav RIFF clip to /api/speech/transcribe.
+  // A conversational backchannel ("uh-huh.") during barge-in is ignored: does not fill the composer or cancel the turn.
   await input.fill('');
-  answers.push({status: 200, body: {text: 'hold on stop there'}});
+  answers.push({status: 200, body: {text: 'uh-huh.'}});
   await page.clock.runFor(2200);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
-  await expect(input).toHaveValue('hold on stop there');
+  await expect(status).toContainText('Working · speak to follow up, or say "stop"');
+  await expect(input).toHaveValue('');
+  expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeBarge);
   expect(posts.at(-1)?.type).toBe('audio/wav');
   expect(posts.at(-1)?.body).toEqual([0x52, 0x49, 0x46, 0x46]);
+  // Speaking an explicit cancel command ("Stop.") while the turn is running cancels it locally without filling the composer.
+  await page.clock.runFor(400);
+  await page.evaluate(() => {
+    const worker = (window as any).vadWorker;
+    for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
+  });
+  await expect(status).toContainText('Listening · pause when you are done');
+  answers.push({status: 200, body: {text: 'Stop.'}});
+  await page.clock.runFor(2200);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(status).toContainText('Stopped the running turn.');
+  await expect(input).toHaveValue('');
+  expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeBarge + 1);
   // When the canceled turn finishes transitioning, it neither speaks nor spuriously re-arms the microphone.
   const openedAfterCancel = await page.evaluate(() => (window as any).opened);
   await page.evaluate(canceled => {
@@ -2234,30 +2250,73 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(300);
   expect(await page.evaluate(() => (window as any).opened)).toBe(openedAfterCancel);
   await expect(mic).toHaveAttribute('aria-pressed', 'false');
-  // Barge-in also works while a turn is running silently (before read-aloud starts): shows Working and cancels the turn.
+  // Barge-in also works while a turn is running silently (before read-aloud starts): a real follow-up
+  // fills the composer to queue cleanly without killing the in-flight turn.
   const stopsBeforeSilent = await page.evaluate(() => (window as any).stopCalls);
   await page.evaluate(running => {
     (window as any).vadMessages = [];
     (window as any).composer.setAvailability({running: 'admitted'});
     (window as any).view.update('one', [running], false);
   }, {...turn(11), state: 'admitted', outcome: 'incomplete', chunks: ['…']});
-  await expect(status).toContainText('Working · speak to interrupt');
+  await expect(status).toContainText('Working · speak to follow up, or say "stop"');
   await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('reset'))).toBe(true);
   await page.evaluate(() => {
     const worker = (window as any).vadWorker;
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
-  expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeSilent + 1);
+  expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeSilent);
   await expect(status).toContainText('Listening · pause when you are done');
   await input.fill('');
   answers.push({status: 200, body: {text: 'check staging instead'}});
   await page.clock.runFor(2200);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
   await expect(input).toHaveValue('check staging instead');
-  await page.evaluate(canceled => {
+  expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeSilent);
+  await page.evaluate(done => {
     (window as any).composer.setAvailability({running: null});
-    (window as any).view.update('one', [canceled], false);
+    (window as any).view.update('one', [done], false);
   }, {...turn(11), state: 'canceled', outcome: 'incomplete', chunks: ['…']});
+  // Spoken local voice control commands: questions still go to the agent, while "Turn off voice mode."
+  // turns off voice mode locally without entering the composer or sending to the model.
+  await input.fill('');
+  await page.evaluate(() => { (window as any).vadMessages = []; });
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(12), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(12), state: 'completed', outcome: 'completed', chunks: ['Reply 12 for spoken command test.']}]);
+  await expect(status).toContainText('Reading · speak to interrupt');
+  await page.clock.runFor(400);
+  await page.evaluate(() => {
+    const worker = (window as any).vadWorker;
+    for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
+  });
+  await expect(status).toContainText('Listening · pause when you are done');
+  answers.push({status: 200, body: {text: 'How do I turn off voice mode?'}});
+  await page.clock.runFor(2200);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('How do I turn off voice mode?');
+  await expect(page.locator('#voice-mode-off')).toHaveCount(1);
+  await input.fill('');
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(13), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(13), state: 'completed', outcome: 'completed', chunks: ['Reply 13 to turn off voice mode by voice.']}]);
+  await expect(status).toContainText('Reading · speak to interrupt');
+  await page.clock.runFor(400);
+  await page.evaluate(() => {
+    const worker = (window as any).vadWorker;
+    for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
+  });
+  await expect(status).toContainText('Listening · pause when you are done');
+  answers.push({status: 200, body: {text: 'Turn off voice mode.'}});
+  await page.clock.runFor(2200);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(page.locator('#voice-mode-off')).toHaveCount(0);
+  await expect(input).toHaveValue('');
+  await expect(status).toContainText('Voice mode is off.');
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening');
+  answers.push({status: 200, body: {text: 'continue testing'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
   // Turning voice mode off mid-barge-in capture resets the recording state, drops the clip, and releases holdReading.
   const postsBeforeCancel = posts.length;
   await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },

@@ -24,7 +24,9 @@ ATTACHMENT_NOTE = _ATTACHMENT_NOTE = re.compile(r'\s*\[Attached files on this me
 # Without this note a model answered a spoken message that it cannot hear or speak (dev, 2026-12-07).
 SPOKEN_NOTE = ('\n\n[The member spoke this message and is listening hands-free without watching the screen. '
                'The page wrote it from speech, so some words can be wrong: read it for its meaning. The page '
-               'can read your answer aloud, so you do not need to hear or speak. Because the member cannot see '
+               'can read your answer aloud, so you do not need to hear or speak. If the message begins with a '
+               'wake phrase or a misheard wake phrase, ignore it and answer the request directly without greeting '
+               'or repeating the wake phrase. Because the member cannot see '
                'tool calls on screen, whenever you call a tool or look something up, include one short spoken '
                'sentence in your reply text before or alongside the first tool call so they hear immediate '
                'feedback while waiting (for example, "Working on that." or "Checking your calendar."), then '

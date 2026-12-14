@@ -16,6 +16,7 @@ export type MeterHandle = {context: AudioContext; poll: number; cleanup?: () => 
 export type MicLatestCallbacks = {
   onSend: () => void;
   disabled: boolean;
+  turnRunning: boolean;
   onInterrupt?: () => void;
   onWarmup?: () => void;
 };
@@ -47,8 +48,8 @@ export type RecordingActions = {
   stopWaiting: () => void;
   closeMeter: () => void;
   stop: () => void;
-  deliverTranscript: (raw: string, auto: boolean, stripWake?: boolean, fromWake?: boolean) => void;
-  submitClip: (blob: Blob, seconds: number, auto: boolean, stripWake?: boolean, fromWake?: boolean) => void;
+  deliverTranscript: (raw: string, auto: boolean, stripWake?: boolean, fromWake?: boolean, fromBarge?: boolean) => void;
+  submitClip: (blob: Blob, seconds: number, auto: boolean, stripWake?: boolean, fromWake?: boolean, fromBarge?: boolean) => void;
 };
 
 export type CaptureSession = {
