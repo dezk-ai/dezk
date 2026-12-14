@@ -463,20 +463,36 @@ class BootstrapTests(TestCase):
             with only(part):
                 self.assertEqual(send().status_code, 424)
             self.assertEqual(part.calls, [('reserve', 4), ('release', 4)])
-            # Streaming dictation reserves across two requests: the signed token carries the reserved UTC day so
-            # speech_stream_finish refunds unused seconds via release_day (or falls back to release).
+            # Streaming dictation reserves across two requests: an edition's reserve_stream / release_stream tracks
+            # and consumes the reservation atomically in shared storage so duplicate finishes across workers refund once;
+            # editions without both methods fall back to reservation_day / release_day or release.
             from datetime import date
             from workspaces.speech_stream import MAX_STREAM_SECONDS
-            class DayAllowance(Allowance):
-                def reservation_day(self):
-                    self.calls.append(('reservation_day',))
-                    return date(2000, 1, 1)
-                def release_day(self, organization_id, seconds, day):
-                    self.calls.append(('release_day', seconds, day))
+            from . import voice_settings as vs
+            class StreamAllowance(Allowance):
+                def __init__(self, answer):
+                    super().__init__(answer)
+                    self.rows = {}
+                def reserve_stream(self, organization_id, seconds, request_id, ttl_seconds):
+                    self.calls.append(('reserve_stream', seconds, ttl_seconds))
+                    if self.answer is True:
+                        self.rows[request_id] = False
+                    return self.answer
+                def release_stream(self, organization_id, request_id, unused_seconds):
+                    if request_id not in self.rows:
+                        state = 'missing'
+                    elif self.rows[request_id]:
+                        state = 'duplicate'
+                    else:
+                        self.rows[request_id] = True
+                        state = 'consumed'
+                    self.calls.append(('release_stream', unused_seconds, state))
+                    return state
             edge = {'HTTP_X_DEZK_SPEECH_EDGE': '1'}
-            day_part = DayAllowance(True)
+            stream_part = StreamAllowance(True)
             answers.append(lambda request: {'outcome': 'succeeded', 'client_secret': 'ek_test', 'expires_at': 1800000000})
-            with only(day_part):
+            records.clear()
+            with only(stream_part):
                 started = self.client.post(reverse('speech-stream-session'), json.dumps({}),
                                            content_type='application/json', **edge)
                 self.assertEqual(started.status_code, 200)
@@ -485,8 +501,40 @@ class BootstrapTests(TestCase):
                                           'text_chars': 12, 'outcome': 'succeeded'})
                 self.assertEqual(self.client.post(reverse('speech-stream-finish'), finish_body,
                                                   content_type='application/json', **edge).status_code, 200)
+                # Simulate a duplicate finish landing on a second worker (empty per-worker cache).
+                vs._FINISHED_STREAMS.clear()
                 self.assertEqual(self.client.post(reverse('speech-stream-finish'), finish_body,
                                                   content_type='application/json', **edge).status_code, 200)
+            self.assertEqual(stream_part.calls, [
+                ('reserve_stream', MAX_STREAM_SECONDS, MAX_STREAM_SECONDS + 180),
+                ('release_stream', MAX_STREAM_SECONDS - 3, 'consumed'),
+                ('release_stream', MAX_STREAM_SECONDS - 3, 'duplicate'),
+            ])
+            self.assertEqual([r['outcome'] for r in records], ['reserved', 'succeeded'])
+            # Missing/expired reservation still emits the completion audit record without refunding.
+            records.clear()
+            stream_part.rows.clear()
+            vs._FINISHED_STREAMS.clear()
+            with only(stream_part):
+                self.assertEqual(self.client.post(reverse('speech-stream-finish'), finish_body,
+                                                  content_type='application/json', **edge).status_code, 200)
+            self.assertEqual([r['outcome'] for r in records], ['succeeded'])
+            class DayAllowance(Allowance):
+                def reservation_day(self):
+                    self.calls.append(('reservation_day',))
+                    return date(2000, 1, 1)
+                def release_day(self, organization_id, seconds, day):
+                    self.calls.append(('release_day', seconds, day))
+            day_part = DayAllowance(True)
+            answers.append(lambda request: {'outcome': 'succeeded', 'client_secret': 'ek_day', 'expires_at': 1800000000})
+            with only(day_part):
+                started = self.client.post(reverse('speech-stream-session'), json.dumps({}),
+                                           content_type='application/json', **edge)
+                self.assertEqual(started.status_code, 200)
+                self.assertEqual(self.client.post(reverse('speech-stream-finish'), json.dumps({
+                    'token': started.json()['token'], 'seconds': 2.2, 'audio_bytes': 64000,
+                    'text_chars': 12, 'outcome': 'succeeded'}),
+                    content_type='application/json', **edge).status_code, 200)
             self.assertEqual(day_part.calls, [
                 ('reserve', MAX_STREAM_SECONDS),
                 ('reservation_day',),

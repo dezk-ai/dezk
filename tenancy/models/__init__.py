@@ -62,6 +62,7 @@ from .model_config import (
     ReviewModelSelection,
     WebSearchSetting,
     WebSearchKey,
+    SpeechReservation,
     SpeechSetting,
     SpeechUsage,
 )
@@ -252,6 +253,7 @@ __all__ = [
     "ReviewModelSelection",
     "WebSearchSetting",
     "WebSearchKey",
+    "SpeechReservation",
     "SpeechSetting",
     "SpeechUsage",
     "FederatedIdentity",
