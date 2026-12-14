@@ -22,6 +22,13 @@ AUTHORITY_CACHE_SECONDS = 0.2
 _CORRECTION_ABSENT = object()
 
 
+def _record_steering_seen(session, grant, count):
+    """Track steering count observed for this grant's message when the grant identifies a message."""
+    message = grant.get('message') if isinstance(grant, dict) else None
+    if message is not None:
+        session.__dict__.setdefault('_steering_seen', {})[message] = count
+
+
 def _compaction_checked(value, prefix):
     """ADR 0290: one message identifier for each earlier turn of the prefix, after its summary pair if any."""
     if (not isinstance(value, dict) or set(value) != {'turns', 'summary'} or type(value['summary']) is not bool
@@ -187,7 +194,7 @@ class ModelSession:
 
     def agent_context(self, grant):
         checked = ModelSession._agent_context(self.content(grant, 'agent.context', schema=1), grant, True)
-        self.__dict__.setdefault('_steering_seen', {})[grant['message']] = len(checked.get('steering') or ())
+        _record_steering_seen(self, grant, len(checked.get('steering') or ()))
         return checked
 
     def agent_round(self, grant, start=0):
@@ -196,7 +203,7 @@ class ModelSession:
         Its records are those from ``start`` on; the caller holds the ones before it."""
         checked = ModelSession._agent_context(self.content(grant, 'agent.round', schema=1, **(
             {'start': start} if start else {})), grant, False, start)
-        self.__dict__.setdefault('_steering_seen', {})[grant['message']] = len(checked.get('steering') or ())
+        _record_steering_seen(self, grant, len(checked.get('steering') or ()))
         return checked
 
     def close_steering(self, grant):
@@ -205,7 +212,7 @@ class ModelSession:
         if (not isinstance(result, dict) or set(result) != {'steering'}
                 or (result['steering'] != [] and not _steering_checked(result['steering']))):
             raise ProviderDenied('Agent context acknowledgment conflicts.')
-        self.__dict__.setdefault('_steering_seen', {})[grant['message']] = len(result['steering'])
+        _record_steering_seen(self, grant, len(result['steering']))
         return result['steering']
 
     @staticmethod
