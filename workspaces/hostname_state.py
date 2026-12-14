@@ -896,6 +896,8 @@ class MemoryHostnameRecords:
         'address-audit': _cmd_address_audit,
         'passthrough-dialer': _cmd_dial,
     }
+    if frozenset(_KIND_HANDLERS) != MEMORY_KINDS:
+        raise RuntimeError('MemoryHostnameRecords._KIND_HANDLERS must cover every MEMORY_KINDS entry.')
 
     def command(self, operation, arguments=()):
         if not self._active or type(operation) is not Op or type(arguments) is not tuple:

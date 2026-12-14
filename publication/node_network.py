@@ -203,12 +203,13 @@ class NodeNetworkPublisher:
         bounds.append(policy['expires_at'])
         return canonical(policy).encode('ascii')
 
-    def _subject_operations(self, member, permissions, has_profile, extension, now, bounds):
+    def _subject_operations(self, member, permissions_by_subject, subject, has_profile, extension, now, bounds):
         # Network-only mode has no broker permissions. Full mode uses its launch ceiling.
         operations = self.operations
         destinations, allowed_grants = (), None
         if not operations:
             return operations, destinations, allowed_grants
+        permissions = permissions_by_subject[subject]
         # docs/editions.md: an extension names the ceiling operations that only a capability publishes.
         gated = () if extension is None else extension.CEILING_GATED
         operations = tuple(op for op in operations if op not in {'activity:read', 'activity:stop', *gated})
@@ -273,7 +274,7 @@ class NodeNetworkPublisher:
                 (subject, 'observed'), observed, member, at, platform_denials, retained, fresh_compilations, bounds
             ) if document is not None and observed is not None else None
             operations, destinations, allowed_grants = self._subject_operations(
-                member, inputs['permissions_by_subject'][subject], inputs['has_profile'], extension, now, bounds)
+                member, inputs['permissions_by_subject'], subject, inputs['has_profile'], extension, now, bounds)
             grants = ()
             if grant_publication is not None:
                 operations, grants = grant_publication.subject(

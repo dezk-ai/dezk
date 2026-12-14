@@ -484,31 +484,30 @@ class KeyServiceCore:
         return result, "unwrapped"
 
     def _execute_key_action(self, req, action, binding, handle, old, retired,
-                            authority_request, authority, reservation, extension, event, guard):
+                            authority_request, authority, reservation, extension, event, guard, state):
         if action == "create":
-            result, outcome = self._create_key(req, binding, handle, old, authority_request, authority, reservation)
-            return result, outcome, False
+            return self._create_key(req, binding, handle, old, authority_request, authority, reservation)
         if old is None and action == 'retire' and self.retire_absent:
-            return {'retired': True}, 'retired', False
+            return {'retired': True}, 'retired'
         if old is None and not (action == 'retire' and extension is not None
                                 and extension.retires_unknown(authority_request)):
             raise ProviderDenied("Unknown handle.")
         if action not in ("resolve", "retire"):
-            result, outcome = self._further_action(action).effect(
+            return self._further_action(action).effect(
                 self, req, binding, handle, old, authority_request, authority)
-            return result, outcome, False
         if action == "retire":
             after = None if extension is None else extension.retiring(
                 binding, handle, old, retired, authority_request, authority, event, guard)
             # The audit sink receives the tombstone before the local projection.
             reservation.start()
             reservation.finish("retired", action=action, binding=binding, handle=handle)
+            # Mark finished before _retire_key / after() run so a failure after finish never abandons a retired reservation.
+            state["finished"] = True
             self._retire_key(handle)
             if after is not None:
                 after()
-            return None, "retired", True
-        result, outcome = self._resolve_key(req, binding, handle, old, authority_request, authority, reservation)
-        return result, outcome, False
+            return None, "retired"
+        return self._resolve_key(req, binding, handle, old, authority_request, authority, reservation)
 
     def _reserve_request(self, req, uid, action):
         try:
@@ -531,7 +530,7 @@ class KeyServiceCore:
         if action in self.EFFECTS and uid == self.allowed_uid:
             # A subclass effect closes its own reservation.
             return getattr(self, "_" + action)(req, reservation)
-        finished = False
+        state = {"finished": False}
         guard = ExitStack()
         try:
             if not self._admitted(req, uid, action):
@@ -559,19 +558,19 @@ class KeyServiceCore:
             retired = self.audit({"action": "retired", "handle": handle}) or bool(old and old[2])
             if retired and action != "retire":
                 raise ProviderDenied("Retired handle.")
-            result, outcome, finished = self._execute_key_action(
+            result, outcome = self._execute_key_action(
                 req, action, binding, handle, old, retired,
-                authority_request, authority, reservation, extension, event, guard)
-            if not finished:
+                authority_request, authority, reservation, extension, event, guard, state)
+            if not state["finished"]:
                 reservation.finish(outcome, action=action, binding=binding, handle=handle)
-                finished = True
+                state["finished"] = True
             self.audit_current()
             if action == "resolve" and not same_authority(self.authority(authority_request), authority):
                 raise ProviderDenied("Authority changed before key release.")
             return result
         finally:
             guard.close()
-            if not finished:
+            if not state["finished"]:
                 reservation.abandon(action=action, handle=audit_handle)
 
 
