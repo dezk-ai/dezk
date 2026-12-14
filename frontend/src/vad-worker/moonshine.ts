@@ -54,6 +54,7 @@ export async function initMoonshineModels(
   prefix: string,
   ver: string,
   signal: AbortSignal,
+  wasmReady: Promise<void> = Promise.resolve(),
 ): Promise<void> {
   if (isMoonshineReady(moonshine)) return;
   let nextEnc: ort.InferenceSession | null = null;
@@ -71,6 +72,7 @@ export async function initMoonshineModels(
       vocRes.json(),
     ]);
     if (!Array.isArray(vocabJson) || vocabJson.length < 1000) return;
+    await wasmReady;
     nextEnc = await ort.InferenceSession.create(new Uint8Array(encBytes), ORT_SESSION_OPTIONS);
     nextDec = await ort.InferenceSession.create(new Uint8Array(decBytes), ORT_SESSION_OPTIONS);
     await releaseOrtSession(moonshine.encoder);

@@ -173,6 +173,15 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         self.assertEqual((static_model.status, static_model.headers['Cache-Control'],
                           static_model.headers.get('Content-Encoding'), len(await static_model.read())),
                          (200, STATIC_MODEL_CACHE, 'gzip', len(BUNDLE)))
+        hashed_model = await self.client.get('/static/tenancy/chat-assets/vad/silero_vad_v5.onnx?m=0123456789ab',
+                                             headers={'Accept-Encoding': 'gzip'})
+        self.assertEqual((hashed_model.status, hashed_model.headers['Cache-Control'],
+                          hashed_model.headers.get('Content-Encoding'), len(await hashed_model.read())),
+                         (200, RELEASE_ASSET_CACHE, 'gzip', len(BUNDLE)))
+        for bad_query in ('?m=not-a-hash', '?m=0123456789ab&extra=1'):
+            bad_model = await self.client.get(f'/static/tenancy/chat-assets/vad/silero_vad_v5.onnx{bad_query}',
+                                              headers={'Accept-Encoding': 'gzip'})
+            self.assertEqual((bad_model.status, bad_model.headers['Cache-Control']), (200, STATIC_MODEL_CACHE))
         static_other = await self.client.get('/static/tenancy/other.js', headers={'Accept-Encoding': 'gzip'})
         self.assertEqual((static_other.status, static_other.headers['Cache-Control'],
                           static_other.headers.get('Content-Encoding')),

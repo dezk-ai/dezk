@@ -5,8 +5,14 @@ import {chatAsset} from './markdown-document';
 declare const __VAD_WORKER__: string;
 declare const __VAD_WORKLET__: string;
 declare const __VAD_DIR__: string;
+declare const __VAD_MODEL_HASH__: string;
+
+const WORKER_BOOT_TIMEOUT_MS = 15000;
+const WORKER_INIT_TIMEOUT_MS = 60000;
+const WAKE_MODEL_LOAD_TIMEOUT_MS = 125000;
 
 export type WorkerOut =
+  | {type: 'alive'}
   | {type: 'ready'; neural: boolean}
   | {type: 'prob'; p: number; rms: number; neural: boolean; sessionId?: number; seq?: number}
   | {type: 'wav'; buffer: ArrayBuffer; seconds: number; sessionId?: number}
@@ -51,7 +57,8 @@ function settleWakeLoad(ok: boolean) {
 export function nextVadSessionId(): number { return ++nextSessionId; }
 export function isWakeModelLoaded(): boolean { return sharedWorker?.asrReady === true; }
 export function vadWorkletUrl(): string { return chatAsset(__VAD_WORKLET__); }
-export function vadDirUrl(): string { return new URL(chatAsset(__VAD_DIR__), window.location.href).href; }
+export function vadDirUrl(): string { return new URL('/static/tenancy/chat-assets/' + __VAD_DIR__, window.location.href).href; }
+export function vadModelHash(): string { return typeof __VAD_MODEL_HASH__ === 'string' ? __VAD_MODEL_HASH__ : ''; }
 
 /* Resume a suspended AudioContext without blocking startup when there is no recent user gesture
  * (such as auto-restoring wake-word standby on page reload or starting barge-in during a reply). */
@@ -124,8 +131,15 @@ export function ensureWakeModelLoaded(): Promise<boolean> {
     if (handle.asrReady) return true;
     return await new Promise<boolean>(resolve => {
       resolveWakeLoad = resolve;
-      wakeLoadTimer = window.setTimeout(() => settleWakeLoad(false), 30000);
-      handle.worker.postMessage({type: 'wake-init', baseUrl: vadDirUrl(), needOww: false, needHeyDezk: false, needAsr: true});
+      wakeLoadTimer = window.setTimeout(() => settleWakeLoad(false), WAKE_MODEL_LOAD_TIMEOUT_MS);
+      handle.worker.postMessage({
+        type: 'wake-init',
+        baseUrl: vadDirUrl(),
+        modelHash: vadModelHash(),
+        needOww: false,
+        needHeyDezk: false,
+        needAsr: true,
+      });
     });
   })();
   wakeLoadPromise = promise;
@@ -169,10 +183,17 @@ export function ensureVadWorker(): WorkerHandle | null {
       handle.onMessage = handle.onFatal = null;
       fatal?.();
     };
-    timeout = window.setTimeout(fail, 15000);
+    timeout = window.setTimeout(fail, WORKER_BOOT_TIMEOUT_MS);
     worker.onmessage = (event: MessageEvent<WorkerOut>) => {
       const msg = event.data;
       if (!msg) return;
+      if (msg.type === 'alive') {
+        if (!settled) {
+          clearInitTimeout();
+          timeout = window.setTimeout(fail, WORKER_INIT_TIMEOUT_MS);
+        }
+        return;
+      }
       if (msg.type === 'ready') {
         clearInitTimeout();
         done(msg.neural);
@@ -190,8 +211,7 @@ export function ensureVadWorker(): WorkerHandle | null {
       handle.onMessage?.(msg);
     };
     worker.onerror = fail;
-    const baseUrl = vadDirUrl();
-    worker.postMessage({type: 'init', baseUrl});
+    worker.postMessage({type: 'init', baseUrl: vadDirUrl(), modelHash: vadModelHash()});
   });
   sharedWorker = handle;
   return handle;

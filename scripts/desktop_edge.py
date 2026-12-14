@@ -52,6 +52,7 @@ _HASHED_STATIC_CHAT_ASSET = re.compile(
     r'(?:(?:chat|security|vad/(?:worker|worklet))|(?:mermaid|office|code|page)/[A-Za-z0-9._-]+)'
     r'-(?=[A-Za-z0-9_-]{0,7}[A-Z0-9_])[A-Za-z0-9_-]{8}\.(?:js|css)\Z'
 )
+_VAD_MODEL_VERSION = re.compile(r'^[0-9a-f]{12}\Z')
 
 
 def shell_response_limit(path):
@@ -389,7 +390,11 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                 if _HASHED_STATIC_CHAT_ASSET.match(request.path):
                     outgoing['Cache-Control'] = RELEASE_ASSET_CACHE
                 elif vad_match and vad_match.group(1) in VAD_ASSET_RESPONSE_LIMITS:
-                    outgoing['Cache-Control'] = STATIC_MODEL_CACHE
+                    model_versions = request.query.getall('m', [])
+                    if len(request.query) == 1 and len(model_versions) == 1 and _VAD_MODEL_VERSION.match(model_versions[0]):
+                        outgoing['Cache-Control'] = RELEASE_ASSET_CACHE
+                    else:
+                        outgoing['Cache-Control'] = STATIC_MODEL_CACHE
             outgoing['X-Content-Type-Options'] = 'nosniff'
             response_limit = shell_response_limit(request.path)
             content = bytearray()

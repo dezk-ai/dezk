@@ -1,6 +1,6 @@
 import {pauseSeconds, wakePhrase} from '../read-aloud';
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, looksCompleteUtterance} from '../speech-endpoint';
-import {type WorkerOut, vadDirUrl} from '../vad-worker-client';
+import {type WorkerOut, vadDirUrl, vadModelHash} from '../vad-worker-client';
 import {matchWakePhrase, stripWakePrefix} from '../wake-match';
 import {attachCaptureSpeechStream} from './monitor-stream';
 import {
@@ -46,7 +46,8 @@ function handleWakeReady(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type:
         }
       }, WAKE_INIT_TIMEOUT_MS);
       state.activeWorker.worker.postMessage({
-        type: 'wake-init', baseUrl: vadDirUrl(), activate: true, needOww: false, needHeyDezk: false, needAsr: true,
+        type: 'wake-init', baseUrl: vadDirUrl(), modelHash: vadModelHash(), activate: true,
+        needOww: false, needHeyDezk: false, needAsr: true,
       });
       return;
     }

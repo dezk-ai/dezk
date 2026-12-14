@@ -1,5 +1,5 @@
 import * as ort from 'onnxruntime-web/wasm';
-import {CONTEXT_SAMPLES, ORT_SESSION_OPTIONS, SAMPLE_RATE, configureOrtWasm} from './types';
+import {CONTEXT_SAMPLES, ORT_SESSION_OPTIONS, SAMPLE_RATE, configureOrtWasm, ensureOrtWasm} from './types';
 
 export interface SileroState {
   session: ort.InferenceSession | null;
@@ -32,15 +32,18 @@ function rmsFallbackProb(rms: number): number {
 }
 
 /** Load silero_vad_v5.onnx and initialize Silero WASM session state; returns whether neural mode succeeded. */
-export async function initSilero(silero: SileroState, baseUrl: string): Promise<boolean> {
+export async function initSilero(silero: SileroState, baseUrl: string, modelHash?: string): Promise<boolean> {
   const controller = new AbortController();
-  const fetchTimeout = setTimeout(() => controller.abort(), 12000);
+  const fetchTimeout = setTimeout(() => controller.abort(), 45000);
   try {
-    const {prefix, ver} = configureOrtWasm(baseUrl);
-    const response = await fetch(prefix + 'silero_vad_v5.onnx' + ver, {
-      credentials: 'same-origin',
-      signal: controller.signal,
-    });
+    const {prefix, ver} = configureOrtWasm(baseUrl, modelHash);
+    const [, response] = await Promise.all([
+      ensureOrtWasm(prefix, ver, controller.signal),
+      fetch(prefix + 'silero_vad_v5.onnx' + ver, {
+        credentials: 'same-origin',
+        signal: controller.signal,
+      }),
+    ]);
     if (!response.ok) throw new Error(`Model HTTP ${response.status}`);
     const modelBytes = new Uint8Array(await response.arrayBuffer());
     silero.session = await ort.InferenceSession.create(modelBytes, ORT_SESSION_OPTIONS);

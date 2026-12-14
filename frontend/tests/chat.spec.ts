@@ -2469,13 +2469,27 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   // ADR 0312: Always-on local wake-word standby ("Hey Dezk").
   await page.evaluate(() => {
     const w = window as any;
-    w.hangWorkerInit = false; w.vadMessages = []; w.wakeInitCalls = []; w.wakeNextText = ''; w.previewNextText = '';
+    w.hangWorkerInit = false; w.vadMessages = []; w.wakeInitCalls = []; w.initMeta = []; w.wakeInitMeta = [];
+    w.wakeNextText = ''; w.previewNextText = ''; w.deferWorkerReady = true;
     const PrevWorker = w.Worker;
     w.Worker = class extends PrevWorker {
       postMessage(msg: any) {
+        if (msg.type === 'init') {
+          w.vadMessages.push('init');
+          w.initMeta.push({baseUrl: msg.baseUrl, modelHash: msg.modelHash});
+          if (w.deferWorkerReady) {
+            queueMicrotask(() => this.onmessage?.({data: {type: 'alive'}}));
+            w.flushWorkerReady = () => {
+              w.deferWorkerReady = false;
+              this.onmessage?.({data: {type: 'ready', neural: true}});
+            };
+            return;
+          }
+        }
         if (msg.type === 'wake-init') {
           w.vadMessages.push('wake-init');
           w.wakeInitCalls.push({needOww: msg.needOww, needHeyDezk: msg.needHeyDezk, needAsr: msg.needAsr});
+          w.wakeInitMeta.push({baseUrl: msg.baseUrl, modelHash: msg.modelHash});
           queueMicrotask(() => this.onmessage?.({data: {
             type: 'wake-ready',
             ok: true,
@@ -2539,15 +2553,26 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
       }
     };
   });
-  // 1) Enable wake-word standby: shows persistent status line and never sends ambient speech to /api/speech/transcribe.
+  // 1) Enable wake-word standby: an 'alive' ack keeps WASM/Silero download from timing out at 15 s,
+  //    then once ready it shows persistent status line and never sends ambient speech to /api/speech/transcribe.
   const postsBeforeWake = posts.length;
   await input.fill('/voice wake on'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Wake-word standby is on');
+  await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('init'))).toBe(true);
+  await page.clock.runFor(20_000);
+  expect(await page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(false);
+  await page.evaluate(() => (window as any).flushWorkerReady());
   await expect(status).toContainText('Listening for "Hey Dezk"');
   await expect(page.locator('#voice-wake-off')).toBeVisible();
   expect(await page.evaluate(() => (window as any).wakeInitCalls.at(-1))).toEqual({
     needOww: true, needHeyDezk: true, needAsr: false,
   });
+  expect(await page.evaluate(() => {
+    const w = window as any;
+    return [w.initMeta.at(-1), w.wakeInitMeta.at(-1)].every(m =>
+      typeof m?.baseUrl === 'string' && new URL(m.baseUrl).pathname === '/static/tenancy/chat-assets/vad/'
+      && /^[0-9a-f]{12}$/.test(m?.modelHash || ''));
+  })).toBe(true);
   // Ambient speech that does not contain the wake phrase produces zero /api/speech/transcribe requests (even past idle timeout).
   await page.evaluate(() => {
     const w = window as any; w.wakeNextText = 'just talking about my desk later';
