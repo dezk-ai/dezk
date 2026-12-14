@@ -1,7 +1,7 @@
 /* Dictation status line and inline voice-mode controls beside the composer. */
 import {setAutoRead, setModeReading, stopReading} from '../read-aloud';
 import {formatLivePreview} from '../speech-endpoint';
-import {bargeInSupported} from '../voice-barge';
+import {bargeInSupported} from '../vad-worker-client';
 import {MAX_SECONDS, cancelWakeTraining, dictationState, setVoiceMode, setWakeStandby} from './state';
 import type {DictationUiState} from './types';
 

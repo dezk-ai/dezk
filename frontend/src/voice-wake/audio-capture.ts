@@ -1,4 +1,4 @@
-import {attachAudioResume, vadWorkletUrl} from '../voice-barge';
+import {attachAudioResume, vadWorkletUrl} from '../vad-worker-client';
 
 export type WakeAudioOpenResult = 'ok' | 'closed' | 'mic-denied' | 'audio-failed';
 

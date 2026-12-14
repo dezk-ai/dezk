@@ -1,7 +1,8 @@
 /* Shared UI state, ref container, and callback types for the dictation composer controller. */
 import type {Dispatch, MutableRefObject, SetStateAction} from 'react';
 import type {SpeechStreamSession} from '../speech-stream';
-import type {BargeSession, WorkerHandle} from '../voice-barge';
+import type {WorkerHandle} from '../vad-worker-client';
+import type {BargeSession} from '../voice-barge';
 import type {WakeSession} from '../voice-wake';
 
 export type DictationUiState =

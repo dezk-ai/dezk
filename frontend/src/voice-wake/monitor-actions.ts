@@ -1,5 +1,5 @@
 import {wakePhrase} from '../read-aloud';
-import {vadDirUrl} from '../voice-barge';
+import {vadDirUrl} from '../vad-worker-client';
 import {stripWakePrefix} from '../wake-match';
 import {resolveWakeEngine} from './monitor-stream';
 import {

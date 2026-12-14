@@ -1,6 +1,6 @@
 import {pauseSeconds, wakePhrase} from '../read-aloud';
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, looksCompleteUtterance} from '../speech-endpoint';
-import {type WorkerOut, vadDirUrl} from '../voice-barge';
+import {type WorkerOut, vadDirUrl} from '../vad-worker-client';
 import {matchWakePhrase, stripWakePrefix} from '../wake-match';
 import {attachCaptureSpeechStream} from './monitor-stream';
 import {

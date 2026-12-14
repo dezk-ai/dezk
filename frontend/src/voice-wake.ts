@@ -13,7 +13,7 @@
 
 import {subscribeReadAloud, wakePhrase} from './read-aloud';
 import {streamingDictationEnabled} from './speech-stream';
-import {bargeInSupported, ensureVadWorker, nextVadSessionId, terminateVadWorker, vadDirUrl} from './voice-barge';
+import {bargeInSupported, ensureVadWorker, nextVadSessionId, terminateVadWorker, vadDirUrl} from './vad-worker-client';
 import {WAKE_PHRASE, normalizeWakePhrase} from './wake-match';
 import {hasWakeTemplates, subscribeWakeTemplates} from './wake-templates';
 import {createWakeAudioPipeline} from './voice-wake/audio-capture';

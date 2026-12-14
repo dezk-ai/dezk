@@ -1,5 +1,5 @@
 import {type SpeechStreamSession} from '../speech-stream';
-import {type WorkerHandle} from '../voice-barge';
+import {type WorkerHandle} from '../vad-worker-client';
 
 export const SAMPLE_RATE = 16000;
 export const SPEECH_PROB = 0.35;

@@ -4,7 +4,7 @@ import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, looksCompleteUtterance} from '../sp
 import {streamingDictationEnabled} from '../speech-stream';
 import {
   type WorkerOut, bargeInSupported, ensureVadWorker, ensureWakeModelLoaded, nextVadSessionId, vadWorkletUrl,
-} from '../voice-barge';
+} from '../vad-worker-client';
 import {SPEECH_LEVEL, dictationState} from './state';
 import type {CaptureSession, MicRefs, RecordingActions} from './types';
 
