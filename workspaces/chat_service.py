@@ -1743,6 +1743,13 @@ class _ChatApiHandler:
                 # readiness probe runs only after a refusal. It describes
                 # only the caller's publication, never the named conversation,
                 # whose missing and foreign cases stay the same 404.
+                # A value that is not an identifier names no conversation, so it
+                # is that 404 too, not a readiness question: the probe refuses
+                # it as well, which gave 503 and a retry (CASA scan, 2026-12-14).
+                try:
+                    identifier(values['conversation'])
+                except ProviderDenied:
+                    raise web.HTTPNotFound(headers=headers) from None
                 try:
                     await database_task(
                         self._edge.coordinator.history_publication_ready, cookie, values['conversation'])
