@@ -473,12 +473,16 @@ class BootstrapTests(TestCase):
                 def __init__(self, answer):
                     super().__init__(answer)
                     self.rows = {}
+                    self.fail_next_release = False
                 def reserve_stream(self, organization_id, seconds, request_id, ttl_seconds):
                     self.calls.append(('reserve_stream', seconds, ttl_seconds))
                     if self.answer is True:
                         self.rows[request_id] = False
                     return self.answer
                 def release_stream(self, organization_id, request_id, unused_seconds):
+                    if self.fail_next_release:
+                        self.fail_next_release = False
+                        raise RuntimeError('transient db failure')
                     if request_id not in self.rows:
                         state = 'missing'
                     elif self.rows[request_id]:
@@ -499,9 +503,17 @@ class BootstrapTests(TestCase):
                 stream_token = started.json()['token']
                 finish_body = json.dumps({'token': stream_token, 'seconds': 2.2, 'audio_bytes': 64000,
                                           'text_chars': 12, 'outcome': 'succeeded'})
+                # A transient DB failure in release_stream does not poison the per-worker guard, so a retry
+                # routed to the same worker still consumes the reservation and emits the completion audit record.
+                stream_part.fail_next_release = True
+                with self.assertRaises(RuntimeError):
+                    self.client.post(reverse('speech-stream-finish'), finish_body,
+                                     content_type='application/json', **edge)
                 self.assertEqual(self.client.post(reverse('speech-stream-finish'), finish_body,
                                                   content_type='application/json', **edge).status_code, 200)
-                # Simulate a duplicate finish landing on a second worker (empty per-worker cache).
+                # Duplicate finish on the same worker or a second worker returns 'duplicate' and subtracts nothing.
+                self.assertEqual(self.client.post(reverse('speech-stream-finish'), finish_body,
+                                                  content_type='application/json', **edge).status_code, 200)
                 vs._FINISHED_STREAMS.clear()
                 self.assertEqual(self.client.post(reverse('speech-stream-finish'), finish_body,
                                                   content_type='application/json', **edge).status_code, 200)
@@ -509,8 +521,24 @@ class BootstrapTests(TestCase):
                 ('reserve_stream', MAX_STREAM_SECONDS, MAX_STREAM_SECONDS + 180),
                 ('release_stream', MAX_STREAM_SECONDS - 3, 'consumed'),
                 ('release_stream', MAX_STREAM_SECONDS - 3, 'duplicate'),
+                ('release_stream', MAX_STREAM_SECONDS - 3, 'duplicate'),
             ])
             self.assertEqual([r['outcome'] for r in records], ['reserved', 'succeeded'])
+            # A registry transport exception during session startup also refunds the full stream reservation.
+            stream_part.calls.clear()
+            records.clear()
+            def _boom(_request):
+                raise OSError('socket closed')
+            answers.append(_boom)
+            with only(stream_part):
+                failed_start = self.client.post(reverse('speech-stream-session'), json.dumps({}),
+                                                content_type='application/json', **edge)
+                self.assertEqual(failed_start.status_code, 424)
+            self.assertEqual(stream_part.calls, [
+                ('reserve_stream', MAX_STREAM_SECONDS, MAX_STREAM_SECONDS + 180),
+                ('release_stream', MAX_STREAM_SECONDS, 'consumed'),
+            ])
+            self.assertEqual([r['outcome'] for r in records], ['reserved', 'unknown'])
             # Missing/expired reservation still emits the completion audit record without refunding.
             records.clear()
             stream_part.rows.clear()

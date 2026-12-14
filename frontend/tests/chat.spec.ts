@@ -2819,6 +2819,31 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(cmdNotice).toContainText('trained (3 samples)');
   await input.fill('/voice wake train clear'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Cleared local wake-phrase training for "Yo Baby"');
+  // Storage write failure during enrollment surfaces the failure message instead of reporting saved templates.
+  await page.evaluate(() => {
+    const proto = Object.getPrototypeOf(localStorage);
+    (window as any).__origSetItem = proto.setItem;
+    proto.setItem = function(key: string, value: string) {
+      if (String(key).includes('wake-templates')) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      return (window as any).__origSetItem.call(this, key, value);
+    };
+  });
+  await input.fill('/voice wake train'); await input.press('Enter');
+  await expect(status).toContainText('Say "Yo Baby" (1 of 3)');
+  for (let sample = 1; sample <= 3; sample++) {
+    await page.evaluate(() => {
+      for (let i = 0; i < 8; i++) (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+    });
+    await page.clock.runFor(500);
+    await page.evaluate(() => {
+      (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}});
+    });
+  }
+  await expect(status).toContainText('Could not save wake-phrase samples in this browser.');
+  await page.evaluate(() => {
+    const proto = Object.getPrototypeOf(localStorage);
+    if ((window as any).__origSetItem) proto.setItem = (window as any).__origSetItem;
+  });
   await input.fill('/voice wake phrase reset'); await input.press('Enter');
   await input.fill('/voice wake off'); await input.press('Enter');
   await page.evaluate(() => {

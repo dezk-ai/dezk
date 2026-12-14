@@ -187,15 +187,16 @@ function readStore(): Record<string, StoredRecord> {
   }
 }
 
-function writeStore(store: Record<string, StoredRecord>): void {
+function writeStore(store: Record<string, StoredRecord>): boolean {
   const entries = Object.entries(store).sort((a, b) => (b[1]?.updatedAt || 0) - (a[1]?.updatedAt || 0));
   const bounded = Object.fromEntries(entries.slice(0, MAX_STORED_PHRASES));
   const key = storageKey();
   try {
     if (Object.keys(bounded).length === 0) localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify(bounded));
+    return true;
   } catch {
-    /* ignore storage quota errors */
+    return false;
   }
 }
 
@@ -231,7 +232,7 @@ export function saveWakeTemplates(phrase: string, templates: Float32Array[]): bo
   }
   const store = readStore();
   store[key] = {encoded, updatedAt: Date.now()};
-  writeStore(store);
+  if (!writeStore(store)) return false;
   notify();
   return true;
 }
