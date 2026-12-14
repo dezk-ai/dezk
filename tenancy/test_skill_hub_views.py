@@ -3,7 +3,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from testing.membership_test_fixtures import cutover_roles
@@ -68,7 +70,18 @@ class SkillHubPageTests(TestCase):
         self.assertContains(self.client.get(reverse('skills-hub'), {'skill': str(public.pk)}), public.digest)
         newer.delete()
         self.assertNotContains(page, 'draft')
+        with CaptureQueriesContext(connection) as queries:
+            platform_list = self.client.get(reverse('skills-hub'), {'scope': 'platform'})
+        self.assertEqual(platform_list.status_code, 200)
+        self.assertContains(platform_list, 'published')
+        platform_selects = [q['sql'] for q in queries
+                            if 'tenancy_platformskill' in q['sql'] and q['sql'].lstrip().upper().startswith('SELECT')]
+        self.assertTrue(platform_selects)
+        for sql in platform_selects:
+            self.assertNotIn('"tenancy_platformskill"."files"', sql)
         detail = self.client.get(reverse('skills-hub'), {'scope': 'platform', 'skill': str(public.pk)})
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, '# published')
         self.assertContains(detail, 'desktop-v1')
         self.assertContains(detail, public.digest)
         self.assertEqual(self.client.get(reverse('skills-hub'), {'scope': 'platform', 'skill': str(candidate.pk)}).status_code, 404)
@@ -175,7 +188,8 @@ class SkillHubPageTests(TestCase):
                                 '    edition: commercial\n---\n'}
             plain = {'SKILL.md': '---\nname: plain\ndescription: Plain.\nversion: 1.0.0\n---\n'}
             hosting((entry('paid', 1, paid), paid), (entry('plain', 1, plain), plain), (new, changed))
-            hub_names = lambda: sorted(name for name, row in catalog().items() if row.get('hub'))
+            def hub_names():
+                return sorted(name for name, row in catalog().items() if row.get('hub'))
             with patch.object(skill_hub_pull, '_takes_each', lambda: False):
                 self.assertEqual((hub_names(), catalog(q='paid'), hub_copy('paid'), hub_copy('plain')),
                                  (['brand-new'], {}, *[{'refused': skill_hub_pull.UNAVAILABLE}] * 2))
