@@ -186,10 +186,10 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     // A transcript belongs to the draft it was spoken in; after a switch it is dropped.
     if (refs.origin.current !== refs.shown.current) { setState({phase: 'idle'}); return; }
     const transcript = stripWake ? stripWakePrefix(raw, wakePhrase()) : raw.trim();
+    const handsFreeCapture = auto || fromBarge || fromWake || stripWake;
     if (transcript) {
-      if (runLocalVoiceCommand(transcript, fromBarge)) return;
-      if (fromBarge && isVoiceBackchannel(transcript)) {
-        if (auto && dictationState.mode && !refs.latest.current.turnRunning) refs.armed.current = true;
+      if (handsFreeCapture && runLocalVoiceCommand(transcript, fromBarge)) return;
+      if (fromBarge && refs.latest.current.turnRunning && isVoiceBackchannel(transcript)) {
         setState({phase: 'idle'});
         return;
       }
@@ -238,7 +238,8 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   });
   cancelWakeRef.current = cancelWake;
   useBargeMonitor({
-    available, disabled, interrupt, voiceSpeaking: voiceRead.speaking, turnRunning, phase: state.phase, refs, actions,
+    available, disabled, interrupt, voiceSpeaking: voiceRead.speaking, turnRunning,
+    phase: state.phase, noticeError: state.phase === 'notice' && state.error, refs, actions,
   });
   useDictationShortcuts({available, refs, start: () => { void start(); }, stop, cancelWake});
 

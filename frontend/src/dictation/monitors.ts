@@ -158,16 +158,17 @@ export function useBargeMonitor(params: {
   voiceSpeaking: boolean;
   turnRunning: boolean;
   phase: DictationUiState['phase'];
+  noticeError: boolean;
   refs: MicRefs;
   actions: RecordingActions;
 }) {
-  const {available, disabled, interrupt, voiceSpeaking, turnRunning, phase, refs, actions} = params;
+  const {available, disabled, interrupt, voiceSpeaking, turnRunning, phase, noticeError, refs, actions} = params;
   const {mode, wakeActive} = dictationState;
 
   // Voice barge-in: monitor with local Silero VAD during read-aloud or an in-flight turn when voice mode or wake standby and interrupt are on.
   useEffect(() => {
     const wantBarge = (mode || wakeActive) && available && interrupt && (voiceSpeaking || turnRunning)
-      && !document.hidden && !disabled && (phase === 'idle' || phase === 'notice') && !refs.recorder.current
+      && !document.hidden && !disabled && (phase === 'idle' || (phase === 'notice' && !noticeError)) && !refs.recorder.current
       && !refs.wake.current && bargeInSupported();
     if (!wantBarge) {
       if (refs.barge.current && !refs.barge.current.isCapturing()) actions.cancelBarge();
@@ -220,7 +221,7 @@ export function useBargeMonitor(params: {
       },
     });
     refs.barge.current = session;
-  }, [mode, wakeActive, available, interrupt, voiceSpeaking, turnRunning, disabled, phase]);
+  }, [mode, wakeActive, available, interrupt, voiceSpeaking, turnRunning, disabled, phase, noticeError]);
 }
 
 // Hold Space on a desktop, when no text field, button or menu has focus; a hidden page ends the recording.

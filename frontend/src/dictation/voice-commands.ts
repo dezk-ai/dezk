@@ -102,38 +102,22 @@ const CANCEL_TURN = new Set([
   'cancel the turn',
 ]);
 
-// Short conversational acknowledgments spoken while the agent is reading aloud or working.
-// Filtered ONLY during barge-in capture so real answers ("yes", "sure", "okay") after an agent
-// question are never dropped.
+// Pure non-answer acknowledgments spoken while a turn is actively running.
+// Affirmative answers ("yes", "okay", "sure", "right", "alright", "sounds good") are excluded
+// AND this filter is only applied while turnRunning is true, so answering a question is never dropped.
 const BACKCHANNELS = new Set([
   'uh huh',
   'mm hmm',
   'mhm',
   'hmm',
   'hm',
-  'yeah',
-  'yep',
-  'yup',
-  'yes',
-  'ok',
-  'okay',
-  'k',
-  'sure',
-  'right',
-  'got it',
-  'gotcha',
-  'alright',
-  'all right',
-  'cool',
-  'nice',
-  'thanks',
-  'thank you',
   'aha',
   'ah',
   'oh',
+  'got it',
+  'gotcha',
   'interesting',
   'makes sense',
-  'sounds good',
 ]);
 
 function normalizeSpoken(raw: string): string {

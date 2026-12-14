@@ -2917,6 +2917,8 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                          ['Review my merge requests (completed)' + SPOKEN_NOTE, 'First question'])
         self.assertEqual(member_request('Review my merge requests (completed)' + SPOKEN_NOTE),
                          'Review my merge requests (completed)')
+        self.assertEqual(member_request('Older reply\n\n[The member spoke this message and is listening hands-free.]'),
+                         'Older reply')
         self.assertEqual(context['messages'][-1], {'role': 'user', 'content': 'First question'})
 
     def test_text_set_aside_before_a_correction_is_withheld_from_the_model_context(self):

@@ -35,6 +35,9 @@ SPOKEN_NOTE = ('\n\n[The member spoke this message and is listening hands-free w
                'asks for them.]')
 
 
+# Prefix-anchored so older stored SPOKEN_NOTE wording is also stripped cleanly by member_request.
+SPOKEN_NOTE_RE = re.compile(r'\n\n\[The member spoke this message[^\]]*\]\Z')
+
 # ADR 0052 amendment 2026-10-08: the fixed sentences that come before the owner's next message
 # after the owner decided a proposal from its card.
 PROPOSAL_OUTCOME_NOTES = {
@@ -52,6 +55,5 @@ def member_request(text):
     head, gap, rest = text.partition('\n\n')
     if gap and all(line in PROPOSAL_OUTCOME_NOTES.values() for line in head.split('\n')):
         text = rest
-    if text.endswith(SPOKEN_NOTE):
-        text = text[:-len(SPOKEN_NOTE)]
+    text = SPOKEN_NOTE_RE.sub('', text)
     return ATTACHMENT_NOTE.sub('', text)

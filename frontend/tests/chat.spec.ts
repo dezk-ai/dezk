@@ -2276,12 +2276,26 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     (window as any).composer.setAvailability({running: null});
     (window as any).view.update('one', [done], false);
   }, {...turn(11), state: 'canceled', outcome: 'incomplete', chunks: ['…']});
-  // Spoken local voice control commands: questions still go to the agent, while "Turn off voice mode."
-  // turns off voice mode locally without entering the composer or sending to the model.
+  // Spoken local voice control commands: affirmative answers during read-aloud ("Yes.") and questions
+  // still go to the agent, while "Turn off voice mode." turns off voice mode locally.
   await input.fill('');
   await page.evaluate(() => { (window as any).vadMessages = []; });
   await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
-    [{...turn(12), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(12), state: 'completed', outcome: 'completed', chunks: ['Reply 12 for spoken command test.']}]);
+    [{...turn(12), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(12), state: 'completed', outcome: 'completed', chunks: ['Should I deploy that now?']}]);
+  await expect(status).toContainText('Reading · speak to interrupt');
+  await page.clock.runFor(400);
+  await page.evaluate(() => {
+    const worker = (window as any).vadWorker;
+    for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
+  });
+  await expect(status).toContainText('Listening · pause when you are done');
+  answers.push({status: 200, body: {text: 'Yes.'}});
+  await page.clock.runFor(2200);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('Yes.');
+  await input.fill('');
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(14), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(14), state: 'completed', outcome: 'completed', chunks: ['Reply 14 for spoken command test.']}]);
   await expect(status).toContainText('Reading · speak to interrupt');
   await page.clock.runFor(400);
   await page.evaluate(() => {
