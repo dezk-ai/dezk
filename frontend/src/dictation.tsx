@@ -15,10 +15,10 @@ import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
 import {CommandRefused, done, offerCommand, setCommandHandler} from './chat-commands';
 import {pageCsrf} from './client';
-import {NO_SPEECH_SECONDS, PAUSE_SECONDS, RATES, SEND_DELAYS, autoRead, chosenVoice, holdReading,
-  interruptsReading, noSpeechSeconds, onReplyRead, pauseSeconds, primeSpeech, providerVoice, readAloudOffered, readRate,
+import {NO_SPEECH_SECONDS, PAUSE_SECONDS, RATES, SEND_DELAYS, autoRead, chosenProviderVoice, chosenVoice, defaultProviderVoice, holdReading,
+  interruptsReading, noSpeechSeconds, onReplyRead, pauseSeconds, primeSpeech, providerVoice, providerVoiceChoices, readAloudOffered, readRate,
   replayLastReply, sendDelaySeconds, sendsDictation, setAutoRead, setInterruptsReading, setModeReading,
-  setNoSpeechSeconds, setPauseSeconds, setReadRate, setSendDelaySeconds, setSendsDictation, setWakePhrase, setWakeWordEnabled,
+  setNoSpeechSeconds, setPauseSeconds, setProviderVoiceChoice, setReadRate, setSendDelaySeconds, setSendsDictation, setWakePhrase, setWakeWordEnabled,
   stopReading, subscribeReadAloud, useInterruptsReading, useNoSpeechSeconds, usePauseSeconds, useSendDelaySeconds,
   useSendsDictation, useVoiceReadState, useWakePhrase, wakePhrase, wakeWordEnabled} from './read-aloud';
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, formatLivePreview, looksCompleteUtterance} from './speech-endpoint';
@@ -467,12 +467,35 @@ setCommandHandler('voice', async (argument = '') => {
     setPauseSeconds(next);
     return done(`End-of-speech pause set to ${formatDuration(next)}.`);
   }
+  if (sub === 'style' || sub === 'voice') {
+    if (!providerVoice()) throw new CommandRefused('Voice styles are available when Company voice is enabled. For browser voices, choose a voice in Account › Read aloud.');
+    const choices = providerVoiceChoices();
+    const def = defaultProviderVoice();
+    const raw = (parts[1] || '').trim().toLowerCase();
+    if (choices.length <= 1) {
+      if (raw) throw new CommandRefused(`Your company's voice service only offers "${chosenProviderVoice() || def || 'the configured voice'}".`);
+      return `Company voice is ${chosenProviderVoice() || def || 'configured by your company'}.`;
+    }
+    if (!raw) {
+      return `Voice style is ${chosenProviderVoice()} (default: ${def}). Choices: ${choices.join(', ')}. Type /voice style <name> or /voice style default.`;
+    }
+    if (parts.length > 2) throw new CommandRefused(`Use /voice style <name> or /voice style default. Choices: ${choices.join(', ')}.`);
+    if (raw === 'default' || raw === 'reset') {
+      setProviderVoiceChoice('');
+      return done(`Voice style reset to company default (${def || choices[0]}).`);
+    }
+    const match = choices.find(item => item.toLowerCase() === raw);
+    if (!match) throw new CommandRefused(`Unknown voice style "${parts[1]}". Choices: ${choices.join(', ')}, or default.`);
+    setProviderVoiceChoice(match);
+    return done(`Voice style set to ${match}.`);
+  }
   if (sub === 'status') {
     const items: string[] = [];
     if (enabled) items.push(`Voice mode: ${mode ? 'on' : 'off'}`);
     if (readAloudOffered()) {
       const rate = readRate();
-      const source = providerVoice() ? 'company voice' : (chosenVoice()?.name || 'browser voice');
+      const activeStyle = chosenProviderVoice();
+      const source = providerVoice() ? (activeStyle ? `company voice: ${activeStyle}` : 'company voice') : (chosenVoice()?.name || 'browser voice');
       items.push(`Read-back: ${autoRead() ? 'on' : 'off'} (${rate === 1 ? '1×' : `${rate}×`}, ${source})`);
     } else {
       items.push('Read-back: unavailable');
@@ -500,9 +523,9 @@ setCommandHandler('voice', async (argument = '') => {
     return items.join(' · ');
   }
   if (sub === 'help') {
-    return 'Voice commands: /voice [on|off], /voice wake [on|off|phrase <words>|train [clear|cancel]], /voice read [on|off], /voice interrupt [on|off], /voice stop, /voice replay, /voice send [on|off], /voice speed <rate|faster|slower>, /voice pause <sec>, /voice delay <sec>, /voice timeout <sec>, /voice status.';
+    return 'Voice commands: /voice [on|off], /voice style [<name>|default], /voice wake [on|off|phrase <words>|train [clear|cancel]], /voice read [on|off], /voice interrupt [on|off], /voice stop, /voice replay, /voice send [on|off], /voice speed <rate|faster|slower>, /voice pause <sec>, /voice delay <sec>, /voice timeout <sec>, /voice status.';
   }
-  throw new CommandRefused('Unknown /voice option. Try: on, off, wake on|off, read on|off, interrupt on|off, stop, replay, send on|off, speed, pause, delay, timeout, or status.');
+  throw new CommandRefused('Unknown /voice option. Try: on, off, style, wake on|off, read on|off, interrupt on|off, stop, replay, send on|off, speed, pause, delay, timeout, or status.');
 });
 
 /* Whether this browser can record a clip at all. */

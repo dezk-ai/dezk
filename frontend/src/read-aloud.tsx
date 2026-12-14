@@ -22,7 +22,7 @@ import {WAKE_PHRASE, isValidWakePhrase, normalizeWakePhrase} from './wake-match'
 import {setWakeTemplatesOwner} from './wake-templates';
 
 export type BrowserVoices = 'local_and_online' | 'local_only' | 'off';
-type Preferences = {voice?: string; rate?: number; auto?: boolean; send?: boolean;
+type Preferences = {voice?: string; providerVoice?: string; rate?: number; auto?: boolean; send?: boolean;
   sendDelay?: number; pause?: number; noSpeech?: number; interrupt?: boolean; wake?: boolean; wakePhrase?: string};
 
 const synth: SpeechSynthesis | null = typeof window !== 'undefined' && 'speechSynthesis' in window
@@ -42,6 +42,8 @@ export const DEFAULT_SEND_DELAY = 2, DEFAULT_PAUSE = 1.5, DEFAULT_NO_SPEECH = 30
 let policy: BrowserVoices = 'off', owner = '', generation = 0, speaking: string | null = null, startedAt = 0;
 // Slice 2: the company's provider voice reads replies in place of a browser voice.
 let provider = false;
+let companyVoiceName = '';
+let companyVoiceChoices: string[] = [];
 // The plain sentence of the last provider reading that failed, shown beside its Listen control.
 let problem: {key: string; text: string} | null = null;
 type Reply = {text: string; key: string; conversation: string};
@@ -465,14 +467,41 @@ export function chosenVoice(): SpeechSynthesisVoice | null {
   return voices.find(voice => voice.voiceURI === saved) || defaultVoice(voices);
 }
 
-export function setReadAloudCompany(value: BrowserVoices | undefined, member: string, providerVoice = false) {
+export function setReadAloudCompany(value: BrowserVoices | undefined, member: string, providerVoice = false,
+  voiceName = '', voiceChoices: readonly string[] = []) {
   const next = value === 'local_only' || value === 'local_and_online' ? value : 'off';
-  if (next === policy && member === owner && providerVoice === provider) return;
+  const nextName = providerVoice && typeof voiceName === 'string' ? voiceName.trim() : '';
+  const nextChoices = providerVoice && Array.isArray(voiceChoices)
+    ? voiceChoices.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+    : [];
+  const sameChoices = nextChoices.length === companyVoiceChoices.length
+    && nextChoices.every((item, idx) => item === companyVoiceChoices[idx]);
+  if (next === policy && member === owner && providerVoice === provider
+      && nextName === companyVoiceName && sameChoices) return;
   if (providerVoice !== provider) stopReading();
   policy = next; owner = member; provider = providerVoice;
+  companyVoiceName = nextName; companyVoiceChoices = nextChoices;
   setWakeTemplatesOwner(member);
   if (!readAloudOffered()) stopReading();
   changed();
+}
+
+export function syncReadAloudCompany(value: BrowserVoices | undefined, providerVoice = false,
+  voiceName = '', voiceChoices: readonly string[] = []) {
+  setReadAloudCompany(value, owner, providerVoice, voiceName, voiceChoices);
+}
+
+export function providerVoiceChoices(): string[] { return companyVoiceChoices; }
+export function defaultProviderVoice(): string { return companyVoiceName; }
+export function providerVoiceOverride(): string {
+  const saved = preferences().providerVoice;
+  return typeof saved === 'string' && companyVoiceChoices.includes(saved) ? saved : '';
+}
+export function chosenProviderVoice(): string { return providerVoiceOverride() || companyVoiceName; }
+export function setProviderVoiceChoice(voice: string) {
+  const clean = voice.trim();
+  const next = clean && companyVoiceChoices.includes(clean) ? clean : undefined;
+  savePreferences({providerVoice: next});
 }
 
 /* Whether this page offers read-aloud: the browser has speech synthesis, the company allows browser voices, and at
@@ -526,7 +555,7 @@ function stopAudio() {
     player.removeAttribute('src');
   }
 }
-type SpeechRead = (values: {conversation: string; message: string; part: number; stream?: boolean}, signal?: AbortSignal) =>
+type SpeechRead = (values: {conversation: string; message: string; part: number; stream?: boolean; voice?: string}, signal?: AbortSignal) =>
   Promise<{audio: Blob; parts: number; final?: boolean}>;
 
 /* The parts of a reply in the provider voice, one after another; the next part is asked for while one plays. */
@@ -534,9 +563,12 @@ function playProvider(reply: Reply, auto: boolean, mine: number) {
   const read = (window as any).platformSpeechRead as SpeechRead | undefined, element = audioElement();
   const controller = new AbortController();
   fetching = controller;
+  const voiceOverride = providerVoiceOverride();
   if (element && voiceOn && interruptsReading()) void ensureAecOutput(element).catch(() => {});
   const ask = (part: number) => read
-    ? read({conversation: reply.conversation, message: reply.key, part}, controller.signal)
+    ? read(voiceOverride
+      ? {conversation: reply.conversation, message: reply.key, part, voice: voiceOverride}
+      : {conversation: reply.conversation, message: reply.key, part}, controller.signal)
     : Promise.reject(new Error('Listen is unavailable. Reload this page.'));
   const finish = (failure?: string) => {
     if (generation !== mine) return;
@@ -577,9 +609,12 @@ function playProviderStream(entry: StreamReply, mine: number) {
   const read = (window as any).platformSpeechRead as SpeechRead | undefined, element = audioElement();
   const controller = new AbortController();
   fetching = controller;
+  const voiceOverride = providerVoiceOverride();
   if (element && voiceOn && interruptsReading()) void ensureAecOutput(element).catch(() => {});
   const ask = (part: number) => read
-    ? read({conversation: entry.conversation, message: entry.key, part, stream: true}, controller.signal)
+    ? read(voiceOverride
+      ? {conversation: entry.conversation, message: entry.key, part, stream: true, voice: voiceOverride}
+      : {conversation: entry.conversation, message: entry.key, part, stream: true}, controller.signal)
     : Promise.reject(new Error('Listen is unavailable. Reload this page.'));
   let inFlight: {part: number; promise: ReturnType<typeof ask>; streaming: boolean} | null = null;
   let playing = false;
@@ -706,8 +741,20 @@ function playBrowserStream(entry: StreamReply, mine: number) {
     const utterance = new SpeechSynthesisUtterance(parts[partIndex]);
     utterance.voice = voice; utterance.lang = voice.lang; utterance.rate = preferences().rate || 1;
     startedAt = Date.now();
-    utterance.onend = utterance.onerror = () => {
+    utterance.onend = () => {
       if (generation !== mine) return;
+      playing = false;
+      entry.nextPart = partIndex + 1;
+      advance();
+    };
+    utterance.onerror = (event: SpeechSynthesisErrorEvent) => {
+      if (generation !== mine) return;
+      const code = event?.error;
+      if (code && code !== 'canceled' && code !== 'interrupted') {
+        problem = {key: entry.key, text: 'Your browser could not play this voice. Choose another voice in Account › Read aloud, or ask an admin to turn on Company voice.'};
+        finish();
+        return;
+      }
       playing = false;
       entry.nextPart = partIndex + 1;
       advance();
@@ -763,20 +810,39 @@ function play(reply: Reply, auto: boolean) {
     return;
   }
   const voice = chosenVoice(), parts = speechParts(speechText(reply.text));
-  if (!synth || !voice || !parts.length) { if (auto) { nextReply(); afterAutomatic(auto); } return; }
+  if (!synth || !voice || !parts.length) {
+    if (!auto && (!synth || !voice)) {
+      problem = {key: reply.key, text: 'This browser has no available voice to read replies aloud. Choose another voice in Account › Read aloud, or ask an admin to turn on Company voice.'};
+      changed();
+    }
+    if (auto) { nextReply(); afterAutomatic(auto); }
+    return;
+  }
   const mine = ++generation, rate = preferences().rate || 1;
+  let finished = false;
   speaking = reply.key; automatic = auto ? reply : null; startedAt = Date.now(); changed();
+  const finishBrowser = (failure?: string, cancelFirst = false) => {
+    if (finished || generation !== mine) return;
+    finished = true;
+    if (cancelFirst) synth.cancel();
+    if (failure) problem = {key: reply.key, text: failure};
+    speaking = null; automatic = null; changed();
+    // The end of any reading, the member's Listen too, lets the next automatic reply start.
+    nextReply();
+    afterAutomatic(auto);
+  };
   parts.forEach((part, index) => {
     const utterance = new SpeechSynthesisUtterance(part);
     utterance.voice = voice; utterance.lang = voice.lang; utterance.rate = rate;
-    if (index === parts.length - 1)
-      utterance.onend = utterance.onerror = () => {
-        if (generation !== mine) return;
-        speaking = null; automatic = null; changed();
-        // The end of any reading, the member's Listen too, lets the next automatic reply start.
-        nextReply();
-        afterAutomatic(auto);
-      };
+    utterance.onerror = (event: SpeechSynthesisErrorEvent) => {
+      const code = event?.error;
+      if (code && code !== 'canceled' && code !== 'interrupted') {
+        finishBrowser('Your browser could not play this voice. Choose another voice in Account › Read aloud, or ask an admin to turn on Company voice.', true);
+        return;
+      }
+      if (index === parts.length - 1) finishBrowser();
+    };
+    if (index === parts.length - 1) utterance.onend = () => finishBrowser();
     synth.speak(utterance);
   });
 }
@@ -1290,10 +1356,24 @@ export function ReadAloudSettings() {
   const rate = readRate();
   const speed = <div className="read-aloud-row read-aloud-speed-row"><span>Speed</span>
       <SpeedSlider value={rate} onChange={next => setReadRate(next)}/></div>;
-  // Slice 2: the company voice has no voice list here; the company administrator chose it.
-  if (provider) return <section className="account-section read-aloud-settings" aria-label="Read aloud">
-    <p className="muted small" id="read-aloud-provider">Your company reads replies with its own voice service. Dezk sends the reply text to that service with your company's key. These choices stay on this device.</p>
-    {speed}{autoBox}</section>;
+  // Slice 2: when the company voice offers multiple styles (for example OpenAI), let each member pick their own.
+  if (provider) {
+    const formatVoice = (name: string) => name ? name[0].toUpperCase() + name.slice(1) : name;
+    const selectedStyle = providerVoiceOverride();
+    const choices = providerVoiceChoices();
+    const defaultStyle = defaultProviderVoice();
+    return <section className="account-section read-aloud-settings" aria-label="Read aloud">
+      <p className="muted small" id="read-aloud-provider">Your company reads replies with its own voice service. Dezk sends the reply text to that service with your company's key. These choices stay on this device.</p>
+      {choices.length > 1 && <div className="read-aloud-row">
+        <label htmlFor="read-aloud-provider-voice">Voice style</label>
+        <select id="read-aloud-provider-voice" value={selectedStyle}
+          onChange={event => setProviderVoiceChoice(event.target.value)}>
+          <option value="">{defaultStyle ? `Company default (${formatVoice(defaultStyle)})` : 'Company default'}</option>
+          {choices.map(item => <option key={item} value={item}>{formatVoice(item)}</option>)}
+        </select>
+      </div>}
+      {speed}{autoBox}</section>;
+  }
   if (!synth) return <p className="muted">This browser cannot read replies aloud.</p>;
   if (!offered) return <p className="muted">{policy === 'local_only'
     ? 'Your company allows only voices that speak on this device, and this device has none. Your device settings can add a voice.'

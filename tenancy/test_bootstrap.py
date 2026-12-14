@@ -295,14 +295,16 @@ class BootstrapTests(TestCase):
         save = lambda value, client=self.client: client.post(
             reverse('company-voice-settings'), json.dumps({'browser_voices': value}), content_type='application/json')
         self.assertEqual(voice(), {'browser_voices': 'local_and_online', 'dictation': False,
-                                   'provider_voice': False, 'wake_word': False, 'streaming_dictation': False})
+                                   'provider_voice': False, 'voice_name': '', 'voice_choices': [],
+                                   'wake_word': False, 'streaming_dictation': False})
         plain = Client()
         plain.force_login(Membership.objects.create(user=User.objects.create_user(username='bob'),
                                                     organization=self.company).user)
         self.assertEqual(save('off', plain).status_code, 404)
         self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice'],
                          {'browser_voices': 'local_and_online', 'dictation': False,
-                          'provider_voice': False, 'wake_word': False, 'streaming_dictation': False})
+                          'provider_voice': False, 'voice_name': '', 'voice_choices': [],
+                          'wake_word': False, 'streaming_dictation': False})
         self.assertIn('voice', self.bootstrap()[1]['snapshots'])
         self.assertEqual(save('everything').status_code, 400)
         for value in ('local_only', 'off', 'local_and_online', 'off'):
@@ -310,8 +312,8 @@ class BootstrapTests(TestCase):
                 response = save(value)
                 self.assertEqual((response.status_code, response.json()['browser_voices']), (200, value))
                 self.assertEqual(voice(), {'browser_voices': value, 'dictation': False,
-                                           'provider_voice': False, 'wake_word': False,
-                                           'streaming_dictation': False})
+                                           'provider_voice': False, 'voice_name': '', 'voice_choices': [],
+                                           'wake_word': False, 'streaming_dictation': False})
         from .voice_settings import browser_voices
         self.assertEqual(browser_voices(self.stranger.organization_id), 'local_and_online')
         self.check_dictation(plain, voice)
@@ -646,9 +648,16 @@ class BootstrapTests(TestCase):
         calls = called.call_count
         for body, headers, status in ((part, {}, 404), ({**part, 'text': 'x' * 401}, edge, 400),
                                       ({**part, 'text': ' '}, edge, 400), ({**part, 'conversation': 'x'}, edge, 400),
-                                      ({**part, 'part': -1}, edge, 400), ({**part, 'extra': 1}, edge, 400)):
+                                      ({**part, 'part': -1}, edge, 400), ({**part, 'extra': 1}, edge, 400),
+                                      ({**part, 'voice': 'unknown-voice'}, edge, 400),
+                                      ({**part, 'voice': 'marin'}, edge, 400)):
             with self.subTest(body=list(body), headers=headers):
                 self.assertEqual(speak(body=body, headers=headers).status_code, status)
+        # tts-1 exposes its 9 built-in OpenAI voices; a member may override with an allowed voice style.
+        shell_voice = voice()
+        self.assertEqual(shell_voice['voice_name'], 'nova')
+        self.assertIn('alloy', shell_voice['voice_choices'])
+        self.assertNotIn('marin', shell_voice['voice_choices'])
         records.clear()
         self.assertEqual((records, called.call_count), ([], calls))
         audio = b'ID3' + b'\x00' * 32
@@ -671,6 +680,13 @@ class BootstrapTests(TestCase):
                          (conversation, message, 23, 2, len(audio), 'nova'))
         self.assertNotIn('invoices', json.dumps(records))
         self.assertEqual({frozenset(record) for record in records}, {frozenset(records[0])})
+        # Member voice style override passes through to the registry and audit record when in the allowlist.
+        records.clear()
+        answers.append(lambda request: {'outcome': 'succeeded', 'audio': audio})
+        override_resp = speak(body={**part, 'voice': 'shimmer'})
+        self.assertEqual(override_resp.status_code, 200)
+        self.assertEqual(called.call_args.args[0]['voice'], 'shimmer')
+        self.assertEqual(records[1]['voice'], 'shimmer')
         # A failure class answers a plain sentence; the allowance counts estimated spoken seconds and gives them back
         # when no provider call took place.
         records.clear()

@@ -169,7 +169,8 @@ export type Bootstrap = {
     // ADR 0178: the member holds the Activity viewer role.
     activity?: boolean;
     // ADR 0305: the browser voices that read-aloud may use; absent from an older server.
-    voice?: {browser_voices: BrowserVoices; dictation?: boolean; provider_voice?: boolean; wake_word?: boolean; streaming_dictation?: boolean};
+    voice?: {browser_voices: BrowserVoices; dictation?: boolean; provider_voice?: boolean;
+      voice_name?: string; voice_choices?: string[]; wake_word?: boolean; streaming_dictation?: boolean};
   };
   // docs/editions.md (amendment of 2026-11-26): a web extension adds its own entries to the account, shell and notices parts
   // (tenancy.bootstrap_view.extended); only its modules read them.
@@ -712,8 +713,9 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     [shell.pages, shell.page_publishing, shell, shell.file_sharing]);
   // ADR 0305: read-aloud follows the company's browser voice setting and keeps this member's choices apart.
   const voiceOwner = data.account.memberships.find(item => item.selected)?.id || '';
-  useEffect(() => setReadAloudCompany(shell.voice?.browser_voices, voiceOwner, Boolean(shell.voice?.provider_voice)),
-    [shell.voice?.browser_voices, voiceOwner, shell.voice?.provider_voice]);
+  useEffect(() => setReadAloudCompany(shell.voice?.browser_voices, voiceOwner, Boolean(shell.voice?.provider_voice),
+    shell.voice?.voice_name || '', shell.voice?.voice_choices || []),
+    [shell.voice?.browser_voices, voiceOwner, shell.voice?.provider_voice, shell.voice?.voice_name, shell.voice?.voice_choices]);
   useEffect(() => setDictation(shell.voice?.dictation), [shell.voice?.dictation]);
   useEffect(() => setWakeWordPolicy(shell.voice?.wake_word ?? shell.voice?.dictation), [shell.voice?.wake_word, shell.voice?.dictation]);
   useEffect(() => setStreamingDictation(shell.voice?.streaming_dictation), [shell.voice?.streaming_dictation]);

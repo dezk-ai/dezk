@@ -161,16 +161,21 @@ def voice_endpoint(organization_id, row=None):
 
 def shell(member):
     """What the chat page of this member may offer; display data only. The route checks again."""
+    from workspaces.speech_output import voice_choices_for
     from workspaces.speech_stream import supports_streaming
     if member is None:
         return {'browser_voices': BROWSER_VOICES.OFF, 'dictation': False, 'provider_voice': False,
-                'wake_word': False, 'streaming_dictation': False}
+                'voice_name': '', 'voice_choices': [], 'wake_word': False, 'streaming_dictation': False}
     row = _row(member.organization_id)
     endpoint = dictation_endpoint(member.organization_id, row)
     dictation_on = endpoint is not None
+    voice_ep = voice_endpoint(member.organization_id, row)
     return {'browser_voices': row.browser_voices if row else BROWSER_VOICES.LOCAL_AND_ONLINE,
             'dictation': dictation_on,
-            'provider_voice': voice_endpoint(member.organization_id, row) is not None,
+            'provider_voice': voice_ep is not None,
+            'voice_name': voice_ep['voice'] if voice_ep is not None else '',
+            'voice_choices': voice_choices_for(voice_ep['provider'], voice_ep['model'], voice_ep['voice'])
+            if voice_ep is not None else [],
             'wake_word': bool(dictation_on and (row is None or row.wake_word)),
             'streaming_dictation': bool(dictation_on and supports_streaming(endpoint))}
 
@@ -178,8 +183,9 @@ def shell(member):
 def snapshot(member):
     """The Voice tab of Admin."""
     from workspaces.model_endpoint import OPENAI_API_BASE
-    from workspaces.speech_output import SUGGESTED_MODELS as VOICE_MODELS, SUGGESTED_VOICE
+    from workspaces.speech_output import SUGGESTED_MODELS as VOICE_MODELS, SUGGESTED_VOICE, voice_choices_for
     row = _row(member.organization_id)
+    voice_ep = voice_endpoint(member.organization_id, row)
     keys = ModelKey.objects.filter(organization_id=member.organization_id, provider__in=KEY_KINDS).order_by('name')
     return {'browser_voices': row.browser_voices if row else BROWSER_VOICES.LOCAL_AND_ONLINE,
             'browser_voice_choices': [{'value': value, 'label': label, 'help': BROWSER_VOICE_HELP[value]}
@@ -195,7 +201,9 @@ def snapshot(member):
             'voice_key': str(row.voice_key_id) if row and row.voice_key_id else '',
             'voice_base_url': row.voice_base_url if row else '', 'voice_model': row.voice_model if row else '',
             'voice_name': row.voice_name if row else '',
-            'voice_working': voice_endpoint(member.organization_id, row) is not None,
+            'voice_working': voice_ep is not None,
+            'voice_choices': voice_choices_for(voice_ep['provider'], voice_ep['model'], voice_ep['voice'])
+            if voice_ep is not None else [],
             'suggested_voice_models': dict(VOICE_MODELS), 'suggested_voice': SUGGESTED_VOICE,
             # ADR 0312: always-on local wake-word standby, allowed by default when dictation is on.
             'wake_word': bool(row.wake_word) if row is not None else True}
@@ -535,7 +543,7 @@ def speech_speak(request):
     and the failure class, never the text or the audio."""
     from django.http import Http404, HttpResponse
     from workspaces.conversations import identifier
-    from workspaces.speech_output import PART_CHARS, spoken_seconds
+    from workspaces.speech_output import PART_CHARS, spoken_seconds, voice_choices_for
     from . import audit_sink
     from .views import selected
     if request.headers.get(EDGE_SPEECH_HEADER) != '1':
@@ -550,19 +558,27 @@ def speech_speak(request):
         body = json.loads(request.read(16 * 1024 + 1) or b'{}')
     except ValueError:
         body = None
+    allowed_voices = voice_choices_for(endpoint['provider'], endpoint['model'], endpoint['voice'])
+    chosen_voice = endpoint['voice']
     try:
-        if not isinstance(body, dict) or set(body) != {'conversation', 'message', 'part', 'text'}:
+        required_keys = {'conversation', 'message', 'part', 'text'}
+        if (not isinstance(body, dict) or not required_keys <= set(body)
+                or not set(body) <= (required_keys | {'voice'})):
             raise ProviderDenied('Invalid speech part.')
         identifier(body['conversation'])
         identifier(body['message'])
         if (type(body['part']) is not int or body['part'] < 0 or type(body['text']) is not str
                 or not 1 <= len(body['text']) <= PART_CHARS or not body['text'].strip()):
             raise ProviderDenied('Invalid speech part.')
+        if 'voice' in body and body['voice'] not in (None, ''):
+            if type(body['voice']) is not str or body['voice'] not in allowed_voices:
+                raise ProviderDenied('Invalid speech voice.')
+            chosen_voice = body['voice']
     except ProviderDenied:
         return _refused('The reply could not be read aloud.', 400)
     text, seconds = body['text'], spoken_seconds(body['text'])
     fields = {'tenant': str(member.organization_id), 'member': str(member.pk), 'endpoint': endpoint['base_url'],
-              'model': endpoint['model'], 'voice': endpoint['voice'], 'key_version': endpoint['key']['key_version'],
+              'model': endpoint['model'], 'voice': chosen_voice, 'key_version': endpoint['key']['key_version'],
               'conversation': body['conversation'], 'message': body['message'], 'part': body['part'],
               'text_chars': len(text), 'spoken_seconds': seconds,
               'request': base64.b32encode(os.urandom(10)).decode(),
@@ -577,7 +593,7 @@ def speech_speak(request):
     request_fields = {key: value for key, value in endpoint.items() if key != 'voice'}
     try:
         answer = _registry({'action': 'speak', 'tenant': str(member.organization_id), 'endpoint': request_fields,
-                            'text': text, 'voice': endpoint['voice']})
+                            'text': text, 'voice': chosen_voice})
     except (ProviderDenied, OSError, ValueError) as exc:
         logger.warning('Speech output registry call failed: %s', type(exc).__name__)
         audit_sink.emit(audit_sink.composed(SPEAK_ACTION, {**fields, 'outcome': 'unknown'}, composer))

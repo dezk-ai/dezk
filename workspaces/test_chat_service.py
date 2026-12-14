@@ -735,6 +735,9 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertTrue(sent[-1]['text'].startswith('Read first. Then this sentence follows. Then this sentence'))
         self.assertEqual({key: sent[-1][key] for key in ('conversation', 'message', 'part')}, values)
         self.assertEqual((await client.post('/chat/speech', json={**values, 'part': 1}, headers=headers)).status, 200)
+        # Optional member voice style override forwards to Django after shape validation.
+        self.assertEqual((await client.post('/chat/speech', json={**values, 'voice': 'shimmer'}, headers=headers)).status, 200)
+        self.assertEqual(sent[-1]['voice'], 'shimmer')
         # Streaming read-aloud (`stream: true`) serves settled parts of a running reply from stored chunks only.
         stream_values = {'conversation': self.conversation, 'message': streaming, 'part': 0, 'stream': True}
         stream_resp = await client.post('/chat/speech', json=stream_values, headers=headers)
@@ -748,6 +751,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                                     ({**values, 'message': running, 'stream': True}, {}, 404),
                                     ({**stream_values, 'part': 1}, {}, 404),
                                     ({**values, 'stream': 'yes'}, {}, 400),
+                                    ({**values, 'voice': 'bad voice!'}, {}, 400),
                                     ({**values, 'conversation': str(uuid4())}, {}, 404),
                                     ({**values, 'conversation': other_conversation},
                                      {'Cookie': 'sessionid=' + other_cookie, 'X-CSRFToken': 'y' * 32}, 404),
