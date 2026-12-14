@@ -4,7 +4,7 @@ import {createPortal} from 'react-dom';
 // call through the slot `approval.card` (`data.place` is card or rule). The open server lists MCP tool calls only.
 import {placed} from './connections';
 import {extensionText, useSlot} from './slots';
-import type {ApprovalListData} from './app';
+import type {ApprovalListData} from './app-types';
 import {Actions, Expiry, RawRequest, STATES, TURN_ENDED, UNKNOWN_RESULT, UNSENT_STATES, rawRequest,
   type CardProps, type Proposal, type Rule} from './approval-card';
 import {requestServiceProbe} from './service-health';

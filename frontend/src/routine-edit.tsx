@@ -1,5 +1,5 @@
 import {useEffect, useId, useRef, useState, type ReactNode} from 'react';
-import type {Routine} from './routines';
+import type {Routine} from './routine-types';
 
 // The owner (2026-10-23): one routine editor for bot routines (ADR 0042) and for the routines of
 // the assistants. The schedule picker holds the kinds of both systems; each adapter
