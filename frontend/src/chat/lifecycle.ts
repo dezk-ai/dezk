@@ -1,0 +1,303 @@
+/* Conversation lifecycle: opening, resetting, sign-out cleanup, fallback opening, and window event recovery. */
+import {PageHistory} from '../history';
+import {forgetRunningReplies, stopReading} from '../read-aloud';
+import {formatRoute, parseRoute} from '../route';
+import {RUN_STOP_EVENT} from '../run-strip';
+import {
+  DEAD_BOT_NOTICE,
+  linkedConversation,
+  NO_LIVE_BOT,
+  noteMove,
+  OPEN_FAILED,
+  outcomes,
+  roomOpen,
+  uuid,
+  type ChatContext,
+} from './types';
+
+function signedOut(ctx: ChatContext): void {
+  const {state, composer, status, failure} = ctx;
+  state.stopped = true;
+  ++state.epoch;
+  state.stream?.abort();
+  window.dispatchEvent(new Event('platform-signed-out'));
+  state.pages = null;
+  state.lastTurns = [];
+  ctx.views.view.clear();
+  composer.setDraft('');
+  state.drafts.clear();
+  ctx.views.routinesView?.update('', null);
+  ctx.ops.renderRail();
+  composer.setAvailability({disabled: true, canCreate: false, running: null});
+  status('Signed out');
+  failure('Your sign-in has ended. Reload this page and sign in again.');
+}
+
+async function openConversation(ctx: ChatContext, id: string): Promise<void> {
+  const {page, state, storage, composer, computerStart} = ctx;
+  const attempt = ++state.epoch;
+  state.stream?.abort();
+  state.leaveSubmission();
+  // ADR 0305: a reply of the conversation the member leaves is not read on.
+  if (state.conversation !== id) { stopReading(); forgetRunningReplies(); }
+  // A file stays with the conversation it was attached in, also when the member moves to another agent.
+  if (state.conversation && state.conversation !== id) composer.clearFiles();
+  state.conversationBotAvailable = false;
+  state.conversationBotMissing = false;
+  state.conversation = id;
+  state.resumeToken = '';
+  composer.showDraft(state.drafts.get(id)?.text || '', state.drafts.get(id)?.spoken);
+  computerStart.reset();
+  ctx.ops.showTitle();
+  state.lastStreamByteAt = Date.now();
+  state.lastHistoryAt = Date.now();
+  ctx.views.routinesView?.update(id, null);
+  ctx.views.skillsView?.update(id, null);
+  page.history.dataset.conversation = id;
+  composer.setAvailability({disabled: true});
+  ctx.views.view.clear();
+  state.pages = new PageHistory(before => {
+    if (state.stopped || state.conversation !== id) throw new DOMException('Conversation changed.', 'AbortError');
+    return ctx.transport.request('history_page', {conversation: id, before, limit: 50});
+  });
+  state.lastTurns = [];
+  // The drawer and tab parts of the route stay (ADR 0084 standalone entry).
+  state.routed = id;
+  storage.noteTab('opened', id);
+  // The timeline's moment belongs to the conversation it was set in (ADR 0178).
+  const route = parseRoute(location.hash);
+  location.hash = formatRoute({...route, conversation: id, at: route.conversation === id ? route.at : null});
+  page.conversationLink(id);
+  let turns;
+  try { turns = await ctx.ops.readHistory(state.conversation); }
+  catch (exc) {
+    // A read superseded by a later open reports nothing: its failure
+    // would land on the page after the conversation had opened.
+    if (attempt !== state.epoch || state.stopped) return;
+    // Nothing is open: a later check for "something else opened" must not
+    // mistake this unread conversation for one.
+    state.conversation = null;
+    ctx.ops.showTitle();
+    throw exc;
+  }
+  if (attempt !== state.epoch || state.stopped) return;
+  storage.forget('missing.' + id);
+  // The conversation is open: an earlier try's failure line (a read
+  // refused while the login was still being published) no longer holds.
+  page.clearFailure();
+  // The bot first, so the rail's preview of these turns is filed under
+  // the conversation's bot, not the one chosen before (both showed the
+  // same line, 2026-09-21).
+  await ctx.ops.showBot();
+  if (attempt !== state.epoch || state.stopped) return;
+  ctx.ops.render(turns);
+  state.scheduleSignature = outcomes(turns);
+  void ctx.ops.refreshSchedules(attempt);
+  void ctx.ops.refreshSkills(attempt);
+  composer.setAvailability({disabled: !state.conversationBotAvailable});
+  void ctx.ops.watch(attempt);
+}
+
+async function resetBotContext(ctx: ChatContext, botId: string): Promise<void> {
+  const {page, state, storage, composer, failure} = ctx;
+  // The page clears the draft when the new conversation opens, so nothing can be typed until then.
+  composer.setAvailability({canCreate: false, disabled: true});
+  page.clearFailure();
+  state.superseded = true;
+  try {
+    state.pending = null;
+    // A reset names the conversation it replaces so its attached skills carry
+    // over (ADR 0122, 2026-10-02); the host copies only the same owner's
+    // conversation with the same bot.
+    const previous = !botId || botId === state.currentBot ? state.conversation
+      : await ctx.ops.refreshBotConversations(botId).catch(() => null);
+    if (botId) state.selectedBot = botId;
+    const body = {...(botId ? {bot: botId} : {}), ...(previous && uuid(previous) ? {previous} : {})};
+    await openConversation(ctx, await ctx.transport.request<string>('create', body));
+    composer.focus();
+    if (state.currentBot) storage.remember('preview.' + state.currentBot, '');
+    ctx.ops.renderRail();
+  } catch (exc) {
+    failure((exc as Error).message);
+    composer.setAvailability({disabled: !state.conversationBotAvailable});
+  } finally {
+    composer.setAvailability({canCreate: !state.stopped});
+  }
+}
+
+// Open the member's newest conversation with a bot they still have, or the
+// default bot's, in place of ``dead``. False when nothing else could open.
+// A bot or room the person chose meanwhile wins: the move came seconds after
+// a slow load and replaced their first click (2026-10-11).
+async function openLive(ctx: ChatContext, dead: string): Promise<boolean> {
+  const {state, status, failure} = ctx;
+  const attempt = state.epoch;
+  const chosen = state.choice;
+  const movedOn = () => state.stopped || attempt !== state.epoch || chosen !== state.choice
+    || state.conversation !== dead || roomOpen();
+  if (roomOpen()) return false;
+  await Promise.all([ctx.ops.refreshBots(), ctx.ops.refreshConversations()]);
+  if (movedOn() || !state.knownBots.length) return false;
+  const usable = (bot: string | null) => state.knownBots.some(item => item.id === bot && !item.suspended);
+  let target = state.recent?.find(item => item.conversation !== dead && usable(item.bot))?.conversation || null;
+  // With every bot suspended, "ensure" opened a suspended one.
+  const live = state.knownBots.find(item => item.default && !item.suspended)
+    || state.knownBots.find(item => !item.suspended);
+  if (!target && !live) { failure(NO_LIVE_BOT); return false; }
+  try {
+    if (!target) target = await ctx.transport.request<string>('ensure', {bot: live!.id});
+    if (movedOn() || !uuid(target) || target === dead) return false;
+  } catch { return false; }
+  try {
+    noteMove('agent-gone', dead, target);
+    await openConversation(ctx, target);
+    return state.conversationBotAvailable;
+  } catch {
+    // The failed open had already cleared the page: say so and
+    // say what to do, rather than leave it blank.
+    if (!state.stopped && state.conversation === null && !roomOpen()) {
+      failure(OPEN_FAILED);
+      status('Unavailable');
+    }
+    return false;
+  }
+}
+
+function bindVisibilityAndRecovery(ctx: ChatContext): number {
+  const {state} = ctx;
+
+  // A tab switch fires both visibilitychange and focus: one refresh serves both.
+  let visibleRefreshAt = 0;
+  const refreshVisibleHistory = () => {
+    if (state.stopped || !state.token || document.hidden) return;
+    const now = Date.now();
+    if (now - visibleRefreshAt < 1000) return;
+    visibleRefreshAt = now;
+    void ctx.ops.refreshConversations();
+    void ctx.ops.reconcileActive();
+    if (state.currentBot) void ctx.ops.refreshBotConversations(state.currentBot).catch(() => {});
+    // The Skills Hub opens in a separate browser. Read the bot's selection
+    // when the person returns; the conversation itself need not change.
+    if (state.currentBot && state.knownBots.some(item => item.id === state.currentBot && !item.shared)) {
+      void ctx.ops.refreshSelectedSkills(state.epoch, state.currentBot);
+    }
+    void ctx.ops.reconcileVisibleTurn(true);
+  };
+  window.addEventListener('focus', refreshVisibleHistory);
+  document.addEventListener('visibilitychange', refreshVisibleHistory);
+
+  // The active conversation is asked on focus and visibility above; the
+  // timer only catches a change made elsewhere while this tab stays in
+  // front. It asks every 30 s while the person uses this tab, then backs
+  // off to 1, 2 and 4 minutes while the tab sits untouched.
+  let recoveryTicks = 0;
+  let activeGap = 6;
+  let lastInput = Date.now();
+  const touched = () => {
+    lastInput = Date.now();
+    if (activeGap > 6) { activeGap = 6; recoveryTicks = Math.min(recoveryTicks, 6); }
+  };
+  window.addEventListener('keydown', touched, {passive: true});
+  window.addEventListener('pointerdown', touched, {passive: true});
+  return window.setInterval(() => {
+    void ctx.ops.reconcileVisibleTurn();
+    if (document.hidden || ++recoveryTicks < activeGap) return;
+    recoveryTicks = 0;
+    if (Date.now() - lastInput > 60_000) activeGap = Math.min(activeGap * 2, 48);
+    void ctx.ops.reconcileActive();
+  }, 5000);
+}
+
+function bindLifecycleEvents(ctx: ChatContext): void {
+  const {page, state, storage, composer, failure, drawHeader} = ctx;
+
+  // Stop in the header's run strip cancels the open conversation's running turn.
+  document.addEventListener(RUN_STOP_EVENT, () => {
+    const owner = state.conversation;
+    const last = state.lastTurns[state.lastTurns.length - 1];
+    if (state.stopped || !owner || !last || !uuid(last.run) || !['queued', 'admitted'].includes(last.state as string)) return;
+    void ctx.transport.request('cancel', {run: last.run})
+      .then(() => ctx.ops.readHistory(owner))
+      .then(turns => { if (!state.stopped && owner === state.conversation) ctx.ops.render(turns); })
+      .catch(exc => failure(exc.message));
+  });
+
+  // An assistant's rail entry opens its bot, which has no row in the list.
+  window.addEventListener('platform:choose-bot', event => {
+    const bot = (event as CustomEvent<string>).detail;
+    if (!state.stopped && state.knownBots.some(item => item.id === bot)) void ctx.ops.selectBot(bot);
+  });
+
+  // An own app's card hands its text to that app's agent; Send starts the turn, Edit only fills the box.
+  window.addEventListener('platform:app-ask', event => {
+    const detail = (event as CustomEvent<{bot?: string; text?: string; send?: boolean} | null>).detail;
+    const bot = detail?.bot ?? '';
+    const text = detail?.text;
+    const send = detail?.send === true;
+    if (state.stopped || typeof text !== 'string' || !state.knownBots.some(item => item.id === bot)) return;
+    void (async () => {
+      await ctx.ops.selectBot(bot);
+      if (state.stopped || state.currentBot !== bot) return;
+      if (send) await composer.submit(text);
+      else { composer.setDraft(text); composer.focus(); }
+    })();
+  });
+
+  // A room closed over the chat (ADR 0133): redraw this conversation's header,
+  // which the room replaced, and leave a conversation whose bot is gone.
+  window.addEventListener('platform-room-closed', () => {
+    if (state.stopped) return;
+    drawHeader();
+    if (state.conversation && state.conversationBotMissing && state.token) {
+      const dead = state.conversation;
+      void openLive(ctx, dead).then(opened => { if (opened) failure(DEAD_BOT_NOTICE); });
+    }
+  });
+
+  window.addEventListener('hashchange', () => {
+    const id = linkedConversation();
+    if (state.token && uuid(id) && id !== state.conversation && id !== state.routed) {
+      state.superseded = true;
+      state.pending = null;
+      composer.showDraft('');
+      page.clearFailure();
+      storage.noteTab('followed', id);
+      noteMove('link', state.conversation, id);
+      // A link followed while the host is still publishing this login (an
+      // alert's link, a shared link) is asked again like the
+      // start-up open, instead of failing on the first refusal. It
+      // stops when another link is followed or another conversation opens.
+      const navigation = ++state.followed;
+      const current = () => navigation === state.followed && !state.stopped
+        && (state.conversation === id || linkedConversation() === id);
+      void (async () => {
+        let target = id;
+        try { target = await ctx.transport.activeTarget(id); } catch { /* open the linked conversation itself */ }
+        if (!current()) return;
+        const result = await ctx.ops.openWithRetry(target, current);
+        if (result === 'missing') failure('This conversation is not available to this account.');
+        else if (typeof result === 'object') failure(result.message);
+      })();
+    }
+  });
+
+  const recoveryTimer = bindVisibilityAndRecovery(ctx);
+
+  window.addEventListener('pagehide', () => {
+    state.stopped = true;
+    ++state.epoch;
+    state.stream?.abort();
+    clearInterval(recoveryTimer);
+  });
+}
+
+export function createLifecycleController(ctx: ChatContext) {
+  return {
+    signedOut: () => signedOut(ctx),
+    open: (id: string) => openConversation(ctx, id),
+    newConversation: () => resetBotContext(ctx, ctx.state.selectedBot || ctx.state.currentBot || ''),
+    resetBotContext: (botId: string) => resetBotContext(ctx, botId),
+    openLive: (dead: string) => openLive(ctx, dead),
+    bindEvents: () => bindLifecycleEvents(ctx),
+  };
+}
