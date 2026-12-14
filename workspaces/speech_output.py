@@ -60,7 +60,7 @@ def voice_choices_for(provider, model, default_voice=''):
         model_name = (model or '').strip().lower()
         base = OPENAI_LEGACY_VOICES if model_name in ('tts-1', 'tts-1-hd') else OPENAI_MINI_TTS_VOICES
         choices = list(base)
-        if default_voice and default_voice not in choices:
+        if default_voice and default_voice.lower() not in choices:
             choices.append(default_voice)
         return choices
     return [default_voice] if default_voice else []

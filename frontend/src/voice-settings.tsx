@@ -232,32 +232,53 @@ function CompanyVoice({data, busy, list, save, notice}: {data: VoiceSnapshot; bu
   const provider = VOICE_OUTPUT_PROVIDERS.find(item => item.id === providerId) || VOICE_OUTPUT_PROVIDERS[0];
   const [key, setKey] = useState(data.voice_key);
   const [baseUrl, setBaseUrl] = useState(provider.url ? '' : data.voice_base_url);
-  const [model, setModel] = useState(data.voice_model || provider.models[0]?.id || data.suggested_voice_models[provider.keyProvider] || '');
-  const [voiceName, setVoiceName] = useState(data.voice_name || provider.voices[0] || data.suggested_voice);
+  const initialModel = data.voice_model || provider.models[0]?.id || data.suggested_voice_models[provider.keyProvider] || '';
+  const initialVoices = voicesForOutputModel(provider, initialModel);
+  const initialVoice = data.voice_name || initialVoices[0] || data.suggested_voice;
+  const [model, setModel] = useState(initialModel);
+  const [voiceName, setVoiceName] = useState(initialVoice);
+  const [customModel, setCustomModel] = useState(
+    Boolean(provider.models.length && initialModel && !provider.models.some(item => item.id === initialModel))
+  );
+  const [customVoice, setCustomVoice] = useState(
+    Boolean(initialVoices.length && initialVoice && !initialVoices.includes(initialVoice))
+  );
   const matchingKeys = data.keys.filter(item => item.provider === provider.keyProvider);
   const chosen = matchingKeys.find(item => item.id === key);
   const destination = provider.keyProvider === 'openai-api' ? data.openai_api_base : (provider.url || baseUrl.trim());
   const canEnable = Boolean(chosen && model.trim() && voiceName.trim() && destination);
   const availableVoices = voicesForOutputModel(provider, model);
-  const voiceOptions = availableVoices.length > 0 && voiceName && !availableVoices.includes(voiceName)
-    ? [...availableVoices, voiceName] : availableVoices;
-  const modelOptions = provider.models.length > 0 && model && !provider.models.some(item => item.id === model)
-    ? [...provider.models, {id: model, label: model}] : provider.models;
   const browserVoiceCount = useAllowedBrowserVoiceCount(data.browser_voices);
   function chooseProvider(nextId: string) {
     const next = VOICE_OUTPUT_PROVIDERS.find(item => item.id === nextId) || VOICE_OUTPUT_PROVIDERS[0];
     const nextModel = next.models[0]?.id || data.suggested_voice_models[next.keyProvider] || '';
     const nextVoices = voicesForOutputModel(next, nextModel);
     setProviderId(next.id); setKey(''); setBaseUrl('');
+    setCustomModel(false); setCustomVoice(false);
     setModel(nextModel);
     setVoiceName(nextVoices[0] || data.suggested_voice);
   }
   function chooseModel(nextModel: string) {
+    if (!nextModel) {
+      if (provider.models.some(item => item.id === model)) setModel('');
+      setCustomModel(true);
+      return;
+    }
+    setCustomModel(false);
     setModel(nextModel);
     const nextVoices = voicesForOutputModel(provider, nextModel);
-    if (nextVoices.length > 0 && !nextVoices.includes(voiceName)) {
+    if (!customVoice && nextVoices.length > 0 && !nextVoices.includes(voiceName)) {
       setVoiceName(nextVoices[0]);
     }
+  }
+  function chooseVoice(nextVoice: string) {
+    if (!nextVoice) {
+      if (availableVoices.includes(voiceName)) setVoiceName('');
+      setCustomVoice(true);
+      return;
+    }
+    setCustomVoice(false);
+    setVoiceName(nextVoice);
   }
   const turn = (enabled: boolean) => save(enabled
     ? {provider_voice: true, voice_key: key || null, voice_base_url: provider.keyProvider === 'openai' ? destination : '',
@@ -292,17 +313,26 @@ function CompanyVoice({data, busy, list, save, notice}: {data: VoiceSnapshot; bu
         {matchingKeys.map(item => <option key={item.id} value={item.id}>{item.name} ({item.kind})</option>)}
       </select>
       <label htmlFor="voice-output-model">Speech model</label>
-      {modelOptions.length > 0
-        ? <select id="voice-output-model" value={model} onChange={event => chooseModel(event.target.value)}>
-            {modelOptions.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-          </select>
+      {provider.models.length > 0
+        ? <>
+            <select id="voice-output-model" value={customModel ? '' : model} onChange={event => chooseModel(event.target.value)}>
+              {provider.models.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+              <option value="">Other model…</option>
+            </select>
+            {customModel && <input id="voice-output-model-custom" aria-label="Custom speech model" value={model}
+              placeholder={provider.models[0]?.id || data.suggested_voice_models[provider.keyProvider]} spellCheck={false}
+              onChange={event => setModel(event.target.value)}/>}
+          </>
         : <input id="voice-output-model" value={model} spellCheck={false} onChange={event => setModel(event.target.value)}/>}
       <label htmlFor="voice-output-voice">Voice name</label>
-      {voiceOptions.length > 0
+      {availableVoices.length > 0
         ? <>
-            <select id="voice-output-voice" value={voiceName} onChange={event => setVoiceName(event.target.value)}>
-              {voiceOptions.map(item => <option key={item} value={item}>{formatVoice(item)}</option>)}
+            <select id="voice-output-voice" value={customVoice ? '' : voiceName} onChange={event => chooseVoice(event.target.value)}>
+              {availableVoices.map(item => <option key={item} value={item}>{formatVoice(item)}</option>)}
+              <option value="">Other voice…</option>
             </select>
+            {customVoice && <input id="voice-output-voice-custom" aria-label="Custom voice name" value={voiceName}
+              placeholder={data.suggested_voice} spellCheck={false} onChange={event => setVoiceName(event.target.value)}/>}
             <p className="muted small">Default voice for your company. Members can choose another voice style in Account › Read aloud.</p>
           </>
         : <input id="voice-output-voice" value={voiceName} spellCheck={false} onChange={event => setVoiceName(event.target.value)}/>}
