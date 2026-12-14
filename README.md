@@ -4,12 +4,18 @@
 
 # Dezk Community Edition
 
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![Latest Release](https://img.shields.io/github/v/release/dezk-ai/dezk)](https://github.com/dezk-ai/dezk/releases/latest)
+[![Community CI](https://github.com/dezk-ai/dezk/actions/workflows/community.yml/badge.svg?branch=main)](https://github.com/dezk-ai/dezk/actions/workflows/community.yml)
+
 Dezk runs AI agents for a team.
 Each member gets their own computer: a Firecracker microVM with a desktop, a browser and a terminal.
 The agent loop runs on the host, outside the member's computer, so an agent keeps answering while that computer is stopped, and it starts the computer only when a tool needs it.
 
 Dezk Community Edition is the open edition of Dezk, under the Apache License 2.0.
 A commercial edition adds plugins for compliance, scale and integration with company systems on the same core.
+
+![Dezk Community workspace with agents, tool calls, and a member microVM computer](docs/assets/dezk-workspace.png)
 
 <a id="install"></a>
 <a id="requirements"></a>
@@ -18,8 +24,7 @@ A commercial edition adds plugins for compliance, scale and integration with com
 
 Use a fresh x86-64 Ubuntu 24.04 or 26.04 LTS host with KVM, cgroup v2, 8 processors, 16 GiB of memory and 40 GiB of free disk space.
 The guided install downloads the latest published release by default.
-Release `2026.12.3.9` requires Ubuntu 24.04 LTS.
-For Ubuntu 26.04 LTS, [build a bundle from a compatible source revision](docs/community-install.md#build-a-bundle-from-source) until a compatible release is published.
+The latest published release (`v2026.12.4.2`) supports both Ubuntu 24.04 LTS and Ubuntu 26.04 LTS.
 Allow more memory and disk space if the host also runs your model.
 Have a tool-capable model ready in Ollama or on a model server the host can reach.
 For a hosted API, have the model ID and API key ready.
@@ -86,6 +91,7 @@ The host starts a stopped microVM from its disk when a tool needs that member’
 - One Firecracker microVM computer for each member, with a desktop and a browser that the member can watch.
 - The Hermes agent tools in the computer: terminal, files, browser and code, and the skills that come with Hermes.
 - Rooms with several members and agents, routines, published apps, web search through the host, and an Admin assistant.
+- Hands-free voice wake words, with custom browser wake phrases, dictation, spoken voice control commands, and read-aloud.
 - One company for each install, with roles, teams and tenant rules that are designed to fail closed.
 - Sign-in with a password and an authenticator app.
 - Connectors to MCP servers that need no OAuth, through a host route proxy, with approval of each write.
@@ -94,10 +100,25 @@ The host starts a stopped microVM from its disk when a tool needs that member’
 
 These are design rules of the edition, not a security guarantee: no external security review has tested them (see `SECURITY.md`).
 
-## What it does not have
+<a id="what-it-does-not-have"></a>
 
-These are in the commercial edition, or not built:
-single sign-on and SCIM, OAuth connectors (Google Workspace, Microsoft 365, sign-in to MCP servers), audit records and their export, a KMS for the keys of stored conversations and disks (the Community Edition keeps its keys in files on the same host), backup and restore of computers, snapshots and hibernation, computer density (more computers on a host than their declared memory), more than one company in an install, usage and spend limits, the desktop application, VPN access to internal networks, and the AWS fleet.
+## Community vs. Enterprise
+
+These capabilities are in the commercial edition, or not built:
+
+| Capability | Community | Enterprise |
+| --- | --- | --- |
+| Agent loop, Firecracker microVMs, Hermes tools, rooms & voice wake words | Included | Included |
+| Password + authenticator sign-in & non-OAuth MCP connectors | Included | Included |
+| Single sign-on (SSO) & SCIM | — | Commercial |
+| OAuth connectors (Google Workspace, Microsoft 365, OAuth MCP sign-in) | — | Commercial |
+| Audit records and audit export | — | Commercial |
+| KMS for stored conversation and disk keys | Same-host key files | Commercial |
+| Computer backups, snapshots, hibernation & memory overcommit density | — | Commercial |
+| Multi-company tenancy | One company per install | Commercial |
+| Usage and spend limits | — | Commercial |
+| Desktop client application & internal VPN access | — | Commercial |
+| Managed AWS fleet | — | Commercial |
 
 ## Security
 
@@ -107,7 +128,7 @@ It says what each control is, and what the edition does not protect.
 ## Contribute
 
 Open pull requests in the [Dezk repository on GitHub](https://github.com/dezk-ai/dezk/pulls).
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the sign-off and review rules.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the sign-off and review rules, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community expectations.
 
 ## Licence
 
