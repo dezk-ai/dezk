@@ -2,17 +2,11 @@ import {useContext, useEffect, useRef, useState, type ReactNode} from 'react';
 import {ReasonAction} from './reason-action';
 import {SectionFeedbackContext} from './section-feedback';
 import {slotText, useSlot, extensionText} from './slots';
-import type {SecurityCards} from './security';
+import type {ControlsData, ReadOnlyConnector, SecurityCards, SecurityPreview} from './security-types';
+export type {ControlsData, ReadOnlyConnector, SecurityPreview} from './security-types';
 
 type Value = boolean | string | null;
 type Document = {schema: number; name: string; description: string; version: number; settings: Record<string, Value>};
-// docs/editions.md 2c: the parts of an extension read their own fields of the controls data with their own type.
-export type SecurityPreview = {token: string; name: string; version: number;
-  changes: {key: string; label: string; before: Value; after: Value}[]};
-export type ControlsData = {available: boolean; revision: number | null; values: Record<string, Value>;
-  fields: {key: string; label: string; value: Value}[];
-  runtime: {status: string; note: string; in_force: string}};
-export type ReadOnlyConnector = {label: string; revision: number; attested: boolean};
 const display = (value: Value) => value === null ? 'Not configured' : value === true ? 'On' : value === false ? 'Off'
   : ({allowed: 'Normal approval rules', approval: 'Approve each write', off: 'Off', none: 'Block all outbound access',
       'team-only': 'Allow group destinations only', 'defaults-plus-team': 'Company and group destinations', 'allow-all': 'Allow all destinations'}[value] || value);

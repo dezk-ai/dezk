@@ -22,7 +22,7 @@ import {answerSkillRead, AssistantSkillsPanel, isSkillRead, SkillsComputerOff} f
 import {readAdminRows as readRows, type AdminRead as Pending} from './assistant-data-reads';
 import {ProposalCard, type Proposal} from './proposal-review';
 import {Slot, slotText, useSlot} from './slots';
-import type {Bootstrap} from './app';
+import type {Bootstrap} from './app-types';
 
 // `at`: when the message was written, for the speaker line; older messages have none.
 type Message = {role: 'user' | 'assistant'; text: string; at?: string};

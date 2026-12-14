@@ -16,11 +16,10 @@ import {startDesktop} from './desktop-controller';
 import {formatRoute, parseRoute, TABS, type Drawer, type Tab} from './route';
 import {readActivity, openBeside, Panes, usePanes} from './panes';
 import type {PaneSpec} from './pane-spec';
-import type {Proposal} from './approval-card';
 import {setFeatures} from './features';
 import {CloudComputer, LOCKED_DESKTOP} from './computers';
 // docs/editions.md (amendment of 2026-11-26): an extension adds its pages, tabs, rows and text through the slots.
-import {offerSlots, Slot, slotText, useSlot, type Offered, type SlotEntry} from './slots';
+import {offerSlots, Slot, slotText, useSlot, type SlotEntry} from './slots';
 import {SharedGallery} from './inbound-apps';
 import {closeRailList, railFolded, railToggleTip, setRailCollapsed, setRailFlyout, setRailSplit, setRailView, useRailFlyout, useRailFolded, useRailSection, useRailView, type RailView} from './rail-sections';
 import {RailFiles} from './workspace-files';
@@ -56,8 +55,8 @@ import {AgentPill} from './agent-pill';
 import {AgentApps, SharedApps} from './bots';
 import {ModelPill, NO_WORKING_MODEL, OPEN_MODEL_PICKER} from './model-pill';
 import {CommandRefused, setCommandHandler} from './chat-commands';
-import {ActivityNoticeSection, mountActivitySettings, type ActivityNotice} from './activity-settings';
-import {ReadAloudSettings, readAloudSupported, setReadAloudCompany, type BrowserVoices} from './read-aloud';
+import {ActivityNoticeSection, mountActivitySettings} from './activity-settings';
+import {ReadAloudSettings, readAloudSupported, setReadAloudCompany} from './read-aloud';
 import {mountVoiceSettings} from './voice-settings';
 import {DictationSettings, dictationSupported, setDictation, setWakeWordPolicy} from './dictation';
 import {setStreamingDictation} from './speech-stream';
@@ -66,55 +65,23 @@ import {RunStrip} from './run-strip';
 import {applyInterfaceMode, interfaceMode, useSimpleMode, type InterfaceMode} from './interface-mode';
 import {initFilesPreferences, saveAskBeforeTrash, useFilesPreferences} from './files-preferences';
 import {initBotOrder} from './bot-order';
-import {AboutDialog, openAbout, type About} from './about';
+import {AboutDialog, openAbout} from './about';
 import {ConversationTitle} from './conversation-title';
-import {Announcements, type AnnouncementConfig} from './announcements';
+import {Announcements} from './announcements';
 import {checkQuery, searchConversations, SearchRefused} from './conversation-search';
 import {watchChatStatus} from './chat-status';
 import {loadSetup, SetupBadge} from './setup-todos';
 import {mountSessionWarning} from './session-warning';
 import {setPagesAllowed} from './page-preview';
 import {startComputerAfterSignIn} from './computer-state';
-import {rememberSignIn, type SignInMethod} from './last-sign-in';
+import {rememberSignIn} from './last-sign-in';
+import type {AccountIdentityProps, AccountPage, AccountPageEntry, AccountPageProps, ApprovalListData, Bootstrap,
+  FontStyle, ModelSelectionDetail, MovedSection, PeoplePanelProps, SettingsTabData, SettingsTabProps, ShellDrawer,
+  ShellRail, ShellStart, TextSize, Theme} from './app-types';
+export type {AccountIdentityProps, AccountPageEntry, AccountPageProps, ApprovalListData, Bootstrap, MovedSection,
+  PeoplePanelProps, SettingsTabData, SettingsTabProps, ShellDrawer, ShellRail, ShellStart} from './app-types';
 
-/* docs/editions.md (amendment of 2026-11-26): the slots of the app shell (slots.tsx). The open edition has no entry, so each
- * slot shows nothing. An entry shows only when the server offers its identifier, and then only when its `shown`
- * test accepts this member's shell data. This is display packaging; the server guards each route and action. */
 type Shell = Bootstrap['shell'];
-type View = {clear?: () => void};
-/** `shell.drawer`: a Company page with its rail button, its drawer and its view (#ID-button, #ID, #ID-view). */
-export type ShellDrawer = {title: string; intro: (organization: string) => string; glyph: NavIconName | NavIconDrawn;
-  shown: (shell: Shell) => boolean; mount: (container: HTMLElement, shell: Shell) => View; onOpen?: () => void};
-/** `shell.start`: the data of an entry is a function that takes the bootstrap once, before the page first renders. An
- * extension records there a value of the bootstrap that its modules read later. */
-export type ShellStart = (data: Bootstrap) => void;
-/** `shell.rail`: a built-in assistant with its rail list (#ID-rail) and its main column (#ID-main). */
-export type ShellRail = {shown: (shell: Shell) => boolean; mount: (targets: {rail: HTMLElement; main: HTMLElement}) => View};
-/** `settings.tab`: the panel of the Admin tab ID, when the shell lists that tab. */
-export type SettingsTabProps = {active: boolean; shell: Shell};
-/** The optional data of a `settings.tab` entry: a notice that the Admin drawer shows above its tabs, or none. With `rail`,
- * the tab is a Company page with its own rail button (#ID-button) after People; Admin does not count it as its own. */
-export type SettingsTabData = {notice?: (data: Bootstrap) => string | null | undefined; rail?: {title: string; glyph: NavIconName | NavIconDrawn}};
-/** The optional data of an `approval.card` entry: the routes of the extension's own approval list, or none, and the
- * body of a decision of its proposal (else {nonce, revision, approved, remember}). */
-export type ApprovalListData = {routes?: (shell: Shell) => {list: string; decide: string; forget: string} | null | undefined;
-  decision?: (proposal: Proposal, approved: boolean, remember: boolean) => unknown};
-/** `account.page`: an Account page ID with its row name and the old section names that open it, after Notifications.
- * `tab` also makes it a tab of the Connections drawer. `keep` holds its content while it is closed. `menu` adds it to the
- * account menu. `command` adds a chat command that opens it. `drawers` are old drawer names that open it. Other entries
- * give a row value (`value`), a part of the identity block, or the new places of old sections (`moved`). */
-export type AccountPageEntry = {name: string; sections: string[]; shown: (shell: Shell) => boolean;
-  tab?: (props: {tab: string; setTab: (tab: string) => void}) => ReactNode; keep?: 'always' | 'opened'; menu?: boolean;
-  command?: {name: string; summary: string; after: string; refused: string}; drawers?: string[]}
-  | {value: AccountPage} | {place: 'identity'} | {moved: Record<string, MovedSection>};
-/** The new place of a section that left Account: Manage computer of the panel, or a tab of the People page. */
-export type MovedSection = {manage: true} | {drawer: 'settings'; tab: Tab};
-/** What an `account.page` entry with the place `identity` receives: it renders under the name in the identity block. */
-export type AccountIdentityProps = {csrf: string; account: Bootstrap['account']; member: Bootstrap['member']};
-/** The props of the `account.page` and `people.panel` entries. Under the People tab a `people.panel` entry gets the place
- * invitation; the person details of company.tsx give the other places (PeoplePanel), so each entry shows at one place. */
-export type AccountPageProps = {csrf: string; open?: boolean};
-export type PeoplePanelProps = {place: 'invitation'; account: Bootstrap['account']; csrf: string};
 /** `account.help`: an entry with an order of 100 or more shows after About Dezk, the others before What's new. */
 const HELP_AFTER_ABOUT = 100;
 
@@ -131,58 +98,7 @@ const pageOfOldDrawer = (name: Drawer | null) => name ? extensionPages().find(pa
 const railTabsOf = (tabs: Tab[]) => useSlot('settings.tab').filter(entry => tabs.includes(entry.id) && (entry.data as SettingsTabData | undefined)?.rail)
   .map(entry => ({id: entry.id as Tab, ...(entry.data as SettingsTabData).rail!}));
 
-export type Bootstrap = {
-  announcements?: AnnouncementConfig;
-  schema: 1;
-  bundle: string;
-  member: {computer_setup?: {size: string; setup_url: string | null}; display_name: string; role: string; organization: string; timezone: string; logo_url?: string;
-    appearance: {theme: Theme; layout?: string; url: string;
-      text_size?: TextSize; font?: FontStyle; interface_mode?: InterfaceMode;
-      confirm_trash?: boolean; files_preferences_url?: string; bot_order?: string[]; bot_order_url?: string;
-      template_skills_done?: string[]; template_skills_url?: string;
-      getting_started_due?: boolean; getting_started_url?: string}} | null;
-  account: {email: string; sign_in_method?: SignInMethod | null; memberships: {id: string; organization: string; role: string; selected: boolean}[];
-    privacy_url?: string | null; logout_url: string;
-    vm_recovery_url: string | null; announcements_url?: string | null};
-  // The About box; absent from an older server, when every value reads "Not recorded".
-  about?: About;
-  // True once, on the first page after an interactive sign-in.
-  start_computer?: boolean;
-  shell: {
-    // docs/editions.md: the feature groups of extensions that this edition offers; absent from an older server.
-    features?: Record<string, boolean>;
-    // docs/editions.md (amendment of 2026-11-26): the slot entries that the server offers (slots.tsx); absent from an older server.
-    extensions?: {offered: Offered};
-    chat: boolean;
-    alerts?: boolean;
-    desktop: {configured: boolean; renewable: boolean; locked_down: boolean; provisioned: boolean; state: string;
-      resources?: {profile: string; memory_mib: number; vcpus: number; disk_mib: number} | null};
-    // ADR 0224: whether the company lets the chat run a bot's interactive page.
-    pages?: boolean; page_publishing?: boolean; file_sharing?: boolean;
-    rooms?: boolean; admin_assistant?: boolean; assistant_bots?: boolean;
-    settings: boolean; company_tabs: Tab[]; company_tab_labels: Record<string, string>; company_tab: Tab; models_task: string;
-    models_current_label: string; models_review_label?: string; model_selection_available: boolean | null;
-    model_selection_detail?: ModelSelectionDetail | null;
-    mcp_write_approvals?: {list: string; decide: string; forget: string; mark_read: string} | null;
-    // ADR 0178: what activity viewers see of this member; null without an active company.
-    activity_notice?: ActivityNotice | null;
-    // ADR 0178: the member holds the Activity viewer role.
-    activity?: boolean;
-    // ADR 0305: the browser voices that read-aloud may use; absent from an older server.
-    voice?: {browser_voices: BrowserVoices; dictation?: boolean; provider_voice?: boolean;
-      voice_name?: string; voice_choices?: string[]; wake_word?: boolean; streaming_dictation?: boolean};
-  };
-  // docs/editions.md (amendment of 2026-11-26): a web extension adds its own entries to the account, shell and notices parts
-  // (tenancy.bootstrap_view.extended); only its modules read them.
-  notices: {connector: string | null; settings: string | null; network: string | null; connector_result: unknown; rooms?: string | null};
-  snapshots: Record<string, any>;
-};
-
 type Options = {bootstrap: string; loginUrl: string; csrf: string};
-
-/* The saved model selection's "Technical details", as the template page draws them (step 4a). */
-type ModelSelectionDetail = {default: true; text: string; revision: number | null}
-  | {default: false; revision: number; transport: string; selected_at: string; selected_by: string};
 
 function ModelSelectionDetails({detail}: {detail: ModelSelectionDetail}) {
   return <details><summary>Technical details</summary>{detail.default
@@ -194,14 +110,11 @@ function ModelSelectionDetails({detail}: {detail: ModelSelectionDetail}) {
 }
 
 // The closed text sizes (percent of the browser text size) and font styles the server accepts.
-const TEXT_SIZES = [90, 100, 110, 125, 140] as const;
-type TextSize = typeof TEXT_SIZES[number];
-const FONT_STYLES = [['condensed', 'Condensed'], ['standard', 'Standard'], ['system', 'System']] as const;
-type FontStyle = typeof FONT_STYLES[number][0];
+const TEXT_SIZES = [90, 100, 110, 125, 140] as const satisfies readonly TextSize[];
+const FONT_STYLES = [['condensed', 'Condensed'], ['standard', 'Standard'], ['system', 'System']] as const satisfies readonly (readonly [FontStyle, string])[];
 // ADR 0178: the closed colour schemes the server accepts, with the name a member sees and the scheme background.
 const THEMES = [['graphite', 'Graphite', '#0e1013'], ['daylight', 'Daylight', '#eceff2'], ['paper', 'Paper', '#ece6da'],
-  ['sage', 'Sage', '#e6ebe6'], ['dusk', 'Dusk', '#1f2227'], ['contrast', 'High Contrast', '#000000']] as const;
-type Theme = typeof THEMES[number][0];
+  ['sage', 'Sage', '#e6ebe6'], ['dusk', 'Dusk', '#1f2227'], ['contrast', 'High Contrast', '#000000']] as const satisfies readonly (readonly [Theme, string, string])[];
 const TEXT_DEFAULTS = {text_size: 100 as TextSize, font: 'condensed' as FontStyle};
 const textSize = (value: unknown): TextSize => TEXT_SIZES.includes(value as TextSize) ? value as TextSize : TEXT_DEFAULTS.text_size;
 const fontStyle = (value: unknown): FontStyle => FONT_STYLES.some(([key]) => key === value) ? value as FontStyle : TEXT_DEFAULTS.font;
@@ -272,7 +185,6 @@ function DrawerFrame({id, title, open, wide, page, onClose, label, crumbs, child
  * control or Escape returns to the list. The route's `section` names the open page, so a link
  * to an old section opens the page that now holds it. */
 // An extension's pages (slot account.page) follow Notifications.
-type AccountPage = 'appearance' | 'notifications' | 'read-aloud' | 'privacy' | 'help' | (string & {});
 const accountPages = (): [AccountPage, string][] => [['appearance', 'Appearance'], ['notifications', 'Notifications'],
   // ADR 0305: dictation and read-aloud choices; the page id stays read-aloud for old links.
   ['read-aloud', 'Voice'],

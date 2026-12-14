@@ -6,7 +6,7 @@
  * controller; the template page was removed in ADR 0084 step 4b. It holds no authority: the chat edge authorizes every call. */
 import {rememberConversationAgent} from './share-agent';
 import {slotText, useSlot} from './slots';
-import {mount} from './index';
+import {mount} from './chat-mount';
 import {mountComposer, type RunningTurn} from './composer';
 import {forgetRunningReplies, stopReading} from './read-aloud';
 import {mountRoutines} from './routines';
