@@ -39,7 +39,7 @@ def _collect_module_counts(suite):
 # PostgreSQL migration replay tests). Weighted so LPT bin-packing keeps shard
 # durations balanced.
 HEAVY_MODULE_WEIGHTS = {
-    'control_plane.test_compatible_squash': 450,
+    'control_plane.test_compatible_squash': 700,
 }
 
 
