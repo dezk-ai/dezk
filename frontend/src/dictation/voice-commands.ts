@@ -138,7 +138,7 @@ function normalizeSpoken(raw: string): string {
 }
 
 const NON_COMMAND_LEAD =
-  /^(?:how|why|what|when|where|who|which|do|does|did|is|are|was|were|should|don't|dont|do not|never|explain|tell me|show me|help me)\b/;
+  /^(?:how|why|what|when|where|who|which|do|does|did|is|are|was|were|should|don't|dont|do not|never(?!\s+mind\b)|explain|tell me|show me|help me)\b/;
 
 const LEADING_FILLER = [
   /^(?:ok|okay|alright|all right|hey|hi|well|so|um|uh|now|actually|please)\s+/,
