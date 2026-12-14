@@ -37,7 +37,9 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
         duplicate = User.objects.create_user(username='other', email='ADMIN@example.test', password=PASSWORD)
         self.assertEqual(self.login('admin@example.test').status_code, 200)
         self.assertNotIn('_auth_user_id', self.client.session)
-        duplicate.email = 'other@example.test'; duplicate.username = 'admin@example.test'; duplicate.save()
+        duplicate.email = 'other@example.test'
+        duplicate.username = 'admin@example.test'
+        duplicate.save()
         self.assertEqual(self.login('admin@example.test').status_code, 200)
         self.assertNotIn('_auth_user_id', self.client.session)
         self.assertEqual(self.login(self.user.username).status_code, 302)
@@ -81,12 +83,26 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
     def test_suspended_federated_only_or_locked_membership_cannot_sign_in(self):
         for field, target, value in (('status', self.member, 'suspended'), ('sign_in_policy', self.company, 'federated_only'),
                                      ('locked_at', self.company, timezone.now())):
-            previous = getattr(target, field); setattr(target, field, value); target.save()
+            previous = getattr(target, field)
+            setattr(target, field, value)
+            target.save()
             self.assertEqual(self.login(self.user.email).status_code, 200)
             self.assertNotIn('_auth_user_id', self.client.session)
-            setattr(target, field, previous); target.save()
+            setattr(target, field, previous)
+            target.save()
 
     def test_login_and_setup_pages_use_email_and_offer_recovery(self):
+        import base64
+        import time
+        from datetime import timedelta
+        from unittest.mock import patch
+        from workspaces.errors import ProviderDenied
+        from workspaces.sign_in_seed_contract import matched_step, totp
+        from .models import SignInFactor, SignInFailure, SignInRecoveryCode
+        from .sign_in import AUTH_METHOD, CODE_FAILURES
+        from .sign_in_factor import RECOVERY_LIFETIME
+        from .sign_in_step import SETUP
+
         # The page offers recovery only where the install can send a recovery link.
         with override_settings(EMAIL_HOST=''):
             response = self.client.get(reverse('login'))
@@ -100,3 +116,151 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
         # docs/editions.md (amendment of 2026-11-26): the page offers the slot entries of the ways to sign in.
         from .bootstrap_view import sign_in_offered
         self.assertEqual(response.context['auth_snapshot']['extensions'], {'offered': sign_in_offered()})
+
+        # Issue #1784: every second-factor mode names the account, offers CSRF-protected POST sign-out,
+        # and keeps an unconfirmed setup key across reloads/second tabs in the same session.
+        seeds, creates = {}, []
+
+        def custody(request):
+            if request['action'] == 'create':
+                creates.append(request['handle'])
+                seeds[request['handle']] = base64.b64decode(request['secret'])
+            elif request['action'] == 'retire':
+                if request['handle'] not in seeds:
+                    raise ProviderDenied('Unknown handle.')
+                del seeds[request['handle']]
+            else:
+                return {'step': matched_step(seeds[request['handle']], request['code'], request['after'], time.time())}
+
+        def check_account_and_signout(page, expected_email=self.user.email):
+            self.assertContains(page, f'Signing in as <strong>{expected_email}</strong>', status_code=page.status_code)
+            self.assertContains(page, f'action="{reverse("logout")}"', status_code=page.status_code)
+            self.assertContains(page, 'Not you?', status_code=page.status_code)
+            self.assertContains(page, 'Sign out', status_code=page.status_code)
+
+        def current_code():
+            return totp(seeds[creates[-1]], time.time())[0]
+
+        with patch('tenancy.sign_in_factor.custody', custody), \
+                patch('tenancy.sign_in_step._qr', return_value='data:image/svg+xml;base64,'):
+            # Unavailable (503) mode still names the account and offers sign-out.
+            self.assertRedirects(self.login(self.user.email), reverse('second-factor'), fetch_redirect_response=False)
+            with patch('tenancy.sign_in_factor.custody', side_effect=ProviderDenied('custody down')):
+                down = self.client.get(reverse('second-factor'))
+            self.assertEqual(down.status_code, 503)
+            self.assertEqual(down.context['mode'], 'unavailable')
+            check_account_and_signout(down)
+            # Clear the half-created row left by the refused custody create so setup proceeds cleanly.
+            SignInFactor.objects.filter(user=self.user).delete()
+
+            # Setup (enroll) mode names the account, offers sign-out, and keeps no seed in the session.
+            setup_page = self.client.get(reverse('second-factor'))
+            self.assertEqual(setup_page.context['mode'], 'enroll')
+            check_account_and_signout(setup_page)
+            first_token = setup_page.context['setup_token']
+            first_key = setup_page.context['setup_key']
+            self.assertTrue(first_token)
+            self.assertEqual(len(creates), 1)
+            session_blob = str(dict(self.client.session))
+            self.assertNotIn(first_key, session_blob)
+            self.assertNotIn('otpauth://', session_blob)
+
+            # A second tab or reload in the same session keeps the unconfirmed key instead of replacing it.
+            reload_page = self.client.get(reverse('second-factor'))
+            self.assertEqual(reload_page.context['mode'], 'retry')
+            self.assertTrue(reload_page.context['already_shown'])
+            self.assertEqual(len(creates), 1)
+            check_account_and_signout(reload_page)
+
+            # A wrong code enters retry mode, names the account, offers sign-out, and keeps the key.
+            bad = self.client.post(reverse('second-factor'), {'code': '000000', 'setup': first_token})
+            self.assertEqual(bad.context['mode'], 'retry')
+            self.assertEqual(bad.context['error'], 'That code was not accepted.')
+            self.assertEqual(len(creates), 1)
+            check_account_and_signout(bad)
+
+            # Explicit rescan replaces the unconfirmed key, and a stale tab gets a clear notice without a lockout strike.
+            rescanned = self.client.post(reverse('second-factor'), {'action': 'rescan'})
+            self.assertEqual(rescanned.context['mode'], 'enroll')
+            self.assertEqual(len(creates), 2)
+            second_token = rescanned.context['setup_token']
+            self.assertNotEqual(second_token, first_token)
+            failures_before = SignInFailure.objects.count()
+            stale = self.client.post(reverse('second-factor'), {'code': current_code(), 'setup': first_token})
+            self.assertEqual(stale.context['mode'], 'retry')
+            self.assertTrue(stale.context['replaced'])
+            self.assertIn('A newer setup page replaced this setup key', stale.context['error'])
+            self.assertEqual(SignInFailure.objects.count(), failures_before)
+            check_account_and_signout(stale)
+
+            # GET /accounts/logout/ is refused; POST /accounts/logout/ cleanly ends the half-finished sign-in.
+            self.assertEqual(self.client.get(reverse('logout')).status_code, 405)
+            signed_out = self.client.post(reverse('logout'))
+            self.assertEqual(signed_out.status_code, 302)
+            self.assertEqual(signed_out['Location'], reverse('login') + '?reason=signed-out')
+            self.assertEqual(signed_out['Clear-Site-Data'], '"cache", "storage"')
+            self.assertEqual([signed_out.cookies[n]['max-age'] for n in ('sessionid', 'csrftoken')], [0, 0])
+            self.assertNotIn('_auth_user_id', self.client.session)
+
+            # Signing in again starts a fresh session, so GET /accounts/second-factor/ shows a fresh QR code.
+            self.assertRedirects(self.login(self.user.email), reverse('second-factor'), fetch_redirect_response=False)
+            fresh_setup = self.client.get(reverse('second-factor'))
+            self.assertEqual(fresh_setup.context['mode'], 'enroll')
+            self.assertEqual(len(creates), 3)
+            # Opening a second tab preserves the unconfirmed key so Tab 1's code confirms enrollment.
+            second_tab = self.client.get(reverse('second-factor'))
+            self.assertEqual(second_tab.context['mode'], 'retry')
+            self.assertTrue(second_tab.context['already_shown'])
+            self.assertEqual(len(creates), 3)
+            # Confirm enrollment: recovery mode names the account, upgrades session, and clears SETUP.
+            confirmed = self.client.post(reverse('second-factor'),
+                                         {'code': current_code(), 'setup': fresh_setup.context['setup_token']})
+            self.assertEqual(confirmed.context['mode'], 'recovery')
+            self.assertEqual(len(confirmed.context['codes']), 10)
+            self.assertEqual(self.client.session[AUTH_METHOD], 'password_totp')
+            self.assertNotIn(SETUP, self.client.session)
+            check_account_and_signout(confirmed)
+
+            # Confirmed user: code mode shows account + sign-out, and rescan cannot replace an active factor.
+            self.client.post(reverse('logout'))
+            self.assertRedirects(self.login(self.user.email), reverse('second-factor'), fetch_redirect_response=False)
+            code_page = self.client.get(reverse('second-factor'))
+            self.assertEqual(code_page.context['mode'], 'code')
+            check_account_and_signout(code_page)
+            creates_before = len(creates)
+            rescan_denied = self.client.post(reverse('second-factor'), {'action': 'rescan'})
+            self.assertEqual(rescan_denied.context['mode'], 'code')
+            self.assertEqual(len(creates), creates_before)
+            self.assertIsNotNone(SignInFactor.objects.filter(user=self.user, confirmed_at__isnull=False).first())
+
+            # Renew mode names the account and offers sign-out.
+            SignInRecoveryCode.objects.filter(factor__user=self.user).update(
+                created_at=timezone.now() - RECOVERY_LIFETIME + timedelta(days=5))
+            # Use a valid code on the next step (clock + 30s) to enter renew mode cleanly.
+            next_step_code = totp(seeds[creates[-1]], time.time() + 30)[0]
+            renew_page = self.client.post(reverse('second-factor'), {'code': next_step_code})
+            self.assertEqual(renew_page.context['mode'], 'renew')
+            check_account_and_signout(renew_page)
+
+            # Limited (429) mode names the account and POST sign-out still ends the locked half-session cleanly.
+            self.client.post(reverse('logout'))
+            self.assertRedirects(self.login(self.user.email), reverse('second-factor'), fetch_redirect_response=False)
+            for _ in range(CODE_FAILURES):
+                self.client.post(reverse('second-factor'), {'code': '000000'})
+            limited = self.client.get(reverse('second-factor'))
+            self.assertEqual(limited.status_code, 429)
+            self.assertEqual(limited.context['mode'], 'limited')
+            check_account_and_signout(limited)
+            escaped_out = self.client.post(reverse('logout'))
+            self.assertEqual(escaped_out.status_code, 302)
+            self.assertEqual(escaped_out['Location'], reverse('login') + '?reason=signed-out')
+            self.assertNotIn('_auth_user_id', self.client.session)
+
+            # Account email is HTML-escaped on second-factor pages.
+            SignInFailure.objects.all().delete()
+            xss_email = '<script>x@example.test'
+            User.objects.filter(pk=self.user.pk).update(email=xss_email)
+            self.assertRedirects(self.login(self.user.username), reverse('second-factor'), fetch_redirect_response=False)
+            escaped_page = self.client.get(reverse('second-factor'))
+            self.assertNotContains(escaped_page, '<script>')
+            self.assertContains(escaped_page, '&lt;script&gt;x@example.test')

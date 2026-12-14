@@ -2,14 +2,23 @@
 <div id="auth-shell-view">
   <main class="login-card auth-card">
     <div class="brand dezk-brand">{% include "tenancy/brand.html" %}</div>
+    <p class="muted small second-factor-account">Signing in as <strong>{{ email }}</strong></p>
     {% if mode == 'enroll' %}
     <h1>Set up your authenticator.</h1>
     <p class="muted">Your company needs a code from an authenticator app when you sign in. Scan this code in the app, then enter the code it shows.</p>
     <img class="second-factor-qr" src="{{ qr }}" alt="Authenticator setup code" width="220" height="220">
     <p class="muted small">If you cannot scan it, enter this key in the app: <code>{{ setup_key }}</code></p>
     {% elif mode == 'retry' %}
+    {% if replaced %}
+    <h1>Use the newer setup code.</h1>
+    <p class="muted">Enter the code from the newer setup page, or scan a new setup code below.</p>
+    {% elif already_shown %}
+    <h1>Enter your code.</h1>
+    <p class="muted">A setup code was already shown in this sign-in. Enter the code from your authenticator app, or scan a new setup code below.</p>
+    {% else %}
     <h1>Try the next code.</h1>
     <p class="muted">Wait for the next code in your authenticator app, then enter it here.</p>
+    {% endif %}
     {% elif mode == 'code' %}
     <h1>Enter your code.</h1>
     <p class="muted">Enter the code from your authenticator app. If you lost your phone, enter a recovery code.</p>
@@ -35,13 +44,24 @@
     {% if mode == 'enroll' or mode == 'retry' or mode == 'code' %}
     <form method="post">
       {% csrf_token %}
+      {% if setup_token %}<input type="hidden" name="setup" value="{{ setup_token }}">{% endif %}
       {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
       <label for="id_code">Code</label>
       <input id="id_code" name="code" autocomplete="one-time-code" required autofocus>
       <button type="submit">Continue →</button>
     </form>
-    {% if mode == 'retry' %}<p class="muted small second-factor-rescan"><a href="{% url 'second-factor' %}">Scan a new setup code</a></p>{% endif %}
+    {% if mode == 'retry' %}
+    <form method="post" class="muted small second-factor-rescan">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="rescan">
+      <button type="submit">Scan a new setup code</button>
+    </form>
     {% endif %}
+    {% endif %}
+    <form method="post" action="{% url 'logout' %}" class="muted small second-factor-signout">
+      {% csrf_token %}
+      Not you? <button type="submit">Sign out</button>
+    </form>
   </main>
 </div>
 {% endblock %}

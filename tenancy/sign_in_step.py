@@ -4,8 +4,11 @@ A password session reaches only what a password alone reaches. This page upgrade
 `password_totp` after an authenticator code or a recovery code. These are application guards.
 """
 import base64
+import hashlib
+import hmac
 from io import BytesIO
 
+from django.conf import settings
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -30,6 +33,8 @@ NEXT = 'second_factor_next'
 # CASA 1.3.1: the time of the authenticator code after which this session may make new recovery codes once.
 RENEW = 'second_factor_renew'
 RENEW_SECONDS = 600
+# Opaque HMAC marker of the unconfirmed setup handle shown in this session; holds neither the seed nor the raw handle.
+SETUP = 'second_factor_setup'
 
 
 def keep_next(request, target):
@@ -56,15 +61,32 @@ def _qr(uri):
     return 'data:image/svg+xml;base64,' + base64.b64encode(buffer.getvalue()).decode('ascii')
 
 
+def _account(user):
+    return user.email or user.get_username()
+
+
+def _setup_token(handle):
+    """Opaque marker for one unconfirmed setup key; holds neither the seed nor the raw custody handle."""
+    return hmac.new(settings.SECRET_KEY.encode(), f'second-factor-setup:{handle}'.encode(),
+                    hashlib.sha256).hexdigest()[:32]
+
+
 def _setup(request, *, error=''):
     member = factor_memberships(request.user).select_related('user').order_by('created_at', 'pk').first()
     uri = factor.begin(member)
     key = uri.split('secret=', 1)[1].split('&', 1)[0]
-    return _page(request, 'enroll', error=error, qr=_qr(uri), setup_key=key)
+    unconfirmed = factor.pending(request.user)
+    token = _setup_token(unconfirmed.handle) if unconfirmed is not None else ''
+    if token:
+        request.session[SETUP] = token
+    else:
+        request.session.pop(SETUP, None)
+    return _page(request, 'enroll', error=error, qr=_qr(uri), setup_key=key, setup_token=token)
 
 
 def _page(request, mode, status=200, **context):
-    response = render(request, 'tenancy/second_factor.html', {'mode': mode, **context}, status=status)
+    response = render(request, 'tenancy/second_factor.html',
+                      {'mode': mode, 'email': _account(request.user), **context}, status=status)
     # same-origin: with no-referrer a browser sends Origin: null, and the CSRF check refuses the form.
     response['Referrer-Policy'] = 'same-origin'
     return response
@@ -82,6 +104,7 @@ def _finish(request):
     # The password-only session reached no company, so its limits name none. The next
     # request binds them to the company, which also lets a reset find this session.
     request.session.pop(AUTH_LIMITS, None)
+    request.session.pop(SETUP, None)
     set_method(request, METHOD)
     # The sign-in ends at this step, so its time counts from here (a sign-in again before a change, CASA 2.4.1).
     now = _now()
@@ -138,13 +161,28 @@ def second_factor(request):
                 return redirect(_next(request))
             _refused(request)
             return _page(request, 'code', error='That code was not accepted.')
-        if request.method != 'POST':
+        unconfirmed = factor.pending(user)
+        current_token = _setup_token(unconfirmed.handle) if unconfirmed is not None else ''
+        if request.method == 'POST' and request.POST.get('action') == 'rescan':
             return _setup(request)
+        if request.method != 'POST':
+            # Keep an unconfirmed setup key that this session already showed so a reload or second tab
+            # does not silently invalidate the QR code the member is scanning (#1784).
+            session_token = request.session.get(SETUP)
+            if current_token and type(session_token) is str and hmac.compare_digest(session_token, current_token):
+                return _page(request, 'retry', setup_token=current_token, already_shown=True)
+            return _setup(request)
+        shown_token = request.POST.get('setup', '')
+        if shown_token and (not current_token or not hmac.compare_digest(shown_token, current_token)):
+            # A newer setup page replaced the unconfirmed key shown in this tab (#1784).
+            return _page(request, 'retry', setup_token=current_token, replaced=True,
+                         error='A newer setup page replaced this setup key. '
+                               'Enter the code from the newer page, or scan a new setup code.')
         codes = factor.confirm(user, code)
         if codes is None:
             _refused(request)
             # The app keeps the first seed, so the member tries again without a second scan.
-            return _page(request, 'retry', error='That code was not accepted.')
+            return _page(request, 'retry', error='That code was not accepted.', setup_token=current_token)
         _finish(request)
         return _page(request, 'recovery', codes=codes, expires=factor.recovery_expiry(user))
     except (factor.FactorUnavailable, AuditUnavailable):
