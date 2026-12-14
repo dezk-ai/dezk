@@ -1666,7 +1666,7 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         drive_link = 'https://docs.google.com/document/d/abc123/edit?usp=drivesdk'
         pasted = 'https://intranet.example.com/plan'
 
-        def finish(text, answer):
+        def finish(text, answer, *, steered=False):
             message = self.submit(text)
             self.store.begin_agent_turn(self.subject, self.conversation, message)
             from .provenance import compile_source_record
@@ -1689,12 +1689,21 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
                 self.store.append_agent_record(self.subject, self.conversation, message, sequence, 1,
                                                'host-observed', record)
             self.store.append(self.subject, self.conversation, message, 0, answer)
-            self.store.finish(self.subject, self.conversation, message, 'completed')
+            if steered:
+                self.store.append_steering(self.subject, self.conversation, message, str(uuid4()), 'Use the drive link.')
+                with self.assertRaisesRegex(ProviderDenied, 'Steering pending'):
+                    self.store.finish(self.subject, self.conversation, message, 'completed', steering_seen=0)
+                self.assertEqual(self.store.history(self.subject, self.conversation)[-1]['outcome'], 'incomplete')
+                self.store.finish(self.subject, self.conversation, message, 'completed', steering_seen=1)
+            else:
+                self.store.finish(self.subject, self.conversation, message, 'completed')
             return self.store.history(self.subject, self.conversation)[-1]['outcome']
 
         self.assertEqual(finish('Plan the review.', f'See [Q3 plan]({drive_link}).'), 'completed')
         self.assertEqual(finish(f'Summarise {pasted} for me.', f'From [the plan]({pasted}).'), 'completed')
         self.assertEqual(finish('Plan the review.', 'See [other](https://example.com/other).'), 'unverified')
+        self.assertEqual(finish('Plan the review.', 'See [other](https://example.com/other).', steered=True),
+                         'unverified')
 
     def test_browser_answer_link_requires_same_turn_final_page_read(self):
         from .browser_console import browser_refusal

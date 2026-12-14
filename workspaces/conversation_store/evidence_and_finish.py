@@ -476,7 +476,7 @@ class EvidenceFinishMixin:
                 return
             if correction is not _CORRECTION_ABSENT:
                 raise ProviderDenied('Correction content has no terminal.')
-            if outcome == 'completed' and steering_seen is not None and len(
+            if steering_seen is not None and len(
                     self.records.execute(Op.STEER_SELECT, (subject, conversation, message)).fetchall()) > steering_seen:
                 raise ProviderDenied('Steering pending.')
             reads.close()  # Before the first write: the prefetched rows no longer describe the message.
