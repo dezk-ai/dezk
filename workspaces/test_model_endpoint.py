@@ -968,9 +968,14 @@ class RegistryTestActionTests(TestCase):
             parse_deepgram_event('{"type":"Results","is_final":false,"channel":{"alternatives":[{"transcript":"hello wor"}]}}', 'dg-0'),
             [{'type': 'delta', 'item_id': 'dg-0', 'text': 'hello wor', 'replace': True}])
         self.assertEqual(
+            parse_deepgram_event('{"type":"Results","is_final":true,"speech_final":true,'
+                                 '"channel":{"alternatives":[{"transcript":" hello "}]}}', 'dg-0'),
+            [{'type': 'completed', 'item_id': 'dg-0', 'text': 'hello'},
+             {'type': 'speech_stopped'}])
+        self.assertEqual(
             parse_deepgram_event('{"type":"Results","is_final":true,"speech_final":true,"from_finalize":true,'
-                                 '"channel":{"alternatives":[{"transcript":" hello world "}]}}', 'dg-0'),
-            [{'type': 'completed', 'item_id': 'dg-0', 'text': 'hello world'},
+                                 '"channel":{"alternatives":[{"transcript":" hello world "}]}}', 'dg-1'),
+            [{'type': 'completed', 'item_id': 'dg-1', 'text': 'hello world'},
              {'type': 'commit_synced'},
              {'type': 'speech_stopped'}])
 

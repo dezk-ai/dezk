@@ -342,6 +342,9 @@ async def relay_speech_stream(request, csrf, speech_stream, headers):
                     if kind == 'commit' and len(clear_kinds) < 64:
                         clear_kinds.append('commit_synced')
                         if dialect == 'deepgram':
+                            # Browser speech-stream.ts resets commitSynced=false on commit() and rejects timeout/close
+                            # transcripts until commit_synced arrives from a finalized Deepgram response (is_final+from_finalize),
+                            # so un-finalized audio after an earlier segment falls back to batch transcription.
                             await upstream_ws.send_json({'type': 'Finalize'})
                         else:
                             # Follow commit with clear so OpenAI emits input_audio_buffer.cleared strictly after any
