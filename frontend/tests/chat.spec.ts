@@ -2343,6 +2343,21 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(page.locator('#voice-mode-off')).toHaveCount(1);
   await input.fill('');
   await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(15), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(15), state: 'completed', outcome: 'completed', chunks: ['Reply 15 for explanation question test.']}]);
+  await expect(status).toContainText('Reading · speak to interrupt');
+  await page.clock.runFor(400);
+  await page.evaluate(() => {
+    const worker = (window as any).vadWorker;
+    for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
+  });
+  await expect(status).toContainText('Listening · pause when you are done');
+  answers.push({status: 200, body: {text: 'Can you explain how to turn off voice mode?'}});
+  await page.clock.runFor(2200);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('Can you explain how to turn off voice mode?');
+  await expect(page.locator('#voice-mode-off')).toHaveCount(1);
+  await input.fill('');
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
     [{...turn(13), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(13), state: 'completed', outcome: 'completed', chunks: ['Reply 13 to turn off voice mode by voice.']}]);
   await expect(status).toContainText('Reading · speak to interrupt');
   await page.clock.runFor(400);
@@ -2351,7 +2366,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
   await expect(status).toContainText('Listening · pause when you are done');
-  answers.push({status: 200, body: {text: 'Turn off voice mode.'}});
+  answers.push({status: 200, body: {text: 'Okay, I want you to stop the voice mode now.'}});
   await page.clock.runFor(2200);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
   await expect(page.locator('#voice-mode-off')).toHaveCount(0);

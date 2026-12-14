@@ -26,6 +26,19 @@ const VOICE_OFF = new Set([
   'end voice mode',
   'close voice mode',
   'shut off voice mode',
+  'switch off voice mode',
+  'switch voice mode off',
+  'shut down voice mode',
+  'shut voice mode off',
+  'get out of voice mode',
+  'exit out of voice mode',
+  'done with voice mode',
+  "i'm done with voice mode",
+  'im done with voice mode',
+  'go back to text',
+  'back to text',
+  'switch back to text',
+  'switch to text',
 ]);
 
 const WAKE_OFF = new Set([
@@ -124,10 +137,40 @@ function normalizeSpoken(raw: string): string {
     .trim();
 }
 
-function stripPoliteWrapper(normalized: string): string {
-  return normalized
-    .replace(/^(?:please|hey|ok|okay)\s+/, '')
-    .replace(/\s+(?:please|now)$/, '')
+const NON_COMMAND_LEAD =
+  /^(?:how|why|what|when|where|who|which|do|does|did|is|are|was|were|should|don't|dont|do not|never|explain|tell me|show me|help me)\b/;
+
+const LEADING_FILLER = [
+  /^(?:ok|okay|alright|all right|hey|hi|well|so|um|uh|now|actually|please)\s+/,
+  /^(?:can|could|would|will)\s+you(?:\s+please)?\s+/,
+  /^(?:i\s+want\s+you\s+to|i\s+need\s+you\s+to|i(?:'d|d|\s+would)\s+like\s+you\s+to)\s+/,
+  /^(?:i\s+want\s+to|i\s+need\s+to|i(?:'d|d|\s+would)\s+like\s+to)\s+/,
+  /^(?:let'?s|go\s+ahead\s+and|just)\s+/,
+];
+
+const TRAILING_POLITENESS =
+  /\s+(?:right\s+now|now|please|for\s+me|thanks|thank\s+you|already)$/;
+
+function stripConversationalWrapper(normalized: string): string {
+  let text = normalized;
+  for (let pass = 0; pass < 4; pass++) {
+    let changed = false;
+    for (const pattern of LEADING_FILLER) {
+      const next = text.replace(pattern, '').trim();
+      if (next !== text) {
+        text = next;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  for (let pass = 0; pass < 3; pass++) {
+    const next = text.replace(TRAILING_POLITENESS, '').trim();
+    if (next === text) break;
+    text = next;
+  }
+  return text
+    .replace(/\b(?:the|my)\s+(voice mode|wake word|read back|read aloud|voice|audio|turn)\b/g, '$1')
     .trim();
 }
 
@@ -137,8 +180,8 @@ export function matchVoiceCommand(
 ): VoiceCommand | null {
   const withoutWake = options.wakePhrase ? stripWakePrefix(raw, options.wakePhrase) : raw;
   const base = normalizeSpoken(withoutWake);
-  if (!base) return null;
-  const candidate = stripPoliteWrapper(base);
+  if (!base || base.split(' ').length > 12 || NON_COMMAND_LEAD.test(base)) return null;
+  const candidate = stripConversationalWrapper(base);
   for (const text of candidate && candidate !== base ? [base, candidate] : [base]) {
     if (VOICE_OFF.has(text)) return 'voice-off';
     if (WAKE_OFF.has(text)) return 'wake-off';

@@ -185,7 +185,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     // A transcript belongs to the draft it was spoken in; after a switch it is dropped.
     if (refs.origin.current !== refs.shown.current) { setState({phase: 'idle'}); return; }
     const transcript = stripWake ? stripWakePrefix(raw, wakePhrase()) : raw.trim();
-    const handsFreeCapture = auto || fromBarge || fromWake || stripWake;
+    const handsFreeCapture = auto || fromBarge || fromWake || stripWake || dictationState.mode || dictationState.wakeActive;
     if (transcript) {
       if (handsFreeCapture && runLocalVoiceCommand(transcript)) return;
       if (fromBarge && isVoiceBackchannel(transcript)) {
