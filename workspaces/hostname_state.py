@@ -609,255 +609,304 @@ class MemoryHostnameRecords:
                 self.durable.command(Op.GATEWAY_AUDIT_FINISH_EVENTS_STATE_TERMINAL_TERMINAL_TERMINAL_DIGEST,
                                      (event['terminal'], event['terminal_digest'], attempt_id))
 
+    @staticmethod
+    def _require_unique(rows, key, field, value):
+        if key in rows or any(row[field] == value for row in rows.values()):
+            raise ProviderDenied(REFUSAL)
+
+    @staticmethod
+    def _update_row(rows, key, condition=None, **values):
+        row = rows.get(key)
+        if row is None or (condition is not None and not condition(row)):
+            return 0
+        rows[key] = row | values
+        return 1
+
+    def _cmd_connections(self, name, a):
+        rows, workspaces = self._tables['rows'], self._tables['workspaces']
+        result, changed = [], 0
+        if name == 'CONNECTION_WORKSPACE_GET_WORKSPACES_TENANT_SUBJECT_WORKSPACE_GENERATION_HWM_STATE':
+            if (w := workspaces.get(a[0])) is not None:
+                result = [(w['tenant'], w['subject'], a[0], w['generation_hwm'], w['state'])]
+        elif name == 'CONNECTION_INSERT_WORKSPACES_INSERT':
+            if a[0] in workspaces:
+                raise ProviderDenied(REFUSAL)
+            workspaces[a[0]] = dict(tenant=a[1], subject=a[2], generation_hwm=a[3], state='active')
+            changed = 1
+        elif name == 'CONNECTION_INSERT_WORKSPACES_GENERATION_HWM_STATE_ACTIVE':
+            if a[1] in workspaces:
+                workspaces[a[1]] = workspaces[a[1]] | dict(generation_hwm=a[0], state='active')
+                changed = 1
+        elif name == 'CONNECTION_FENCE_WORKSPACES_STATE_RETIRED':
+            if a[0] in workspaces:
+                workspaces[a[0]] = workspaces[a[0]] | dict(state='retired')
+                changed = 1
+        elif name == 'CONNECTION_INSERT_CONNECTIONS_INSERT':
+            if a[0] in rows:
+                raise ProviderDenied(REFUSAL)
+            rows[a[0]] = dict(workspace=a[1], generation=a[2], body=a[3], state='active')
+            changed = 1
+        elif name == 'CONNECTION_INSERT_CONNECTIONS_BODY_STATE':
+            if (row := rows.get(a[0])) is not None:
+                result = [(row['body'], row['state'])]
+        elif name == 'CONNECTION_INSERT_CONNECTIONS_COUNT':
+            result = [(len(rows),)]
+        elif name == 'CONNECTION_FENCE_CONNECTIONS_BODY_STATE_TERMINAL':
+            changed = self._update_row(rows, a[1], body=a[0], state='terminal')
+        elif name in ('CONNECTION_FENCE_CONNECTIONS_CONNECTION_ID_BODY',
+                      'CONNECTION_FENCE_CONNECTIONS_CONNECTION_ID_BODY_2'):
+            older = name.endswith('_BODY')
+            result = [(key, row['body']) for key, row in rows.items()
+                      if row['workspace'] == a[0] and row['state'] == 'active'
+                      and (row['generation'] < a[1] if older else row['generation'] == a[1])]
+        else:
+            raise ProviderDenied(REFUSAL)
+        return Rows(result, changed)
+
+    def _cmd_gateway(self, name, a):
+        rows = self._tables['rows']
+        result, changed = [], 0
+
+        def match(row):
+            return row['state'] != 'reserved'
+
+        if name == 'GATEWAY_GET_ATTEMPTS_BODY_STATE':
+            if (row := rows.get(a[0])) is not None and match(row):
+                result = [(row['body'], row['state'])]
+        elif name == 'GATEWAY_RESERVE_RESERVATIONS_INSERT':
+            self._require_unique(rows, a[0], 'connection_id', a[1])
+            rows[a[0]] = dict(connection_id=a[1], workspace=a[2], generation=a[3], body=None,
+                              state='reserved')
+            changed = 1
+        elif name == 'GATEWAY_RESERVE_ATTEMPTS_ATTEMPT_ID_CONNECTION_ID':
+            result = [(key, row['connection_id']) for key, row in rows.items()
+                      if match(row) and (key == a[0] or row['connection_id'] == a[1])]
+        elif name == 'GATEWAY_RESERVE_RESERVATIONS_ATTEMPT_ID_CONNECTION_ID_WORKSPACE_GENERATION':
+            result = [(key, row['connection_id'], row['workspace'], row['generation'])
+                      for key, row in rows.items()
+                      if not match(row) and (key == a[0] or row['connection_id'] == a[1])]
+        elif name == 'GATEWAY_RESERVE_ATTEMPTS_SELECT_COUNT':
+            result = [(len(rows),)]
+        elif name == 'GATEWAY_RELEASE_RESERVATION_RESERVATIONS_DELETE':
+            if (row := rows.get(a[0])) is not None and not match(row):
+                del rows[a[0]]
+                changed = 1
+        elif name == 'GATEWAY_PREPARE_ATTEMPTS_INSERT':
+            changed = self._update_row(rows, a[0], lambda row: (
+                row['state'] == 'reserved' and row['connection_id'] == a[1]
+                and row['workspace'] == a[2] and row['generation'] == a[3]),
+                body=a[4], state='prepared')
+        elif name == 'GATEWAY_PREPARE_ATTEMPTS_BODY':
+            result = [(row['body'],) for key, row in rows.items()
+                      if match(row) and (key == a[0] or row['connection_id'] == a[1])]
+        elif name == 'GATEWAY_REPLACE_ATTEMPTS_BODY_STATE':
+            if a[1] == 'reserved':
+                raise ProviderDenied(REFUSAL)
+            changed = self._update_row(rows, a[2], match, body=a[0], state=a[1])
+        else:
+            raise ProviderDenied(REFUSAL)
+        return Rows(result, changed)
+
+    def _cmd_gateway_audit(self, name, a):
+        rows = self._tables['rows']
+        result, changed = [], 0
+        if name == 'GATEWAY_AUDIT_GET_EVENTS_ATTEMPT_ID_CONNECTION_ID_WORKSPACE_RESERVATION_DIGES':
+            if (row := rows.get(a[0])) is not None:
+                result = [(a[0], row['connection_id'], row['workspace'], row['reservation_digest'],
+                           row['binding_digest'], row['state'], row['reservation'], row['binding'],
+                           row['terminal'], row['terminal_digest'])]
+        elif name == 'GATEWAY_AUDIT_RESERVE_EVENTS_INSERT':
+            self._require_unique(rows, a[0], 'connection_id', a[1])
+            rows[a[0]] = dict(zip(_EVENT_FIELDS, (a[1], a[2], a[3], a[4], None, None, 'reserved',
+                                                  None, None), strict=True))
+            changed = 1
+        elif name == 'GATEWAY_AUDIT_RESERVE_EVENTS_ATTEMPT_ID_CONNECTION_ID_RESERVATION_RESERVATION_DIG':
+            result = [(key, row['connection_id'], row['reservation'], row['reservation_digest'])
+                      for key, row in rows.items() if key == a[0] or row['connection_id'] == a[1]]
+        elif name == 'GATEWAY_AUDIT_RESERVE_EVENTS_COUNT':
+            result = [(len(rows),)]
+        elif name == 'GATEWAY_AUDIT_BIND_EVENTS_BINDING_BINDING_DIGEST_STATE_BOUND':
+            changed = self._update_row(rows, a[2], binding=a[0], binding_digest=a[1], state='bound')
+        elif name == 'GATEWAY_AUDIT_FINISH_EVENTS_STATE_TERMINAL_TERMINAL_TERMINAL_DIGEST':
+            changed = self._update_row(rows, a[2], state='terminal', terminal=a[0], terminal_digest=a[1])
+            if changed:
+                try:
+                    outcome = json.loads(a[0])['outcome']
+                except (ValueError, TypeError, KeyError):
+                    raise ProviderDenied(REFUSAL) from None
+                if outcome in DURABLE_GATEWAY_OUTCOMES:
+                    self._pending.append((a[2], dict(rows[a[2]])))
+        else:
+            raise ProviderDenied(REFUSAL)
+        return Rows(result, changed)
+
+    def _cmd_mapping_observe(self, name, a):
+        rows, workspaces, routes = self._tables['rows'], self._tables['workspaces'], self._tables['routes']
+        result, changed = [], 0
+        if name == 'MAPPING_OBSERVE_MAPPINGS_INSERT':
+            if a[0] in rows or any(value is not None and row[field] == value
+                                   for row in rows.values()
+                                   for field, value in (('synthetic_ipv4', a[4]), ('synthetic_ipv6', a[5]))):
+                raise ProviderDenied(REFUSAL)
+            rows[a[0]] = dict(workspace=a[1], generation=a[2], route=a[3], synthetic_ipv4=a[4],
+                              synthetic_ipv6=a[5], body=a[6], state='active')
+            changed = 1
+        elif name == 'MAPPING_OBSERVE_ROUTES_INSERT':
+            routes[a[0]] = a[1]
+            changed = 1
+        elif name == 'MAPPING_OBSERVE_WORKSPACES_INSERT':
+            if a[0] in workspaces:
+                raise ProviderDenied(REFUSAL)
+            workspaces[a[0]] = dict(tenant=a[1], subject=a[2], generation_hwm=a[3])
+            changed = 1
+        elif name == 'MAPPING_OBSERVE_WORKSPACES_TENANT_SUBJECT_GENERATION_HWM':
+            if (w := workspaces.get(a[0])) is not None:
+                result = [(w['tenant'], w['subject'], w['generation_hwm'])]
+        elif name == 'MAPPING_OBSERVE_WORKSPACES_GENERATION_HWM':
+            if a[1] in workspaces:
+                workspaces[a[1]] = workspaces[a[1]] | dict(generation_hwm=a[0])
+                changed = 1
+        elif name == 'MAPPING_OBSERVE_MAPPINGS_STATE_RETIRED':
+            for key, row in tuple(rows.items()):
+                if row['workspace'] == a[0] and row['generation'] < a[1] and row['state'] == 'active':
+                    rows[key] = row | dict(state='retired')
+                    changed += 1
+        elif name == 'MAPPING_OBSERVE_MAPPINGS_STATE_RETIRED_SYNTHETIC_IPV4_NULL_SYNTHETIC_IPV6_NUL':
+            changed = self._update_row(rows, a[0], state='retired', synthetic_ipv4=None, synthetic_ipv6=None)
+        elif name == 'MAPPING_OBSERVE_MAPPINGS_1':
+            if any(row['route'] != a[2] and ((a[0] is not None and row['synthetic_ipv4'] == a[0])
+                                             or (a[1] is not None and row['synthetic_ipv6'] == a[1]))
+                   for row in rows.values()):
+                result = [(1,)]
+        elif name == 'MAPPING_OBSERVE_MAPPINGS_COUNT':
+            result = [(len(rows),)]
+        else:
+            raise ProviderDenied(REFUSAL)
+        return Rows(result, changed)
+
+    def _cmd_mapping(self, name, a):
+        # ADR 0026 amendment of 2026-11-12, item 4: the synthetic mappings of a generation stay
+        # in its child; a child does not restart within its generation.
+        if name.startswith('MAPPING_OBSERVE_'):
+            return self._cmd_mapping_observe(name, a)
+        rows, routes = self._tables['rows'], self._tables['routes']
+        result, changed = [], 0
+
+        def addressed(field, value):
+            return [(key, row) for key, row in rows.items()
+                    if value is not None and row[field] == value and row['state'] == 'active']
+
+        if name == 'MAPPING_POISON_MAPPINGS_STATE_REBOUND':
+            changed = self._update_row(rows, a[0], state='rebound')
+        elif name == 'MAPPING_POISON_ROUTES_MAPPING_DIGEST':
+            result = [(routes[a[0]],)] if a[0] in routes else []
+        elif name == 'MAPPING_POISON_MAPPINGS_BODY_STATE':
+            if (row := rows.get(a[0])) is not None:
+                result = [(row['body'], row['state'])]
+        elif name in ('MAPPING_BY_ADDRESS_MAPPINGS_BODY', 'MAPPING_BY_ADDRESS_MAPPINGS_BODY_IPV6'):
+            field = 'synthetic_ipv6' if name.endswith('IPV6') else 'synthetic_ipv4'
+            result = [(row['body'],) for _, row in addressed(field, a[0])]
+        elif name in ('MAPPING_BY_ADDRESS_MAPPINGS_MAPPING_DIGEST_IPV4', 'MAPPING_BY_ADDRESS_MAPPINGS_MAPPING_DIGEST_IPV6'):
+            field = 'synthetic_ipv6' if name.endswith('IPV6') else 'synthetic_ipv4'
+            result = [(key,) for key, _ in addressed(field, a[0])]
+        else:
+            raise ProviderDenied(REFUSAL)
+        return Rows(result, changed)
+
+    def _cmd_allocator(self, name, a):
+        rows = self._tables['rows']
+        result, changed = [], 0
+        if name == 'ALLOCATION_INSERT_ALLOCATIONS_INSERT':
+            if a[0] in rows or any(row[field] == value for row in rows.values()
+                                   for field, value in (('ordinal', a[1]), ('ipv4', a[2]), ('ipv6', a[3]))):
+                raise ProviderDenied(REFUSAL)
+            rows[a[0]] = dict(ordinal=a[1], ipv4=a[2], ipv6=a[3])
+            changed = 1
+        elif name == 'ALLOCATION_INSERT_ALLOCATIONS_IPV4_IPV6':
+            if (row := rows.get(a[0])) is not None:
+                result = [(row['ipv4'], row['ipv6'])]
+        elif name == 'ALLOCATION_INSERT_ALLOCATIONS_COALESCE_MAX_ORDINAL_0_1':
+            result = [(max((row['ordinal'] for row in rows.values()), default=0) + 1,)]
+        else:
+            raise ProviderDenied(REFUSAL)
+        return Rows(result, changed)
+
+    def _cmd_address_audit(self, name, a):
+        # The rows keep the insert arguments in their order; an attempt is open while outcome is None.
+        rows = self._tables['rows']
+        result, changed = [], 0
+        if name == 'ADDRESS_AUDIT_RESERVE_ATTEMPTS_INSERT':
+            if a[0] in rows:
+                raise ProviderDenied(REFUSAL)
+            rows[a[0]] = dict(insert=a, outcome=None, bytes=None)
+            changed = 1
+        elif name == 'ADDRESS_AUDIT_RESERVE_ATTEMPTS_COUNT':
+            result = [(len(rows),)]
+        elif name == 'ADDRESS_AUDIT_FINISH_ATTEMPTS_OUTCOME_BYTES_2':
+            if (row := rows.get(a[0])) is not None:
+                result = [(row['outcome'], row['bytes'])]
+        elif name == 'ADDRESS_AUDIT_FINISH_ATTEMPTS_OUTCOME_BYTES':
+            changed = self._update_row(rows, a[2], outcome=a[0], bytes=a[1])
+            if changed and a[0] in DURABLE_ADDRESS_OUTCOMES:
+                self._pending.append((rows[a[2]]['insert'], a))
+        elif name == 'ADDRESS_AUDIT_FINISH_ATTEMPTS_COUNT':
+            result = [(sum(row['outcome'] is None for row in rows.values()),)]
+        elif name == 'ADDRESS_AUDIT_FINISH_ATTEMPTS_OUTCOME_FENCED':
+            for key, row in tuple(rows.items()):
+                if row['outcome'] is None:
+                    rows[key] = row | dict(outcome='fenced')
+                    changed += 1
+        elif name == 'ADDRESS_AUDIT_GET_ATTEMPTS_ATTEMPT_TENANT_SUBJECT_WORKSPACE_GENERATION_POLICY_D':
+            result = [row['insert'] + (row['outcome'], row['bytes']) for row in rows.values()]
+        else:
+            raise ProviderDenied(REFUSAL)
+        return Rows(result, changed)
+
+    def _cmd_dial(self, name, a):
+        rows = self._tables['rows']
+        result, changed = [], 0
+        if name == 'DIAL_GET_ATTEMPTS_REQUEST_REQUEST_DIGEST_STATE_RECEIPT_CLOSE_RECEIPT':
+            if (row := rows.get(a[0])) is not None:
+                result = [(row['request'], row['request_digest'], row['state'], row['receipt'],
+                           row['close_receipt'])]
+        elif name == 'DIAL_RESERVE_ATTEMPTS_INSERT':
+            if a[0] in rows:
+                raise ProviderDenied(REFUSAL)
+            rows[a[0]] = dict(request=a[1], request_digest=a[2], state='started', receipt=None,
+                              close_receipt=None)
+            changed = 1
+        elif name == 'DIAL_RESERVE_ATTEMPTS_STATE_CONNECTED_RECEIPT':
+            changed = self._update_row(rows, a[1], state='connected', receipt=a[0])
+        elif name == 'DIAL_RESERVE_ATTEMPTS_STATE_FAILED':
+            changed = self._update_row(rows, a[0], state='failed')
+        elif name == 'DIAL_RESERVE_ATTEMPTS_COUNT':
+            result = [(len(rows),)]
+        elif name == 'DIAL_FINISH_ATTEMPTS_STATE_CLOSED_CLOSE_RECEIPT':
+            changed = self._update_row(rows, a[1], state='closed', close_receipt=a[0])
+        else:
+            raise ProviderDenied(REFUSAL)
+        return Rows(result, changed)
+
+    _KIND_HANDLERS = {
+        'connections': _cmd_connections,
+        'gateway': _cmd_gateway,
+        'gateway-audit': _cmd_gateway_audit,
+        'mapping': _cmd_mapping,
+        'allocator': _cmd_allocator,
+        'address-audit': _cmd_address_audit,
+        'passthrough-dialer': _cmd_dial,
+    }
+
     def command(self, operation, arguments=()):
         if not self._active or type(operation) is not Op or type(arguments) is not tuple:
             raise ProviderDenied(REFUSAL)
         statement = checked_statement(operation, arguments)
         if statement.kind != self.kind or (self._readonly and not statement.readonly):
             raise ProviderDenied(REFUSAL)
-        rows, workspaces = self._tables['rows'], self._tables['workspaces']
-        result, changed = [], 0
-        a = arguments
-
-        def unique(key, field, value):
-            if key in rows or any(row[field] == value for row in rows.values()):
-                raise ProviderDenied(REFUSAL)
-
-        def update(key, condition=lambda row: True, **values):
-            row = rows.get(key)
-            if row is None or not condition(row):
-                return 0
-            rows[key] = row | values
-            return 1
-
-        name = operation.name
-        if self.kind == 'connections':
-            if name == 'CONNECTION_WORKSPACE_GET_WORKSPACES_TENANT_SUBJECT_WORKSPACE_GENERATION_HWM_STATE':
-                if (w := workspaces.get(a[0])) is not None:
-                    result = [(w['tenant'], w['subject'], a[0], w['generation_hwm'], w['state'])]
-            elif name == 'CONNECTION_INSERT_WORKSPACES_INSERT':
-                if a[0] in workspaces:
-                    raise ProviderDenied(REFUSAL)
-                workspaces[a[0]] = dict(tenant=a[1], subject=a[2], generation_hwm=a[3], state='active')
-                changed = 1
-            elif name == 'CONNECTION_INSERT_WORKSPACES_GENERATION_HWM_STATE_ACTIVE':
-                if a[1] in workspaces:
-                    workspaces[a[1]] = workspaces[a[1]] | dict(generation_hwm=a[0], state='active')
-                    changed = 1
-            elif name == 'CONNECTION_FENCE_WORKSPACES_STATE_RETIRED':
-                if a[0] in workspaces:
-                    workspaces[a[0]] = workspaces[a[0]] | dict(state='retired')
-                    changed = 1
-            elif name == 'CONNECTION_INSERT_CONNECTIONS_INSERT':
-                if a[0] in rows:
-                    raise ProviderDenied(REFUSAL)
-                rows[a[0]] = dict(workspace=a[1], generation=a[2], body=a[3], state='active')
-                changed = 1
-            elif name == 'CONNECTION_INSERT_CONNECTIONS_BODY_STATE':
-                if (row := rows.get(a[0])) is not None:
-                    result = [(row['body'], row['state'])]
-            elif name == 'CONNECTION_INSERT_CONNECTIONS_COUNT':
-                result = [(len(rows),)]
-            elif name == 'CONNECTION_FENCE_CONNECTIONS_BODY_STATE_TERMINAL':
-                changed = update(a[1], body=a[0], state='terminal')
-            elif name in ('CONNECTION_FENCE_CONNECTIONS_CONNECTION_ID_BODY',
-                          'CONNECTION_FENCE_CONNECTIONS_CONNECTION_ID_BODY_2'):
-                older = name.endswith('_BODY')
-                result = [(key, row['body']) for key, row in rows.items()
-                          if row['workspace'] == a[0] and row['state'] == 'active'
-                          and (row['generation'] < a[1] if older else row['generation'] == a[1])]
-            else:
-                raise ProviderDenied(REFUSAL)
-        elif self.kind == 'gateway':
-            def match(row):
-                return row['state'] != 'reserved'
-            if name == 'GATEWAY_GET_ATTEMPTS_BODY_STATE':
-                if (row := rows.get(a[0])) is not None and match(row):
-                    result = [(row['body'], row['state'])]
-            elif name == 'GATEWAY_RESERVE_RESERVATIONS_INSERT':
-                unique(a[0], 'connection_id', a[1])
-                rows[a[0]] = dict(connection_id=a[1], workspace=a[2], generation=a[3], body=None,
-                                  state='reserved')
-                changed = 1
-            elif name == 'GATEWAY_RESERVE_ATTEMPTS_ATTEMPT_ID_CONNECTION_ID':
-                result = [(key, row['connection_id']) for key, row in rows.items()
-                          if match(row) and (key == a[0] or row['connection_id'] == a[1])]
-            elif name == 'GATEWAY_RESERVE_RESERVATIONS_ATTEMPT_ID_CONNECTION_ID_WORKSPACE_GENERATION':
-                result = [(key, row['connection_id'], row['workspace'], row['generation'])
-                          for key, row in rows.items()
-                          if not match(row) and (key == a[0] or row['connection_id'] == a[1])]
-            elif name == 'GATEWAY_RESERVE_ATTEMPTS_SELECT_COUNT':
-                result = [(len(rows),)]
-            elif name == 'GATEWAY_RELEASE_RESERVATION_RESERVATIONS_DELETE':
-                if (row := rows.get(a[0])) is not None and not match(row):
-                    del rows[a[0]]
-                    changed = 1
-            elif name == 'GATEWAY_PREPARE_ATTEMPTS_INSERT':
-                changed = update(a[0], lambda row: (
-                    row['state'] == 'reserved' and row['connection_id'] == a[1]
-                    and row['workspace'] == a[2] and row['generation'] == a[3]),
-                    body=a[4], state='prepared')
-            elif name == 'GATEWAY_PREPARE_ATTEMPTS_BODY':
-                result = [(row['body'],) for key, row in rows.items()
-                          if match(row) and (key == a[0] or row['connection_id'] == a[1])]
-            elif name == 'GATEWAY_REPLACE_ATTEMPTS_BODY_STATE':
-                if a[1] == 'reserved':
-                    raise ProviderDenied(REFUSAL)
-                changed = update(a[2], match, body=a[0], state=a[1])
-            else:
-                raise ProviderDenied(REFUSAL)
-        elif self.kind == 'gateway-audit':
-            if name == 'GATEWAY_AUDIT_GET_EVENTS_ATTEMPT_ID_CONNECTION_ID_WORKSPACE_RESERVATION_DIGES':
-                if (row := rows.get(a[0])) is not None:
-                    result = [(a[0], row['connection_id'], row['workspace'], row['reservation_digest'],
-                               row['binding_digest'], row['state'], row['reservation'], row['binding'],
-                               row['terminal'], row['terminal_digest'])]
-            elif name == 'GATEWAY_AUDIT_RESERVE_EVENTS_INSERT':
-                unique(a[0], 'connection_id', a[1])
-                rows[a[0]] = dict(zip(_EVENT_FIELDS, (a[1], a[2], a[3], a[4], None, None, 'reserved',
-                                                      None, None), strict=True))
-                changed = 1
-            elif name == 'GATEWAY_AUDIT_RESERVE_EVENTS_ATTEMPT_ID_CONNECTION_ID_RESERVATION_RESERVATION_DIG':
-                result = [(key, row['connection_id'], row['reservation'], row['reservation_digest'])
-                          for key, row in rows.items() if key == a[0] or row['connection_id'] == a[1]]
-            elif name == 'GATEWAY_AUDIT_RESERVE_EVENTS_COUNT':
-                result = [(len(rows),)]
-            elif name == 'GATEWAY_AUDIT_BIND_EVENTS_BINDING_BINDING_DIGEST_STATE_BOUND':
-                changed = update(a[2], binding=a[0], binding_digest=a[1], state='bound')
-            elif name == 'GATEWAY_AUDIT_FINISH_EVENTS_STATE_TERMINAL_TERMINAL_TERMINAL_DIGEST':
-                changed = update(a[2], state='terminal', terminal=a[0], terminal_digest=a[1])
-                if changed:
-                    try:
-                        outcome = json.loads(a[0])['outcome']
-                    except (ValueError, TypeError, KeyError):
-                        raise ProviderDenied(REFUSAL) from None
-                    if outcome in DURABLE_GATEWAY_OUTCOMES:
-                        self._pending.append((a[2], dict(rows[a[2]])))
-            else:
-                raise ProviderDenied(REFUSAL)
-        elif self.kind == 'mapping':
-            # ADR 0026 amendment of 2026-11-12, item 4: the synthetic mappings of a generation stay
-            # in its child; a child does not restart within its generation.
-            routes = self._tables['routes']
-
-            def addressed(field, value):
-                return [(key, row) for key, row in rows.items()
-                        if value is not None and row[field] == value and row['state'] == 'active']
-            if name == 'MAPPING_POISON_MAPPINGS_STATE_REBOUND':
-                changed = update(a[0], state='rebound')
-            elif name == 'MAPPING_POISON_ROUTES_MAPPING_DIGEST':
-                result = [(routes[a[0]],)] if a[0] in routes else []
-            elif name == 'MAPPING_POISON_MAPPINGS_BODY_STATE':
-                if (row := rows.get(a[0])) is not None:
-                    result = [(row['body'], row['state'])]
-            elif name == 'MAPPING_OBSERVE_MAPPINGS_INSERT':
-                if a[0] in rows or any(value is not None and row[field] == value
-                                       for row in rows.values()
-                                       for field, value in (('synthetic_ipv4', a[4]), ('synthetic_ipv6', a[5]))):
-                    raise ProviderDenied(REFUSAL)
-                rows[a[0]] = dict(workspace=a[1], generation=a[2], route=a[3], synthetic_ipv4=a[4],
-                                  synthetic_ipv6=a[5], body=a[6], state='active')
-                changed = 1
-            elif name == 'MAPPING_OBSERVE_ROUTES_INSERT':
-                routes[a[0]] = a[1]
-                changed = 1
-            elif name == 'MAPPING_OBSERVE_WORKSPACES_INSERT':
-                if a[0] in workspaces:
-                    raise ProviderDenied(REFUSAL)
-                workspaces[a[0]] = dict(tenant=a[1], subject=a[2], generation_hwm=a[3])
-                changed = 1
-            elif name == 'MAPPING_OBSERVE_WORKSPACES_TENANT_SUBJECT_GENERATION_HWM':
-                if (w := workspaces.get(a[0])) is not None:
-                    result = [(w['tenant'], w['subject'], w['generation_hwm'])]
-            elif name == 'MAPPING_OBSERVE_WORKSPACES_GENERATION_HWM':
-                if a[1] in workspaces:
-                    workspaces[a[1]] = workspaces[a[1]] | dict(generation_hwm=a[0])
-                    changed = 1
-            elif name == 'MAPPING_OBSERVE_MAPPINGS_STATE_RETIRED':
-                for key, row in tuple(rows.items()):
-                    if row['workspace'] == a[0] and row['generation'] < a[1] and row['state'] == 'active':
-                        rows[key] = row | dict(state='retired')
-                        changed += 1
-            elif name == 'MAPPING_OBSERVE_MAPPINGS_STATE_RETIRED_SYNTHETIC_IPV4_NULL_SYNTHETIC_IPV6_NUL':
-                changed = update(a[0], state='retired', synthetic_ipv4=None, synthetic_ipv6=None)
-            elif name == 'MAPPING_OBSERVE_MAPPINGS_1':
-                if any(row['route'] != a[2] and ((a[0] is not None and row['synthetic_ipv4'] == a[0])
-                                                 or (a[1] is not None and row['synthetic_ipv6'] == a[1]))
-                       for row in rows.values()):
-                    result = [(1,)]
-            elif name == 'MAPPING_OBSERVE_MAPPINGS_COUNT':
-                result = [(len(rows),)]
-            elif name in ('MAPPING_BY_ADDRESS_MAPPINGS_BODY', 'MAPPING_BY_ADDRESS_MAPPINGS_BODY_IPV6'):
-                field = 'synthetic_ipv6' if name.endswith('IPV6') else 'synthetic_ipv4'
-                result = [(row['body'],) for _, row in addressed(field, a[0])]
-            elif name in ('MAPPING_BY_ADDRESS_MAPPINGS_MAPPING_DIGEST_IPV4', 'MAPPING_BY_ADDRESS_MAPPINGS_MAPPING_DIGEST_IPV6'):
-                field = 'synthetic_ipv6' if name.endswith('IPV6') else 'synthetic_ipv4'
-                result = [(key,) for key, _ in addressed(field, a[0])]
-            else:
-                raise ProviderDenied(REFUSAL)
-        elif self.kind == 'allocator':
-            if name == 'ALLOCATION_INSERT_ALLOCATIONS_INSERT':
-                if a[0] in rows or any(row[field] == value for row in rows.values()
-                                       for field, value in (('ordinal', a[1]), ('ipv4', a[2]), ('ipv6', a[3]))):
-                    raise ProviderDenied(REFUSAL)
-                rows[a[0]] = dict(ordinal=a[1], ipv4=a[2], ipv6=a[3])
-                changed = 1
-            elif name == 'ALLOCATION_INSERT_ALLOCATIONS_IPV4_IPV6':
-                if (row := rows.get(a[0])) is not None:
-                    result = [(row['ipv4'], row['ipv6'])]
-            elif name == 'ALLOCATION_INSERT_ALLOCATIONS_COALESCE_MAX_ORDINAL_0_1':
-                result = [(max((row['ordinal'] for row in rows.values()), default=0) + 1,)]
-            else:
-                raise ProviderDenied(REFUSAL)
-        elif self.kind == 'address-audit':
-            # The rows keep the insert arguments in their order; an attempt is open while outcome is None.
-            if name == 'ADDRESS_AUDIT_RESERVE_ATTEMPTS_INSERT':
-                if a[0] in rows:
-                    raise ProviderDenied(REFUSAL)
-                rows[a[0]] = dict(insert=a, outcome=None, bytes=None)
-                changed = 1
-            elif name == 'ADDRESS_AUDIT_RESERVE_ATTEMPTS_COUNT':
-                result = [(len(rows),)]
-            elif name == 'ADDRESS_AUDIT_FINISH_ATTEMPTS_OUTCOME_BYTES_2':
-                if (row := rows.get(a[0])) is not None:
-                    result = [(row['outcome'], row['bytes'])]
-            elif name == 'ADDRESS_AUDIT_FINISH_ATTEMPTS_OUTCOME_BYTES':
-                changed = update(a[2], outcome=a[0], bytes=a[1])
-                if changed and a[0] in DURABLE_ADDRESS_OUTCOMES:
-                    self._pending.append((rows[a[2]]['insert'], a))
-            elif name == 'ADDRESS_AUDIT_FINISH_ATTEMPTS_COUNT':
-                result = [(sum(row['outcome'] is None for row in rows.values()),)]
-            elif name == 'ADDRESS_AUDIT_FINISH_ATTEMPTS_OUTCOME_FENCED':
-                for key, row in tuple(rows.items()):
-                    if row['outcome'] is None:
-                        rows[key] = row | dict(outcome='fenced')
-                        changed += 1
-            elif name == 'ADDRESS_AUDIT_GET_ATTEMPTS_ATTEMPT_TENANT_SUBJECT_WORKSPACE_GENERATION_POLICY_D':
-                result = [row['insert'] + (row['outcome'], row['bytes']) for row in rows.values()]
-            else:
-                raise ProviderDenied(REFUSAL)
-        else:
-            if name == 'DIAL_GET_ATTEMPTS_REQUEST_REQUEST_DIGEST_STATE_RECEIPT_CLOSE_RECEIPT':
-                if (row := rows.get(a[0])) is not None:
-                    result = [(row['request'], row['request_digest'], row['state'], row['receipt'],
-                               row['close_receipt'])]
-            elif name == 'DIAL_RESERVE_ATTEMPTS_INSERT':
-                if a[0] in rows:
-                    raise ProviderDenied(REFUSAL)
-                rows[a[0]] = dict(request=a[1], request_digest=a[2], state='started', receipt=None,
-                                  close_receipt=None)
-                changed = 1
-            elif name == 'DIAL_RESERVE_ATTEMPTS_STATE_CONNECTED_RECEIPT':
-                changed = update(a[1], state='connected', receipt=a[0])
-            elif name == 'DIAL_RESERVE_ATTEMPTS_STATE_FAILED':
-                changed = update(a[0], state='failed')
-            elif name == 'DIAL_RESERVE_ATTEMPTS_COUNT':
-                result = [(len(rows),)]
-            elif name == 'DIAL_FINISH_ATTEMPTS_STATE_CLOSED_CLOSE_RECEIPT':
-                changed = update(a[1], state='closed', close_receipt=a[0])
-            else:
-                raise ProviderDenied(REFUSAL)
-        return Rows(result, changed)
+        handler = self._KIND_HANDLERS.get(self.kind)
+        if handler is None:
+            raise ProviderDenied(REFUSAL)
+        return handler(self, operation.name, arguments)
 
     def close(self):
         durable, self.durable = self.durable, None
@@ -964,7 +1013,8 @@ _OPEN=threading.local()
 
 def _open_transactions():
     opened=getattr(_OPEN,'value',None)
-    if opened is None:opened=_OPEN.value={}
+    if opened is None:
+        opened=_OPEN.value={}
     return opened
 
 
@@ -984,7 +1034,8 @@ class PostgreSQLHostnameRecords(ScopedQueries):
             raise ProviderDenied(REFUSAL)
         self.group,self.kind,self.schema=group,kind,names.schema
         self.service=self.schema.replace('_','-')
-        if part is not None:self._part,self.operations=part,part.operations
+        if part is not None:
+            self._part,self.operations=part,part.operations
         self.backend=(StateBackend if part is None else part.backend)(connect,**binding)
         self.identity,self.store,self.epoch,self.role=(self.backend.identity,self.backend.store,self.backend.epoch,self.backend.role)
         self.scope=scope or str(self.store)
@@ -995,7 +1046,8 @@ class PostgreSQLHostnameRecords(ScopedQueries):
         self._active=self._readonly=False
         self._lock=self.backend._lock
         try:
-            with self.transaction(readonly=True):pass
+            with self.transaction(readonly=True):
+                pass
         except BaseException:
             self.backend.close()
             raise
@@ -1008,7 +1060,8 @@ class PostgreSQLHostnameRecords(ScopedQueries):
         with self._lock:
             if self._active or type(readonly) is not bool:
                 raise ProviderDenied(REFUSAL)
-            if fence:=getattr(self,'_process_fence',None):fence.check()
+            if fence:=getattr(self,'_process_fence',None):
+                fence.check()
             opened=_open_transactions()
             outer=opened.get(self.backend.connect)
             if outer is not None:
@@ -1019,13 +1072,16 @@ class PostgreSQLHostnameRecords(ScopedQueries):
                 if not readonly:
                     raise ProviderDenied(REFUSAL)
                 with self.backend.joined(outer.backend):
-                    with self._checked(readonly=True):yield
+                    with self._checked(readonly=True):
+                        yield
                 return
             with self.backend.transaction(readonly=readonly):
                 opened[self.backend.connect]=self
                 try:
-                    with self._checked(readonly):yield
-                finally:del opened[self.backend.connect]
+                    with self._checked(readonly):
+                        yield
+                finally:
+                    del opened[self.backend.connect]
 
     @contextmanager
     def _checked(self, readonly):
@@ -1042,8 +1098,10 @@ class PostgreSQLHostnameRecords(ScopedQueries):
             else:
                 self._execute('SELECT singleton FROM '+self.schema+'.configuration FOR UPDATE').fetchall()
         self._active,self._readonly=True,readonly
-        try:yield
-        finally:self._active=self._readonly=False
+        try:
+            yield
+        finally:
+            self._active=self._readonly=False
 
     def close(self):
         self.backend.close()
@@ -1172,8 +1230,10 @@ class HostnameLease:
     def close(self):
         if self.descriptor is not None:
             descriptor,self.descriptor=self.descriptor,None
-            try:fcntl.flock(descriptor,fcntl.LOCK_UN)
-            finally:os.close(descriptor)
+            try:
+                fcntl.flock(descriptor,fcntl.LOCK_UN)
+            finally:
+                os.close(descriptor)
 
 
 # Closed trusted-parent enrollment requests; no authority from IDs.
@@ -1308,11 +1368,14 @@ class HostnameParent:
 
     def __init__(self, factories, leases, profiles, *, world_root, enrollment_enabled=False):
         groups=self.groups
-        try:known=set(factories)==set(groups)
-        except TypeError:known=False
+        try:
+            known=set(factories)==set(groups)
+        except TypeError:
+            known=False
         if not known or set(leases)!=set(groups) or set(profiles)!=set(groups) or os.geteuid()!=0:
             raise ProviderDenied(PARENT_REFUSAL)
-        if type(enrollment_enabled) is not bool:raise ProviderDenied(PARENT_REFUSAL)
+        if type(enrollment_enabled) is not bool:
+            raise ProviderDenied(PARENT_REFUSAL)
         self.enrollment_enabled=enrollment_enabled
         self.factories,self.leases,self.profiles=factories,leases,deepcopy(profiles)
         self.world_root=str(world_root)
@@ -1355,8 +1418,10 @@ class HostnameParent:
     @contextmanager
     def _controller(self):
         records=self._records('state','supervisor')
-        try:yield records
-        finally:records.close()
+        try:
+            yield records
+        finally:
+            records.close()
 
     @staticmethod
     def _sql(records,text,values=()):
@@ -1375,7 +1440,9 @@ class HostnameParent:
         ]
 
     def _floors(self,records,context):
-        owner=context['owner'];workspace=owner['workspace'];generation=context['generation']
+        owner=context['owner']
+        workspace=owner['workspace']
+        generation=context['generation']
         if self._sql(records,'SELECT 1 FROM hostname_state.node_network_denials WHERE store=? AND tenant=?',
                      (records._scope_value,owner['tenant'])).fetchone():
             raise ProviderDenied('Hostname tenant denial prevents enrollment.')
@@ -1408,7 +1475,9 @@ class HostnameParent:
         if type(reconcile) is not bool:
             raise ProviderDenied('Explicit hostname reconciliation mode required.')
         value=checked_request(value,self.bindings['state']['store'])
-        context=value['context'];expected=enrollment_receipt(value);namespace=expected['namespace']
+        context=value['context']
+        expected=enrollment_receipt(value)
+        namespace=expected['namespace']
         encoded=canonical(context).decode('ascii')
         with self._controller() as records, records.transaction(readonly=True):
             self._floors(records,context)
@@ -1437,7 +1506,8 @@ class HostnameParent:
                     raise ProviderDenied('Hostname pending enrollment requires reconciliation.')
                 changed=self._sql(records,'UPDATE hostname_state.supervisor SET enrollment_ack=? WHERE namespace=? AND enrollment_digest=? AND enrollment_ack IS NULL',
                     (mark,namespace,expected['request_sha256'])).rowcount
-                if changed!=1:raise ProviderDenied(PARENT_REFUSAL)
+                if changed!=1:
+                    raise ProviderDenied(PARENT_REFUSAL)
                 return expected
             if reconcile:
                 raise ProviderDenied('No retained hostname enrollment to reconcile.')
@@ -1450,7 +1520,8 @@ class HostnameParent:
 
     def current_enrollment(self,context):
         self._recent_enrollment=None
-        self.check();context=checked_context(context,PARENT_REFUSAL)
+        self.check()
+        context=checked_context(context,PARENT_REFUSAL)
         with self._controller() as records, records.transaction(readonly=True):
             row=self._namespace(records,context)
             if (row is None or row[0]!=canonical(context).decode('ascii') or row[1]!=context['context_digest']
@@ -1484,7 +1555,8 @@ class HostnameParent:
         A lost acknowledgement leaves the namespace pending until explicit reconciliation.
         A pending enrollment issues no child capability, so a fence needs no address audit for it.
         A missing or conflicting namespace refuses."""
-        self.check();context=checked_context(context,PARENT_REFUSAL)
+        self.check()
+        context=checked_context(context,PARENT_REFUSAL)
         with self._controller() as records, records.transaction(readonly=True):
             row=self._namespace(records,context)
         if (row is None or row[0]!=canonical(context).decode('ascii') or row[1]!=context['context_digest']
@@ -1498,7 +1570,8 @@ class HostnameParent:
         from .hostname_egress_world import _directory
         from .network_observation_selection import publish_record
         self.check()
-        if not self.enrollment_enabled:raise ProviderDenied(PARENT_REFUSAL)
+        if not self.enrollment_enabled:
+            raise ProviderDenied(PARENT_REFUSAL)
         context=checked_context(context,PARENT_REFUSAL)
         expected=enrollment_configurations(context,capacity)
         with self._controller() as records,records.transaction(readonly=True):
@@ -1506,7 +1579,8 @@ class HostnameParent:
             if row is not None:
                 if self._configurations(records,context['context_digest'])!=expected:
                     raise ProviderDenied('Hostname generation configuration conflicts.')
-        if row is not None:return self.current_enrollment(context)
+        if row is not None:
+            return self.current_enrollment(context)
         directory=_directory(Path(self.world_root)/'generation-enrollment-requests')
         path=directory/(context['context_digest']+'.json')
         if os.path.lexists(path):
@@ -1519,7 +1593,8 @@ class HostnameParent:
 
     def retired_unenrolled_generation(self,context):
         """Read an exact retirement floor; absence alone grants no cleanup receipt."""
-        self.check();context=checked_context(context,PARENT_REFUSAL)
+        self.check()
+        context=checked_context(context,PARENT_REFUSAL)
         owner=context['owner']
         with self._controller() as records,records.transaction(readonly=True):
             rows=self._sql(records,'SELECT context,digest FROM hostname_state.supervisor WHERE store=? AND workspace=? AND generation=? LIMIT 2',
@@ -1539,7 +1614,8 @@ class HostnameParent:
         """Older absent generations of this context's workspace that still hold detail rows,
         oldest first (ADR 0229). A purge keeps the supervisor row, so without this test every
         boot purges every earlier generation again."""
-        self.check();context=checked_context(context,PARENT_REFUSAL)
+        self.check()
+        context=checked_context(context,PARENT_REFUSAL)
         owner=context['owner']
         with self._controller() as records,records.transaction(readonly=True):
             rows=self._sql(records,"SELECT context,digest FROM hostname_state.supervisor WHERE store=? AND workspace=? AND generation<? AND state='absent' AND ("+_HOLDS_DETAIL+") ORDER BY generation",
@@ -1559,7 +1635,8 @@ class HostnameParent:
         stay, so retirement observation and rollback checks read as before.
         The namespace-scoped write transaction locks the supervisor row against a restart.
         """
-        self.check();context=checked_context(context,PARENT_REFUSAL)
+        self.check()
+        context=checked_context(context,PARENT_REFUSAL)
         namespace=context['context_digest']
         scopes=tuple(namespace+':'+kind for kind in sorted(KINDS))
         records=self._records('state','supervisor',scope=namespace)
@@ -1571,7 +1648,8 @@ class HostnameParent:
                 marks=','.join('?'*len(scopes))
                 return sum(self._sql(records,'DELETE FROM hostname_state.'+table+' WHERE configuration IN ('+marks+')',scopes).rowcount
                            for table in DETAIL_TABLES)
-        finally:records.close()
+        finally:
+            records.close()
 
     def world_records(self,kind):
         if kind not in ('supervisor','policy','bindings'):
@@ -1609,11 +1687,15 @@ class HostnameParent:
         self._closed=True
         failure=None
         for records in tuple(self._open_records):
-            try:records.close()
+            try:
+                records.close()
             except BaseException as error:
-                if failure is None:failure=error
-                else:failure.add_note('Another hostname record close failed: '+type(error).__name__)
-        if failure is not None:raise failure
+                if failure is None:
+                    failure=error
+                else:
+                    failure.add_note('Another hostname record close failed: '+type(error).__name__)
+        if failure is not None:
+            raise failure
 
 
 # Composition of the protected factories of an edition's groups.
@@ -1685,13 +1767,17 @@ def selected_hostname_parent(profiles,*,world_root,enrollment_enabled=False,leas
         primary=sys.exc_info()[1]
         failures=[]
         for close in ((parent.close if parent is not None else lambda:None),resources.close,leases.close):
-            try:close()
-            except BaseException as error:failures.append(error)
+            try:
+                close()
+            except BaseException as error:
+                failures.append(error)
         if failures:
             if primary is not None:
-                for error in failures:primary.add_note('Hostname cleanup failed: '+type(error).__name__)
+                for error in failures:
+                    primary.add_note('Hostname cleanup failed: '+type(error).__name__)
             else:
-                for error in failures[1:]:failures[0].add_note('Another hostname cleanup failed: '+type(error).__name__)
+                for error in failures[1:]:
+                    failures[0].add_note('Another hostname cleanup failed: '+type(error).__name__)
                 raise failures[0]
 
 
@@ -1704,7 +1790,8 @@ class SupervisorJournal:
     def __init__(self,parent,context,*,serving=False):
         self.parent=parent
         self.context=checked_context(context,'Invalid selected hostname supervisor context.')
-        if serving:parent.current_enrollment(self.context)
+        if serving:
+            parent.current_enrollment(self.context)
         self.records=parent._records('state','supervisor',scope=self.context['context_digest'])
         try:
             with self.records.transaction(readonly=True):
@@ -1727,7 +1814,8 @@ class SupervisorJournal:
                 raise ProviderDenied('Selected hostname supervisor context changed.')
             changed=self.parent._sql(self.records,'UPDATE hostname_state.supervisor SET state=? WHERE store=? AND namespace=? AND digest=?',
                 (state,self.records._scope_value,self.context['context_digest'],self.context['context_digest'])).rowcount
-            if changed!=1:raise ProviderDenied('Selected hostname supervisor transition unconfirmed.')
+            if changed!=1:
+                raise ProviderDenied('Selected hostname supervisor transition unconfirmed.')
         self.state=state
 
     def close(self):self.records.close()
@@ -1739,8 +1827,10 @@ def recorded_mode(parent,workspace,generation):
     with parent._controller() as records,records.transaction(readonly=True):
         rows=parent._sql(records,'SELECT context,digest FROM hostname_state.supervisor WHERE store=? AND workspace=? AND generation=? LIMIT 2',
                          (records._scope_value,workspace,generation)).fetchall()
-    if not rows:return None
-    if len(rows)!=1:raise ProviderDenied('Conflicting selected hostname supervisor records.')
+    if not rows:
+        return None
+    if len(rows)!=1:
+        raise ProviderDenied('Conflicting selected hostname supervisor records.')
     context=checked_context(json.loads(rows[0][0]),'Invalid retained hostname supervisor context.')
     if (rows[0][0]!=canonical(context).decode('ascii') or rows[0][1]!=context['context_digest']
             or context['owner']['workspace']!=workspace or context['generation']!=generation):
@@ -1765,14 +1855,16 @@ def selected_child(selection,context,*,channel=None):
             if type(raw) is not str or len(raw.encode('utf-8'))>16384:
                 raise ValueError
             channel=json.loads(raw,object_pairs_hook=_pairs)
-            if canonical(channel).decode('ascii')!=raw:raise ValueError
+            if canonical(channel).decode('ascii')!=raw:
+                raise ValueError
         channel=checked_launch_channel(selection,channel)
     except (ValueError,TypeError,UnicodeError,KeyError,ProviderDenied):
         raise ProviderDenied('Complete protected hostname child channel required.') from None
     # The exec child owns these inherited descriptors. The parent keeps its
     # own independent descriptors and lifetime leases.
     with ExitStack() as descriptors:
-        for profile in channel['profiles'].values():descriptors.callback(os.close,profile['profile_fd'])
+        for profile in channel['profiles'].values():
+            descriptors.callback(os.close,profile['profile_fd'])
         with selected_hostname_parent(channel['profiles'],world_root=selection['world_root']) as parent:
             if (parent.bindings!=selection['bindings'] or parent.current_enrollment(context)!=selection['enrollment']):
                 raise ProviderDenied('Selected hostname child copy or enrollment conflicts.')

@@ -340,20 +340,193 @@ class KeyServiceCore:
         self.audit_current()
         return self._answer(req, uid)
 
-    def _answer(self, req, uid):
-        if req.get("action") == "ping" and uid == self.allowed_uid:
-            return True
-        action = req.get("action")
+    @staticmethod
+    def _checked_uuid_fields(req, fields, error_message):
+        values = {}
+        try:
+            for field in fields:
+                values[field] = str(UUID(req[field]))
+        except (KeyError, ValueError, TypeError, AttributeError):
+            raise ProviderDenied(error_message) from None
+        if any(values[field] != req[field] for field in fields):
+            raise ProviderDenied(error_message)
+        return values
+
+    def _search_key_authority(self, req, uid, action, handle, authority_request):
+        # ADR 0080: the authority names the exact handle it admits.
+        expected = {"action", "handle", "binding"}
+        authority_request["handle"] = handle
+        if action == "create":
+            expected.add("secret")
+        elif action == "resolve":
+            reason = req.get("reason")
+            if uid != self.allowed_uid:
+                raise ProviderDenied("Invalid search key operation.")
+            if reason == SEARCH_KEY_TEST_REASON:
+                # A key test the connector service runs for one administrator request.
+                expected |= {"reason", "request", "member"}
+                ids = self._checked_uuid_fields(req, ("request", "member"), "Invalid search key authority.")
+                authority_request.update(reason=reason, **ids)
+            elif reason == SEARCH_KEY_REASON:
+                expected |= {"reason", "dispatch", "subject"}
+                ids = self._checked_uuid_fields(req, ("dispatch", "subject"), "Invalid search key authority.")
+                authority_request.update(reason=reason, **ids)
+            else:
+                raise ProviderDenied("Invalid search key operation.")
+        if set(req) != expected:
+            raise ProviderDenied("Invalid search key operation.")
+
+    def _model_key_authority(self, req, action, authority_request):
+        expected = {"action", "handle", "binding"}
+        if action == "create":
+            expected.add("secret")
+        elif action == "resolve" and req.get("reason") in REGISTRY_KEY_REASONS:
+            # ADR 0076: the Models tab's Test reads the key to verify
+            # the model id; no dispatch, no round. ADR 0305: a dictation
+            # clip reads it the same way. The authority still admits only
+            # the tenant's current binding.
+            expected.add("reason")
+            authority_request.update(reason=req["reason"])
+        elif action == "resolve" and req.get("reason") == REVIEW_KEY_REASON:
+            # ADR 0045 amendment 2026-10-02: one admitted review.
+            expected |= set(REVIEW_ROUND_FIELDS)
+            if set(req) != expected:
+                raise ProviderDenied("Invalid model-provider key operation.")
+            authority_request.update(review_round_checked(req))
+        elif action == "resolve" and req.get("reason") == ADMIN_KEY_REASON:
+            expected |= set(ADMIN_ROUND_FIELDS)
+            if set(req) != expected:
+                raise ProviderDenied("Invalid model-provider key operation.")
+            authority_request.update(admin_round_checked(req))
+        elif action == "resolve":
+            expected |= {"dispatch", "generation", "request", "round", "reason"}
+            ids = self._checked_uuid_fields(req, ("dispatch", "request"), "Invalid model-provider key authority.")
+            if (type(req["generation"]) is not int or req["generation"] < 1
+                    or type(req["round"]) is not int or not 1 <= req["round"] <= MAX_ROUNDS
+                    or req["reason"] not in MODEL_KEY_REASONS):
+                raise ProviderDenied("Invalid model-provider key authority.")
+            authority_request.update(
+                dispatch=ids["dispatch"], generation=req["generation"],
+                request=ids["request"], round=req["round"], reason=req["reason"],
+            )
+        if set(req) != expected:
+            raise ProviderDenied("Invalid model-provider key operation.")
+
+    def _build_authority_request(self, req, uid, action, binding, handle, extension, effect_authority):
+        authority_request = {"operation": action, "binding": binding}
+        if extension is not None:
+            authority_request.update(extension.authority(binding, handle))
+        authority_request.update(effect_authority)
+        self._class_authority(req, action, authority_request)
+        if action not in ("create", "resolve", "retire"):
+            authority_request = self._further_action(action).request(self, req, binding)
+        if self.key_class == "delegated-token" and action == "resolve":
+            # The authority service checks the active dispatch for this subject; a subclass can read a token
+            # for a further intent (:meth:`_token_intent`).
+            intent = req.get("intent", "dispatch")
+            further = self._token_intent(req, intent)
+            authority_request["dispatch"] = req.get("dispatch")
+            authority_request["intent"] = intent
+            authority_request.update(further)
+        if self.key_class == "search-provider-key":
+            self._search_key_authority(req, uid, action, handle, authority_request)
+        if binding["class"] in PLUGIN_KEY_CLASSES:
+            # docs/editions.md: the closed request of a key class of an extension; none in the open edition.
+            plugin = PLUGIN_KEY_CLASSES[binding["class"]]
+            if getattr(plugin, 'AUTHORITY_HANDLE', True):
+                authority_request["handle"] = handle
+            authority_request.update(plugin.request_fields(req, action, uid, self._class_resolver(binding)))
+        elif self.key_class == "site-login":
+            authority_request["handle"] = handle
+            authority_request.update(site_login_request(req, binding, action, uid, self.allowed_uid))
+        if self.key_class == "model-provider-key":
+            self._model_key_authority(req, action, authority_request)
+        return authority_request
+
+    def _create_key(self, req, binding, handle, old, authority_request, authority, reservation):
+        if old is None:
+            secret = self._supplied_secret(req) if self.key_bytes is None else \
+                base64.b64encode(os.urandom(self.key_bytes)).decode()
+            try:
+                reservation.start()
+                ciphertext = self.kms.transform("encrypt", binding, handle, secret)
+            finally:
+                del secret
+            if self.authority(authority_request) != authority:
+                raise ProviderDenied("Authority changed.")
+            self._store_key(handle, binding, ciphertext)
+        return {"handle": handle, "binding": binding}, "created"
+
+    def _resolve_key(self, req, binding, handle, old, authority_request, authority, reservation):
+        reservation.start()
+        result = self.kms.transform("decrypt", binding, handle, old[1])
+        if not self._secret_length_valid(result):
+            raise ProviderDenied("Invalid resolved key.")
+        if binding["class"] == "site-login" and binding["field"] == "seed":
+            # ADR 0239: a seed never leaves the key service; only its current code does.
+            from .sign_in_seed_contract import SIGN_IN_REASON, matched_step, totp
+            try:
+                seed = base64.b64decode(result, validate=True)
+                if req.get("reason") == SIGN_IN_REASON:
+                    answer = {"step": matched_step(seed, req["code"], req["after"], time.time())}
+                else:
+                    code, remaining = totp(seed, time.time())
+                    answer = {"code": code, "remaining": remaining}
+            except ValueError:
+                raise ProviderDenied("Invalid resolved key.") from None
+            finally:
+                del result
+            result = answer
+        if not same_authority(self.authority(authority_request), authority):
+            raise ProviderDenied("Authority changed during unwrap.")
+        if self.audit({"action": "retired", "handle": handle}):
+            raise ProviderDenied("Handle retired during unwrap.")
+        return result, "unwrapped"
+
+    def _execute_key_action(self, req, action, binding, handle, old, retired,
+                            authority_request, authority, reservation, extension, event, guard):
+        if action == "create":
+            result, outcome = self._create_key(req, binding, handle, old, authority_request, authority, reservation)
+            return result, outcome, False
+        if old is None and action == 'retire' and self.retire_absent:
+            return {'retired': True}, 'retired', False
+        if old is None and not (action == 'retire' and extension is not None
+                                and extension.retires_unknown(authority_request)):
+            raise ProviderDenied("Unknown handle.")
+        if action not in ("resolve", "retire"):
+            result, outcome = self._further_action(action).effect(
+                self, req, binding, handle, old, authority_request, authority)
+            return result, outcome, False
+        if action == "retire":
+            after = None if extension is None else extension.retiring(
+                binding, handle, old, retired, authority_request, authority, event, guard)
+            # The audit sink receives the tombstone before the local projection.
+            reservation.start()
+            reservation.finish("retired", action=action, binding=binding, handle=handle)
+            self._retire_key(handle)
+            if after is not None:
+                after()
+            return None, "retired", True
+        result, outcome = self._resolve_key(req, binding, handle, old, authority_request, authority, reservation)
+        return result, outcome, False
+
+    def _reserve_request(self, req, uid, action):
         try:
             audit_handle = str(UUID(req.get("handle", "")))
         except (ValueError, TypeError, AttributeError):
             audit_handle = None
-        audit_metadata = {"caller_uid": uid,
-                          "action": action if action in ("create", "resolve", "retire", *self.FURTHER_ACTIONS,
-                                                         *self.EFFECTS)
-                          else "invalid",
-                          "handle": audit_handle}
-        reservation = self._reserve(req, uid, action, audit_metadata)
+        audit_metadata = {
+            "caller_uid": uid,
+            "action": action if action in ("create", "resolve", "retire", *self.FURTHER_ACTIONS, *self.EFFECTS) else "invalid",
+            "handle": audit_handle,
+        }
+        return self._reserve(req, uid, action, audit_metadata), audit_handle
+
+    def _answer(self, req, uid):
+        if req.get("action") == "ping" and uid == self.allowed_uid:
+            return True
+        action = req.get("action")
+        reservation, audit_handle = self._reserve_request(req, uid, action)
         event = reservation.event
         if action in self.EFFECTS and uid == self.allowed_uid:
             # A subclass effect closes its own reservation.
@@ -367,109 +540,10 @@ class KeyServiceCore:
             binding = binding_checked(req["binding"], self._effect_class(req, action) or self._binding_class(req))
             reservation.bound(binding)
             handle = str(UUID(req["handle"]))
-            authority_request = {"operation": action, "binding": binding}
             effect_fields, effect_authority = self._effect_fields(req, binding, action)
-            further = () if extension is None else extension.shape(action)
-            self._closed_shape(req, action, effect_fields, further)
-            if extension is not None:
-                authority_request.update(extension.authority(binding, handle))
-            authority_request.update(effect_authority)
-            self._class_authority(req, action, authority_request)
-            if action not in ("create", "resolve", "retire"):
-                authority_request = self._further_action(action).request(self, req, binding)
-            if self.key_class == "delegated-token" and action == "resolve":
-                # The authority service checks the active dispatch for this subject; a subclass can read a token
-                # for a further intent (:meth:`_token_intent`).
-                intent = req.get("intent", "dispatch")
-                further = self._token_intent(req, intent)
-                authority_request["dispatch"] = req.get("dispatch")
-                authority_request["intent"] = intent
-                authority_request.update(further)
-            if self.key_class == "search-provider-key":
-                # ADR 0080: the authority names the exact handle it admits.
-                expected = {"action", "handle", "binding"}
-                authority_request["handle"] = handle
-                if action == "create":
-                    expected.add("secret")
-                elif action == "resolve":
-                    reason = req.get("reason")
-                    if uid != self.allowed_uid:
-                        raise ProviderDenied("Invalid search key operation.")
-                    if reason == SEARCH_KEY_TEST_REASON:
-                        # A key test the connector service runs for one administrator request.
-                        expected |= {"reason", "request", "member"}
-                        try:
-                            request_id, member = str(UUID(req["request"])), str(UUID(req["member"]))
-                        except (KeyError, ValueError, TypeError, AttributeError):
-                            raise ProviderDenied("Invalid search key authority.") from None
-                        if request_id != req["request"] or member != req["member"]:
-                            raise ProviderDenied("Invalid search key authority.")
-                        authority_request.update(reason=reason, request=request_id, member=member)
-                    elif reason == SEARCH_KEY_REASON:
-                        expected |= {"reason", "dispatch", "subject"}
-                        try:
-                            dispatch, subject = str(UUID(req["dispatch"])), str(UUID(req["subject"]))
-                        except (KeyError, ValueError, TypeError, AttributeError):
-                            raise ProviderDenied("Invalid search key authority.") from None
-                        if dispatch != req["dispatch"] or subject != req["subject"]:
-                            raise ProviderDenied("Invalid search key authority.")
-                        authority_request.update(reason=reason, dispatch=dispatch, subject=subject)
-                    else:
-                        raise ProviderDenied("Invalid search key operation.")
-                if set(req) != expected:
-                    raise ProviderDenied("Invalid search key operation.")
-            if binding["class"] in PLUGIN_KEY_CLASSES:
-                # docs/editions.md: the closed request of a key class of an extension; none in the open edition.
-                plugin = PLUGIN_KEY_CLASSES[binding["class"]]
-                if getattr(plugin, 'AUTHORITY_HANDLE', True):
-                    authority_request["handle"] = handle
-                authority_request.update(plugin.request_fields(req, action, uid, self._class_resolver(binding)))
-            elif self.key_class == "site-login":
-                authority_request["handle"] = handle
-                authority_request.update(site_login_request(req, binding, action, uid, self.allowed_uid))
-            if self.key_class == "model-provider-key":
-                expected = {"action", "handle", "binding"}
-                if action == "create":
-                    expected.add("secret")
-                elif action == "resolve" and req.get("reason") in REGISTRY_KEY_REASONS:
-                    # ADR 0076: the Models tab's Test reads the key to verify
-                    # the model id; no dispatch, no round. ADR 0305: a dictation
-                    # clip reads it the same way. The authority still admits only
-                    # the tenant's current binding.
-                    expected.add("reason")
-                    authority_request.update(reason=req["reason"])
-                elif action == "resolve" and req.get("reason") == REVIEW_KEY_REASON:
-                    # ADR 0045 amendment 2026-10-02: one admitted review.
-                    expected |= set(REVIEW_ROUND_FIELDS)
-                    if set(req) != expected:
-                        raise ProviderDenied("Invalid model-provider key operation.")
-                    authority_request.update(review_round_checked(req))
-                elif action == "resolve" and req.get("reason") == ADMIN_KEY_REASON:
-                    expected |= set(ADMIN_ROUND_FIELDS)
-                    if set(req) != expected:
-                        raise ProviderDenied("Invalid model-provider key operation.")
-                    authority_request.update(admin_round_checked(req))
-                elif action == "resolve":
-                    expected |= {"dispatch", "generation", "request", "round", "reason"}
-                    try:
-                        dispatch = str(UUID(req["dispatch"]))
-                        request_id = str(UUID(req["request"]))
-                    except (KeyError, ValueError, TypeError, AttributeError):
-                        raise ProviderDenied("Invalid model-provider key authority.") from None
-                    if (dispatch != req["dispatch"] or request_id != req["request"]
-                            or type(req["generation"]) is not int or req["generation"] < 1
-                            or type(req["round"]) is not int or not 1 <= req["round"] <= MAX_ROUNDS
-                            or req["reason"] not in MODEL_KEY_REASONS):
-                        raise ProviderDenied("Invalid model-provider key authority.")
-                    authority_request.update(
-                        dispatch=dispatch,
-                        generation=req["generation"],
-                        request=request_id,
-                        round=req["round"],
-                        reason=req["reason"],
-                    )
-                if set(req) != expected:
-                    raise ProviderDenied("Invalid model-provider key operation.")
+            self._closed_shape(req, action, effect_fields, () if extension is None else extension.shape(action))
+            authority_request = self._build_authority_request(
+                req, uid, action, binding, handle, extension, effect_authority)
             authority = self.authority(authority_request)
             annotation = {"binding": binding, "authority": authority}
             if self.key_class == "model-provider-key" and action == "resolve":
@@ -478,71 +552,16 @@ class KeyServiceCore:
                     for field in (*REVIEW_ROUND_FIELDS, "task")
                     if field in authority_request
                 }
-            self.audit({"action": "annotate", "event": event,
-                        "metadata": annotation})
+            self.audit({"action": "annotate", "event": event, "metadata": annotation})
             old = self._key(handle)
             if old and old[0] != canonical(binding):
                 raise ProviderDenied("Wrong binding.")
             retired = self.audit({"action": "retired", "handle": handle}) or bool(old and old[2])
             if retired and action != "retire":
                 raise ProviderDenied("Retired handle.")
-            if action == "create":
-                if old is None:
-                    secret = self._supplied_secret(req) if self.key_bytes is None else \
-                        base64.b64encode(os.urandom(self.key_bytes)).decode()
-                    try:
-                        reservation.start()
-                        ciphertext = self.kms.transform("encrypt", binding, handle, secret)
-                    finally:
-                        del secret
-                    if self.authority(authority_request) != authority:
-                        raise ProviderDenied("Authority changed.")
-                    self._store_key(handle, binding, ciphertext)
-                result, outcome = {"handle": handle, "binding": binding}, "created"
-            elif old is None and action == 'retire' and self.retire_absent:
-                result,outcome={'retired':True},'retired'
-            elif old is None and not (action == 'retire' and extension is not None
-                                      and extension.retires_unknown(authority_request)):
-                raise ProviderDenied("Unknown handle.")
-            elif action not in ("resolve", "retire"):
-                result, outcome = self._further_action(action).effect(self, req, binding, handle, old,
-                                                                      authority_request, authority)
-            elif action == "retire":
-                after = None if extension is None else extension.retiring(
-                    binding, handle, old, retired, authority_request, authority, event, guard)
-                # The audit sink receives the tombstone before the local projection.
-                reservation.start()
-                reservation.finish("retired", action=action, binding=binding, handle=handle)
-                finished = True
-                self._retire_key(handle)
-                if after is not None:
-                    after()
-                result, outcome = None, "retired"
-            else:
-                reservation.start()
-                result = self.kms.transform("decrypt", binding, handle, old[1])
-                if not self._secret_length_valid(result):
-                    raise ProviderDenied("Invalid resolved key.")
-                if binding["class"] == "site-login" and binding["field"] == "seed":
-                    # ADR 0239: a seed never leaves the key service; only its current code does.
-                    from .sign_in_seed_contract import SIGN_IN_REASON, matched_step, totp
-                    try:
-                        seed = base64.b64decode(result, validate=True)
-                        if req.get("reason") == SIGN_IN_REASON:
-                            answer = {"step": matched_step(seed, req["code"], req["after"], time.time())}
-                        else:
-                            code, remaining = totp(seed, time.time())
-                            answer = {"code": code, "remaining": remaining}
-                    except ValueError:
-                        raise ProviderDenied("Invalid resolved key.") from None
-                    finally:
-                        del result
-                    result = answer
-                if not same_authority(self.authority(authority_request), authority):
-                    raise ProviderDenied("Authority changed during unwrap.")
-                if self.audit({"action": "retired", "handle": handle}):
-                    raise ProviderDenied("Handle retired during unwrap.")
-                outcome = "unwrapped"
+            result, outcome, finished = self._execute_key_action(
+                req, action, binding, handle, old, retired,
+                authority_request, authority, reservation, extension, event, guard)
             if not finished:
                 reservation.finish(outcome, action=action, binding=binding, handle=handle)
                 finished = True
