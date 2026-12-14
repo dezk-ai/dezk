@@ -13,6 +13,8 @@ export const MAX_STANDBY_STREAM_FRAMES = 160; // ~5.1 s rolling standby PCM mirr
 export const MAX_SINGLE_BREATH_REPLAY_FRAMES = 120; // leave headroom inside speech-stream's pre-handshake buffer
 export const COMMAND_WAIT_MS = 5000; // wait for a follow-up command after wake-only phrase
 export const WAKE_INIT_TIMEOUT_MS = 125000;
+export const WAKE_STALL_TIMEOUT_MS = 45000;
+export const WAKE_MAX_INIT_MS = 300000;
 export const WAKE_CHECK_TIMEOUT_MS = 8000;
 export const OWW_POST_WAKE_PRE_FRAMES = 5; // ~160 ms margin before wake-spot seq so rapid single-breath words are kept
 export const ENROLL_MIN_SPEECH_FRAMES = 7; // ~224 ms minimum spoken phrase
@@ -21,6 +23,7 @@ export const ENROLL_MAX_BURST_MS = 3500;
 export const ENROLL_TIMEOUT_MS = 60000;
 
 export type WakeEngineKind = 'hey_dezk' | 'custom' | 'asr';
+export type WakeLoadStage = '' | 'mic' | 'models';
 
 export type WakeDiagnostics = {
   audioState: string;
@@ -51,6 +54,8 @@ export type WakeOptions = {
   maxSeconds: number;
   /** Called once Moonshine wake-word assets have loaded (ok=false means unavailable). */
   onReady?: (ok: boolean) => void;
+  /** Called with loading stage and percentage (0..99) while audio capture or wake models initialize. */
+  onLoadProgress?: (stage: WakeLoadStage, percent: number | null) => void;
   /** Called when the AudioContext enters or leaves the suspended state. */
   onAudioState?: (suspended: boolean) => void;
   /** Called the instant the wake phrase confirms: play wake cue, cut read-aloud, switch UI to Listening. */

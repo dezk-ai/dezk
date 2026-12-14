@@ -33,14 +33,15 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         self.key_route = next(iter(self.part.REQUEST_HEADERS))
         async def asset(request):
             return web.Response(body=BUNDLE, content_type='text/javascript',
-                                headers={'Cache-Control': RELEASE_ASSET_CACHE})
+                                headers={'Cache-Control': RELEASE_ASSET_CACHE, 'Vary': 'Cookie'})
 
         async def missing(request):
             return web.Response(status=404, headers={'Cache-Control': RELEASE_ASSET_CACHE})
 
         async def page(request):
             return web.Response(text='private page', content_type='text/html',
-                                headers={'Cache-Control': RELEASE_ASSET_CACHE, 'Permissions-Policy': 'camera=()',
+                                headers={'Cache-Control': RELEASE_ASSET_CACHE, 'Vary': 'Cookie',
+                                         'Permissions-Policy': 'camera=()',
                                          'Cross-Origin-Opener-Policy': 'same-origin',
                                          'Cross-Origin-Resource-Policy': 'same-origin',
                                          'Clear-Site-Data': '"cache", "storage"'})
@@ -60,7 +61,7 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
                                 headers={'Cache-Control': RELEASE_ASSET_CACHE})
 
         async def uncached_static_asset(request):
-            return web.Response(body=BUNDLE, content_type='application/octet-stream')
+            return web.Response(body=BUNDLE, content_type='application/octet-stream', headers={'Vary': 'Cookie'})
 
         async def echo(request):
             return web.json_response({'authorization': request.headers.get('Authorization')})
@@ -100,6 +101,7 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual(response.headers['Cache-Control'], RELEASE_ASSET_CACHE)
         self.assertEqual(response.headers.get('Content-Encoding'), 'gzip')
+        self.assertNotIn('cookie', (response.headers.get('Vary') or '').lower())
         self.assertEqual(await response.read(), BUNDLE)
         self.assertEqual(response.headers['Strict-Transport-Security'], 'max-age=31536000')
         missing = await self.client.get('/desktop/vendor/missing.js')
@@ -138,6 +140,7 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
             '/web-assets/release-1/tenancy/app.js': (200, None, 'same-origin')})
         # CASA F6 and 6.6.1: the browser policies and the sign-out Clear-Site-Data that Django sets pass the edge.
         page = await self.client.get('/')
+        self.assertIn('cookie', (page.headers.get('Vary') or '').lower())
         self.assertEqual([page.headers.get(name) for name in (
             'Permissions-Policy', 'Cross-Origin-Opener-Policy', 'Cross-Origin-Resource-Policy', 'Clear-Site-Data')],
             ['camera=()', 'same-origin', 'same-origin', '"cache", "storage"'])
@@ -169,17 +172,20 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         self.assertEqual((static_bundle.status, static_bundle.headers['Cache-Control'],
                           static_bundle.headers.get('Content-Encoding'), len(await static_bundle.read())),
                          (200, RELEASE_ASSET_CACHE, 'gzip', len(BUNDLE)))
+        self.assertNotIn('cookie', (static_bundle.headers.get('Vary') or '').lower())
         static_model = await self.client.get('/static/tenancy/chat-assets/vad/silero_vad_v5.onnx',
                                              headers={'Accept-Encoding': 'gzip'})
         self.assertEqual((static_model.status, static_model.headers['Cache-Control'],
                           static_model.headers.get('Content-Encoding'), len(await static_model.read())),
                          (200, STATIC_MODEL_CACHE, 'gzip', len(BUNDLE)))
+        self.assertNotIn('cookie', (static_model.headers.get('Vary') or '').lower())
         bundle_hash = hashlib.sha256(BUNDLE).hexdigest()[:16]
         hashed_model = await self.client.get(f'/static/tenancy/chat-assets/vad/silero_vad_v5.onnx?m={bundle_hash}',
                                              headers={'Accept-Encoding': 'gzip'})
         self.assertEqual((hashed_model.status, hashed_model.headers['Cache-Control'],
                           hashed_model.headers.get('Content-Encoding'), len(await hashed_model.read())),
                          (200, RELEASE_ASSET_CACHE, 'gzip', len(BUNDLE)))
+        self.assertNotIn('cookie', (hashed_model.headers.get('Vary') or '').lower())
         head_model = await self.client.head(f'/static/tenancy/chat-assets/vad/silero_vad_v5.onnx?m={bundle_hash}')
         self.assertEqual((head_model.status, head_model.headers['Cache-Control']), (200, UNCACHED))
         wrong_hash = '0' * 16 if bundle_hash != '0' * 16 else '1' * 16
@@ -189,6 +195,7 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
             self.assertEqual((bad_model.status, bad_model.headers['Cache-Control'],
                               bad_model.headers.get('Content-Encoding'), len(await bad_model.read())),
                              (200, UNCACHED, 'gzip', len(BUNDLE)))
+            self.assertIn('cookie', (bad_model.headers.get('Vary') or '').lower())
         static_other = await self.client.get('/static/tenancy/other.js', headers={'Accept-Encoding': 'gzip'})
         self.assertEqual((static_other.status, static_other.headers['Cache-Control'],
                           static_other.headers.get('Content-Encoding')),

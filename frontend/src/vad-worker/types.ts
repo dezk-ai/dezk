@@ -36,8 +36,9 @@ export const OWW_DEBOUNCE_FRAMES = 2;
 export const OWW_COOLDOWN_FRAMES = 25; // 2.0 s cooldown after a neural wake trigger
 
 export type WakeEngineMode = 'hey_dezk' | 'custom' | 'asr';
+export type WakePreloadSpec = {needOww?: boolean; needHeyDezk?: boolean; needAsr?: boolean};
 
-export type InitMessage = {type: 'init'; baseUrl: string; fileHashes?: Record<string, string>};
+export type InitMessage = {type: 'init'; baseUrl: string; fileHashes?: Record<string, string>; preload?: WakePreloadSpec};
 export type ResetMessage = {type: 'reset'; sessionId: number};
 export type FrameMessage = {type: 'frame'; samples: Float32Array; seq?: number};
 export type CaptureStartMessage = {type: 'capture-start'; includePreRoll?: boolean; useWakeFrames?: boolean; afterSeq?: number};
@@ -85,6 +86,7 @@ export const ORT_SESSION_OPTIONS: ort.InferenceSession.SessionOptions = {
 
 const FILE_HASH_RE = /^[0-9a-f]{16}$/;
 let cachedWasmBinary: ArrayBuffer | null = null;
+let wasmPromise: Promise<ArrayBuffer> | null = null;
 
 /** Extract the content-hash query parameter from the worker script URL so fetched assets share the cache-busting version. */
 export function assetVersionQuery(): string {
@@ -109,7 +111,7 @@ export function configureOrtWasm(
   const url = (name: string) => assetUrl(prefix, name, fileHashes);
   ort.env.wasm.numThreads = 1;
   ort.env.wasm.proxy = false;
-  ort.env.wasm.initTimeout = 45000;
+  ort.env.wasm.initTimeout = 60000;
   ort.env.wasm.wasmPaths = {
     mjs: url('ort-wasm-simd-threaded.mjs'),
     wasm: url('ort-wasm-simd-threaded.wasm'),
@@ -117,12 +119,35 @@ export function configureOrtWasm(
   return {prefix, url};
 }
 
+/** Return whether ORT WASM binary has already been cached in memory for this worker. */
+export function hasCachedOrtWasm(): boolean {
+  return cachedWasmBinary !== null;
+}
+
 /** Pre-fetch the ORT WASM binary under an explicit AbortSignal so slow downloads are bounded and reused across sessions. */
-export async function ensureOrtWasm(wasmUrl: string, signal: AbortSignal): Promise<void> {
+export async function ensureOrtWasm(
+  wasmUrl: string,
+  signal: AbortSignal,
+  loadBytes?: () => Promise<Uint8Array>,
+): Promise<void> {
   if (!cachedWasmBinary) {
-    const response = await fetch(wasmUrl, {credentials: 'same-origin', signal});
-    if (!response.ok) throw new Error(`WASM HTTP ${response.status}`);
-    cachedWasmBinary = await response.arrayBuffer();
+    if (!wasmPromise) {
+      wasmPromise = (async () => {
+        if (loadBytes) {
+          const bytes = await loadBytes();
+          const copy = new ArrayBuffer(bytes.byteLength);
+          new Uint8Array(copy).set(bytes);
+          return copy;
+        }
+        const response = await fetch(wasmUrl, {credentials: 'same-origin', signal});
+        if (!response.ok) throw new Error(`WASM HTTP ${response.status}`);
+        return await response.arrayBuffer();
+      })().catch(err => {
+        wasmPromise = null;
+        throw err;
+      });
+    }
+    cachedWasmBinary = await wasmPromise;
   }
   ort.env.wasm.wasmBinary = cachedWasmBinary;
 }

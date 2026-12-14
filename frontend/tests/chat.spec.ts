@@ -2476,12 +2476,15 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
       postMessage(msg: any) {
         if (msg.type === 'init') {
           w.vadMessages.push('init');
-          w.initMeta.push({baseUrl: msg.baseUrl, fileHashes: msg.fileHashes});
+          w.initMeta.push({baseUrl: msg.baseUrl, fileHashes: msg.fileHashes, preload: msg.preload});
           if (w.deferWorkerReady) {
             queueMicrotask(() => this.onmessage?.({data: {type: 'alive'}}));
             w.flushWorkerReady = () => {
               w.deferWorkerReady = false;
               this.onmessage?.({data: {type: 'ready', neural: true}});
+            };
+            w.emitWorkerProgress = (loaded: number, total: number) => {
+              this.onmessage?.({data: {type: 'load-progress', loaded, total}});
             };
             return;
           }
@@ -2561,9 +2564,18 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('init'))).toBe(true);
   await page.clock.runFor(20_000);
   expect(await page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(false);
+  await page.evaluate(() => (window as any).emitWorkerProgress(50, 100));
+  await expect(status).toContainText('Loading wake word… 50%');
+  await page.clock.runFor(20_000);
+  await page.evaluate(() => (window as any).emitWorkerProgress(75, 100));
+  await page.clock.runFor(25_000);
+  expect(await page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(false);
   await page.evaluate(() => (window as any).flushWorkerReady());
   await expect(status).toContainText('Listening for "Hey Dezk"');
   await expect(page.locator('#voice-wake-off')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).initMeta.at(-1)?.preload)).toEqual({
+    needOww: true, needHeyDezk: true, needAsr: false,
+  });
   expect(await page.evaluate(() => (window as any).wakeInitCalls.at(-1))).toEqual({
     needOww: true, needHeyDezk: true, needAsr: false,
   });

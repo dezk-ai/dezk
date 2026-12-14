@@ -37,6 +37,7 @@ function startCaptureTickTimer(ctx: WakeMonitorContext): void {
 function handleWakeReady(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type: 'wake-ready'}>): void {
   const {state, options} = ctx;
   if (state.wakeInitTimer) { clearTimeout(state.wakeInitTimer); state.wakeInitTimer = 0; }
+  if (state.activeWorker) state.activeWorker.onProgress = null;
   if (!msg.ok) {
     if (!state.asrFallbackRequested && state.activeWorker && !state.closed) {
       state.asrFallbackRequested = true;

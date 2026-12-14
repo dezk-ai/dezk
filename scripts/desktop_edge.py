@@ -151,6 +151,27 @@ def _caller_concurrency_key(request, trusted_client_header) -> str | None:
     return 'i:' + client if client else None
 
 
+def _strip_cookie_vary(headers):
+    """Remove Cookie from Vary on public cacheable assets so shared caches do not split by session."""
+    raw_values = headers.getall('Vary', [])
+    if not raw_values:
+        return
+    kept = []
+    seen = set()
+    for raw in raw_values:
+        for token in raw.split(','):
+            name = token.strip()
+            if not name or name.lower() == 'cookie':
+                continue
+            lower = name.lower()
+            if lower not in seen:
+                seen.add(lower)
+                kept.append(name)
+    headers.popall('Vary', None)
+    if kept:
+        headers['Vary'] = ', '.join(kept)
+
+
 def log_edge_answer(request, status, layer, exception=None):
     """One line for each 5xx answer that the edge makes or passes on.
 
@@ -442,6 +463,17 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                             outgoing['Cache-Control'] = UNCACHED
                     else:
                         outgoing['Cache-Control'] = STATIC_MODEL_CACHE
+            public_cacheable = (
+                upstream.status == 200
+                and 'Set-Cookie' not in outgoing
+                and (
+                    (request.path.startswith('/web-assets/') and outgoing.get('Cache-Control') == RELEASE_ASSET_CACHE)
+                    or (request.path.startswith('/static/tenancy/chat-assets/')
+                        and outgoing.get('Cache-Control') in (RELEASE_ASSET_CACHE, STATIC_MODEL_CACHE))
+                )
+            )
+            if public_cacheable:
+                _strip_cookie_vary(outgoing)
             response = web.Response(status=upstream.status, headers=outgoing, body=content)
             if request.path.startswith(('/web-assets/', '/static/tenancy/chat-assets/')) and upstream.status == 200:
                 # Public code and voice model assets only, so compressing them reveals nothing secret.

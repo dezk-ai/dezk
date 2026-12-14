@@ -3,7 +3,7 @@ import {useEffect, useRef, useState} from 'react';
 import {holdReading, stopReading, wakeWordEnabled} from '../read-aloud';
 import {bargeInSupported, terminateVadWorker} from '../vad-worker-client';
 import {type BargeSession, startBargeMonitor} from '../voice-barge';
-import {type WakeSession, startWakeMonitor, wakeWordSupported} from '../voice-wake';
+import {type WakeLoadStage, type WakeSession, startWakeMonitor, wakeWordSupported} from '../voice-wake';
 import {playVoiceWakeCue} from './cues';
 import type {DictationUiState, MeterHandle, MicLatestCallbacks, MicRefs, RecordingActions} from './types';
 import {MAX_SECONDS, dictationState, setVoiceMode, setWakeStandby} from './state';
@@ -33,6 +33,8 @@ export function useWakeMonitor(params: {
 }) {
   const {available, disabled, voiceSpeaking, turnRunning, phase, refs, actions} = params;
   const [wakeLoading, setWakeLoading] = useState(false);
+  const [wakeStage, setWakeStage] = useState<WakeLoadStage>('');
+  const [wakeProgress, setWakeProgress] = useState<number | null>(null);
   const [wakeSuspended, setWakeSuspended] = useState(false);
   const restoredWake = useRef(false);
   const {mode, wakeActive, wakeAllowed} = dictationState;
@@ -45,6 +47,8 @@ export function useWakeMonitor(params: {
     if (dictationState.activeWakeSession === session) dictationState.activeWakeSession = null;
     session.cancel(terminate);
     setWakeLoading(false);
+    setWakeStage('');
+    setWakeProgress(null);
     setWakeSuspended(false);
     if (!wasCapturing) return;
     refs.listening.current = false; refs.drop.current = false;
@@ -59,7 +63,7 @@ export function useWakeMonitor(params: {
       if (!dictationState.mode && !dictationState.wakeActive && !document.hidden && wakeWordEnabled()) {
         setWakeStandby(true, '', false);
       }
-    }, 1500);
+    }, 250);
     return () => window.clearTimeout(timer);
   }, [available, wakeAllowed]);
 
@@ -83,10 +87,21 @@ export function useWakeMonitor(params: {
     if (refs.barge.current) actions.cancelBarge();
     if (refs.wake.current) return;
     setWakeLoading(true);
+    setWakeStage('');
+    setWakeProgress(null);
     setWakeSuspended(false);
     const session = startWakeMonitor({
       maxSeconds: MAX_SECONDS,
-      onReady: ok => { if (refs.wake.current === session) setWakeLoading(!ok); },
+      onLoadProgress: (stage, percent) => {
+        if (refs.wake.current !== session) return;
+        setWakeStage(stage);
+        setWakeProgress(percent);
+      },
+      onReady: ok => {
+        if (refs.wake.current !== session) return;
+        setWakeLoading(!ok);
+        if (ok) { setWakeStage(''); setWakeProgress(null); }
+      },
       onAudioState: suspended => { if (refs.wake.current === session) setWakeSuspended(suspended); },
       onWake: () => {
         if (refs.wake.current !== session) return;
@@ -116,6 +131,8 @@ export function useWakeMonitor(params: {
         refs.wake.current = null;
         if (dictationState.activeWakeSession === session) dictationState.activeWakeSession = null;
         setWakeLoading(false);
+        setWakeStage('');
+        setWakeProgress(null);
         setWakeSuspended(false);
         refs.listening.current = false;
         holdReading(false);
@@ -128,6 +145,8 @@ export function useWakeMonitor(params: {
         refs.wake.current = null;
         if (dictationState.activeWakeSession === session) dictationState.activeWakeSession = null;
         setWakeLoading(false);
+        setWakeStage('');
+        setWakeProgress(null);
         setWakeSuspended(false);
         refs.listening.current = false;
         holdReading(false);
@@ -141,6 +160,8 @@ export function useWakeMonitor(params: {
         refs.wake.current = null;
         if (dictationState.activeWakeSession === session) dictationState.activeWakeSession = null;
         setWakeLoading(false);
+        setWakeStage('');
+        setWakeProgress(null);
         setWakeSuspended(false);
         refs.listening.current = false;
         holdReading(false);
@@ -152,7 +173,7 @@ export function useWakeMonitor(params: {
     dictationState.activeWakeSession = session;
   }, [wakeActive, wakeAllowed, available, mode, voiceSpeaking, turnRunning, disabled, phase]);
 
-  return {wakeLoading, wakeSuspended, cancelWake};
+  return {wakeLoading, wakeStage, wakeProgress, wakeSuspended, cancelWake};
 }
 
 export function useBargeMonitor(params: {

@@ -1,4 +1,5 @@
 import * as ort from 'onnxruntime-web/wasm';
+import {type AssetLoader, fetchBytesWithStallTimeout} from './asset-loader';
 import {
   CUSTOM_WAKE_THRESHOLD,
   EMBEDDING_DIM,
@@ -85,44 +86,53 @@ export async function initOwwModels(
   signal: AbortSignal,
   loadHeyDezk: boolean,
   wasmReady: Promise<void> = Promise.resolve(),
+  loader?: AssetLoader,
 ): Promise<void> {
-  if (!oww.mel || !oww.emb) {
+  const needBackbone = !oww.mel || !oww.emb;
+  const needClf = loadHeyDezk && !oww.heyDezk;
+  if (!needBackbone && !needClf) return;
+
+  const takeBytes = (name: string) => (loader
+    ? loader.take(url, name, signal)
+    : fetchBytesWithStallTimeout(url(name), 0, undefined, signal));
+
+  // Fetch all required OWW models in one wave before awaiting WASM/session init.
+  const melPromise = needBackbone ? takeBytes('melspectrogram.onnx') : null;
+  const embPromise = needBackbone ? takeBytes('embedding_model.onnx') : null;
+  const clfPromise = needClf ? takeBytes('hey_dezk.onnx') : null;
+
+  if (melPromise && embPromise) {
     let nextMel: ort.InferenceSession | null = null;
     let nextEmb: ort.InferenceSession | null = null;
     try {
-      const [melRes, embRes] = await Promise.all([
-        fetch(url('melspectrogram.onnx'), {credentials: 'same-origin', signal}),
-        fetch(url('embedding_model.onnx'), {credentials: 'same-origin', signal}),
-      ]);
-      if (melRes.ok && embRes.ok) {
-        const [melBytes, embBytes] = await Promise.all([melRes.arrayBuffer(), embRes.arrayBuffer()]);
-        await wasmReady;
-        nextMel = await ort.InferenceSession.create(new Uint8Array(melBytes), ORT_SESSION_OPTIONS);
-        nextEmb = await ort.InferenceSession.create(new Uint8Array(embBytes), ORT_SESSION_OPTIONS);
-        await releaseOrtSession(oww.mel);
-        await releaseOrtSession(oww.emb);
-        oww.mel = nextMel;
-        oww.emb = nextEmb;
-      }
+      const [melBytes, embBytes] = await Promise.all([melPromise, embPromise]);
+      await wasmReady;
+      nextMel = await ort.InferenceSession.create(melBytes, ORT_SESSION_OPTIONS);
+      nextEmb = await ort.InferenceSession.create(embBytes, ORT_SESSION_OPTIONS);
+      await releaseOrtSession(oww.mel);
+      await releaseOrtSession(oww.emb);
+      oww.mel = nextMel;
+      oww.emb = nextEmb;
     } catch {
       await releaseOrtSession(nextMel);
       await releaseOrtSession(nextEmb);
+      void clfPromise?.catch(() => {});
+      return;
     }
   }
-  if (loadHeyDezk && oww.mel && oww.emb && !oww.heyDezk) {
+  if (clfPromise && oww.mel && oww.emb && !oww.heyDezk) {
     let nextClf: ort.InferenceSession | null = null;
     try {
-      const clfRes = await fetch(url('hey_dezk.onnx'), {credentials: 'same-origin', signal});
-      if (clfRes.ok) {
-        const clfBytes = await clfRes.arrayBuffer();
-        await wasmReady;
-        nextClf = await ort.InferenceSession.create(new Uint8Array(clfBytes), ORT_SESSION_OPTIONS);
-        await releaseOrtSession(oww.heyDezk);
-        oww.heyDezk = nextClf;
-      }
+      const clfBytes = await clfPromise;
+      await wasmReady;
+      nextClf = await ort.InferenceSession.create(clfBytes, ORT_SESSION_OPTIONS);
+      await releaseOrtSession(oww.heyDezk);
+      oww.heyDezk = nextClf;
     } catch {
       await releaseOrtSession(nextClf);
     }
+  } else {
+    void clfPromise?.catch(() => {});
   }
 }
 

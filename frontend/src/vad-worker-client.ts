@@ -1,6 +1,7 @@
 /* Shared Silero VAD Web Worker lifecycle, asset URL helpers, and AudioContext resume utility (ADR 0305, ADR 0312). */
 
 import {chatAsset} from './markdown-document';
+import type {WakePreloadSpec} from './vad-worker/types';
 
 declare const __VAD_WORKER__: string;
 declare const __VAD_WORKLET__: string;
@@ -9,10 +10,13 @@ declare const __VAD_FILE_HASHES__: Record<string, string>;
 
 const WORKER_BOOT_TIMEOUT_MS = 15000;
 const WORKER_INIT_TIMEOUT_MS = 60000;
+const WORKER_STALL_TIMEOUT_MS = 45000;
+const WORKER_MAX_INIT_MS = 300000;
 const WAKE_MODEL_LOAD_TIMEOUT_MS = 125000;
 
 export type WorkerOut =
   | {type: 'alive'}
+  | {type: 'load-progress'; loaded: number; total: number}
   | {type: 'ready'; neural: boolean}
   | {type: 'prob'; p: number; rms: number; neural: boolean; sessionId?: number; seq?: number}
   | {type: 'wav'; buffer: ArrayBuffer; seconds: number; sessionId?: number}
@@ -35,6 +39,7 @@ export type WorkerHandle = {
   /** true once Moonshine Tiny ASR is loaded in the worker. */
   asrReady: boolean;
   onMessage: ((msg: WorkerOut) => void) | null;
+  onProgress: ((loaded: number, total: number) => void) | null;
   /** Called if the worker fails after it was ready, so a monitor using it can stop and release the microphone. */
   onFatal: (() => void) | null;
   clearTimeout: () => void;
@@ -44,14 +49,31 @@ let sharedWorker: WorkerHandle | null = null;
 let wakeLoadPromise: Promise<boolean> | null = null;
 let resolveWakeLoad: ((ok: boolean) => void) | null = null;
 let wakeLoadTimer = 0;
+let wakeLoadStartedAt = 0;
+let wakeLoadDeadline = 0;
+let wakeLoadLastLoaded = -1;
 let nextSessionId = 0;
 
 function settleWakeLoad(ok: boolean) {
   if (wakeLoadTimer) { window.clearTimeout(wakeLoadTimer); wakeLoadTimer = 0; }
+  wakeLoadStartedAt = 0;
+  wakeLoadDeadline = 0;
+  wakeLoadLastLoaded = -1;
   const resolve = resolveWakeLoad;
   resolveWakeLoad = null;
   if (!ok) wakeLoadPromise = null;
   resolve?.(ok);
+}
+
+function extendWakeLoadTimer(loaded: number) {
+  if (!resolveWakeLoad || loaded <= wakeLoadLastLoaded) return;
+  wakeLoadLastLoaded = loaded;
+  const now = Date.now();
+  const capped = Math.min(wakeLoadStartedAt + WORKER_MAX_INIT_MS, now + WORKER_STALL_TIMEOUT_MS);
+  if (capped <= wakeLoadDeadline) return;
+  wakeLoadDeadline = capped;
+  if (wakeLoadTimer) window.clearTimeout(wakeLoadTimer);
+  wakeLoadTimer = window.setTimeout(() => settleWakeLoad(false), Math.max(0, wakeLoadDeadline - now));
 }
 
 export function nextVadSessionId(): number { return ++nextSessionId; }
@@ -133,6 +155,9 @@ export function ensureWakeModelLoaded(): Promise<boolean> {
     if (handle.asrReady) return true;
     return await new Promise<boolean>(resolve => {
       resolveWakeLoad = resolve;
+      wakeLoadStartedAt = Date.now();
+      wakeLoadDeadline = wakeLoadStartedAt + WAKE_MODEL_LOAD_TIMEOUT_MS;
+      wakeLoadLastLoaded = -1;
       wakeLoadTimer = window.setTimeout(() => settleWakeLoad(false), WAKE_MODEL_LOAD_TIMEOUT_MS);
       handle.worker.postMessage({
         type: 'wake-init',
@@ -148,7 +173,7 @@ export function ensureWakeModelLoaded(): Promise<boolean> {
   return promise;
 }
 
-export function ensureVadWorker(): WorkerHandle | null {
+export function ensureVadWorker(preload?: WakePreloadSpec): WorkerHandle | null {
   if (sharedWorker) return sharedWorker;
   if (typeof Worker === 'undefined') return null;
   let worker: Worker;
@@ -165,11 +190,16 @@ export function ensureVadWorker(): WorkerHandle | null {
     heyDezkReady: false,
     asrReady: false,
     onMessage: null,
+    onProgress: null,
     onFatal: null,
     clearTimeout: () => {},
   };
   handle.ready = new Promise<boolean | null>(resolve => {
     let settled = false;
+    let alive = false;
+    const initStartedAt = Date.now();
+    let initDeadline = initStartedAt + WORKER_BOOT_TIMEOUT_MS;
+    let initLastLoaded = -1;
     const done = (ok: boolean | null) => { if (!settled) { settled = true; resolve(ok); } };
     // A worker that hangs during init, fails to load, or crashes is terminated and dropped so
     // the monitor releases the microphone instead of queuing frames behind a stuck init.
@@ -182,7 +212,7 @@ export function ensureVadWorker(): WorkerHandle | null {
       try { worker.terminate(); } catch { /* ignore */ }
       done(null);
       const fatal = handle.onFatal;
-      handle.onMessage = handle.onFatal = null;
+      handle.onMessage = handle.onProgress = handle.onFatal = null;
       fatal?.();
     };
     timeout = window.setTimeout(fail, WORKER_BOOT_TIMEOUT_MS);
@@ -191,9 +221,27 @@ export function ensureVadWorker(): WorkerHandle | null {
       if (!msg) return;
       if (msg.type === 'alive') {
         if (!settled) {
+          alive = true;
           clearInitTimeout();
-          timeout = window.setTimeout(fail, WORKER_INIT_TIMEOUT_MS);
+          initDeadline = Math.max(initDeadline, Date.now() + WORKER_INIT_TIMEOUT_MS);
+          timeout = window.setTimeout(fail, Math.max(0, initDeadline - Date.now()));
         }
+        return;
+      }
+      if (msg.type === 'load-progress') {
+        if (!settled && alive && msg.loaded > initLastLoaded) {
+          initLastLoaded = msg.loaded;
+          const now = Date.now();
+          const capped = Math.min(initStartedAt + WORKER_MAX_INIT_MS, now + WORKER_STALL_TIMEOUT_MS);
+          if (capped > initDeadline) {
+            initDeadline = capped;
+            clearInitTimeout();
+            timeout = window.setTimeout(fail, Math.max(0, initDeadline - now));
+          }
+        }
+        if (sharedWorker === handle) extendWakeLoadTimer(msg.loaded);
+        handle.onProgress?.(msg.loaded, msg.total);
+        handle.onMessage?.(msg);
         return;
       }
       if (msg.type === 'ready') {
@@ -213,7 +261,12 @@ export function ensureVadWorker(): WorkerHandle | null {
       handle.onMessage?.(msg);
     };
     worker.onerror = fail;
-    worker.postMessage({type: 'init', baseUrl: vadDirUrl(), fileHashes: vadFileHashes()});
+    worker.postMessage({
+      type: 'init',
+      baseUrl: vadDirUrl(),
+      fileHashes: vadFileHashes(),
+      ...(preload ? {preload} : {}),
+    });
   });
   sharedWorker = handle;
   return handle;
@@ -227,7 +280,7 @@ export function terminateVadWorker() {
   settleWakeLoad(false);
   wakeLoadPromise = null;
   current.clearTimeout();
-  current.onMessage = current.onFatal = null;
+  current.onMessage = current.onProgress = current.onFatal = null;
   try { current.worker.terminate(); } catch { /* ignore */ }
 }
 
