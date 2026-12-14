@@ -283,14 +283,22 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-2'));
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-1'));
   await expect(page.locator('.chat-listen-online').first()).toHaveText('online voice');
-  // Chrome on Linux lists Google Deutsch first. The Account list puts the browser language (en-US) first, then
-  // English of other regions, then the rest in the browser's order.
+  // Chrome on Linux lists Google Deutsch first (and marks it default) with no local English voice. Browser-language
+  // matching must pick Google US English over foreign-language default Google Deutsch, and the Account list puts the
+  // browser language (en-US) first, then English of other regions, then the rest in the browser's order.
   await page.evaluate(() => { const w = window as any;
     w.voices.splice(0, w.voices.length, ...[['Google Deutsch', 'de-DE'], ['Google US English', 'en-US'], ['Google UK English Male', 'en-GB'],
-      ['Google español', 'es-ES'], ['Local US', 'en-US']].map(([name, lang]) => ({name, lang, localService: name.startsWith('Local'),
+      ['Google español', 'es-ES']].map(([name, lang]) => ({name, lang, localService: false,
       default: name === 'Google Deutsch', voiceURI: name})));
+    const root = document.createElement('div'); root.id = 'test-ra-online-default'; document.body.append(root);
+    w.PlatformChatView.mountReadAloudSettings(root); });
+  await expect(page.locator('#read-aloud-voice')).toContainText('Google US English');
+  await page.evaluate(() => { const w = window as any;
+    document.getElementById('test-ra-online-default')?.remove();
+    w.voices.push({name: 'Local US', lang: 'en-US', localService: true, default: false, voiceURI: 'Local US'});
     const root = document.createElement('div'); document.body.append(root); w.PlatformChatView.mountReadAloudSettings(root); });
   // React renders the settings after mountReadAloudSettings returns, so the check waits for the voice picker.
+  await expect(page.locator('#read-aloud-voice')).toContainText('Local US');
   await page.locator('#read-aloud-voice').click();
   const voiceList = page.getByRole('listbox', {name: 'Voice'});
   await expect(voiceList.locator('.model-select-option-name')).toHaveText(['Google US English',

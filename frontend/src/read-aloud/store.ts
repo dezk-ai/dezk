@@ -123,27 +123,33 @@ export function offeredVoices(): SpeechSynthesisVoice[] {
 /* The voices in the order of the Account list: those of the browser language first, then those of the same language
  * in another region, then the rest; each group keeps the browser's order. */
 export function listedVoices(voices: SpeechSynthesisVoice[], language = typeof navigator !== 'undefined' ? navigator.language : 'en') {
-  const lang = (language || 'en').toLowerCase(), primary = lang.split('-')[0];
+  const lang = (language || 'en').toLowerCase().replace('_', '-'), primary = lang.split('-')[0];
   const rank = (voice: SpeechSynthesisVoice) => {
-    const tag = voice.lang.toLowerCase().replace('_', '-');
+    const tag = (voice.lang || '').toLowerCase().replace('_', '-');
     return tag === lang ? 0 : tag.split('-')[0] === primary ? 1 : 2;
   };
   return voices.map((voice, index) => ({voice, index})).sort((a, b) => rank(a.voice) - rank(b.voice) || a.index - b.index)
     .map(item => item.voice);
 }
 
-/* The default voice: a local voice in the browser language; else the browser default voice; else a voice in that
- * language; else the first voice offered. */
+/* The default voice: a local voice in the browser language (exact locale, then same primary language); else an online
+ * voice in the browser language (exact locale first, preferring the browser default when it matches that language);
+ * else the browser default voice; else the first voice offered. */
 export function defaultVoice(voices: SpeechSynthesisVoice[], language = typeof navigator !== 'undefined' ? navigator.language : 'en') {
-  const lang = (language || 'en').toLowerCase(), primary = lang.split('-')[0];
+  const lang = (language || 'en').toLowerCase().replace('_', '-'), primary = lang.split('-')[0];
   const speaks = (voice: SpeechSynthesisVoice, exact: boolean) => {
-    const tag = voice.lang.toLowerCase().replace('_', '-');
+    const tag = (voice.lang || '').toLowerCase().replace('_', '-');
     return exact ? tag === lang : tag.split('-')[0] === primary;
   };
-  return voices.find(voice => voice.localService && speaks(voice, true))
+  return voices.find(voice => voice.localService && voice.default && speaks(voice, true))
+    || voices.find(voice => voice.localService && speaks(voice, true))
+    || voices.find(voice => voice.localService && voice.default && speaks(voice, false))
     || voices.find(voice => voice.localService && speaks(voice, false))
-    || voices.find(voice => voice.default)
+    || voices.find(voice => voice.default && speaks(voice, true))
+    || voices.find(voice => speaks(voice, true))
+    || voices.find(voice => voice.default && speaks(voice, false))
     || voices.find(voice => speaks(voice, false))
+    || voices.find(voice => voice.default)
     || voices[0] || null;
 }
 
