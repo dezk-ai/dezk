@@ -72,7 +72,8 @@ class FollowThroughTests(ModelBrokerV2Fixture):
         self.assertEqual(len(transport.calls), 2)
         round1_ctx = transport.calls[0][0]['context']
         round2_ctx = transport.calls[1][0]['context']
-        self.assertEqual(round1_ctx['instructions'], round2_ctx['instructions'])
+        self.assertEqual(round1_ctx['instructions'].replace('round 1 of 8.', 'round 2 of 8.'),
+                         round2_ctx['instructions'])
         from .connector_completion import SPOKEN_NOTE
         steering_msg = round2_ctx['messages'][-2]
         self.assertEqual(steering_msg['role'], 'user')

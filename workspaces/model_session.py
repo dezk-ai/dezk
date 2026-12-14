@@ -36,6 +36,22 @@ def _compaction_checked(value, prefix):
     return len(prefix['messages']) == 2 * len(value['turns']) + 1 + (2 if value['summary'] else 0)
 
 
+def _steering_checked(value):
+    from .conversations import MESSAGE_LIMIT, bounded_text
+    if type(value) is not list or not 1 <= len(value) <= ConversationStore.MAX_STEERING_NOTES:
+        return False
+    for index, item in enumerate(value):
+        if (not isinstance(item, dict) or not {'sequence', 'text'} <= set(item) <= {'sequence', 'text', 'spoken'}
+                or item['sequence'] != index or type(item['sequence']) is not int
+                or ('spoken' in item and item['spoken'] is not True)):
+            return False
+        try:
+            bounded_text(item['text'], MESSAGE_LIMIT)
+        except ProviderDenied:
+            return False
+    return True
+
+
 def _carried_checked(value):
     """Host-observed tool calls, each followed by its result, within the carried bound."""
     from .conversation_compaction import CARRIED_BYTES
@@ -186,7 +202,7 @@ class ModelSession:
             {'base_cursor', 'prefix'} if whole else set())
         optional = {'bot', 'plugins', 'preload_tools', 'preload_hint_issues', 'attachments', 'host_clock',
                     'sovereignty', 'guest_hub_skills', 'skill_index', 'host_notes', 'agent_roster',
-                    'agent_roster_more', 'scheduled_turn'} | ({'earlier_tools', 'compaction', 'carried'} if whole else set())
+                    'agent_roster_more', 'scheduled_turn', 'steering'} | ({'earlier_tools', 'compaction', 'carried'} if whole else set())
         added = set(value) - optional - fields if isinstance(value, dict) else set()
         answers = None
         if added:
@@ -214,6 +230,7 @@ class ModelSession:
                 or 'guest_hub_skills' in value and value['guest_hub_skills'] is not True
                 or 'host_notes' in value and value['host_notes'] is not True
                 or 'scheduled_turn' in value and value['scheduled_turn'] is not True
+                or 'steering' in value and not _steering_checked(value['steering'])
                 or whole and (type(value['base_cursor']) is not int
                               or not 1 <= value['base_cursor'] < 2 ** 63)
                 or type(value['generation']) is not int
