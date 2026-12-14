@@ -245,7 +245,12 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         if request['action'] == 'steer':
             turn = next(row for row in self.messages if row['message'] == request['message'])
             if turn['outcome'] != 'incomplete':
-                raise ProviderDenied('Turn already ended.')
+                # What the edge gets across the service RPC: the fixed text and the closed code, never the
+                # store's own text, which this fake once raised, so the test passed while staging answered 404.
+                from .denials import diagnostic
+                ended = ProviderDenied('Host service denied the operation.')
+                ended.diagnostic = diagnostic('turn-ended')
+                raise ended
             notes = turn.setdefault('steering', [])
             seq = len(notes)
             notes.append({'sequence': seq, 'text': request['text'],
