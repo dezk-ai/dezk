@@ -31,6 +31,7 @@ import {
 } from './read-aloud/store';
 import {speechText} from './read-aloud/text';
 import {ProviderVoiceTestButton, SpeedSlider, VoicePicker, VoiceTestButton} from './read-aloud/voice-picker';
+import {voiceDisplayName} from './voice-templates';
 
 export {
   PART_CHARS,
@@ -149,7 +150,7 @@ export function ReadAloudSettings() {
       <SpeedSlider value={rate} onChange={next => setReadRate(next)}/></div>;
   // Slice 2: when the company voice offers multiple styles (for example OpenAI), let each member pick their own.
   if (readAloudState.provider) {
-    const formatVoice = (name: string) => name ? name[0].toUpperCase() + name.slice(1) : name;
+    const formatVoice = voiceDisplayName;
     const selectedStyle = providerVoiceOverride();
     const choices = providerVoiceChoices();
     const defaultStyle = defaultProviderVoice();

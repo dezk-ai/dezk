@@ -377,6 +377,13 @@ class BootstrapTests(TestCase):
             response = dictation(True, str(keys['openai'].pk), 'https://api.groq.com/openai/v1', 'whisper-large-v3')
             self.assertEqual((response.status_code, response.json()['base_url']), (200, 'https://api.groq.com/openai/v1'))
             self.assertEqual(voice()['streaming_dictation'], False)
+            # Deepgram Nova enables streaming dictation with an openai-compatible key; ElevenLabs Scribe stays batch.
+            dg = dictation(True, str(keys['openai'].pk), 'https://api.deepgram.com', 'nova-3')
+            self.assertEqual((dg.status_code, dg.json()['base_url'], voice()['streaming_dictation']),
+                             (200, 'https://api.deepgram.com', True))
+            el = dictation(True, str(keys['openai'].pk), 'https://api.elevenlabs.io', 'scribe_v2')
+            self.assertEqual((el.status_code, el.json()['base_url'], voice()['streaming_dictation']),
+                             (200, 'https://api.elevenlabs.io', False))
             response = dictation(True, str(keys['openai-api'].pk), 'https://ignored.example.com', 'gpt-4o-mini-transcribe')
             self.assertEqual((response.status_code, response.json()['base_url'], response.json()['working']),
                              (200, OPENAI_API_BASE, True))
@@ -698,6 +705,20 @@ class BootstrapTests(TestCase):
         for bad_preview in ({'preview': False}, {'preview': True, 'text': 'Say this.'},
                             {'preview': True, 'voice': 'marin'}):
             self.assertEqual(speak(body=bad_preview).status_code, 400)
+        # ElevenLabs & Deepgram company voices expose their curated member voice allowlists and friendly preview text.
+        el_voice = company_voice(True, str(keys['openai'].pk), 'https://api.elevenlabs.io',
+                                 'eleven_flash_v2_5', '21m00Tcm4TlvDq8ikWAM')
+        self.assertEqual((el_voice.status_code, 'EXAVITQu4vr4xnSDxMaL' in voice()['voice_choices']), (200, True))
+        answers.append(lambda request: {'outcome': 'succeeded', 'audio': audio})
+        self.assertEqual(speak(body={'preview': True, 'voice': '21m00Tcm4TlvDq8ikWAM'}).status_code, 200)
+        self.assertEqual(called.call_args.args[0]['text'], 'Hello, this is Rachel.')
+        dg_voice = company_voice(True, str(keys['openai'].pk), 'https://api.deepgram.com',
+                                 'aura-2', 'aura-2-thalia-en')
+        self.assertEqual((dg_voice.status_code, 'aura-2-apollo-en' in voice()['voice_choices']), (200, True))
+        answers.append(lambda request: {'outcome': 'succeeded', 'audio': audio})
+        self.assertEqual(speak(body={'preview': True, 'voice': 'aura-2-thalia-en'}).status_code, 200)
+        self.assertEqual(called.call_args.args[0]['text'], 'Hello, this is Thalia.')
+        self.assertEqual(company_voice(True, str(keys['openai-api'].pk), '').status_code, 200)
         # A failure class answers a plain sentence; the allowance counts estimated spoken seconds and gives them back
         # when no provider call took place.
         records.clear()

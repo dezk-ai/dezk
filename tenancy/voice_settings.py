@@ -174,7 +174,8 @@ def shell(member):
             'dictation': dictation_on,
             'provider_voice': voice_ep is not None,
             'voice_name': voice_ep['voice'] if voice_ep is not None else '',
-            'voice_choices': voice_choices_for(voice_ep['provider'], voice_ep['model'], voice_ep['voice'])
+            'voice_choices': voice_choices_for(voice_ep['provider'], voice_ep['model'], voice_ep['voice'],
+                                               base_url=voice_ep['base_url'])
             if voice_ep is not None else [],
             'wake_word': bool(dictation_on and (row is None or row.wake_word)),
             'streaming_dictation': bool(dictation_on and supports_streaming(endpoint))}
@@ -202,7 +203,8 @@ def snapshot(member):
             'voice_base_url': row.voice_base_url if row else '', 'voice_model': row.voice_model if row else '',
             'voice_name': row.voice_name if row else '',
             'voice_working': voice_ep is not None,
-            'voice_choices': voice_choices_for(voice_ep['provider'], voice_ep['model'], voice_ep['voice'])
+            'voice_choices': voice_choices_for(voice_ep['provider'], voice_ep['model'], voice_ep['voice'],
+                                               base_url=voice_ep['base_url'])
             if voice_ep is not None else [],
             'suggested_voice_models': dict(VOICE_MODELS), 'suggested_voice': SUGGESTED_VOICE,
             # ADR 0312: always-on local wake-word standby, allowed by default when dictation is on.
@@ -558,7 +560,8 @@ def speech_speak(request):
         body = json.loads(request.read(16 * 1024 + 1) or b'{}')
     except ValueError:
         body = None
-    allowed_voices = voice_choices_for(endpoint['provider'], endpoint['model'], endpoint['voice'])
+    allowed_voices = voice_choices_for(endpoint['provider'], endpoint['model'], endpoint['voice'],
+                                       base_url=endpoint['base_url'])
     chosen_voice = endpoint['voice']
     try:
         if not isinstance(body, dict):
@@ -632,7 +635,7 @@ def speech_stream_session(request):
     session for `/chat/speech/stream`. Never exposed to browsers (scripts/desktop_edge.py blocks it)."""
     from django.core import signing
     from django.http import Http404
-    from workspaces.speech_stream import MAX_STREAM_SECONDS, supports_streaming
+    from workspaces.speech_stream import MAX_STREAM_SECONDS, stream_dialect, supports_streaming
     from . import audit_sink
     from .views import selected
     if request.headers.get(EDGE_SPEECH_HEADER) != '1':
@@ -692,7 +695,7 @@ def speech_stream_session(request):
                            'e': endpoint['base_url'], 'mo': endpoint['model'],
                            'kv': endpoint['key']['key_version']}, salt='speech-stream')
     return JsonResponse({'client_secret': answer['client_secret'], 'expires_at': answer['expires_at'],
-                         'model': endpoint['model'], 'token': token})
+                         'dialect': stream_dialect(endpoint), 'model': endpoint['model'], 'token': token})
 
 
 @never_cache

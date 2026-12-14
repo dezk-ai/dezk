@@ -1824,6 +1824,17 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(page.getByLabel('Speech model')).toHaveValue('gpt-4o-mini-tts');
   await expect(page.getByLabel('Speech model').locator('option')).toHaveCount(4);
   await expect(page.locator('#voice-output-voice')).toHaveCount(0);
+  // ElevenLabs and Deepgram presets use an OpenAI-compatible key with fixed URLs and curated voices.
+  await expect(providerField.locator('option')).toHaveCount(5);
+  await page.getByLabel('Voice provider').selectOption('elevenlabs');
+  await expect(page.getByLabel('Speech model')).toHaveValue('eleven_flash_v2_5');
+  await expect(readAloudRow.locator('#voice-output-destination')).toHaveText('Reply text goes to https://api.elevenlabs.io.');
+  await expect(page.locator('#voice-output-voice')).toHaveCount(0);
+  await page.getByLabel('Voice provider').selectOption('deepgram');
+  await expect(page.getByLabel('Speech model')).toHaveValue('aura-2');
+  await expect(readAloudRow.locator('#voice-output-destination')).toHaveText('Reply text goes to https://api.deepgram.com.');
+  await expect(page.locator('#voice-output-voice')).toHaveCount(0);
+  await page.getByLabel('Voice provider').selectOption('openai');
   // "Other model…" lets admins enter a newly released OpenAI model ID.
   await page.locator('#voice-output-model').selectOption('');
   await expect(page.locator('#voice-output-model-custom')).toBeVisible();
@@ -1861,9 +1872,17 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(wakePolicyRow.locator('.connector-status')).toHaveText('Off');
   expect(saves[6]).toEqual({wake_word: false});
   // The member's Auto-read checkbox sits before its words on one row.
-  await page.evaluate(() => { const drawer = document.createElement('section'); drawer.className = 'drawer wide'; drawer.id = 'account';
+  await page.evaluate(() => {
+    const drawer = document.createElement('section'); drawer.className = 'drawer wide'; drawer.id = 'account';
     const root = document.createElement('div'); drawer.append(root); document.body.prepend(drawer);
-    (window as any).PlatformChatView.mountReadAloudSettings(root); });
+    (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-1', true, '21m00Tcm4TlvDq8ikWAM',
+      ['EXAVITQu4vr4xnSDxMaL', '21m00Tcm4TlvDq8ikWAM', 'aura-2-thalia-en']);
+    (window as any).PlatformChatView.mountReadAloudSettings(root);
+  });
+  await expect(page.locator('#read-aloud-provider-voice option')).toHaveText(['Default (Rachel)', 'Sarah', 'Rachel', 'Thalia']);
+  await page.evaluate(() => {
+    (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-1', false, '', []);
+  });
   const auto = page.getByRole('checkbox', {name: /Auto-read replies/});
   const [check, label] = [(await auto.boundingBox())!, (await page.locator('#read-aloud-auto + span').boundingBox())!];
   expect([check.x + check.width <= label.x, Math.abs(check.y - label.y) < 12]).toEqual([true, true]);
@@ -2802,7 +2821,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const w = window as any;
     w.workletPort?.onmessage?.({data: new Float32Array(512).fill(0.1)});
     w.streamSockets[0].onmessage({data: JSON.stringify({type: 'committed', item_id: 's1'})});
-    w.streamSockets[0].onmessage({data: JSON.stringify({type: 'delta', item_id: 's1', text: 'Check my inbox'})});
+    w.streamSockets[0].onmessage({data: JSON.stringify({type: 'delta', item_id: 's1', text: 'Check my', replace: true})});
+    w.streamSockets[0].onmessage({data: JSON.stringify({type: 'delta', item_id: 's1', text: 'Check my inbox', replace: true})});
   });
   expect(await page.evaluate(() => (window as any).streamSentBinary)).toBe(768 * 2); // 512 @ 16 kHz -> 768 @ 24 kHz PCM16
   await expect(status).toContainText('Listening (live) · “Check my inbox”');

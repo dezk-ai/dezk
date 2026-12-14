@@ -10,7 +10,9 @@ import {type ReactNode, useEffect, useId, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ConnectorRow, type Status} from './connector-row';
 import {syncReadAloudCompany, type BrowserVoices} from './read-aloud';
-import {VOICE_OUTPUT_PROVIDERS, VOICE_PROVIDERS, voiceProviderOf, voicesForOutputModel} from './voice-templates';
+import {
+  VOICE_OUTPUT_PROVIDERS, VOICE_PROVIDERS, voiceOutputProviderOf, voiceProviderOf, voicesForOutputModel,
+} from './voice-templates';
 
 type KeyChoice = {id: string; name: string; provider: 'openai-api' | 'openai'; kind: string};
 export type VoiceSnapshot = {browser_voices: BrowserVoices; browser_voice_choices: {value: BrowserVoices; label: string; help: string}[];
@@ -226,7 +228,7 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
 
   const savedKey = data.keys.find(item => item.id === data.voice_key);
   const initialProvider = data.voice_key || data.voice_base_url
-    ? (savedKey?.provider === 'openai-api' ? 'openai' : 'own')
+    ? voiceOutputProviderOf(savedKey?.provider, data.voice_base_url)
     : VOICE_OUTPUT_PROVIDERS[0].id;
   const [providerId, setProviderId] = useState(initialProvider);
   const provider = VOICE_OUTPUT_PROVIDERS.find(item => item.id === providerId) || VOICE_OUTPUT_PROVIDERS[0];

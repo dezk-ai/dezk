@@ -17,7 +17,7 @@ import ssl
 import threading
 import time
 import uuid
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from .errors import ProviderDenied
 from .model_endpoint import EndpointInvalid, key_reference_checked, normalized_base_url, openai_api_path
@@ -30,9 +30,26 @@ MAX_ANSWER_BYTES = 256 * 1024
 MAX_TEXT_CHARS = 16384
 # Under the endpoint's path prefix, as for its models: /v1/audio/transcriptions, or /openai/v1/... for Groq.
 SUFFIX = 'audio/transcriptions'
+ELEVENLABS_API_BASE = 'https://api.elevenlabs.io'
+ELEVENLABS_STT_PATH = '/v1/speech-to-text'
+DEEPGRAM_API_BASE = 'https://api.deepgram.com'
+DEEPGRAM_STT_PATH = '/v1/listen'
 # The recorder containers that the browser sends, with the file name the provider reads the format from.
 CONTAINERS = {'webm': ('audio/webm', 'clip.webm'), 'mp4': ('audio/mp4', 'clip.mp4'), 'wav': ('audio/wav', 'clip.wav')}
 PROVIDERS = ('openai-api', 'openai')
+
+
+def speech_dialect(endpoint):
+    """Protocol dialect for a configured speech endpoint dict (`'openai'`, `'elevenlabs'`, `'deepgram'`, or `'openai-compatible'`)."""
+    provider = endpoint.get('provider')
+    if provider == 'openai-api':
+        return 'openai'
+    base_url = endpoint.get('base_url', '')
+    if base_url == ELEVENLABS_API_BASE:
+        return 'elevenlabs'
+    if base_url == DEEPGRAM_API_BASE:
+        return 'deepgram'
+    return 'openai-compatible'
 FAILURES = ('timeout', 'unreachable', 'tls-refused', 'key-refused', 'refused', 'provider-error', 'malformed',
             'key-unavailable', 'busy')
 # The registry answers turns' model lookups on a small pool; clips use at most this many of its workers at once.
@@ -97,11 +114,16 @@ def request_checked(request):
     return endpoint_checked(request['endpoint']), clip, request['container'], language
 
 
-def form(model, clip, container, language):
-    """The multipart body and its content type: the model, the language when given, and the clip."""
+def form(model, clip, container, language, *, model_field='model', language_field='language',
+         response_format='json'):
+    """The multipart body and its content type: the model, the optional language, and the clip."""
     boundary = uuid.uuid4().hex
     kind, name = CONTAINERS[container]
-    fields = [('model', model), ('response_format', 'json')] + ([('language', language)] if language else [])
+    fields = [(model_field, model)]
+    if response_format is not None:
+        fields.append(('response_format', response_format))
+    if language:
+        fields.append((language_field, language))
     body = b''.join(f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"\r\n\r\n{value}\r\n'.encode()
                     for field, value in fields)
     body += (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
@@ -113,17 +135,51 @@ def failure(kind):
     return {'outcome': 'failed', 'failure': kind}
 
 
+def _extract_deepgram_transcript(parsed):
+    if not isinstance(parsed, dict):
+        return None
+    results = parsed.get('results')
+    if not isinstance(results, dict):
+        return None
+    channels = results.get('channels')
+    if not isinstance(channels, list) or not channels or not isinstance(channels[0], dict):
+        return None
+    alternatives = channels[0].get('alternatives')
+    if not isinstance(alternatives, list) or not alternatives or not isinstance(alternatives[0], dict):
+        return None
+    text = alternatives[0].get('transcript')
+    return text if type(text) is str else None
+
+
 def transcribe(endpoint, clip, container, language, credential, *, deadline=DEADLINE_SECONDS, connection=None):
     """Send one clip and answer ``{'outcome': 'succeeded', 'text': ...}`` or ``{'outcome': 'failed', 'failure':
     <one of FAILURES>}``. Nothing the provider sent is carried out except the text."""
-    body, kind = form(endpoint['model'], clip, container, language)
-    answer = exchange(endpoint, SUFFIX, body, kind, 'application/json', credential, MAX_ANSWER_BYTES,
-                      deadline=deadline, connection=connection)
+    dialect = speech_dialect(endpoint)
+    if dialect == 'elevenlabs':
+        body, kind = form(endpoint['model'], clip, container, language,
+                          model_field='model_id', language_field='language_code', response_format=None)
+        answer = exchange(endpoint, SUFFIX, body, kind, 'application/json', credential, MAX_ANSWER_BYTES,
+                          deadline=deadline, connection=connection,
+                          auth_header=('xi-api-key', credential), path=ELEVENLABS_STT_PATH)
+    elif dialect == 'deepgram':
+        kind, _ = CONTAINERS[container]
+        dg_path = f'{DEEPGRAM_STT_PATH}?model={quote(endpoint["model"], safe="")}&smart_format=true'
+        if language:
+            dg_path += f'&language={quote(language, safe="")}'
+        answer = exchange(endpoint, SUFFIX, clip, kind, 'application/json', credential, MAX_ANSWER_BYTES,
+                          deadline=deadline, connection=connection,
+                          auth_header=('Authorization', 'Token ' + credential), path=dg_path)
+    else:
+        body, kind = form(endpoint['model'], clip, container, language)
+        answer = exchange(endpoint, SUFFIX, body, kind, 'application/json', credential, MAX_ANSWER_BYTES,
+                          deadline=deadline, connection=connection)
     del credential
     if 'failure' in answer:
         return answer
     try:
-        text = json.loads(answer['data']).get('text')
+        parsed = json.loads(answer['data'])
+        text = _extract_deepgram_transcript(parsed) if dialect == 'deepgram' else (
+            parsed.get('text') if isinstance(parsed, dict) else None)
     except (ValueError, AttributeError):
         return failure('malformed')
     if type(text) is not str or len(text) > MAX_TEXT_CHARS:
@@ -131,13 +187,17 @@ def transcribe(endpoint, clip, container, language, credential, *, deadline=DEAD
     return {'outcome': 'succeeded', 'text': text.strip()}
 
 
-def exchange(endpoint, suffix, body, kind, accept, credential, limit, *, deadline=DEADLINE_SECONDS, connection=None):
-    """One ``POST`` of ``body`` to ``suffix`` under the endpoint's path prefix, with one deadline for the whole
-    exchange. Answers ``{'data': <the 200 answer, at most limit bytes>}`` or a failure (:func:`failure`). The speech
-    output of ADR 0305 slice 2 (``speech_output``) sends its text through the same exchange."""
+def exchange(endpoint, suffix, body, kind, accept, credential, limit, *, deadline=DEADLINE_SECONDS, connection=None,
+             auth_header=None, path=None):
+    """One ``POST`` of ``body`` to ``suffix`` under the endpoint's path prefix (or explicit ``path``), with one
+    deadline for the whole exchange. Answers ``{'data': <the 200 answer, at most limit bytes>}`` or a failure
+    (:func:`failure`). The speech output of ADR 0305 slice 2 (``speech_output``) sends its text through the same
+    exchange."""
     if not isinstance(credential, str) or not credential or len(credential) > 4096 or any(
             ord(c) < 33 or ord(c) > 126 for c in credential):
         return failure('key-unavailable')
+    header_name, header_value = ('Authorization', 'Bearer ' + credential) if auth_header is None else auth_header
+    request_path = openai_api_path(endpoint['base_url'], suffix) if path is None else path
     parts = urlsplit(endpoint['base_url'])
     https = parts.scheme == 'https'
     port = parts.port or (443 if https else 80)
@@ -166,8 +226,8 @@ def exchange(endpoint, suffix, body, kind, accept, credential, limit, *, deadlin
     watchdog.daemon = True
     watchdog.start()
     try:
-        connection.request('POST', openai_api_path(endpoint['base_url'], suffix), body,
-                           {'Authorization': 'Bearer ' + credential, 'Content-Type': kind, 'Accept': accept})
+        connection.request('POST', request_path, body,
+                           {header_name: header_value, 'Content-Type': kind, 'Accept': accept})
         owned['sock'] = connection.sock
         if connection.sock is not None:
             connection.sock.settimeout(remaining())
@@ -184,7 +244,7 @@ def exchange(endpoint, suffix, body, kind, accept, credential, limit, *, deadlin
     finally:
         watchdog.cancel()
         connection.close()
-        del credential
+        del credential, header_value
     if response.status in (401, 403):
         return failure('key-refused')
     if 400 <= response.status < 500:

@@ -15,9 +15,11 @@ import binascii
 import json
 import math
 import re
+from urllib.parse import quote
 
 from .errors import ProviderDenied
-from .speech_transcription import DEADLINE_SECONDS, FAILURES, endpoint_checked, exchange, failure
+from .speech_transcription import (DEADLINE_SECONDS, DEEPGRAM_API_BASE, ELEVENLABS_API_BASE, FAILURES,
+                                   endpoint_checked, exchange, failure, speech_dialect)
 
 # One part of a reply's speech text. A short part starts the audio soon; the browser asks for the next part while
 # this one plays. OpenAI accepts at most 4096 characters, and a part stays far below that.
@@ -47,23 +49,85 @@ SUGGESTED_VOICE = 'alloy'
 OPENAI_LEGACY_VOICES = ('alloy', 'ash', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer')
 OPENAI_MINI_TTS_VOICES = ('alloy', 'ash', 'ballad', 'cedar', 'coral', 'echo', 'fable',
                           'marin', 'nova', 'onyx', 'sage', 'shimmer', 'verse')
+ELEVENLABS_VOICES = (
+    ('EXAVITQu4vr4xnSDxMaL', 'Sarah'),
+    ('21m00Tcm4TlvDq8ikWAM', 'Rachel'),
+    ('Xb7hH8MSUJpSbSDYk0k2', 'Alice'),
+    ('JBFqnCBsd6RMkjVDRZzb', 'George'),
+    ('TX3LPaxmHKxFdv7VOQHJ', 'Liam'),
+    ('nPczCjzI2devNBz1zQrb', 'Brian'),
+    ('pNInz6obpgDQGcFmaJgB', 'Adam'),
+    ('ErXwobaYiN019PkySvjV', 'Antoni'),
+)
+DEEPGRAM_AURA2_VOICES = (
+    ('aura-2-thalia-en', 'Thalia'),
+    ('aura-2-apollo-en', 'Apollo'),
+    ('aura-2-andromeda-en', 'Andromeda'),
+    ('aura-2-arcas-en', 'Arcas'),
+    ('aura-2-aries-en', 'Aries'),
+    ('aura-2-asteria-en', 'Asteria'),
+    ('aura-2-athena-en', 'Athena'),
+    ('aura-2-draco-en', 'Draco'),
+    ('aura-2-helena-en', 'Helena'),
+    ('aura-2-hyperion-en', 'Hyperion'),
+    ('aura-2-luna-en', 'Luna'),
+    ('aura-2-orion-en', 'Orion'),
+    ('aura-2-zeus-en', 'Zeus'),
+)
+DEEPGRAM_AURA1_VOICES = (
+    ('aura-asteria-en', 'Asteria'),
+    ('aura-luna-en', 'Luna'),
+    ('aura-stella-en', 'Stella'),
+    ('aura-athena-en', 'Athena'),
+    ('aura-hera-en', 'Hera'),
+    ('aura-orion-en', 'Orion'),
+    ('aura-arcas-en', 'Arcas'),
+    ('aura-perseus-en', 'Perseus'),
+    ('aura-angus-en', 'Angus'),
+    ('aura-orpheus-en', 'Orpheus'),
+    ('aura-helios-en', 'Helios'),
+    ('aura-zeus-en', 'Zeus'),
+)
+_VOICE_LABELS = dict((*ELEVENLABS_VOICES, *DEEPGRAM_AURA2_VOICES, *DEEPGRAM_AURA1_VOICES))
 VOICE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\Z')
 
 
-def voice_choices_for(provider, model, default_voice=''):
-    """Voices a member may choose for a company's configured provider and model.
+def _with_default(base, default_voice):
+    choices = list(base)
+    if default_voice and default_voice not in choices:
+        choices.append(default_voice)
+    return choices
 
-    Named OpenAI endpoints expose the model's supported built-in voices (plus the admin's default voice if custom);
-    self-hosted OpenAI-compatible endpoints expose only the admin's configured default voice because the host cannot
-    know what voice IDs the external server supports."""
+
+def voice_choices_for(provider, model, default_voice='', *, base_url=''):
+    """Voices a member may choose for a company's configured provider, URL, and model.
+
+    Named endpoints (OpenAI, ElevenLabs, Deepgram) expose the model's curated built-in voices (plus the admin's
+    default voice if custom); generic self-hosted OpenAI-compatible endpoints expose only the admin's default voice."""
     if provider == 'openai-api':
         model_name = (model or '').strip().lower()
         base = OPENAI_LEGACY_VOICES if model_name in ('tts-1', 'tts-1-hd') else OPENAI_MINI_TTS_VOICES
-        choices = list(base)
-        if default_voice and default_voice not in choices:
-            choices.append(default_voice)
-        return choices
+        return _with_default(base, default_voice)
+    if base_url == ELEVENLABS_API_BASE:
+        return _with_default((vid for vid, _ in ELEVENLABS_VOICES), default_voice)
+    if base_url == DEEPGRAM_API_BASE:
+        table = DEEPGRAM_AURA1_VOICES if (model or '').strip().lower() == 'aura-1' else DEEPGRAM_AURA2_VOICES
+        return _with_default((vid for vid, _ in table), default_voice)
     return [default_voice] if default_voice else []
+
+
+def voice_label(voice):
+    """Human-readable display name for a provider voice ID, or ``''`` for an opaque custom ID."""
+    clean = voice_checked(voice)
+    if clean in _VOICE_LABELS:
+        return _VOICE_LABELS[clean]
+    deepgram = re.fullmatch(r'aura-(?:2-)?([a-z]+)-[a-z]{2}', clean)
+    if deepgram:
+        name = deepgram.group(1)
+        return name[0].upper() + name[1:]
+    if len(clean) >= 16 and re.fullmatch(r'[A-Za-z0-9]+', clean) and any(c.isdigit() for c in clean):
+        return ''
+    return clean[0].upper() + clean[1:]
 
 _FENCE_OPEN = re.compile(r'^(\s*)(`{3,}|~{3,})([^`]*)$')
 _FENCE_CLOSE = re.compile(r'^\s*(`{3,}|~{3,})\s*$')
@@ -483,9 +547,8 @@ def voice_checked(value):
 
 def preview_text(voice):
     """Fixed harmless sample sentence for the Account › Read aloud Test voice button (ADR 0305)."""
-    clean = voice_checked(voice)
-    label = clean[0].upper() + clean[1:]
-    return f'Hello, this is {label}.'
+    label = voice_label(voice)
+    return f'Hello, this is {label}.' if label else 'Hello, this is your selected voice.'
 
 
 def request_checked(request):
@@ -507,9 +570,23 @@ def speak(endpoint, text, voice, credential, *, deadline=DEADLINE_SECONDS, conne
     """Send one part of speech text and answer ``{'outcome': 'succeeded', 'audio': <MP3 as base64>}`` or
     ``{'outcome': 'failed', 'failure': <one of FAILURES>}``. Nothing the provider sent is carried out except the
     audio, and only MP3 audio is taken."""
-    body = json.dumps({'model': endpoint['model'], 'input': text, 'voice': voice, 'response_format': 'mp3'}).encode()
-    answer = exchange(endpoint, SUFFIX, body, 'application/json', AUDIO_TYPE, credential, MAX_AUDIO_BYTES,
-                      deadline=deadline, connection=connection)
+    dialect = speech_dialect(endpoint)
+    if dialect == 'elevenlabs':
+        body = json.dumps({'text': text, 'model_id': endpoint['model']}).encode()
+        path = f'/v1/text-to-speech/{quote(voice, safe="")}?output_format=mp3_44100_128'
+        answer = exchange(endpoint, SUFFIX, body, 'application/json', AUDIO_TYPE, credential, MAX_AUDIO_BYTES,
+                          deadline=deadline, connection=connection,
+                          auth_header=('xi-api-key', credential), path=path)
+    elif dialect == 'deepgram':
+        body = json.dumps({'text': text}).encode()
+        path = f'/v1/speak?model={quote(voice, safe="")}&encoding=mp3'
+        answer = exchange(endpoint, SUFFIX, body, 'application/json', AUDIO_TYPE, credential, MAX_AUDIO_BYTES,
+                          deadline=deadline, connection=connection,
+                          auth_header=('Authorization', 'Token ' + credential), path=path)
+    else:
+        body = json.dumps({'model': endpoint['model'], 'input': text, 'voice': voice, 'response_format': 'mp3'}).encode()
+        answer = exchange(endpoint, SUFFIX, body, 'application/json', AUDIO_TYPE, credential, MAX_AUDIO_BYTES,
+                          deadline=deadline, connection=connection)
     del credential
     if 'failure' in answer:
         return answer
