@@ -270,6 +270,7 @@ function CompanyVoice({data, busy, list, save, notice}: {data: VoiceSnapshot; bu
     : data.voice_working ? {text: `On · ${saved?.name ?? 'key'} · ${data.voice_model} · ${data.voice_name}`, tone: 'ok'}
     : {text: 'On, but cannot work now', tone: 'warn'};
   const formatVoice = (name: string) => name ? name[0].toUpperCase() + name.slice(1) : name;
+  const usingBrowserVoices = !data.provider_voice || !data.voice_working;
   return <ConnectorRow id="voice-provider-voice" list={list} name="Company voice" glyph="V" status={status}>
     <p className="muted small">Listen and Auto-read replies can use your company's speech provider instead of browser voices.
       Dezk sends the text of each reply that a member listens to, to the endpoint below with your company's key, and keeps no audio.
@@ -317,9 +318,9 @@ function CompanyVoice({data, busy, list, save, notice}: {data: VoiceSnapshot; bu
     </fieldset>
     {data.provider_voice && !data.voice_working && <p className="model-choice-warning" id="voice-provider-state">The company voice cannot work now:
       the key has no current version, or company security does not permit its server. Members use browser voices meanwhile.</p>}
-    {!data.provider_voice && data.browser_voices === 'off' && <p className="model-choice-warning" id="voice-browser-unavailable">
+    {usingBrowserVoices && data.browser_voices === 'off' && <p className="model-choice-warning" id="voice-browser-unavailable">
       Browser voices are off in Read aloud below, so replies will not be spoken until you allow browser voices or turn on the company voice.</p>}
-    {!data.provider_voice && data.browser_voices !== 'off' && browserVoiceCount === 0 && <p className="model-choice-warning" id="voice-browser-unavailable">
+    {usingBrowserVoices && data.browser_voices !== 'off' && browserVoiceCount === 0 && <p className="model-choice-warning" id="voice-browser-unavailable">
       This browser currently has no {data.browser_voices === 'local_only' ? 'local ' : ''}speech voices installed (common on Linux Chrome), so browser read-aloud will be silent here.
       Install OS speech voices, allow online voices below, or turn on the company voice.</p>}
     {notice}

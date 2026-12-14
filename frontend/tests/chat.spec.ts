@@ -340,10 +340,6 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
     const w = window as any;
     w.speechFails = ''; w.reads = [];
     w.PlatformChatView.setReadAloudCompany('off', 'member-1', true, 'alloy', ['alloy', 'nova', 'shimmer']);
-    const box = document.createElement('div');
-    box.id = 'test-provider-voice-settings';
-    document.body.append(box);
-    w.PlatformChatView.mountReadAloudSettings(box);
   });
   await expect(page.locator('#read-aloud-provider-voice')).toHaveValue('');
   await page.locator('#read-aloud-provider-voice').selectOption('shimmer');
@@ -353,7 +349,6 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   await company.click();
   await expect(company).toHaveText('Listen');
   await page.evaluate(() => {
-    document.getElementById('test-provider-voice-settings')?.remove();
     localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true}));
     (window as any).PlatformChatView.setReadAloudCompany('off', 'member-1', true);
   });
