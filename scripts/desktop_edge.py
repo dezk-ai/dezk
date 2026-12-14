@@ -122,6 +122,33 @@ UPSTREAM_RETRY_SECONDS = '2'
 STREAMING = 'desktop_edge.streaming'
 # A request attribute: Django's error handler made the upstream answer.
 HANDLED = 'desktop_edge.handled'
+# Application guard, not a network rate limit or security boundary: bound concurrent
+# upstream requests per caller so one burst cannot saturate the WSGI worker pool.
+MAX_CONCURRENT_PER_CALLER = 8
+CALLER_LIMIT_RETRY_SECONDS = '1'
+CALLER_LIMIT_TEXT = 'Too many parallel requests. Wait a moment and try again.'
+STATIC_CONCURRENCY_EXEMPT = ('/static/', '/web-assets/', '/desktop/vendor/')
+CONCURRENCY_EXEMPT_PATHS = frozenset({'/accounts/login/', '/accounts/logout/'})
+
+
+def _caller_concurrency_key(request, trusted_client_header) -> str | None:
+    """Content-free per-caller key for the in-flight concurrency guard (not a principal)."""
+    # Match Django's cookie parser by keeping the last non-empty sessionid value.
+    # Arbitrary forged sessionid values map to fresh keys because this is an application guard,
+    # not a security boundary.
+    session_token = ''
+    for part in request.headers.get('Cookie', '').split(';'):
+        name, sep, value = part.strip().partition('=')
+        if sep and name.strip() == 'sessionid':
+            token = value.strip()
+            if token:
+                session_token = token
+    if session_token:
+        return 's:' + hashlib.sha256(session_token.encode('utf-8')).hexdigest()[:32]
+    if not trusted_client_header:
+        return None
+    client = edge_client_address(request.remote or '', request.headers, trusted_client_header)
+    return 'i:' + client if client else None
 
 
 def log_edge_answer(request, status, layer, exception=None):
@@ -246,7 +273,8 @@ def speech_stream_opener(django_url, *, trusted_client_header=None):
     return {'start': start, 'finish': finish}
 
 
-def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, trusted_client_header=None):
+def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, trusted_client_header=None,
+                max_concurrent_per_caller=MAX_CONCURRENT_PER_CALLER):
     _loopback(django_url)
     # The per-install front header, read once; an unknown value stops the edge.
     trusted_client_header = trusted_client_address_header(
@@ -254,6 +282,7 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
     root = Path(vendor_root).resolve()
     routes = edge_routes()
     shared = {}
+    in_flight: dict[str, int] = {}
 
     from workspaces.app_edge import AppEdge
     from workspaces.desktop_gateway import RELEASE_ASSET_CACHE, STATIC_MODEL_CACHE
@@ -292,7 +321,7 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                                 'desktop/vendor/' + relative)
         return web.FileResponse(target, headers={**sharing, 'X-Content-Type-Options': 'nosniff'})
 
-    async def forward(request):
+    async def forward(request, release_slot=None):
         if (request.path.startswith('/desktop/api/') or request.path.startswith('/chat/api')
                 or request.path == '/desktop/ws' or request.headers.get('Upgrade')
                 or request.path in (SPEAK_PATH, STREAM_SESSION_PATH, STREAM_FINISH_PATH)):
@@ -372,6 +401,8 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                 outgoing['X-Content-Type-Options'] = 'nosniff'
                 response = web.StreamResponse(status=200, headers=outgoing)
                 request[STREAMING] = True
+                if release_slot is not None:
+                    release_slot()
                 await response.prepare(request)
                 written = 0
                 async for chunk in upstream.content.iter_chunked(65536):
@@ -418,27 +449,58 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
             return response
 
     async def proxy(request):
+        caller_key = None
+        exempt = request.path in CONCURRENCY_EXEMPT_PATHS or request.path.startswith(STATIC_CONCURRENCY_EXEMPT)
+        if max_concurrent_per_caller and not exempt:
+            # Application guard, not a network rate limit or security boundary.
+            caller_key = _caller_concurrency_key(request, trusted_client_header)
+        release_slot = None
+        if caller_key is not None:
+            if in_flight.get(caller_key, 0) >= max_concurrent_per_caller:
+                return web.Response(
+                    status=429,
+                    text=CALLER_LIMIT_TEXT,
+                    headers={'Retry-After': CALLER_LIMIT_RETRY_SECONDS, 'X-Content-Type-Options': 'nosniff'},
+                )
+            in_flight[caller_key] = in_flight.get(caller_key, 0) + 1
+            released = False
+
+            def release_slot():
+                nonlocal released
+                if released:
+                    return
+                released = True
+                remaining = in_flight.get(caller_key, 0) - 1
+                if remaining <= 0:
+                    in_flight.pop(caller_key, None)
+                else:
+                    in_flight[caller_key] = remaining
+
         try:
-            response = await forward(request)
-        except web.HTTPException:
-            raise
-        except TimeoutError as exc:
-            # aiohttp answers 504; its own log line does not name the path.
-            log_edge_answer(request, 504, 'edge', exc)
-            if request.method != 'POST' or request.path not in routes.slow_actions:
+            try:
+                response = await forward(request, release_slot=release_slot)
+            except web.HTTPException:
                 raise
-            return web.json_response(routes.slow_answer, status=504)
-        except ClientConnectionError as exc:
-            if request.get(STREAMING):
+            except TimeoutError as exc:
+                # aiohttp answers 504; its own log line does not name the path.
+                log_edge_answer(request, 504, 'edge', exc)
+                if request.method != 'POST' or request.path not in routes.slow_actions:
+                    raise
+                return web.json_response(routes.slow_answer, status=504)
+            except ClientConnectionError as exc:
+                if request.get(STREAMING):
+                    log_edge_answer(request, 500, 'edge', exc)
+                    raise
+                # A closed or refused Django connection is a retryable 503, not an unexplained 500.
+                log_edge_answer(request, 503, 'edge', exc)
+                return web.Response(status=503, text=UPSTREAM_UNAVAILABLE, headers={'Retry-After': UPSTREAM_RETRY_SECONDS})
+            except Exception as exc:
+                # aiohttp answers 500; its own log line does not name the path.
                 log_edge_answer(request, 500, 'edge', exc)
                 raise
-            # A closed or refused Django connection is a retryable 503, not an unexplained 500.
-            log_edge_answer(request, 503, 'edge', exc)
-            return web.Response(status=503, text=UPSTREAM_UNAVAILABLE, headers={'Retry-After': UPSTREAM_RETRY_SECONDS})
-        except Exception as exc:
-            # aiohttp answers 500; its own log line does not name the path.
-            log_edge_answer(request, 500, 'edge', exc)
-            raise
+        finally:
+            if release_slot is not None:
+                release_slot()
         if response.status >= 500 and response.status != 503:
             # Django's 503 is a deliberate retry answer. Django's error handler marks
             # its answers; an unmarked 5xx is the WSGI server's own error page or a view's own answer.
