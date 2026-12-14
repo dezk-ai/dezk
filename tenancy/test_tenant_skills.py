@@ -105,6 +105,17 @@ class TenantSkillCatalogTests(SkillCatalogFixture):
         self.assertEqual(self.client.post(path, fields).status_code, 302)
         second = TenantSkillRevision.objects.get(name='daily-report', revision=2)
         self.assertNotEqual(second.digest, candidate.digest)
+        # The manage list reads no file contents, however many revisions the company holds; the detail reads one row's.
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        files_column = f'"{TenantSkillRevision._meta.db_table}"."files"'
+        with CaptureQueriesContext(connection) as listed:
+            self.assertContains(self.client.get(path, {'scope': 'company', 'manage': '1'}), 'daily-report')
+        self.assertEqual([query['sql'] for query in listed.captured_queries if files_column in query['sql']], [])
+        with CaptureQueriesContext(connection) as shown:
+            self.assertContains(self.client.get(path, {'scope': 'company', 'manage': '1', 'skill': str(second.pk)}),
+                                'print(2)')
+        self.assertEqual(len([query for query in shown.captured_queries if files_column in query['sql']]), 1)
 
     @override_settings(SKILL_HUB={'python': '/usr/bin/python3', 'source': '/tmp/synthetic-skills',
                                   'home': '/tmp/synthetic-skills-home'})
