@@ -2476,7 +2476,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
       postMessage(msg: any) {
         if (msg.type === 'init') {
           w.vadMessages.push('init');
-          w.initMeta.push({baseUrl: msg.baseUrl, modelHash: msg.modelHash});
+          w.initMeta.push({baseUrl: msg.baseUrl, fileHashes: msg.fileHashes});
           if (w.deferWorkerReady) {
             queueMicrotask(() => this.onmessage?.({data: {type: 'alive'}}));
             w.flushWorkerReady = () => {
@@ -2489,7 +2489,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
         if (msg.type === 'wake-init') {
           w.vadMessages.push('wake-init');
           w.wakeInitCalls.push({needOww: msg.needOww, needHeyDezk: msg.needHeyDezk, needAsr: msg.needAsr});
-          w.wakeInitMeta.push({baseUrl: msg.baseUrl, modelHash: msg.modelHash});
+          w.wakeInitMeta.push({baseUrl: msg.baseUrl, fileHashes: msg.fileHashes});
           queueMicrotask(() => this.onmessage?.({data: {
             type: 'wake-ready',
             ok: true,
@@ -2569,9 +2569,10 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   });
   expect(await page.evaluate(() => {
     const w = window as any;
+    const files = ['silero_vad_v5.onnx', 'ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs', 'moonshine-tiny-decoder-int8.onnx'];
     return [w.initMeta.at(-1), w.wakeInitMeta.at(-1)].every(m =>
       typeof m?.baseUrl === 'string' && new URL(m.baseUrl).pathname === '/static/tenancy/chat-assets/vad/'
-      && /^[0-9a-f]{12}$/.test(m?.modelHash || ''));
+      && files.every(name => /^[0-9a-f]{16}$/.test(m?.fileHashes?.[name] || '')));
   })).toBe(true);
   // Ambient speech that does not contain the wake phrase produces zero /api/speech/transcribe requests (even past idle timeout).
   await page.evaluate(() => {

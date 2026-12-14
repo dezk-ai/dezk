@@ -3,6 +3,8 @@
 The production edge is not qualified by this helper. It serves public noVNC
 modules and forwards shell HTTP only, never desktop WebSocket frames to Django.
 """
+import hashlib
+import hmac
 import json
 import logging
 import re
@@ -52,7 +54,7 @@ _HASHED_STATIC_CHAT_ASSET = re.compile(
     r'(?:(?:chat|security|vad/(?:worker|worklet))|(?:mermaid|office|code|page)/[A-Za-z0-9._-]+)'
     r'-(?=[A-Za-z0-9_-]{0,7}[A-Z0-9_])[A-Za-z0-9_-]{8}\.(?:js|css)\Z'
 )
-_VAD_MODEL_VERSION = re.compile(r'^[0-9a-f]{12}\Z')
+_VAD_MODEL_VERSION = re.compile(r'^[0-9a-f]{16}\Z')
 
 
 def shell_response_limit(path):
@@ -385,16 +387,6 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                 # Only a script or a stylesheet that the opaque-origin frames load is shared with another origin.
                 outgoing.update(asset_sharing(upstream.status, upstream.headers.get('Content-Type'),
                                               asset_name(request.path)))
-            if upstream.status == 200 and request.path.startswith('/static/tenancy/chat-assets/'):
-                vad_match = _VAD_ASSET_PATH.match(request.path)
-                if _HASHED_STATIC_CHAT_ASSET.match(request.path):
-                    outgoing['Cache-Control'] = RELEASE_ASSET_CACHE
-                elif vad_match and vad_match.group(1) in VAD_ASSET_RESPONSE_LIMITS:
-                    model_versions = request.query.getall('m', [])
-                    if len(request.query) == 1 and len(model_versions) == 1 and _VAD_MODEL_VERSION.match(model_versions[0]):
-                        outgoing['Cache-Control'] = RELEASE_ASSET_CACHE
-                    else:
-                        outgoing['Cache-Control'] = STATIC_MODEL_CACHE
             outgoing['X-Content-Type-Options'] = 'nosniff'
             response_limit = shell_response_limit(request.path)
             content = bytearray()
@@ -402,6 +394,23 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                 content.extend(chunk)
                 if len(content) > response_limit:
                     raise web.HTTPBadGateway()
+            if upstream.status == 200 and request.path.startswith('/static/tenancy/chat-assets/'):
+                vad_match = _VAD_ASSET_PATH.match(request.path)
+                if _HASHED_STATIC_CHAT_ASSET.match(request.path):
+                    outgoing['Cache-Control'] = RELEASE_ASSET_CACHE
+                elif vad_match and vad_match.group(1) in VAD_ASSET_RESPONSE_LIMITS:
+                    if 'm' in request.query:
+                        if request.method == 'GET':
+                            versions = request.query.getall('m', [])
+                            digest = hashlib.sha256(content).hexdigest()[:16]
+                            if (len(request.query) == 1 and len(versions) == 1
+                                    and _VAD_MODEL_VERSION.match(versions[0])
+                                    and hmac.compare_digest(versions[0], digest)):
+                                outgoing['Cache-Control'] = RELEASE_ASSET_CACHE
+                            else:
+                                return web.Response(status=404)
+                    else:
+                        outgoing['Cache-Control'] = STATIC_MODEL_CACHE
             response = web.Response(status=upstream.status, headers=outgoing, body=content)
             if request.path.startswith(('/web-assets/', '/static/tenancy/chat-assets/')) and upstream.status == 200:
                 # Public code and voice model assets only, so compressing them reveals nothing secret.

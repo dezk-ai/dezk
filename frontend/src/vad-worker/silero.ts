@@ -32,14 +32,18 @@ function rmsFallbackProb(rms: number): number {
 }
 
 /** Load silero_vad_v5.onnx and initialize Silero WASM session state; returns whether neural mode succeeded. */
-export async function initSilero(silero: SileroState, baseUrl: string, modelHash?: string): Promise<boolean> {
+export async function initSilero(
+  silero: SileroState,
+  baseUrl: string,
+  fileHashes?: Record<string, string>,
+): Promise<boolean> {
   const controller = new AbortController();
   const fetchTimeout = setTimeout(() => controller.abort(), 45000);
   try {
-    const {prefix, ver} = configureOrtWasm(baseUrl, modelHash);
+    const {url} = configureOrtWasm(baseUrl, fileHashes);
     const [, response] = await Promise.all([
-      ensureOrtWasm(prefix, ver, controller.signal),
-      fetch(prefix + 'silero_vad_v5.onnx' + ver, {
+      ensureOrtWasm(url('ort-wasm-simd-threaded.wasm'), controller.signal),
+      fetch(url('silero_vad_v5.onnx'), {
         credentials: 'same-origin',
         signal: controller.signal,
       }),

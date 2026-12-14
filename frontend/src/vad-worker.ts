@@ -33,7 +33,7 @@ async function initWakeModels(
   baseUrl: string,
   activate = false,
   optsIn: {needOww?: boolean; needHeyDezk?: boolean; needAsr?: boolean} = {},
-  modelHash?: string,
+  fileHashes?: Record<string, string>,
 ): Promise<void> {
   const wantOww = optsIn.needOww !== false;
   const wantHeyDezk = wantOww && optsIn.needHeyDezk !== false;
@@ -49,10 +49,11 @@ async function initWakeModels(
   const controller = new AbortController();
   const fetchTimeout = setTimeout(() => controller.abort(), 120000);
   try {
-    const {prefix, ver} = configureOrtWasm(baseUrl, modelHash);
-    const wasmReady = ensureOrtWasm(prefix, ver, controller.signal);
-    if (wantOww) await initOwwModels(oww, prefix, ver, controller.signal, wantHeyDezk, wasmReady);
-    if (wantAsr) await initMoonshineModels(moonshine, prefix, ver, controller.signal, wasmReady);
+    const {url} = configureOrtWasm(baseUrl, fileHashes);
+    const wasmReady = ensureOrtWasm(url('ort-wasm-simd-threaded.wasm'), controller.signal);
+    wasmReady.catch(() => {});
+    if (wantOww) await initOwwModels(oww, url, controller.signal, wantHeyDezk, wasmReady);
+    if (wantAsr) await initMoonshineModels(moonshine, url, controller.signal, wasmReady);
     const owwReady = Boolean(oww.mel && oww.emb);
     const heyDezkReady = Boolean(owwReady && oww.heyDezk);
     const asrReady = isMoonshineReady(moonshine);
@@ -217,7 +218,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     case 'init':
       self.postMessage({type: 'alive'});
       queue = queue.then(async () => {
-        self.postMessage({type: 'ready', neural: await initSilero(silero, message.baseUrl, message.modelHash)});
+        self.postMessage({type: 'ready', neural: await initSilero(silero, message.baseUrl, message.fileHashes)});
       });
       return;
     case 'reset':
@@ -258,7 +259,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     case 'wake-init': {
       const activate = message.activate === true;
       const initOpts = {needOww: message.needOww, needHeyDezk: message.needHeyDezk, needAsr: message.needAsr};
-      queue = queue.then(() => initWakeModels(message.baseUrl, activate, initOpts, message.modelHash));
+      queue = queue.then(() => initWakeModels(message.baseUrl, activate, initOpts, message.fileHashes));
       return;
     }
     case 'wake-mode':

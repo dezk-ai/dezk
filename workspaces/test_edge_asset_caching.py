@@ -1,4 +1,5 @@
 """The edge keeps release assets cacheable and compressed; everything else stays no-store."""
+import hashlib
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -173,15 +174,19 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         self.assertEqual((static_model.status, static_model.headers['Cache-Control'],
                           static_model.headers.get('Content-Encoding'), len(await static_model.read())),
                          (200, STATIC_MODEL_CACHE, 'gzip', len(BUNDLE)))
-        hashed_model = await self.client.get('/static/tenancy/chat-assets/vad/silero_vad_v5.onnx?m=0123456789ab',
+        bundle_hash = hashlib.sha256(BUNDLE).hexdigest()[:16]
+        hashed_model = await self.client.get(f'/static/tenancy/chat-assets/vad/silero_vad_v5.onnx?m={bundle_hash}',
                                              headers={'Accept-Encoding': 'gzip'})
         self.assertEqual((hashed_model.status, hashed_model.headers['Cache-Control'],
                           hashed_model.headers.get('Content-Encoding'), len(await hashed_model.read())),
                          (200, RELEASE_ASSET_CACHE, 'gzip', len(BUNDLE)))
-        for bad_query in ('?m=not-a-hash', '?m=0123456789ab&extra=1'):
+        head_model = await self.client.head(f'/static/tenancy/chat-assets/vad/silero_vad_v5.onnx?m={bundle_hash}')
+        self.assertEqual((head_model.status, head_model.headers['Cache-Control']), (200, UNCACHED))
+        wrong_hash = '0' * 16 if bundle_hash != '0' * 16 else '1' * 16
+        for bad_query in (f'?m={wrong_hash}', '?m=not-a-hash', f'?m={bundle_hash}&extra=1'):
             bad_model = await self.client.get(f'/static/tenancy/chat-assets/vad/silero_vad_v5.onnx{bad_query}',
                                               headers={'Accept-Encoding': 'gzip'})
-            self.assertEqual((bad_model.status, bad_model.headers['Cache-Control']), (200, STATIC_MODEL_CACHE))
+            self.assertEqual((bad_model.status, bad_model.headers['Cache-Control']), (404, UNCACHED))
         static_other = await self.client.get('/static/tenancy/other.js', headers={'Accept-Encoding': 'gzip'})
         self.assertEqual((static_other.status, static_other.headers['Cache-Control'],
                           static_other.headers.get('Content-Encoding')),

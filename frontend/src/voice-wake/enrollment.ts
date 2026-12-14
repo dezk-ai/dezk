@@ -1,4 +1,4 @@
-import {type WorkerHandle, type WorkerOut, ensureVadWorker, nextVadSessionId, vadDirUrl, vadModelHash} from '../vad-worker-client';
+import {type WorkerHandle, type WorkerOut, ensureVadWorker, nextVadSessionId, vadDirUrl, vadFileHashes} from '../vad-worker-client';
 import {normalizeWakePhrase} from '../wake-match';
 import {REQUIRED_ENROLL_SAMPLES, TEMPLATE_LENGTH, saveWakeTemplates} from '../wake-templates';
 import {createWakeAudioPipeline} from './audio-capture';
@@ -197,7 +197,7 @@ export function startWakeEnrollment(rawPhrase: string, options: WakeEnrollOption
       if (!state.closed && !state.ready) failWith('Timed out loading local speech-embedding model.');
     }, WAKE_INIT_TIMEOUT_MS);
     workerHandle.worker.postMessage({
-      type: 'wake-init', baseUrl: vadDirUrl(), modelHash: vadModelHash(), activate: true,
+      type: 'wake-init', baseUrl: vadDirUrl(), fileHashes: vadFileHashes(), activate: true,
       needOww: true, needHeyDezk: false, needAsr: false,
     });
     audio.setFrameHandler(frame => {

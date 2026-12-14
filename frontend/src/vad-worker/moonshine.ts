@@ -51,8 +51,7 @@ export function decodeMoonshineTokens(ids: number[], vocab: string[]): string {
 /** Load Moonshine Tiny INT8 encoder, decoder, and vocabulary JSON into MoonshineState. */
 export async function initMoonshineModels(
   moonshine: MoonshineState,
-  prefix: string,
-  ver: string,
+  url: (name: string) => string,
   signal: AbortSignal,
   wasmReady: Promise<void> = Promise.resolve(),
 ): Promise<void> {
@@ -61,9 +60,9 @@ export async function initMoonshineModels(
   let nextDec: ort.InferenceSession | null = null;
   try {
     const [encRes, decRes, vocRes] = await Promise.all([
-      fetch(prefix + 'moonshine-tiny-encoder-int8.onnx' + ver, {credentials: 'same-origin', signal}),
-      fetch(prefix + 'moonshine-tiny-decoder-int8.onnx' + ver, {credentials: 'same-origin', signal}),
-      fetch(prefix + 'moonshine-vocab.json' + ver, {credentials: 'same-origin', signal}),
+      fetch(url('moonshine-tiny-encoder-int8.onnx'), {credentials: 'same-origin', signal}),
+      fetch(url('moonshine-tiny-decoder-int8.onnx'), {credentials: 'same-origin', signal}),
+      fetch(url('moonshine-vocab.json'), {credentials: 'same-origin', signal}),
     ]);
     if (!encRes.ok || !decRes.ok || !vocRes.ok) return;
     const [encBytes, decBytes, vocabJson] = await Promise.all([
