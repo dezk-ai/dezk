@@ -11,10 +11,11 @@
  *  - Turning off, hiding the tab, or revoking mic permission stops every MediaStreamTrack and
  *    terminates the worker. */
 
-import {subscribeReadAloud} from './read-aloud';
+import {subscribeReadAloud, wakePhrase} from './read-aloud';
 import {streamingDictationEnabled} from './speech-stream';
 import {bargeInSupported, ensureVadWorker, nextVadSessionId, terminateVadWorker, vadDirUrl} from './voice-barge';
-import {subscribeWakeTemplates} from './wake-templates';
+import {WAKE_PHRASE, normalizeWakePhrase} from './wake-match';
+import {hasWakeTemplates, subscribeWakeTemplates} from './wake-templates';
 import {createWakeAudioPipeline} from './voice-wake/audio-capture';
 import {startWakeEnrollment} from './voice-wake/enrollment';
 import {
@@ -121,7 +122,21 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
         endWithReason('Wake-word standby timed out loading its local model.', true);
       }
     }, WAKE_INIT_TIMEOUT_MS);
-    workerHandle.worker.postMessage({type: 'wake-init', baseUrl: vadDirUrl(), activate: true});
+    const phrase = normalizeWakePhrase(wakePhrase());
+    const isDefault = !phrase || phrase.toLowerCase() === WAKE_PHRASE.toLowerCase();
+    const useCustomTemplates = !isDefault && hasWakeTemplates(phrase);
+    const needOww = isDefault || useCustomTemplates;
+    const needHeyDezk = isDefault;
+    const needAsr = !isDefault && !useCustomTemplates;
+    state.asrFallbackRequested = needAsr;
+    workerHandle.worker.postMessage({
+      type: 'wake-init',
+      baseUrl: vadDirUrl(),
+      activate: true,
+      needOww,
+      needHeyDezk,
+      needAsr,
+    });
     audio.setFrameHandler(frame => {
       if (state.closed || state.finishing || !state.activeWorker) return;
       state.diagFrames++;

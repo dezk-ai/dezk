@@ -196,7 +196,9 @@ export function startWakeEnrollment(rawPhrase: string, options: WakeEnrollOption
     state.initTimer = window.setTimeout(() => {
       if (!state.closed && !state.ready) failWith('Timed out loading local speech-embedding model.');
     }, WAKE_INIT_TIMEOUT_MS);
-    workerHandle.worker.postMessage({type: 'wake-init', baseUrl: vadDirUrl(), activate: true});
+    workerHandle.worker.postMessage({
+      type: 'wake-init', baseUrl: vadDirUrl(), activate: true, needOww: true, needHeyDezk: false, needAsr: false,
+    });
     audio.setFrameHandler(frame => {
       if (state.closed || !state.activeWorker) return;
       state.activeWorker.worker.postMessage({type: 'frame', samples: frame}, [frame.buffer]);

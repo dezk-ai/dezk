@@ -1,6 +1,6 @@
 import {pauseSeconds, wakePhrase} from '../read-aloud';
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, looksCompleteUtterance} from '../speech-endpoint';
-import {type WorkerOut} from '../voice-barge';
+import {type WorkerOut, vadDirUrl} from '../voice-barge';
 import {matchWakePhrase, stripWakePrefix} from '../wake-match';
 import {attachCaptureSpeechStream} from './monitor-stream';
 import {
@@ -14,6 +14,7 @@ import {
   OWW_POST_WAKE_PRE_FRAMES,
   PAUSE_CHECK_MS,
   SPEECH_PROB,
+  WAKE_INIT_TIMEOUT_MS,
   type WakeMonitorContext,
 } from './types';
 
@@ -37,6 +38,18 @@ function handleWakeReady(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type:
   const {state, options} = ctx;
   if (state.wakeInitTimer) { clearTimeout(state.wakeInitTimer); state.wakeInitTimer = 0; }
   if (!msg.ok) {
+    if (!state.asrFallbackRequested && state.activeWorker && !state.closed) {
+      state.asrFallbackRequested = true;
+      state.wakeInitTimer = window.setTimeout(() => {
+        if (!state.closed && !state.wakeReady) {
+          ctx.endWithReason('Wake-word standby timed out loading its local model.', true);
+        }
+      }, WAKE_INIT_TIMEOUT_MS);
+      state.activeWorker.worker.postMessage({
+        type: 'wake-init', baseUrl: vadDirUrl(), activate: true, needOww: false, needHeyDezk: false, needAsr: true,
+      });
+      return;
+    }
     options.onReady?.(false);
     ctx.endWithReason('Wake-word standby could not load its local model. Try again, or use /voice.', true);
     return;
@@ -46,8 +59,10 @@ function handleWakeReady(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type:
   state.heyDezkReady = msg.heyDezkReady === true;
   state.asrReady = msg.asrReady ?? true;
   ctx.syncWakeConfig(true);
-  state.activeWorker?.worker.postMessage({type: 'wake-mode', active: true});
-  options.onReady?.(true);
+  if (!state.closed && state.wakeReady) {
+    state.activeWorker?.worker.postMessage({type: 'wake-mode', active: true});
+    options.onReady?.(true);
+  }
 }
 
 function handleWakeSpot(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type: 'wake-spot'}>): void {

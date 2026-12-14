@@ -1993,7 +1993,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   // Send on release, the member's choice on the Account Voice page: words that go into an empty box send after 2 s.
   await page.evaluate(() => { const root = document.createElement('div'); document.querySelector('#account')!.append(root);
     (window as any).PlatformChatView.mountDictationSettings(root); (window as any).recorderFails = false; });
-  await page.getByRole('checkbox', {name: /Send dictation when I release/}).check();
+  await page.getByRole('checkbox', {name: /Auto-send dictation/}).check();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).send)).toBe(true);
   const dictate = async (said: string) => {
     answers.push({status: 200, body: {text: said}});
@@ -2031,7 +2031,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await stopsTheSend('first words', async () => { await input.press('End'); await input.pressSequentially(' '); });
   await expect(input).toHaveValue('first words ');
   await expect(status).not.toContainText('Sending in');
-  const choice = page.getByRole('checkbox', {name: /Send dictation when I release/});
+  const choice = page.getByRole('checkbox', {name: /Auto-send dictation/});
   await stopsTheSend('second words', () => choice.uncheck());
   await choice.check();
   await stopsTheSend('third words', () => page.evaluate(() => (window as any).PlatformChatView.setDictation(false)));
@@ -2469,12 +2469,13 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   // ADR 0312: Always-on local wake-word standby ("Hey Dezk").
   await page.evaluate(() => {
     const w = window as any;
-    w.hangWorkerInit = false; w.vadMessages = []; w.wakeNextText = ''; w.previewNextText = '';
+    w.hangWorkerInit = false; w.vadMessages = []; w.wakeInitCalls = []; w.wakeNextText = ''; w.previewNextText = '';
     const PrevWorker = w.Worker;
     w.Worker = class extends PrevWorker {
       postMessage(msg: any) {
         if (msg.type === 'wake-init') {
           w.vadMessages.push('wake-init');
+          w.wakeInitCalls.push({needOww: msg.needOww, needHeyDezk: msg.needHeyDezk, needAsr: msg.needAsr});
           queueMicrotask(() => this.onmessage?.({data: {
             type: 'wake-ready',
             ok: true,
@@ -2544,6 +2545,9 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(cmdNotice).toContainText('Wake-word standby is on');
   await expect(status).toContainText('Listening for "Hey Dezk"');
   await expect(page.locator('#voice-wake-off')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).wakeInitCalls.at(-1))).toEqual({
+    needOww: true, needHeyDezk: true, needAsr: false,
+  });
   // Ambient speech that does not contain the wake phrase produces zero /api/speech/transcribe requests (even past idle timeout).
   await page.evaluate(() => {
     const w = window as any; w.wakeNextText = 'just talking about my desk later';
@@ -2999,6 +3003,9 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   expect(await page.evaluate(() => (window as any).vadMessages)).toContain('wake-config:asr:0');
   await input.fill('/voice wake train'); await input.press('Enter');
   await expect(status).toContainText('Say "Yo Baby" (1 of 3)');
+  expect(await page.evaluate(() => (window as any).wakeInitCalls.at(-1))).toEqual({
+    needOww: true, needHeyDezk: false, needAsr: false,
+  });
   for (let sample = 1; sample <= 3; sample++) {
     await page.evaluate(() => {
       const w = window as any;
@@ -3028,6 +3035,9 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   });
   await input.fill('/voice wake train'); await input.press('Enter');
   await expect(status).toContainText('Say "Yo Baby" (1 of 3)');
+  expect(await page.evaluate(() => (window as any).wakeInitCalls.at(-1))).toEqual({
+    needOww: true, needHeyDezk: false, needAsr: false,
+  });
   for (let sample = 1; sample <= 3; sample++) {
     await page.evaluate(() => {
       for (let i = 0; i < 8; i++) (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});

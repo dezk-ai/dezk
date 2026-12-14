@@ -113,6 +113,7 @@ export type WakeMonitorState = {
   owwReady: boolean;
   heyDezkReady: boolean;
   asrReady: boolean;
+  asrFallbackRequested: boolean;
   configuredPhrase: string;
   configuredEngine: WakeEngineKind | null;
   configuredTemplateCount: number;

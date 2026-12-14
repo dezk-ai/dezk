@@ -1,9 +1,11 @@
 import {wakePhrase} from '../read-aloud';
+import {vadDirUrl} from '../voice-barge';
 import {stripWakePrefix} from '../wake-match';
 import {resolveWakeEngine} from './monitor-stream';
 import {
   SAMPLE_RATE,
   WAKE_CHECK_TIMEOUT_MS,
+  WAKE_INIT_TIMEOUT_MS,
   type WakeDiagnostics,
   type WakeMonitorContext,
   type WakeMonitorState,
@@ -35,6 +37,7 @@ export function createInitialWakeState(sessionId: number): WakeMonitorState {
     owwReady: false,
     heyDezkReady: false,
     asrReady: false,
+    asrFallbackRequested: false,
     configuredPhrase: '',
     configuredEngine: null,
     configuredTemplateCount: -1,
@@ -106,7 +109,23 @@ function syncWakeConfigFor(
     owwReady: state.owwReady,
     asrReady: state.asrReady,
   });
-  if (!resolved.ok) { endWithReason(resolved.reason, false); return; }
+  if (!resolved.ok) {
+    if (!state.asrReady && !state.asrFallbackRequested && state.activeWorker && !state.closed) {
+      state.asrFallbackRequested = true;
+      if (state.wakeInitTimer) clearTimeout(state.wakeInitTimer);
+      state.wakeInitTimer = window.setTimeout(() => {
+        if (!state.closed && !state.asrReady) {
+          endWithReason('Wake-word standby timed out loading local speech recognition.', true);
+        }
+      }, WAKE_INIT_TIMEOUT_MS);
+      state.activeWorker.worker.postMessage({
+        type: 'wake-init', baseUrl: vadDirUrl(), activate: true, needOww: false, needHeyDezk: false, needAsr: true,
+      });
+      return;
+    }
+    endWithReason(resolved.reason, false);
+    return;
+  }
   const count = resolved.templates ? resolved.templates.length : 0;
   if (!force && resolved.engine === state.configuredEngine
       && resolved.phrase === state.configuredPhrase && count === state.configuredTemplateCount) {
