@@ -170,9 +170,9 @@ function decodeMoonshineTokens(ids: number[], vocab: string[]): string {
   return utf8Decoder.decode(new Uint8Array(bytes)).trim();
 }
 
-if (typeof caches !== 'undefined') {
-  caches.delete('dezk-vad-models-v1').catch(() => {});
-}
+try {
+  self.caches?.delete('dezk-vad-models-v1').catch(() => {});
+} catch { /* ignore restricted storage contexts */ }
 
 function assetVersionQuery(): string {
   const href = typeof self !== 'undefined' && self.location ? self.location.href : '';
