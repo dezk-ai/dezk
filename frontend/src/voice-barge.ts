@@ -67,7 +67,7 @@ function settleWakeLoad(ok: boolean) {
 }
 
 export function nextVadSessionId(): number { return ++nextSessionId; }
-export function isWakeModelLoaded(): boolean { return sharedWorker?.wakeReady === true; }
+export function isWakeModelLoaded(): boolean { return sharedWorker?.asrReady === true; }
 export function vadWorkletUrl(): string { return chatAsset(__VAD_WORKLET__); }
 export function vadDirUrl(): string { return new URL(chatAsset(__VAD_DIR__), window.location.href).href; }
 
@@ -130,7 +130,7 @@ export function attachAudioResume(audioCtx: AudioContext, onStateChange?: (suspe
 export function ensureWakeModelLoaded(): Promise<boolean> {
   const handle = ensureVadWorker();
   if (!handle) return Promise.resolve(false);
-  if (handle.wakeReady) return Promise.resolve(true);
+  if (handle.asrReady) return Promise.resolve(true);
   if (wakeLoadPromise) return wakeLoadPromise;
   let promise: Promise<boolean> | null = null;
   promise = (async () => {
@@ -139,7 +139,7 @@ export function ensureWakeModelLoaded(): Promise<boolean> {
       if (wakeLoadPromise === promise) wakeLoadPromise = null;
       return false;
     }
-    if (handle.wakeReady) return true;
+    if (handle.asrReady) return true;
     return await new Promise<boolean>(resolve => {
       resolveWakeLoad = resolve;
       wakeLoadTimer = window.setTimeout(() => settleWakeLoad(false), 30000);
@@ -201,7 +201,7 @@ export function ensureVadWorker(): WorkerHandle | null {
         handle.owwReady = msg.owwReady === true;
         handle.heyDezkReady = msg.heyDezkReady === true;
         handle.asrReady = msg.asrReady ?? msg.ok;
-        if (sharedWorker === handle) settleWakeLoad(msg.ok);
+        if (sharedWorker === handle) settleWakeLoad(handle.asrReady);
       }
       handle.onMessage?.(msg);
     };

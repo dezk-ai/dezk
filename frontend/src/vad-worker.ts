@@ -402,13 +402,15 @@ async function runEnrollExtract(reqSessionId: number, requestId: number, reqEpoc
     return;
   }
   const endIdx = wakeLastSpeechIdx > 0 ? Math.min(wakeFrames.length, wakeLastSpeechIdx + WAKE_POSTROLL_FRAMES) : wakeFrames.length;
-  const clipFrames = wakeFrames.slice(0, endIdx).map(f => f.samples);
+  const slice = wakeFrames.slice(0, endIdx);
+  const speechFrameCount = slice.reduce((acc, f) => acc + (f.isSpeech ? 1 : 0), 0);
+  const clipFrames = slice.map(f => f.samples);
   wakeFrames = [];
   wakeSpeechActive = false;
   wakeLastSpeechIdx = 0;
   let speechSamples = 0;
   for (const f of clipFrames) speechSamples += f.length;
-  if (speechSamples < 4000) {
+  if (speechFrameCount < 6 || speechSamples < 4000) {
     self.postMessage({type: 'wake-enroll-result', sessionId: reqSessionId, requestId, ok: false, reason: 'Sample was too short. Speak your wake phrase clearly.'});
     return;
   }
@@ -433,11 +435,14 @@ async function runEnrollExtract(reqSessionId: number, requestId: number, reqEpoc
       const mels = await runOwwMelChunk(melIn);
       for (const m of mels) melFrames.push(m);
     }
+    // Align 76-frame windows to the end of melFrames (multiples of 8) so saved templates have
+    // the exact same phase alignment as live runOwwStep windows.
     const embs: Float32Array[] = [];
-    for (let i = 0; i + OWW_MEL_WINDOW <= melFrames.length; i += 8) {
-      const emb = await runOwwEmbedding(melFrames.slice(i, i + OWW_MEL_WINDOW));
+    for (let end = melFrames.length; end >= OWW_MEL_WINDOW; end -= 8) {
+      const emb = await runOwwEmbedding(melFrames.slice(end - OWW_MEL_WINDOW, end));
       if (emb) embs.push(emb);
     }
+    embs.reverse();
     const tmpl = normalizeWakeTemplate(embs);
     if (!tmpl) {
       self.postMessage({type: 'wake-enroll-result', sessionId: reqSessionId, requestId, ok: false, reason: 'Could not extract speech features. Try speaking slightly louder.'});

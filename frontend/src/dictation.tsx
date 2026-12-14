@@ -1310,7 +1310,11 @@ export function DictationSettings() {
                     {isTrained ? `Trained (${trainedCount} samples)` : 'Not trained (uses local ASR)'}
                   </span>
                   <button type="button" className="secondary small-button" id="voice-wake-train"
-                    onClick={() => { commitPhrase(); beginWakeTraining(wakePhrase()); }}>
+                    onClick={() => {
+                      commitPhrase();
+                      const res = beginWakeTraining(wakePhrase());
+                      if (!res.ok) { enrollStatus = res.reason; notify(); }
+                    }}>
                     {isTrained ? 'Retrain' : `Train (${REQUIRED_ENROLL_SAMPLES} samples)`}
                   </button>
                   {isTrained && <button type="button" className="secondary small-button" id="voice-wake-train-clear"

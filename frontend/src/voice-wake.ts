@@ -140,7 +140,9 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
       templates = loadWakeTemplates(phrase).map(t => Array.from(t));
     } else if (!asrReady) {
       endWithReason(
-        `Wake-word standby cannot listen for "${phrase || WAKE_PHRASE}" because local speech recognition did not load. Train this phrase or switch to "${WAKE_PHRASE}".`,
+        isDefault
+          ? `Wake-word standby could not load the built-in "${WAKE_PHRASE}" model or local speech recognition. Try again, or use /voice.`
+          : `Wake-word standby cannot listen for "${phrase}" because local speech recognition did not load. Train this phrase or switch to "${WAKE_PHRASE}".`,
         false,
       );
       return;
