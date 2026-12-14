@@ -85,6 +85,7 @@ export async function initOwwModels(
   ver: string,
   signal: AbortSignal,
   loadHeyDezk: boolean,
+  wasmReady: Promise<void> = Promise.resolve(),
 ): Promise<void> {
   if (!oww.mel || !oww.emb) {
     let nextMel: ort.InferenceSession | null = null;
@@ -96,6 +97,7 @@ export async function initOwwModels(
       ]);
       if (melRes.ok && embRes.ok) {
         const [melBytes, embBytes] = await Promise.all([melRes.arrayBuffer(), embRes.arrayBuffer()]);
+        await wasmReady;
         nextMel = await ort.InferenceSession.create(new Uint8Array(melBytes), ORT_SESSION_OPTIONS);
         nextEmb = await ort.InferenceSession.create(new Uint8Array(embBytes), ORT_SESSION_OPTIONS);
         await releaseOrtSession(oww.mel);
@@ -114,6 +116,7 @@ export async function initOwwModels(
       const clfRes = await fetch(prefix + 'hey_dezk.onnx' + ver, {credentials: 'same-origin', signal});
       if (clfRes.ok) {
         const clfBytes = await clfRes.arrayBuffer();
+        await wasmReady;
         nextClf = await ort.InferenceSession.create(new Uint8Array(clfBytes), ORT_SESSION_OPTIONS);
         await releaseOrtSession(oww.heyDezk);
         oww.heyDezk = nextClf;

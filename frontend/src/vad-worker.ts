@@ -14,7 +14,7 @@ import {createSileroState, initSilero, resetSilero, scoreSileroFrame} from './va
 import {
   CAPTURE_FALLBACK_RMS, CAPTURE_SPEECH_PROB, FRAME_DRAIN_SLICE, type IncomingMessage, MAX_PENDING_FRAMES,
   MOONSHINE_MAX_TOKENS, MOONSHINE_PREVIEW_MAX_TOKENS, PREVIEW_MAX_FRAMES, type StoredFrame,
-  WAKE_FALLBACK_RMS, WAKE_SPEECH_PROB, configureOrtWasm,
+  WAKE_FALLBACK_RMS, WAKE_SPEECH_PROB, configureOrtWasm, ensureOrtWasm,
 } from './vad-worker/types';
 import {computeRms, encodeWav} from './vad-worker/wav';
 import {matchWakePhrase} from './wake-match';
@@ -33,6 +33,7 @@ async function initWakeModels(
   baseUrl: string,
   activate = false,
   optsIn: {needOww?: boolean; needHeyDezk?: boolean; needAsr?: boolean} = {},
+  modelHash?: string,
 ): Promise<void> {
   const wantOww = optsIn.needOww !== false;
   const wantHeyDezk = wantOww && optsIn.needHeyDezk !== false;
@@ -46,11 +47,12 @@ async function initWakeModels(
     return;
   }
   const controller = new AbortController();
-  const fetchTimeout = setTimeout(() => controller.abort(), 30000);
+  const fetchTimeout = setTimeout(() => controller.abort(), 120000);
   try {
-    const {prefix, ver} = configureOrtWasm(baseUrl);
-    if (wantOww) await initOwwModels(oww, prefix, ver, controller.signal, wantHeyDezk);
-    if (wantAsr) await initMoonshineModels(moonshine, prefix, ver, controller.signal);
+    const {prefix, ver} = configureOrtWasm(baseUrl, modelHash);
+    const wasmReady = ensureOrtWasm(prefix, ver, controller.signal);
+    if (wantOww) await initOwwModels(oww, prefix, ver, controller.signal, wantHeyDezk, wasmReady);
+    if (wantAsr) await initMoonshineModels(moonshine, prefix, ver, controller.signal, wasmReady);
     const owwReady = Boolean(oww.mel && oww.emb);
     const heyDezkReady = Boolean(owwReady && oww.heyDezk);
     const asrReady = isMoonshineReady(moonshine);
@@ -213,7 +215,10 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
   if (!message) return;
   switch (message.type) {
     case 'init':
-      queue = queue.then(async () => { self.postMessage({type: 'ready', neural: await initSilero(silero, message.baseUrl)}); });
+      self.postMessage({type: 'alive'});
+      queue = queue.then(async () => {
+        self.postMessage({type: 'ready', neural: await initSilero(silero, message.baseUrl, message.modelHash)});
+      });
       return;
     case 'reset':
       buffers.captureEpoch++;
@@ -253,7 +258,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     case 'wake-init': {
       const activate = message.activate === true;
       const initOpts = {needOww: message.needOww, needHeyDezk: message.needHeyDezk, needAsr: message.needAsr};
-      queue = queue.then(() => initWakeModels(message.baseUrl, activate, initOpts));
+      queue = queue.then(() => initWakeModels(message.baseUrl, activate, initOpts, message.modelHash));
       return;
     }
     case 'wake-mode':

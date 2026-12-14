@@ -1,5 +1,5 @@
 import {wakePhrase} from '../read-aloud';
-import {vadDirUrl} from '../vad-worker-client';
+import {vadDirUrl, vadModelHash} from '../vad-worker-client';
 import {stripWakePrefix} from '../wake-match';
 import {resolveWakeEngine} from './monitor-stream';
 import {
@@ -119,7 +119,8 @@ function syncWakeConfigFor(
         }
       }, WAKE_INIT_TIMEOUT_MS);
       state.activeWorker.worker.postMessage({
-        type: 'wake-init', baseUrl: vadDirUrl(), activate: true, needOww: false, needHeyDezk: false, needAsr: true,
+        type: 'wake-init', baseUrl: vadDirUrl(), modelHash: vadModelHash(), activate: true,
+        needOww: false, needHeyDezk: false, needAsr: true,
       });
       return false;
     }
