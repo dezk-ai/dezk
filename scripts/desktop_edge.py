@@ -285,7 +285,7 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
     in_flight: dict[str, int] = {}
 
     from workspaces.app_edge import AppEdge
-    from workspaces.desktop_gateway import RELEASE_ASSET_CACHE, STATIC_MODEL_CACHE
+    from workspaces.desktop_gateway import RELEASE_ASSET_CACHE, STATIC_MODEL_CACHE, UNCACHED
 
     async def transport_policy(request, response):
         # The edge serves only TLS. Each response carries the policy, including an edge error.
@@ -431,15 +431,15 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                     outgoing['Cache-Control'] = RELEASE_ASSET_CACHE
                 elif vad_match and vad_match.group(1) in VAD_ASSET_RESPONSE_LIMITS:
                     if 'm' in request.query:
-                        if request.method == 'GET':
-                            versions = request.query.getall('m', [])
-                            digest = hashlib.sha256(content).hexdigest()[:16]
-                            if (len(request.query) == 1 and len(versions) == 1
-                                    and _VAD_MODEL_VERSION.match(versions[0])
-                                    and hmac.compare_digest(versions[0], digest)):
-                                outgoing['Cache-Control'] = RELEASE_ASSET_CACHE
-                            else:
-                                return web.Response(status=404)
+                        versions = request.query.getall('m', [])
+                        if (request.method == 'GET' and len(request.query) == 1 and len(versions) == 1
+                                and _VAD_MODEL_VERSION.match(versions[0])
+                                and hmac.compare_digest(versions[0], hashlib.sha256(content).hexdigest()[:16])):
+                            outgoing['Cache-Control'] = RELEASE_ASSET_CACHE
+                        else:
+                            # Serve the current upstream bytes without caching so already-open tabs and rolling
+                            # deployments keep working while mismatched hashes never enter browser or edge caches.
+                            outgoing['Cache-Control'] = UNCACHED
                     else:
                         outgoing['Cache-Control'] = STATIC_MODEL_CACHE
             response = web.Response(status=upstream.status, headers=outgoing, body=content)
