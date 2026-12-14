@@ -1820,13 +1820,20 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await readAloudRow.getByRole('radio', {name: /^Browser voices/}).check();
   await expect(readAloudRow.locator('.connector-status')).toHaveText('Browser voices · Local and online');
   expect(saves[3]).toEqual({browser_voices: 'local_and_online', provider_voice: false, voice_key: 'k1', voice_base_url: '', voice_model: 'gpt-4o-mini-tts', voice_name: 'alloy'});
+  // Turning Read aloud Off and then back to Browser voices defaults to local_only (privacy-first).
+  await readAloudRow.getByRole('radio', {name: /^Off/}).check();
+  await expect(readAloudRow.locator('.connector-status')).toHaveText('Off');
+  expect(saves[4]).toEqual({browser_voices: 'off'});
+  await readAloudRow.getByRole('radio', {name: /^Browser voices/}).check();
+  await expect(readAloudRow.locator('.connector-status')).toHaveText('Browser voices · Local only');
+  expect(saves[5]).toEqual({browser_voices: 'local_only'});
   // ADR 0312: Admin -> Voice wake-word policy row defaults to Allowed and toggles cleanly.
   const wakePolicyRow = page.locator('#voice-wake-policy');
   await expect(wakePolicyRow.locator('.connector-status')).toHaveText('Allowed');
   await wakePolicyRow.locator('> details > summary').click();
   await wakePolicyRow.getByRole('button', {name: 'Disable wake word'}).click();
   await expect(wakePolicyRow.locator('.connector-status')).toHaveText('Off');
-  expect(saves[4]).toEqual({wake_word: false});
+  expect(saves[6]).toEqual({wake_word: false});
   // The member's Auto-read checkbox sits before its words on one row.
   await page.evaluate(() => { const drawer = document.createElement('section'); drawer.className = 'drawer wide'; drawer.id = 'account';
     const root = document.createElement('div'); drawer.append(root); document.body.prepend(drawer);

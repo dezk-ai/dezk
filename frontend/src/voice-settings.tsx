@@ -290,7 +290,9 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
       return;
     }
     if (next === 'browser') {
-      const nextBrowser: BrowserVoices = data.browser_voices === 'off' ? 'local_and_online' : data.browser_voices;
+      // Default to local_only when turning browser voices on from Off so reply text never leaves
+      // the member's device until an administrator explicitly allows online browser voices.
+      const nextBrowser: BrowserVoices = data.browser_voices === 'off' ? 'local_only' : data.browser_voices;
       const change: Record<string, unknown> = {browser_voices: nextBrowser};
       if (data.provider_voice) Object.assign(change, companyPayload(false));
       const ok = await save(change, 'Saved. Members use browser voices to read replies aloud.', 'read-aloud');
