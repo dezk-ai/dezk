@@ -123,7 +123,7 @@ def hub(request):
     # Note: the page also lists the read-only states of the part read_only_skills; the open edition has none.
     read_only = read_only_states()
     visible_platform = PlatformSkill.objects.filter(
-        state__in=(PlatformSkill.State.PUBLISHED, *read_only)).exclude(name__in=ASSISTANT_ONLY_SKILLS)
+        state__in=(PlatformSkill.State.PUBLISHED, *read_only)).exclude(name__in=ASSISTANT_ONLY_SKILLS).defer('files')
     platform_count = visible_platform.values('name').distinct().count()
     # A revision holds its whole bundle, and a company can hold thousands of revisions. The lists never show file
     # contents, so they defer them; only the one detail row loads its files.
@@ -137,7 +137,7 @@ def hub(request):
         page = Paginator(listed if show_all else listed.distinct('name'), 20).get_page(request.GET.get('page', 1))
         rows = list(page.object_list)
         if detail_id:
-            detail = found.filter(pk=detail_id).first() if _is_uuid(detail_id) else None
+            detail = found.defer(None).filter(pk=detail_id).first() if _is_uuid(detail_id) else None
     elif scope == 'company':
         found = (list(TenantSkillRevision.objects.filter(organization_id=member.organization_id).defer('files')
                         .order_by('name', '-revision')) if manage else published_for_subject(member, files=False))
