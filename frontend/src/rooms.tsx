@@ -10,7 +10,6 @@ import {openBeside} from './panes';
 import {paneRoom, type PaneSpec} from './pane-spec';
 import {reportRoomFolder, roomReader} from './room-file-pane';
 import {railToggleTip, useRailSection} from './rail-sections';
-import {PHONE_QUERY} from './media-queries';
 import {ACCENTS, homeAccent, type Accent, useAccents} from './bot-accents';
 import {NAV_ICONS} from './nav-icons';
 import {BotIcon} from './bot-icon';

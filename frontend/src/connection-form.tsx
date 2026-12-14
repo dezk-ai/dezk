@@ -4,7 +4,7 @@ import {createContext, useContext, useRef} from 'react';
 import type {FormEvent, ReactNode} from 'react';
 
 const NAME_PATTERN = '[A-Za-z0-9._-]+';
-export type Answer = {notice: string; ok: boolean; connections?: any};
+export type Answer = {notice: string; ok: boolean; connections?: unknown};
 // A provider's actions post in place and show their result beside the provider's
 // connections. A native post reloaded the page, which then opened at the top.
 export const InPlace = createContext<{apply: (data: Answer) => void; tell: (text: string, error: boolean) => void} | null>(null);

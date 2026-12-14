@@ -73,22 +73,24 @@ export function useApps(enabled: boolean) {
 
 /** Another reader's fresh copy of the same list, such as the status pills' read, so a list
  * that only shows apps (the rail) adds no read of its own. A reply without a list changes nothing. */
-export function shareApps(value: any) {
-  if (!value || !Array.isArray(value.active)) return;
-  apps = {allowed: value.allowed === true, shareAllowed: value.share_allowed === true, snapshot: value, active: value.active, paused: Array.isArray(value.paused) ? value.paused : [], stopped: Array.isArray(value.stopped) ? value.stopped : [],
-    company: Array.isArray(value.company) ? value.company : [], groups: Array.isArray(value.groups) ? value.groups : []};
+export function shareApps(value: unknown) {
+  if (!value || typeof value !== 'object') return;
+  const record = value as Record<string, unknown>;
+  if (!Array.isArray(record.active)) return;
+  apps = {allowed: record.allowed === true, shareAllowed: record.share_allowed === true, snapshot: value, active: record.active as Live[], paused: Array.isArray(record.paused) ? record.paused as Paused[] : [], stopped: Array.isArray(record.stopped) ? record.stopped as Stopped[] : [],
+    company: Array.isArray(record.company) ? record.company as Shared[] : [], groups: Array.isArray(record.groups) ? record.groups as Group[] : []};
   failed = false;
   listeners.forEach(listener => listener());
 }
 
 /** Stop one of the member's own apps. The answer's list replaces the shared list at once,
  * so every pane, menu, and count shows the app as stopped without a reload. */
-export async function stopApp(id: string): Promise<{notice: string; error: string; snapshot?: any}> {
+export async function stopApp(id: string): Promise<{notice: string; error: string; snapshot?: unknown}> {
   return appAction(id, 'stop');
 }
 
 /** Stop, pause or resume one of the member's own apps; the answer's list replaces the shared list. */
-export async function appAction(id: string, action: 'stop' | 'pause' | 'resume'): Promise<{notice: string; error: string; snapshot?: any}> {
+export async function appAction(id: string, action: 'stop' | 'pause' | 'resume'): Promise<{notice: string; error: string; snapshot?: unknown}> {
   try {
     const response = await fetch(API + action + '/', {method: 'POST', credentials: 'same-origin',
       headers: {'Content-Type': 'application/json', 'X-CSRFToken': pageCsrf()}, body: JSON.stringify({id})});

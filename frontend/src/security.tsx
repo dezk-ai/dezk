@@ -188,7 +188,7 @@ function edited(form: HTMLFormElement, saved: WeakMap<HTMLFormElement, string>) 
 function Security({api,csrf,initialNotice,initialError,onReady,embedded=false}: {api: string; csrf: string;
   initialNotice: string; initialError: string; onReady: () => void; embedded?: boolean}) {
   const [data,setData]=useState<Snapshot | null>(null);
-  const [reviews,setReviews]=useState<Record<string, any>>({});
+  const [reviews,setReviews]=useState<Record<string, unknown>>({});
   const [securityPreview,setSecurityPreview]=useState<SecurityPreview | null>(null);
   const [notice,setNotice]=useState(initialNotice);
   const [error,setError]=useState(initialError);
@@ -518,14 +518,15 @@ function Security({api,csrf,initialNotice,initialError,onReady,embedded=false}: 
 /** The Inbound apps card (ADR 0130). An extension that replaces the card by its id (`security.card`) gives its own
  * `form` and `status`, and a `note` after the status. */
 export function InboundAppsCard({data, loading, form, status, note}: SecurityProps & {note?: ReactNode}) {
-  const apps: NonNullable<Snapshot['inbound_apps']>['apps'] = data.inbound_apps.apps;
+  const inbound = data.inbound_apps as NonNullable<Snapshot['inbound_apps']>;
+  const apps = inbound.apps;
   return <Card id="inbound-apps" title="Inbound apps" description="Control whether members may share apps that agents build in their workspace at public links.">
-    {status(data.inbound_apps.enabled)}
+    {status(inbound.enabled)}
     {note}
     <p className="muted">An agent may ask to share an app it built, on one port of the member's workspace, with the command that starts it. The member approves the app and its command. Anyone with the app's link can then reach it, and its requests reach that member's workspace, which holds their files and browser sessions. The server tells the browser to open apps in a sandbox on this site, so they do not receive members' sign-in cookies and cannot set cookies. This is an application guard that the browser applies, not an isolation boundary. Group permissions are set in Groups. Turning this off stops every app and keeps group choices.</p>
-    {data.inbound_apps.enabled?form('inbound-apps-disable',<button className="secondary" disabled={loading}>Turn off inbound apps</button>)
-      :form('inbound-apps-enable',<><button disabled={loading||!data.inbound_apps.ready}>Turn on inbound apps</button>
-        {!data.inbound_apps.ready&&<p className="muted">Save a company operations policy before enabling this.</p>}</>)}
+    {inbound.enabled?form('inbound-apps-disable',<button className="secondary" disabled={loading}>Turn off inbound apps</button>)
+      :form('inbound-apps-enable',<><button disabled={loading||!inbound.ready}>Turn on inbound apps</button>
+        {!inbound.ready&&<p className="muted">Save a company operations policy before enabling this.</p>}</>)}
     {(apps||[]).length>0&&<div id="inbound-app-list">
       <h3>Shared apps</h3>
       <ul>{(apps||[]).map(item=><li key={item.id}>{item.name} on port {item.port}, {item.member}{' '}

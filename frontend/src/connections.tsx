@@ -20,7 +20,7 @@ export type Snapshot = {member?:string|null;refresh?:string;selected: boolean; s
   mcp_budget?: {bytes: number; tools: number; limit_bytes: number; limit_tools: number} | null};
 type Group='attention'|'accounts'|'servers';
 /** The props of the row of one provider. */
-export type ProviderProps = {provider: Provider; snapshot: Snapshot; csrf: string; onConnected: (data: any) => void};
+export type ProviderProps = {provider: Provider; snapshot: Snapshot; csrf: string; onConnected: (data: unknown) => void};
 /** What an extension adds to Connections: the `data` of an entry of the slot `connections.provider`. An entry with `owns`
  * renders the rows of the providers that it owns. */
 export type ConnectionsProvider = {
@@ -82,7 +82,7 @@ export function RevokeConnection({grant, provider, csrf}: {grant: Grant; provide
   </div>;
 }
 /** The pasted token form of a personal MCP server. */
-export function ConnectForm({provider, snapshot, csrf, onConnected}: {provider: Provider; snapshot: Snapshot; csrf: string;onConnected:(data:any)=>void}) {
+export function ConnectForm({provider, snapshot, csrf, onConnected}: {provider: Provider; snapshot: Snapshot; csrf: string;onConnected:(data:unknown)=>void}) {
   // The form posts in place: the token stays out of React state, and the form shows the server's validation notices.
   const [expanded, setExpanded] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -128,7 +128,7 @@ function Server({provider,snapshot,csrf,onConnected}:ProviderProps){
         <p ref={shown} tabIndex={-1} role="status" className={'connection-notice'+(notice?.error?' error':'')} hidden={!notice}>{notice?.text}</p>{tools}<ConnectForm provider={provider} snapshot={snapshot} csrf={csrf} onConnected={onConnected}/></>:
         <><p className="muted small">No personal credential is required for this connector.</p>{tools}</>}</InPlace.Provider>;
 }
-function Connections({snapshot, csrf, onConnected}: {snapshot: Snapshot; csrf: string;onConnected:(data:any)=>void}) {
+function Connections({snapshot, csrf, onConnected}: {snapshot: Snapshot; csrf: string;onConnected:(data:unknown)=>void}) {
   const slots=snapshot.slots;const slotOver=!!slots&&slots.used>slots.bound;
   const budget=snapshot.mcp_budget;const budgetOver=!!budget&&(budget.tools>budget.limit_tools||budget.bytes>budget.limit_bytes);
   const slotNotice=slots?<p id="connection-slots" className={'muted small'+(slotOver?' connection-slots-over':'')}>
@@ -170,7 +170,8 @@ export function mountConnections(container: HTMLElement, snapshot: Snapshot, csr
   const root=createRoot(container);let active=true,version=0;
   let controller:AbortController|null=null, error='';
   const show=()=>{if(active)root.render(<>{error&&<p role="alert">{error} <button type="button" onClick={()=>void refresh()}>Try again</button></p>}<Connections key={version} snapshot={snapshot} csrf={csrf} onConnected={data=>{
-    if(Array.isArray(data?.connections?.providers)){controller?.abort();controller=null;snapshot=data.connections;show();}
+    const next=(data as {connections?: Snapshot} | null | undefined)?.connections;
+    if(Array.isArray(next?.providers)){controller?.abort();controller=null;snapshot=next;show();}
   }}/></>);};
   const render=()=>{controller?.abort();controller=null;error='';++version;show();};
   const refresh=async()=>{

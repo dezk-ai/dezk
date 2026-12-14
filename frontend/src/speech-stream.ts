@@ -157,9 +157,10 @@ export function startSpeechStream(options: SpeechStreamOptions = {}): SpeechStre
 
   ws.onmessage = (event: MessageEvent) => {
     if (closed || typeof event.data !== 'string') return;
-    let msg: any;
-    try { msg = JSON.parse(event.data); } catch { return; }
-    if (!msg || typeof msg !== 'object') return;
+    let raw: unknown;
+    try { raw = JSON.parse(event.data); } catch { return; }
+    if (!raw || typeof raw !== 'object') return;
+    const msg = raw as Record<string, unknown>;
     if (msg.type === 'ready') {
       ready = true;
       flushBuffered();

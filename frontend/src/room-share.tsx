@@ -7,7 +7,7 @@ import {Answer} from './turn-answer';
  * refused if the text or the members change before they confirm. */
 
 export type RoomRequest = (action: 'rooms' | 'room_share_preview' | 'room_share' | 'schedules' | 'schedule_room',
-  values: Record<string, unknown>) => Promise<any>;
+  values: Record<string, unknown>) => Promise<unknown>;
 type Preview = {room: string; room_name: string; text: string; members: string[]; digest: string; bot_name?: string};
 
 export function ShareToRoom({conversation, message, request, offline}: {conversation: string; message: string;
@@ -18,13 +18,16 @@ export function ShareToRoom({conversation, message, request, offline}: {conversa
   const [status, setStatus] = useState(''), [busy, setBusy] = useState(false);
   async function start() {
     setOpen(true); setStatus(''); setPreview(null);
-    try { setRooms((await request('rooms', {})).map((room: {id: string; name: string}) => ({id: room.id, name: room.name}))); }
+    try {
+      const listed = await request('rooms', {}) as {id: string; name: string}[];
+      setRooms(listed.map(room => ({id: room.id, name: room.name})));
+    }
     catch { setStatus('Your rooms could not be loaded.'); }
   }
   async function choose(room: string) {
     if (!room) { setPreview(null); return; }
     setBusy(true); setStatus('');
-    try { setPreview(await request('room_share_preview', {room, conversation, message})); }
+    try { setPreview(await request('room_share_preview', {room, conversation, message}) as Preview); }
     catch { setStatus('This answer cannot be shared to that room.'); }
     finally { setBusy(false); }
   }
@@ -33,7 +36,7 @@ export function ShareToRoom({conversation, message, request, offline}: {conversa
     setBusy(true);
     try {
       const result = await request('room_share', {room: preview.room, conversation, message, request: crypto.randomUUID(),
-                                                  digest: preview.digest});
+                                                  digest: preview.digest}) as Preview & {posted?: boolean};
       if (result.posted) { setStatus(`Shared to ${preview.room_name}.`); setPreview(null); setOpen(false); }
       // A refused share's fresh preview keeps the bot it is shared from.
       else { setPreview({...result, bot_name: result.bot_name || preview.bot_name}); setStatus('The room\'s members changed. Check who will see it, then share again.'); }

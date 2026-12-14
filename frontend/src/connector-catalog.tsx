@@ -190,7 +190,7 @@ export function connectorStatus(row: Connector): Status {
   const access = row.audience === 'everyone' ? 'Everyone' : row.audience;
   return {text: [state, access, tools].filter(Boolean).join(' · '), tone: row.enabled ? 'ok' : 'off'};
 }
-function ConnectorCard({row, list, open, data, csrf, edit, submit, busy, complete}: {row: Connector; list: string; open: boolean; data: CatalogSnapshot; csrf: string; edit: () => void; submit: Submit; busy: string;complete:(answer:any)=>void}) {
+function ConnectorCard({row, list, open, data, csrf, edit, submit, busy, complete}: {row: Connector; list: string; open: boolean; data: CatalogSnapshot; csrf: string; edit: () => void; submit: Submit; busy: string;complete:(answer:{catalog?:CatalogSnapshot})=>void}) {
   // The last action's result belongs to this card. A page loaded after a
   // plain form post (no script at submit) scrolls to it once.
   const result = data.result && data.result.label === row.label ? data.result : null;

@@ -21,7 +21,7 @@ export const ACTIVITY_EVENT = 'platform-turn-activity';
  * them into one summary. */
 export type PillFeed = {
   /** The items of the feed, `[]` where it has none, or null on a failed read. */
-  read: (read: (url: string) => Promise<any>) => Promise<unknown[] | null>;
+  read: (read: (url: string) => Promise<unknown>) => Promise<unknown[] | null>;
   pills: (items: unknown[], now: number) => StatusPill[];
   /** The times at which the items change with no notice; the row reads again then. */
   expiries: (items: unknown[]) => string[];

@@ -57,7 +57,7 @@ export function startDesktop(page: DesktopPage) {
     release: () => stop(true, 'Computer released'),
     shortcut: (name: string) => desktopShortcut(name)};
   const controls = page.controlsRoot
-    ? mountDesktopControls(page.controlsRoot, desktopState, actions as any)
+    ? mountDesktopControls(page.controlsRoot, desktopState, actions)
     : legacyControls();
   let socket: WebSocket | null = null, channel: MessagePort | null = null, closing = false, pending = 0;
   let boundCsrf: string | null = null, epoch = 0;
@@ -173,7 +173,7 @@ export function startDesktop(page: DesktopPage) {
     }};
   }
   function updateControls(changes: Partial<DesktopControlsState>) {
-    desktopState = {...desktopState, ...changes}; controls.update(changes as any);
+    desktopState = {...desktopState, ...changes}; controls.update(changes);
     // Files starts the computer through this controller and shows its outcome (owner, 2026-10-19).
     if ('error' in changes || 'phase' in changes)
       window.dispatchEvent(new CustomEvent('platform-desktop-state', {detail: {phase: desktopState.phase, error: desktopState.error}}));
@@ -186,8 +186,8 @@ export function startDesktop(page: DesktopPage) {
     const detail = (event as CustomEvent).detail;
     if (typeof detail === 'string' && detail.length <= 256) updateControls({caption: detail});
   });
-  async function post(url: string, token: string, keepalive = false, body: unknown = {}): Promise<any> {
-    try { return await clientPost(url, token, {body, keepalive, authorization: url === '/desktop/authorize'}); }
+  async function post<T = Record<string, unknown>>(url: string, token: string, keepalive = false, body: unknown = {}): Promise<T> {
+    try { return await clientPost<T>(url, token, {body, keepalive, authorization: url === '/desktop/authorize'}); }
     catch (exc) {
       const error = exc as ClientError;
       error.message = error.status === 409 ? 'Your computer is still busy. Wait for the current desktop or agent turn to end, then try again.'
@@ -198,7 +198,10 @@ export function startDesktop(page: DesktopPage) {
       throw error;
     }
   }
-  const authorize = singleFlight(() => post('/desktop/authorize', page.csrf));
+  type DesktopAuthorization = {csrf: string; eligibility_pending?: boolean};
+  type DesktopStatus = {state: string; expires_in: number; renewable?: boolean; idle_in: number; session_in: number};
+  type DesktopTicket = {expires_in: number};
+  const authorize = singleFlight(() => post<DesktopAuthorization>('/desktop/authorize', page.csrf));
 
   function clearDisplay() {
     if (statusTimer) clearTimeout(statusTimer); statusTimer = null;
@@ -258,7 +261,7 @@ export function startDesktop(page: DesktopPage) {
   async function pollStatus(attempt: number) {
     if (epoch !== attempt || closing || !boundCsrf || !socket) return;
     try {
-      const current = await post('/desktop/api/status', boundCsrf);
+      const current = await post<DesktopStatus>('/desktop/api/status', boundCsrf);
       if (epoch !== attempt || closing) return;
       if (!['attached', 'ready'].includes(current.state)) return stop(false, reasons[current.state] || 'Session ended');
       displayExpiry(attempt, current.expires_in);
@@ -306,7 +309,7 @@ export function startDesktop(page: DesktopPage) {
       // A retiring generation can need 30 seconds plus clock margin,
       // publication, and boot before the host can admit its successor.
       const admissionDeadline = performance.now() + (authorization.eligibility_pending || afterBot ? 60000 : 0);
-      const ticket = await retry(() => post('/desktop/api/ticket', boundCsrf!, false, {takeover: true}), {
+      const ticket = await retry(() => post<DesktopTicket>('/desktop/api/ticket', boundCsrf!, false, {takeover: true}), {
         active: () => epoch === attempt && !closing && !pageHiding
           && (!(authorization.eligibility_pending || afterBot) || performance.now() < admissionDeadline),
         delay: error => (authorization.eligibility_pending || afterBot) && [403, 503].includes(error.status!)

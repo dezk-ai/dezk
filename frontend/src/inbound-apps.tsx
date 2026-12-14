@@ -368,7 +368,10 @@ export function AppApprovalCard({request, run = false}: {request: string; run?: 
   const published = data.active.find(item => item.request === request);
   // The owner stops the app here too; the answer's list shows the card as stopped.
   const stop = published && <StopAppButton app={published}
-    onDone={result => { if (result.snapshot && Array.isArray(result.snapshot.pending)) setData(result.snapshot); }}/>;
+    onDone={result => {
+      const next = result.snapshot as Snapshot | undefined;
+      if (next && Array.isArray(next.pending)) setData(next);
+    }}/>;
   if (published?.visibility === 'private') return <section className="app-approval-card compact" aria-label="Running app">
     <p><strong>{published.name}</strong> is running. Only you can open it.</p>
     <div className="app-actions"><button type="button" className="secondary" onClick={() => openBeside({kind: 'app', app: published.id})}>Open</button>{stop}</div>
@@ -383,7 +386,10 @@ export function AppApprovalCard({request, run = false}: {request: string; run?: 
   if (resting) return <section className="app-approval-card compact" aria-label="Paused app">
     <p><strong>{resting.name}</strong> is paused. Its link opens nothing until you resume it.</p>
     <div className="app-actions"><ResumeAppButton app={resting}
-      onDone={result => { if (result.snapshot && Array.isArray(result.snapshot.pending)) setData(result.snapshot); }}/></div>
+      onDone={result => {
+        const next = result.snapshot as Snapshot | undefined;
+        if (next && Array.isArray(next.pending)) setData(next);
+      }}/></div>
   </section>;
   const ended = !pending && data.stopped.find(item => item.request === request);
   if (ended) return <section className="app-approval-card compact" aria-label="Stopped app">

@@ -10,21 +10,24 @@ import {mount} from './chat-mount';
 import {mountComposer, type RunningTurn} from './composer';
 import {forgetRunningReplies, stopReading} from './read-aloud';
 import {mountRoutines} from './routines';
+import type {RoutineEditResult} from './routine-edit';
 import {ACTIVITY_EVENT, turnActivity} from './status-pills';
 import {failed, paused, running, turnState, type ChatTurn} from './turn';
 import {CommandRefused, done, setCommandHandler, setSkillAttacher, setSkillCommands} from './chat-commands';
 import {addLocalNotice} from './command-notices';
 import {CONTINUE_TEXT} from './text';
 import {RUN_STOP_EVENT, RUN_STRIP_EVENT, type RunStripDetail} from './run-strip';
-import {mountSkills, revealPersonalSkills, type PublicSearch, type Skill} from './skills';
+import {mountSkills, type PublicSearch, type Skill} from './skills';
 import {readCatalogSkillText} from './skill-pane';
 import {knownPersonalSkills, subscribePersonalSkills, type PersonalSelection} from './personal-skills';
+import type {Proposal} from './bot-proposals';
+import type {SkillDraft} from './skill-draft';
 import {mountBots, type Bot} from './bots';
 import {setAgentLookup} from './agent-directory';
 import {GETTING_STARTED, TEMPLATES, templateInstructions, templateSkills} from './bot-presets';
 import {renameConversation, setConversationTitle, setRenamer, TitleRefused} from './conversation-title';
 import {SearchRefused, setResultOpener, setSearcher, type SearchResult} from './conversation-search';
-import {PAST_EVENT, setPastLister, setPastRenamer, setReopener} from './past-conversations';
+import {PAST_EVENT, setPastLister, setPastRenamer, setReopener, type PastConversation} from './past-conversations';
 import {NOTES_OFF, NotesError, appendNote, notesStartFailure} from './workspace-notes';
 import {startComputer} from './computer-state';
 import {typingStart} from './typing-start';
@@ -227,14 +230,14 @@ export function startChat(page: ChatPage) {
         return result;
       },
       // ADR 0052 amendment 2026-10-08: a bot's proposed instructions, read and decided by its owner.
-      proposal: (id: string) => request('bot_proposal', {proposal: id}),
-      decideProposal: async (id: string, decision: string) => {
-        const result = await request('bot_proposal_decide', {proposal: id, decision});
+      proposal: (id: string) => request<Proposal>('bot_proposal', {proposal: id}),
+      decideProposal: async (id: string, decision: 'approve' | 'decline') => {
+        const result = await request<Proposal>('bot_proposal_decide', {proposal: id, decision});
         void refreshBots();
         return result;
       },
       // ADR 0202 /learn: the member's own inactive drafts; Save writes through the Files edge.
-      skillDraft: (owner: string, id: string) => request('learn_draft', {conversation: owner, draft: id}),
+      skillDraft: (owner: string, id: string) => request<SkillDraft>('learn_draft', {conversation: owner, draft: id}),
       closeSkillDraft: (owner: string, id: string) => request('learn_draft_close', {conversation: owner, draft: id}),
       // ADR 0202 note 2026-10-21: a saved draft is also selected for the conversation's bot,
       // only when the member owns it; the content service checks the owner again.
@@ -243,19 +246,19 @@ export function startChat(page: ChatPage) {
         const shown = bot ? knownBots.find(item => item.id === bot && !item.shared) : undefined;
         if (stopped || owner !== conversation || !bot || !shown) return null;
         const attempt = epoch;
-        const result = await request('bot_personal_select', {bot, name, description: description.slice(0, 1024)}) as {refused?: string} | null;
+        const result = await request<{refused?: string} | null>('bot_personal_select', {bot, name, description: description.slice(0, 1024)});
         if (!stopped && attempt === epoch) void refreshSkills(attempt);
         return {bot: shown.name || 'this agent', refused: typeof result?.refused === 'string' ? result.refused : undefined};
       },
       openSkills: () => page.openSkills?.(),
       openComputers: page.openComputers ? () => page.openComputers?.() : undefined,
-      queue: async (owner: string, turn: {request: string; text: string}) => {
+      queue: async (owner: string, turn: ChatTurn) => {
         if (stopped || owner !== conversation) throw new Error('Conversation changed.');
         await request('submit', {conversation: owner, request: turn.request, text: turn.text});
         const turns = await readHistory(owner);
         if (!stopped && owner === conversation) render(turns);
       },
-    } as any,
+    },
     loadOlder: async () => {
       const owner = conversation, active = pages;
       if (!active) return;
@@ -283,17 +286,17 @@ export function startChat(page: ChatPage) {
   async function readHistory(owner: string | null) {
     if (owner !== conversation || stopped) return null;
     const active = pages;
-    const data = await request('history_page', {conversation: owner, before: null, limit: 50});
+    const data = await request<Page>('history_page', {conversation: owner, before: null, limit: 50});
     return acceptPage(data, active);
   }
 
   function failure(message: string) { page.failure(message); }
-  async function request(action: string, body: unknown, refresh = true, signal?: AbortSignal): Promise<any> {
+  async function request<T = unknown>(action: string, body: unknown, refresh = true, signal?: AbortSignal): Promise<T> {
     const activityRead = action === 'activity_state';
     try {
       return await (activityRead
-        ? readWithTimeout(attempt => post('/chat/api/' + action, token, {body, signal: attempt}), signal)
-        : post('/chat/api/' + action, token, {body, signal}));
+        ? readWithTimeout(attempt => post<T>('/chat/api/' + action, token, {body, signal: attempt}), signal)
+        : post<T>('/chat/api/' + action, token, {body, signal}));
     }
     catch (exc) {
       const error = exc as ClientError;
@@ -302,7 +305,7 @@ export function startChat(page: ChatPage) {
       if (error.status === 403 && refresh) {
         if (activityRead) await waitForActivityAuthorization(signal);
         else await authorize();
-        return request(action, body, false, signal);
+        return request<T>(action, body, false, signal);
       }
       throw Object.assign(new Error(chatFailure(error.status)), {status: error.status});
     }
@@ -351,12 +354,12 @@ export function startChat(page: ChatPage) {
     // The owner previews an edit, then saves it from the revision the form shows.
     preview: async (owner, id, spec, timezone) => {
       if (stopped || owner !== conversation) throw new Error('Conversation changed.');
-      return request('schedule_preview', {conversation: owner, schedule: id, spec, timezone});
+      return request<RoutineEditResult>('schedule_preview', {conversation: owner, schedule: id, spec, timezone});
     },
     edit: async (owner, id, revision, spec, timezone) => {
       if (stopped || owner !== conversation) throw new Error('Conversation changed.');
       const attempt = epoch;
-      const result = await request('schedule_edit', {conversation: owner, schedule: id, revision, spec, timezone});
+      const result = await request<RoutineEditResult>('schedule_edit', {conversation: owner, schedule: id, revision, spec, timezone});
       if ((result?.saved || result?.conflict) && !stopped && attempt === epoch) await refreshSchedules(attempt);
       return result;
     },
@@ -364,7 +367,7 @@ export function startChat(page: ChatPage) {
     room: async (owner, id, digest) => {
       if (stopped || owner !== conversation) throw new Error('Conversation changed.');
       const attempt = epoch;
-      const result = await request('schedule_room', {conversation: owner, schedule: id, decision: 'approve', digest});
+      const result = await request<{approved?: boolean}>('schedule_room', {conversation: owner, schedule: id, decision: 'approve', digest});
       if (!stopped && attempt === epoch) await refreshSchedules(attempt);
       return result;
     },
@@ -403,7 +406,7 @@ export function startChat(page: ChatPage) {
     selectForBot: async (bot: string, owner: string, name: string) => {
       if (stopped || owner !== conversation || bot !== currentBot) throw new Error('Conversation changed.');
       const attempt = epoch;
-      const result = await request('bot_skill_select', {bot, conversation: owner, name});
+      const result = await request<{refused?: string}>('bot_skill_select', {bot, conversation: owner, name});
       if (!stopped && attempt === epoch) await refreshSkills(attempt);
       return result;
     },
@@ -440,14 +443,14 @@ export function startChat(page: ChatPage) {
     },
     // ADR 0202: the bot owner's personal selections; the content service checks the owner.
     personal: {
-      list: (bot: string) => request('bot_personal_skills', {bot}),
+      list: (bot: string) => request<PersonalSelection[]>('bot_personal_skills', {bot}),
       select: (bot: string, name: string, description: string) =>
-        refreshAfter(request('bot_personal_select', {bot, name, description: description.slice(0, 1024)})),
+        refreshAfter(request<{refused?: string}>('bot_personal_select', {bot, name, description: description.slice(0, 1024)})),
       remove: async (bot: string, name: string) => { await refreshAfter(request('bot_personal_remove', {bot, name})); },
       forget: async (name: string) => { await refreshAfter(request('personal_skill_forget', {name})); },
       botName: (bot: string) => knownBots.find(item => item.id === bot)?.name || 'this agent',
     },
-  } as any) : null;
+  }) : null;
   let skillRead = 0, selectedSkillRead = 0;
   // ADR 0202 note 2026-10-21: skill commands come from the same three reads as the Skills tab,
   // in its order: conversation attachments, personal selections, then catalog selections.
@@ -778,12 +781,12 @@ export function startChat(page: ChatPage) {
     // `running` also tells the assistant bot relay to look for calls often while an assistant turn runs.
     const detail = {bots: stopped ? [] : knownBots.map(bot => ({id: bot.id, name: bot.name, icon: bot.icon ?? null, ...(bot.kind ? {kind: bot.kind} : {})})),
       current: currentBot, running};
-    (window as Window & {__platformBots?: typeof detail}).__platformBots = detail;
+    window.__platformBots = detail;
     window.dispatchEvent(new CustomEvent('platform-bots', {detail}));
     // A title the member chose names the bot's conversation in the list in place of its last line.
     const named = (bot: string) => recent?.find(item => item.bot === bot && item.renamed === true && typeof item.title === 'string')?.title;
     botsView.update({bots: stopped ? [] : knownBots, current: currentBot, running,
-      previews: Object.fromEntries(knownBots.map(bot => [bot.id, named(bot.id) || recall('preview.' + bot.id)])), disabled: stopped} as any);
+      previews: Object.fromEntries(knownBots.map(bot => [bot.id, named(bot.id) || recall('preview.' + bot.id) || ''])), disabled: stopped});
   }
   let choice = 0;
   let selectingBot: string | null = null;
@@ -809,7 +812,7 @@ export function startChat(page: ChatPage) {
     if (stopped || attempt !== choice) return;
     const saved = latest;
     if (!uuid(saved)) {
-      try { const created = await retry(() => request('ensure', {bot: id}), {delay: busy, active: going}); if (stopped || attempt !== choice) return; await open(created); composer.focus(); }
+      try { const created = await retry(() => request<string>('ensure', {bot: id}), {delay: busy, active: going}); if (stopped || attempt !== choice) return; await open(created); composer.focus(); }
       catch (exc) { if (going()) failure((exc as Error).message); }
       return;
     }
@@ -853,7 +856,7 @@ export function startChat(page: ChatPage) {
     const owner = conversation, attempt = epoch;
     clearTimeout(botRetry);
     try {
-      const bot = await request('conversation_bot', {conversation: owner});
+      const bot = await request<{bot?: string | null; id?: string | null; name: string; computer_on_demand?: boolean} | null>('conversation_bot', {conversation: owner});
       if (stopped || attempt !== epoch || !bot) return;
       // The reply names the bot as ``bot`` (its version as ``bot_version``).
       const id = bot.bot || bot.id || null;
@@ -1572,7 +1575,7 @@ export function startChat(page: ChatPage) {
   }
   // ADR 0178: a pane follows a room or the activity view in the window's one stream.
   // The promise ends when the subscription ends; an aborted signal removes it.
-  (window as any).platformWindowSubscribe = (key: string, subscription: object, onData: (value: unknown) => void, signal: AbortSignal) =>
+  window.platformWindowSubscribe = (key: string, subscription: object, onData: (value: unknown) => void, signal: AbortSignal) =>
     new Promise<void>((resolve, reject) => {
       // A pane may open before the conversation does: the stream that opens with it carries the pane.
       if (stopped) { reject(new Error('Chat access is unavailable.')); return; }
@@ -1586,7 +1589,7 @@ export function startChat(page: ChatPage) {
       resubscribe();
     });
   // ADR 0178: the company activity view's one stream; it ends after two minutes or on a lost standing.
-  (window as any).platformActivityStream = async (onData: (value: unknown) => void, signal: AbortSignal) => {
+  window.platformActivityStream = async (onData: (value: unknown) => void, signal: AbortSignal) => {
     if (stopped) throw new Error('Chat access is unavailable.');
     if (!token) await authorize();
     const open = () => fetch('/chat/api/activity_stream', {method: 'POST', credentials: 'same-origin', signal,
@@ -1611,11 +1614,11 @@ export function startChat(page: ChatPage) {
   // ADR 0209 phase 2: the run owner's page relays its assistant bots' answered calls through the chat
   // edge. Only while the shell offers the assistant bots, and only these three actions; the content
   // service checks the owner, the signature, and the state of each call. Application guards.
-  if (page.assistantBots) (window as any).platformAssistantRelay = async (action: string, values: unknown) => {
+  if (page.assistantBots) window.platformAssistantRelay = async (action: string, values: unknown) => {
     if (!['assistant_calls', 'assistant_result', 'assistant_unavailable'].includes(action) || stopped)
       throw new Error('Assistant relay is unavailable.');
     if (!token) await authorize();
-    return request(action, values);
+    return request<Record<string, unknown>>(action, values);
   };
   setPageReader(async (action: string, values: unknown, signal?: AbortSignal) => {
     // docs/editions.md: an extension adds its own reads (`page.read`); the open edition has its own reads only.
@@ -1642,7 +1645,7 @@ export function startChat(page: ChatPage) {
       delay: (error, attempts) => !error.signedOut && [403, 503].includes(error.status || 0) && attempts < 11 ? 1000 : null});
   });
   // ADR 0145: one shown or attached file, as opaque bytes and the host's type.
-  (window as any).platformFileRead = async (values: unknown, progress?: (received: number, total: number | null) => void) => {
+  window.platformFileRead = async (values: unknown, progress?: (received: number, total: number | null) => void) => {
     if (stopped) throw new Error('Files are unavailable.');
     if (!token) await authorize();
     const response = await fetch('/chat/files', {method: 'POST', credentials: 'same-origin', signal: AbortSignal.timeout(5 * 60_000),
@@ -1677,7 +1680,7 @@ export function startChat(page: ChatPage) {
   };
   // ADR 0305 slice 2: the company voice's audio of one part of a reply, read by the chat edge from this member's own
   // conversation. The edge answers the number of parts beside the audio, and a plain sentence when it refuses.
-  (window as any).platformSpeechRead = async (values: {conversation: string; message: string; part: number; stream?: boolean; voice?: string}, signal?: AbortSignal) => {
+  window.platformSpeechRead = async (values: {conversation: string; message: string; part: number; stream?: boolean; voice?: string}, signal?: AbortSignal) => {
     if (stopped) throw new Error('Listen is unavailable. Reload this page.');
     if (!token) await authorize();
     const response = await fetch('/chat/speech', {method: 'POST', credentials: 'same-origin', signal,
@@ -1887,8 +1890,8 @@ export function startChat(page: ChatPage) {
   });
   // An agent's past conversations, and reopening one as its current conversation.
   setPastLister(async (bot, before) => {
-    const page = await request('past_conversations', before === null ? {bot} : {bot, before});
-    return {conversations: Array.isArray(page?.conversations) ? page.conversations.filter((item: {conversation?: unknown}) => uuid(item?.conversation)) : [],
+    const page = await request<{conversations?: PastConversation[]; next_before?: unknown} | null>('past_conversations', before === null ? {bot} : {bot, before});
+    return {conversations: Array.isArray(page?.conversations) ? page.conversations.filter(item => uuid(item?.conversation)) : [],
       next_before: typeof page?.next_before === 'number' ? page.next_before : null};
   });
   setReopener(async (bot, target) => {

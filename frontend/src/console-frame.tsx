@@ -9,7 +9,6 @@ import {useClock} from './clock-store';
 import {poll} from './polling';
 import {feedAt, onMemberChange, pushing, STALE_MS, useFeedStarted} from './feed';
 import {timeOfDay} from './time';
-import {useSimpleMode} from './interface-mode';
 import {openAbout} from './about';
 import {pageReader} from './page-reader';
 import {useMenuFolds, usePhone} from './media-queries';
@@ -70,7 +69,6 @@ function targets(companyPages: CompanyDestination[]): Target[] {
 }
 
 export function GoTo({companyPages = []}: {companyPages?: CompanyDestination[]}) {
-  const simple = useSimpleMode();
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');

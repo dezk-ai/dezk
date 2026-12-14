@@ -55,7 +55,7 @@ async function start(module: string, data: unknown) {
  * page runs. */
 window.addEventListener('beforeunload', () => parent.postMessage({type: 'page-left'}, '*'));
 for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCSessionDescription', 'RTCIceCandidate']) {
-  try { delete (window as any)[name]; } catch { /* a missing name is fine */ }
+  try { delete (window as unknown as Record<string, unknown>)[name]; } catch { /* a missing name is fine */ }
   try { Object.defineProperty(window, name, {value: undefined, configurable: false, writable: false}); } catch { /* already gone */ }
 }
 

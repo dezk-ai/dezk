@@ -24,7 +24,7 @@ import {NO_SPEECH_SECONDS, PAUSE_SECONDS, RATES, SEND_DELAYS, autoRead, chosenPr
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, formatLivePreview, looksCompleteUtterance} from './speech-endpoint';
 import {type SpeechStreamSession, startSpeechStream, streamingDictationEnabled} from './speech-stream';
 import {teardownAecOutput} from './voice-aec';
-import {type BargeSession, type WorkerHandle, bargeInSupported, ensureVadWorker, ensureWakeModelLoaded,
+import {type BargeSession, type WorkerHandle, type WorkerOut, bargeInSupported, ensureVadWorker, ensureWakeModelLoaded,
   nextVadSessionId, startBargeMonitor, terminateVadWorker, vadWorkletUrl} from './voice-barge';
 import {type WakeEnrollSession, type WakeSession, startWakeEnrollment, startWakeMonitor, wakeWordSupported} from './voice-wake';
 import {MAX_WAKE_PHRASE_CHARS, WAKE_PHRASE, isValidWakePhrase, stripWakePrefix} from './wake-match';
@@ -900,7 +900,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       // Realtime streaming, until server deltas arrive) so words always appear right away.
       const level = analyser, samples = new Float32Array(level.fftSize);
       let speechStartedAt = 0;
-      let previewHandler: ((msg: any) => void) | null = null;
+      let previewHandler: ((msg: WorkerOut) => void) | null = null;
       let previewSessionId = 0, previewSeq = 0, pendingPreviewId = 0;
       let previewInFlight = false, previewForPause = false, previewPauseCheckedAt = 0, previewRequestSpeechAt = 0, lastPreviewAt = 0;
       let previewClosed = false;
@@ -937,7 +937,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
             previewSessionId = nextVadSessionId();
             handle.worker.postMessage({type: 'reset', sessionId: previewSessionId});
             handle.worker.postMessage({type: 'capture-start', includePreRoll: false});
-            const onMsg = (msg: any) => {
+            const onMsg = (msg: WorkerOut) => {
               if (previewClosed || recorder.current !== media || msg.type !== 'capture-preview-result') return;
               if (msg.sessionId !== undefined && msg.sessionId !== previewSessionId) return;
               if (msg.requestId !== undefined && msg.requestId !== pendingPreviewId) return;

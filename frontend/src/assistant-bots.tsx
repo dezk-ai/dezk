@@ -114,7 +114,7 @@ function classify(event: CallEvent, status: number, value: unknown): Reply {
 }
 
 const relay = (action: 'assistant_calls' | 'assistant_result' | 'assistant_unavailable', values: object) => {
-  const call = (window as any).platformAssistantRelay;
+  const call = window.platformAssistantRelay;
   if (!call) return Promise.reject(new Error('Assistant relay is unavailable.'));
   return call(action, values);
 };
@@ -268,7 +268,7 @@ function CardList({kind, conversation}: {kind: Kind; conversation: string}) {
 }
 
 function AssistantBots({target}: {target: HTMLElement | null}) {
-  const [bots, setBots] = useState<Bots>(() => (window as any).__platformBots || {bots: [], current: null});
+  const [bots, setBots] = useState<Bots>(() => window.__platformBots || {bots: [], current: null});
   const [conversation, setConversation] = useState<string | null>(null);
   useEffect(() => {
     const changed = (event: Event) => setBots((event as CustomEvent<Bots>).detail);

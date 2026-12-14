@@ -23,7 +23,7 @@ type BotFeed = {schema: 1; at: number; window_seconds: number; step_seconds: num
   can_stop?: boolean};
 type Person = {subject: string; name: string; state?: string; last_seen?: number | null};
 type PeopleFeed = {schema: 1; at: number; presence: boolean; rules: Record<string, string>; update_seconds: number; people: Person[]};
-type Read = (action: string, values: unknown, signal?: AbortSignal) => Promise<any>;
+type Read = (action: string, values: unknown, signal?: AbortSignal) => Promise<unknown>;
 type Stream = (onData: (value: unknown) => void, signal: AbortSignal) => Promise<void>;
 
 const BOT_LABEL: Record<string, string> = {running: 'Running', lost: 'Lost', failed: 'Failed', scheduled: 'Scheduled', idle: 'Idle'};

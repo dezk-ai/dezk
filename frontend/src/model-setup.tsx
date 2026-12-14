@@ -60,7 +60,7 @@ export type SetupSnapshot = {action: string; discover_action?: string; kinds: {v
 const providerNames:Record<Provider,string>={anthropic:'Anthropic API key',openai:'OpenAI-compatible bearer key','openai-api':'OpenAI API key'};
 // Menus name the provider, not the wire protocol.
 const providerTypes:Record<Provider,string>={anthropic:'Anthropic (Claude)',openai:'Other service or your own server','openai-api':'OpenAI (GPT)'};
-function Registration({data,csrf,openKey,editing,draft,cancel}: {data: SetupSnapshot; csrf: string; openKey: (provider:string)=>void; editing?: Endpoint;draft?:SetupSnapshot["draft"];cancel:()=>void}) {
+function Registration({data,csrf,editing,draft,cancel}: {data: SetupSnapshot; csrf: string; editing?: Endpoint;draft?:SetupSnapshot["draft"];cancel:()=>void}) {
   // GUI sweep: a display name already in use replaces that model, so it asks first.
   const [replacing,setReplacing]=useState('');
   // A confirmation covers one submission of the name it confirmed.
@@ -765,12 +765,6 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     if(editing)openBox('model-box-endpoint-'+editing.id);
     else{const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;}
   };
-  const openKey=(provider:string)=>{
-    openBox('model-key-add-section');
-    const target=document.getElementById('model-key-add-section'),type=target?.querySelector<HTMLSelectElement>('select[name=provider]');
-    if(type&&provider in providerTypes)type.value=provider;
-    target?.querySelector<HTMLInputElement>('input[name=name]')?.focus();
-  };
   useEffect(()=>{
     const follow=()=>requestAnimationFrame(()=>document.getElementById('model-keys-section')?.scrollIntoView({block:'start'}));
     window.addEventListener('platform:model-keys',follow);
@@ -893,7 +887,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
       <ConnectorRow id="model-box-add" list={list} name={form.editing?`Edit ${form.editing.label}`:'Add a model'} glyph="+" open={setup.task==='add'||!!form.draft}
         status={{text:form.editing?'Not saved yet':setup.endpoints.length?'Connect a provider or a model server':'No models added yet',tone:'off'}}>
         <BoxNotice box="model-box-add"/>
-        <Registration key={`${form.editing?.id||'new'}-${form.generation}`} data={setup} csrf={csrf} openKey={openKey} editing={form.editing} draft={form.draft} cancel={cancel}/></ConnectorRow>
+        <Registration key={`${form.editing?.id||'new'}-${form.generation}`} data={setup} csrf={csrf} editing={form.editing} draft={form.draft} cancel={cancel}/></ConnectorRow>
       {setup.endpoints.map(endpoint=><ConnectorRow key={endpoint.id} id={'model-box-endpoint-'+endpoint.id} list={list} name={endpoint.label} label={endpoint.label}
         glyph={<ModelLogo kind={endpoint.kind} model={endpoint.model} baseUrl={endpoint.base_url}/>} status={endpointStatus(endpoint)} open={reopen==='model-box-endpoint-'+endpoint.id}>
         <EndpointCard endpoint={endpoint} data={setup} csrf={csrf} onEdit={edit} refreshed={refreshed} busy={!!bulkProgress||autoTuningId===endpoint.id}/></ConnectorRow>)}

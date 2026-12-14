@@ -226,8 +226,9 @@ export function PersonalSkills({bot, botOwned, actions}: {bot: string; botOwned:
 function SkillForm({draft, busy, offerUse, onChange, onSave, onCancel}: {draft: Draft; busy: boolean; offerUse: boolean;
     onChange: (draft: Draft) => void; onSave: (draft: Draft) => void; onCancel: () => void}) {
   const nameId = useId(), textId = useId(), hintId = useId();
-  const first = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
-  useEffect(() => {first.current?.focus();}, []);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const textInput = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {(draft.fixed ? textInput.current : nameInput.current)?.focus();}, []);
   const rename = (name: string) => {
     // Keep the front matter name equal to the folder name while it still matches.
     const text = draft.text.replace(/^(---\r?\nname:)[^\n]*$/m, (whole, head) =>
@@ -238,11 +239,11 @@ function SkillForm({draft, busy, offerUse, onChange, onSave, onCancel}: {draft: 
     onSubmit={event => {event.preventDefault(); onSave(draft);}}
     onKeyDown={event => {if (event.key === 'Escape' && !busy) onCancel();}}>
     <label htmlFor={nameId}>Name</label>
-    <input id={nameId} ref={draft.fixed ? undefined : first as any} value={draft.name} readOnly={draft.fixed}
+    <input id={nameId} ref={nameInput} value={draft.name} readOnly={draft.fixed}
       autoComplete="off" spellCheck={false} maxLength={64} aria-describedby={hintId}
       onChange={event => rename(event.target.value)}/>
     <label htmlFor={textId}>SKILL.md</label>
-    <textarea id={textId} ref={draft.fixed ? first as any : undefined} value={draft.text} rows={12} spellCheck={false}
+    <textarea id={textId} ref={textInput} value={draft.text} rows={12} spellCheck={false}
       onChange={event => onChange({...draft, text: event.target.value})}/>
     <p id={hintId} className="muted small">Lowercase letters, digits, and single hyphens. Start SKILL.md with name and description. At most 64 KiB.</p>
     {offerUse && !draft.digest && <label className="personal-skill-use">
