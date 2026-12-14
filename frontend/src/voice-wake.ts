@@ -13,7 +13,7 @@
 
 import {subscribeReadAloud, wakePhrase} from './read-aloud';
 import {streamingDictationEnabled} from './speech-stream';
-import {bargeInSupported, ensureVadWorker, nextVadSessionId, terminateVadWorker, vadDirUrl, vadModelHash} from './vad-worker-client';
+import {bargeInSupported, ensureVadWorker, nextVadSessionId, terminateVadWorker, vadDirUrl, vadFileHashes} from './vad-worker-client';
 import {WAKE_PHRASE, normalizeWakePhrase} from './wake-match';
 import {hasWakeTemplates, subscribeWakeTemplates} from './wake-templates';
 import {createWakeAudioPipeline} from './voice-wake/audio-capture';
@@ -132,7 +132,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     workerHandle.worker.postMessage({
       type: 'wake-init',
       baseUrl: vadDirUrl(),
-      modelHash: vadModelHash(),
+      fileHashes: vadFileHashes(),
       activate: true,
       needOww,
       needHeyDezk,

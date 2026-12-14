@@ -5,7 +5,7 @@ import {chatAsset} from './markdown-document';
 declare const __VAD_WORKER__: string;
 declare const __VAD_WORKLET__: string;
 declare const __VAD_DIR__: string;
-declare const __VAD_MODEL_HASH__: string;
+declare const __VAD_FILE_HASHES__: Record<string, string>;
 
 const WORKER_BOOT_TIMEOUT_MS = 15000;
 const WORKER_INIT_TIMEOUT_MS = 60000;
@@ -58,7 +58,9 @@ export function nextVadSessionId(): number { return ++nextSessionId; }
 export function isWakeModelLoaded(): boolean { return sharedWorker?.asrReady === true; }
 export function vadWorkletUrl(): string { return chatAsset(__VAD_WORKLET__); }
 export function vadDirUrl(): string { return new URL('/static/tenancy/chat-assets/' + __VAD_DIR__, window.location.href).href; }
-export function vadModelHash(): string { return typeof __VAD_MODEL_HASH__ === 'string' ? __VAD_MODEL_HASH__ : ''; }
+export function vadFileHashes(): Record<string, string> {
+  return typeof __VAD_FILE_HASHES__ === 'object' && __VAD_FILE_HASHES__ ? __VAD_FILE_HASHES__ : {};
+}
 
 /* Resume a suspended AudioContext without blocking startup when there is no recent user gesture
  * (such as auto-restoring wake-word standby on page reload or starting barge-in during a reply). */
@@ -135,7 +137,7 @@ export function ensureWakeModelLoaded(): Promise<boolean> {
       handle.worker.postMessage({
         type: 'wake-init',
         baseUrl: vadDirUrl(),
-        modelHash: vadModelHash(),
+        fileHashes: vadFileHashes(),
         needOww: false,
         needHeyDezk: false,
         needAsr: true,
@@ -211,7 +213,7 @@ export function ensureVadWorker(): WorkerHandle | null {
       handle.onMessage?.(msg);
     };
     worker.onerror = fail;
-    worker.postMessage({type: 'init', baseUrl: vadDirUrl(), modelHash: vadModelHash()});
+    worker.postMessage({type: 'init', baseUrl: vadDirUrl(), fileHashes: vadFileHashes()});
   });
   sharedWorker = handle;
   return handle;

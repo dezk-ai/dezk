@@ -81,8 +81,7 @@ export function configureOww(oww: OwwState, mode: WakeEngineMode, templates?: nu
 /** Load melspectrogram, embedding, and optionally hey_dezk ONNX sessions into OwwState. */
 export async function initOwwModels(
   oww: OwwState,
-  prefix: string,
-  ver: string,
+  url: (name: string) => string,
   signal: AbortSignal,
   loadHeyDezk: boolean,
   wasmReady: Promise<void> = Promise.resolve(),
@@ -92,8 +91,8 @@ export async function initOwwModels(
     let nextEmb: ort.InferenceSession | null = null;
     try {
       const [melRes, embRes] = await Promise.all([
-        fetch(prefix + 'melspectrogram.onnx' + ver, {credentials: 'same-origin', signal}),
-        fetch(prefix + 'embedding_model.onnx' + ver, {credentials: 'same-origin', signal}),
+        fetch(url('melspectrogram.onnx'), {credentials: 'same-origin', signal}),
+        fetch(url('embedding_model.onnx'), {credentials: 'same-origin', signal}),
       ]);
       if (melRes.ok && embRes.ok) {
         const [melBytes, embBytes] = await Promise.all([melRes.arrayBuffer(), embRes.arrayBuffer()]);
@@ -113,7 +112,7 @@ export async function initOwwModels(
   if (loadHeyDezk && oww.mel && oww.emb && !oww.heyDezk) {
     let nextClf: ort.InferenceSession | null = null;
     try {
-      const clfRes = await fetch(prefix + 'hey_dezk.onnx' + ver, {credentials: 'same-origin', signal});
+      const clfRes = await fetch(url('hey_dezk.onnx'), {credentials: 'same-origin', signal});
       if (clfRes.ok) {
         const clfBytes = await clfRes.arrayBuffer();
         await wasmReady;

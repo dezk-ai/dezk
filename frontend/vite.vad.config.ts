@@ -54,14 +54,11 @@ export default defineConfig({
     copyFileSync(resolve(ortDist, 'ort-wasm-simd-threaded.wasm'), resolve(vadDir, 'ort-wasm-simd-threaded.wasm'));
     copyFileSync(resolve(vadDist, 'silero_vad_v5.onnx'), resolve(vadDir, 'silero_vad_v5.onnx'));
     await stageWakeModels();
-    const modelHashDigest = createHash('sha256');
+    const fileHashes: Record<string, string> = {};
     for (const file of MODEL_FILES) {
-      modelHashDigest.update(file);
-      modelHashDigest.update('\0');
-      modelHashDigest.update(readFileSync(resolve(vadDir, file)));
+      fileHashes[file] = createHash('sha256').update(readFileSync(resolve(vadDir, file))).digest('hex').slice(0, 16);
     }
-    const modelHash = modelHashDigest.digest('hex').slice(0, 12);
     mkdirSync(resolve(VAD_ENTRY, '..'), {recursive: true});
-    writeFileSync(VAD_ENTRY, JSON.stringify({worker: entries.worker, worklet: entries.worklet, dir: 'vad/', modelHash}) + '\n');
+    writeFileSync(VAD_ENTRY, JSON.stringify({worker: entries.worker, worklet: entries.worklet, dir: 'vad/', fileHashes}) + '\n');
   }}],
 });

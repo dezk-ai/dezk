@@ -37,7 +37,7 @@ export const OWW_COOLDOWN_FRAMES = 25; // 2.0 s cooldown after a neural wake tri
 
 export type WakeEngineMode = 'hey_dezk' | 'custom' | 'asr';
 
-export type InitMessage = {type: 'init'; baseUrl: string; modelHash?: string};
+export type InitMessage = {type: 'init'; baseUrl: string; fileHashes?: Record<string, string>};
 export type ResetMessage = {type: 'reset'; sessionId: number};
 export type FrameMessage = {type: 'frame'; samples: Float32Array; seq?: number};
 export type CaptureStartMessage = {type: 'capture-start'; includePreRoll?: boolean; useWakeFrames?: boolean; afterSeq?: number};
@@ -46,7 +46,7 @@ export type CaptureCancelMessage = {type: 'capture-cancel'};
 export type WakeInitMessage = {
   type: 'wake-init';
   baseUrl: string;
-  modelHash?: string;
+  fileHashes?: Record<string, string>;
   activate?: boolean;
   needOww?: boolean;
   needHeyDezk?: boolean;
@@ -83,7 +83,7 @@ export const ORT_SESSION_OPTIONS: ort.InferenceSession.SessionOptions = {
   graphOptimizationLevel: 'basic',
 };
 
-const MODEL_HASH_RE = /^[0-9a-f]{12}$/;
+const FILE_HASH_RE = /^[0-9a-f]{16}$/;
 let cachedWasmBinary: ArrayBuffer | null = null;
 
 /** Extract the content-hash query parameter from the worker script URL so fetched assets share the cache-busting version. */
@@ -93,30 +93,34 @@ export function assetVersionQuery(): string {
   return match ? `?v=${match[1]}` : '';
 }
 
-/** Pick the content-addressed query parameter for VAD binary assets when a 12-hex model hash is provided. */
-export function assetQuery(modelHash?: string): string {
-  if (typeof modelHash === 'string' && MODEL_HASH_RE.test(modelHash)) return `?m=${modelHash}`;
-  return assetVersionQuery();
+/** Build the content-addressed URL for a VAD asset using its 16-hex SHA-256 digest when available. */
+export function assetUrl(prefix: string, name: string, fileHashes?: Record<string, string>): string {
+  const hash = fileHashes?.[name];
+  if (typeof hash === 'string' && FILE_HASH_RE.test(hash)) return `${prefix}${name}?m=${hash}`;
+  return `${prefix}${name}${assetVersionQuery()}`;
 }
 
-/** Configure single-threaded same-origin ORT WASM paths and return normalized asset prefix and version query. */
-export function configureOrtWasm(baseUrl: string, modelHash?: string): {prefix: string; ver: string} {
+/** Configure single-threaded same-origin ORT WASM paths and return an asset URL resolver for the VAD directory. */
+export function configureOrtWasm(
+  baseUrl: string,
+  fileHashes?: Record<string, string>,
+): {prefix: string; url: (name: string) => string} {
   const prefix = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
-  const ver = assetQuery(modelHash);
+  const url = (name: string) => assetUrl(prefix, name, fileHashes);
   ort.env.wasm.numThreads = 1;
   ort.env.wasm.proxy = false;
   ort.env.wasm.initTimeout = 45000;
   ort.env.wasm.wasmPaths = {
-    mjs: prefix + 'ort-wasm-simd-threaded.mjs' + ver,
-    wasm: prefix + 'ort-wasm-simd-threaded.wasm' + ver,
+    mjs: url('ort-wasm-simd-threaded.mjs'),
+    wasm: url('ort-wasm-simd-threaded.wasm'),
   };
-  return {prefix, ver};
+  return {prefix, url};
 }
 
 /** Pre-fetch the ORT WASM binary under an explicit AbortSignal so slow downloads are bounded and reused across sessions. */
-export async function ensureOrtWasm(prefix: string, ver: string, signal: AbortSignal): Promise<void> {
+export async function ensureOrtWasm(wasmUrl: string, signal: AbortSignal): Promise<void> {
   if (!cachedWasmBinary) {
-    const response = await fetch(prefix + 'ort-wasm-simd-threaded.wasm' + ver, {credentials: 'same-origin', signal});
+    const response = await fetch(wasmUrl, {credentials: 'same-origin', signal});
     if (!response.ok) throw new Error(`WASM HTTP ${response.status}`);
     cachedWasmBinary = await response.arrayBuffer();
   }
