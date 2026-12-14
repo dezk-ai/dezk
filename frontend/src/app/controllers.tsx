@@ -1,0 +1,264 @@
+/* Imperative controller/island mounting, activity view polling, and slash-command registration for app.tsx. */
+import {useEffect, useLayoutEffect, useRef, type MutableRefObject} from 'react';
+import {mountActivitySettings} from '../activity-settings';
+import {mountActivityView} from '../activity-view';
+import {mountAssistantShell} from '../admin-assistant';
+import type {AccountPage, Bootstrap, ModelSelectionDetail} from '../app-types';
+import {mountAssistantBots} from '../assistant-bots';
+import {mountSessionRecovery} from '../auth';
+import {CommandRefused, setCommandHandler} from '../chat-commands';
+import {startChat} from '../chat-controller';
+import {watchChatStatus} from '../chat-status';
+import {mountCompany} from '../company';
+import {mountCompanyPlugins} from '../company-plugins';
+import {startComputerAfterSignIn} from '../computer-state';
+import {mountConnections} from '../connections';
+import {mountConnectorCatalog} from '../connector-catalog';
+import {checkQuery, searchConversations, SearchRefused} from '../conversation-search';
+import {startDesktop} from '../desktop-controller';
+import {mountGroups} from '../groups';
+import {rememberSignIn} from '../last-sign-in';
+import {NO_WORKING_MODEL, OPEN_MODEL_PICKER} from '../model-pill';
+import {mountModelsPage} from '../model-setup';
+import {wireMobileNavigation} from '../navigation';
+import {mountNetwork} from '../network';
+import {readActivity} from '../panes';
+import {railFolded, setRailFlyout, setRailView, type RailView} from '../rail-sections';
+import {mountRoomShell} from '../rooms';
+import type {Drawer, Tab} from '../route';
+import {mountSecurity} from '../security';
+import {mountSessionWarning} from '../session-warning';
+import {mountVoiceSettings} from '../voice-settings';
+import {desktopNote, type ExtensionPage, type Options, type PanelState, type PanelViewKey, type ResolvedDrawer, type ResolvedRail} from './shell';
+
+function ModelSelectionDetails({detail}: {detail: ModelSelectionDetail}) {
+  return <details><summary>Technical details</summary>{detail.default
+    ? <><p className="eyebrow">CURRENT SELECTION</p><p className="muted" id="model-selection-default">{detail.text}</p></>
+    : <><p className="eyebrow">CURRENT SELECTION · REVISION {detail.revision}</p><table className="audit-table"><tbody>
+      <tr><th>Transport</th><td>{detail.transport}</td></tr>
+      <tr><th>Selected</th><td>{detail.selected_at} by {detail.selected_by}</td></tr></tbody></table></>}
+  </details>;
+}
+
+// ADR 0178: the activity view polls only while its page is open.
+export function useActivityView(drawer: Drawer | null) {
+  useEffect(() => {
+    const root = drawer === 'activity' ? document.getElementById('activity-view') : null;
+    if (!root) return;
+    const view = mountActivityView(root, readActivity, (onData, signal) => {
+      const stream = window.platformActivityStream;
+      if (!stream) return Promise.reject(new Error('Chat access is unavailable.'));
+      return stream(onData, signal);
+    });
+    return () => view.clear();
+  }, [drawer]);
+}
+
+export type MountControllersParams = {
+  data: Bootstrap;
+  options: Options;
+  canOpenDesktop: boolean;
+  drawers: ResolvedDrawer[];
+  rails: ResolvedRail[];
+  onSetTab: (tab: Tab) => void;
+  onOpen: (drawer: Drawer) => void;
+  onSetExpanded: (expanded: boolean) => void;
+};
+
+// The controllers and islands start once, into the elements rendered by the shell.
+export function useMountControllers({
+  data, options, canOpenDesktop, drawers, rails, onSetTab, onOpen, onSetExpanded,
+}: MountControllersParams) {
+  const started = useRef(false);
+  useLayoutEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    const {shell, member, snapshots} = data;
+    const csrf = options.csrf;
+    const organization = member?.organization;
+    const desktop = shell.desktop;
+    const byId = (id: string) => document.getElementById(id);
+    const views: {clear?: () => void}[] = [];
+    const recovery = byId('session-recovery-view');
+    if (recovery) window.platformSessionRecovery = mountSessionRecovery(recovery, options.loginUrl);
+    // Warn before an idle sign-out and before the maximum session length.
+    const warning = byId('session-warning-view');
+    if (warning) views.push(mountSessionWarning(warning));
+    // The status line shows only when the chat is not healthy (the owner, 2026-10-22).
+    const statusLine = byId('chat-status');
+    if (statusLine) watchChatStatus(statusLine);
+    // The sign-in page offers this way of signing in next time, on this device only.
+    const {sign_in_method: method, email} = data.account;
+    rememberSignIn(method, email);
+    // Start the member's computer after a fresh sign-in. The chip shows its progress or refusal;
+    // the start opens no desktop, and the edge checks the start as it does a click on the chip.
+    if (data.start_computer) void startComputerAfterSignIn();
+    if (shell.chat) {
+      const status = byId('chat-status')!, error = byId('chat-error')!, botLine = byId('chat-bot-line')!;
+      const chat = startChat({
+        history: byId('chat-history')!, composer: byId('chat-composer')!, schedules: byId('chat-schedule-root'),
+        skills: byId('chat-skills-root'),
+        openSkills: () => window.dispatchEvent(new CustomEvent('platform:bot-skills')), openComputers: member ? () => window.dispatchEvent(new CustomEvent('platform:manage-computer')) : undefined, botsSection: byId('chat-bots'), csrf, assistantBots: Boolean(shell.assistant_bots),
+        computerSetup: member?.computer_setup,
+        templateSkills: member?.appearance?.template_skills_url ? {done: member.appearance.template_skills_done ?? [], url: member.appearance.template_skills_url} : undefined,
+        gettingStarted: member?.appearance?.getting_started_url ? {due: member.appearance.getting_started_due === true, url: member.appearance.getting_started_url} : undefined,
+        openModelKeys: shell.settings && shell.company_tabs.includes('models')
+          ? () => { window.dispatchEvent(new Event('platform:model-keys')); onSetTab('models'); onOpen('settings'); } : undefined,
+        status: text => { status.textContent = text; },
+        failure: message => { error.textContent = message; error.hidden = false; },
+        clearFailure: () => { error.hidden = true; },
+        botLine: name => { if (name === null) botLine.hidden = true; else { botLine.textContent = name; botLine.hidden = false; } },
+        caption: text => { const caption = byId('screen-caption'); if (caption) caption.textContent = text; },
+        // The owner (2026-10-19): no Saved link beside Copy link; the address carries the conversation.
+        conversationLink: id => { (byId('conversation-link') as HTMLAnchorElement).href = '/#conversation=' + id; },
+      });
+      byId('chat-starters')?.addEventListener('click', event => {
+        const button = (event.target as Element).closest('button[data-prompt]') as HTMLElement | null;
+        if (button) chat.draft(button.dataset.prompt!);
+      });
+    }
+    startDesktop({
+      frame: byId('desktop-frame') as HTMLIFrameElement, placeholder: byId('desktop-placeholder')!,
+      controlsRoot: byId('desktop-controls-view'),
+      legacy: {status: byId('desktop-status'), note: byId('desktop-note')},
+      clipboard: {controls: byId('desktop-clipboard'), copy: byId('copy-from-desktop') as HTMLButtonElement,
+        paste: byId('paste-to-desktop') as HTMLButtonElement, terminal: byId('paste-to-terminal') as HTMLButtonElement,
+        status: byId('desktop-clipboard-status')},
+      csrf, available: canOpenDesktop,
+      initialStatus: !desktop.provisioned ? 'Not set up yet' : canOpenDesktop ? 'Computer off' : 'Unavailable',
+      initialCaption: 'Cloud computer', initialNote: desktopNote(shell),
+      expandScreen: on => onSetExpanded(on),
+    });
+    if (snapshots.connections && byId('connections-view')) {
+      const view = mountConnections(byId('connections-view')!, snapshots.connections as Parameters<typeof mountConnections>[1], csrf);
+      // Closing the drawer discards partially entered credentials, never stores them.
+      const connectors = byId('connectors')!;
+      const observer = new MutationObserver(() => { if (connectors.hidden) view.reset(); else void view.refresh(); });
+      if (!connectors.hidden) void view.refresh();
+      observer.observe(connectors, {attributes: true, attributeFilter: ['hidden']});
+      window.addEventListener('pagehide', () => view.reset());
+      views.push({clear: () => { observer.disconnect(); view.clear(); }});
+    }
+    // docs/editions.md (amendment of 2026-11-26): an extension's Company page (slot shell.drawer) mounts its own view.
+    for (const item of drawers) if (byId(`${item.id}-view`)) views.push(item.mount(byId(`${item.id}-view`)!, shell));
+    if (snapshots.company && byId('company-overview-view'))
+      views.push(mountCompany(byId('company-overview-view')!, byId('company-people-view'), snapshots.company as Parameters<typeof mountCompany>[2], csrf));
+    if (snapshots.models && byId('model-setup-view')) {
+      const models = snapshots.models as Parameters<typeof mountModelsPage>[1]['models'];
+      const setup = snapshots.model_setup as Parameters<typeof mountModelsPage>[1]['setup'];
+      const unavailable = shell.model_selection_available === false, chosen = !!models.selected;
+      views.push(mountModelsPage(byId('model-setup-view')!, {models, setup,
+        savedStatus: {text: shell.models_current_label || 'No model selected', tone: unavailable || !chosen ? 'warn' : 'ok'},
+        saved: <section className="model-current" aria-label="Saved company default">
+          <p className="muted">Choose the fallback model for {organization}. Groups can set another default. Members with a choice can select another allowed model for each agent.</p>
+          <p className="model-review" id="model-review-current"><strong>Review model:</strong> {shell.models_review_label
+            ? `${shell.models_review_label}. It checks agent commands and connector actions; a security administrator changes it in People › Groups.`
+            : 'None selected. A security administrator chooses one in People › Groups.'}</p>
+          {unavailable && <p id="model-selection-unavailable" className="model-choice-warning" role="status">The saved company default is unavailable. Choose an available model for agents that follow this default.</p>}
+          {shell.model_selection_detail && <ModelSelectionDetails detail={shell.model_selection_detail}/>}</section>}, csrf));
+    }
+    const mountIsland = <T,>(name: string, id: string, mount: (root: HTMLElement, data: T, csrf: string) => {clear?: () => void}) => {
+      const root = byId(id), snapshot = snapshots[name];
+      if (snapshot && root) views.push(mount(root, snapshot as T, csrf));
+    };
+    mountIsland('connector_catalog', 'connector-catalog-view', mountConnectorCatalog);
+    mountIsland('company_plugins', 'company-plugins-view', mountCompanyPlugins);
+    mountIsland('network', 'network-view', mountNetwork);
+    mountIsland('groups', 'company-groups-view', mountGroups);
+    mountIsland('security', 'company-security-view', mountSecurity);
+    mountIsland('activity', 'activity-settings-view', mountActivitySettings);
+    mountIsland('voice', 'voice-settings-view', mountVoiceSettings);
+    if (shell.admin_assistant && byId('assistant-rail') && byId('assistant-main'))
+      views.push(mountAssistantShell({rail: byId('assistant-rail')!, main: byId('assistant-main')!, shell}));
+    // ADR 0209 phase 2: the page relays the assistant bots' answered calls and shows their cards.
+    if (shell.assistant_bots) views.push(mountAssistantBots(byId('assistant-bot-side')));
+    for (const item of rails) if (byId(`${item.id}-rail`) && byId(`${item.id}-main`))
+      views.push(item.mount({rail: byId(`${item.id}-rail`)!, main: byId(`${item.id}-main`)!}));
+    if (snapshots.rooms && byId('room-rail') && byId('room-main') && byId('room-panel'))
+      views.push(mountRoomShell({rail: byId('room-rail')!, main: byId('room-main')!, panel: byId('room-panel')!}, snapshots.rooms as Parameters<typeof mountRoomShell>[1], csrf));
+    let cleared = false;
+    window.addEventListener('platform-signed-out', () => {
+      if (cleared) return;
+      cleared = true;
+      for (const view of views) view.clear?.();
+      for (const input of document.querySelectorAll<HTMLInputElement>('#settings input[type=password]')) input.value = '';
+    });
+    wireMobileNavigation();
+  }, []);
+}
+
+export type ChatCommandsParams = {
+  shell: Bootstrap['shell'];
+  member: Bootstrap['member'];
+  simple: boolean;
+  phone: boolean;
+  menuFolds: boolean;
+  filesAvailable: boolean;
+  commandPages: ExtensionPage[];
+  opener: MutableRefObject<Element | null>;
+  openFiles: () => void;
+  crumbList: (view: RailView) => void;
+  setSimplePanel: (view: PanelViewKey | null) => void;
+  setPanel: (state: PanelState) => void;
+  setAccountPage: (page: AccountPage | null) => void;
+  setDrawer: (drawer: Drawer | null) => void;
+};
+
+// ADR 0202: the commands whose controls this page owns. Each does what its control does.
+export function useChatCommands({
+  shell, member, simple, phone, menuFolds, filesAvailable, commandPages, opener,
+  openFiles, crumbList, setSimplePanel, setPanel, setAccountPage, setDrawer,
+}: ChatCommandsParams) {
+  useEffect(() => {
+    if (!shell.chat) return;
+    const inRoom = () => document.body.classList.contains('room-open');
+    const fullOnly = (what: string) => new CommandRefused(`${what} are in the full layout. Choose Full in Account, Appearance.`);
+    setCommandHandler('files', () => {
+      if (!filesAvailable) throw new CommandRefused('Files are not available for your account.');
+      openFiles();
+      return 'Files are open.';
+    });
+    setCommandHandler('computer', () => {
+      if (simple) setSimplePanel('computer'); else setPanel('panel-shown');
+      return 'The computer is shown.';
+    });
+    setCommandHandler('settings', () => {
+      if (simple) throw fullOnly('Agent settings');
+      if (inRoom()) throw new CommandRefused('Close the room to edit an agent.');
+      document.getElementById('open-settings')?.click();
+      return 'Agent settings are open.';
+    });
+    setCommandHandler('model', () => {
+      if (simple) throw fullOnly('Model choices');
+      const detail = {opened: false, missing: false};
+      window.dispatchEvent(new CustomEvent(OPEN_MODEL_PICKER, {detail}));
+      if (!detail.opened && detail.missing) throw new CommandRefused(NO_WORKING_MODEL);
+      if (!detail.opened) throw new CommandRefused('There is no other model to choose for this agent.');
+      return 'The model choice is open.';
+    });
+    // The chat commands of an extension's Account pages: each opens its page.
+    for (const page of commandPages) setCommandHandler(page.command!.name, () => {
+      if (!member) throw new CommandRefused(page.command!.refused);
+      opener.current = document.activeElement; setAccountPage(page.id); setDrawer('account');
+      return `${page.name} is open.`;
+    });
+    // ADR 0204: the same search as the box of the conversation list, with the rest of the text.
+    setCommandHandler('search', async text => {
+      const checked = checkQuery(text);
+      if ('problem' in checked) throw new CommandRefused(checked.problem);
+      setRailView('bots');
+      window.dispatchEvent(new CustomEvent('platform:conversation-search', {detail: {query: text.trim()}}));
+      // A folded list opens over the content; on a phone or a touch screen beside split panes the list is a sheet.
+      if (menuFolds && railFolded()) setRailFlyout(true); else document.getElementById('open-navigation')?.click();
+      try { return await searchConversations(text, {announce: false}); }
+      catch (error) { throw new CommandRefused(error instanceof SearchRefused ? error.message : 'The search did not work. Try again in a moment.'); }
+    });
+    setCommandHandler('room', () => {
+      if (!shell.rooms) throw new CommandRefused('Rooms are not available for your company.');
+      crumbList('rooms');
+      if (phone) document.getElementById('open-navigation')?.click();
+      return 'Your rooms are shown.';
+    });
+    return () => { for (const command of ['files', 'computer', 'settings', 'model', 'search', 'room', ...commandPages.map(page => page.command!.name)]) setCommandHandler(command, null); };
+  });
+}
