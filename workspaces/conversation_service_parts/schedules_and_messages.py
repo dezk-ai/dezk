@@ -1,0 +1,471 @@
+"""Schedule wake, continuation, reconciliation, and agent-message handlers for ``ConversationService``."""
+
+from . import _cs
+
+# ADR 0131: the host diagnostics that mean a turn stopped at its time or round
+# limit. Since the amendment (2026-10-24) a paused scheduled turn is not
+# continued; it alerts its owner once, and the member can press Continue.
+SCHEDULE_LIMIT_FAILURES = frozenset({'turn-time-limit', 'tool-round-limit', 'model-answer-empty'})
+# The host's codes for a scheduled turn whose computer did not start; the routine backs off.
+SCHEDULE_START_FAILURES = frozenset({'computer-not-started', 'computer-start-timeout', 'computer-recovery-required'})
+LIMITS_ALERT = 'A scheduled run paused at its limits: "{label}". Open the conversation to continue it.{relay}'
+# ADR 0133, amendment: the member's Continue is an ordinary turn, so a
+# routine's room does not get the continued answer.
+LIMITS_RELAY_CLAUSE = ' Its room does not get the continued answer; you can share it there.'
+
+# What the owner's edit form says beside a field whose bound has no wording of its own.
+SCHEDULE_EDIT_REFUSALS = {'due': 'Enter a valid date and time.', 'until': 'Enter a valid end date and time.',
+                          'every': 'Enter a valid interval.', 'calendar': 'Check the days and times.',
+                          'prompt': 'Check the task.', 'name': 'Check the name.'}
+
+
+def paused_alert_text(template, row, **values):
+    """A paused alert with the routine's label cut to fit the alert text limits
+    (200 characters and 400 UTF-8 bytes), so a long routine name or prompt never
+    refuses the alert. A cut label ends with an ellipsis."""
+    cs = _cs()
+    keep = cs.LABEL_LIMIT
+    while True:
+        text = template.format(label=cs.routine_label(row['name'], row['prompt'], limit=keep), **values)
+        if keep <= 1 or (len(text) <= 200 and len(text.encode('utf-8')) <= 400):
+            return text
+        keep -= 1
+
+
+class ScheduleAndMessageMixin:
+    """Host scheduling, schedule editing, and agent-to-agent message delivery."""
+
+    def wake(self, action, request):
+        return _cs().ConversationService._wake(self, action, request)
+
+    def _wake(self, action, request):
+        """Host-side scheduling: ``schedule.due`` names the schedules whose
+        time has come under a login that still stands, expiring the rest;
+        ``schedule.wake`` submits one as a turn of its conversation, attributed to
+        the schedule, and re-arms or retires it."""
+        cs = _cs()
+        if self.schedules is None:
+            raise cs.ProviderDenied('Scheduling unavailable.')
+        if action == 'schedule.standing':
+            if set(request) != {'action'}:
+                raise cs.ProviderDenied('Content operation denied.')
+            self.reconcile_schedules()
+            return self.schedules.standing(self.wall()) + self.schedules.agent_messages_standing(self.wall())
+        if action == 'schedule.bind':
+            if set(request) != {'action', 'schedule', 'authority_digest', 'conversation'}:
+                raise cs.ProviderDenied('Content operation denied.')
+            if self.schedules.agent_message(request['schedule']) is not None:
+                return self.schedules.agent_message_bind(request['schedule'], request['authority_digest'])
+            return self.schedules.bind(request['schedule'], request['authority_digest'], request['conversation'])
+        if action == 'schedule.continue':
+            stops = cs.schedule_stops()
+            failures, fields = (frozenset(), frozenset()) if stops is None else (stops.FAILURES, stops.FIELDS)
+            if (not {'action', 'message'} <= set(request) <= {'action', 'message', 'failure'} | fields
+                    or request.get('failure', 'turn-time-limit') not in (
+                        cs.SCHEDULE_LIMIT_FAILURES | failures | cs.SCHEDULE_START_FAILURES)
+                    or fields & set(request) and request.get('failure') not in failures):
+                raise cs.ProviderDenied('Content operation denied.')
+            cs.identifier(request['message'])
+            self.agent_message_ended(request['message'])
+            return self.continue_schedule(request['message'], request.get('failure'),
+                                          **{name: request.get(name) for name in sorted(fields)})
+        if action == 'schedule.due':
+            if set(request) != {'action'}:
+                raise cs.ProviderDenied('Content operation denied.')
+            # The 5 s poll repairs at most every REPAIR_SECONDS while nothing is
+            # due; a due schedule is repaired before it is offered.
+            now = self.wall()
+            rows = self.schedules.due(now)
+            if rows:
+                self.reconcile_schedules()
+                rows = self.schedules.due(now)
+            else:
+                # Repair can rebind a routine, but cannot make an empty poll due.
+                self.reconcile_schedules(throttled=True)
+            due = []
+            for row in rows:
+                # ADR 0133, 2026-10-11: a routine that posts to a room runs only
+                # while its owner's approval of the room and its members stands.
+                held = self.rooms.relay_state(row['id']) if self.rooms is not None else None
+                if held == 'ended':
+                    self.schedules.expire(row['id'], 'room-gone')
+                    continue
+                if held not in (None, 'active') and not (row['every'] is None and now - row['due'] > cs.LATE_SECONDS):
+                    self.schedules.skip(row['id'], now)
+                    continue
+                if now - row['due'] > cs.LATE_SECONDS:
+                    # A one-time routine still awaiting its room's
+                    # approval expires on time too, not when approved late.
+                    self.schedules.expire(row['id'], 'missed')
+                    continue
+                # ADR 0053: the schedule's standing authority, published by the
+                # control plane; a schedule the publisher has not yet bound, or
+                # whose authority is between eligibilities (a permission change),
+                # simply waits. Only a schedule past its window expires here.
+                if row['authority_digest'] is None:
+                    continue
+                found = self.access(row['authority_digest'])
+                if found is None or found[0]['payload']['owner']['subject'] != row['subject']:
+                    continue
+                payload = found[0]['payload']
+                due.append({'id': row['id'], 'conversation': row['conversation'], 'due': row['due'],
+                            'owner': payload['owner'], 'session_digest': row['authority_digest'],
+                            'permission_revision': payload['permission_revision']})
+            self.end_finished_relays(now)
+            return due
+        if set(request) != {'action', 'schedule', 'request'}:
+            raise cs.ProviderDenied('Content operation denied.')
+        self.reconcile_schedules()
+        cs.identifier(request['schedule'])
+        cs.identifier(request['request'])
+        # ADR 0042, 2026-10-12: a wake that races the owner's pause is not due.
+        row = self.schedules.pending_one(request['schedule'])
+        if row is None or row['due'] > self.wall():
+            raise cs.ProviderDenied('Schedule not due.')
+        if self.rooms is not None and self.rooms.relay_state(row['id']) not in (None, 'active'):
+            raise cs.ProviderDenied('Schedule not due.')
+        found = self.access(row['authority_digest']) if row['authority_digest'] is not None else None
+        if found is None:
+            raise cs.ProviderDenied('Schedule authority unavailable.')
+        content, access = found
+        owner = content['payload']['owner']
+        if owner['subject'] != row['subject'] or owner['tenant'] != row['tenant']:
+            raise cs.ProviderDenied('Schedule owner conflicts.')
+        store = self.open_conversation(owner['tenant'], authorize=access.authorize, resolve_key=access.resolve_key,
+                                       owner=owner)
+        try:
+            message = store.submit(owner['subject'], row['conversation'], request['request'], row['prompt'],
+                                   origin='schedule', preload_tools=cs.json.loads(row['preload_tools']),
+                                   routine=row['name'])
+        finally:
+            store.close()
+        self.changed(owner, row['conversation'])
+        self.schedules.fired(row['id'], message, now=self.wall())
+        self.consumer.check(content)
+        # ADR 0052: the wake runs under the conversation's bot, current at the wake.
+        bot_version = None
+        if self.bots is not None:
+            try:
+                bot_version = self.turn_bot_version({**owner, 'workspace': owner.get('workspace')}, row['conversation'])['bot_version']
+            except cs.ProviderDenied:
+                bot_version = None
+        return {'message': message, 'conversation': row['conversation'], 'owner': owner,
+                'session_digest': row['authority_digest'],
+                'permission_revision': content['payload']['permission_revision'], 'bot_version': bot_version}
+
+    def agent_message_failed(self, row, state):
+        """ADR 0260 section 4: a fixed note in the sender's conversation, and no model turn."""
+        cs = _cs()
+        found = self.access(row['authority_digest']) if row['authority_digest'] is not None else None
+        if found is not None:
+            content, access = found
+            store = self.open_conversation(row['tenant'], authorize=access.authorize, resolve_key=access.resolve_key)
+            try:
+                store.record_paused_alert(row['subject'], row['conversation'], row['message'], cs.FAILED_NOTE,
+                                          cause='agent-message')
+            except cs.ProviderDenied:
+                pass  # The message still ends: a lost note must not start a turn.
+            finally:
+                store.close()
+        return self.schedules.agent_message_state(row['id'], row['state'], state)
+
+    def agent_message_ended(self, message):
+        """A delivered turn ended: the target's answer becomes one reply, and a reply ends the chain."""
+        cs = _cs()
+        row = self.schedules.agent_message_for_turn(message)
+        if row is None:
+            return
+        if row['reply_turn'] == message:
+            self.schedules.agent_message_state(row['id'], 'replying', 'done')
+            return
+        found = self.access(row['authority_digest']) if row['authority_digest'] is not None else None
+        if found is None:
+            self.agent_message_failed(row, 'failed')
+            return
+        store = self.open_conversation(row['tenant'], authorize=found[1].authorize, resolve_key=found[1].resolve_key)
+        try:
+            turn = store.history_turn(row['subject'], row['target_conversation'], message, required=False,
+                                      include_requests=False)
+            answer = cs.delivered_answer(turn) if turn is not None else None
+            finished = bool(answer)
+            if finished:
+                store.agent_message_answered(row, answer)
+        finally:
+            store.close()
+        if finished:
+            self.changed({'tenant': row['tenant'], 'subject': row['subject'], 'workspace': row['workspace']},
+                         row['conversation'])
+        else:
+            self.agent_message_failed(row, 'failed')
+
+    def agent_messages_due(self):
+        """ADR 0260: the messages and replies that can start, each under its own bound authority.
+        A message past its 24 hours ends with the fixed note instead."""
+        cs = _cs()
+        due, now = [], self.wall()
+        for row in self.schedules.agent_message_rows():
+            if now >= row['created'] + cs.AGENT_MESSAGE_SECONDS:
+                self.agent_message_failed(row, 'expired')
+                continue
+            if row['state'] not in ('pending', 'answered') or row['authority_digest'] is None:
+                continue
+            found = self.access(row['authority_digest'])
+            if found is None:
+                continue
+            owner = found[0]['payload']['owner']
+            if owner['subject'] == row['subject'] and owner['tenant'] == row['tenant']:
+                due.append({'id': row['id'], 'state': row['state'], 'owner': owner})
+        return due
+
+    def agent_message_wake(self, request):
+        """Write one delivered turn in the current conversation of the agent that takes it, and
+        queue nothing here: the host queues it as read-only. A retry of the request repeats nothing."""
+        cs = _cs()
+        row = self.schedules.agent_message(request['id'])
+        if row is None or row['state'] not in ('pending', 'answered') or row['authority_digest'] is None:
+            raise cs.ProviderDenied('Agent message not due.')
+        reply = row['state'] == 'answered'
+        found = self.access(row['authority_digest'])
+        if found is None:
+            raise cs.ProviderDenied('Agent message authority unavailable.')
+        content, access = found
+        owner = content['payload']['owner']
+        if owner['subject'] != row['subject'] or owner['tenant'] != row['tenant']:
+            raise cs.ProviderDenied('Agent message owner conflicts.')
+        bot = row['sender_bot'] if reply else row['target_bot']
+        default = self.default_bot(owner)
+        try:
+            version = self.bots.current(owner, bot)['bot_version']
+        except cs.ProviderDenied:
+            self.agent_message_failed(row, 'failed')  # A suspended agent takes no turn.
+            raise
+        store = self.open_conversation(owner['tenant'], authorize=access.authorize, resolve_key=access.resolve_key,
+                                       owner=owner)
+        try:
+            conversation = next((item for current, item, _ in store.active_rows(owner['subject'], default_bot=default)
+                                 if current == bot), None)
+            if conversation is None:
+                conversation = store.create(owner['subject'], bot=None if bot == default else bot, default_bot=default)
+            text = cs.fitted(store.agent_message_text(row, reply=reply), cs.MESSAGE_LIMIT)
+            hop = None
+            if reply:
+                # ADR 0260 amendment 2026-11-12: a message sent from a reply turn adds one to its count.
+                sent = store.history_turn(owner['subject'], row['conversation'], row['message'], required=False,
+                                          include_requests=False)
+                hop = min((sent or {}).get('hop', 0) + 1, cs.AGENT_MESSAGE_HOPS)
+            message = store.submit(owner['subject'], conversation, request['request'], text,
+                                   origin='agent-reply' if reply else 'agent-message',
+                                   agent=row['target_name'] if reply else row['sender_name'], hop=hop)
+        finally:
+            store.close()
+        if reply:
+            self.schedules.agent_message_reply_woken(row['id'], message)
+        else:
+            self.schedules.agent_message_woken(row['id'], conversation, message)
+        self.changed(owner, conversation)
+        self.consumer.check(content)
+        return {'message': message, 'conversation': conversation, 'owner': owner, 'read_only': True,
+                'session_digest': row['authority_digest'], 'bot_version': version,
+                'permission_revision': content['payload']['permission_revision']}
+
+    def end_finished_relays(self, now):
+        """A routine that will never run or post again (its one run
+        fired and finished, or it was missed, expired or removed) ends its room
+        relay through the same end that a cancel uses, so it stops counting
+        against the owner's relay limit and resolves any pause alert."""
+        if self.rooms is None:
+            return
+        relays = self.rooms.open_relays()
+        if relays:
+            for schedule, reason in self.schedules.finished(relays, now).items():
+                self.rooms.end_relay(schedule, reason, now=now)
+
+    def continue_schedule(self, message, failure=None, **fields):
+        return _cs().ConversationService._continue_schedule(self, message, failure, **fields)
+
+    def _continue_schedule(self, message, failure=None, **fields):
+        """ADR 0131: record one turn-paused alert for a paused scheduled turn.
+        The amendment (2026-10-24) ended the automatic continuation; the
+        member can press Continue. ``failure`` is the host's diagnostic code for
+        a turn that ended without a terminal answer. The reply keeps the
+        ``continued`` field of the wire shape, now always False."""
+        cs = _cs()
+        chain = self.schedules.chain(message)
+        if chain is None:
+            return {'continued': False}
+        row = chain['schedule']
+        found = self.access(row['authority_digest']) if row['authority_digest'] is not None else None
+        if found is None:
+            return {'continued': False}
+        content, access = found
+        owner = content['payload']['owner']
+        if owner['subject'] != row['subject'] or owner['tenant'] != row['tenant']:
+            raise cs.ProviderDenied('Schedule owner conflicts.')
+        if failure in cs.SCHEDULE_START_FAILURES:
+            # A routine whose computer does not start backs off; the routine shows why.
+            self.schedules.computer_not_started(message, now=self.wall())
+            return {'continued': False}
+        stops = cs.schedule_stops()
+        if stops is not None and failure in stops.FAILURES:
+            # docs/editions.md: an extension's stop records why the run stopped and alerts its owner.
+            return stops.stop(self, message, failure, row, owner, access, **fields)
+        store = self.open_conversation(owner['tenant'], authorize=access.authorize, resolve_key=access.resolve_key,
+                                       owner=owner)
+        try:
+            turn = store.history_turn(owner['subject'], row['conversation'], message, include_details=False,
+                                      required=False)
+            if turn is None:
+                return {'continued': False}
+            if row['stopped_reason'] is not None and turn.get('outcome') == 'completed':
+                self.schedules.stopped(message, None)
+            # A read without details names the ``stopped`` mark as ``final_round``.
+            answered = bool(''.join(turn['chunks']))
+            paused = (turn.get('final_round') is True or turn['outcome'] == 'round_limit'
+                      or (failure in cs.SCHEDULE_LIMIT_FAILURES and not answered))
+            if not paused:
+                return {'continued': False}
+            relay = (cs.LIMITS_RELAY_CLAUSE
+                     if self.rooms is not None and self.rooms.relay_room_name(row['id']) is not None else '')
+            alerted = store.record_paused_alert(owner['subject'], row['conversation'], message,
+                                                cs.paused_alert_text(cs.LIMITS_ALERT, row, relay=relay))
+        finally:
+            store.close()
+        if alerted:  # A repeated ask records nothing and moves no change counter.
+            self.changed(owner, row['conversation'])
+        return {'continued': False, 'alerted': alerted}
+
+    def reconcile_schedules(self, owner=None, store=None, throttled=False):
+        """Repair a reset interrupted between the content and schedule stores.
+
+        A moved routine waits without an authority digest until the publisher
+        enrolls its new conversation. This read is safe to repeat.
+        """
+        cs = _cs()
+        if self.schedules is None:
+            return
+        if owner is None:
+            now = cs.time.monotonic()
+            if (throttled and self._repaired_at is not None
+                    and now - self._repaired_at < self.REPAIR_SECONDS):
+                return
+            self._repaired_at = now
+        rows_by_owner = {}
+        for row in self.schedules.repairs():
+            rows_by_owner.setdefault((row['tenant'], row['subject'], row['workspace']), []).append(row)
+        owners = ([owner] if owner is not None else [
+            {'tenant': tenant, 'subject': subject, 'workspace': workspace}
+            for tenant, subject, workspace in rows_by_owner])
+        for current_owner in owners:
+            identity = (current_owner['tenant'], current_owner['subject'], current_owner['workspace'])
+            current_store = store if owner is not None else self.open_conversation(
+                current_owner['tenant'], authorize=lambda *args: False,
+                resolve_key=lambda *args: None)
+            try:
+                default = (self.default_bot(current_owner)
+                           if self.bots is not None and self.platform_bot_version is not None else None)
+                active = {bot: conversation for bot, conversation, _ in current_store.active_rows(
+                    current_owner['subject'], default_bot=default)}
+                for row in rows_by_owner.get(identity, ()):
+                    if not current_store.owned(current_owner['subject'], row['conversation']):
+                        continue
+                    bot = row['bot'] or current_store.bot_of(current_owner['subject'], row['conversation']) or default
+                    target = active.get(bot)
+                    if target and self.schedules.rebind(current_owner, row['id'], row['conversation'], target):
+                        self.changed(current_owner, target)
+            finally:
+                if current_store is not store:
+                    current_store.close()
+
+    def _handle_message_due(self, action, request):
+        cs = _cs()
+        if set(request) != {'action'} or self.schedules is None:
+            raise cs.ProviderDenied('Content operation denied.')
+        return self.agent_messages_due()
+
+    def _handle_message_wake(self, action, request):
+        cs = _cs()
+        if set(request) != {'action', 'id', 'request'} or self.schedules is None or self.bots is None:
+            raise cs.ProviderDenied('Content operation denied.')
+        cs.identifier(request['id'])
+        cs.identifier(request['request'])
+        return self.agent_message_wake(request)
+
+    def _handle_schedule_action(self, action, request, owner, content):
+        # The owner's view of the bot's pending schedules (ADR 0042): host
+        # records, no conversation key. A cancel moves the change counter so
+        # an open page refreshes.
+        cs = _cs()
+        cs.identifier(request['conversation'])
+        if self.schedules is None:
+            raise cs.ProviderDenied('Scheduling unavailable.')
+        # A foreign or missing conversation is refused as history refuses
+        # it, not answered with an empty list.
+        store = self.open_conversation(owner['tenant'], authorize=lambda *args: False, resolve_key=lambda *args: None)
+        try:
+            default = self._default_bot_if_enabled(owner)
+            if not store.active(owner['subject'], request['conversation'], default_bot=default):
+                raise cs.ProviderDenied('Content access denied.')
+            self.reconcile_schedules(owner, store)
+            if action == 'schedules':
+                result = self._list_schedules(store, owner, request['conversation'])
+        finally:
+            store.close()
+        if action == 'schedules':
+            pass
+        elif action == 'schedule_room':
+            result = self.schedule_room(owner, request)
+        elif action in ('schedule_preview', 'schedule_edit'):
+            result = self._edit_schedule(action, owner, request)
+        elif action == 'schedule_pause':
+            # ADR 0042, 2026-10-12: only the owner pauses or resumes a routine.
+            result = self.schedules.pause(owner, request['conversation'], request['schedule'], request['paused'],
+                                          now=self.wall())
+            if result['state'] != 'pending' and self.rooms is not None:
+                self.rooms.end_relay(request['schedule'], 'ended-while-paused', now=self.wall())
+            self.changed(owner, request['conversation'])
+        else:
+            result = self.schedules.cancel(owner, request['conversation'], request['schedule'], reason='owner')
+            if self.rooms is not None:
+                self.rooms.end_relay(request['schedule'], 'canceled', now=self.wall())
+            self.changed(owner, request['conversation'])
+        self.consumer.check(content)
+        return result
+
+    def _list_schedules(self, store, owner, conversation):
+        result = self.schedules.list(owner, conversation)
+        fired = self.schedules.latest_messages(owner, conversation)
+        if fired:
+            problems = store.routine_problems(owner['subject'], conversation, list(fired.values()))
+            for item in result:
+                message = fired.get(item['id'])
+                if message is not None and message in problems:
+                    item['problem'] = problems[message]
+        if self.rooms is not None:
+            # ADR 0133, 2026-10-11: where a routine posts, and whether its owner approved it.
+            for item in result:
+                if (room := self.rooms.relay_view(owner['tenant'], owner['subject'], item['id'])) is not None:
+                    item['room'] = room
+        return result
+
+    def _edit_schedule(self, action, owner, request):
+        # Only the owner's page edits a routine. A bound the
+        # edit breaks is answered with its reason and field, for the form.
+        cs = _cs()
+        try:
+            if action == 'schedule_preview':
+                result = {'routine': self.schedules.preview(
+                    owner, request['conversation'], request['schedule'], request['spec'],
+                    request['timezone'], now=self.wall())}
+            else:
+                result = self.schedules.edit(
+                    owner, request['conversation'], request['schedule'], request['revision'],
+                    request['spec'], request['timezone'], now=self.wall())
+        except cs.ScheduleRefused as exc:
+            result = {'saved': False, 'refused': exc.member or cs.SCHEDULE_EDIT_REFUSALS.get(
+                exc.field, 'Check the routine settings.'), 'field': exc.field}
+        if result.get('saved'):
+            if self.rooms is not None:
+                # The room posts and alerts name the routine as its owner does.
+                self.rooms.relay_named(request['schedule'], result['routine'].get('name'))
+            self.changed(owner, request['conversation'])
+        return result

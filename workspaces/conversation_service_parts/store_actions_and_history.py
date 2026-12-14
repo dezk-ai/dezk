@@ -1,0 +1,433 @@
+"""Conversation store actions, attachments, shown files, and history bounding for ``ConversationService``."""
+
+from ..service_rpc import RPC_RESPONSE_LIMIT
+from . import _cs
+
+# The companies whose records one content request thread keeps at most.
+KEPT_RECORDS_LIMIT = 256
+DISPLAY_CUT_NOTE = '\n\n[The rest of this answer is too large to show here.]'
+
+
+def _smallest_size(turn):
+    """The turn's encoded size with every action preview held back, as
+    bounded_history_response first sizes it: its smallest possible size."""
+    cs = _cs()
+    actions = turn.get('actions', [])
+    omitted = sum(action.get('omitted_after', 0) for action in actions)
+    stripped = {**turn, 'actions': []}
+    if actions or omitted:
+        stripped['actions_omitted'] = len(actions) + omitted
+    return len(cs.canonical(stripped).encode('utf-8'))
+
+
+def _display_cut(turn, response_limit):
+    """A copy of ``turn`` whose text fits ``response_limit`` with actions and
+    the trailing part of the answer removed; the note says so. Sizes are
+    measured on the wire form (escaped, canonical), never on characters."""
+    cs = _cs()
+    cut = cs.json_copy(turn)
+    cut['actions'] = []
+    cut['display_cut'] = True
+    # Citation spans describe the complete answer. A display-cut copy uses
+    # the historical generic warning, not spans for text that is no longer here.
+    cut.pop('citation_details', None)
+    # Source titles and snippets are a display aid; the cut copy keeps the text instead.
+    cut.pop('source_details', None)
+    text = ''.join(chunk for chunk in cut.get('chunks', []) if isinstance(chunk, str))
+    user = cut.get('text') if isinstance(cut.get('text'), str) else ''
+    note = cs.DISPLAY_CUT_NOTE
+
+    def wire(answer, question, note_on_question):
+        value = {**cut, 'chunks': [answer + note] if answer else [],
+                 'text': question + (note if note_on_question else '')}
+        return len((cs.canonical({'ok': True, 'result': [value]}) + '\n').encode('utf-8')), value
+
+    question_cut = False
+    size, value = wire(text, user, question_cut)
+    # The answer goes first, a quarter at a time; the question only once the
+    # answer is gone, and never below a line of it.
+    while size > response_limit and (text or len(user) > 64):
+        if text:
+            text = text[:len(text) * 3 // 4] if len(text) > 4 else ''
+        else:
+            user = user[:max(64, len(user) * 3 // 4)]
+            question_cut = True
+        size, value = wire(text, user, question_cut)
+    return value
+
+
+def bounded_history_response(history, *, response_limit=RPC_RESPONSE_LIMIT):
+    """Fit optional action previews inside the exact existing RPC wire limit."""
+    cs = _cs()
+    result = cs.json_copy(history)
+    candidates = []
+    for turn in result:
+        actions = turn.get('actions', [])
+        omitted = sum(action.get('omitted_after', 0) for action in actions)
+        # A preview keeps its omitted_after, the place of a gap, so later steps keep their numbers.
+        # actions_omitted still counts every step that is not sent.
+        candidates.append(actions)
+        turn['actions'] = []
+        if actions or omitted:
+            turn['actions_omitted'] = len(actions) + omitted
+    size = len((cs.canonical({'ok': True, 'result': result}) + '\n').encode('utf-8'))
+    if size > response_limit:
+        raise cs.ProviderDenied('Conversation history exceeds the transport limit.')
+    # Preserve current activity before optional previews from older turns.
+    # The returned conversation and per-turn action ordering stay unchanged.
+    for turn, actions in zip(reversed(result), reversed(candidates), strict=True):
+        before = len(cs.canonical(turn).encode('utf-8'))
+        for action in actions:
+            omitted = turn['actions_omitted']
+            turn['actions'].append(action)
+            if omitted == 1:
+                del turn['actions_omitted']
+            else:
+                turn['actions_omitted'] = omitted - 1
+            after = len(cs.canonical(turn).encode('utf-8'))
+            if size + after - before > response_limit:
+                turn['actions'].pop()
+                turn['actions_omitted'] = omitted
+                break
+            size += after - before
+            before = after
+    return result
+
+
+def bounded_history_page(page, *, response_limit=RPC_RESPONSE_LIMIT):
+    """Keep complete newest turns reachable without exceeding the RPC envelope."""
+    cs = _cs()
+    turns, next_before = page['turns'], page['next_before']
+    # Dropping the oldest turn and re-fitting the rest, one turn at a time,
+    # re-encoded the whole conversation for every turn dropped. Turns
+    # whose newer remainder cannot fit even before any envelope are certainly
+    # dropped, in one step; the loop below then fits the rest as before.
+    remaining = sum(cs._smallest_size(turn) for turn in turns)
+    skip = 0
+    while skip < len(turns) - 1 and remaining > response_limit:
+        remaining -= cs._smallest_size(turns[skip])
+        skip += 1
+    if skip:
+        turns = turns[skip:]
+        next_before = turns[0].get('cursor')
+    while True:
+        # The existing list fitter counts its own list and RPC envelope. Reserve
+        # the additional page-object overhead, including its continuation cursor.
+        overhead = len(cs.canonical({'turns': [], 'next_before': next_before}).encode('utf-8')) - 2
+        try:
+            fitted = cs.bounded_history_response(turns, response_limit=response_limit - overhead)
+        except cs.ProviderDenied:
+            if len(turns) <= 1:
+                # One turn alone is past the envelope: show it cut rather than
+                # refuse the conversation (the product owner's page read "Chat
+                # is unavailable" for a conversation whose newest answer was
+                # larger than the envelope, 2026-09-21). The record is intact.
+                turns = [cs._display_cut(turns[0], response_limit - overhead)]
+                fitted = cs.bounded_history_response(turns, response_limit=response_limit - overhead)
+                return {'turns': fitted, 'next_before': next_before}
+            turns = turns[1:]
+            next_before = turns[0].get('cursor')
+            continue
+        return {'turns': fitted, 'next_before': next_before}
+
+
+class StoreActionsAndHistoryMixin:
+    """Private conversation store opening, actions, shown file reads, search, and history reads."""
+
+    def open_conversation(self, tenant, *, authorize, resolve_key, owner=None):
+        """``owner``: the member whose turns the store records; the service's turn observer, if any, observes them."""
+        cs = _cs()
+        capability = getattr(self, 'content_database', None)
+        if capability is None:
+            # Conversations are only in the content database; no SQLite store remains.
+            raise cs.ProviderDenied('Current content database required.')
+        from ..content_database import open_content_conversations
+        from ..conversation_records import ConversationNamespaceMissing
+        factory = getattr(self, 'content_factory', None)
+        observe = None if owner is None or self.turn_observer is None else self.turn_observer.observer(owner)
+        # A request thread reuses the records it opened for this company. Opening them ran the
+        # binding and namespace checks; the namespace foreign keys refuse a write of a namespace
+        # removed later (BoundNamespaceRecords). The store and its authorization are new.
+        kept = None if factory is None else self.kept_records.__dict__.setdefault('records', {})
+        records = None if kept is None else kept.get(tenant)
+        if records is not None and not records._active:
+            store = cs.ConversationStore.from_records(records, authorize=authorize, resolve_key=resolve_key,
+                                                      observe=observe, checked=False)
+            store.kept_records, store.key_checks = True, self.__dict__.get('key_checks')
+            store.transcript_checks = self.__dict__.get('transcript_checks')
+            store.notes_known = self.__dict__.get('notes_known')
+            return store
+        try:
+            store = open_content_conversations(capability, tenant, expected_uid=cs.os.geteuid(),
+                authorize=authorize, resolve_key=resolve_key, observe=observe,
+                factory=factory)
+        except ConversationNamespaceMissing:
+            raise FileNotFoundError('Conversation namespace not registered.') from None
+        if kept is not None:
+            if len(kept) >= cs.KEPT_RECORDS_LIMIT:
+                kept.clear()
+            kept[tenant], store.kept_records = store.records, True
+        store.key_checks = self.__dict__.get('key_checks')
+        store.transcript_checks = self.__dict__.get('transcript_checks')
+        store.notes_known = self.__dict__.get('notes_known')
+        return store
+
+    def content_tenants(self, *, after, limit):
+        """Registered content namespaces after ``after``, for the hourly pack; no content."""
+        records = self.content_factory.open_backend()
+        try:
+            with records.transaction(readonly=True):
+                return [row[0] for row in records._execute('''SELECT tenant FROM content_service.conversation_namespaces
+                    WHERE tenant>%s ORDER BY tenant LIMIT %s''', (after, limit)).fetchall()]
+        finally:
+            records.close()
+
+    def tenant_store(self, tenant):
+        """ADR 0107: create a company's conversation store on the first request
+        whose login resolved through that company's node binding. Callers pass
+        only the owner of such a login, never a presented identifier."""
+        cs = _cs()
+        if self.role != 'content' or not self.root:
+            return
+        if getattr(self, 'content_database', None) is None:
+            raise cs.ProviderDenied('Current content database required.')
+        from ..content_database import register_content_namespace
+        # Namespace rows are never deleted, so this process registers each
+        # tenant once, not on every request.
+        registered = self.__dict__.setdefault('registered_tenants', set())
+        with self.store_lock:
+            if tenant not in registered:
+                register_content_namespace(self.content_database, tenant, expected_uid=cs.os.geteuid())
+                registered.add(tenant)
+
+    def shown_file_part(self, store, owner, request):
+        import secrets
+        cs = _cs()
+        lock, reads = self.shown_reads_lock, self.shown_reads
+        bound = (owner['tenant'], owner['subject'], request['conversation'], request['message'], request['file'])
+        handle = request.get('read')
+        if handle is not None and (type(handle) is not str or len(handle) != 32
+                                   or any(c not in '0123456789abcdef' for c in handle)):
+            raise cs.ProviderDenied('Shown file not found.')
+        now = cs.time.monotonic()
+        with lock:
+            for stale in [key for key, item in reads.items() if item['expires'] <= now]:
+                del reads[stale]
+            item = reads.get(handle) if handle is not None else None
+        if item is not None and item['bound'] == bound:
+            data = store.shown_read(item['cipher'], owner['subject'], request['conversation'], request['message'],
+                                    item['index'], item['meta'], request['part'])
+            return {**item['meta'], 'part': request['part'], 'data': data, 'read': handle}
+        cipher, index, meta = store.shown_open(owner['subject'], request['conversation'], request['message'],
+                                               request['file'])
+        data = store.shown_read(cipher, owner['subject'], request['conversation'], request['message'],
+                                index, meta, request['part'])
+        if meta['parts'] - 1 <= request['part']:
+            return {**meta, 'part': request['part'], 'data': data}
+        handle = secrets.token_hex(16)
+        with lock:
+            while len(reads) >= self.SHOWN_READS:
+                del reads[min(reads, key=lambda key: reads[key]['expires'])]
+            reads[handle] = {'bound': bound, 'cipher': cipher, 'index': index, 'meta': meta,
+                             'expires': now + self.SHOWN_READ_SECONDS}
+        return {**meta, 'part': request['part'], 'data': data, 'read': handle}
+
+    def conversation_search(self, store, owner, request):
+        """ADR 0204: the owner's current private contexts, newest first, whose bot the owner
+        still has. A retired context, a room record, another member's conversation, and a
+        conversation of a deleted or no longer shared bot are never read."""
+        default = (self.default_bot(owner)
+                   if self.bots is not None and self.platform_bot_version is not None else None)
+        names = ({bot['id']: bot['name'] for bot in self.bots.list(owner)} if self.bots is not None else None)
+        rows = [(bot, conversation) for bot, conversation, _ in store.active_rows(owner['subject'], default_bot=default)
+                if names is None or bot in names]
+        bots = {conversation: bot for bot, conversation in rows}
+        page = store.search(owner['subject'], [conversation for _, conversation in rows], request['query'],
+                            cursor=request.get('cursor'))
+        for item in page['results']:
+            bot = bots[item['conversation']]
+            item.update(bot=bot, bot_name=names.get(bot) if names is not None else None)
+        return page
+
+    def _handle_store_action(self, action, request, owner, content, custody, keys):
+        cs = _cs()
+        access = cs.ConversationAccess(self.consumer, content, custody, keys, self.key_windows)
+
+        def authorize(tenant, subject, operation, conversation, message=None):
+            if action == 'cancel' and operation == 'finish' and message == request['message']:
+                operation = 'history'
+            return access.authorize(tenant, subject, operation, conversation, message)
+
+        store = self.open_conversation(owner['tenant'], authorize=authorize, resolve_key=access.resolve_key,
+                                       owner=owner)
+        try:
+            if action in ('room_share_preview', 'room_share'):
+                # ADR 0133, 2026-10-10: a member shares one of their own bot's
+                # answers; the room store decides membership and audience.
+                return self.room_share(action, request, owner, content, store)
+            if action in self._ACTIVE_CONVERSATION_ACTIONS:
+                default = self._default_bot_if_enabled(owner)
+                if not store.active(owner['subject'], request['conversation'], default_bot=default):
+                    raise cs.ProviderDenied('Conversation not found.')
+            handler = self._STORE_ACTION_HANDLERS.get(action)
+            if handler is None:
+                raise cs.ProviderDenied('Content operation denied.')
+            result = getattr(self, handler)(store, owner, request)
+            self.consumer.check(content)
+            # Bound the private transport response; a shown file's part is the
+            # one reply sized to the caller's largest frame (ADR 0145).
+            from ..model_protocol import MAX_FRAME_BYTES
+            cs.canonical_bytes(result, limit=MAX_FRAME_BYTES if action == 'shown_file' else
+                               cs.RPC_HISTORY_RESPONSE_LIMIT if action in ('history', 'history_page') else 65536)
+            return result
+        finally:
+            store.close()
+
+    def _transfer_context_state(self, owner, store, conversation, bot, *, previous=None):
+        cs = _cs()
+        try:
+            self.reconcile_schedules(owner, store)
+        except (cs.ProviderDenied, cs.sqlite3.Error) as exc:
+            # The content pointer has already committed. Let the owner
+            # see the successful reset; standing/due reads repair the
+            # second store before any old routine can wake.
+            cs.logging.getLogger(cs.__name__).warning('Routine transfer pending: %s', type(exc).__name__)
+        if previous is not None:
+            try:
+                self.carry_skills(owner, store, previous, conversation, bot)
+            except (cs.ProviderDenied, cs.sqlite3.Error) as exc:
+                # The reset has committed; the person reattaches.
+                cs.logging.getLogger(cs.__name__).warning('Skill carry-over failed: %s', type(exc).__name__)
+
+    def _create_or_ensure_conversation(self, store, owner, request, *, if_absent):
+        cs = _cs()
+        bot = request.get('bot')
+        if bot is not None:
+            cs.identifier(bot)
+            if self.bots is None:
+                raise cs.ProviderDenied('Agents unavailable.')
+            self.bots.current(owner, bot)  # the owner's or shared with them, not suspended or deleted
+        elif self.bots is not None and self.platform_bot_version is not None:
+            bot = self.default_bot(owner)
+        if 'previous' in request:
+            cs.identifier(request['previous'])
+        result = store.create(owner['subject'], bot, if_absent=if_absent,
+                              default_bot=self._default_bot_if_enabled(owner))
+        self._transfer_context_state(owner, store, result, bot, previous=request.get('previous'))
+        return result
+
+    def _handle_store_create(self, store, owner, request):
+        return self._create_or_ensure_conversation(store, owner, request, if_absent=False)
+
+    def _handle_store_ensure(self, store, owner, request):
+        return self._create_or_ensure_conversation(store, owner, request, if_absent=True)
+
+    def _handle_store_submit(self, store, owner, request):
+        cs = _cs()
+        if 'spoken' in request and request['spoken'] is not True:
+            raise cs.ProviderDenied('Invalid spoken mark.')  # ADR 0305: true or absent
+        result = store.submit(owner['subject'], request['conversation'], request['request'], request['text'],
+                              attachments=request.get('attachments'), spoken=request.get('spoken', False))
+        self.changed(owner, request['conversation'])
+        return result
+
+    def _handle_store_cancel(self, store, owner, request):
+        store.finish(owner['subject'], request['conversation'], request['message'], 'canceled')
+        if self.schedules is not None:
+            self.schedules.agent_messages_cancel(request['message'])  # ADR 0260 section 5
+        self.changed(owner, request['conversation'])
+        return True
+
+    def _handle_store_feedback(self, store, owner, request):
+        result = store.record_feedback(owner['subject'], request['conversation'], request['message'],
+                                       request['rating'], request['comment'])
+        self.changed(owner, request['conversation'])
+        return result
+
+    def _handle_store_rename(self, store, owner, request):
+        # Only the owner's current private context: a room record, a retired
+        # context, and another member's conversation are not found above.
+        result = store.rename(owner['subject'], request['conversation'], request['title'])
+        self.changed(owner, request['conversation'])
+        return result
+
+    def _handle_store_learn_draft(self, store, owner, request):
+        # ADR 0202 /learn: the owner's inactive draft, for the card under the reply.
+        return store.skill_draft(owner['subject'], request['conversation'], request['draft'])
+
+    def _handle_store_learn_draft_close(self, store, owner, request):
+        # After the member's Save or Cancel. Closing saves nothing on the computer.
+        result = store.close_skill_draft(owner['subject'], request['conversation'], request['draft'])
+        self.changed(owner, request['conversation'])
+        return result
+
+    def _handle_store_past_conversations(self, store, owner, request):
+        # Owner, 2026-11-03: the owner's own earlier conversations with one bot, which
+        # New chat replaced; the store lists only this owner's records and skips room records.
+        cs = _cs()
+        cs.identifier(request['bot'])
+        default = self._default_bot_if_enabled(owner)
+        return store.past_conversations(owner['subject'], request['bot'], default_bot=default,
+                                        before=request.get('before'))
+
+    def _handle_store_reopen_conversation(self, store, owner, request):
+        # The reopened conversation becomes its bot's current context; the one it replaces
+        # stays the owner's record. Routines and selected skills move with the context, as a reset moves them.
+        default = self._default_bot_if_enabled(owner)
+        bot = store.bot_of(owner['subject'], request['conversation']) or default
+        previous = next((current for current_bot, current, _ in store.active_rows(owner['subject'], default_bot=default)
+                         if current_bot == bot), None)
+        result = store.reopen(owner['subject'], request['conversation'], default_bot=default)
+        carry_from = previous if previous is not None and previous != result else None
+        self._transfer_context_state(owner, store, result, bot, previous=carry_from)
+        self.changed(owner, result)
+        return result
+
+    def _handle_store_conversations(self, store, owner, request):
+        # Chat lists only current contexts.
+        default = self._default_bot_if_enabled(owner)
+        return [dict(item, bot=item['bot'] or default)
+                for item in store.conversation_list(owner['subject'], before=request.get('before'),
+                                                    bot=request.get('bot'), default_bot=default)]
+
+    def _handle_store_active(self, store, owner, request):
+        default = self._default_bot_if_enabled(owner)
+        return [{'bot': bot, 'conversation': conversation}
+                for bot, conversation, _ in store.active_rows(owner['subject'], default_bot=default)]
+
+    def _handle_store_attachment_wrap(self, store, owner, request):
+        from ..chat_attachments import key_bytes
+        return store.wrap_attachment_key(owner['subject'], request['attachment'], key_bytes(request['key']),
+                                         request['size'], request['sha256'])
+
+    def _handle_store_attachment_key(self, store, owner, request):
+        from ..chat_attachments import key_value
+        return {'key': key_value(store.own_attachment_key(owner['subject'], request['attachment']))}
+
+    def _handle_store_shown_versions(self, store, owner, request):
+        return store.shown_versions(owner['subject'], request['conversation'], request['path'])
+
+    def _handle_store_conversation_files(self, store, owner, request):
+        from ..conversation_files import checked
+        return checked(store.conversation_files(owner['subject'], request['conversation']))
+
+    def _handle_store_history_page(self, store, owner, request):
+        # ADR 0061: the owner's own read is the one read that carries feedback.
+        cs = _cs()
+        return cs.bounded_history_page(store.history_page(
+            owner['subject'], request['conversation'], before=request['before'], limit=request['limit'],
+            include_feedback=True), response_limit=cs.RPC_HISTORY_RESPONSE_LIMIT)
+
+    def _handle_store_history(self, store, owner, request):
+        cs = _cs()
+        history = store.history(owner['subject'], request['conversation'], include_requests=True,
+                                include_feedback=True)
+        try:
+            return cs.bounded_history_response(history, response_limit=cs.RPC_HISTORY_RESPONSE_LIMIT)
+        except cs.ProviderDenied:
+            # The whole conversation no longer fits one reply: answer
+            # with the newest turns that do, the last cut for display,
+            # as the paged read does (a client on the unpaged read saw
+            # "chat unavailable" for a long conversation, 2026-09-21).
+            return cs.bounded_history_page({'turns': history, 'next_before': None},
+                                           response_limit=cs.RPC_HISTORY_RESPONSE_LIMIT)['turns']
