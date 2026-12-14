@@ -321,7 +321,12 @@ function CompanyVoice({data, busy, list, save, notice}: {data: VoiceSnapshot; bu
             </select>
             {customModel && <input id="voice-output-model-custom" aria-label="Custom speech model" value={model}
               placeholder={provider.models[0]?.id || data.suggested_voice_models[provider.keyProvider]} spellCheck={false}
-              onChange={event => setModel(event.target.value)}/>}
+              onChange={event => {
+                const nextModel = event.target.value;
+                setModel(nextModel);
+                const nextVoices = voicesForOutputModel(provider, nextModel);
+                if (!customVoice && nextVoices.length > 0 && !nextVoices.includes(voiceName)) setVoiceName(nextVoices[0]);
+              }}/>}
           </>
         : <input id="voice-output-model" value={model} spellCheck={false} onChange={event => setModel(event.target.value)}/>}
       <label htmlFor="voice-output-voice">Voice name</label>
