@@ -347,7 +347,7 @@ class Checkout:
         """A new conversation with `bot`, from the page's own controls."""
         button = self.page.locator(f'#bot-list [data-bot="{bot}"]')
         if not button.is_visible():
-            # Beside split panes the agent list folds into the rail (Community #192); its Agents icon opens it.
+            # Beside split panes the agent list folds into the rail; its Agents icon opens it.
             self.page.locator('#navigation-rail').get_by_role('button', name='Agents', exact=True).click()
         button.click()
         self.page.locator(f'#bot-list [data-bot="{bot}"][aria-pressed="true"]').wait_for(timeout=30000)
