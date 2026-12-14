@@ -47,6 +47,9 @@ _VAD_ASSET_PATH = re.compile(
 _CHAT_BUNDLE_PATH = re.compile(
     r'^/(?:static|web-assets/release-[0-9a-f]{32})/tenancy/chat-assets/chat-[A-Za-z0-9_-]+\.js\Z'
 )
+_HASHED_STATIC_CHAT_ASSET = re.compile(
+    r'^/static/tenancy/chat-assets/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+-[A-Za-z0-9_-]{8}\.(?:js|css)\Z'
+)
 
 
 def shell_response_limit(path):
@@ -248,6 +251,7 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
     shared = {}
 
     from workspaces.app_edge import AppEdge
+    from workspaces.desktop_gateway import RELEASE_ASSET_CACHE, STATIC_MODEL_CACHE
 
     async def transport_policy(request, response):
         # The edge serves only TLS. Each response carries the policy, including an edge error.
@@ -378,6 +382,12 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                 # Only a script or a stylesheet that the opaque-origin frames load is shared with another origin.
                 outgoing.update(asset_sharing(upstream.status, upstream.headers.get('Content-Type'),
                                               asset_name(request.path)))
+            if upstream.status == 200 and request.path.startswith('/static/tenancy/chat-assets/'):
+                vad_match = _VAD_ASSET_PATH.match(request.path)
+                if _HASHED_STATIC_CHAT_ASSET.match(request.path):
+                    outgoing['Cache-Control'] = RELEASE_ASSET_CACHE
+                elif vad_match and vad_match.group(1) in VAD_ASSET_RESPONSE_LIMITS:
+                    outgoing['Cache-Control'] = STATIC_MODEL_CACHE
             outgoing['X-Content-Type-Options'] = 'nosniff'
             response_limit = shell_response_limit(request.path)
             content = bytearray()
@@ -386,8 +396,8 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                 if len(content) > response_limit:
                     raise web.HTTPBadGateway()
             response = web.Response(status=upstream.status, headers=outgoing, body=content)
-            if request.path.startswith('/web-assets/') and upstream.status == 200:
-                # Public code only, so compressing it reveals nothing secret.
+            if request.path.startswith(('/web-assets/', '/static/tenancy/chat-assets/')) and upstream.status == 200:
+                # Public code and voice model assets only, so compressing them reveals nothing secret.
                 response.enable_compression()
             return response
 

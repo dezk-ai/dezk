@@ -53,10 +53,13 @@ export function useWakeMonitor(params: {
 
   useEffect(() => {
     if (restoredWake.current || !available || !wakeAllowed || !wakeWordSupported()) return;
-    restoredWake.current = true;
-    if (!dictationState.mode && !dictationState.wakeActive && !document.hidden && wakeWordEnabled()) {
-      setWakeStandby(true, '', false);
-    }
+    const timer = window.setTimeout(() => {
+      restoredWake.current = true;
+      if (!dictationState.mode && !dictationState.wakeActive && !document.hidden && wakeWordEnabled()) {
+        setWakeStandby(true, '', false);
+      }
+    }, 1500);
+    return () => window.clearTimeout(timer);
   }, [available, wakeAllowed]);
 
   useEffect(() => {

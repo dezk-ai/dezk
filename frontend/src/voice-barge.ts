@@ -143,7 +143,7 @@ export function ensureWakeModelLoaded(): Promise<boolean> {
     return await new Promise<boolean>(resolve => {
       resolveWakeLoad = resolve;
       wakeLoadTimer = window.setTimeout(() => settleWakeLoad(false), 30000);
-      handle.worker.postMessage({type: 'wake-init', baseUrl: vadDirUrl()});
+      handle.worker.postMessage({type: 'wake-init', baseUrl: vadDirUrl(), needOww: false, needHeyDezk: false, needAsr: true});
     });
   })();
   wakeLoadPromise = promise;
@@ -201,7 +201,9 @@ export function ensureVadWorker(): WorkerHandle | null {
         handle.owwReady = msg.owwReady === true;
         handle.heyDezkReady = msg.heyDezkReady === true;
         handle.asrReady = msg.asrReady ?? msg.ok;
-        if (sharedWorker === handle) settleWakeLoad(handle.asrReady);
+        if (sharedWorker === handle && resolveWakeLoad && (handle.asrReady || !msg.ok)) {
+          settleWakeLoad(handle.asrReady);
+        }
       }
       handle.onMessage?.(msg);
     };

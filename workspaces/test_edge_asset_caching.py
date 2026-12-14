@@ -11,7 +11,7 @@ from control_plane.content_security import PERMISSIONS_POLICY
 from control_plane.web_templates import CHAT_BUNDLE_LIMIT, VAD_ASSETS
 from testing.edition_test_support import edge_route_part
 
-from .desktop_gateway import RELEASE_ASSET_CACHE, UNCACHED, private_headers
+from .desktop_gateway import RELEASE_ASSET_CACHE, STATIC_MODEL_CACHE, UNCACHED, private_headers
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from desktop_edge import (  # noqa: E402
@@ -58,6 +58,9 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
             return web.Response(body=LARGE_VAD, content_type='application/octet-stream',
                                 headers={'Cache-Control': RELEASE_ASSET_CACHE})
 
+        async def uncached_static_asset(request):
+            return web.Response(body=BUNDLE, content_type='application/octet-stream')
+
         async def echo(request):
             return web.json_response({'authorization': request.headers.get('Authorization')})
 
@@ -71,6 +74,9 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         upstream.router.add_get(f'/web-assets/{RELEASE}/tenancy/chat-assets/vad/silero_vad_v5.onnx', large_asset)
         upstream.router.add_get(f'/web-assets/{RELEASE}/tenancy/chat-assets/chat-DNRZmPLR.js', large_asset)
         upstream.router.add_get(f'/web-assets/{RELEASE}/other.bin', large_asset)
+        upstream.router.add_get('/static/tenancy/chat-assets/chat-DNRZmPLR.js', uncached_static_asset)
+        upstream.router.add_get('/static/tenancy/chat-assets/vad/silero_vad_v5.onnx', uncached_static_asset)
+        upstream.router.add_get('/static/tenancy/other.js', uncached_static_asset)
         upstream.router.add_get('/', page)
         self.upstream = TestServer(upstream, host='127.0.0.1')
         await self.upstream.start_server()
@@ -156,6 +162,20 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
                                             headers={'Accept-Encoding': 'gzip'})
         self.assertEqual((chat_bundle.status, chat_bundle.headers.get('Content-Encoding'), len(await chat_bundle.read())),
                          (200, 'gzip', len(LARGE_VAD)))
+        static_bundle = await self.client.get('/static/tenancy/chat-assets/chat-DNRZmPLR.js',
+                                              headers={'Accept-Encoding': 'gzip'})
+        self.assertEqual((static_bundle.status, static_bundle.headers['Cache-Control'],
+                          static_bundle.headers.get('Content-Encoding'), len(await static_bundle.read())),
+                         (200, RELEASE_ASSET_CACHE, 'gzip', len(BUNDLE)))
+        static_model = await self.client.get('/static/tenancy/chat-assets/vad/silero_vad_v5.onnx',
+                                             headers={'Accept-Encoding': 'gzip'})
+        self.assertEqual((static_model.status, static_model.headers['Cache-Control'],
+                          static_model.headers.get('Content-Encoding'), len(await static_model.read())),
+                         (200, STATIC_MODEL_CACHE, 'gzip', len(BUNDLE)))
+        static_other = await self.client.get('/static/tenancy/other.js', headers={'Accept-Encoding': 'gzip'})
+        self.assertEqual((static_other.status, static_other.headers['Cache-Control'],
+                          static_other.headers.get('Content-Encoding')),
+                         (200, UNCACHED, None))
 
     async def test_only_the_mcp_endpoint_receives_a_bearer_key(self):
         headers = {'Authorization': 'Bearer apak_example', 'Content-Type': 'application/json'}

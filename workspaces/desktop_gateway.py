@@ -809,17 +809,21 @@ class Gateway:
 async def private_headers(request, handler):
     response = await handler(request)
     # A release asset is public code under a release- and content-addressed
-    # path, which Django marks immutable; forcing no-store downloaded the
-    # 588 KB chat bundle again on every page load. Everything else stays
-    # uncached.
-    if not (request.path.startswith('/web-assets/') and response.status == 200
-            and response.headers.get('Cache-Control') == RELEASE_ASSET_CACHE):
+    # path, which Django marks immutable; hashed chat bundles and named VAD/wake
+    # assets under `/static/tenancy/chat-assets/` are public static assets
+    # marked cacheable by the edge. Everything else stays uncached.
+    cache_control = response.headers.get('Cache-Control')
+    release_asset = request.path.startswith('/web-assets/') and cache_control == RELEASE_ASSET_CACHE
+    static_chat_asset = (request.path.startswith('/static/tenancy/chat-assets/')
+                         and cache_control in (RELEASE_ASSET_CACHE, STATIC_MODEL_CACHE))
+    if not (response.status == 200 and (release_asset or static_chat_asset)):
         response.headers['Cache-Control'] = UNCACHED
     response.headers['X-Content-Type-Options'] = 'nosniff'
     return response
 
 
 RELEASE_ASSET_CACHE = 'public, max-age=31536000, immutable'
+STATIC_MODEL_CACHE = 'public, max-age=86400'
 # `no-store` alone keeps an answer out of a current browser's cache. The two other directives say the same to an
 # older cache and to a scanner that asks for all three (ZAP rule 10015, which the ADA configuration for CASA fails on).
 UNCACHED = 'no-cache, no-store, must-revalidate'

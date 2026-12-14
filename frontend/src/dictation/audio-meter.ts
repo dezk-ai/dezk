@@ -93,7 +93,7 @@ export function attachVoiceMeter(
     pendingPreviewId = ++previewSeq;
     cap.previewWorker.worker.postMessage({type: 'capture-preview', sessionId: previewSessionId, requestId: pendingPreviewId, forPause});
   };
-  if (mediaSource && bargeInSupported() && dictationState.wakeAllowed) {
+  if (mediaSource && bargeInSupported() && dictationState.wakeAllowed && !streamingDictationEnabled()) {
     void (async () => {
       try {
         const loaded = await ensureWakeModelLoaded();

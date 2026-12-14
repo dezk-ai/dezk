@@ -83,10 +83,10 @@ export function DictationSettings() {
     </>}
     <label className="check"><input type="checkbox" id="voice-interrupt" checked={interrupt}
       onChange={event => setInterruptsReading(event.target.checked)}/>
-      <span>Interrupt talk-back by speaking<small className="muted"> · in voice mode, speaking stops the active reply and read-aloud and records your message (works best with company voice or headphones)</small></span></label>
+      <span>Interrupt talk-back by speaking<small className="muted"> · in voice mode, speaking stops read-aloud and sends your follow-up into the active reply; say &ldquo;stop&rdquo; or &ldquo;cancel&rdquo; to end it (works best with company voice or headphones)</small></span></label>
     <label className="check"><input type="checkbox" id="dictation-send" checked={send}
       onChange={event => setSendsDictation(event.target.checked)}/>
-      <span>Send dictation when I release<small className="muted"> · words that go into an empty message box send after {formatDuration(sendDelay)}; Edit or typing stops the send</small></span></label>
+      <span>Auto-send dictation<small className="muted"> · when the message box is empty, sends automatically after {formatDuration(sendDelay)} once you pause or release; click Edit or type to cancel</small></span></label>
     <label className="read-aloud-row"><span>Auto-send delay</span>
       <select id="dictation-send-delay" value={String(sendDelay)}
         onChange={event => setSendDelaySeconds(Number(event.target.value))}>
