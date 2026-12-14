@@ -47,12 +47,8 @@ const STOP_READING = new Set([
   'stop speaking',
   'stop audio',
   'be quiet',
-  'quiet',
-  'silence',
-  'mute',
   'mute voice',
   'mute audio',
-  'hush',
 ]);
 
 const READ_BACK_OFF = new Set([
@@ -75,7 +71,6 @@ const READ_BACK_ON = new Set([
   'turn read aloud on',
   'read aloud on',
   'enable read aloud',
-  'unmute',
   'unmute voice',
 ]);
 
@@ -102,9 +97,9 @@ const CANCEL_TURN = new Set([
   'cancel the turn',
 ]);
 
-// Pure non-answer acknowledgments spoken while a turn is actively running.
-// Affirmative answers ("yes", "okay", "sure", "right", "alright", "sounds good") are excluded
-// AND this filter is only applied while turnRunning is true, so answering a question is never dropped.
+// Pure non-answer acknowledgments spoken during barge-in (read-aloud or while a turn is running).
+// Affirmative answers ("yes", "okay", "sure", "right", "alright", "sounds good") are excluded so
+// answering a question mid-read-aloud is never dropped.
 const BACKCHANNELS = new Set([
   'uh huh',
   'mm hmm',
@@ -138,7 +133,7 @@ function stripPoliteWrapper(normalized: string): string {
 
 export function matchVoiceCommand(
   raw: string,
-  options: {turnRunning: boolean; fromBarge: boolean; wakePhrase?: string},
+  options: {turnRunning: boolean; wakePhrase?: string},
 ): VoiceCommand | null {
   const withoutWake = options.wakePhrase ? stripWakePrefix(raw, options.wakePhrase) : raw;
   const base = normalizeSpoken(withoutWake);
@@ -151,7 +146,7 @@ export function matchVoiceCommand(
     if (READ_BACK_ON.has(text)) return 'read-back-on';
     if (STOP_READING.has(text)) return 'stop-reading';
     if (REPLAY.has(text)) return 'replay';
-    if ((options.turnRunning || options.fromBarge) && CANCEL_TURN.has(text)) return 'cancel-turn';
+    if (options.turnRunning && CANCEL_TURN.has(text)) return 'cancel-turn';
   }
   return null;
 }

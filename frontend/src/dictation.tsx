@@ -115,10 +115,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       refs.latest.current.onSend();
     }, 100);
   };
-  const runLocalVoiceCommand = (transcript: string, fromBarge: boolean): boolean => {
+  const runLocalVoiceCommand = (transcript: string): boolean => {
     const command = matchVoiceCommand(transcript, {
       turnRunning: refs.latest.current.turnRunning,
-      fromBarge,
       wakePhrase: wakePhrase(),
     });
     if (!command) return false;
@@ -188,8 +187,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     const transcript = stripWake ? stripWakePrefix(raw, wakePhrase()) : raw.trim();
     const handsFreeCapture = auto || fromBarge || fromWake || stripWake;
     if (transcript) {
-      if (handsFreeCapture && runLocalVoiceCommand(transcript, fromBarge)) return;
-      if (fromBarge && refs.latest.current.turnRunning && isVoiceBackchannel(transcript)) {
+      if (handsFreeCapture && runLocalVoiceCommand(transcript)) return;
+      if (fromBarge && isVoiceBackchannel(transcript)) {
+        if (auto && dictationState.mode && !refs.latest.current.turnRunning) refs.armed.current = true;
         setState({phase: 'idle'});
         return;
       }
