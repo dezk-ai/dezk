@@ -9,7 +9,7 @@ import type {StartNote} from './typing-start';
 import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
 import {MicButton, playVoiceSendCue, voiceMode} from './dictation';
-import {Badge, badgeText, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, rateText, useCurrentModelPicker} from './model-pill';
+import {Badge, badgeText, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, RateLine, useCurrentModelPicker} from './model-pill';
 import {extensionText} from './slots';
 import {commands, CommandRefused, type CommandAction, type CommandAnswer, attachSkill, done, parseCommand, runCommand, setCommandHandler, skillCommands, skillMark, skillMessage,
   subscribeSkillCommands, suggestions, type CommandSpec} from './chat-commands';
@@ -438,7 +438,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
               <span className="promptbar-model-row-name">{choice.label}{choice.key === modelPicker.default ? ' (default)' : ''}</span>
               <Badge model={choice} place="compact"/>
             </span>
-            <span className="promptbar-model-row-meta">{rateText(choice.rates, choice.tier)}</span>
+            <span className="promptbar-model-row-meta"><RateLine rates={choice.rates} tier={choice.tier}/></span>
           </span>
           <span className={'promptbar-model-row-check' + ((modelPending ?? modelPicker.current) === choice.key ? ' on' : '')} aria-hidden="true">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>

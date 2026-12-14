@@ -1,6 +1,7 @@
 /* Browser voice picker, speed slider, and voice test button for Read-Aloud settings. */
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
+import {stopReading} from './engine';
 import {preferences, RATES, synth} from './store';
 
 const langNames = typeof Intl !== 'undefined' && 'DisplayNames' in Intl
@@ -275,4 +276,78 @@ export function VoiceTestButton({voice, rate}: {voice: SpeechSynthesisVoice | nu
     {testing ? <><span className="voice-eq" aria-hidden="true"><i/><i/><i/></span> Stop</>
       : <><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg> Test voice</>}
   </button>;
+}
+
+export function ProviderVoiceTestButton({override, rate}: {override: string; rate: number}) {
+  const [testing, setTesting] = useState(false);
+  const [error, setError] = useState('');
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const stop = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    const el = audioRef.current;
+    if (el) {
+      el.onended = el.onerror = null;
+      el.pause();
+      if (el.src.startsWith('blob:')) URL.revokeObjectURL(el.src);
+      el.removeAttribute('src');
+    }
+    setTesting(false);
+  };
+
+  useEffect(() => () => stop(), []);
+  useEffect(() => {
+    stop();
+    setError('');
+  }, [override, rate]);
+
+  const toggle = () => {
+    if (testing) { stop(); return; }
+    const read = window.platformSpeechRead;
+    if (!read || typeof Audio === 'undefined') {
+      setError('Voice preview is unavailable. Reload this page.');
+      return;
+    }
+    stopReading(false);
+    setError('');
+    setTesting(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const el = audioRef.current || (audioRef.current = new Audio());
+    void read(override ? {preview: true, voice: override} : {preview: true}, controller.signal)
+      .then(({audio}) => {
+        if (abortRef.current !== controller) return;
+        if (el.src.startsWith('blob:')) URL.revokeObjectURL(el.src);
+        el.src = URL.createObjectURL(audio);
+        el.playbackRate = rate;
+        el.onended = () => { if (abortRef.current === controller) stop(); };
+        el.onerror = () => {
+          if (abortRef.current !== controller) return;
+          stop();
+          setError('The voice preview could not be played. Try again.');
+        };
+        return el.play().catch(() => {
+          if (abortRef.current !== controller) return;
+          stop();
+          setError('Tap Test voice to hear the preview.');
+        });
+      })
+      .catch((err: unknown) => {
+        if (abortRef.current !== controller) return;
+        if (err instanceof Error && err.name === 'AbortError') return;
+        stop();
+        setError(err instanceof Error && err.message ? err.message : 'The voice preview could not be played. Try again.');
+      });
+  };
+
+  return <div className="voice-test-wrap">
+    <button type="button" id="read-aloud-provider-test" className="secondary small-button voice-test-btn"
+      aria-pressed={testing} onClick={toggle}>
+      {testing ? <><span className="voice-eq" aria-hidden="true"><i/><i/><i/></span> Stop</>
+        : <><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg> Test voice</>}
+    </button>
+    {error && <small className="muted" role="status">{error}</small>}
+  </div>;
 }

@@ -481,6 +481,13 @@ def voice_checked(value):
     return value
 
 
+def preview_text(voice):
+    """Fixed harmless sample sentence for the Account › Read aloud Test voice button (ADR 0305)."""
+    clean = voice_checked(voice)
+    label = clean[0].upper() + clean[1:]
+    return f'Hello, this is {label}.'
+
+
 def request_checked(request):
     """The closed ``speak`` request of the control plane: the endpoint, one part of speech text and the voice."""
     if type(request) is not dict or set(request) != REQUEST_FIELDS or request['action'] != 'speak':

@@ -2586,9 +2586,20 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .voice-settings { margin-top: 4px; }
 .voice-settings fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .voice-settings-form { display: flex; flex-direction: column; gap: 6px; }
-.voice-settings-form .muted.small { margin: 0; }
+.voice-settings-form select,
+.voice-settings-form input:not([type=radio]):not([type=checkbox]) { max-width: 28rem; }
+.voice-settings-form .muted.small { margin: 0; max-width: 44rem; }
 .voice-settings-choices { display: flex; flex-direction: column; gap: 10px; }
 .voice-settings-choices legend { margin-bottom: 8px; padding: 0; }
+.voice-read-aloud-sub {
+  margin: 12px 0 4px 22px;
+  padding-left: 14px;
+  border-left: 2px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.voice-test-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .voice-settings label.check { display: flex; align-items: flex-start; gap: 8px; line-height: 1.5; }
 .voice-settings label.check input[type=radio] { width: auto; flex: 0 0 auto; margin: 3px 0 0; }
 .composer-mic.recording { background: var(--danger, #b5482a); border-color: var(--danger, #b5482a); color: #fff; }
@@ -3051,7 +3062,13 @@ button.model-select-trigger .model-logo { flex: none; font-size: 0.95rem; color:
   background: color-mix(in srgb, var(--text) 8%, transparent);
   color: var(--muted); font-size: 0.65rem; font-weight: 500;
 }
-.model-select-tier { flex: none; font-size: 0.72rem; color: var(--muted); font-weight: 400; }
+.model-select-tier { flex: none; font-size: 0.72rem; }
+.cost-slots { font-weight: 600; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
+.cost-slots[data-dim]::after { content: attr(data-dim); opacity: 0.28; font-weight: 500; color: var(--muted); }
+.cost-tier-1 { color: var(--ok, #4ade80); }
+.cost-tier-2 { color: var(--muted); }
+.cost-tier-3 { color: var(--warn, #f59e0b); }
+.cost-tier-4 { color: var(--fail, #f87171); }
 .model-select-placeholder { flex: 1; color: var(--muted); font-weight: 400; }
 .model-select-chev {
   flex: none; color: var(--muted);

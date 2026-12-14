@@ -77,13 +77,13 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
     setModel(nextModel);
   }
 
-  async function save(change: Record<string, unknown>, done: string, row: string) {
+  async function save(change: Record<string, unknown>, done: string, row: string): Promise<boolean> {
     setBusy(true); setStatus({text: '', row});
     try {
       const response = await fetch('/company/voice-settings', {method: 'POST', credentials: 'same-origin',
         headers: {'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRFToken': csrf}, body: JSON.stringify(change)});
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) { setStatus({text: body.error || 'The setting was not saved. Try again.', row}); return; }
+      if (!response.ok) { setStatus({text: body.error || 'The setting was not saved. Try again.', row}); return false; }
       setData(body);
       syncReadAloudCompany(body.browser_voices, Boolean(body.provider_voice && body.voice_working),
         body.voice_name || '', Array.isArray(body.voice_choices) ? body.voice_choices : []);
@@ -98,8 +98,10 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
         filled.current = '';
       }
       setStatus({text: done, row});
+      return true;
     } catch {
       setStatus({text: 'The setting was not saved. Check your connection and try again.', row});
+      return false;
     } finally { setBusy(false); }
   }
 
@@ -110,7 +112,6 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   const canEnable = Boolean(chosen && model.trim() && destination);
   const dictationStatus: Status = !data.dictation ? {text: 'Off', tone: 'off'}
     : data.working ? {text: `On · ${saved?.name ?? 'key'} · ${data.model}`, tone: 'ok'} : {text: 'On, but cannot work now', tone: 'warn'};
-  const voice = data.browser_voice_choices.find(choice => choice.value === data.browser_voices);
   const notice = (row: string) => status.row === row && status.text ? <p role="status" className="muted small">{status.text}</p> : null;
 
   return <section className="voice-settings connector-list" aria-label="Voice">
@@ -172,18 +173,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
         version, or company security does not permit its server.</p>}
       {notice('dictation')}
     </ConnectorRow>
-    <CompanyVoice data={data} busy={busy} list={list} save={save} notice={notice('provider-voice')}/>
-    <ConnectorRow id="voice-read-aloud" list={list} name="Read aloud" glyph="R" status={{text: voice?.label ?? '', tone: data.browser_voices === 'off' ? 'off' : 'ok'}}>
-      {data.provider_voice && data.voice_working && <p className="muted small" id="voice-browser-unused">The company voice reads replies now, so members do not use these browser voices.</p>}
-      <fieldset className="voice-settings-choices" disabled={busy}>
-        <legend className="muted small">Which browser voices members may use to read replies aloud</legend>
-        {data.browser_voice_choices.map(choice => <label key={choice.value} className="check">
-          <input type="radio" name="browser-voices" value={choice.value} checked={data.browser_voices === choice.value}
-            onChange={() => save({browser_voices: choice.value}, 'Saved. Members see the change the next time they open or reload Dezk.', 'voices')}/>
-          <span><strong>{choice.label}</strong> <span className="muted">· {choice.help}</span></span></label>)}
-      </fieldset>
-      {notice('voices')}
-    </ConnectorRow>
+    <ReadAloudCard data={data} busy={busy} list={list} save={save} notice={notice('read-aloud')}/>
     <ConnectorRow id="voice-wake-policy" list={list} name="Wake word" glyph="W"
       status={!data.dictation ? {text: 'Off · requires dictation', tone: 'off'}
         : data.wake_word !== false ? {text: 'Allowed', tone: 'ok'} : {text: 'Off', tone: 'off'}}>
@@ -222,13 +212,23 @@ function useAllowedBrowserVoiceCount(browserVoices: BrowserVoices): number | nul
   return count;
 }
 
-/* ADR 0305 slice 2: the company voice. Off by default; turning it on needs a key of the template's kind, the server
- * URL for a self-hosted server, a speech model and a default voice. The server checks every value again. */
-function CompanyVoice({data, busy, list, save, notice}: {data: VoiceSnapshot; busy: boolean; list: string;
-  save: (change: Record<string, unknown>, done: string, row: string) => Promise<void>; notice: ReactNode}) {
-  const saved = data.keys.find(item => item.id === data.voice_key);
-  const initial = data.voice_key || data.voice_base_url ? (saved?.provider === 'openai-api' ? 'openai' : 'own') : VOICE_OUTPUT_PROVIDERS[0].id;
-  const [providerId, setProviderId] = useState(initial);
+type ReadAloudMode = 'off' | 'browser' | 'company';
+
+/* Unified Read aloud card (ADR 0305): one clear choice between Off, Browser voices (free, device-dependent),
+ * and Company voice (AI provider, consistent across every device). For named providers such as OpenAI, members choose
+ * their own voice style in Account › Read aloud so Admin only configures provider, key, and model. */
+function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; busy: boolean; list: string;
+  save: (change: Record<string, unknown>, done: string, row: string) => Promise<boolean>; notice: ReactNode}) {
+  const savedMode: ReadAloudMode = data.provider_voice ? 'company'
+    : data.browser_voices === 'off' ? 'off' : 'browser';
+  const [mode, setMode] = useState<ReadAloudMode>(savedMode);
+  useEffect(() => { setMode(savedMode); }, [savedMode]);
+
+  const savedKey = data.keys.find(item => item.id === data.voice_key);
+  const initialProvider = data.voice_key || data.voice_base_url
+    ? (savedKey?.provider === 'openai-api' ? 'openai' : 'own')
+    : VOICE_OUTPUT_PROVIDERS[0].id;
+  const [providerId, setProviderId] = useState(initialProvider);
   const provider = VOICE_OUTPUT_PROVIDERS.find(item => item.id === providerId) || VOICE_OUTPUT_PROVIDERS[0];
   const [key, setKey] = useState(data.voice_key);
   const [baseUrl, setBaseUrl] = useState(provider.url ? '' : data.voice_base_url);
@@ -240,21 +240,27 @@ function CompanyVoice({data, busy, list, save, notice}: {data: VoiceSnapshot; bu
   const [customModel, setCustomModel] = useState(
     Boolean(provider.models.length && initialModel && !provider.models.some(item => item.id === initialModel))
   );
-  const [customVoice, setCustomVoice] = useState(
-    Boolean(initialVoices.length && initialVoice && !initialVoices.includes(initialVoice))
-  );
   const matchingKeys = data.keys.filter(item => item.provider === provider.keyProvider);
   const chosen = matchingKeys.find(item => item.id === key);
   const destination = provider.keyProvider === 'openai-api' ? data.openai_api_base : (provider.url || baseUrl.trim());
-  const canEnable = Boolean(chosen && model.trim() && voiceName.trim() && destination);
   const availableVoices = voicesForOutputModel(provider, model);
+  const needsVoiceInput = availableVoices.length === 0;
+  const resolvedVoice = needsVoiceInput
+    ? voiceName.trim()
+    : (data.voice_name && (availableVoices.includes(data.voice_name) || data.voice_model === model.trim())
+      ? data.voice_name
+      : availableVoices[0] || data.suggested_voice);
+  const canEnableCompany = Boolean(chosen && model.trim() && resolvedVoice && destination);
   const browserVoiceCount = useAllowedBrowserVoiceCount(data.browser_voices);
+  const browserSubChoices = data.browser_voice_choices.filter(choice => choice.value !== 'off');
+  const activeBrowserChoice = data.browser_voice_choices.find(choice => choice.value === data.browser_voices);
+
   function chooseProvider(nextId: string) {
     const next = VOICE_OUTPUT_PROVIDERS.find(item => item.id === nextId) || VOICE_OUTPUT_PROVIDERS[0];
     const nextModel = next.models[0]?.id || data.suggested_voice_models[next.keyProvider] || '';
     const nextVoices = voicesForOutputModel(next, nextModel);
     setProviderId(next.id); setKey(''); setBaseUrl('');
-    setCustomModel(false); setCustomVoice(false);
+    setCustomModel(false);
     setModel(nextModel);
     setVoiceName(nextVoices[0] || data.suggested_voice);
   }
@@ -266,98 +272,130 @@ function CompanyVoice({data, busy, list, save, notice}: {data: VoiceSnapshot; bu
     }
     setCustomModel(false);
     setModel(nextModel);
-    const nextVoices = voicesForOutputModel(provider, nextModel);
-    if (!customVoice && nextVoices.length > 0 && !nextVoices.includes(voiceName)) {
-      setVoiceName(nextVoices[0]);
-    }
   }
-  function chooseVoice(nextVoice: string) {
-    if (!nextVoice) {
-      if (availableVoices.includes(voiceName)) setVoiceName('');
-      setCustomVoice(true);
+
+  const companyPayload = (enabled: boolean) => enabled
+    ? {provider_voice: true, voice_key: key || null, voice_base_url: provider.keyProvider === 'openai' ? destination : '',
+       voice_model: model.trim(), voice_name: resolvedVoice}
+    : {provider_voice: false, voice_key: data.voice_key || null, voice_base_url: data.voice_base_url,
+       voice_model: data.voice_model, voice_name: data.voice_name};
+
+  async function chooseMode(next: ReadAloudMode) {
+    setMode(next);
+    if (next === 'off') {
+      const change: Record<string, unknown> = {browser_voices: 'off'};
+      if (data.provider_voice) Object.assign(change, companyPayload(false));
+      const ok = await save(change, 'Saved. Read aloud is off for your company.', 'read-aloud');
+      if (!ok) setMode(savedMode);
       return;
     }
-    setCustomVoice(false);
-    setVoiceName(nextVoice);
+    if (next === 'browser') {
+      const nextBrowser: BrowserVoices = data.browser_voices === 'off' ? 'local_and_online' : data.browser_voices;
+      const change: Record<string, unknown> = {browser_voices: nextBrowser};
+      if (data.provider_voice) Object.assign(change, companyPayload(false));
+      const ok = await save(change, 'Saved. Members use browser voices to read replies aloud.', 'read-aloud');
+      if (!ok) setMode(savedMode);
+    }
   }
-  const turn = (enabled: boolean) => save(enabled
-    ? {provider_voice: true, voice_key: key || null, voice_base_url: provider.keyProvider === 'openai' ? destination : '',
-       voice_model: model.trim(), voice_name: voiceName.trim()}
-    : {provider_voice: false, voice_key: data.voice_key || null, voice_base_url: data.voice_base_url,
-       voice_model: data.voice_model, voice_name: data.voice_name},
-    enabled ? 'Saved. Members hear the company voice the next time they open or reload Dezk.' : 'Saved. Members use browser voices again the next time they open or reload Dezk.',
-    'provider-voice');
-  const status: Status = !data.provider_voice ? {text: 'Off · browser voices', tone: 'off'}
-    : data.voice_working ? {text: `On · ${saved?.name ?? 'key'} · ${data.voice_model} · ${data.voice_name}`, tone: 'ok'}
-    : {text: 'On, but cannot work now', tone: 'warn'};
-  const formatVoice = (name: string) => name ? name[0].toUpperCase() + name.slice(1) : name;
-  const usingBrowserVoices = !data.provider_voice || !data.voice_working;
-  return <ConnectorRow id="voice-provider-voice" list={list} name="Company voice" glyph="V" status={status}>
-    <p className="muted small">Listen and Auto-read replies can use your company's speech provider instead of browser voices.
-      Dezk sends the text of each reply that a member listens to, to the endpoint below with your company's key, and keeps no audio.
-      Each reply counts against the company's speech allowance.</p>
-    <fieldset className="voice-settings-form" disabled={busy}>
-      <label htmlFor="voice-output-provider">Voice provider</label>
-      <select id="voice-output-provider" value={provider.id} onChange={event => chooseProvider(event.target.value)}>
-        {VOICE_OUTPUT_PROVIDERS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-      </select>
-      <p className="muted small">{provider.help}</p>
-      {!provider.url && <>
-        <label htmlFor="voice-output-base-url">Voice server URL</label>
-        <input id="voice-output-base-url" type="url" value={baseUrl} placeholder="https://speech.example.com/v1"
-          onChange={event => { setBaseUrl(event.target.value); setKey(''); }}/>
-      </>}
-      <label htmlFor="voice-output-key">Voice key</label>
-      <select id="voice-output-key" value={chosen ? key : ''} onChange={event => setKey(event.target.value)}>
-        <option value="">Choose a key</option>
-        {matchingKeys.map(item => <option key={item.id} value={item.id}>{item.name} ({item.kind})</option>)}
-      </select>
-      <label htmlFor="voice-output-model">Speech model</label>
-      {provider.models.length > 0
-        ? <>
-            <select id="voice-output-model" value={customModel ? '' : model} onChange={event => chooseModel(event.target.value)}>
-              {provider.models.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-              <option value="">Other model…</option>
-            </select>
-            {customModel && <input id="voice-output-model-custom" aria-label="Custom speech model" value={model}
-              placeholder={provider.models[0]?.id || data.suggested_voice_models[provider.keyProvider]} spellCheck={false}
-              onChange={event => {
-                const nextModel = event.target.value;
-                setModel(nextModel);
-                const nextVoices = voicesForOutputModel(provider, nextModel);
-                if (!customVoice && nextVoices.length > 0 && !nextVoices.includes(voiceName)) setVoiceName(nextVoices[0]);
-              }}/>}
-          </>
-        : <input id="voice-output-model" value={model} spellCheck={false} onChange={event => setModel(event.target.value)}/>}
-      <label htmlFor="voice-output-voice">Voice name</label>
-      {availableVoices.length > 0
-        ? <>
-            <select id="voice-output-voice" value={customVoice ? '' : voiceName} onChange={event => chooseVoice(event.target.value)}>
-              {availableVoices.map(item => <option key={item} value={item}>{formatVoice(item)}</option>)}
-              <option value="">Other voice…</option>
-            </select>
-            {customVoice && <input id="voice-output-voice-custom" aria-label="Custom voice name" value={voiceName}
-              placeholder={data.suggested_voice} spellCheck={false} onChange={event => setVoiceName(event.target.value)}/>}
-            <p className="muted small">Default voice for your company. Members can choose another voice style in Account › Read aloud.</p>
-          </>
-        : <input id="voice-output-voice" value={voiceName} spellCheck={false} onChange={event => setVoiceName(event.target.value)}/>}
-      <p className="muted small" id="voice-output-destination">
-        {destination ? <>Reply text goes to <code>{destination}</code>.</> : 'Enter a server URL to choose where reply text goes.'}
-      </p>
-      <div className="voice-settings-actions">
-        {data.provider_voice
-          ? <><button type="button" disabled={!canEnable} onClick={() => turn(true)}>Save changes</button>
-            <button type="button" className="secondary" id="voice-provider-off" onClick={() => turn(false)}>Use browser voices</button></>
-          : <button type="button" id="voice-provider-on" disabled={!canEnable} onClick={() => turn(true)}>Use the company voice</button>}
-      </div>
+
+  const status: Status = data.provider_voice
+    ? (data.voice_working
+      ? {text: `Company voice · ${savedKey?.name ?? 'key'} · ${data.voice_model}`, tone: 'ok'}
+      : {text: 'Company voice · cannot work now', tone: 'warn'})
+    : data.browser_voices === 'off'
+      ? {text: 'Off', tone: 'off'}
+      : {text: `Browser voices · ${activeBrowserChoice?.label ?? ''}`, tone: 'ok'};
+
+  return <ConnectorRow id="voice-read-aloud" list={list} name="Read aloud" glyph="R" status={status}>
+    <p className="muted small">Choose how Dezk reads agent replies aloud for Listen and Auto-read replies.</p>
+    <fieldset className="voice-settings-choices" disabled={busy}>
+      <legend className="muted small">Read-aloud voice source</legend>
+      <label className="check">
+        <input type="radio" name="read-aloud-mode" value="off" checked={mode === 'off'}
+          onChange={() => chooseMode('off')}/>
+        <span><strong>Off</strong> <span className="muted">· Hides Listen and Auto-read replies.</span></span>
+      </label>
+      <label className="check">
+        <input type="radio" name="read-aloud-mode" value="browser" checked={mode === 'browser'}
+          onChange={() => chooseMode('browser')}/>
+        <span><strong>Browser voices</strong> <span className="muted">· Free and uses no API key or speech allowance.
+          Uses voices built into each member’s device or browser; quality and availability vary by OS (Linux Chrome often has none installed).</span></span>
+      </label>
+      {mode === 'browser' && <div className="voice-read-aloud-sub">
+        <fieldset className="voice-settings-choices" disabled={busy}>
+          <legend className="muted small">Which browser voices members may use</legend>
+          {browserSubChoices.map(choice => <label key={choice.value} className="check">
+            <input type="radio" name="browser-voices" value={choice.value} checked={data.browser_voices === choice.value}
+              onChange={() => save({browser_voices: choice.value}, 'Saved. Members see the change the next time they open or reload Dezk.', 'read-aloud')}/>
+            <span><strong>{choice.label}</strong> <span className="muted">· {choice.help}</span></span>
+          </label>)}
+        </fieldset>
+        {data.browser_voices !== 'off' && browserVoiceCount === 0 && <p className="model-choice-warning" id="voice-browser-unavailable">
+          This browser currently has no {data.browser_voices === 'local_only' ? 'local ' : ''}speech voices installed (common on Linux Chrome), so browser read-aloud will be silent here.
+          Install OS speech voices, allow online voices above, or switch to Company voice.</p>}
+      </div>}
+      <label className="check">
+        <input type="radio" name="read-aloud-mode" value="company" checked={mode === 'company'}
+          onChange={() => chooseMode('company')}/>
+        <span><strong>Company voice</strong> <span className="muted">· Consistent AI voices on every device and browser.
+          Sends reply text to your company’s AI voice service with your API key and counts against your daily speech allowance.
+          Members choose their own voice style in Account › Read aloud.</span></span>
+      </label>
     </fieldset>
-    {data.provider_voice && !data.voice_working && <p className="model-choice-warning" id="voice-provider-state">The company voice cannot work now:
-      the key has no current version, or company security does not permit its server. Members use browser voices meanwhile.</p>}
-    {usingBrowserVoices && data.browser_voices === 'off' && <p className="model-choice-warning" id="voice-browser-unavailable">
-      Browser voices are off in Read aloud below, so replies will not be spoken until you allow browser voices or turn on the company voice.</p>}
-    {usingBrowserVoices && data.browser_voices !== 'off' && browserVoiceCount === 0 && <p className="model-choice-warning" id="voice-browser-unavailable">
-      This browser currently has no {data.browser_voices === 'local_only' ? 'local ' : ''}speech voices installed (common on Linux Chrome), so browser read-aloud will be silent here.
-      Install OS speech voices, allow online voices below, or turn on the company voice.</p>}
+    {mode === 'company' && <div className="voice-read-aloud-sub">
+      <fieldset className="voice-settings-form" disabled={busy}>
+        <label htmlFor="voice-output-provider">Voice provider</label>
+        <select id="voice-output-provider" value={provider.id} onChange={event => chooseProvider(event.target.value)}>
+          {VOICE_OUTPUT_PROVIDERS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
+        <p className="muted small">{provider.help}</p>
+        {!provider.url && <>
+          <label htmlFor="voice-output-base-url">Voice server URL</label>
+          <input id="voice-output-base-url" type="url" value={baseUrl} placeholder="https://speech.example.com/v1"
+            onChange={event => { setBaseUrl(event.target.value); setKey(''); }}/>
+        </>}
+        <label htmlFor="voice-output-key">Voice key</label>
+        <select id="voice-output-key" value={chosen ? key : ''} onChange={event => setKey(event.target.value)}>
+          <option value="">Choose a key</option>
+          {matchingKeys.map(item => <option key={item.id} value={item.id}>{item.name} ({item.kind})</option>)}
+        </select>
+        <label htmlFor="voice-output-model">Speech model</label>
+        {provider.models.length > 0
+          ? <>
+              <select id="voice-output-model" value={customModel ? '' : model} onChange={event => chooseModel(event.target.value)}>
+                {provider.models.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+                <option value="">Other model…</option>
+              </select>
+              {customModel && <input id="voice-output-model-custom" aria-label="Custom speech model" value={model}
+                placeholder={provider.models[0]?.id || data.suggested_voice_models[provider.keyProvider]} spellCheck={false}
+                onChange={event => setModel(event.target.value)}/>}
+            </>
+          : <input id="voice-output-model" value={model} spellCheck={false} onChange={event => setModel(event.target.value)}/>}
+        {needsVoiceInput
+          ? <>
+              <label htmlFor="voice-output-voice">Voice name</label>
+              <input id="voice-output-voice" value={voiceName} spellCheck={false} onChange={event => setVoiceName(event.target.value)}/>
+              <p className="muted small">The voice ID that your self-hosted server expects.</p>
+            </>
+          : <p className="muted small">Members choose their preferred voice style (and can preview voices) in Account › Read aloud.</p>}
+        <p className="muted small" id="voice-output-destination">
+          {destination ? <>Reply text goes to <code>{destination}</code>.</> : 'Enter a server URL to choose where reply text goes.'}
+        </p>
+        <div className="voice-settings-actions">
+          <button type="button" id="voice-provider-on" disabled={!canEnableCompany}
+            onClick={() => save(companyPayload(true), 'Saved. Members hear the company voice the next time they open or reload Dezk.', 'read-aloud')}>
+            {data.provider_voice ? 'Save changes' : 'Use the company voice'}
+          </button>
+        </div>
+      </fieldset>
+      {data.provider_voice && !data.voice_working && <p className="model-choice-warning" id="voice-provider-state">The company voice cannot work now:
+        the key has no current version, or company security does not permit its server.{' '}
+        {data.browser_voices === 'off'
+          ? 'Browser voices are also off, so read-aloud is unavailable until the key or server is fixed.'
+          : 'Members fall back to browser voices meanwhile.'}</p>}
+      {data.provider_voice && !data.voice_working && data.browser_voices !== 'off' && browserVoiceCount === 0 && <p className="model-choice-warning" id="voice-browser-unavailable">
+        This browser also has no {data.browser_voices === 'local_only' ? 'local ' : ''}speech voices installed, so read-aloud will be silent until the company voice key or server is fixed.</p>}
+    </div>}
     {notice}
   </ConnectorRow>;
 }

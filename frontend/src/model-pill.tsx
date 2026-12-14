@@ -232,10 +232,28 @@ export const badgeText = (model: unknown, place: BadgePlace) =>
 export function Badge({model, place}: {model: unknown; place: BadgePlace}) {
   return <>{badges().map((badge, index) => <Fragment key={index}>{badge.render?.(model, place)}</Fragment>)}</>;
 }
+/** Fixed 4-slot cost indicator ("$" to "$$$$"): active slots colored by tier, remaining slots dimmed via CSS ::after
+ * so DOM text stays "$".."$$$$" while visual width stays aligned across every row and pill. */
+export function CostTier({tier, className = ''}: {tier?: string; className?: string}) {
+  if (!tier || !/^\${1,4}$/.test(tier)) return tier ? <span className={className || undefined}>{tier}</span> : null;
+  const level = tier.length;
+  const dim = '$'.repeat(4 - level);
+  return <span className={`cost-slots cost-tier-${level}${className ? ' ' + className : ''}`}
+    title={`Cost among your company's models: ${level} of 4`}
+    aria-label={`Cost ${level} of 4`}
+    data-dim={dim || undefined}>{tier}</span>;
+}
+
+/** Formatted rate line with styled fixed-width cost slots when a tier is present. */
+export function RateLine({rates, tier}: {rates: ModelChoice['rates']; tier?: string}) {
+  if (!rates || (rates.input === null && rates.output === null)) return <>not metered</>;
+  return <>{tier ? <><CostTier tier={tier}/>{' · '}</> : null}{rateText(rates)}</>;
+}
+
 /** The owner (2026-11-21): the current model's cost tier, "$" to "$$$$", beside its class below the message box. */
 export const currentTier = (value: ModelPicker) => value.current_tier ?? value.choices.find(choice => choice.key === value.current)?.tier ?? '';
 export function TierTag({tier}: {tier: string}) {
-  return tier ? <span className="model-tier" title="Cost among your company's models, from $ to $$$$">{' · '}{tier}</span> : null;
+  return tier ? <span className="model-tier">{' · '}<CostTier tier={tier}/></span> : null;
 }
 
 /** ADR 0202: the window event /model sends; a shown picker sets `detail.opened`. */
@@ -289,7 +307,7 @@ export function ModelPill() {
             aria-label={choice.label + (choice.key === value.default ? ' (default)' : '') + (badgeText(choice, 'word') ? ', ' + badgeText(choice, 'word') : '')}
             onChange={() => void pick(choice.key)}/>
           {' '}<ModelLogo model={choice.model}/>{choice.label}{choice.key === value.default ? ' (default)' : ''} <Badge model={choice} place="compact"/>
-          <span className="muted"> · {rateText(choice.rates, choice.tier)}</span>
+          <span className="muted"> · <RateLine rates={choice.rates} tier={choice.tier}/></span>
         </label>)}</div>
       {pending && <p role="status">Saving model choice…</p>}
       {error && <p role="alert">{error}</p>}
@@ -462,7 +480,7 @@ export function ModelSelect({
           {selected.key === picker.default && <span className="model-select-default">default</span>}
           <Badge model={selected} place="compact"/>
         </span>
-        {selected.tier && <span className="model-select-tier num">{selected.tier}</span>}
+        {selected.tier && <CostTier tier={selected.tier} className="model-select-tier num"/>}
       </> : <span className="model-select-placeholder">{placeholder}</span>}
       <svg className={'model-select-chev' + (open ? ' is-open' : '')} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="m6 9 6 6 6-6"/>
@@ -493,7 +511,7 @@ export function ModelSelect({
                   {item.key === picker.default && <span className="model-select-default">default</span>}
                   <Badge model={item} place="compact"/>
                 </span>
-                <span className="model-select-option-meta num">{rateText(item.rates, item.tier)}</span>
+                <span className="model-select-option-meta num"><RateLine rates={item.rates} tier={item.tier}/></span>
               </span>
               <span className={'model-select-check' + (isCurrent ? ' on' : '')} aria-hidden="true">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>

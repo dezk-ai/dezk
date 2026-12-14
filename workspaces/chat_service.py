@@ -1857,7 +1857,31 @@ class _ChatSpeechHandlers:
         values = await self._edge.body(request, ({'conversation', 'message', 'part'},
                                                  {'conversation', 'message', 'part', 'stream'},
                                                  {'conversation', 'message', 'part', 'voice'},
-                                                 {'conversation', 'message', 'part', 'stream', 'voice'}))
+                                                 {'conversation', 'message', 'part', 'stream', 'voice'},
+                                                 {'preview'},
+                                                 {'preview', 'voice'}))
+        if 'preview' in values:
+            try:
+                if values['preview'] is not True:
+                    raise ProviderDenied('Invalid speech preview flag.')
+                voice = values.get('voice')
+                if voice is not None:
+                    voice_checked(voice)
+            except ProviderDenied:
+                raise web.HTTPBadRequest(headers=headers) from None
+            payload = {'preview': True}
+            if voice is not None:
+                payload['voice'] = voice
+            try:
+                status, kind, data = await self._edge.speech(request, payload)
+            except (OSError, TimeoutError):
+                raise web.HTTPServiceUnavailable(headers={**headers, 'Retry-After': '1'}) from None
+            if status == 200 and kind != AUDIO_TYPE:
+                raise web.HTTPBadGateway(headers=headers)
+            if status != 200 and not kind.startswith('application/json'):
+                raise web.HTTPBadGateway(headers=headers)
+            return web.Response(status=status, body=data,
+                                headers={**headers, 'Content-Type': kind, 'X-Speech-Parts': '1'})
         try:
             identifier(values['conversation'])
             identifier(values['message'])

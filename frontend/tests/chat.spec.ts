@@ -343,6 +343,11 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   });
   await expect(page.locator('#read-aloud-provider-voice')).toHaveValue('');
   await page.locator('#read-aloud-provider-voice').selectOption('shimmer');
+  // Test voice button requests a server-fixed preview for the chosen style without sending arbitrary text.
+  await page.locator('#read-aloud-provider-test').click();
+  await expect.poll(() => page.evaluate(() => (window as any).reads)).toEqual([{preview: true, voice: 'shimmer'}]);
+  await page.locator('#read-aloud-provider-test').click();
+  await page.evaluate(() => { (window as any).reads = []; });
   await company.click();
   await expect.poll(() => page.evaluate(() => (window as any).reads.map((read: any) => [read.part, read.voice])))
     .toEqual([[0, 'shimmer'], [1, 'shimmer']]);
@@ -1780,43 +1785,41 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.getByRole('button', {name: 'Save changes'}).click();
   await expect(dictationRow.locator('.connector-status')).toHaveText('On · OPENAI 2 · gpt-4o-mini-transcribe');
   expect(saves[1]).toEqual({dictation: true, key: 'k1', base_url: '', model: 'gpt-4o-mini-transcribe'});
-  // ADR 0305 slice 2: the company voice is off by default; it starts on OpenAI with a suggested model and voice,
-  // offers only the keys of its kind, shows where reply text goes, and then says that browser voices are not used.
-  const companyVoice = page.locator('#voice-provider-voice');
-  await expect(companyVoice.locator('.connector-status')).toHaveText('Off · browser voices');
-  await companyVoice.locator('> details > summary').click();
+  // ADR 0305 unified Read aloud card: Off / Browser voices / Company voice in one row.
+  // For OpenAI, Voice name is hidden because members choose their own voice style in Account -> Read aloud;
+  // for Self-hosted servers, Voice name appears so the admin can supply the server's voice ID.
+  const readAloudRow = page.locator('#voice-read-aloud');
+  await expect(readAloudRow.locator('.connector-status')).toHaveText('Browser voices · Local and online');
+  await readAloudRow.locator('> details > summary').click();
+  const [radio, words] = [(await page.getByRole('radio', {name: /Local only/}).boundingBox())!, (await page.getByText('Local only', {exact: true}).boundingBox())!];
+  expect([Math.abs(radio.y + radio.height / 2 - (words.y + words.height / 2)) < 12, radio.x + radio.width <= words.x]).toEqual([true, true]);
+  await readAloudRow.getByRole('radio', {name: /^Company voice/}).check();
   await expect(page.getByLabel('Voice provider')).toHaveValue('openai');
   await expect(page.getByLabel('Speech model')).toHaveValue('gpt-4o-mini-tts');
   await expect(page.getByLabel('Speech model').locator('option')).toHaveCount(4);
-  await expect(page.getByLabel('Voice name')).toHaveValue('alloy');
-  await expect(page.getByLabel('Voice name').locator('option')).toHaveCount(14);
-  await page.getByLabel('Speech model').selectOption('tts-1');
-  await expect(page.getByLabel('Voice name').locator('option')).toHaveCount(10);
-  // "Other model…" and "Other voice…" let admins enter newly released or custom OpenAI IDs.
+  await expect(page.locator('#voice-output-voice')).toHaveCount(0);
+  // "Other model…" lets admins enter a newly released OpenAI model ID.
   await page.locator('#voice-output-model').selectOption('');
   await expect(page.locator('#voice-output-model-custom')).toBeVisible();
   await page.locator('#voice-output-model-custom').fill('gpt-4o-mini-tts-2026');
-  await page.locator('#voice-output-voice').selectOption('');
-  await expect(page.locator('#voice-output-voice-custom')).toBeVisible();
-  await page.locator('#voice-output-voice-custom').fill('custom-voice');
   await page.locator('#voice-output-model').selectOption('gpt-4o-mini-tts');
   await expect(page.locator('#voice-output-model-custom')).toHaveCount(0);
-  await page.locator('#voice-output-voice').selectOption('alloy');
-  await expect(page.locator('#voice-output-voice-custom')).toHaveCount(0);
+  // Switching to Self-hosted shows the Voice name input; switching back to OpenAI hides it again.
+  await page.getByLabel('Voice provider').selectOption('own');
+  await expect(page.locator('#voice-output-voice')).toBeVisible();
+  await page.getByLabel('Voice provider').selectOption('openai');
+  await expect(page.locator('#voice-output-voice')).toHaveCount(0);
   await expect(page.getByLabel('Voice key').locator('option')).toHaveText(['Choose a key', 'OPENAI 2 (OpenAI API)']);
-  await expect(companyVoice.locator('#voice-output-destination')).toHaveText('Reply text goes to https://api.openai.com.');
+  await expect(readAloudRow.locator('#voice-output-destination')).toHaveText('Reply text goes to https://api.openai.com.');
   await expect(page.getByRole('button', {name: 'Use the company voice'})).toBeDisabled();
   await page.getByLabel('Voice key').selectOption('k1');
-  await page.getByLabel('Voice name').selectOption('nova');
   await page.getByRole('button', {name: 'Use the company voice'}).click();
-  await expect(companyVoice.locator('.connector-status')).toHaveText('On · OPENAI 2 · gpt-4o-mini-tts · nova');
-  expect(saves[2]).toEqual({provider_voice: true, voice_key: 'k1', voice_base_url: '', voice_model: 'gpt-4o-mini-tts', voice_name: 'nova'});
-  await expect(page.locator('#voice-browser-unused')).toHaveCount(1);
-  // Switching back to browser voices syncs live read-aloud state and warns when no browser voices are available.
-  await page.getByRole('button', {name: 'Use browser voices'}).click();
-  await expect(companyVoice.locator('.connector-status')).toHaveText('Off · browser voices');
-  await expect(page.locator('#voice-browser-unused')).toHaveCount(0);
-  expect(saves[3]).toEqual({provider_voice: false, voice_key: 'k1', voice_base_url: '', voice_model: 'gpt-4o-mini-tts', voice_name: 'nova'});
+  await expect(readAloudRow.locator('.connector-status')).toHaveText('Company voice · OPENAI 2 · gpt-4o-mini-tts');
+  expect(saves[2]).toEqual({provider_voice: true, voice_key: 'k1', voice_base_url: '', voice_model: 'gpt-4o-mini-tts', voice_name: 'alloy'});
+  // Switching back to Browser voices saves immediately and syncs live read-aloud state.
+  await readAloudRow.getByRole('radio', {name: /^Browser voices/}).check();
+  await expect(readAloudRow.locator('.connector-status')).toHaveText('Browser voices · Local and online');
+  expect(saves[3]).toEqual({browser_voices: 'local_and_online', provider_voice: false, voice_key: 'k1', voice_base_url: '', voice_model: 'gpt-4o-mini-tts', voice_name: 'alloy'});
   // ADR 0312: Admin -> Voice wake-word policy row defaults to Allowed and toggles cleanly.
   const wakePolicyRow = page.locator('#voice-wake-policy');
   await expect(wakePolicyRow.locator('.connector-status')).toHaveText('Allowed');
@@ -1824,9 +1827,6 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await wakePolicyRow.getByRole('button', {name: 'Disable wake word'}).click();
   await expect(wakePolicyRow.locator('.connector-status')).toHaveText('Off');
   expect(saves[4]).toEqual({wake_word: false});
-  await page.locator('#voice-read-aloud summary').click();
-  const [radio, words] = [(await page.getByRole('radio', {name: /Local only/}).boundingBox())!, (await page.getByText('Local only', {exact: true}).boundingBox())!];
-  expect([Math.abs(radio.y + radio.height / 2 - (words.y + words.height / 2)) < 12, radio.x + radio.width <= words.x]).toEqual([true, true]);
   // The member's Auto-read checkbox sits before its words on one row.
   await page.evaluate(() => { const drawer = document.createElement('section'); drawer.className = 'drawer wide'; drawer.id = 'account';
     const root = document.createElement('div'); drawer.append(root); document.body.prepend(drawer);

@@ -30,7 +30,7 @@ import {
   useReadAloud,
 } from './read-aloud/store';
 import {speechText} from './read-aloud/text';
-import {SpeedSlider, VoicePicker, VoiceTestButton} from './read-aloud/voice-picker';
+import {ProviderVoiceTestButton, SpeedSlider, VoicePicker, VoiceTestButton} from './read-aloud/voice-picker';
 
 export {
   PART_CHARS,
@@ -154,16 +154,18 @@ export function ReadAloudSettings() {
     const choices = providerVoiceChoices();
     const defaultStyle = defaultProviderVoice();
     return <section className="account-section read-aloud-settings" aria-label="Read aloud">
-      <p className="muted small" id="read-aloud-provider">Your company reads replies with its own voice service. Dezk sends the reply text to that service with your company's key. These choices stay on this device.</p>
+      <p className="muted small" id="read-aloud-provider">Your company reads replies with its own AI voice service. Dezk sends the reply text to that service with your company's key. These choices stay on this device.</p>
       {choices.length > 1 && <div className="read-aloud-row">
         <label htmlFor="read-aloud-provider-voice">Voice style</label>
         <select id="read-aloud-provider-voice" value={selectedStyle}
           onChange={event => setProviderVoiceChoice(event.target.value)}>
-          <option value="">{defaultStyle ? `Company default (${formatVoice(defaultStyle)})` : 'Company default'}</option>
+          <option value="">{defaultStyle ? `Default (${formatVoice(defaultStyle)})` : 'Default'}</option>
           {choices.map(item => <option key={item} value={item}>{formatVoice(item)}</option>)}
         </select>
       </div>}
-      {speed}{autoBox}</section>;
+      {speed}
+      <div className="read-aloud-row"><span></span><ProviderVoiceTestButton override={selectedStyle} rate={rate}/></div>
+      {autoBox}</section>;
   }
   if (!synth) return <p className="muted">This browser cannot read replies aloud.</p>;
   if (!offered) return <p className="muted">{readAloudState.policy === 'local_only'
