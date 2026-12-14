@@ -173,10 +173,7 @@ function installReadHooks(ctx: ChatContext): void {
 
   // ADR 0305 slice 2: the company voice's audio of one part of a reply, read by the chat edge from this member's own
   // conversation. The edge answers the number of parts beside the audio, and a plain sentence when it refuses.
-  window.platformSpeechRead = async (
-    values: {conversation: string; message: string; part: number; stream?: boolean; voice?: string},
-    signal?: AbortSignal,
-  ) => {
+  window.platformSpeechRead = async (values, signal) => {
     if (state.stopped) throw new Error('Listen is unavailable. Reload this page.');
     if (!state.token) await ctx.transport.authorize();
     const response = await fetch('/chat/speech', {

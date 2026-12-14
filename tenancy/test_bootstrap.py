@@ -687,6 +687,17 @@ class BootstrapTests(TestCase):
         self.assertEqual(override_resp.status_code, 200)
         self.assertEqual(called.call_args.args[0]['voice'], 'shimmer')
         self.assertEqual(records[1]['voice'], 'shimmer')
+        # Fixed-phrase voice preview uses server-generated text, validates voice allowlist, and audits cleanly.
+        records.clear()
+        answers.append(lambda request: {'outcome': 'succeeded', 'audio': audio})
+        preview_resp = speak(body={'preview': True, 'voice': 'shimmer'})
+        self.assertEqual((preview_resp.status_code, preview_resp['Content-Type']), (200, 'audio/mpeg'))
+        self.assertEqual(called.call_args.args[0]['text'], 'Hello, this is Shimmer.')
+        self.assertEqual(called.call_args.args[0]['voice'], 'shimmer')
+        self.assertEqual({frozenset(record) for record in records}, {frozenset(records[0])})
+        for bad_preview in ({'preview': False}, {'preview': True, 'text': 'Say this.'},
+                            {'preview': True, 'voice': 'marin'}):
+            self.assertEqual(speak(body=bad_preview).status_code, 400)
         # A failure class answers a plain sentence; the allowance counts estimated spoken seconds and gives them back
         # when no provider call took place.
         records.clear()

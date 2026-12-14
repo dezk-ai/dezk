@@ -543,7 +543,7 @@ def speech_speak(request):
     and the failure class, never the text or the audio."""
     from django.http import Http404, HttpResponse
     from workspaces.conversations import identifier
-    from workspaces.speech_output import PART_CHARS, spoken_seconds, voice_choices_for
+    from workspaces.speech_output import PART_CHARS, preview_text, spoken_seconds, voice_choices_for
     from . import audit_sink
     from .views import selected
     if request.headers.get(EDGE_SPEECH_HEADER) != '1':
@@ -561,25 +561,38 @@ def speech_speak(request):
     allowed_voices = voice_choices_for(endpoint['provider'], endpoint['model'], endpoint['voice'])
     chosen_voice = endpoint['voice']
     try:
-        required_keys = {'conversation', 'message', 'part', 'text'}
-        if (not isinstance(body, dict) or not required_keys <= set(body)
-                or not set(body) <= (required_keys | {'voice'})):
+        if not isinstance(body, dict):
             raise ProviderDenied('Invalid speech part.')
-        identifier(body['conversation'])
-        identifier(body['message'])
-        if (type(body['part']) is not int or body['part'] < 0 or type(body['text']) is not str
-                or not 1 <= len(body['text']) <= PART_CHARS or not body['text'].strip()):
-            raise ProviderDenied('Invalid speech part.')
-        if 'voice' in body and body['voice'] not in (None, ''):
-            if type(body['voice']) is not str or body['voice'] not in allowed_voices:
-                raise ProviderDenied('Invalid speech voice.')
-            chosen_voice = body['voice']
+        if 'preview' in body:
+            if not set(body) <= {'preview', 'voice'} or body['preview'] is not True:
+                raise ProviderDenied('Invalid speech preview.')
+            if 'voice' in body and body['voice'] not in (None, ''):
+                if type(body['voice']) is not str or body['voice'] not in allowed_voices:
+                    raise ProviderDenied('Invalid speech voice.')
+                chosen_voice = body['voice']
+            text = preview_text(chosen_voice)
+            conversation_id, message_id, part_index = None, None, None
+        else:
+            required_keys = {'conversation', 'message', 'part', 'text'}
+            if not required_keys <= set(body) or not set(body) <= (required_keys | {'voice'}):
+                raise ProviderDenied('Invalid speech part.')
+            identifier(body['conversation'])
+            identifier(body['message'])
+            if (type(body['part']) is not int or body['part'] < 0 or type(body['text']) is not str
+                    or not 1 <= len(body['text']) <= PART_CHARS or not body['text'].strip()):
+                raise ProviderDenied('Invalid speech part.')
+            if 'voice' in body and body['voice'] not in (None, ''):
+                if type(body['voice']) is not str or body['voice'] not in allowed_voices:
+                    raise ProviderDenied('Invalid speech voice.')
+                chosen_voice = body['voice']
+            text = body['text']
+            conversation_id, message_id, part_index = body['conversation'], body['message'], body['part']
     except ProviderDenied:
         return _refused('The reply could not be read aloud.', 400)
-    text, seconds = body['text'], spoken_seconds(body['text'])
+    seconds = spoken_seconds(text)
     fields = {'tenant': str(member.organization_id), 'member': str(member.pk), 'endpoint': endpoint['base_url'],
               'model': endpoint['model'], 'voice': chosen_voice, 'key_version': endpoint['key']['key_version'],
-              'conversation': body['conversation'], 'message': body['message'], 'part': body['part'],
+              'conversation': conversation_id, 'message': message_id, 'part': part_index,
               'text_chars': len(text), 'spoken_seconds': seconds,
               'request': base64.b32encode(os.urandom(10)).decode(),
               # Every record of a part names the same fields; unused ones are None.

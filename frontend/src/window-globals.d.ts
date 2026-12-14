@@ -25,8 +25,12 @@ export type FileRead = (
   progress?: (received: number, total: number | null) => void,
 ) => Promise<{data: ArrayBuffer; type: string; name: string}>;
 
+export type SpeechReadRequest =
+  | {conversation: string; message: string; part: number; stream?: boolean; voice?: string}
+  | {preview: true; voice?: string};
+
 export type SpeechRead = (
-  values: {conversation: string; message: string; part: number; stream?: boolean; voice?: string},
+  values: SpeechReadRequest,
   signal?: AbortSignal,
 ) => Promise<{audio: Blob; parts: number; final?: boolean}>;
 
