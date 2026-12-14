@@ -2,7 +2,7 @@
 import {holdReading, noSpeechSeconds, stopReading, wakeWordEnabled} from '../read-aloud';
 import {EARLY_PAUSE_MS, looksCompleteUtterance} from '../speech-endpoint';
 import {startSpeechStream, streamingDictationEnabled} from '../speech-stream';
-import {bargeInSupported} from '../voice-barge';
+import {bargeInSupported} from '../vad-worker-client';
 import {wakeWordSupported} from '../voice-wake';
 import {attachCaptureWorklet, attachVoiceMeter} from './audio-meter';
 import {

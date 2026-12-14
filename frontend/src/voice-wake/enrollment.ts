@@ -1,4 +1,4 @@
-import {type WorkerHandle, type WorkerOut, ensureVadWorker, nextVadSessionId, vadDirUrl} from '../voice-barge';
+import {type WorkerHandle, type WorkerOut, ensureVadWorker, nextVadSessionId, vadDirUrl} from '../vad-worker-client';
 import {normalizeWakePhrase} from '../wake-match';
 import {REQUIRED_ENROLL_SAMPLES, TEMPLATE_LENGTH, saveWakeTemplates} from '../wake-templates';
 import {createWakeAudioPipeline} from './audio-capture';

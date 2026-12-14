@@ -3,7 +3,7 @@ import {useSyncExternalStore} from 'react';
 import {offerCommand} from '../chat-commands';
 import {pageCsrf} from '../client';
 import {primeSpeech, readAloudOffered, setModeReading, setWakeWordEnabled, wakePhrase} from '../read-aloud';
-import {terminateVadWorker} from '../voice-barge';
+import {terminateVadWorker} from '../vad-worker-client';
 import {type WakeEnrollSession, type WakeSession, startWakeEnrollment, wakeWordSupported} from '../voice-wake';
 import {WAKE_PHRASE} from '../wake-match';
 import {REQUIRED_ENROLL_SAMPLES} from '../wake-templates';

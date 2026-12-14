@@ -18,7 +18,7 @@ import {
   useWakePhrase, wakePhrase,
 } from './read-aloud';
 import {teardownAecOutput} from './voice-aec';
-import {terminateVadWorker} from './voice-barge';
+import {terminateVadWorker} from './vad-worker-client';
 import {stripWakePrefix} from './wake-match';
 import {registerVoiceCommand} from './dictation/commands';
 import {useBargeMonitor, useDictationShortcuts, useMicRefs, useWakeMonitor} from './dictation/monitors';

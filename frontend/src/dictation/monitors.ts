@@ -1,7 +1,8 @@
 /* React hooks for wake-word standby monitoring, voice barge-in monitoring, and desktop Space push-to-talk. */
 import {useEffect, useRef, useState} from 'react';
 import {holdReading, stopReading, wakeWordEnabled} from '../read-aloud';
-import {type BargeSession, bargeInSupported, startBargeMonitor, terminateVadWorker} from '../voice-barge';
+import {bargeInSupported, terminateVadWorker} from '../vad-worker-client';
+import {type BargeSession, startBargeMonitor} from '../voice-barge';
 import {type WakeSession, startWakeMonitor, wakeWordSupported} from '../voice-wake';
 import {playVoiceWakeCue} from './cues';
 import type {DictationUiState, MeterHandle, MicLatestCallbacks, MicRefs, RecordingActions} from './types';
