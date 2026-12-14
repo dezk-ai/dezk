@@ -127,7 +127,9 @@ jobs:
             runuser -u ci -- .venv/bin/python manage.py makemigrations --check --dry-run
           fi
           runuser -u ci -- mkdir -p test-logs
-          mapfile -t shard_modules < <(runuser -u ci -- .venv/bin/python scripts/ci_test_shard.py "${{ matrix.shard }}" 4)
+          runuser -u ci -- .venv/bin/python scripts/ci_test_shard.py "${{ matrix.shard }}" 4 > shard-modules.txt
+          test -s shard-modules.txt
+          mapfile -t shard_modules < shard-modules.txt
           echo "Running ${#shard_modules[@]} test modules on shard ${{ matrix.shard }}/4"
           set -o pipefail
           runuser -u ci -- .venv/bin/python manage.py test --noinput --parallel 4 --durations 0 "${shard_modules[@]}" 2>&1 | tee "test-logs/open-tests-shard-${{ matrix.shard }}.log"
@@ -142,8 +144,11 @@ jobs:
   application:
     name: Application, licences and test duration
     needs: [application-shard]
+    if: always()
     runs-on: ubuntu-24.04
     steps:
+      - name: Require all application shards to succeed
+        run: test "${{ needs.application-shard.result }}" = "success"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         if: github.event_name == 'pull_request'
         with:
@@ -208,7 +213,8 @@ jobs:
   browser:
     name: Browser tests
     needs: [browser-shard]
+    if: always()
     runs-on: ubuntu-24.04
     steps:
-      - name: All browser shards passed
-        run: echo "All 3 browser test shards passed."
+      - name: Require all browser shards to succeed
+        run: test "${{ needs.browser-shard.result }}" = "success"
