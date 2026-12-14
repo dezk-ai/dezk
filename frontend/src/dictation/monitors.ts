@@ -93,9 +93,10 @@ export function useWakeMonitor(params: {
         refs.drop.current = false;
         dictationState.ended = '';
         playVoiceWakeCue();
+        // Mute read-aloud immediately on speech onset, but keep any running turn alive until we hear
+        // whether the member is cancelling ("stop"/"cancel") or adding a follow-up.
         stopReading(false, true);
         holdReading(true);
-        refs.latest.current.onInterrupt?.();
         refs.latest.current.onWarmup?.();
         actions.setState({phase: 'recording', seconds: 0});
       },
@@ -157,16 +158,17 @@ export function useBargeMonitor(params: {
   voiceSpeaking: boolean;
   turnRunning: boolean;
   phase: DictationUiState['phase'];
+  noticeError: boolean;
   refs: MicRefs;
   actions: RecordingActions;
 }) {
-  const {available, disabled, interrupt, voiceSpeaking, turnRunning, phase, refs, actions} = params;
+  const {available, disabled, interrupt, voiceSpeaking, turnRunning, phase, noticeError, refs, actions} = params;
   const {mode, wakeActive} = dictationState;
 
   // Voice barge-in: monitor with local Silero VAD during read-aloud or an in-flight turn when voice mode or wake standby and interrupt are on.
   useEffect(() => {
     const wantBarge = (mode || wakeActive) && available && interrupt && (voiceSpeaking || turnRunning)
-      && !document.hidden && !disabled && phase === 'idle' && !refs.recorder.current
+      && !document.hidden && !disabled && (phase === 'idle' || (phase === 'notice' && !noticeError)) && !refs.recorder.current
       && !refs.wake.current && bargeInSupported();
     if (!wantBarge) {
       if (refs.barge.current && !refs.barge.current.isCapturing()) actions.cancelBarge();
@@ -182,9 +184,10 @@ export function useBargeMonitor(params: {
         refs.listening.current = true;
         refs.drop.current = false;
         dictationState.ended = '';
+        // Mute read-aloud immediately on speech onset, but keep any running turn alive until we hear
+        // whether the member is cancelling ("stop"/"cancel") or adding a follow-up.
         stopReading(false, true);
         holdReading(true);
-        refs.latest.current.onInterrupt?.();
         refs.latest.current.onWarmup?.();
         actions.setState({phase: 'recording', seconds: 0});
       },
@@ -197,7 +200,7 @@ export function useBargeMonitor(params: {
         if (refs.origin.current !== refs.shown.current || refs.drop.current) {
           refs.drop.current = false; actions.setState({phase: 'idle'}); return;
         }
-        actions.submitClip(blob, seconds, dictationState.mode);
+        actions.submitClip(blob, seconds, dictationState.mode, false, false, true);
       },
       onTranscript: raw => {
         refs.barge.current = null;
@@ -206,7 +209,7 @@ export function useBargeMonitor(params: {
         if (refs.origin.current !== refs.shown.current || refs.drop.current) {
           refs.drop.current = false; actions.setState({phase: 'idle'}); return;
         }
-        actions.deliverTranscript(raw, dictationState.mode);
+        actions.deliverTranscript(raw, dictationState.mode, false, false, true);
       },
       onEnded: () => {
         // A session that was cancelled or replaced leaves the newer recording's state alone.
@@ -218,7 +221,7 @@ export function useBargeMonitor(params: {
       },
     });
     refs.barge.current = session;
-  }, [mode, wakeActive, available, interrupt, voiceSpeaking, turnRunning, disabled, phase]);
+  }, [mode, wakeActive, available, interrupt, voiceSpeaking, turnRunning, disabled, phase, noticeError]);
 }
 
 // Hold Space on a desktop, when no text field, button or menu has focus; a hidden page ends the recording.

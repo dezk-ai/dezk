@@ -13,8 +13,9 @@
  * so the microphone does not stay open unattended. */
 import {useEffect, useRef, useState} from 'react';
 import {
-  holdReading, onReplyRead, sendDelaySeconds, sendsDictation, stopReading,
-  useInterruptsReading, useSendsDictation, useVoiceReadState, useWakePhrase, wakePhrase,
+  holdReading, onReplyRead, replayLastReply, sendDelaySeconds, sendsDictation, setAutoRead,
+  setModeReading, stopReading, useInterruptsReading, useSendsDictation, useVoiceReadState,
+  useWakePhrase, wakePhrase,
 } from './read-aloud';
 import {teardownAecOutput} from './voice-aec';
 import {terminateVadWorker} from './voice-barge';
@@ -27,6 +28,7 @@ import {
   notify, setVoiceMode, setWakeStandby, transcribe, useDictationStore, voiceModeSupported,
 } from './dictation/state';
 import {DictationStatusBar} from './dictation/status';
+import {isVoiceBackchannel, matchVoiceCommand} from './dictation/voice-commands';
 import type {DictationUiState, RecordingActions} from './dictation/types';
 
 export {playVoiceSendCue, playVoiceWakeCue} from './dictation/cues';
@@ -61,12 +63,20 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
 }) {
   useDictationStore();
   const [state, setState] = useState<DictationUiState>({phase: 'idle'});
-  const refs = useMicRefs(draft, text, {onSend, disabled, onInterrupt, onWarmup});
+  const refs = useMicRefs(draft, text, {onSend, disabled, turnRunning, onInterrupt, onWarmup});
 
   const sends = useSendsDictation(), interrupt = useInterruptsReading();
   const voiceRead = useVoiceReadState(), activePhrase = useWakePhrase();
   const available = dictationState.enabled && dictationSupported();
   const cancelWakeRef = useRef<(terminate?: boolean) => void>(() => {});
+  const prevActiveRef = useRef(false);
+  useEffect(() => {
+    const active = turnRunning || voiceRead.speaking;
+    if (active && !prevActiveRef.current) {
+      setState(current => current.phase === 'notice' && !current.error ? {phase: 'idle'} : current);
+    }
+    prevActiveRef.current = active;
+  }, [turnRunning, voiceRead.speaking]);
 
   const closeMeter = () => {
     if (!refs.meter.current) return;
@@ -105,11 +115,84 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       refs.latest.current.onSend();
     }, 100);
   };
-  const deliverTranscript = (raw: string, auto: boolean, stripWake = false, fromWake = false) => {
+  const runLocalVoiceCommand = (transcript: string): boolean => {
+    const command = matchVoiceCommand(transcript, {
+      turnRunning: refs.latest.current.turnRunning,
+      wakePhrase: wakePhrase(),
+    });
+    if (!command) return false;
+    stopWaiting();
+    if (command === 'voice-off') {
+      stopReading(false, true);
+      if (dictationState.mode) {
+        setVoiceMode(false, 'Voice mode is off. Type /voice to start it again.');
+        setState({phase: 'idle'});
+      } else if (dictationState.wakeActive) {
+        setWakeStandby(false, 'Wake-word standby is off. Type /voice wake on to start it again.', true);
+        setState({phase: 'idle'});
+      } else {
+        setState({phase: 'notice', error: false, text: 'Voice mode is already off.'});
+      }
+      return true;
+    }
+    if (command === 'wake-off') {
+      stopReading(false, true);
+      const hadMode = dictationState.mode, hadWake = dictationState.wakeActive;
+      const msg = hadMode && hadWake
+        ? 'Voice mode and wake-word standby are off.'
+        : hadWake
+          ? 'Wake-word standby is off. Type /voice wake on to start it again.'
+          : hadMode
+            ? 'Voice mode is off. Type /voice to start it again.'
+            : 'Voice mode and wake-word standby are already off.';
+      setVoiceMode(false);
+      setWakeStandby(false, msg, true);
+      setState({phase: 'idle'});
+      return true;
+    }
+    if (command === 'cancel-turn') {
+      if (refs.latest.current.turnRunning) {
+        refs.latest.current.onInterrupt?.();
+        setState({phase: 'notice', error: false, text: 'Stopped the running turn.'});
+      } else {
+        stopReading(true);
+        setState({phase: 'notice', error: false, text: 'Stopped reading.'});
+      }
+      return true;
+    }
+    if (command === 'stop-reading') {
+      stopReading(true);
+      setState({phase: 'notice', error: false, text: 'Stopped reading.'});
+      return true;
+    }
+    if (command === 'read-back-off') {
+      setAutoRead(false);
+      stopReading(true);
+      setState({phase: 'notice', error: false, text: 'Read-back is off.'});
+      return true;
+    }
+    if (command === 'read-back-on') {
+      setAutoRead(true);
+      setModeReading(true);
+      setState({phase: 'notice', error: false, text: 'Read-back is on.'});
+      return true;
+    }
+    if (replayLastReply()) setState({phase: 'idle'});
+    else setState({phase: 'notice', error: false, text: 'There is no completed reply to read aloud.'});
+    return true;
+  };
+  const deliverTranscript = (raw: string, auto: boolean, stripWake = false, fromWake = false, fromBarge = false) => {
     // A transcript belongs to the draft it was spoken in; after a switch it is dropped.
     if (refs.origin.current !== refs.shown.current) { setState({phase: 'idle'}); return; }
     const transcript = stripWake ? stripWakePrefix(raw, wakePhrase()) : raw.trim();
+    const handsFreeCapture = auto || fromBarge || fromWake || stripWake;
     if (transcript) {
+      if (handsFreeCapture && runLocalVoiceCommand(transcript)) return;
+      if (fromBarge && isVoiceBackchannel(transcript)) {
+        if (auto && dictationState.mode && !refs.latest.current.turnRunning) refs.armed.current = true;
+        setState({phase: 'idle'});
+        return;
+      }
       const empty = !refs.box.current.trim();
       const autoSend = empty && sendsDictation() && !commandShaped(transcript);
       onText(transcript);
@@ -118,17 +201,17 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         setVoiceMode(true);
       }
       if (autoSend) wait(transcript); else setState({phase: 'idle'});
-    } else if (stripWake) {
+    } else if (stripWake || fromBarge) {
       setState({phase: 'idle'});
     } else {
       setState({phase: 'notice', error: false, text: 'No speech was heard. Try again closer to the microphone.'});
       if (auto) refs.armed.current = true;
     }
   };
-  const submitClip = (blob: Blob, seconds: number, auto: boolean, stripWake = false, fromWake = false) => {
+  const submitClip = (blob: Blob, seconds: number, auto: boolean, stripWake = false, fromWake = false, fromBarge = false) => {
     setState({phase: 'sending'});
     transcribe(blob, Math.min(seconds, MAX_SECONDS))
-      .then(raw => deliverTranscript(raw, auto, stripWake, fromWake))
+      .then(raw => deliverTranscript(raw, auto, stripWake, fromWake, fromBarge))
       .catch(error => setState(refs.origin.current !== refs.shown.current ? {phase: 'idle'}
         : {phase: 'notice', error: true, text: error instanceof Error ? error.message : String(error)}));
   };
@@ -155,7 +238,8 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   });
   cancelWakeRef.current = cancelWake;
   useBargeMonitor({
-    available, disabled, interrupt, voiceSpeaking: voiceRead.speaking, turnRunning, phase: state.phase, refs, actions,
+    available, disabled, interrupt, voiceSpeaking: voiceRead.speaking, turnRunning,
+    phase: state.phase, noticeError: state.phase === 'notice' && state.error, refs, actions,
   });
   useDictationShortcuts({available, refs, start: () => { void start(); }, stop, cancelWake});
 

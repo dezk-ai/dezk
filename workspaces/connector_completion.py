@@ -24,7 +24,9 @@ ATTACHMENT_NOTE = _ATTACHMENT_NOTE = re.compile(r'\s*\[Attached files on this me
 # Without this note a model answered a spoken message that it cannot hear or speak (dev, 2026-12-07).
 SPOKEN_NOTE = ('\n\n[The member spoke this message and is listening hands-free without watching the screen. '
                'The page wrote it from speech, so some words can be wrong: read it for its meaning. The page '
-               'can read your answer aloud, so you do not need to hear or speak. Because the member cannot see '
+               'can read your answer aloud, so you do not need to hear or speak. If the message begins with a '
+               'wake phrase or a misheard wake phrase, ignore it and answer the request directly without greeting '
+               'or repeating the wake phrase. Because the member cannot see '
                'tool calls on screen, whenever you call a tool or look something up, include one short spoken '
                'sentence in your reply text before or alongside the first tool call so they hear immediate '
                'feedback while waiting (for example, "Working on that." or "Checking your calendar."), then '
@@ -32,6 +34,9 @@ SPOKEN_NOTE = ('\n\n[The member spoke this message and is listening hands-free w
                'Answer in short spoken sentences, without tables, code blocks or long lists, unless the member '
                'asks for them.]')
 
+
+# Prefix-anchored so older stored SPOKEN_NOTE wording is also stripped cleanly by member_request.
+SPOKEN_NOTE_RE = re.compile(r'\n\n\[The member spoke this message[^\]]*\]\Z')
 
 # ADR 0052 amendment 2026-10-08: the fixed sentences that come before the owner's next message
 # after the owner decided a proposal from its card.
@@ -50,6 +55,5 @@ def member_request(text):
     head, gap, rest = text.partition('\n\n')
     if gap and all(line in PROPOSAL_OUTCOME_NOTES.values() for line in head.split('\n')):
         text = rest
-    if text.endswith(SPOKEN_NOTE):
-        text = text[:-len(SPOKEN_NOTE)]
+    text = SPOKEN_NOTE_RE.sub('', text)
     return ATTACHMENT_NOTE.sub('', text)
