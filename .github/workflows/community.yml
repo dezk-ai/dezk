@@ -56,9 +56,13 @@ jobs:
             docker run "${args[@]}" "$scanner" "$mode" /repo --config /repo/.gitleaks.toml --redact --no-banner
           done
 
-  application:
-    name: Application, licences and test duration
+  application-shard:
+    name: Application shard ${{ matrix.shard }}/4
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         shell: bash
@@ -74,7 +78,7 @@ jobs:
           --health-cmd "pg_isready -U dezk_ci -d dezk_ci"
           --health-interval 5s --health-timeout 5s --health-retries 20
     env:
-      CI_JOB_ID: ${{ github.run_id }}
+      CI_JOB_ID: ${{ github.run_id }}-${{ matrix.shard }}
       DEZK_DB_ENGINE: postgresql
       DEZK_DB_NAME: dezk_ci
       DEZK_DB_USER: dezk_ci
@@ -90,24 +94,20 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-      - name: Record pull request range
-        if: github.event_name == 'pull_request'
-        run: |
-          git -c safe.directory="$PWD" diff --quiet
-          git config --global --add safe.directory "$PWD"
-          scripts/github_check_range.sh >> "$GITHUB_ENV"
       - name: Prepare frontend and verify licences
         run: |
           npm --prefix frontend ci --no-audit --no-fund
           npm --prefix frontend run build
-          python3 scripts/licence_check.py --npm frontend
-          python3 -m pip wheel --quiet --wheel-dir wheels '.[web-server]'
-          python3 scripts/licence_check.py --wheels wheels
-          for record in guest/hermes/runtime-*/licenses.json; do
-            python3 scripts/licence_check.py --hermes "$record"
-          done
-          python3 scripts/check_open_strings.py
-      - name: Prepare PostgreSQL and run the suite
+          if [ "${{ matrix.shard }}" = "1" ]; then
+            python3 scripts/licence_check.py --npm frontend
+            python3 -m pip wheel --quiet --wheel-dir wheels '.[web-server]'
+            python3 scripts/licence_check.py --wheels wheels
+            for record in guest/hermes/runtime-*/licenses.json; do
+              python3 scripts/licence_check.py --hermes "$record"
+            done
+            python3 scripts/check_open_strings.py
+          fi
+      - name: Prepare PostgreSQL and run shard ${{ matrix.shard }}/4
         run: |
           export DEZK_TEST_POSTGRESQL_CA="$PWD/.ci-postgresql/ca.crt"
           apt-get update --quiet=2
@@ -123,17 +123,62 @@ jobs:
           bridge=$!
           trap 'kill "$bridge" 2>/dev/null || true' EXIT
           timeout 10 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/5432) 2>/dev/null; do sleep 0.1; done'
-          runuser -u ci -- .venv/bin/python manage.py makemigrations --check --dry-run
-          runuser -u ci -- mkdir -p test-logs
-          set -o pipefail
-          runuser -u ci -- .venv/bin/python manage.py test --noinput --parallel 4 --durations 0 2>&1 | tee test-logs/open-tests.log
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            runuser -u ci -- .venv/bin/python scripts/check_test_budget.py test-logs
+          if [ "${{ matrix.shard }}" = "1" ]; then
+            runuser -u ci -- .venv/bin/python manage.py makemigrations --check --dry-run
           fi
+          runuser -u ci -- mkdir -p test-logs
+          mapfile -t shard_modules < <(runuser -u ci -- .venv/bin/python scripts/ci_test_shard.py "${{ matrix.shard }}" 4)
+          echo "Running ${#shard_modules[@]} test modules on shard ${{ matrix.shard }}/4"
+          set -o pipefail
+          runuser -u ci -- .venv/bin/python manage.py test --noinput --parallel 4 --durations 0 "${shard_modules[@]}" 2>&1 | tee "test-logs/open-tests-shard-${{ matrix.shard }}.log"
+      - name: Upload shard test log
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: open-tests-shard-${{ matrix.shard }}
+          path: test-logs/open-tests-shard-${{ matrix.shard }}.log
+          retention-days: 1
 
-  browser:
-    name: Browser tests
+  application:
+    name: Application, licences and test duration
+    needs: [application-shard]
     runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: github.event_name == 'pull_request'
+        with:
+          python-version: '3.14'
+      - name: Download shard test logs
+        if: github.event_name == 'pull_request'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: open-tests-shard-*
+          path: test-logs
+          merge-multiple: true
+      - name: Record pull request range
+        if: github.event_name == 'pull_request'
+        run: |
+          scripts/github_check_range.sh >> "$GITHUB_ENV"
+      - name: Check test duration budget
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 scripts/check_test_budget.py test-logs
+      - name: All application shards passed
+        if: github.event_name != 'pull_request'
+        run: echo "All 4 application test shards passed."
+
+  browser-shard:
+    name: Browser tests shard ${{ matrix.shard }}/3
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     defaults:
       run:
         shell: bash
@@ -145,7 +190,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Prepare frontend and run browser tests
+      - name: Prepare frontend and run browser tests shard ${{ matrix.shard }}/3
         run: |
           uv_dir=$(mktemp -d)
           trap 'rm -rf "$uv_dir"' EXIT
@@ -158,4 +203,12 @@ jobs:
           npm --prefix frontend ci --no-audit --no-fund
           npm --prefix frontend run build
           cd frontend
-          npx playwright test --workers=2
+          npx playwright test --workers=2 --shard=${{ matrix.shard }}/3
+
+  browser:
+    name: Browser tests
+    needs: [browser-shard]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: All browser shards passed
+        run: echo "All 3 browser test shards passed."

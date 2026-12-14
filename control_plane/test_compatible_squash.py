@@ -294,5 +294,33 @@ class CompatibleSquashCases:
 
 
 @unittest.skipUnless(connections['default'].vendor == 'postgresql', 'Requires private PostgreSQL.')
-class CompatibleSquashPostgreSQLTests(CompatibleSquashCases, unittest.TestCase):
+class CompatibleSquashHistoricalTests(unittest.TestCase):
     databases = {'default'}
+    test_historical_helper_restores_the_graph_and_audit_rollback_guard_keeps_rows = (
+        CompatibleSquashCases.test_historical_helper_restores_the_graph_and_audit_rollback_guard_keeps_rows
+    )
+
+
+@unittest.skipUnless(connections['default'].vendor == 'postgresql', 'Requires private PostgreSQL.')
+class CompatibleSquashUpgradeTests(unittest.TestCase):
+    databases = {'default'}
+    test_partial_history_repairs_installed_triggers_and_preserves_named_keys = (
+        CompatibleSquashCases.test_partial_history_repairs_installed_triggers_and_preserves_named_keys
+    )
+    test_recorded_0114_date_is_used_after_partial_prefix_upgrade = (
+        CompatibleSquashCases.test_recorded_0114_date_is_used_after_partial_prefix_upgrade
+    )
+    test_nonempty_removed_routine_refuses_without_losing_registration = (
+        CompatibleSquashCases.test_nonempty_removed_routine_refuses_without_losing_registration
+    )
+
+
+@unittest.skipUnless(connections['default'].vendor == 'postgresql', 'Requires private PostgreSQL.')
+class CompatibleSquashFreshTests(unittest.TestCase):
+    databases = {'default'}
+    test_original_history_does_not_replay_and_matches_the_fresh_catalog = (
+        CompatibleSquashCases.test_original_history_does_not_replay_and_matches_the_fresh_catalog
+    )
+    test_initial_only_seed_preserves_users_roles_and_entitlements = (
+        CompatibleSquashCases.test_initial_only_seed_preserves_users_roles_and_entitlements
+    )
