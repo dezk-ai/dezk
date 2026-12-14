@@ -944,6 +944,9 @@ class _TurnV2Session:
                 final_continuation=(
                     (lambda round_number: self.broker.is_correction_limit_final(self.channel, round_number))
                     if callable(getattr(self.broker, 'is_correction_limit_final', None)) else None),
+                steering_continuation=(
+                    (lambda round_number: self.broker.is_steering_continuation(self.channel, round_number))
+                    if callable(getattr(self.broker, 'is_steering_continuation', None)) else None),
                 run_host_tool=self.run_host_tool, respond_child=self.respond_child,
                 run_child_host_tool=self.run_child_host_tool,
                 run_host_tool_batch=self.run_host_tool_batch,

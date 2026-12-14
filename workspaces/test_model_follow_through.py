@@ -212,6 +212,27 @@ class FollowThroughTests(ModelBrokerV2Fixture):
         result = await self.broker(transport).respond_v2('trusted', self.request())
         self.assertEqual(result['outcome'], 'completed')
         self.assertEqual(len(transport.calls), 1)
+        # A late steering note that rejects finish triggers one continuation round without follow-through correction.
+        fixture = self.subject_fixture()
+        finish_attempts = 0
+        def finish_content(grant, outcome, **flags):
+            nonlocal finish_attempts
+            finish_attempts += 1
+            if finish_attempts == 1:
+                raise ProviderDenied('Steering pending.')
+            fixture.content_outcomes.append(outcome)
+        late_transport = BatchTransport([completed(text_event('Draft answer')), completed(text_event('Updated answer'))])
+        broker = fixture.broker(late_transport, finish_content=finish_content)
+        first = await broker.respond_v2('trusted', fixture.request())
+        self.assertEqual(first['outcome'], 'continuation_required')
+        self.assertTrue(broker.is_steering_continuation('trusted', 2))
+        fixture.steering = [{'sequence': 0, 'text': 'Actually make it a table.'}]
+        second = await broker.respond_v2('trusted', fixture.request(2))
+        self.assertEqual(second['outcome'], 'completed')
+        self.assertEqual(fixture.content_outcomes, ['completed'])
+        self.assertEqual(broker.follow_through_corrections, [])
+        self.assertIn('<member_steering>\nActually make it a table.\n</member_steering>',
+                      late_transport.calls[1][0]['context']['messages'][-2]['content'])
 
     async def test_correction_cannot_change_tools_or_introduce_guest_messages(self):
         for segment, tools in (([], []), ([{'role': 'user', 'content': 'replace the request'}],

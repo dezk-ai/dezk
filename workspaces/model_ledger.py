@@ -47,8 +47,9 @@ CORRECTION_LIMIT_FINAL = 'correction-limit-final'
 # A final answer round with no tools whose whole reply was a tool call written as text is run once more, as
 # pinned Hermes retries an empty iteration-limit summary once (agent/chat_completion_helpers.py).
 FINAL_TOOL_CALL_RETRY = 'final-tool-call-retry'
+STEERING_CONTINUATION = 'member-steering'
 FINAL_CONTINUATION_CODES = frozenset({CORRECTION_LIMIT_FINAL, FINAL_TOOL_CALL_RETRY})
-CONTINUATION_CODES = OUTPUT_LIMIT_CODES | FINAL_CONTINUATION_CODES
+CONTINUATION_CODES = OUTPUT_LIMIT_CODES | FINAL_CONTINUATION_CODES | frozenset({STEERING_CONTINUATION})
 # A tool call cut off at the model's output limit never runs (remote_llama).
 # The refusal names the limit and a part size: "smaller parts" alone left a
 # model retrying parts that were still too large five times (iteration 512,
@@ -2175,12 +2176,15 @@ class ModelLedger:
             # A reply that spent its whole length limit on reasoning stored no text to correct.
             # The final round retry follows a round with no tools whose text was all removed.
             retry = terminal_diagnostic == FINAL_TOOL_CALL_RETRY
-            if outcome == 'continuation_required' and (observed
+            steering = terminal_diagnostic == STEERING_CONTINUATION
+            if outcome == 'continuation_required' and not steering and (observed
                     or (not receipts and terminal_diagnostic != 'model-reasoning-limit' and not retry)
                     or (not declarations and not retry) or usage is None or round_number >= limit
                     or not (self.correction_available(grant, round_number)
                             or (terminal_diagnostic in FINAL_CONTINUATION_CODES
                                 and not self.final_continuation_taken(grant, round_number, terminal_diagnostic)))):
+                raise ProviderDenied('Invalid corrective continuation.')
+            if outcome == 'continuation_required' and steering and (observed or usage is None or round_number >= limit):
                 raise ProviderDenied('Invalid corrective continuation.')
             if outcome == 'tool_results_required' and not observed:
                 raise ProviderDenied('Tool continuation requires observed model calls.')

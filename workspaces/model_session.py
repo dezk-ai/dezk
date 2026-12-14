@@ -186,14 +186,27 @@ class ModelSession:
         return bounded_agent_context(value)
 
     def agent_context(self, grant):
-        return ModelSession._agent_context(self.content(grant, 'agent.context', schema=1), grant, True)
+        checked = ModelSession._agent_context(self.content(grant, 'agent.context', schema=1), grant, True)
+        self.__dict__.setdefault('_steering_seen', {})[grant['message']] = len(checked.get('steering') or ())
+        return checked
 
     def agent_round(self, grant, start=0):
         """ADR 0024 amendment of 2026-11-13: the context of a round after a turn's first, without the
         fields that come from the earlier turns (the prefix, the base cursor and the earlier-tools note).
         Its records are those from ``start`` on; the caller holds the ones before it."""
-        return ModelSession._agent_context(self.content(grant, 'agent.round', schema=1, **(
+        checked = ModelSession._agent_context(self.content(grant, 'agent.round', schema=1, **(
             {'start': start} if start else {})), grant, False, start)
+        self.__dict__.setdefault('_steering_seen', {})[grant['message']] = len(checked.get('steering') or ())
+        return checked
+
+    def close_steering(self, grant):
+        """Close further mid-turn steering for this turn's final round and return accepted notes."""
+        result = self.content(grant, 'steering.close')
+        if (not isinstance(result, dict) or set(result) != {'steering'}
+                or (result['steering'] != [] and not _steering_checked(result['steering']))):
+            raise ProviderDenied('Agent context acknowledgment conflicts.')
+        self.__dict__.setdefault('_steering_seen', {})[grant['message']] = len(result['steering'])
+        return result['steering']
 
     @staticmethod
     def _agent_context(value, grant, whole, start=0):
@@ -451,5 +464,8 @@ class ModelSession:
             # ADR 0276 amendment of 2026-11-13: what the content service acknowledged before its disk
             # flush; a finish that does not find it stored refuses, also after a content service restart.
             finish['acknowledged'] = dict(self.acknowledged[grant['message']])
+        if (outcome == 'completed' and stopped is None
+                and grant.get('message') in getattr(self, '_steering_seen', {})):
+            finish['steering_seen'] = self._steering_seen[grant['message']]
         if self.content(grant, 'finish', **finish) is not True:
             raise ProviderDenied('Answer terminal acknowledgment unavailable.')

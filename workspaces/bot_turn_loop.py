@@ -94,6 +94,7 @@ class TurnLoop:
     def __init__(self, turn, tools, *, round_limit, respond, run_guest_tool, run_host_tool, respond_child=None,
                  run_child_host_tool=None, run_note_tool=None, run_todo_tool=None, host_called=None,
                  run_context_tool=None, correction_limit=None, final_continuation=None,
+                 steering_continuation=None,
                  run_host_tool_batch=None, run_child_host_tool_batch=None, host_read_batchable=None):
         self.turn, self.tools = turn, tools
         self.round_limit = round_limit  # The broker's bound limit; the turn event names none.
@@ -115,6 +116,7 @@ class TurnLoop:
         # the correction limit, and it ends the turn in a round with no tools. A final round whose reply was only
         # a tool call written as text is run once more, so the ledger allows at most two.
         self.final_continuation = final_continuation
+        self.steering_continuation = steering_continuation
         self.final_taken = 0
         self.round = 1
         self.seen_calls = set()
@@ -347,7 +349,10 @@ class TurnLoop:
             request = self.request(segment)
             outcome, calls, host_results = await self.one_round(request)
             if outcome == 'continuation_required':
-                if (self.final_taken < 2 and not calls and self.final_continuation is not None
+                if (not calls and self.steering_continuation is not None
+                        and self.round < self.round_limit and self.steering_continuation(self.round + 1)):
+                    pass
+                elif (self.final_taken < 2 and not calls and self.final_continuation is not None
                         and self.round < self.round_limit and self.final_continuation(self.round + 1)):
                     self.final_taken += 1
                 else:
