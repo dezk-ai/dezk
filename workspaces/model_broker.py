@@ -10,88 +10,110 @@ and are re-exported here for backwards compatibility.
 """
 from dataclasses import replace as replace
 from types import MappingProxyType
-import asyncio
+import asyncio as asyncio
 import aiohttp as aiohttp
-from guest.hermes.protocol import (DELEGATE_TASK, DELEGATE_TASK_HOST_TOOLS_DECLARATION,
-                                   proxy_mcp_stub, proxy_mcp_tool_name,
-                                   single_tool_search_call)
-import copy
+from guest.hermes.protocol import (DELEGATE_TASK as DELEGATE_TASK,
+                                   DELEGATE_TASK_HOST_TOOLS_DECLARATION as DELEGATE_TASK_HOST_TOOLS_DECLARATION,
+                                   MCP_TOOL_DECLARATIONS as MCP_TOOL_DECLARATIONS,
+                                   proxy_mcp_stub as proxy_mcp_stub,
+                                   proxy_mcp_tool_name as proxy_mcp_tool_name,
+                                   single_tool_search_call as single_tool_search_call)
+import copy as copy
 from copy import deepcopy
-import hashlib
+import hashlib as hashlib
 import json
 import logging
-import re
+import re as re
 import math
 import threading
 import time
-import traceback
-from uuid import UUID, uuid5
+import traceback as traceback
+from uuid import UUID as UUID, uuid5 as uuid5
 
-from .agent_message_tools import (TOOL_NAME as AGENT_MESSAGE_TOOL, refused as refused_agent_message,
+from .agent_message_tools import (TOOL_NAME as AGENT_MESSAGE_TOOL, refused as refused_agent_message,  # noqa: F401
                                   roster_note as roster_note)
-from .routine_problem_tools import TOOL_NAME as ROUTINE_PROBLEM_TOOL
-from .model_delegation import (CHILD_REFUSED_TOOLS, PARENT as _PARENT_LANE, claim_round as claim_round,
-                               delegated_tool_broker, respond_delegated, round_gap as round_gap,
-                               turn_other_messages)
+from .routine_problem_tools import TOOL_NAME as ROUTINE_PROBLEM_TOOL  # noqa: F401
+from .model_delegation import (CHILD_REFUSED_TOOLS as CHILD_REFUSED_TOOLS, PARENT as _PARENT_LANE,
+                               claim_round as claim_round,
+                               delegated_tool_broker as delegated_tool_broker,
+                               respond_delegated as respond_delegated,
+                               round_gap as round_gap,
+                               turn_other_messages as turn_other_messages)
 
-from .alignment import (ACTION_CLASSES, ActionReviewer, RequiredCheckDenied, action_proposal)
-from .identifiers import json_copy
-from .conversations import ANSWER_LIMIT, ConversationStore, bounded_text, identifier
-from .desktop_authority import canonical_bytes
-from .denials import DiagnosticDenied
-from .edition import audit_accepted
-from .errors import FreshnessUnavailable, ProviderDenied
-from .model_wording import wording
+from .alignment import (ACTION_CLASSES as ACTION_CLASSES, ActionReviewer,
+                        RequiredCheckDenied as RequiredCheckDenied,
+                        action_proposal as action_proposal)
+from .identifiers import json_copy as json_copy
+from .conversations import (ANSWER_LIMIT as ANSWER_LIMIT, ConversationStore as ConversationStore,
+                            bounded_text as bounded_text, identifier as identifier)
+from .desktop_authority import canonical_bytes as canonical_bytes
+from .denials import DiagnosticDenied as DiagnosticDenied
+from .edition import audit_accepted as audit_accepted
+from .errors import FreshnessUnavailable as FreshnessUnavailable, ProviderDenied
+from .model_wording import wording as wording
 from .review_modes import review_modes_checked
-from .observations import PERMITTED_WITH_GAP as OBSERVATION_CLASSES
+from .observations import PERMITTED_WITH_GAP as OBSERVATION_CLASSES  # noqa: F401
 from .completion_policy import (CORRECTION as CORRECTION, FINAL_CORRECTION as FINAL_CORRECTION,
                                 FINAL_TOOL_CALL_CORRECTION as FINAL_TOOL_CALL_CORRECTION,
                                 STOPPED_EARLY_CORRECTION as STOPPED_EARLY_CORRECTION,
-                                CONTINUE_SAME_REQUEST as CONTINUE_SAME_REQUEST, ENDING_CHECK,
+                                CONTINUE_SAME_REQUEST as CONTINUE_SAME_REQUEST, ENDING_CHECK as ENDING_CHECK,
                                 ENDING_CHECK_OPEN as ENDING_CHECK_OPEN,
                                 OUTPUT_LIMIT_CONTINUATIONS as OUTPUT_LIMIT_CONTINUATIONS,
                                 OUTPUT_LIMIT_CORRECTION as OUTPUT_LIMIT_CORRECTION,
                                 REASONING_LIMIT_CORRECTION as REASONING_LIMIT_CORRECTION,
                                 REPEAT_CORRECTIONS as REPEAT_CORRECTIONS, Facts as Facts, decide as decide)
-from .skill_index import message_text
+from .skill_index import message_text as message_text
 from .hermes_guidance import (CURRENT_TOOL_GUIDANCE as CURRENT_TOOL_GUIDANCE,
-                              HOST_PRELOAD_NOTICE as HOST_PRELOAD_NOTICE, adapt_web_search_guidance,
-                              without_strict_tool_rules,
-                              WORKSPACE_FILE_GUIDANCE as WORKSPACE_FILE_GUIDANCE, untrusted_wrapped,
+                              HOST_PRELOAD_NOTICE as HOST_PRELOAD_NOTICE,
+                              adapt_web_search_guidance as adapt_web_search_guidance,
+                              without_strict_tool_rules as without_strict_tool_rules,
+                              WORKSPACE_FILE_GUIDANCE as WORKSPACE_FILE_GUIDANCE,
+                              untrusted_wrapped as untrusted_wrapped,
                               workspace_notes_guidance as workspace_notes_guidance)
-from .shown_files import FILE_SHOW, FILE_SHOW_GUIDANCE as FILE_SHOW_GUIDANCE
-from .web_search_contract import ASSISTANT_WEB_SEARCH_GUIDANCE, NEWS_WITHOUT_SEARCH, WEB_SEARCH_GUIDANCE
+from .shown_files import FILE_SHOW as FILE_SHOW, FILE_SHOW_GUIDANCE as FILE_SHOW_GUIDANCE
+from .web_search_contract import (ASSISTANT_WEB_SEARCH_GUIDANCE as ASSISTANT_WEB_SEARCH_GUIDANCE,
+                                  NEWS_WITHOUT_SEARCH as NEWS_WITHOUT_SEARCH,
+                                  WEB_SEARCH_GUIDANCE as WEB_SEARCH_GUIDANCE)
 from .hermes_clarification import RESEND as _CLARIFY_RESEND, render_clarification as render_clarification
-from .tool_provenance import (BROWSER_TOOL_NAMES, browser_page_result, personal_connector_call_operation)
+from .tool_provenance import (BROWSER_TOOL_NAMES as BROWSER_TOOL_NAMES,
+                              browser_page_result as browser_page_result,
+                              personal_connector_call_operation as personal_connector_call_operation)
 from .model_family import Presentation
 from .model_follow_through import RepeatedProse as RepeatedProse
 from .model_protocol import call_observer as call_observer
-from .model_protocol import (CORRECTION_LIMITS, MODEL_CORRECTION_LIMIT, DEFAULT_ROUNDS, DEFAULT_RUN_SECONDS, DEFAULT_TURN_ROUNDS, MAX_DECLARED_TOOLS, MAX_FRAME_BYTES, MAX_RECORD_BYTES,
-                             LEGACY_ANSWER_BYTES, LEGACY_ARGUMENT_BYTES as LEGACY_ARGUMENT_BYTES,
+from .model_protocol import (CORRECTION_LIMITS, MODEL_CORRECTION_LIMIT, DEFAULT_ROUNDS,
+                             DEFAULT_RUN_SECONDS as DEFAULT_RUN_SECONDS, DEFAULT_TURN_ROUNDS,
+                             MAX_DECLARED_TOOLS as MAX_DECLARED_TOOLS, MAX_FRAME_BYTES as MAX_FRAME_BYTES,
+                             MAX_RECORD_BYTES as MAX_RECORD_BYTES,
+                             LEGACY_ANSWER_BYTES as LEGACY_ANSWER_BYTES,
+                             LEGACY_ARGUMENT_BYTES as LEGACY_ARGUMENT_BYTES,
                              MAX_ROUND_ARGUMENT_BYTES as MAX_ROUND_ARGUMENT_BYTES, _encoded_size as _encoded_size,
-                             MAX_ROUNDS, MAX_RUN_SECONDS, UNAVAILABLE_DECLARATION,
+                             MAX_ROUNDS, MAX_RUN_SECONDS as MAX_RUN_SECONDS, UNAVAILABLE_DECLARATION,
                              UNAVAILABLE_TOOL as UNAVAILABLE_TOOL, UndeclaredModelTool as UndeclaredModelTool,
-                             build_plugin_frame, round_limit_checked,
+                             build_plugin_frame as build_plugin_frame, round_limit_checked,
                              MAX_TOOLS as MAX_TOOLS, MAX_TOOL_BYTES, MAX_TOOL_CALLS as MAX_TOOL_CALLS,
-                             MAX_PROGRAMMATIC_READS,
-                             build_programmatic_read_result, build_terminal_event as build_terminal_event,
+                             MAX_PROGRAMMATIC_READS as MAX_PROGRAMMATIC_READS,
+                             build_programmatic_read_result as build_programmatic_read_result,
+                             build_terminal_event as build_terminal_event,
                              build_text_event as build_text_event,
-                             build_tool_call_event as build_tool_call_event, build_tool_result_event,
-                             build_turn_event, decode_v2 as decode_v2, encode_context,
-                             validate_guest_observation_report,
-                             validate_programmatic_read, validate_request as validate_request, validate_text,
-                             validate_tool_call)
-from .policy_decision import (PolicyDecisionStore, compile_policy_input,
-                              compile_terminal_outcome)
-from guest.hermes.protocol import MCP_TOOL_DECLARATIONS
+                             build_tool_call_event as build_tool_call_event,
+                             build_tool_result_event as build_tool_result_event,
+                             build_turn_event as build_turn_event, decode_v2 as decode_v2,
+                             encode_context as encode_context,
+                             validate_guest_observation_report as validate_guest_observation_report,
+                             validate_programmatic_read as validate_programmatic_read,
+                             validate_request as validate_request, validate_text as validate_text,
+                             validate_tool_call as validate_tool_call)
+from .policy_decision import (PolicyDecisionStore, compile_policy_input as compile_policy_input,
+                              compile_terminal_outcome as compile_terminal_outcome)
 
 # Re-exports from model_ledger for backwards compatibility. Constants (such as
 # BROWSER_CALL_LIMIT) are bound by value here; callers or tests patching them
 # must patch workspaces.model_ledger directly.
 from .model_ledger import (
-    EXECUTION_MODES,
-    ANSWERED,
-    TABLE_EXECUTION_MODES,
+    EXECUTION_MODES as EXECUTION_MODES,
+    ANSWERED as ANSWERED,
+    TABLE_EXECUTION_MODES as TABLE_EXECUTION_MODES,
     BROWSER_CALL_LIMIT as BROWSER_CALL_LIMIT,
     TOOL_CALL_TEXT as TOOL_CALL_TEXT,
     OUTPUT_LIMIT_CODES as OUTPUT_LIMIT_CODES,
@@ -130,8 +152,8 @@ from .model_ledger import (
     MALFORMED_CALL_REFUSAL as MALFORMED_CALL_REFUSAL,
     UNAVAILABLE_REFUSAL as UNAVAILABLE_REFUSAL,
     REVIEW_REFUSALS as REVIEW_REFUSALS,
-    GUEST_TOOL_ACTION_CLASSES,
-    MESSAGE_WINDOW,
+    GUEST_TOOL_ACTION_CLASSES as GUEST_TOOL_ACTION_CLASSES,
+    MESSAGE_WINDOW as MESSAGE_WINDOW,
     window_messages as window_messages,
     DROPPED_STEP_LINES as DROPPED_STEP_LINES,
     DROPPED_STEP_CHARACTERS as DROPPED_STEP_CHARACTERS,
@@ -139,52 +161,52 @@ from .model_ledger import (
     _step_argument as _step_argument,
     _step_outcome as _step_outcome,
     _ending_check_outcome,
-    _ending_check_tool_summary,
+    _ending_check_tool_summary as _ending_check_tool_summary,
     dropped_turn_steps as dropped_turn_steps,
     agent_tools as agent_tools,
-    turn_extension,
+    turn_extension as turn_extension,
     GUEST_RPC_TOKEN as GUEST_RPC_TOKEN,
     without_guest_rpc_token as without_guest_rpc_token,
-    redacted_request,
-    _bot_tools,
-    NON_REVIEWED_GUEST_TOOLS,
-    TOOL_SEARCH_BRIDGE_NAMES,
-    PINNED_GUEST_TOOLS,
+    redacted_request as redacted_request,
+    _bot_tools as _bot_tools,
+    NON_REVIEWED_GUEST_TOOLS as NON_REVIEWED_GUEST_TOOLS,
+    TOOL_SEARCH_BRIDGE_NAMES as TOOL_SEARCH_BRIDGE_NAMES,
+    PINNED_GUEST_TOOLS as PINNED_GUEST_TOOLS,
     WORKSPACE_NOTES_APPEND_DECLARATION as WORKSPACE_NOTES_APPEND_DECLARATION,
     WORKSPACE_NOTES_PROFILE_DECLARATION as WORKSPACE_NOTES_PROFILE_DECLARATION,
     WORKSPACE_NOTES_GENERATIONS as WORKSPACE_NOTES_GENERATIONS,
-    workspace_notes_generation,
-    notes_reader,
-    BRIDGED_SUMMARY_CHARS,
-    DEFERRED_LOCAL_GUEST_TOOLS,
-    PROXY_MCP_PREFIX,
-    PROXY_MCP_DIRECT_TOOLS,
-    LOCAL_MCP_TOOL_NAMES,
-    _mcp_words,
-    CATALOGED_GUEST_TOOLS,
-    HUB_INSTALL_TOOLS,
-    HUB_INSTALL_OFF,
+    workspace_notes_generation as workspace_notes_generation,
+    notes_reader as notes_reader,
+    BRIDGED_SUMMARY_CHARS as BRIDGED_SUMMARY_CHARS,
+    DEFERRED_LOCAL_GUEST_TOOLS as DEFERRED_LOCAL_GUEST_TOOLS,
+    PROXY_MCP_PREFIX as PROXY_MCP_PREFIX,
+    PROXY_MCP_DIRECT_TOOLS as PROXY_MCP_DIRECT_TOOLS,
+    LOCAL_MCP_TOOL_NAMES as LOCAL_MCP_TOOL_NAMES,
+    _mcp_words as _mcp_words,
+    CATALOGED_GUEST_TOOLS as CATALOGED_GUEST_TOOLS,
+    HUB_INSTALL_TOOLS as HUB_INSTALL_TOOLS,
+    HUB_INSTALL_OFF as HUB_INSTALL_OFF,
     HOST_TOOL_DESCRIPTIONS as HOST_TOOL_DESCRIPTIONS,
-    _host_described,
-    CONTEXT_PRELOAD_CALLS,
+    _host_described as _host_described,
+    CONTEXT_PRELOAD_CALLS as CONTEXT_PRELOAD_CALLS,
     CONTEXT_PRELOAD_KIND as CONTEXT_PRELOAD_KIND,
-    CONTEXT_PRELOAD_NAMESPACE,
-    attachment_preload_records,
-    skill_command_records,
+    CONTEXT_PRELOAD_NAMESPACE as CONTEXT_PRELOAD_NAMESPACE,
+    attachment_preload_records as attachment_preload_records,
+    skill_command_records as skill_command_records,
     HOST_SKILL_TEXT as HOST_SKILL_TEXT,
     thinking_preload_messages as thinking_preload_messages,
     SKILL_VIEW_TOOLS as SKILL_VIEW_TOOLS,
     SKILL_VIEW_UNCHANGED as SKILL_VIEW_UNCHANGED,
-    repeat_skill_view,
+    repeat_skill_view as repeat_skill_view,
     context_preload_records as context_preload_records,
-    opening_context_records,
+    opening_context_records as opening_context_records,
     without_context_preload as without_context_preload,
-    guest_segment_record,
-    MODEL_POLICY_CONTEXT_FIELDS,
+    guest_segment_record as guest_segment_record,
+    MODEL_POLICY_CONTEXT_FIELDS as MODEL_POLICY_CONTEXT_FIELDS,
     bounded_model_json,
     _TASK_URL as _TASK_URL,
-    _tool_family,
-    _task_families,
+    _tool_family as _tool_family,
+    _task_families as _task_families,
     _ONES as _ONES,
     _TENS as _TENS,
     ROUND_WORDS as ROUND_WORDS,
@@ -202,17 +224,17 @@ from .model_ledger import (
     single_read_rounds as single_read_rounds,
     round_cache as round_cache,
     closed_usage as closed_usage,
-    agent_record_digest,
-    guest_call,
+    agent_record_digest as agent_record_digest,
+    guest_call as guest_call,
     canonical_observed_calls as canonical_observed_calls,
     transcript_span as transcript_span,
     content_receipts as content_receipts,
     observation_receipt_digests as observation_receipt_digests,
-    room_profile_tools,
-    read_only_tools,
+    room_profile_tools as room_profile_tools,
+    read_only_tools as read_only_tools,
     PROVIDER_RETRY_DELAYS,
     server_refusal as server_refusal,
-    ModelNotAttempted,
+    ModelNotAttempted as ModelNotAttempted,
     AssistantStopped as AssistantStopped,
     FruitlessRounds as FruitlessRounds,
     ROUND_TIMING_KEYS,
@@ -225,19 +247,21 @@ from .model_ledger import (
     round_timing_checked,
     RESULT_FILE_DIRECTORY as RESULT_FILE_DIRECTORY,
     RESULT_FILE_ROOT as RESULT_FILE_ROOT,
-    result_file_content,
+    result_file_content as result_file_content,
     _TIME_SAMPLE_UNSET,
     _encode_time_sample as _encode_time_sample,
     _decode_time_sample as _decode_time_sample,
     ModelTurnAuthorityDenied as ModelTurnAuthorityDenied,
-    ModelLedger,
-    HostTodo,
-    _REBUILD,
-    COMPACT_COMMAND,
-    AFTER_ANSWER_PERCENT,
-    _CallLedger,
+    ModelLedger as ModelLedger,
+    HostTodo as HostTodo,
+    _REBUILD as _REBUILD,
+    COMPACT_COMMAND as COMPACT_COMMAND,
+    AFTER_ANSWER_PERCENT as AFTER_ANSWER_PERCENT,
+    _CallLedger as _CallLedger,
 )
-from .model_broker_round import _RespondV2Round
+from .model_broker_parts.policy_and_observations import PolicyAndObservationsMixin as _PolicyAndObservationsMixin
+from .model_broker_parts.tools_and_guidance import ToolsAndGuidanceMixin as _ToolsAndGuidanceMixin
+from .model_broker_round import _RespondV2Round as _RespondV2Round
 
 PARENT_LANE = _PARENT_LANE
 CLARIFY_RESEND = _CLARIFY_RESEND
@@ -309,7 +333,10 @@ def _round_tool_bytes():
     return MAX_TOOL_BYTES - len(bounded_model_json([UNAVAILABLE_DECLARATION], MAX_TOOL_BYTES))
 
 
-class ModelBroker:
+class ModelBroker(
+    _ToolsAndGuidanceMixin,
+    _PolicyAndObservationsMixin,
+):
     # ADR 0209 phase 2: an assistant bot turn's host table and state, set by the
     # worker assembly from the turn's trusted configuration; None for every other bot:
     # {'kind', 'summary', 'executor'}. Every assistant bot turn is interactive (ADR 0209 section 7).
@@ -351,6 +378,8 @@ class ModelBroker:
     # ADR 0230: whether the booted image gives a delegated child host tools.
     guest_absent = False  # ADR 0243: this turn has no computer yet.
     ensure_guest = None  # ADR 0243: the awaitable that starts it, set by the turn's channel.
+    # ``round_limits`` of ``workspaces.worker_assembly.round_settings``), or None. The terms add their fields to the
+    # (``ModelSession.record_turn_usage``), and the company's own rates by model. Both are None in a worker that
 
     def _store_answer(self, grant, round_number, sequence, answer_sequence, text):
         """One visible text piece: its transcript record and answer chunk.
@@ -373,6 +402,53 @@ class ModelBroker:
                  record_plugins=None, record_plugin_loads=None, review_modes=None, advisory_reviewer=None,
                  monotonic=time.monotonic, correction_limit=None, context_preload=False,
                  attachment_images=None, close_steering=None):
+        self._init_limits(profile, ledger, correction_limit, context_preload, attachment_images)
+        self.authorize, self.context, self.credential = authorize, context, credential
+        self.append, self.finish_content, self.audit = append, finish_content, audit
+        self.ledger, self.profile, self.transport, self.wall = ledger, profile, transport, wall
+        # A ledger may have been allocated under the old default. Check the full
+        # limit once the turn's grant can identify an existing row.
+        self._check_round_capacity(DEFAULT_ROUNDS if self._uses_default_round_limit else self.round_limit)
+        self.agent_context = agent_context
+        # ADR 0024 amendment of 2026-11-13: the narrow context of a round after a turn's first,
+        # and what the turn's first context gave from the earlier turns.
+        self.agent_round = agent_round
+        if close_steering is not None and not callable(close_steering):
+            raise ProviderDenied('Invalid steering closure callback.')
+        self.close_steering = close_steering
+        self._turn_base = None
+        self._turn_records = None
+        self.agent_append = agent_append
+        self.agent_answer = agent_answer
+        # Closed reasons _resolve_tool_search_call recorded this turn.
+        self.tool_routing_reasons = []
+        self.argument_refusals = []
+        # Each follow-through correction, kept for the run report (first 8; count and kinds cover all).
+        self.follow_through_corrections = []
+        # The ending checks of the turn for the run report, and the open step each one named.
+        self.ending_checks, self._ending_open, self.call_refusal = [], {}, None
+        self.trajectory_facts = {}
+        self._direct_declarations = {}
+        self.follow_through_count = 0
+        self.follow_through_kinds = set()
+        self.correction_limit_reached = None
+        self.correction_limit_final_round = None
+        # Per round, the tool results that clearing hid and the messages the window dropped.
+        self.hidden_context = {}
+        self.repeat_stop = None
+        self.provider_retries = []
+        self.answer_restart = None
+        self.provider_retry_delays = PROVIDER_RETRY_DELAYS
+        self._init_review_and_policy(
+            agent_review, action_reviewer, review_modes, advisory_reviewer,
+            policy_store, policy_adapter, record_alignment, observations)
+        self.host_tools = self._host_tools_checked(host_tools)
+        # ADR 0230: the whole table; a turn may hide the provider host tools.
+        self._host_tools_all, self._proxy_families, self._proxy_view = self.host_tools, (), None
+        self._init_diagnostics_and_plugins(
+            timing, monotonic, agent_plugin, record_plugins, record_plugin_loads)
+
+    def _init_limits(self, profile, ledger, correction_limit, context_preload, attachment_images):
         if ledger.units != profile.units:
             raise ProviderDenied("Model ledger units mismatch.")
         # ADR 0024 amendment 2026-09-26: the family's round limit within the
@@ -403,60 +479,15 @@ class ModelBroker:
         if attachment_images is not None and not callable(attachment_images):
             raise ProviderDenied('Invalid attachment image reader.')
         self.attachment_images, self._turn_images = attachment_images, None
-        self.authorize, self.context, self.credential = authorize, context, credential
-        self.append, self.finish_content, self.audit = append, finish_content, audit
-        self.ledger, self.profile, self.transport, self.wall = ledger, profile, transport, wall
-        # A ledger may have been allocated under the old default. Check the full
-        # limit once the turn's grant can identify an existing row.
-        self._check_round_capacity(DEFAULT_ROUNDS if self._uses_default_round_limit else self.round_limit)
-        self.agent_context = agent_context
-        # ADR 0024 amendment of 2026-11-13: the narrow context of a round after a turn's first,
-        # and what the turn's first context gave from the earlier turns.
-        self.agent_round = agent_round
-        if close_steering is not None and not callable(close_steering):
-            raise ProviderDenied('Invalid steering closure callback.')
-        self.close_steering = close_steering
-        self._turn_base = None
-        self._turn_records = None
-        self.agent_append = agent_append
-        self.agent_answer = agent_answer
-        # Closed reasons _resolve_tool_search_call recorded this turn.
-        self.tool_routing_reasons = []
-        self.argument_refusals = []
-        # Each follow-through correction, kept for the run report: a corrected
-        # answer that later ran out of rounds left no reason (iteration 545).
-        # The report keeps the first 8; the count and the kinds cover every correction.
-        self.follow_through_corrections = []
-        # The ending checks of the turn for the run report, and the open step each one named.
-        self.ending_checks, self._ending_open, self.call_refusal = [], {}, None
-        self.trajectory_facts = {}
-        self._direct_declarations = {}
-        self.follow_through_count = 0
-        self.follow_through_kinds = set()
-        # The round whose answer stood because the model's correction limit was used up.
-        self.correction_limit_reached = None
-        self.correction_limit_final_round = None
-        # Per round, the tool results that clearing hid and the messages the window dropped.
-        self.hidden_context = {}
-        # The round that the repeated-work guard made final, for the run report.
-        self.repeat_stop = None
-        # Each automatic retry of a round whose provider answered
-        # HTTP 5xx before any output; closed fields only, for the run report.
-        self.provider_retries = []
-        # Owner, 2026-11-19: the answer pieces written before a reply stream broke and the
-        # round started again; the finish sets them aside as an interrupted draft, or None.
-        self.answer_restart = None
-        # Seconds before each retry, one entry per retry; a test sets zeros.
-        self.provider_retry_delays = PROVIDER_RETRY_DELAYS
+
+    def _init_review_and_policy(self, agent_review, action_reviewer, review_modes, advisory_reviewer,
+                                policy_store, policy_adapter, record_alignment, observations):
         self.agent_review = agent_review
         if action_reviewer is not None and not isinstance(action_reviewer, ActionReviewer):
             raise ProviderDenied('Invalid guest tool action reviewer.')
         self.action_reviewer = action_reviewer
         # ADR 0083: the subject's resolved review mode per class, fixed for the run.
-        # None is a document written before review settings: every class stays required.
         self.review_modes = None if review_modes is None else review_modes_checked(review_modes)
-        # ADR 0083: the same independent reviewer asked in advisory mode, for classes
-        # whose resolved mode is advisory; without it those classes stay required.
         if advisory_reviewer is not None and (not isinstance(advisory_reviewer, ActionReviewer)
                                               or advisory_reviewer.mode != 'advisory'):
             raise ProviderDenied('Invalid advisory action reviewer.')
@@ -477,9 +508,8 @@ class ModelBroker:
                 hasattr(observations, name) for name in observation_methods):
             raise ProviderDenied('Invalid observation ledger.')
         self.observations = observations
-        self.host_tools = self._host_tools_checked(host_tools)
-        # ADR 0230: the whole table; a turn may hide the provider host tools.
-        self._host_tools_all, self._proxy_families, self._proxy_view = self.host_tools, (), None
+
+    def _init_diagnostics_and_plugins(self, timing, monotonic, agent_plugin, record_plugins, record_plugin_loads):
         if timing is not None and not callable(timing):
             raise ProviderDenied('Invalid model timing recorder.')
         self.timing = timing
@@ -490,8 +520,6 @@ class ModelBroker:
         self.reply_observations = []
         # ADR 0290: the turn's compacted prefix, kept for its later rounds; a delegated child sets compaction off.
         self.compaction, self._compacted, self.compaction_outcome = True, None, None
-        # docs/editions.md: the turn's route, an extension's; the worker assembly sets it, and None is no route. The
-        # route reads the state below from the turn's context and checks the turn's payloads and calls.
         self.turn_route = None
         self._host_web_tools_lock = threading.Lock()
         self._turn_route_state = 'unknown'
@@ -510,14 +538,9 @@ class ModelBroker:
         # ADR 0096: the turn's frozen plugin set, fixed when the turn starts.
         self._turn_plugin_tools = {}   # tool name -> (declaration, action class)
         self._plugin_frames = []
-        # ADR 0230: the labels whose registered MCP server the guest's own
-        # client reaches through the route proxy, and Hermes's name of each operation offered
-        # there -> {'declaration', 'host_name'}. The worker assembly sets both for the turn.
         self.native_mcp_labels = ()
         self.native_mcp_tools = {}
         self._context_texts = {}  # ADR 0243 section 6: this turn's reads of the host's copies.
-        # ADR 0230: the provider whose route proxy rows Hermes's own web tools
-        # use, and each tool name -> {'declaration', 'host_name'}. The worker assembly sets both.
         self.native_web_tools = {}
         # ADR 0230: the owner of each round number of the turn, and its children.
         self._round_sequence = {}
@@ -708,1644 +731,6 @@ class ModelBroker:
             self._round_marks.append((ROUND_STAGE_BY_MARK[stage], self.monotonic()))
         if self.timing is not None:
             self.timing(stage)
-
-    @staticmethod
-    def _host_tools_checked(host_tools):
-        """Validate the closed host tool table; the guest never supplies it."""
-        if host_tools is None:
-            return None
-        if not isinstance(host_tools, dict) or not host_tools:
-            raise ProviderDenied('Invalid host tool table.')
-        from .tool_catalog import CatalogDenied, MAX_REGISTRY_ENTRIES, validate_registry
-        if len(host_tools) > MAX_REGISTRY_ENTRIES:
-            # The catalog, not a round's table: the bridge defers it and a
-            # round without the bridge is refused where it is assembled.
-            raise CatalogDenied('catalog-registry-capacity')
-        from .attached_skill_tools import AttachedSkillToolExecutor
-        from .chat_attachments import AttachmentToolExecutor
-        declarations = []
-        for name, entry in host_tools.items():
-            if (not isinstance(entry, dict)
-                    or set(entry) - {'declaration', 'execute', 'action_class', 'observation_class',
-                                     'execution', 'programmatic_read', 'concurrent_read', 'review',
-                                     'recover_invalid_arguments', 'result_file'}
-                    or not {'declaration', 'execute'} <= set(entry)
-                    or not callable(entry['execute'])
-                    or 'result_file' in entry and not callable(entry['result_file'])
-                    or entry.get('action_class', 'computer-use') not in ACTION_CLASSES
-                    or entry.get('observation_class', 'host-read') not in OBSERVATION_CLASSES
-                    or entry.get('execution', 'in-round') not in TABLE_EXECUTION_MODES
-                    or type(entry.get('programmatic_read', False)) is not bool
-                    or type(entry.get('concurrent_read', False)) is not bool
-                    or entry.get('concurrent_read', False) and (
-                        entry.get('execution') != 'guest-called'
-                        or entry.get('review', 'broker') == 'executor'
-                        or 'result_file' in entry)
-                    or type(entry.get('recover_invalid_arguments', False)) is not bool
-                    or entry.get('recover_invalid_arguments', False) and (
-                        entry.get('action_class') != 'connector'
-                        or entry.get('execution') != 'guest-called'
-                        or not entry.get('programmatic_read', False)
-                        # The executors whose argument refusals run nothing.
-                        or getattr(entry.get('execute'), '__func__', None)
-                        not in (AttachedSkillToolExecutor.execute,
-                                AttachmentToolExecutor.execute))
-                    or entry.get('review', 'broker') not in ('broker', 'executor')
-                    # Only the browser console reviews its own exact relay
-                    # command (ADR 0030 step 4); every other host tool is
-                    # reviewed here, before its call is persisted.
-                    or entry.get('review') == 'executor' and entry.get('execution') != ANSWERED and (
-                        entry.get('action_class') != 'computer-use'
-                        or entry.get('execution', 'in-round') != 'in-round'
-                        or entry.get('programmatic_read', False))
-                    # ADR 0209: an answered tool's executor is the control plane, under the
-                    # member's current authority and confirmation; it has no in-round effect.
-                    or entry.get('execution') == ANSWERED and (
-                        entry.get('review') != 'executor' or entry.get('programmatic_read', False))):
-                raise ProviderDenied('Invalid host tool table.')
-            declaration = entry['declaration']
-            try:
-                if declaration['function']['name'] != name:
-                    raise ProviderDenied('Host tool declaration name conflicts.')
-            except (KeyError, TypeError):
-                raise ProviderDenied('Invalid host tool declaration.') from None
-            declarations.append(declaration)
-        validate_registry(declarations)
-        # Every host tool is a reviewed action; browser tools default to the
-        # computer-use class under ADR 0030. An in-round tool runs as soon as its
-        # call is durable; a guest-called tool waits for the guest's own
-        # ``tool.call``, so the guest's loop, not the host's, decides to run it.
-        return {name: {'declaration': deepcopy(entry['declaration']), 'execute': entry['execute'],
-                       'action_class': entry.get('action_class', 'computer-use'),
-                       'observation_class': entry.get('observation_class', 'host-read'),
-                       'execution': entry.get('execution', 'in-round'),
-                       'review': entry.get('review', 'broker'),
-                       **({'programmatic_read': True} if entry.get('programmatic_read') else {}),
-                       **({'concurrent_read': True} if entry.get('concurrent_read') else {}),
-                       **({'recover_invalid_arguments': True}
-                          if entry.get('recover_invalid_arguments') else {}),
-                       # ADR 0129: dropping this lost every live result file
-                       # (iteration 571); the unit tests used a fake broker.
-                       **({'result_file': entry['result_file']} if 'result_file' in entry else {})}
-                for name, entry in host_tools.items()}
-
-    def _turn_host_tools(self, context):
-        """The table for this turn's rounds. ADR 0260: only a turn with a roster declares message_agent."""
-        view = getattr(self, '_proxy_view', None)
-        full = getattr(self, '_host_tools_all', None) if view is not None and self.host_tools is view else self.host_tools
-        self._host_tools_all, self.host_tools, self._proxy_view = full, full, None
-        if full is None:
-            return
-        absent = set() if context.get('agent_roster') else {AGENT_MESSAGE_TOOL} & set(full)
-        if not context.get('scheduled_turn'):
-            absent |= {ROUTINE_PROBLEM_TOOL} & set(full)
-        if absent:
-            self.host_tools = self._proxy_view = {name: entry for name, entry in full.items() if name not in absent}
-
-    @staticmethod
-    def _without_provider_tools(table):
-        from .connector_manifest import connector_tools
-        names = {name for tool in connector_tools().values() for name in (tool.NAME, tool.CHANGE_NAME)}
-        return table if table is None else {name: entry for name, entry in table.items() if name not in names}
-
-    def _proxy_skill_hints(self, context):
-        """The tool search hints of the turn's host tools of a connector kind (its ``answers``). docs/editions.md:
-        the open edition has no such tool, so it has no hint."""
-        from .connector_manifest import turn_answers
-        answers = turn_answers()
-        return () if answers is None else answers.proxy_skill_hints(self.host_tools)
-
-    @staticmethod
-    def _turn_key(grant):
-        return grant['run'], grant['generation'], grant['message']
-
-    def _keep_turn_base(self, grant, context):
-        """Keep what a turn's whole context gave from the earlier turns: the prefix, the base cursor and
-        the earlier-tools note. The owner decided on 2026-11-13 that a turn reads them once."""
-        self._turn_base = (self._turn_key(grant), deepcopy({
-            name: context[name] for name in ('prefix', 'base_cursor', 'earlier_tools', 'compaction', 'carried')
-            if name in context}))
-        self._turn_records = (self._turn_key(grant), json_copy(context['records']))
-        return context
-
-    def _turn_context(self, grant):
-        """The turn's context for a round or a tool step after the turn's first read.
-
-        The content service gives the turn's records and each field that can change inside a turn
-        (``agent.round``); the earlier turns come from the turn's first read. With no narrow read, or
-        with no first read of this turn in this process, the whole context is read as before."""
-        base = self._turn_base
-        if not callable(self.agent_round) or base is None or base[0] != self._turn_key(grant):
-            return self._keep_turn_base(grant, self.agent_context(grant))
-        # The read sends only the records after the ones that this turn's reads gave. A stored
-        # record does not change after its append, so the kept ones and the new ones are the transcript.
-        kept = self._turn_records
-        held = kept[1] if kept is not None and kept[0] == base[0] else []
-        value = self.agent_round(grant, len(held))
-        if value['transcript_start'] != len(held):
-            raise ProviderDenied('Agent context acknowledgment conflicts.')
-        records = held + json_copy(value['records'])
-        self._turn_records = (base[0], records)
-        return {**value, 'records': json_copy(records), 'transcript_start': 0, **deepcopy(base[1])}
-
-    def _bot_record(self, context):
-        """The turn's bot record. A room profile (ADR 0133) names connector
-        services; the turn's tools are then exactly those services' host tools.
-        A read-only turn (ADR 0260) narrows the list to its reads, and each path that
-        runs a host tool reads this record first, so ``_execute_host_tool`` refuses."""
-        bot = context.get('bot') if isinstance(context, dict) else None
-        if isinstance(bot, dict) and 'families' in bot:
-            # A room that shares the agent's own note adds to it with the memory tool.
-            bot = {**bot, 'tools': room_profile_tools(self.host_tools, bot['families'], getattr(self, 'native_mcp_tools', None))
-                   + (['memory'] if isinstance(bot.get('room_notes'), str) else [])}
-        self._read_only_turn = isinstance(bot, dict) and bot.get('read_only') is True
-        self._agent_reply_turn = isinstance(bot, dict) and bot.get('agent_reply') is True  # An internal issue
-        # ADR 0260 amendment 2026-11-12: a reply turn that the host gave a roster can send one more message.
-        self._read_only_messages = self._read_only_turn and bool(context.get('agent_roster'))
-        if self._read_only_turn:
-            bot = {**bot, 'tools': read_only_tools(self.host_tools, self.native_mcp_tools, _bot_tools(bot))
-                   + ([AGENT_MESSAGE_TOOL] if self._read_only_messages else [])}
-        return bot
-
-    def guest_called_tools(self, bot_tools=None):
-        """The declarations of the host tools the guest registers: its tool
-        search catalog. A guest-called tool is run through the guest's own
-        ``tool.call``; an in-round tool (the browser, whose console reviews each
-        command) is listed so ``tool_search`` and ``tool_describe`` can find it,
-        and a bridge call to it is resolved and run by the host in the round
-        (``_resolve_tool_search_call``). The guest never runs either itself, and
-        ``call_tool`` refuses an in-round tool. Without it here a world with
-        guest tools, the only kind that can carry the browser, could not reach
-        the browser at all (ADR 0030 order 3, 2026-09-24)."""
-        if self.host_tools is None:
-            return []
-        allowed = None if bot_tools is None else set(bot_tools)
-        return [deepcopy(entry['declaration']) for name, entry in sorted(self.host_tools.items())
-                if entry['execution'] in EXECUTION_MODES
-                and (allowed is None or name in allowed)]
-
-    def programmatic_read_tools(self, bot_tools=None):
-        """Names of this bot's explicitly selected read-only host operations."""
-        if self.host_tools is None:
-            return []
-        allowed = None if bot_tools is None else set(bot_tools)
-        return sorted(name for name, entry in self.host_tools.items()
-                      if entry.get('programmatic_read', False)
-                      and entry['execution'] == 'guest-called'
-                      and (allowed is None or name in allowed))
-
-    @staticmethod
-    def _tool_search_bridge(guest_tools):
-        names = {item['function']['name'] for item in guest_tools}
-        bridge = {'tool_search', 'tool_describe', 'tool_call'}
-        if names & bridge and not bridge <= names:
-            raise ProviderDenied('Incomplete tool search bridge.')
-        return bridge <= names
-
-    def _proxy_mcp_stub(self, declaration):
-        """ADR 0230: whether a guest declaration is the closed stub of a tool its
-        own MCP client registered for one of this turn's native MCP labels. Hermes registers
-        every tool the server lists, so a stub may name an operation this subject is not offered;
-        the round then does not declare it."""
-        name = declaration['function']['name']
-        return (declaration == proxy_mcp_stub(name)
-                and any(name.startswith(proxy_mcp_tool_name(label, '')) for label in self.native_mcp_labels))
-
-    def turn_web_tools(self):
-        """ADR 0259: the web tools that the host runs this turn. A room keeps its text-only surface."""
-        return {} if getattr(self, '_room_turn', False) else self.native_web_tools
-
-    def _proxy_mcp_stubs(self, guest_tools):
-        """This round's proxy MCP tools: what the guest's own MCP client registered for a server that the
-        launcher does not name as remote, and each remote tool that the host runs. ADR 0263 slice 4: a remote server has no
-        guest stub. A room turn declares the host's remote tools as a chat does; its
-        profile's tool list admits only the Read tools of its `mcp:<label>` sources. Behind search, a
-        bridged call of a host-run tool did not match its outstanding call, and the turn failed."""
-        hosted = self._host_mcp_names()
-        return frozenset(item['function']['name'] for item in guest_tools
-                         if isinstance(item, dict) and isinstance(item.get('function'), dict)
-                         and isinstance(item['function'].get('name'), str)
-                         and self._proxy_mcp_stub(item)) | frozenset(hosted)
-
-    def _mcp_declaration(self, name):
-        """The declaration of an MCP tool reached through tool_call: its proxy MCP tool, or the host
-        tool. None for another tool, such as one of the guest's own local MCP servers."""
-        tool = self.native_mcp_tools.get(name) or (self.host_tools or {}).get(name)
-        return None if tool is None else deepcopy(tool['declaration'])
-
-    def _host_mcp_names(self):
-        """ADR 0263: the remote MCP tools that the host runs this turn."""
-        return (name for name in self.native_mcp_tools if self.host_mcp_tool(name))
-
-    def guest_mcp_labels(self):
-        """ADR 0263 slice 4: the labels the guest's MCP client reaches: the servers that the launcher does not
-        name as remote. A label the launcher names as remote never goes to the guest, with or without a host call."""
-        return tuple(label for label in self.native_mcp_labels if label not in self.host_mcp_labels)
-
-    def guest_mcp_tools(self):
-        """The Hermes names of the tools that `guest_mcp_labels` offer, for a deferred turn's table."""
-        return tuple(name for name, tool in self.native_mcp_tools.items()
-                     if tool['label'] not in self.host_mcp_labels)
-
-    def _proxy_mcp_admitted(self, bot_tools=None):
-        """ADR 0230: the offered proxy MCP tools this bot admits. A bot tool list admits one
-        by its own name or by its operation's host tool name (``connector.<label>.<tool>``)."""
-        allowed = None if bot_tools is None else set(bot_tools)
-        return {name: tool for name, tool in self.native_mcp_tools.items()
-                if allowed is None or name in allowed or tool['host_name'] in allowed}
-
-    def _proxy_mcp_label(self, name):
-        """The native MCP label whose Hermes prefix names this tool, the longest first."""
-        prefixes = sorted(((proxy_mcp_tool_name(label, ''), label) for label in self.native_mcp_labels),
-                          key=lambda item: -len(item[0]))
-        return next((label for prefix, label in prefixes if name.startswith(prefix)), None)
-
-    def _proxy_mcp_direct(self, declared, stubs, bot_tools=None, by_task=False):
-        """ADR 0230: the proxy MCP declarations this round declares directly.
-
-        A server's admitted tools that the guest registered are declared together, in label
-        order, while they fit ``PROXY_MCP_DIRECT_TOOLS`` and the round's tool and byte bounds
-        beside ``declared``. Every other admitted proxy MCP tool stays in the turn's catalog:
-        tool_search finds it, tool_describe returns this declaration, and tool_call sends it
-        to the guest's own MCP client. The guest's tools are fixed for the turn, so every
-        round of a turn makes the same choice.
-
-        With ``by_task`` (a round with tool search) a server is declared only when the turn's
-        message calls for it (owner, 2026-11-15): dev sent six Slack definitions, 7.9 KB, with
-        every message of an agent that never used Slack. The catalog manifest still names the
-        server, so the model can search for it on any turn."""
-        admitted = self._proxy_mcp_admitted(bot_tools)
-        servers = {}
-        for name in sorted(stubs & admitted.keys()):
-            servers.setdefault(self._proxy_mcp_label(name), []).append(name)
-        wanted = self._proxy_mcp_wanted() if by_task and self.delegated_child is None else None
-        combined, budget = list(declared), PROXY_MCP_DIRECT_TOOLS
-        for label in sorted(servers, key=str):
-            names = servers[label]
-            if wanted is not None and not wanted(label, names):
-                continue
-            candidate = combined + [deepcopy(admitted[name]['declaration']) for name in names]
-            if len(names) > budget or len(candidate) > MAX_DECLARED_TOOLS:
-                continue
-            try:
-                bounded_model_json(candidate, _round_tool_bytes())
-            except ProviderDenied:
-                continue
-            combined, budget = candidate, budget - len(names)
-        # Slice 9b (dev 2026-11-02): a delegated child has one task and no history. Within the
-        # same budget, its round also declares the tools of a larger server that its task matches,
-        # in the catalog's order for that task. Without them a child told to use a server's tools
-        # read the guest-local mcp_list_tools as its only MCP tools and did not search.
-        catalog = getattr(self, '_catalog', None)
-        if self.delegated_child is not None and catalog is not None and budget:
-            chosen = {item['function']['name'] for item in combined}
-            for name in catalog.preload(self._catalog_owner, self._catalog_task):
-                if not budget:
-                    break
-                if name in chosen or name not in stubs or name not in admitted:
-                    continue
-                candidate = combined + [deepcopy(admitted[name]['declaration'])]
-                if len(candidate) > MAX_DECLARED_TOOLS:
-                    break
-                try:
-                    bounded_model_json(candidate, _round_tool_bytes())
-                except ProviderDenied:
-                    continue
-                combined, budget = candidate, budget - 1
-        return combined[len(declared):]
-
-    def _model_instructions(self, instructions, has_web_search=False):
-        """ADR 0289: the published instructions as this turn's model takes them: without Hermes's strict tool
-        rules when its administrator turned them off, and with web_search adapted when offered."""
-        endpoint = getattr(self.profile, 'endpoint', None)
-        if isinstance(endpoint, dict) and endpoint.get('strict_tools') is False:
-            return without_strict_tool_rules(instructions)
-        return adapt_web_search_guidance(instructions) if has_web_search else instructions
-
-    def _skill_matches_only(self):
-        """ADR 0289: whether this turn's model lists skills by name only, with the matches in the runtime block."""
-        endpoint = getattr(self.profile, 'endpoint', None)
-        return isinstance(endpoint, dict) and endpoint.get('skill_list') == 'matches'
-
-    def _skill_suggestions(self):
-        """ADR 0289: the runtime block's skill matches for a names-only model, without the skills the host
-        reads for this turn; empty otherwise."""
-        if not self._skill_matches_only():
-            return ''
-        from .skill_index import commanded, matched, suggested, suggestion_notice
-        rows, request = getattr(self, '_skill_index', []), getattr(self, '_skill_request', '')
-        names = getattr(self, '_skill_tool_names', set())
-        read = commanded(rows, request, names) + matched(rows, request, names)
-        return suggestion_notice(suggested(rows, request, names, exclude=read))
-
-    def _proxy_mcp_wanted(self):
-        """Whether the turn's message calls for a server: a word of its label or of one of its tool
-        names is in the message, such as "slack", "channel" or "issues". A catalog keyword match is
-        not enough: in a small catalog any common word ranks every tool (owner check, 2026-11-15).
-        None without a catalog or a message: then nothing is filtered."""
-        task = getattr(self, '_catalog_task', None)
-        if getattr(self, '_catalog', None) is None or not isinstance(task, str):
-            return None
-        # The member's own words, without the host's attachment line, whose file names and
-        # "this message" are not a request for a server (as in an internal issue).
-        said = _mcp_words(message_text(task))
-
-        def wanted(label, names):
-            prefix = proxy_mcp_tool_name(label, '')
-            return bool(said & _mcp_words(str(label), *(name[len(prefix):] for name in names)))
-        return wanted
-
-    def _proxy_mcp_catalog(self, bot_tools=None, beside=()):
-        """ADR 0230: the catalog definitions of this turn's admitted proxy MCP tools: the
-        declarations the host built from the offered operations, never the server's own text.
-        A definition over the catalog's schema bound is left out; it can still be direct. So are
-        the definitions past the catalog's entry and byte bounds beside the host tools
-        ``beside`` (every discovered tool is on by default)."""
-        from .tool_catalog import (CatalogDenied, MAX_REGISTRY_BYTES, MAX_REGISTRY_ENTRIES, canonical,
-                                   validate_registry)
-        definitions, count = [], len(beside)
-        total = sum(len(canonical(item)) for item in beside)
-        for _name, tool in sorted(self._proxy_mcp_admitted(bot_tools).items()):
-            try:
-                size = validate_registry([tool['declaration']])
-            except CatalogDenied:
-                continue
-            if count + 1 > MAX_REGISTRY_ENTRIES or total + size > MAX_REGISTRY_BYTES:
-                continue
-            definitions.append(deepcopy(tool['declaration']))
-            count, total = count + 1, total + size
-        return definitions
-
-    def _guest_tools_checked(self, guest_tools):
-        """Refuse a guest declaration outside the pinned table, before any narrowing."""
-        for declaration in guest_tools:
-            name = declaration['function']['name']
-            if self._proxy_mcp_stub(declaration):
-                continue
-            if name in TOOL_SEARCH_BRIDGE_NAMES:
-                if getattr(self, '_catalog', None) is not None:
-                    from guest.hermes.catalog import BRIDGE_BY_NAME
-                    if declaration != BRIDGE_BY_NAME[name]:
-                        raise ProviderDenied('Guest tool declaration changed.')
-                continue
-            if self.host_tools is not None and name in self.host_tools:
-                raise ProviderDenied('Guest declared a host tool name.')
-            if self.delegated_child is not None and name in CHILD_REFUSED_TOOLS:
-                raise ProviderDenied('A delegated task declared a blocked tool.')
-            if name == DELEGATE_TASK and self.delegation and self.delegated_child is None:
-                # ADR 0230: the closed declaration, never Hermes's text.
-                if declaration != DELEGATE_TASK_HOST_TOOLS_DECLARATION:
-                    raise ProviderDenied('Guest tool declaration changed.')
-                continue
-            pinned = PINNED_GUEST_TOOLS.get(name)
-            if pinned is None and name in self._turn_plugin_tools:
-                pinned = self._turn_plugin_tools[name][0]
-            if pinned is None:
-                raise ProviderDenied('Guest declared an unknown tool.')
-            if name == 'workspace_notes':
-                workspace_notes_generation([declaration])
-                continue
-            if declaration != pinned:
-                raise ProviderDenied('Guest tool declaration changed.')
-
-    @staticmethod
-    def _single_call_declaration(declaration):
-        """Publish the supported wrapper, not Hermes' connector-batch contract."""
-        if declaration['function']['name'] != 'tool_call':
-            return declaration
-        array = 'calls' in declaration['function']['parameters'].get('properties', {})
-        invocation = {
-            'type': 'object', 'additionalProperties': False,
-            'properties': {
-                'name': {'type': 'string', 'description': 'Exact deferred tool name from tool_search.'},
-                'arguments': {'type': 'object', 'additionalProperties': True,
-                              'description': 'Use the exact target schema from tool_describe.'},
-            },
-            'required': ['name', 'arguments'],
-        }
-        parameters = ({'type': 'object', 'additionalProperties': False,
-                       'properties': {'calls': {'type': 'array', 'minItems': 1, 'maxItems': 1,
-                                                'items': invocation}}, 'required': ['calls']}
-                      if array else invocation)
-        return {'type': 'function', 'function': {
-            'name': 'tool_call',
-            'description': ('Invoke exactly one deferred tool per tool_call. '
-                            'Batching is not supported, including connector batches. '
-                            'Read its schema with tool_describe and pass only its declared arguments. '
-                            + ('Use calls with exactly one {name, arguments} entry.' if array
-                               else 'Use the name and arguments fields.')),
-            'parameters': parameters,
-        }}
-
-    def _with_kept_runtime(self, grant, messages, turn_messages, wanted):
-        """The runtime blocks of this turn's earlier rounds, kept where they were sent.
-
-        Each round's request then extends the one before it exactly, so a server that resumes a cached
-        prompt only from a checkpoint near its end (llama.cpp with a sliding-window model such as Gemma)
-        reuses it. Replacing the block made every round on dev read 13,800 tokens again. A block is kept
-        in memory for this turn only; after a restart, or when the window has cut into this turn, none is
-        sent, which only costs the cache. Returns the messages and whether this round's block is kept."""
-        key = (grant['run'], grant['message'])
-        if getattr(self, '_kept_runtime', (None,))[0] != key:
-            self._kept_runtime = (key, [])
-        kept = self._kept_runtime[1]
-        if not wanted or (turn_messages and messages[len(messages) - len(turn_messages):] != turn_messages):
-            kept.clear()
-            return messages, False
-        # The kept blocks count against the window too; a 42-round turn on dev sent more than the
-        # transport's 128 messages. Starting again costs one cache miss.
-        if any(count > len(turn_messages) for count, _ in kept) or len(messages) + len(kept) + 1 > MESSAGE_WINDOW:
-            kept.clear()
-            return messages, True
-        combined = list(messages[:len(messages) - len(turn_messages)])
-        position = 0
-        for count, block in kept:
-            combined += turn_messages[position:count] + [deepcopy(block)]
-            position = count
-        return combined + turn_messages[position:], True
-
-    def _stable_prefix(self):
-        """Whether every round of a turn keeps the system text and its message window the same: for an
-        Anthropic prompt cache that the host enabled, and for a server that caches a matching prefix by
-        itself (``stable_prefix`` on its profile)."""
-        return bool(getattr(self.profile, 'prompt_cache', False) or getattr(self.profile, 'stable_prefix', False))
-
-    def _public_facts_guidance(self, declared):
-        """ADR 0259: how a round finds current public facts. The terminal's news steps are sent only
-        to a round that has a terminal and no web_search, not in every round's platform text."""
-        if self._web_search_offered(declared):
-            return ASSISTANT_WEB_SEARCH_GUIDANCE if getattr(self, 'assistant', None) else WEB_SEARCH_GUIDANCE
-        return NEWS_WITHOUT_SEARCH if any(tool['function']['name'] == 'terminal' for tool in declared) else ''
-
-    def _declared_tools(self, guest_tools, bot_tools=None):
-        """Merge guest-declared and host-declared tools under the same bounds.
-        ADR 0052: a bot's tool list only narrows the table the owner's policy
-        admits — the host tools it names are declared, the rest are not; a bot
-        listing nothing declares all of them. Guest-local tools stay the
-        guest's declaration and the bot's list narrows those too.
-        Public hub search and install are declared only where the
-        company turned them on, and the model reads the host's skills_list text."""
-        self._guest_tools_checked(guest_tools)
-        # ADR 0230: the current guest's workspace_notes only reads (inspect_all).
-        # It stays declared, because the turn's preloaded read is in every later round's history.
-        # ADR 0230: a proxy MCP stub is declared from the offered operation,
-        # within the direct budget (``_proxy_mcp_direct``), or not at all.
-        stubs = self._proxy_mcp_stubs(guest_tools)
-        guest_tools = [item for item in guest_tools if item['function']['name'] not in stubs]
-        # ADR 0259: the web tools come from the host's own table, and a guest never declares them.
-        guest_tools = [*guest_tools, *(deepcopy(self.turn_web_tools()[name]['declaration'])
-                                       for name in sorted(self.turn_web_tools()))]
-        if not getattr(self, '_hub_install', False):
-            guest_tools = [item for item in guest_tools if item['function']['name'] not in HUB_INSTALL_TOOLS]
-        guest_tools = [_host_described(item) for item in guest_tools]
-        search_bridge = self._tool_search_bridge(guest_tools)
-        # The first model round of a turn has the image's table, without the member's own local MCP
-        # tools, and the computer adds them when it starts. With tool search they stay in the catalog and are
-        # never declared directly, so the table, and the cached prompt after it, does not change mid-turn.
-        # Without tool search they go last, so their arrival does not move the tools after them.
-        guest_tools = ([item for item in guest_tools if item['function']['name'] not in LOCAL_MCP_TOOL_NAMES]
-                       if search_bridge else
-                       sorted(guest_tools, key=lambda item: item['function']['name'] in LOCAL_MCP_TOOL_NAMES))
-        if search_bridge:
-            guest_tools = [self._single_call_declaration(item) for item in guest_tools]
-            bounded_model_json(guest_tools, MAX_TOOL_BYTES)
-        if bot_tools is not None:
-            allowed = set(bot_tools)
-            guest_tools = [declaration for declaration in guest_tools
-                           if declaration['function']['name'] in allowed
-                           or search_bridge and declaration['function']['name'] in {
-                               'tool_search', 'tool_describe', 'tool_call'}
-                           # A bot that may use web_search may use the turn's web_extract too.
-                           or self.turn_web_tools().get(declaration['function']['name'], {}).get(
-                               'host_name') in allowed]
-        if self.host_tools is None:
-            return guest_tools + self._proxy_mcp_direct(guest_tools, stubs, bot_tools, by_task=search_bridge)
-        for declaration in guest_tools:
-            if declaration['function']['name'] in self.host_tools:
-                raise ProviderDenied('Guest declared a host tool name.')
-        host_names = sorted(name for name in self.host_tools if (bot_tools is None or name in set(bot_tools))
-                            and self.host_tools[name].get('execution') != ANSWERED)
-        if search_bridge:
-            return guest_tools + self._proxy_mcp_direct(guest_tools, stubs, bot_tools, by_task=True)
-        declared = list(guest_tools) + [deepcopy(self.host_tools[name]['declaration']) for name in host_names]
-        # ADR 0263: a remote MCP tool that the host runs has a host table entry and a guest stub.
-        present = {item['function']['name'] for item in declared}
-        declared += [item for item in self._proxy_mcp_direct(declared, stubs, bot_tools)
-                     if item['function']['name'] not in present]
-        if len(declared) > MAX_DECLARED_TOOLS:
-            raise ProviderDenied('Declared tools exceed the round limit.')
-        bounded_model_json(declared, _round_tool_bytes())
-        return declared
-
-    def _bridged_host_tools(self, guest_tools, bot_tools=None):
-        """The admitted guest-called host tools a search-bridge round reaches
-        only through tool_search, by name. The round declares none of them, so
-        without this the model reads its three bridge tools as its whole
-        surface: on iteration 191 it answered twice that no GitLab tool was
-        present and never searched (2026-09-23)."""
-        if self.host_tools is None or not self._tool_search_bridge(guest_tools):
-            return []
-        allowed = None if bot_tools is None else set(bot_tools)
-        return sorted(name for name, entry in self.host_tools.items()
-                      if entry['execution'] in EXECUTION_MODES
-                      and (allowed is None or name in allowed))
-
-    def _directly_presented(self, declared, bridged):
-        """ADR 0111 direct presentation: the bridged host tools a family's
-        model is shown by their own declarations.
-
-        The guest still reaches them only through its tool_call wrapper, so a
-        direct call is rewritten to that exact wrapper before review. When the
-        whole table exceeds the declaration bounds, the tools that fit are
-        declared in their sorted order and the rest stay reachable through
-        tool_search; an all-or-nothing rule deferred every host tool for a
-        member with a larger connector table (iteration280).
-        """
-        presentation = getattr(self.profile, 'presentation', None)
-        preload_count = getattr(presentation, 'host_preload_count', None)
-        direct_all = bool(getattr(presentation, 'direct_host_tools', False))
-        thinking = bool(getattr(self.profile, 'preserves_thinking', False))
-        # Unlisted self-hosted / OpenAI-compatible models (openai-chat dialect with neutral presentation,
-        # revision == 0, non-thinking) default to preloading up to 5 relevant host tools (ADR 0119).
-        if (preload_count is None and not direct_all and not thinking
-                and (presentation is None or getattr(presentation, 'revision', 0) == 0)
-                and getattr(self.profile, 'dialect', None) == 'openai-chat'
-                and getattr(self, '_catalog', None) is not None):
-            preload_count = 5
-        if not bridged or (preload_count is None and (not direct_all or thinking)):
-            self._direct_declarations = {}
-            return frozenset()
-        combined, presented, chosen_decls = list(declared), [], {}
-        # ADR 0263: a remote MCP tool on the host table can already be declared from its guest stub.
-        bridged = [name for name in bridged if name not in {item['function']['name'] for item in declared}]
-        if not bridged:
-            return frozenset()
-        ranked = sorted(bridged)
-        catalog = getattr(self, '_catalog', None)
-        if preload_count is not None:
-            if catalog is None:
-                return frozenset()
-            ranked = catalog.preload(
-                self._catalog_owner, self._catalog_task,
-                hints=getattr(self, '_catalog_hints', ()),
-                frequent=presentation.frequent_host_tools)
-        elif catalog is not None:
-            # A full table puts the tools the task names or matches first, then
-            # the rest in sorted order. Sorted alone, the browser and earlier
-            # connectors filled the bound and connector.gitlab was left out of
-            # a GitLab review; Qwen answered without searching (iteration 541).
-            ranked = list(dict.fromkeys([*catalog.preload(
-                self._catalog_owner, self._catalog_task,
-                hints=getattr(self, '_catalog_hints', ()),
-                frequent=presentation.frequent_host_tools), *ranked]))
-        # ADR 0266: a question often names no provider, and a model that cannot see the tool of a host-run
-        # provider writes the call out as text (dev, 2026-11-06).
-        # ADR 0260: the roster note names message_agent, and behind tool search Haiku 5.5 called it without
-        # its schema, as {"agent": <name>}, and every send was refused (dev, 2026-11-12).
-        from .tool_provenance import provider_host_entry
-        providers = [name for name in bridged
-                     if name == AGENT_MESSAGE_TOOL or provider_host_entry(self.host_tools[name])]
-        # The reader of the skills that this turn's index lists comes first. With two providers
-        # connected, the host-run tools filled the count, catalog_skills.view was left to tool_search, and
-        # Haiku 5.5 named it wrongly twice ("unknown-name") and answered without the skill (dev, 2026-11-13).
-        reads = {row.get('read') for row in getattr(self, '_skill_index', ())}
-        readers = [name for read, name in (('catalog', 'catalog_skills.view'), ('attached', 'attached_skills.view'),
-                                           ('platform', 'attached_skills.view'))
-                   if read in reads and name in bridged]
-        # The tools of a family that the task names come before the providers. With two providers
-        # connected, the providers filled the byte bound, only browser_back of the browser was declared, and
-        # Haiku 5.5 twice said it had no browser tool for a browser test (dev, 2026-11-15).
-        named = _task_families(getattr(self, '_catalog_task', None))
-        asked = [name for name in dict.fromkeys([*ranked, *sorted(bridged)]) if _tool_family(name) in named]
-        # app.run comes before app.publish, which sorts first. When only app.publish fit the bound,
-        # Haiku 5.5 asked to share a member's private status page (dev, 2026-11-15).
-        private = [name for name in ('app.run',) if name in bridged]
-        # The family's preload count does not cut the browser when the task asks for it: a part of the
-        # browser is no browser. GPT-6 Sol (gpt-luna, 5) got only browser_dialog and browser_navigate for a
-        # LinkedIn scan, read pages through tool_call, and said the browser stopped accepting reads (dev,
-        # 2026-11-17). Explicitly named connector families (connector.<label>.* or mcp__<label>__) may also
-        # extend past preload_count by up to asked_overflow_limit extra tools within MAX_DECLARED_TOOLS and
-        # _round_tool_bytes, since skill readers and app.run already take 3 of the 5 base slots. Other named
-        # families still stop at preload_count.
-        asked_overflow_limit = 6
-        asked_overflow = 0
-        for name in dict.fromkeys([*readers, *private, *asked, *providers, *ranked]):
-            over_count = preload_count is not None and len(presented) >= preload_count
-            is_connector = name.startswith(('connector.', PROXY_MCP_PREFIX))
-            if over_count:
-                if preload_count == 0 or name not in asked:
-                    continue
-                if is_connector:
-                    if asked_overflow >= asked_overflow_limit:
-                        continue
-                elif _tool_family(name) != 'browser':
-                    continue
-            if name not in bridged:
-                continue
-            full_decl = self.host_tools[name]['declaration']
-            candidate = combined + [full_decl]
-            if len(candidate) > MAX_DECLARED_TOOLS:
-                break
-            chosen = full_decl
-            try:
-                bounded_model_json(candidate, _round_tool_bytes())
-            except ProviderDenied:
-                compact = _compact_declaration(full_decl)
-                if compact is full_decl:
-                    continue
-                candidate = combined + [compact]
-                try:
-                    bounded_model_json(candidate, _round_tool_bytes())
-                except ProviderDenied:
-                    continue
-                chosen = compact
-            combined, presented = candidate, presented + [name]
-            chosen_decls[name] = chosen
-            if over_count and is_connector:
-                asked_overflow += 1
-        self._direct_declarations = chosen_decls
-        return frozenset(presented)
-
-    @staticmethod
-    def _wrapped_direct_call(call, declared):
-        """The guest's tool_call wrapper for one directly presented host tool."""
-        wrapper = next(item for item in declared if item['function']['name'] == 'tool_call')
-        entry = {'name': call['name'], 'arguments': deepcopy(call['arguments'])}
-        array = 'calls' in wrapper['function']['parameters'].get('properties', {})
-        return {'type': 'tool_call', 'id': call['id'], 'name': 'tool_call',
-                'arguments': {'calls': [entry]} if array else entry}
-
-    def host_web_tool(self, channel, call, *, cancelled=None):
-        """ADR 0259: one web tool of a host-loop turn, with no computer. The reply is the tool result."""
-        if cancelled is not None and cancelled.is_set():
-            return ''
-        grant = self.check(channel)
-        if self.host_web_tools_factory is None:
-            raise ProviderDenied('Web search is not available in this turn.')
-        lock = getattr(self, '_host_web_tools_lock', None)
-        if lock is None:
-            tools = self._host_web_tools
-            if tools is None:
-                tools = self._host_web_tools = self.host_web_tools_factory()
-        else:
-            with lock:
-                tools = self._host_web_tools
-                if tools is None:
-                    tools = self._host_web_tools = self.host_web_tools_factory()
-        return tools.run(grant, call['name'], call['arguments'], cancelled=cancelled)
-
-    def _web_search_offered(self, declared):
-        """ADR 0080: whether this round offers web_search, declared or through the catalog."""
-        catalog = getattr(self, '_catalog', None)
-        return (any(tool['function']['name'] == 'web_search' for tool in declared)
-                or catalog is not None and catalog.offers('web_search'))
-
-    def _note_correction(self, entry):
-        """Count every follow-through finding; the run report lists the first 8."""
-        self.follow_through_count += 1
-        self.follow_through_kinds.add(entry['kind'])
-        if len(self.follow_through_corrections) < 8:
-            self.follow_through_corrections.append(entry)
-
-    def _model_corrections_spent(self, grant, round_number):
-        """Whether this turn took as many corrections as its model's administrator allows.
-        Read from the ledger, so a reconnected worker decides the same way."""
-        limit = getattr(self, 'model_correction_limit', None)
-        if limit is None:
-            return False
-        return self.ledger.correction_count(grant, round_number) >= limit
-
-    def _file_show_offered(self, declared, bridged):
-        """ADR 0145: whether this round offers file.show, declared, bridged or through the catalog."""
-        catalog = getattr(self, '_catalog', None)
-        return (FILE_SHOW in bridged or any(tool['function']['name'] == FILE_SHOW for tool in declared)
-                or catalog is not None and catalog.offers(FILE_SHOW))
-
-    def _bridged_tool_guidance(self, names):
-        """Names and one-line summaries only; the schemas stay deferred."""
-        if getattr(self, '_catalog', None) is not None:
-            issues = getattr(self, '_catalog_hint_issues', 0)
-            publication = (
-                'To run a workspace web server for the member alone, use the built-in app.run tool; nothing is '
-                'shared and no approval is needed. To share one with other people, use app.publish. '
-                'Describe its schema and submit the exact restart command, working folder, and port. '
-                'It creates a pending request, not a public app; the user must approve its card. '
-                'Do not invent a public URL. Guest DNS, outbound access, and installed tunnel programs '
-                'do not determine this inbound publication capability.\n'
-                # An interactive page needs no server; its own request names the page.
-                + ('An interactive page (a .page.json shown with file.show) needs no server: to publish one, '
-                   'call page.publish with its path, and the user confirms under your reply.\n'
-                   if self._catalog.offers('page.publish') else '')
-                if self._catalog.offers('app.publish') else
-                'App publication is not offered for this turn. The platform supports built-in app '
-                f"publishing, but {wording('publish_limits')} may prevent its use. "
-                'Report the current limitation and ask an administrator to check it; do not claim the '
-                'platform has no publishing feature or suggest external tunnels as a way around the restriction.\n')
-            return ('\n\n# Available host capabilities\n'
-                    'Use tool_search, then tool_describe and tool_call for deferred tools. '
-                    'Search the eligible catalog before declaring a host capability unavailable; '
-                    'guest shell checks cannot establish which host tools are offered.\n'
-                    + self._catalog.manifest(self._catalog_owner)
-                    + '\n' + publication
-                    + (f'\nIgnored {issues} unavailable or invalid preload hints.\n' if issues else ''))
-        if not names:
-            return ''
-        lines = []
-        for name in names:
-            function = self.host_tools[name]['declaration'].get('function', {})
-            summary = ' '.join(str(function.get('description', '')).split())
-            summary = summary.split('. ')[0].rstrip('.')
-            if len(summary) > BRIDGED_SUMMARY_CHARS:
-                summary = summary[:BRIDGED_SUMMARY_CHARS - 3].rstrip() + '...'
-            lines.append(f'- {name}' + (f': {summary}.' if summary else ''))
-        return ('\n\n# Tools reachable through tool_search\n'
-                'These host tools are connected for this turn but are not attached directly. '
-                'Find one with tool_search, load its schema with tool_describe, and run it with tool_call. '
-                'Never say one of them is unavailable without searching for it first.\n'
-                + '\n'.join(lines))
-
-    def _skill_discovery_guidance(self, declared, bridged, bot_tools):
-        names = {tool['function']['name'] for tool in declared} | set(bridged)
-        catalog = getattr(self, '_catalog', None)
-        if catalog is not None:
-            names.update(name for name in ('attached_skills.list', 'attached_skills.view',
-                                            'catalog_skills.search', 'catalog_skills.view')
-                         if catalog.offers(name))
-        # The pinned bridge defers these native tools; the turn's catalog holds them.
-        # Match the existing local-surface and bot checks.
-        if TOOL_SEARCH_BRIDGE_NAMES <= names and names.intersection(PINNED_GUEST_TOOLS):
-            names.update(name for name in HUB_INSTALL_TOOLS
-                         if bot_tools is None or name in bot_tools)
-        if not getattr(self, '_hub_install', False):
-            names.difference_update(HUB_INSTALL_TOOLS)
-        from .skill_index import guidance
-        from .workspace_note_tools import folder_guidance
-        self._skill_tool_names = names
-        return (guidance(getattr(self, '_skill_index', []), names,
-                         local={'skills_list', 'skill_view'} <= names,
-                         public={'skills_search', 'skill_install', 'skill_view'} <= names,
-                         unread=self._skills_to_read_first(names), request=getattr(self, '_skill_request', ''),
-                         names_only=self._skill_matches_only())
-                + self._provider_guidance()
-                + folder_guidance(*getattr(self, '_folders', ((), True))))
-
-    def _skills_to_read_first(self, names):
-        """A model that keeps its thinking has no host opening round, so no commanded or
-        matched skill is read for it. Name them in the instructions; None where the host reads them."""
-        if not getattr(self.profile, 'preserves_thinking', False):
-            return None
-        if self.context_preload and self.assistant is None:
-            return None  # The host reads them in its opening round, and the model gets their text.
-        from .skill_index import commanded, matched
-        rows = getattr(self, '_skill_index', [])
-        chosen = commanded(rows, getattr(self, '_skill_request', ''), names)
-        chosen += [row for row in matched(rows, getattr(self, '_skill_request', ''), names) if row not in chosen]
-        return [row['name'] for row in chosen]
-
-    def _provider_guidance(self):
-        """The provider guidance of the ``answers`` of a connector kind; none without one."""
-        from .connector_manifest import turn_answers
-        answers = turn_answers()
-        if answers is None:
-            return ''
-        return answers.provider_guidance(self._answer_providers(set(self._proxy_families)),
-                                         getattr(self, '_skill_index', []), self.host_tools or (),
-                                         getattr(self, '_source_choice', None))
-
-    def _turn_source_choice(self, grant, context):
-        """The source choice of the ``answers`` of a connector kind; None without one."""
-        from .connector_manifest import turn_answers
-        answers = turn_answers()
-        return None if answers is None else answers.source_choice(self, grant, context)
-
-    def _own_note(self, grant):
-        """The agent's own note on the host, read once for the turn's opening choices."""
-        if getattr(self, '_own_note_text', None) is None:
-            self._own_note_text = self.note_session.note_read(grant, 'memory') or ''
-        return self._own_note_text
-
-    def _note_folders(self, grant, bot):
-        """The turn's folders, and whether the host read the agent's own note for them.
-        A room turn has a fresh computer with none of the member's files, so it gets none."""
-        from .workspace_note_tools import note_folders, turn_folders
-        if self._room_turn or not isinstance(bot, dict) or not isinstance(bot.get('memory'), str):
-            return (), True
-        noted, known = (), False
-        if self.host_notes:
-            try:
-                noted, known = note_folders(self._own_note(grant)), True
-            except ProviderDenied:
-                pass
-        return turn_folders(noted, bot['memory'], bot.get('name') or ''), known
-
-    def _answer_providers(self, families):
-        """The providers of a turn that the ``answers`` of a connector kind name; none without one."""
-        from .connector_manifest import turn_answers
-        answers = turn_answers()
-        return () if answers is None else answers.turn_providers(
-            self.host_tools, families, getattr(self, '_skill_index', []), getattr(self, '_catalog', None),
-            self._provider_connected)
-
-    def _resolve_tool_search_call(self, call, bot_tools=None, direct_tools=(), proxy_stubs=frozenset()):
-        """Resolve the generic bridge call or return a safe local-tool correction.
-
-        ADR 0230: a tool_call naming an admitted proxy MCP tool that the guest registered
-        this turn (``proxy_stubs``) resolves to that tool, directly declared or not; the guest's
-        own MCP client runs it, and the route proxy guards it."""
-        if call['name'] != 'tool_call':
-            return call, None
-        arguments = single_tool_search_call(call['arguments'])
-        if arguments is None:
-            return call, (
-                'Tool routing error: this invocation ran nothing. Call exactly one deferred tool '
-                'at a time using the declared tool_call schema. Use name and an arguments object; '
-                'when the schema has calls, put exactly one {name, arguments} entry in that array. '
-                'Do not add other wrapper fields. Read the target schema with tool_describe if needed.')
-        name = arguments['name']
-        if name in proxy_stubs and name in self._proxy_mcp_admitted(bot_tools):
-            return ({'type': 'tool_call', 'id': call['id'], 'name': name,
-                     'arguments': deepcopy(arguments['arguments'])}, None)
-        direct_tools = set(direct_tools)
-        allowed = None if bot_tools is None else set(bot_tools)
-        host_tools = self.host_tools or {}
-        deferred_local = DEFERRED_LOCAL_GUEST_TOOLS
-        # tool_call nested inside tool_call names no tool; it is corrected
-        # like an unknown name rather than failing the turn.
-        if name == 'tool_call' or (name not in host_tools and name not in deferred_local
-                                   and name not in direct_tools):
-            # An unknown name runs nothing either way. A correction the model
-            # can read lets it look the tool up; failing the turn ended a
-            # member's browser turn after its navigate had run (iteration 337,
-            # 2026-09-27). The text never echoes the name.
-            self.tool_routing_reasons.append('unknown-name')
-            return call, (
-                'Tool routing error: no tool with that name is available through tool_call. '
-                'Nothing ran. Call a tool in your tool list directly by its listed name; '
-                'use tool_search only for a tool that is not listed.'
-                + self._listed_spelling(name, host_tools, deferred_local, direct_tools, allowed))
-        if name != 'tool_call' and name in direct_tools:
-            return call, (
-                f'Tool routing error: {name} is already available directly. '
-                f'Call {name} directly instead of tool_call. Nothing ran.')
-        if name in HUB_INSTALL_TOOLS and not getattr(self, '_hub_install', False):
-            # Off unless the company turned it on; nothing ran, and the
-            # model is pointed at the skills the platform offers instead.
-            self.tool_routing_reasons.append('hub-install-off')
-            return call, HUB_INSTALL_OFF
-        local_surface = bool(direct_tools - TOOL_SEARCH_BRIDGE_NAMES)
-        if (name in deferred_local
-                and (allowed is None and local_surface
-                     or allowed is not None and name in allowed)):
-            return ({'type': 'tool_call', 'id': call['id'], 'name': name,
-                     'arguments': deepcopy(arguments['arguments'])}, None)
-        entry = host_tools.get(name)
-        # Either execution mode: a guest-called tool waits for the guest's
-        # ``tool.call``; an in-round one runs in this round under its own
-        # executor's review, exactly as a directly declared call would.
-        if (entry is None or entry['execution'] not in EXECUTION_MODES
-                or allowed is not None and name not in allowed):
-            from .denials import NoEffectDiagnosticDenied
-            # A tool this bot excludes, or one the bridge cannot run, still
-            # fails the turn; the closed reason says which.
-            self.tool_routing_reasons.append(
-                'bot-excluded' if allowed is not None and name not in allowed
-                and (entry is not None or name in deferred_local) else 'not-executable')
-            raise NoEffectDiagnosticDenied('tool-not-admitted')
-        return ({'type': 'tool_call', 'id': call['id'], 'name': name,
-                 'arguments': deepcopy(arguments['arguments'])}, None)
-
-    @staticmethod
-    def _listed_spelling(name, host_tools, deferred_local, direct_tools, allowed):
-        """Name the one tool this agent may call whose name differs from ``name``
-        only by ``_`` for ``.``. A model called ``app_run`` for ``app.run``, was
-        told only that no such tool exists, and asked to publish the member's
-        private page instead. The text names the listed tool, never the
-        model's own string, and the call still runs nothing."""
-        if not isinstance(name, str) or len(name) > 128:
-            return ''
-        listed = set(host_tools) | set(deferred_local) | set(direct_tools)
-        if allowed is not None:
-            listed &= set(allowed) | set(direct_tools)
-        key = name.replace('.', '_')
-        near = [tool for tool in listed if tool != name and tool.replace('.', '_') == key]
-        return f' Did you mean {near[0]}?' if len(near) == 1 else ''
-
-    @staticmethod
-    def _semantic_call(call):
-        """The closed call an executor is served: the operation the host
-        resolved, without the bridge bookkeeping a deferred call is stored
-        with. A strict executor refuses an unknown key, and the write lanes
-        are strict by design (iteration 182, 2026-09-23)."""
-        return {key: value for key, value in call.items()
-                if key not in ('bridge_name', 'bridge_arguments')}
-
-    def _argument_correction(self, name, exc):
-        """The no-effect result for connector arguments the family executor refused."""
-        guidance = getattr(exc, 'guidance', None)
-        correction = {'ran': False, 'refused': 'tool-arguments-invalid',
-                      'guidance': guidance if isinstance(guidance, str) and guidance else
-                                  'Nothing ran. Call this connector again with operation and only '
-                                  'the arguments accepted by that operation.'}
-        operations = getattr(exc, 'operations', None)
-        if operations:
-            # Closed operation names from the connector manifest, never a value.
-            correction['operations'] = list(operations)
-        names = getattr(exc, 'arguments', None)
-        if names:
-            # Closed argument names from the connector manifest, never a value.
-            correction.update({key: list(value) for key, value in names.items()})
-        elif name in (self.host_tools or {}):
-            # Include closed schema keys from the tool declaration so the model can recover in one round.
-            params = (self.host_tools[name].get('declaration') or {}).get('function', {}).get('parameters') or {}
-            props = sorted(params.get('properties') or ())
-            if props:
-                correction['accepted'] = props
-            req = list(params.get('required') or ())
-            if req:
-                correction['required'] = req
-        detail = getattr(exc, 'detail', None)
-        if isinstance(detail, str) and detail:
-            correction['detail'] = detail
-        # Names only, for the worker report: a refused read never reaches
-        # the connector's call log, so a turn that gave up on calendar
-        # reads left no trace of why (iteration 515).
-        self.argument_refusals.append({'tool': name[:128],
-                                       **{key: [str(item)[:64] for item in list(value)[:16]]
-                                          for key, value in (names or {}).items()
-                                          if key in ('missing', 'not_taken')}})
-        return json.dumps(correction, sort_keys=True, separators=(',', ':'))
-
-    def _note_refused_result(self, name, content):
-        """Record a tool's own no-effect refusal for the run report.
-
-        A Luna meeting brief said the mail write tool refused its operation
-        and the run report held nothing about it (iteration 596). Only the
-        closed code, a closed attachment reason and the validator's fixed
-        sentence are kept; none carries a supplied value.
-        """
-        refusals = getattr(self, 'argument_refusals', None)
-        if refusals is None or len(refusals) >= 32 or '"outcome":"denied"' not in content:
-            return
-        try:
-            value = json.loads(content)
-        except ValueError:
-            return
-        if not isinstance(value, dict) or value.get('code') not in ('invalid-arguments', 'attachment-refused'):
-            return
-        note = {'tool': name[:128], 'refused': value['code']}
-        for key, limit in (('reason', 48), ('detail', 160)):
-            if isinstance(value.get(key), str) and value[key].isascii():
-                note[key] = value[key][:limit]
-        if isinstance(value.get('operations'), list):
-            note['operations'] = [str(item)[:64] for item in value['operations'][:16]]
-        refusals.append(note)
-
-    def _execute_host_tool(self, grant, request, call):
-        """Run one host tool and bound its result; the guest never runs it."""
-        call = self._semantic_call(call)
-        entry = self.host_tools[call['name']]
-        # A list, a number or true/false that the model wrote as text is read as its declared type (dev, 2026-11-13).
-        from .model_protocol import coerced_arguments
-        declared = ((entry.get('declaration') or {}).get('function') or {}).get('parameters')
-        call = {**call, 'arguments': coerced_arguments(call.get('arguments'), declared)}
-        if (getattr(self, '_read_only_turn', False) and entry.get('programmatic_read') is not True
-                and not (call['name'] == AGENT_MESSAGE_TOOL and getattr(self, '_read_only_messages', False))):
-            # ADR 0260 section 6: a broker boundary, whatever the round declared or a person
-            # approved earlier. Nothing runs.
-            from .denials import NoEffectDiagnosticDenied
-            raise NoEffectDiagnosticDenied('tool-not-admitted')
-        if call['name'] == AGENT_MESSAGE_TOOL and (getattr(self, 'delegated_child', None) is not None
-                                                   or self._route_refuses_send()):
-            # ADR 0260 section 2: a child sends nothing, and its round goes on. Section 9: neither does a
-            # turn whose route refuses a send.
-            return json.dumps(refused_agent_message('not-allowed'), sort_keys=True, separators=(',', ':'))
-        if self.observations is not None:
-            # An open collection gap withholds the classes whose review depends on
-            # knowing what ran; reads and model turns proceed and record the gap.
-            self.observations.require(grant['generation'], entry['observation_class'])
-        browser_call = call['name'] in BROWSER_TOOL_NAMES
-        if browser_call and not self.ledger.reserve_browser_call(
-                grant, request, call, other_messages=turn_other_messages(self, grant)):
-            # The model is told and answers from what it has; the turn goes on
-            # (it ended "outcome unconfirmed" when this raised, 2026-09-24).
-            from .browser_console import browser_refusal
-            from . import model_ledger
-            return browser_refusal(f'This turn has used its {model_ledger.BROWSER_CALL_LIMIT} browser calls; answer from '
-                                   'the results already obtained. Nothing ran.')
-        try:
-            content = entry['execute'](self._effect_grant(grant), deepcopy(request), deepcopy(call))
-        except ProviderDenied:
-            if browser_call:
-                self.ledger.finish_browser_call(grant, request, call, 'unknown')
-            raise
-        except Exception as exc:
-            if browser_call:
-                self.ledger.finish_browser_call(grant, request, call, 'unknown')
-            raise ProviderDenied('Host tool execution unavailable.') from exc
-        try:
-            oversize = isinstance(content, str) and len(content.encode('utf-8')) > MAX_RECORD_BYTES
-        except UnicodeError:
-            oversize = False
-        if oversize:
-            # One result over the record bound ended the whole turn ("Host tool result invalid"), and the
-            # model never knew why (daily paper on dev, 2026-11-12). The model reads that it was too large and
-            # asks for less; the result itself is not kept, so it carries no source. The call already ran, so
-            # the result says so, and the model checks before it repeats an action.
-            from .browser_console import browser_refusal
-            if browser_call:
-                self.ledger.finish_browser_call(grant, request, call, 'completed')
-            return browser_refusal(f'The {call["name"]} call ran, but its result was larger than '
-                                   f'{MAX_RECORD_BYTES // 1024} KiB, so it was not kept. If the call changed something, '
-                                   'check that before you do it again. Ask for less: a smaller max, a shorter period or '
-                                   'one part of the page.', ran=True)
-        try:
-            content = validate_text(content, MAX_RECORD_BYTES)
-            self._note_refused_result(call['name'], content)
-            if browser_call:
-                self.ledger.finish_browser_call(grant, request, call,
-                    'unknown' if content == '{"outcome":"unknown"}' else 'completed')
-            return content
-        except ProviderDenied as exc:
-            raise ProviderDenied('Host tool result invalid.') from exc
-
-    @staticmethod
-    def _effect_grant(grant):
-        """The grant a host tool's executor runs under: this turn's own. ADR 0230:
-        a delegated child's broker replaces it with its parent's, because the content service and
-        the node model policy admit the turn's message, not the child's ledger key."""
-        return grant
-
-    def _expose_alignment(self, grant, round_number, alignment):
-        """Record the exact guard result before any provider effect, when configured.
-
-        Exposure is visibility for the owner. A recorded pass grants nothing and
-        a recorded concern blocks nothing; authority remains with policy.
-        """
-        if self.record_alignment is None or alignment is None:
-            return
-        try:
-            self.record_alignment(grant, round_number, alignment)
-        except ProviderDenied:
-            raise
-        except Exception as exc:
-            raise ProviderDenied('Company alignment record unavailable.') from exc
-
-    @staticmethod
-    def _model_policy_arguments(metadata):
-        result = {key: metadata[key] for key in (
-            'schema', 'model', 'profile', 'round', 'request_digest',
-            'transcript_start', 'transcript_end', 'declarations_digest',
-            'bot_version', 'statement_version', 'alignment_digest',
-            'payload_digest')}
-        if 'catalog_revision' in metadata:
-            result['catalog_revision'] = metadata['catalog_revision']
-        return result
-
-    def _model_policy_input(self, grant, request, metadata):
-        if not isinstance(self.policy_store, PolicyDecisionStore) or not callable(
-                self.policy_adapter):
-            raise ProviderDenied('Trusted model policy admission is unavailable.')
-        arguments = self._model_policy_arguments(metadata)
-        try:
-            context = self.policy_adapter(deepcopy(grant), deepcopy(metadata))
-        except Exception as exc:
-            from .denials import relabeled
-            raise relabeled('Trusted model policy admission is unavailable.', exc) from exc
-        if not isinstance(context, dict) or set(context) != MODEL_POLICY_CONTEXT_FIELDS:
-            raise ProviderDenied('Trusted model policy admission is unavailable.')
-        retained = self.policy_store.find_policy_input(request['request'])
-        if retained is not None:
-            expected_arguments = hashlib.sha256(canonical_bytes(arguments)).hexdigest()
-            expected_destination = hashlib.sha256(
-                canonical_bytes(context['destination'])).hexdigest()
-            expected_audience = hashlib.sha256(canonical_bytes(None)).hexdigest()
-            if not (
-                    retained['owner'] == grant['owner']
-                    and retained['generation'] == grant['generation']
-                    and retained['run'] == grant['run']
-                    and retained['request'] == request['request']
-                    and retained['operation_class'] == 'model'
-                    and retained['operation'] == 'model.respond'
-                    and retained['arguments_digest'] == expected_arguments
-                    and retained['dispatch'] == context['dispatch']
-                    and retained['destination_digest'] == expected_destination
-                    and retained['audience_digest'] == expected_audience):
-                raise ProviderDenied('Retained model policy binding conflicts.')
-            if (retained['ceiling'] != context['ceiling']
-                    or retained['required_capability'] != context['required_capability']):
-                raise ProviderDenied('Retained model policy binding conflicts.')
-            return retained, True
-        value = compile_policy_input(
-            owner=grant['owner'], generation=grant['generation'], run=grant['run'],
-            dispatch=context['dispatch'], request=request['request'],
-            operation_class='model', operation='model.respond', arguments=arguments,
-            destination=context['destination'], audience=None,
-            ceiling=context['ceiling'],
-            required_capability=context['required_capability'],
-            restriction_revision=context['restriction_revision'],
-            current_restriction_revision=context['current_restriction_revision'],
-            policy_revisions=context['policy_revisions'],
-            current_policy_revisions=context['current_policy_revisions'],
-            policy_effect=context['policy_effect'], obligations=(),
-            evaluated_at=context['evaluated_at'], expires_at=context['expires_at'],
-            reevaluate_at=context['reevaluate_at'])
-        return value, False
-
-    def _admit_model_policy(self, grant, request, metadata):
-        value, retained = self._model_policy_input(grant, request, metadata)
-        record = self.policy_store.decide(request['request'], value)
-        decision = record['decision']
-        if (record['state'] == 'finished'
-                and record['outcome']['state'] in {'denied', 'canceled', 'failed'}):
-            raise ProviderDenied('Retained model policy outcome denies provider effect.')
-        if retained:
-            timely = True
-        else:
-            try:
-                now = self.wall()
-            except Exception:
-                now = None
-            timely = (type(now) in (int, float) and math.isfinite(now)
-                      and now < decision['expires_at']
-                      and now < decision['reevaluate_at'])
-        if decision['decision'] != 'allow' or not timely:
-            terminal = compile_terminal_outcome(
-                state='denied', result=None,
-                evidence={'request': request['request'], 'round': request['round'],
-                          'policy_result_digest': decision['result_digest'],
-                          'payload_digest': metadata['payload_digest'],
-                          'reason': ('policy-denied' if decision['decision'] == 'deny'
-                                     else 'policy-expired')})
-            self.policy_store.finish(request['request'], value, terminal)
-            raise ProviderDenied('Model policy decision denied.')
-        return value
-
-    def _finish_model_policy(self, value, request, metadata, outcome, usage, event):
-        if outcome in {'completed', 'tool_results_required', 'continuation_required', 'round_limit'}:
-            state = 'confirmed'
-        elif outcome in {'failed', 'canceled', 'unknown', 'denied'}:
-            state = outcome
-        else:
-            state = 'unknown'
-        result = ({'outcome': outcome, 'usage': usage}
-                  if state in {'confirmed', 'failed'} else None)
-        terminal = compile_terminal_outcome(
-            state=state, result=result,
-            evidence={'request': request['request'], 'round': request['round'],
-                      'payload_digest': metadata['payload_digest'],
-                      'audit_event': event})
-        self.policy_store.finish(request['request'], value, terminal)
-
-    def _revalidate_model_policy(self, grant, metadata, value):
-        """Let a stateful policy adapter recheck its live boundary state."""
-        revalidate = getattr(self.policy_adapter, 'revalidate', None)
-        if revalidate is None:
-            return
-        if not callable(revalidate):
-            raise ProviderDenied('Trusted model policy revalidation is unavailable.')
-        try:
-            revalidate(deepcopy(grant), deepcopy(metadata), deepcopy(value))
-        except ProviderDenied:
-            raise
-        except Exception as exc:
-            raise ProviderDenied(
-                'Trusted model policy revalidation is unavailable.') from exc
-
-    def review_tool_call(self, grant, request, call, declarations_digest, audit_event,
-                         *, record_review=None, mark_review=None):
-        """Review one exact provider call before persisting or delivering it."""
-        if call['name'] in self.native_mcp_tools or call['name'] in self.native_web_tools:
-            # ADR 0230: the route proxy re-derives the owner, the offered operation
-            # and the credential, and stages a write for the member's approval.
-            # ADR 0259: the web search service makes its own checks. No host effect runs here.
-            return None
-        action_class = GUEST_TOOL_ACTION_CLASSES.get(call['name'])
-        plugin_tool = self._turn_plugin_tools.get(call['name'])
-        if plugin_tool is not None:
-            # ADR 0096: the class the administrator declared at publication.
-            if plugin_tool[1] != 'shell':
-                return None
-            action_class = 'shell'
-        host_tool = self.host_tools is not None and call['name'] in self.host_tools
-        if host_tool:
-            action_class = self.host_tools[call['name']]['action_class']
-            if self.host_tools[call['name']]['review'] == 'executor':
-                # The executor's broker boundary obtains the required review
-                # for the exact command it forwards, or denies it.
-                return None
-        if (action_class is not None and self.review_modes is not None
-                and self.review_modes.get(action_class) == 'off'):
-            # ADR 0083: trusted resolved policy turned this class's automated review
-            # off. Nothing is reviewed, so no reviewer result is recorded; approvals
-            # and permissions still apply. Any other mode stays required.
-            return None
-        # ADR 0083: an advisory class is reviewed and recorded, and its result never
-        # stops the call; a concern or an unavailable reviewer is recorded as such.
-        advisory = (action_class is not None and self.review_modes is not None
-                    and self.review_modes.get(action_class) == 'advisory'
-                    and getattr(self, 'advisory_reviewer', None) is not None)
-        if host_tool and not advisory:
-            if self.action_reviewer is None or self.action_reviewer.mode != 'required':
-                raise ProviderDenied('Required host tool action reviewer unavailable.')
-        if action_class == 'shell' and not advisory and (
-                self.action_reviewer is None
-                or self.action_reviewer.mode != 'required'):
-            raise ProviderDenied('Required guest shell action reviewer unavailable.')
-        if action_class is None:
-            if call['name'] in NON_REVIEWED_GUEST_TOOLS:
-                return None
-            if (self.action_reviewer is not None
-                    and self.action_reviewer.mode == 'required'):
-                raise ProviderDenied(
-                    'Required guest tool action review is unsupported.')
-            return None
-        authority = {
-            'schema': 1, 'owner': grant['owner'], 'run': grant['run'],
-            'generation': grant['generation'], 'request': request['request'],
-            'round': request['round'], 'call_id': call['id'],
-            'declarations_digest': declarations_digest,
-        }
-        proposal = action_proposal(
-            action_class, call['name'], call['arguments'], destination=None,
-            audience=None, authority=authority)
-        def persist(result):
-            recorder = record_review or self.ledger.record_tool_review
-            evidence = recorder(grant, request, call, proposal, result)
-            self.project_tool_review(
-                grant, request, audit_event, evidence, mark_review=mark_review)
-            return result
-        reviewer = self.advisory_reviewer if advisory else self.action_reviewer
-        try:
-            reviewed, result = reviewer.review(
-                subject=grant['owner']['subject'], action_class=action_class,
-                operation=call['name'], arguments=call['arguments'],
-                destination=None, audience=None, authority=authority)
-        except RequiredCheckDenied as exc:
-            persist(exc.result)
-            from .denials import DiagnosticDenied
-            # A closed code, so the member reads that review stopped the turn
-            # rather than "outcome could not be confirmed" (iteration 483).
-            held = isinstance(exc.result, dict) and exc.result.get('decision') == 'hold'
-            raise DiagnosticDenied('review-unavailable' if held else 'review-blocked') from exc
-        except (TypeError, ValueError) as exc:
-            # Frames only, like last_failure: the raise site of a review that the
-            # host itself could not accept, never the values it was checking.
-            self.last_review_failure = {'type': type(exc).__name__, 'frames': [
-                {'function': frame.name, 'line': frame.lineno}
-                for frame in traceback.extract_tb(exc.__traceback__)[-8:]]}
-            raise ProviderDenied('Guest tool action review unavailable.') from exc
-        if reviewed != proposal:
-            raise ProviderDenied('Guest tool action review conflicts with its proposal.')
-        return persist(result)
-
-    def project_tool_review(self, grant, request, audit_event, evidence, *, mark_review=None):
-        """Idempotently project one ledger outbox row into the audit sink."""
-        audit_request = {
-            'action': 'record-tool-review', 'event': audit_event,
-            'request': request['request'], 'round': request['round'],
-            **evidence,
-        }
-        if not audit_accepted(self.audit(audit_request)):
-            raise ProviderDenied('Guest tool review audit unavailable.')
-        (mark_review or self.ledger.mark_tool_review_projected)(grant, request, evidence)
-
-    def project_pending_tool_reviews(self, grant, request, audit_event):
-        """Drain durable review evidence before replay resolves a model round."""
-        pending = self.ledger.pending_tool_reviews(grant, request)
-        for evidence in pending:
-            self.project_tool_review(grant, request, audit_event, evidence)
-        return len(pending)
-
-    def check(self, channel, original=None):
-        grant = self.authorize(channel)  # Trusted host channel, never request data.
-        if grant['run_deadline'] <= self.wall() + .5:
-            raise ProviderDenied('Model authority expired.')
-        if grant['expires_at'] <= self.wall() + .5:
-            # The run still has time; its grant lease lapsed behind a slow renewal.
-            raise FreshnessUnavailable('Model authority expired.')
-        if original is not None and any(grant[key] != original[key] for key in (
-                'owner', 'run', 'generation', 'bot_version', 'conversation', 'message',
-                'statement_version', 'session_digest', 'session_epoch', 'permission_revision', 'run_deadline', 'consumers')):
-            raise ProviderDenied('Model channel binding changed.')
-        return grant
-
-    @staticmethod
-    def _segment_record(record, outstanding=()):
-        return guest_segment_record(record, outstanding)
-
-    @staticmethod
-    def _bridge_call(call):
-        """Project a semantic durable call back to the exact shape the guest was sent."""
-        return guest_call(call)
-
-    @staticmethod
-    def _observed_call(call, resolved):
-        """Store the resolved operation and retain its exact bridge call."""
-        if resolved == call:
-            return call
-        return {**resolved, 'bridge_name': call['name'],
-                'bridge_arguments': deepcopy(call['arguments'])}
-
-    def _model_message(self, record):
-        """One record as the model reads it. On a host-loop turn the host applies the wrapper that
-        Hermes's agent loop applied; the stored record stays as the tool gave it."""
-        if self.assistant is not None:
-            # An assistant round declares no bridge, so its model called the tool by its own name.
-            record = {key: value for key, value in record.items() if key not in ('bridge_name', 'bridge_arguments')}
-        else:
-            # When a thinking model called a preloaded host tool directly, replay its native name
-            # and arguments so AnthropicProfileV2._tool_replay matches the signed thinking block.
-            replay = getattr(self.profile, '_tool_replay', None)
-            if replay and record.get('type') in ('tool_call', 'tool_result'):
-                cid = record['id'] if record['type'] == 'tool_call' else record.get('tool_call_id')
-                entry = (replay.get(cid) or {}).get('calls', {}).get(cid)
-                if entry is not None and entry.get('name') == record.get('name'):
-                    record = {key: value for key, value in record.items()
-                              if key not in ('bridge_name', 'bridge_arguments')}
-        message = self._provider_message(record)
-        if record['type'] == 'tool_result':
-            message['content'] = untrusted_wrapped(record['name'], message['content'])
-        return message
-
-    @staticmethod
-    def _provider_message(record):
-        if record['type'] == 'message':
-            return {'role': record['role'], 'content': record['content']}
-        if record['type'] == 'tool_result':
-            return {'role': 'tool', 'tool_call_id': record['tool_call_id'],
-                    'name': record.get('bridge_name', record['name']),
-                    'content': record['content']}
-        # The exact call the model made: the wrapper of a bridged call.
-        call = ({'id': record['id'], 'name': record['bridge_name'], 'arguments': deepcopy(record['bridge_arguments'])}
-                if 'bridge_name' in record else record)
-        return {'role': 'assistant', 'tool_calls': [{
-            'id': call['id'], 'type': 'function',
-            'function': {'name': call['name'], 'arguments': call['arguments']}}]}
-
-    def _replayed_tool_result(self, records, request):
-        """The recorded event for an exact retry of an already resolved call, or None.
-
-        Only the same call id, wire name and arguments in the current round
-        replays; anything else is refused by the outstanding-call checks.
-        """
-        call_id, round_number = request['call_id'], request['round']
-        calls = {item['record']['id']: item['record'] for item in records
-                 if item.get('round') == round_number and item['record']['type'] == 'tool_call'}
-        results = [index for index, item in enumerate(records)
-                   if item.get('round') == round_number and item['record']['type'] == 'tool_result'
-                   and item['record']['tool_call_id'] == call_id]
-        call = calls.get(call_id)
-        if call is None or not results:
-            return None
-        entry = (self.host_tools or {}).get(call['name'])
-        if entry is None or entry['execution'] != 'guest-called':
-            return None  # In-round results are never served through tool.call.
-        wire = self._bridge_call(call)
-        if (wire['name'], wire['arguments']) != (request['name'], request['arguments']):
-            return None
-        index = results[0]
-        result = records[index]['record']
-        if result.get('programmatic_parent') is not None:
-            return None
-        observed = [(item_wire['id'], item_wire['name']) for item in records
-                    if item.get('round') == round_number and item['record']['type'] == 'tool_call'
-                    for item_wire in (self._bridge_call(item['record']),)]
-        resolved = [item['record']['tool_call_id'] for item in records[:index]
-                    if item.get('round') == round_number and item['record']['type'] == 'tool_result']
-        return build_tool_result_event(
-            request['request'], round_number, call_id, wire['name'], result['content'],
-            observed_calls=observed, resolved_call_ids=resolved)
-
-    @staticmethod
-    def _outstanding(records):
-        outstanding = {}
-        for wrapper in records:
-            record = wrapper['record']
-            if record['type'] == 'tool_call':
-                outstanding[record['id']] = record
-            elif record['type'] == 'tool_result':
-                outstanding.pop(record['tool_call_id'], None)
-        return list(outstanding.values())
-
-    @staticmethod
-    def _browser_source_binding(grant, round_number, request_digest, call, content_digest):
-        return hashlib.sha256(canonical_bytes({
-            'grant': ModelLedger.binding(grant), 'round': round_number,
-            'request_digest': request_digest, 'call': call,
-            'content_digest': content_digest})).hexdigest()
-
-    @staticmethod
-    def _browser_source_id(binding):
-        return str(uuid5(UUID('8f2682d3-2e8d-4b7b-9094-dc582f806bbc'), binding))
-
-    def _check_browser_sources(self, grant, records):
-        calls, sources, rounds = {}, {}, None
-        for wrapper in records:
-            record = wrapper['record']
-            if record['type'] == 'tool_call':
-                calls[record['id']] = record
-            elif record['type'] == 'provenance_source':
-                ConversationStore.agent_record(wrapper['round'], wrapper['origin'], record)
-                call = calls.get(record['tool_call_id'])
-                if rounds is None:
-                    # One read of this turn's rounds, not one per retained source.
-                    rounds = {row['round_number']: row for row in self.ledger.records.round_provenances((grant['owner']['subject'], grant['message']))}
-                row = rounds.get(wrapper['round'])
-                if (call is None or row is None or row['binding'] != ModelLedger.binding(grant)
-                        or record['source']['owner'] != grant['owner']
-                        or record['source']['source'] != self._browser_source_id(record['binding_digest'])
-                        or record['name'] != call['name'] or record['tool_call_id'] in sources
-                        # Bound to the call as resolved, without the bridge's bookkeeping,
-                        # which the stored record keeps (ADR 0030 order 3, 2026-09-24).
-                        or record['binding_digest'] != self._browser_source_binding(
-                            grant, wrapper['round'], row['request_digest'], self._semantic_call(call),
-                            record['source']['content_digest'])):
-                    raise ProviderDenied('Retained browser provenance binding conflicts.')
-                sources[record['tool_call_id']] = record
-            elif record['type'] == 'tool_result' and (browser_page_result(record['name'], record.get('content'))
-                    or record['tool_call_id'] in sources):
-                from .browser_console import is_browser_refusal
-                if (wrapper['origin'] == 'host-observed' and record['tool_call_id'] not in sources
-                        and is_browser_refusal(record['content'])):
-                    # A host refusal carries no page content, so it has no source;
-                    # a relay result is never shaped as one (_tool_result).
-                    continue
-                source = sources.get(record['tool_call_id'])
-                if (wrapper['origin'] != 'host-observed' or source is None
-                        or source['source']['content_digest'] != hashlib.sha256(
-                            record['content'].encode('utf-8')).hexdigest()):
-                    raise ProviderDenied('Retained browser result has no exact source.')
-
-    @staticmethod
-    def _text_parts(value, limit=16 * 1024):
-        bounded_text(value, ANSWER_LIMIT)
-        parts, current, size = [], [], 0
-        for character in value:
-            width = len(character.encode('utf-8'))
-            if current and size + width > limit:
-                parts.append(''.join(current))
-                current, size = [], 0
-            current.append(character)
-            size += width
-        if current:
-            parts.append(''.join(current))
-        return parts
-
-    def begin_observations(self, channel):
-        """Bind observation storage to trusted admission without disclosing identity."""
-        if self.observations is None:
-            return None
-        grant = self.check(channel)
-        self.observations.admit(grant['generation'], grant['run'], sensor_expected=True)
-        return {
-            'generation': grant['generation'],
-            'run': grant['run'],
-            'next_sequence': self.observations.next_sequence(grant['generation']),
-        }
-
-    def record_observation(self, binding, report):
-        """Add host-bound identity to one identity-free guest report."""
-        if self.observations is None or not isinstance(binding, dict):
-            raise ProviderDenied('Observation channel is unavailable.')
-        value = validate_guest_observation_report(report)
-        batch = {**value, 'generation': binding['generation'], 'run': binding['run']}
-        sequence = self.observations.record(binding['generation'], binding['run'], batch)
-        self._forward_plugin_loads(value['observations'])
-        return sequence
-
-    def _forward_plugin_loads(self, observations):
-        """ADR 0096: the guest's report of which offered plugins loaded, recorded
-        with the turn as guest-declared. It never changes what the host offered or
-        admits, and a report the host cannot record is dropped, not fatal."""
-        loads = []
-        for observation in observations:
-            match = re.fullmatch(r'(loaded|refused) ([a-z0-9][a-z0-9_-]{0,63}) ([0-9]{1,16})', observation['detail']) \
-                if observation['kind'] == 'plugin' else None
-            if match and self._offered_plugins.get(match.group(2)) == int(match.group(3)):
-                loads.append({'name': match.group(2), 'revision': int(match.group(3)), 'outcome': match.group(1)})
-        if loads and callable(self.record_plugin_loads) and self._initial_grant is not None:
-            try:
-                self.record_plugin_loads(self._initial_grant, loads)
-            except (ProviderDenied, OSError, ValueError):
-                pass
-
-    def stop_observations(self, binding, *, final_sequence=None, channel_lost=False,
-                          fence_outcome=None):
-        """Fence the host-bound observation generation at channel teardown."""
-        if self.observations is None:
-            return []
-        if not isinstance(binding, dict):
-            raise ProviderDenied('Observation channel is unavailable.')
-        return self.observations.stop(
-            binding['generation'], final_sequence=final_sequence,
-            channel_lost=channel_lost, fence_outcome=fence_outcome)
-
-    def write_source_snapshot(self, channel, call_id, *, policy_revisions):
-        """Conservative complete inputs for a pending host-observed tool call.
-
-        Host-only evidence API. The write-policy adapter supplies current
-        revisions; this method grants no connector or disclosure permission.
-        """
-        from .model_input_sources import model_input_sources
-        identifier(call_id)
-        if not callable(self.agent_context):
-            raise ProviderDenied('Model input context unavailable.')
-        grant = self.check(channel)
-        records = self._turn_context(grant)['records']
-        calls = [item for item in records if item['record']['type'] == 'tool_call'
-                 and item['record']['id'] == call_id]
-        if (len(calls) != 1 or calls[0]['origin'] != 'host-observed'
-                or not records or calls[0]['round'] != records[-1]['round']
-                or call_id not in {call['id'] for call in self._outstanding(records)}):
-            raise ProviderDenied('Outstanding model tool call unavailable.')
-        result = model_input_sources(self.ledger, self.policy_store, grant,
-            through_round=calls[0]['round'], policy_revisions=policy_revisions)
-        self.check(channel, grant)
-        return result
-
-    def _routing_check(self, records, assembled):
-        """docs/editions.md: the route of the turn checks the provider payload before it is sent. A turn without a
-        route has no check. Application logic inside the broker boundary."""
-        if self.turn_route is not None:
-            self.turn_route.check_payload(self._turn_route_state, records, assembled)
-
-    def _route_state(self, context):
-        """The turn's conversation state for its route, which the route reads from the context, or 'unknown' with
-        no route. This reads no registry."""
-        if self.turn_route is None:
-            return 'unknown'
-        return self.turn_route.round_state(context)
-
-    def _route_refuses_send(self):
-        """ADR 0260 section 9: whether the turn's route refuses an agent message. A turn without a route refuses
-        none, and makes no registry lookup."""
-        if getattr(self, 'turn_route', None) is None:
-            return False
-        from .model_class import model_calls
-        return model_calls().send_refused(self)
-
-    def _with_turn_images(self, grant, context, assembled):
-        """ADR 0141 amendment 2026-10-09: a model that reads images sees the
-        member's attached images with their message, after the alignment review,
-        on every round of the turn. They are read once from the spool and never
-        stored in the transcript; earlier messages' images stay files."""
-        if (self.attachment_images is None or not context.get('attachments')
-                or not getattr(self.profile, 'accepts_images', False)):
-            return assembled
-        if self._turn_images is None:
-            self._turn_images = self.attachment_images(grant)
-        if not self._turn_images:
-            return assembled
-        target = context['prefix']['messages'][-1]['content']
-        messages = assembled['messages']
-        for index in range(len(messages) - 1, -1, -1):
-            message = messages[index]
-            if message.get('role') == 'user' and set(message) == {'role', 'content'} and message['content'] == target:
-                images = [{'media_type': item['media_type'], 'data': item['data']} for item in self._turn_images]
-                return {**assembled, 'messages': [*messages[:index], {**message, 'images': images},
-                                                   *messages[index + 1:]]}
-        return assembled
-
-    def _with_workspace_images(self, grant, records, assembled):
-        """ADR 0238: completed host-observed preparations supply the pixels.
-
-        Pixels enter provider input only; the durable tool result keeps metadata.
-        The selected profile still uses its normal policy/reservation.
-        """
-        from .model_workspace_images import (BrowserVisionImages, WorkspaceImageExecutor, WorkspaceImages,
-                                             VISION_TOOL)
-        from .browser_console import VISION_TOOL as BROWSER_VISION
-        # ADR 0296: browser_vision screenshots reach the next round in the same way.
-        readers: list[WorkspaceImages] = []
-        for name, kind in ((VISION_TOOL, WorkspaceImageExecutor), (BROWSER_VISION, BrowserVisionImages)):
-            entry = (self.host_tools or {}).get(name)
-            executor = getattr(entry.get('execute'), '__self__', None) if entry else None
-            if isinstance(executor, kind):
-                readers.append(executor)
-        if not readers:
-            return assembled
-        if getattr(self.profile, 'accepts_tool_images', False) is not True:
-            raise ProviderDenied('Selected model does not accept workspace images.')
-        images = {}
-        for reader in readers:
-            images.update(reader.images_for(grant, records))
-        if not images:
-            return assembled
-        # The tool message as the model reads it: a host-loop turn wraps a browser result.
-        expected = {message['tool_call_id']: (message['name'], message['content'])
-                    for message in (self._model_message(item['record']) for item in records
-                                    if item.get('origin') == 'host-observed'
-                                    and item.get('record', {}).get('type') == 'tool_result')}
-        messages = []
-        for message in assembled['messages']:
-            call_id = message.get('tool_call_id')
-            if (message.get('role') == 'tool' and call_id in images
-                    and (message.get('name'), message.get('content')) == expected.get(call_id)):
-                if 'images' in message:
-                    raise ProviderDenied('Workspace image input conflicts.')
-                message = {**message, 'images': images[call_id]}
-            messages.append(message)
-        return {**assembled, 'messages': messages}
 
     # --- ADR 0209 phase 2: assistant bot turns ---------------------------------
 
