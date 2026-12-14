@@ -170,28 +170,6 @@ function decodeMoonshineTokens(ids: number[], vocab: string[]): string {
   return utf8Decoder.decode(new Uint8Array(bytes)).trim();
 }
 
-const MODEL_CACHE_NAME = 'dezk-vad-models-v1';
-
-async function fetchCached(url: string, signal: AbortSignal): Promise<Response> {
-  let cache: Cache | null = null;
-  if (typeof caches !== 'undefined') {
-    try {
-      cache = await caches.open(MODEL_CACHE_NAME);
-      const cached = await cache.match(url);
-      if (cached && cached.ok) return cached;
-    } catch {
-      cache = null;
-    }
-  }
-  const response = await fetch(url, {credentials: 'same-origin', signal});
-  if (response.ok && cache) {
-    try {
-      await cache.put(url, response.clone());
-    } catch { /* ignore private-mode or quota errors */ }
-  }
-  return response;
-}
-
 async function initWakeModels(
   baseUrl: string,
   activate = false,
@@ -232,8 +210,8 @@ async function initWakeModels(
         let nextEmb: ort.InferenceSession | null = null;
         try {
           const [melRes, embRes] = await Promise.all([
-            fetchCached(prefix + 'melspectrogram.onnx', controller.signal),
-            fetchCached(prefix + 'embedding_model.onnx', controller.signal),
+            fetch(prefix + 'melspectrogram.onnx', {credentials: 'same-origin', signal: controller.signal}),
+            fetch(prefix + 'embedding_model.onnx', {credentials: 'same-origin', signal: controller.signal}),
           ]);
           if (melRes.ok && embRes.ok) {
             const [melBytes, embBytes] = await Promise.all([melRes.arrayBuffer(), embRes.arrayBuffer()]);
@@ -252,7 +230,7 @@ async function initWakeModels(
       if (loadHeyDezk && owwMel && owwEmb && !owwHeyDezk) {
         let nextClf: ort.InferenceSession | null = null;
         try {
-          const clfRes = await fetchCached(prefix + 'hey_dezk.onnx', controller.signal);
+          const clfRes = await fetch(prefix + 'hey_dezk.onnx', {credentials: 'same-origin', signal: controller.signal});
           if (clfRes.ok) {
             const clfBytes = await clfRes.arrayBuffer();
             nextClf = await ort.InferenceSession.create(new Uint8Array(clfBytes), opts);
@@ -270,9 +248,9 @@ async function initWakeModels(
       let nextDec: ort.InferenceSession | null = null;
       try {
         const [encRes, decRes, vocRes] = await Promise.all([
-          fetchCached(prefix + 'moonshine-tiny-encoder-int8.onnx', controller.signal),
-          fetchCached(prefix + 'moonshine-tiny-decoder-int8.onnx', controller.signal),
-          fetchCached(prefix + 'moonshine-vocab.json', controller.signal),
+          fetch(prefix + 'moonshine-tiny-encoder-int8.onnx', {credentials: 'same-origin', signal: controller.signal}),
+          fetch(prefix + 'moonshine-tiny-decoder-int8.onnx', {credentials: 'same-origin', signal: controller.signal}),
+          fetch(prefix + 'moonshine-vocab.json', {credentials: 'same-origin', signal: controller.signal}),
         ]);
         if (!encRes.ok || !decRes.ok || !vocRes.ok) return;
         const [encBytes, decBytes, vocabJson] = await Promise.all([
@@ -799,7 +777,7 @@ async function initSession(baseUrl: string) {
       mjs: prefix + 'ort-wasm-simd-threaded.mjs',
       wasm: prefix + 'ort-wasm-simd-threaded.wasm',
     };
-    const response = await fetchCached(prefix + 'silero_vad_v5.onnx', controller.signal);
+    const response = await fetch(prefix + 'silero_vad_v5.onnx', {credentials: 'same-origin', signal: controller.signal});
     if (!response.ok) throw new Error(`Model HTTP ${response.status}`);
     const modelBytes = new Uint8Array(await response.arrayBuffer());
     session = await ort.InferenceSession.create(modelBytes, {
