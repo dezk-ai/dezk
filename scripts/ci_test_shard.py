@@ -15,7 +15,14 @@ import sys
 import unittest
 
 
-def _collect_module_counts(suite):
+# Modules whose test classes are slow enough to schedule across separate shards
+# (and separate PostgreSQL containers) rather than grouping into one shard.
+SPLIT_BY_CLASS_MODULES = frozenset({
+    'control_plane.test_compatible_squash',
+})
+
+
+def _collect_target_counts(suite):
     counts = collections.Counter()
     failed = []
 
@@ -27,7 +34,12 @@ def _collect_module_counts(suite):
         if node.__class__.__name__ == '_FailedTest':
             failed.append(node.id())
             return
-        counts[node.__class__.__module__] += 1
+        module = node.__class__.__module__
+        if module in SPLIT_BY_CLASS_MODULES:
+            target = f'{module}.{node.__class__.__qualname__}'
+        else:
+            target = module
+        counts[target] += 1
 
     walk(suite)
     if failed:
@@ -35,25 +47,27 @@ def _collect_module_counts(suite):
     return counts
 
 
-# Modules whose wall-clock cost far exceeds their raw test count (e.g., full
+# Targets whose wall-clock cost far exceeds their raw test count (e.g., full
 # PostgreSQL migration replay tests). Weighted so LPT bin-packing keeps shard
 # durations balanced.
-HEAVY_MODULE_WEIGHTS = {
-    'control_plane.test_compatible_squash': 450,
+HEAVY_TARGET_WEIGHTS = {
+    'control_plane.test_compatible_squash.CompatibleSquashHistoricalTests': 500,
+    'control_plane.test_compatible_squash.CompatibleSquashUpgradeTests': 500,
+    'control_plane.test_compatible_squash.CompatibleSquashFreshTests': 450,
 }
 
 
 def partition_modules(counts, total):
-    """Assign modules to `total` shards via deterministic LPT bin-packing."""
+    """Assign test targets to `total` shards via deterministic LPT bin-packing."""
     if total < 1:
         raise ValueError('total shards must be >= 1')
     shards = [[] for _ in range(total)]
     loads = [0] * total
-    weighted = {m: max(c, HEAVY_MODULE_WEIGHTS.get(m, 0)) for m, c in counts.items()}
-    # Place heaviest modules first; break ties alphabetically for determinism.
-    for module, weight in sorted(weighted.items(), key=lambda item: (-item[1], item[0])):
+    weighted = {m: max(c, HEAVY_TARGET_WEIGHTS.get(m, 0)) for m, c in counts.items()}
+    # Place heaviest targets first; break ties alphabetically for determinism.
+    for target, weight in sorted(weighted.items(), key=lambda item: (-item[1], item[0])):
         idx = min(range(total), key=lambda i: (loads[i], i))
-        shards[idx].append(module)
+        shards[idx].append(target)
         loads[idx] += weight
     return [sorted(shard) for shard in shards]
 
@@ -75,10 +89,10 @@ def main(argv=None):
     import django
     django.setup()
     suite = unittest.defaultTestLoader.discover(repo_root, top_level_dir=repo_root)
-    counts = _collect_module_counts(suite)
+    counts = _collect_target_counts(suite)
     shards = partition_modules(counts, total)
-    for module in shards[shard - 1]:
-        print(module)
+    for target in shards[shard - 1]:
+        print(target)
     return 0
 
 

@@ -57,12 +57,12 @@ jobs:
           done
 
   application-shard:
-    name: Application shard ${{ matrix.shard }}/4
+    name: Application shard ${{ matrix.shard }}/6
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     defaults:
       run:
         shell: bash
@@ -86,6 +86,8 @@ jobs:
       DEZK_DB_HOST: postgres
       DEZK_DB_PORT: '5432'
       DEZK_TEST_POSTGRESQL_BIN: /usr/lib/postgresql/18/bin
+      PIP_CACHE_DIR: /tmp/ci-cache/pip
+      npm_config_cache: /tmp/ci-cache/npm
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -94,11 +96,19 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /tmp/ci-cache/pip
+            /tmp/ci-cache/npm
+          key: app-deps-py314-node22-${{ hashFiles('pyproject.toml', 'frontend/package-lock.json') }}
+          restore-keys: |
+            app-deps-py314-node22-
       - name: Prepare frontend and verify licences
         run: |
           npm --prefix frontend ci --no-audit --no-fund
           npm --prefix frontend run build
-          if [ "${{ matrix.shard }}" = "1" ]; then
+          if [ "${{ matrix.shard }}" = "6" ]; then
             python3 scripts/licence_check.py --npm frontend
             python3 -m pip wheel --quiet --wheel-dir wheels '.[web-server]'
             python3 scripts/licence_check.py --wheels wheels
@@ -107,7 +117,7 @@ jobs:
             done
             python3 scripts/check_open_strings.py
           fi
-      - name: Prepare PostgreSQL and run shard ${{ matrix.shard }}/4
+      - name: Prepare PostgreSQL and run shard ${{ matrix.shard }}/6
         run: |
           export DEZK_TEST_POSTGRESQL_CA="$PWD/.ci-postgresql/ca.crt"
           apt-get update --quiet=2
@@ -115,22 +125,23 @@ jobs:
           /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           apt-get install --quiet=2 --yes --no-install-recommends postgresql-client-18
           useradd --create-home --shell /bin/bash ci
-          chown -R ci:ci "$PWD"
+          mkdir -p /tmp/ci-cache/pip
+          chown -R ci:ci "$PWD" /tmp/ci-cache/pip
           runuser -u ci -- python3 -m venv .venv
-          runuser -u ci -- .venv/bin/pip install --quiet -e '.[document-test,web-server]'
+          runuser -u ci -- env PIP_CACHE_DIR="$PIP_CACHE_DIR" .venv/bin/pip install --quiet -e '.[document-test,web-server]'
           runuser -u ci -- .venv/bin/python scripts/ci_postgresql_tls.py
           socat TCP4-LISTEN:5432,bind=127.0.0.1,reuseaddr,fork,nodelay TCP4:postgres:5432,nodelay &
           bridge=$!
           trap 'kill "$bridge" 2>/dev/null || true' EXIT
           timeout 10 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/5432) 2>/dev/null; do sleep 0.1; done'
-          if [ "${{ matrix.shard }}" = "1" ]; then
+          if [ "${{ matrix.shard }}" = "6" ]; then
             runuser -u ci -- .venv/bin/python manage.py makemigrations --check --dry-run
           fi
           runuser -u ci -- mkdir -p test-logs
-          runuser -u ci -- .venv/bin/python scripts/ci_test_shard.py "${{ matrix.shard }}" 4 > shard-modules.txt
+          runuser -u ci -- .venv/bin/python scripts/ci_test_shard.py "${{ matrix.shard }}" 6 > shard-modules.txt
           test -s shard-modules.txt
           mapfile -t shard_modules < shard-modules.txt
-          echo "Running ${#shard_modules[@]} test modules on shard ${{ matrix.shard }}/4"
+          echo "Running ${#shard_modules[@]} test modules on shard ${{ matrix.shard }}/6"
           set -o pipefail
           runuser -u ci -- .venv/bin/python manage.py test --noinput --parallel 4 --durations 0 "${shard_modules[@]}" 2>&1 | tee "test-logs/open-tests-shard-${{ matrix.shard }}.log"
       - name: Upload shard test log
@@ -175,15 +186,15 @@ jobs:
           python3 scripts/check_test_budget.py test-logs
       - name: All application shards passed
         if: github.event_name != 'pull_request'
-        run: echo "All 4 application test shards passed."
+        run: echo "All 6 application test shards passed."
 
   browser-shard:
-    name: Browser tests shard ${{ matrix.shard }}/3
+    name: Browser tests shard ${{ matrix.shard }}/4
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         shell: bash
@@ -191,11 +202,22 @@ jobs:
       image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:47b510dd9230bf0b9bfc9b20102241e577ea7a99334ab4c3ca19f19770e9b8ea
       # Firefox requires the process user to own the home directory that GitHub mounts.
       options: --user 1001
+    env:
+      UV_CACHE_DIR: /tmp/ci-cache/uv
+      npm_config_cache: /tmp/ci-cache/npm
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Prepare frontend and run browser tests shard ${{ matrix.shard }}/3
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /tmp/ci-cache/uv
+            /tmp/ci-cache/npm
+          key: browser-deps-py314-node22-${{ hashFiles('pyproject.toml', 'frontend/package-lock.json') }}
+          restore-keys: |
+            browser-deps-py314-node22-
+      - name: Prepare frontend and run browser tests shard ${{ matrix.shard }}/4
         run: |
           uv_dir=$(mktemp -d)
           trap 'rm -rf "$uv_dir"' EXIT
@@ -208,7 +230,7 @@ jobs:
           npm --prefix frontend ci --no-audit --no-fund
           npm --prefix frontend run build
           cd frontend
-          npx playwright test --workers=2 --shard=${{ matrix.shard }}/3
+          npx playwright test --workers=2 --shard=${{ matrix.shard }}/4
 
   browser:
     name: Browser tests
