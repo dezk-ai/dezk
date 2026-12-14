@@ -681,193 +681,256 @@ def _announcement(value, *, required):
     return changes
 
 
+def _changes_announcement_reason(value):
+    value = _object(value, ('reason',), field='changes')
+    return {'reason': _prose(value['reason'], 'reason', ANNOUNCEMENT_REASON)}
+
+
+def _changes_revoke_invitation(value):
+    _object(value, (), field='changes')
+    return {}
+
+
+def _changes_invite_members(value):
+    value = _object(value, ('emails',), field='changes')
+    emails = _list(value['emails'], 'emails', 20, 1)
+    emails = _distinct([_email(email) for email in emails], 'emails')
+    return {'emails': sorted(emails)}
+
+
+def _changes_group_models(value):
+    value = _object(value, ('allowed_models', 'default_model'), field='changes')
+    allowed = value['allowed_models']
+    default = value['default_model']
+    if allowed is None:
+        # Null returns the group to the company catalog (ADR 0083).
+        if default != '':
+            _text(default, _MODEL_KEY, 'default_model')
+        return {'allowed_models': None, 'default_model': default}
+    allowed = _distinct([_text(key, _MODEL_KEY, 'allowed_models')
+                         for key in _list(allowed, 'allowed_models', 32)], 'allowed_models')
+    if default != '' and _text(default, _MODEL_KEY, 'default_model') not in allowed:
+        raise _invalid('default_model', R.CONFLICT)
+    return {'allowed_models': sorted(allowed), 'default_model': default}
+
+
+def _changes_member_status(value):
+    value = _object(value, ('status',), field='changes')
+    return {'status': _choice(value['status'], ('suspended', 'active'), 'status')}
+
+
+def _changes_member_roles(value):
+    value = _object(value, ('roles',), field='changes')
+    # Ownership stays in its own workflow; it is not a role this command names.
+    roles = _list(value['roles'], 'roles', len(ROLES), 1)
+    roles = _distinct([_choice(role, ROLES, 'roles') for role in roles], 'roles')
+    return {'roles': sorted(roles)}
+
+
+def _changes_save_group(value):
+    value = _object(value, ('name',), ('add', 'remove'), 'changes')
+    name = _prose(value['name'], 'name', 10_000)
+    if len(name) > 200:
+        raise _invalid('name', R.TOO_LONG)
+    if not name.isprintable():
+        raise _invalid('name', R.BAD_FORMAT)
+    lists = {field: sorted({_text(item, _UUID, field) for item in _list(value.get(field, []), field, 500)})
+             for field in ('add', 'remove')}
+    if set(lists['add']) & set(lists['remove']):
+        raise _invalid('remove', R.CONFLICT)
+    return {'name': name, **lists}
+
+
+def _changes_access_toggle(value):
+    value = _object(value, (), ('enabled', 'audience'), 'changes')
+    if not value:
+        raise _invalid('enabled', R.MISSING)
+    changes = {}
+    if 'enabled' in value:
+        if type(value['enabled']) is not bool:
+            raise _invalid('enabled', R.WRONG_TYPE)
+        changes['enabled'] = value['enabled']
+    if 'audience' in value:
+        changes['audience'] = _audience(value['audience'])
+    return changes
+
+
+def _changes_network_addresses(value):
+    from .address_policy import parse_ipv4_tcp_rules, _key
+    from django.core.exceptions import ValidationError
+    value = _object(value, (), ('add', 'remove'), 'changes')
+    lists = {}
+    for field in ('add', 'remove'):
+        items = _list(value.get(field, []), field, 100)
+        if any(type(item) is not dict or type(item.get('cidr')) is not str
+               or type(item.get('protocol')) is not str for item in items):
+            raise _invalid(field, R.WRONG_TYPE)
+        try:
+            lists[field] = parse_ipv4_tcp_rules(json.dumps(items), 'Address grants')
+        except (ValidationError, TypeError, ValueError):
+            raise _invalid(field, R.BAD_FORMAT) from None
+    if not any(lists.values()):
+        raise _invalid('add', R.MISSING)
+    if {_key(r) for r in lists['add']} & {_key(r) for r in lists['remove']}:
+        raise _invalid('remove', R.CONFLICT)
+    return lists
+
+
+def _changes_connector_tools(value):
+    from workspaces.mcp_tools import EFFECT_CLASSES, TOOL_NAME
+    value = _object(value, ('operations', 'effects'), field='changes')
+    operations = _distinct([_text(op, TOOL_NAME, 'operations')
+                            for op in _list(value['operations'], 'operations', 256)], 'operations')
+    effects = value['effects']
+    if type(effects) is not dict:
+        raise _invalid('effects', R.WRONG_TYPE)
+    if set(effects) != set(operations):
+        raise _invalid('effects', R.CONFLICT)
+    for effect in effects.values():
+        _choice(effect, EFFECT_CLASSES, 'effects')
+    return {'operations': sorted(operations), 'effects': dict(sorted(effects.items()))}
+
+
+def _changes_register_connector(value):
+    from workspaces.connector_endpoint_registry import EndpointInvalid, normalized_label, normalized_origin
+    value = _object(value, ('label', 'origin'), ('path', 'credential_mode', 'audience'), 'changes')
+    try:
+        # A private server stays on the Admin page, so this path takes HTTPS only.
+        changes = {'label': normalized_label(value['label'])}
+    except EndpointInvalid:
+        raise _invalid('label', R.BAD_FORMAT) from None
+    try:
+        changes['origin'] = normalized_origin(value['origin'])
+    except EndpointInvalid:
+        raise _invalid('origin', R.BAD_FORMAT) from None
+    path = value.get('path', '')
+    if type(path) is not str or len(path) > 253:
+        raise _invalid('path', R.BAD_FORMAT)
+    return {**changes, 'path': path.strip(),
+            'credential_mode': _choice(value.get('credential_mode', 'per-user'), ('per-user', 'none'), 'credential_mode'),
+            'audience': _audience(value.get('audience', 'everyone'))}
+
+
+def _changes_discover_connector_tools(value):
+    return _object(value, (), (), 'changes')
+
+
+def _changes_network_hosts(value):
+    value = _object(value, ('list',), ('add', 'remove'), 'changes')
+    _choice(value['list'], NETWORK_LISTS, 'list')
+    lists = {field: sorted({_text(item.lower() if type(item) is str else item, _HOST, field)
+                            for item in _list(value.get(field, []), field, 100)})
+             for field in ('add', 'remove')}
+    if not (lists['add'] or lists['remove']):
+        raise _invalid('add', R.MISSING)
+    if set(lists['add']) & set(lists['remove']):
+        raise _invalid('remove', R.CONFLICT)
+    return {'list': value['list'], **lists}
+
+
+def _changes_skill_state(value):
+    value = _object(value, ('state', 'reason'), field='changes')
+    state = _choice(value['state'], ('published', 'retired'), 'state')
+    return {'state': state, 'reason': _prose(value['reason'], 'reason', 500)}
+
+
+def _changes_model_rate(value):
+    value = _object(value, ('model', 'rates', 'reason'), field='changes')
+    rates = value['rates']
+    if rates is not None:
+        rates = _object(rates, RATE_FIELDS, field='rates')
+        rates = {field: _int(rates[field], field, 0, MAX_RATE) for field in RATE_FIELDS}
+    return {'model': _text(value['model'], _MODEL_KEY, 'model'), 'rates': rates,
+            'reason': _prose(value['reason'], 'reason', 500)}
+
+
+def _changes_add_model(value):
+    value = _object(value, ('provider', 'model', 'name', 'context_tokens', 'max_output_tokens'), field='changes')
+    name = _prose(value['name'], 'name', 64)
+    if not name.isprintable():
+        raise _invalid('name', R.BAD_FORMAT)
+    from workspaces.model_endpoint import CONTEXT_TOKENS, OUTPUT_TOKENS
+    # A model's published limits can be larger than the platform uses. As the Models page does,
+    # a larger value is lowered to the platform limit, never refused.
+    context = _int(_at_most(value['context_tokens'], CONTEXT_TOKENS[1]), 'context_tokens', *CONTEXT_TOKENS)
+    output = _int(_at_most(value['max_output_tokens'], OUTPUT_TOKENS[1]), 'max_output_tokens', *OUTPUT_TOKENS)
+    if output >= context:
+        raise _invalid('max_output_tokens', R.CONFLICT)
+    return {'provider': _choice(value['provider'], MODEL_PROVIDERS, 'provider'),
+            'model': _text(value['model'], _MODEL_KEY, 'model'), 'name': name.strip(),
+            'context_tokens': context, 'max_output_tokens': output}
+
+
+def _changes_model_tuning(value):
+    from workspaces.model_endpoint import EFFORTS, OUTPUT_TOKENS
+    value = _object(value, (), ('strict_tool_rules', 'check_ending', 'cache_warmup', 'reads_images',
+                                'skill_list', 'effort', 'max_output_tokens'), 'changes')
+    if not value:
+        raise _invalid('strict_tool_rules', R.MISSING)
+    changes = {}
+    for field in ('strict_tool_rules', 'check_ending', 'cache_warmup', 'reads_images'):
+        if field in value:
+            if type(value[field]) is not bool:
+                raise _invalid(field, R.WRONG_TYPE)
+            changes[field] = value[field]
+    if 'skill_list' in value:
+        changes['skill_list'] = _choice(value['skill_list'], ('described', 'matches'), 'skill_list')
+    if 'effort' in value:
+        changes['effort'] = _choice(value['effort'], ('', *EFFORTS), 'effort')
+    if 'max_output_tokens' in value:
+        changes['max_output_tokens'] = _int(value['max_output_tokens'], 'max_output_tokens', *OUTPUT_TOKENS)
+    return changes
+
+
+def _changes_company_model(value):
+    value = _object(value, ('transport',), ('local_model', 'endpoint'), 'changes')
+    transport = _choice(value['transport'], TRANSPORTS, 'transport')
+    local = value.get('local_model', '')
+    endpoint = value.get('endpoint')
+    if (transport == 'local') != (local != ''):
+        raise _invalid('local_model', R.CONFLICT)
+    if (transport == 'endpoint') != (endpoint is not None):
+        raise _invalid('endpoint', R.MISSING if endpoint is None else R.CONFLICT)
+    if local != '':
+        _text(local, _MODEL_KEY, 'local_model')
+    if endpoint is not None:
+        _text(endpoint, _UUID, 'endpoint')
+    return {'transport': transport, 'local_model': local, 'endpoint': endpoint}
+
+
+_CHANGES_HANDLERS = {
+    Action.CREATE_ANNOUNCEMENT: lambda value: _announcement(value, required=True),
+    Action.EDIT_ANNOUNCEMENT: lambda value: _announcement(value, required=False),
+    Action.CANCEL_ANNOUNCEMENT: _changes_announcement_reason,
+    Action.END_ANNOUNCEMENT: _changes_announcement_reason,
+    Action.REVOKE_INVITATION: _changes_revoke_invitation,
+    Action.INVITE_MEMBERS: _changes_invite_members,
+    Action.SET_GROUP_MODELS: _changes_group_models,
+    Action.SET_MEMBER_STATUS: _changes_member_status,
+    Action.SET_MEMBER_ROLES: _changes_member_roles,
+    Action.SAVE_GROUP: _changes_save_group,
+    Action.SET_CONNECTOR: _changes_access_toggle,
+    Action.SET_PLUGIN: _changes_access_toggle,
+    Action.SET_NETWORK_ADDRESSES: _changes_network_addresses,
+    Action.SET_CONNECTOR_TOOLS: _changes_connector_tools,
+    Action.REGISTER_CONNECTOR: _changes_register_connector,
+    Action.DISCOVER_CONNECTOR_TOOLS: _changes_discover_connector_tools,
+    Action.SET_NETWORK_HOSTS: _changes_network_hosts,
+    Action.SET_SKILL_STATE: _changes_skill_state,
+    Action.SET_MODEL_RATE: _changes_model_rate,
+    Action.ADD_MODEL: _changes_add_model,
+    Action.APPLY_MODEL_TUNING: _changes_model_tuning,
+    Action.SET_COMPANY_MODEL: _changes_company_model,
+}
+
+
 def _changes(action, value):
     if action not in _OPEN_ACTIONS:
         return _kinds(action).changes(action, value)
-    if action in (Action.CREATE_ANNOUNCEMENT, Action.EDIT_ANNOUNCEMENT):
-        return _announcement(value, required=action is Action.CREATE_ANNOUNCEMENT)
-    if action in (Action.CANCEL_ANNOUNCEMENT, Action.END_ANNOUNCEMENT):
-        value = _object(value, ('reason',), field='changes')
-        return {'reason': _prose(value['reason'], 'reason', ANNOUNCEMENT_REASON)}
-    if action is Action.REVOKE_INVITATION:
-        _object(value, (), field='changes')
-        return {}
-    if action is Action.INVITE_MEMBERS:
-        value = _object(value, ('emails',), field='changes')
-        emails = _list(value['emails'], 'emails', 20, 1)
-        emails = _distinct([_email(email) for email in emails], 'emails')
-        return {'emails': sorted(emails)}
-    if action is Action.SET_GROUP_MODELS:
-        value = _object(value, ('allowed_models', 'default_model'), field='changes')
-        allowed = value['allowed_models']
-        default = value['default_model']
-        if allowed is None:
-            # Null returns the group to the company catalog (ADR 0083).
-            if default != '':
-                _text(default, _MODEL_KEY, 'default_model')
-            return {'allowed_models': None, 'default_model': default}
-        allowed = _distinct([_text(key, _MODEL_KEY, 'allowed_models')
-                             for key in _list(allowed, 'allowed_models', 32)], 'allowed_models')
-        if default != '' and _text(default, _MODEL_KEY, 'default_model') not in allowed:
-            raise _invalid('default_model', R.CONFLICT)
-        return {'allowed_models': sorted(allowed), 'default_model': default}
-    if action is Action.SET_MEMBER_STATUS:
-        value = _object(value, ('status',), field='changes')
-        return {'status': _choice(value['status'], ('suspended', 'active'), 'status')}
-    if action is Action.SET_MEMBER_ROLES:
-        value = _object(value, ('roles',), field='changes')
-        # Ownership stays in its own workflow; it is not a role this command names.
-        roles = _list(value['roles'], 'roles', len(ROLES), 1)
-        roles = _distinct([_choice(role, ROLES, 'roles') for role in roles], 'roles')
-        return {'roles': sorted(roles)}
-    if action is Action.SAVE_GROUP:
-        value = _object(value, ('name',), ('add', 'remove'), 'changes')
-        name = _prose(value['name'], 'name', 10_000)
-        if len(name) > 200:
-            raise _invalid('name', R.TOO_LONG)
-        if not name.isprintable():
-            raise _invalid('name', R.BAD_FORMAT)
-        lists = {field: sorted({_text(item, _UUID, field) for item in _list(value.get(field, []), field, 500)})
-                 for field in ('add', 'remove')}
-        if set(lists['add']) & set(lists['remove']):
-            raise _invalid('remove', R.CONFLICT)
-        return {'name': name, **lists}
-    if action in (Action.SET_CONNECTOR, Action.SET_PLUGIN):
-        value = _object(value, (), ('enabled', 'audience'), 'changes')
-        if not value:
-            raise _invalid('enabled', R.MISSING)
-        changes = {}
-        if 'enabled' in value:
-            if type(value['enabled']) is not bool:
-                raise _invalid('enabled', R.WRONG_TYPE)
-            changes['enabled'] = value['enabled']
-        if 'audience' in value:
-            changes['audience'] = _audience(value['audience'])
-        return changes
-    if action is Action.SET_NETWORK_ADDRESSES:
-        from .address_policy import parse_ipv4_tcp_rules, _key
-        from django.core.exceptions import ValidationError
-        value = _object(value, (), ('add', 'remove'), 'changes')
-        lists = {}
-        for field in ('add', 'remove'):
-            items = _list(value.get(field, []), field, 100)
-            if any(type(item) is not dict or type(item.get('cidr')) is not str
-                   or type(item.get('protocol')) is not str for item in items):
-                raise _invalid(field, R.WRONG_TYPE)
-            try:
-                lists[field] = parse_ipv4_tcp_rules(json.dumps(items), 'Address grants')
-            except (ValidationError, TypeError, ValueError):
-                raise _invalid(field, R.BAD_FORMAT) from None
-        if not any(lists.values()):
-            raise _invalid('add', R.MISSING)
-        if {_key(r) for r in lists['add']} & {_key(r) for r in lists['remove']}:
-            raise _invalid('remove', R.CONFLICT)
-        return lists
-    if action is Action.SET_CONNECTOR_TOOLS:
-        from workspaces.mcp_tools import EFFECT_CLASSES, TOOL_NAME
-        value = _object(value, ('operations', 'effects'), field='changes')
-        operations = _distinct([_text(op, TOOL_NAME, 'operations')
-                                for op in _list(value['operations'], 'operations', 256)], 'operations')
-        effects = value['effects']
-        if type(effects) is not dict:
-            raise _invalid('effects', R.WRONG_TYPE)
-        if set(effects) != set(operations):
-            raise _invalid('effects', R.CONFLICT)
-        for effect in effects.values():
-            _choice(effect, EFFECT_CLASSES, 'effects')
-        return {'operations': sorted(operations), 'effects': dict(sorted(effects.items()))}
-    if action is Action.REGISTER_CONNECTOR:
-        from workspaces.connector_endpoint_registry import EndpointInvalid, normalized_label, normalized_origin
-        value = _object(value, ('label', 'origin'), ('path', 'credential_mode', 'audience'), 'changes')
-        try:
-            # A private server stays on the Admin page, so this path takes HTTPS only.
-            changes = {'label': normalized_label(value['label'])}
-        except EndpointInvalid:
-            raise _invalid('label', R.BAD_FORMAT) from None
-        try:
-            changes['origin'] = normalized_origin(value['origin'])
-        except EndpointInvalid:
-            raise _invalid('origin', R.BAD_FORMAT) from None
-        path = value.get('path', '')
-        if type(path) is not str or len(path) > 253:
-            raise _invalid('path', R.BAD_FORMAT)
-        return {**changes, 'path': path.strip(),
-                'credential_mode': _choice(value.get('credential_mode', 'per-user'), ('per-user', 'none'), 'credential_mode'),
-                'audience': _audience(value.get('audience', 'everyone'))}
-    if action is Action.DISCOVER_CONNECTOR_TOOLS:
-        return _object(value, (), (), 'changes')
-    if action is Action.SET_NETWORK_HOSTS:
-        value = _object(value, ('list',), ('add', 'remove'), 'changes')
-        _choice(value['list'], NETWORK_LISTS, 'list')
-        lists = {field: sorted({_text(item.lower() if type(item) is str else item, _HOST, field)
-                                for item in _list(value.get(field, []), field, 100)})
-                 for field in ('add', 'remove')}
-        if not (lists['add'] or lists['remove']):
-            raise _invalid('add', R.MISSING)
-        if set(lists['add']) & set(lists['remove']):
-            raise _invalid('remove', R.CONFLICT)
-        return {'list': value['list'], **lists}
-    if action is Action.SET_SKILL_STATE:
-        value = _object(value, ('state', 'reason'), field='changes')
-        state = _choice(value['state'], ('published', 'retired'), 'state')
-        return {'state': state, 'reason': _prose(value['reason'], 'reason', 500)}
-    if action is Action.SET_MODEL_RATE:
-        value = _object(value, ('model', 'rates', 'reason'), field='changes')
-        rates = value['rates']
-        if rates is not None:
-            rates = _object(rates, RATE_FIELDS, field='rates')
-            rates = {field: _int(rates[field], field, 0, MAX_RATE) for field in RATE_FIELDS}
-        return {'model': _text(value['model'], _MODEL_KEY, 'model'), 'rates': rates,
-                'reason': _prose(value['reason'], 'reason', 500)}
-    if action is Action.ADD_MODEL:
-        value = _object(value, ('provider', 'model', 'name', 'context_tokens', 'max_output_tokens'), field='changes')
-        name = _prose(value['name'], 'name', 64)
-        if not name.isprintable():
-            raise _invalid('name', R.BAD_FORMAT)
-        from workspaces.model_endpoint import CONTEXT_TOKENS, OUTPUT_TOKENS
-        # A model's published limits can be larger than the platform uses. As the Models page does,
-        # a larger value is lowered to the platform limit, never refused.
-        context = _int(_at_most(value['context_tokens'], CONTEXT_TOKENS[1]), 'context_tokens', *CONTEXT_TOKENS)
-        output = _int(_at_most(value['max_output_tokens'], OUTPUT_TOKENS[1]), 'max_output_tokens', *OUTPUT_TOKENS)
-        if output >= context:
-            raise _invalid('max_output_tokens', R.CONFLICT)
-        return {'provider': _choice(value['provider'], MODEL_PROVIDERS, 'provider'),
-                'model': _text(value['model'], _MODEL_KEY, 'model'), 'name': name.strip(),
-                'context_tokens': context, 'max_output_tokens': output}
-    if action is Action.APPLY_MODEL_TUNING:
-        from workspaces.model_endpoint import EFFORTS, OUTPUT_TOKENS
-        value = _object(value, (), ('strict_tool_rules', 'check_ending', 'cache_warmup', 'reads_images',
-                                    'skill_list', 'effort', 'max_output_tokens'), 'changes')
-        if not value:
-            raise _invalid('strict_tool_rules', R.MISSING)
-        changes = {}
-        for field in ('strict_tool_rules', 'check_ending', 'cache_warmup', 'reads_images'):
-            if field in value:
-                if type(value[field]) is not bool:
-                    raise _invalid(field, R.WRONG_TYPE)
-                changes[field] = value[field]
-        if 'skill_list' in value:
-            changes['skill_list'] = _choice(value['skill_list'], ('described', 'matches'), 'skill_list')
-        if 'effort' in value:
-            changes['effort'] = _choice(value['effort'], ('', *EFFORTS), 'effort')
-        if 'max_output_tokens' in value:
-            changes['max_output_tokens'] = _int(value['max_output_tokens'], 'max_output_tokens', *OUTPUT_TOKENS)
-        return changes
-    if action is Action.SET_COMPANY_MODEL:
-        value = _object(value, ('transport',), ('local_model', 'endpoint'), 'changes')
-        transport = _choice(value['transport'], TRANSPORTS, 'transport')
-        local = value.get('local_model', '')
-        endpoint = value.get('endpoint')
-        if (transport == 'local') != (local != ''):
-            raise _invalid('local_model', R.CONFLICT)
-        if (transport == 'endpoint') != (endpoint is not None):
-            raise _invalid('endpoint', R.MISSING if endpoint is None else R.CONFLICT)
-        if local != '':
-            _text(local, _MODEL_KEY, 'local_model')
-        if endpoint is not None:
-            _text(endpoint, _UUID, 'endpoint')
-        return {'transport': transport, 'local_model': local, 'endpoint': endpoint}
-    raise AdminCommandError(Failure.UNKNOWN_OPERATION)
+    handler = _CHANGES_HANDLERS.get(action)
+    if handler is None:
+        raise AdminCommandError(Failure.UNKNOWN_OPERATION)
+    return handler(value)
 
 
 @dataclass(frozen=True)

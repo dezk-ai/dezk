@@ -518,238 +518,319 @@ def expected_price_revision(current, call):
 _expected_price = expected_price_revision
 
 
+def _bind_invite_members(member, call, now):
+    emails = call.arguments['changes']['emails']
+    state = _invitation_state(member.organization.pk, emails, now)
+    return state, {'before': {}, 'after': {'invite': emails, 'role': 'Member',
+                                            'expires_hours': INVITATION_HOURS},
+                   'consequence': 'Each address receives a one-time sign-in invitation as an ordinary member.'}
+
+
+def _bind_announcement(member, call, now):
+    from .admin_announcements import bind
+    return bind(member, call, now)
+
+
+def _bind_revoke_invitation(member, call, now):
+    row = _pending_invitations(member.organization.pk, now).filter(pk=call.arguments['target']).first()
+    if row is None:
+        raise AdminCommandError(Failure.NOT_FOUND)
+    return digest({'invitation': str(row.pk), 'expires_at': row.expires_at.isoformat()}), {
+        'target': {'name': row.email}, 'before': {'state': 'pending'}, 'after': {'state': 'revoked'},
+        'consequence': 'The sign-in link stops working at once. Invite them again to give them a new link.'}
+
+
+def _bind_group_models(member, call, now):
+    organization = member.organization
+    changes = call.arguments['changes']
+    team = _team(organization.pk, call.arguments['target'])
+    current = _group_models(team)
+    _expected(current['revision'], call)
+    labels = _model_labels(organization)
+    if not set(changes['allowed_models'] or ()) <= set(labels) or (
+            changes['default_model'] and changes['default_model'] not in labels):
+        raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'Choose current company models.')
+
+    def named(models):
+        return {'allowed_models': None if models['allowed_models'] is None
+                else [labels.get(key, key) for key in models['allowed_models']],
+                'default_model': labels.get(models['default_model'], models['default_model'])}
+
+    return digest({'group': str(team.pk), 'revision': current['revision']}), {
+        'target': {'group': str(team.pk), 'name': team.name},
+        'before': named(current), 'after': named(changes),
+        'warning': ('Members of this group will be able to use no model.' if changes['allowed_models'] == [] else ''),
+        'consequence': ("Within a few minutes, this group follows the company's model list."
+                        if changes['allowed_models'] is None
+                        else "Within a few minutes, agents of this group's members may use only the allowed models.")}
+
+
+def _bind_member_change(member, call, now):
+    from .member_status import checked_target
+    action = Action(call.arguments['action'])
+    changes = call.arguments['changes']
+    try:
+        # set_roles refuses only a change that drops the last owner or security
+        # administrator, so a role proposal does not apply the status rule's blanket protection.
+        target = checked_target(member, call.arguments['target'],
+                                protect_last=action is Action.SET_MEMBER_STATUS)
+    except (ValueError, Membership.DoesNotExist):
+        raise AdminCommandError(Failure.NOT_FOUND) from None
+    except ValidationError as error:
+        raise AdminCommandError(Failure.NOT_PERMITTED, error.messages[0]) from None
+    name = display_name(target.user)
+    if action is Action.SET_MEMBER_STATUS:
+        return digest({'member': str(target.pk), 'status': target.status, 'roles': target.role_revision}), {
+            'target': {'subject': str(target.pk), 'name': name},
+            'before': {'status': target.status}, 'after': {'status': changes['status']},
+            'warning': ('Suspending signs them out within a few minutes and removes their agents '
+                        'from every room.' if changes['status'] == 'suspended' else ''),
+            'consequence': 'Their records are kept.'}
+    _expected(target.role_revision, call)
+    return digest({'member': str(target.pk), 'roles': target.role_revision}), {
+        'target': {'subject': str(target.pk), 'name': name},
+        'before': {'roles': sorted(target.assigned_roles)}, 'after': {'roles': changes['roles']},
+        'warning': 'Roles decide what this person can see and change in the company.',
+        'consequence': 'Access changes take effect within a few minutes.'}
+
+
+def _bind_save_group(member, call, now):
+    organization = member.organization
+    changes = call.arguments['changes']
+    target = call.arguments.get('target')
+    if target is None:
+        _expected(None, call)
+        current_ids, team, name_before = [], None, ''
+    else:
+        team = _team(organization.pk, target)
+        _expected(team.revision, call)
+        current_ids = [item['subject'] for item in _group_members(team)]
+        name_before = team.name
+    # Only an active member can be added; any current member, suspended too, can be removed.
+    added = {str(pk) for pk in _visible_members(organization.pk).filter(
+        pk__in=changes['add'], status=Membership.Status.ACTIVE).values_list('pk', flat=True)}
+    if added != set(changes['add']) or not set(changes['remove']) <= set(current_ids):
+        raise AdminCommandError(Failure.NOT_FOUND)
+    after_ids = sorted((set(current_ids) | set(changes['add'])) - set(changes['remove']))
+    if after_ids != sorted(current_ids) and not member.has_capability(C.SECURITY):
+        # The same rule save_group applies at confirmation, stated before the administrator opens the review page.
+        raise AdminCommandError(Failure.NOT_PERMITTED, 'A Security administrator must change group membership '
+                                                       'because it affects access and restrictions.')
+    names = {str(row.pk): display_name(row.user) for row in Membership.objects.filter(
+        pk__in=[*after_ids, *current_ids]).select_related('user')}
+    return digest({'group': target, 'revision': None if team is None else team.revision}), {
+        'target': {'name': changes['name']} if team is None else {'group': str(team.pk), 'name': team.name},
+        'before': {} if team is None else {'name': name_before, 'members': sorted(names[item] for item in current_ids)},
+        'after': {'name': changes['name'], 'members': sorted(names[item] for item in after_ids)},
+        'subjects': after_ids,
+        'warning': 'Group membership decides access and restrictions.' if after_ids != sorted(current_ids) else '',
+        'consequence': 'Access changes take effect within a few minutes.'}
+
+
+def _bind_connector(member, call, now):
+    from .connector_endpoints import current_connector
+    organization = member.organization
+    current = current_connector(organization, call.arguments['target'])
+    if current is None:
+        raise AdminCommandError(Failure.NOT_FOUND)
+    if getattr(current, 'removed', False):
+        raise AdminCommandError(Failure.INVALID_ARGUMENTS,
+                                'This connector was removed. Add it again on the Connectors tab first.')
+    _expected(current.revision, call)
+    return digest({'connector': current.label, 'revision': current.revision}), {
+        'target': {'name': f'connector {current.label}'},
+        **_access_preview(organization.pk, current, call.arguments['changes'])}
+
+
+def _bind_connector_setup(member, call, now):
+    from .admin_connector_setup import setup_preview
+    return setup_preview(member, Action(call.arguments['action']), call)
+
+
+def _bind_connector_tools(member, call, now):
+    from .admin_setup_helpers import connector, tools_preview
+    record = connector(member, call.arguments['target'], call.arguments['expected_revision'])
+    return digest({'connector': record.label, 'revision': record.revision}), tools_preview(
+        member, record, call.arguments['changes'])
+
+
+def _bind_network_addresses(member, call, now):
+    from .admin_setup_helpers import address_candidate
+    document, _, result, token, name, before, after = address_candidate(member, call)
+    return digest({'network': document.revision, 'delta': token}), {
+        'target': {'name': f'network group {name}'}, 'before': {'addresses': before},
+        'after': {'addresses': after}, 'delta': _delta_text(document, result),
+        'warning': 'Network access changes only for members of this group.',
+        'consequence': 'Computers follow the new rules within a few minutes.'}
+
+
+def _bind_plugin(member, call, now):
+    from .company_plugins import current_company_plugin
+    organization = member.organization
+    current = current_company_plugin(organization, call.arguments['target'])
+    if current is None:
+        raise AdminCommandError(Failure.NOT_FOUND)
+    _expected(current.revision, call)
+    return digest({'plugin': current.name, 'revision': current.revision}), {
+        'target': {'name': f'plugin {current.name}'},
+        **_access_preview(organization.pk, current, call.arguments['changes'])}
+
+
+def _bind_network_hosts(member, call, now):
+    document, _, result, token, where, before, after = _network_candidate(member, member.organization, call)
+    return digest({'network': document.revision, 'delta': token}), {
+        'target': {'name': f'network {where}'}, 'before': {'hosts': before}, 'after': {'hosts': after},
+        'delta': _delta_text(document, result),
+        'warning': 'Network access changes for the members this rule covers.',
+        'consequence': 'Computers follow the new rules within a few minutes.'}
+
+
+def _bind_skill_state(member, call, now):
+    from .models import TenantSkillRevision
+    changes = call.arguments['changes']
+    row = TenantSkillRevision.objects.filter(
+        organization=member.organization, pk=call.arguments['target'],
+    ).first()
+    if row is None:
+        raise AdminCommandError(Failure.NOT_FOUND)
+    needed = {'published': (TenantSkillRevision.State.CANDIDATE, TenantSkillRevision.State.VERIFIED),
+              'retired': (TenantSkillRevision.State.PUBLISHED,)}
+    if row.state not in needed[changes['state']]:
+        raise AdminCommandError(Failure.INVALID_ARGUMENTS,
+                                f'Only a {" or ".join(needed[changes["state"]])} skill can become {changes["state"]}.')
+    return digest({'skill': str(row.pk), 'state': row.state}), {
+        'target': {'name': f'{row.name} revision {row.revision}'},
+        'before': {'state': row.state}, 'after': {'state': changes['state']}, 'reason': changes['reason'],
+        'warning': ('Published skills are offered to the agents of their audience.' if changes['state'] == 'published'
+                    else 'Retiring is permanent. A retired revision cannot be published again.'),
+        'consequence': 'Agents follow the change on their next turn.'}
+
+
+def _bind_company_model(member, call, now):
+    organization = member.organization
+    current = _selection(organization)
+    _expected(current['revision'], call)
+    labels = _model_labels(organization)
+    key = _key_of(call.arguments['changes'])
+    if key not in labels:
+        raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'Choose one of the current company models.')
+    return digest({'selection': current['revision']}), {
+        'before': {'model': labels.get(_key_of(current), _key_of(current)) or 'No model'},
+        'after': {'model': labels[key]},
+        'consequence': "The company's agents answer with this model from their next turn."}
+
+
+def _bind_model_rate(member, call, now):
+    # docs/editions.md owner decision of 2026-11-25: the prices of the price policy of an extension, and the
+    # company's own prices in the open edition (tenancy.company_prices).
+    from .company_prices import current, estimated, revision_key
+    from .edition_text import text
+    changes = call.arguments['changes']
+    revision, own = current(member.organization)
+    _expected_price(revision, call)
+    model = changes['model']
+    if changes['rates'] is None and model not in own:
+        raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'The company has no own price for this model.')
+    if changes['rates'] is not None and model not in own and len(own) >= 64:
+        raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'The company can set its own price for at most 64 models.')
+    listed = estimated(None, model)
+    return digest({revision_key(): revision}), {
+        'target': {'model': model}, 'before': {'rates': own.get(model)}, 'after': {'rates': changes['rates']},
+        'reason': changes['reason'],
+        'consequence': ('Applies from each member\'s next message.' if changes['rates'] is not None else
+                        'The model returns to ' + (text('admin.default_price') if listed is not None
+                                                   else _no_price_text()))}
+
+
+def _bind_add_model(member, call, now):
+    from workspaces.model_endpoint import CONTEXT_TOKENS, OUTPUT_TOKENS
+    from .model_access import origin_allowed
+    organization = member.organization
+    changes = call.arguments['changes']
+    if not origin_allowed(organization, MODEL_ORIGINS[changes['provider']]):
+        raise AdminCommandError(Failure.INVALID_ARGUMENTS,
+                                'Company security restrictions do not permit this provider origin.')
+    labels = _model_labels_now(organization)
+    if changes['name'] in labels:
+        raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'A company model already has this name.')
+    return digest({'models': labels}), {
+        'target': {'name': changes['name']},
+        'before': {}, 'after': {'provider': changes['provider'], 'model': changes['model'],
+                                'context_tokens': changes['context_tokens'],
+                                'max_output_tokens': changes['max_output_tokens'], 'enabled': False},
+        'warning': "It is added turned off, with the company's key for this provider." + ''.join(
+            f' The platform uses at most {most:,} tokens of {kind}, so a larger limit of the model is lowered to it.'
+            for kind, most, value in (('context', CONTEXT_TOKENS[1], changes['context_tokens']),
+                                      ('reply', OUTPUT_TOKENS[1], changes['max_output_tokens']))
+            if value == most),
+        'consequence': 'Open Admin › Models, select Test connection, then turn it on. '
+                       'Then groups can allow it and agents can use it.'}
+
+
+def _bind_model_tuning(member, call, now):
+    from .model_access import allowed
+    from .model_endpoint_tuning import validate_tuned_changes
+    from .model_endpoints import is_current
+    from .models import ModelEndpoint
+    organization = member.organization
+    record = ModelEndpoint.objects.filter(
+        pk=call.arguments['target'], organization_id=organization.pk, removed=False,
+    ).first()
+    if record is None:
+        raise AdminCommandError(Failure.NOT_FOUND)
+    if not is_current(record):
+        raise AdminCommandError(Failure.STALE_REVISION)
+    _expected(record.revision, call)
+    if not allowed(organization, f'endpoint:{record.pk}', endpoint=record):
+        raise AdminCommandError(Failure.NOT_PERMITTED,
+                                'Company security restrictions do not permit editing this model.',
+                                reason=Reason.OPERATION_RULE)
+    try:
+        validated = validate_tuned_changes(record, call.arguments['changes'])
+    except ValidationError as error:
+        raise AdminCommandError(Failure.INVALID_ARGUMENTS,
+                                error.messages[0] if error.messages else None) from None
+    before = {field: getattr(record, field) for field in validated}
+    return digest({'endpoint': str(record.pk), 'revision': record.revision}), {
+        'target': {'endpoint': str(record.pk), 'name': record.name, 'model': record.model},
+        'before': before, 'after': validated,
+        'consequence': 'Agents using this model follow the updated settings from their next turn.'}
+
+
+_BIND_HANDLERS = {
+    Action.INVITE_MEMBERS: _bind_invite_members,
+    **{action: _bind_announcement for action in ANNOUNCEMENT_ACTIONS},
+    Action.REVOKE_INVITATION: _bind_revoke_invitation,
+    Action.SET_GROUP_MODELS: _bind_group_models,
+    Action.SET_MEMBER_STATUS: _bind_member_change,
+    Action.SET_MEMBER_ROLES: _bind_member_change,
+    Action.SAVE_GROUP: _bind_save_group,
+    Action.SET_CONNECTOR: _bind_connector,
+    Action.REGISTER_CONNECTOR: _bind_connector_setup,
+    Action.DISCOVER_CONNECTOR_TOOLS: _bind_connector_setup,
+    Action.SET_CONNECTOR_TOOLS: _bind_connector_tools,
+    Action.SET_NETWORK_ADDRESSES: _bind_network_addresses,
+    Action.SET_PLUGIN: _bind_plugin,
+    Action.SET_NETWORK_HOSTS: _bind_network_hosts,
+    Action.SET_SKILL_STATE: _bind_skill_state,
+    Action.SET_COMPANY_MODEL: _bind_company_model,
+    Action.SET_MODEL_RATE: _bind_model_rate,
+    Action.ADD_MODEL: _bind_add_model,
+    Action.APPLY_MODEL_TUNING: _bind_model_tuning,
+}
+
+
 def _bind(member, call, now):
     """The preview and the state digest a proposal is bound to. Confirmation
     recomputes the digest and refuses a change on any difference."""
-    organization = member.organization
     action = Action(call.arguments['action'])
-    changes = call.arguments['changes']
     if action not in _OPEN_ACTIONS:
         # docs/editions.md: an action that an admin tool kind registered.
         return _kinds(action).bind(member, call, now)
-    if action is Action.INVITE_MEMBERS:
-        state = _invitation_state(organization.pk, changes['emails'], now)
-        return state, {'before': {}, 'after': {'invite': changes['emails'], 'role': 'Member',
-                                                          'expires_hours': INVITATION_HOURS},
-                       'consequence': 'Each address receives a one-time sign-in invitation as an ordinary member.'}
-    if action in ANNOUNCEMENT_ACTIONS:
-        from .admin_announcements import bind
-        return bind(member, call, now)
-    if action is Action.REVOKE_INVITATION:
-        row = _pending_invitations(organization.pk, now).filter(pk=call.arguments['target']).first()
-        if row is None:
-            raise AdminCommandError(Failure.NOT_FOUND)
-        return digest({'invitation': str(row.pk), 'expires_at': row.expires_at.isoformat()}), {
-            'target': {'name': row.email}, 'before': {'state': 'pending'}, 'after': {'state': 'revoked'},
-            'consequence': 'The sign-in link stops working at once. Invite them again to give them a new link.'}
-    if action is Action.SET_GROUP_MODELS:
-        team = _team(organization.pk, call.arguments['target'])
-        current = _group_models(team)
-        _expected(current['revision'], call)
-        labels = _model_labels(organization)
-        if not set(changes['allowed_models'] or ()) <= set(labels) or (
-                changes['default_model'] and changes['default_model'] not in labels):
-            raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'Choose current company models.')
-        def named(models):
-            return {'allowed_models': None if models['allowed_models'] is None
-                    else [labels.get(key, key) for key in models['allowed_models']],
-                    'default_model': labels.get(models['default_model'], models['default_model'])}
-        return digest({'group': str(team.pk), 'revision': current['revision']}), {
-            'target': {'group': str(team.pk), 'name': team.name},
-            'before': named(current), 'after': named(changes),
-            'warning': ('Members of this group will be able to use no model.' if changes['allowed_models'] == [] else ''),
-            'consequence': ("Within a few minutes, this group follows the company's model list." if changes['allowed_models'] is None
-                            else "Within a few minutes, agents of this group's members may use only the allowed models.")}
-    if action in (Action.SET_MEMBER_STATUS, Action.SET_MEMBER_ROLES):
-        from .member_status import checked_target
-        try:
-            # set_roles refuses only a change that drops the last owner or security
-            # administrator, so a role proposal does not apply the status rule's blanket protection.
-            target = checked_target(member, call.arguments['target'],
-                                    protect_last=action is Action.SET_MEMBER_STATUS)
-        except (ValueError, Membership.DoesNotExist):
-            raise AdminCommandError(Failure.NOT_FOUND) from None
-        except ValidationError as error:
-            raise AdminCommandError(Failure.NOT_PERMITTED, error.messages[0]) from None
-        name = display_name(target.user)
-        if action is Action.SET_MEMBER_STATUS:
-            return digest({'member': str(target.pk), 'status': target.status, 'roles': target.role_revision}), {
-                'target': {'subject': str(target.pk), 'name': name},
-                'before': {'status': target.status}, 'after': {'status': changes['status']},
-                'warning': ('Suspending signs them out within a few minutes and removes their agents '
-                            'from every room.' if changes['status'] == 'suspended' else ''),
-                'consequence': 'Their records are kept.'}
-        _expected(target.role_revision, call)
-        return digest({'member': str(target.pk), 'roles': target.role_revision}), {
-            'target': {'subject': str(target.pk), 'name': name},
-            'before': {'roles': sorted(target.assigned_roles)}, 'after': {'roles': changes['roles']},
-            'warning': 'Roles decide what this person can see and change in the company.',
-            'consequence': 'Access changes take effect within a few minutes.'}
-    if action is Action.SAVE_GROUP:
-        target = call.arguments.get('target')
-        if target is None:
-            _expected(None, call)
-            current_ids, team = [], None
-            name_before = ''
-        else:
-            team = _team(organization.pk, target)
-            _expected(team.revision, call)
-            current_ids = [item['subject'] for item in _group_members(team)]
-            name_before = team.name
-        # Only an active member can be added; any current member, suspended too, can be removed.
-        added = {str(pk) for pk in _visible_members(organization.pk).filter(
-            pk__in=changes['add'], status=Membership.Status.ACTIVE).values_list('pk', flat=True)}
-        if added != set(changes['add']) or not set(changes['remove']) <= set(current_ids):
-            raise AdminCommandError(Failure.NOT_FOUND)
-        after_ids = sorted((set(current_ids) | set(changes['add'])) - set(changes['remove']))
-        if after_ids != sorted(current_ids) and not member.has_capability(C.SECURITY):
-            # The same rule save_group applies at confirmation, stated before the administrator opens the review page.
-            raise AdminCommandError(Failure.NOT_PERMITTED, 'A Security administrator must change group membership '
-                                                           'because it affects access and restrictions.')
-        names = {str(row.pk): display_name(row.user) for row in Membership.objects.filter(
-            pk__in=[*after_ids, *current_ids]).select_related('user')}
-        return digest({'group': target, 'revision': None if team is None else team.revision}), {
-            'target': {'name': changes['name']} if team is None else {'group': str(team.pk), 'name': team.name},
-            'before': {} if team is None else {'name': name_before, 'members': sorted(names[item] for item in current_ids)},
-            'after': {'name': changes['name'], 'members': sorted(names[item] for item in after_ids)},
-            'subjects': after_ids,
-            'warning': 'Group membership decides access and restrictions.' if after_ids != sorted(current_ids) else '',
-            'consequence': 'Access changes take effect within a few minutes.'}
-    if action is Action.SET_CONNECTOR:
-        from .connector_endpoints import current_connector
-        current = current_connector(organization, call.arguments['target'])
-        if current is None:
-            raise AdminCommandError(Failure.NOT_FOUND)
-        if getattr(current, 'removed', False):
-            raise AdminCommandError(Failure.INVALID_ARGUMENTS,
-                                    'This connector was removed. Add it again on the Connectors tab first.')
-        _expected(current.revision, call)
-        return digest({'connector': current.label, 'revision': current.revision}), {
-            'target': {'name': f'connector {current.label}'}, **_access_preview(organization.pk, current, changes)}
-    if action in (Action.REGISTER_CONNECTOR, Action.DISCOVER_CONNECTOR_TOOLS):
-        from .admin_connector_setup import setup_preview
-        return setup_preview(member, action, call)
-    if action is Action.SET_CONNECTOR_TOOLS:
-        from .admin_setup_helpers import connector, tools_preview
-        record = connector(member, call.arguments['target'], call.arguments['expected_revision'])
-        return digest({'connector': record.label, 'revision': record.revision}), tools_preview(member, record, changes)
-    if action is Action.SET_NETWORK_ADDRESSES:
-        from .admin_setup_helpers import address_candidate
-        document, _, result, token, name, before, after = address_candidate(member, call)
-        return digest({'network': document.revision, 'delta': token}), {
-            'target': {'name': f'network group {name}'}, 'before': {'addresses': before},
-            'after': {'addresses': after}, 'delta': _delta_text(document, result),
-            'warning': 'Network access changes only for members of this group.',
-            'consequence': 'Computers follow the new rules within a few minutes.'}
-    if action is Action.SET_PLUGIN:
-        from .company_plugins import current_company_plugin
-        current = current_company_plugin(organization, call.arguments['target'])
-        if current is None:
-            raise AdminCommandError(Failure.NOT_FOUND)
-        _expected(current.revision, call)
-        return digest({'plugin': current.name, 'revision': current.revision}), {
-            'target': {'name': f'plugin {current.name}'}, **_access_preview(organization.pk, current, changes)}
-    if action is Action.SET_NETWORK_HOSTS:
-        document, _, result, token, where, before, after = _network_candidate(member, organization, call)
-        return digest({'network': document.revision, 'delta': token}), {
-            'target': {'name': f'network {where}'}, 'before': {'hosts': before}, 'after': {'hosts': after},
-            'delta': _delta_text(document, result),
-            'warning': 'Network access changes for the members this rule covers.',
-            'consequence': 'Computers follow the new rules within a few minutes.'}
-    if action is Action.SET_SKILL_STATE:
-        from .models import TenantSkillRevision
-        row = TenantSkillRevision.objects.filter(organization=organization, pk=call.arguments['target']).first()
-        if row is None:
-            raise AdminCommandError(Failure.NOT_FOUND)
-        needed = {'published': (TenantSkillRevision.State.CANDIDATE, TenantSkillRevision.State.VERIFIED),
-                  'retired': (TenantSkillRevision.State.PUBLISHED,)}
-        if row.state not in needed[changes['state']]:
-            raise AdminCommandError(Failure.INVALID_ARGUMENTS,
-                                    f'Only a {" or ".join(needed[changes["state"]])} skill can become {changes["state"]}.')
-        return digest({'skill': str(row.pk), 'state': row.state}), {
-            'target': {'name': f'{row.name} revision {row.revision}'},
-            'before': {'state': row.state}, 'after': {'state': changes['state']}, 'reason': changes['reason'],
-            'warning': ('Published skills are offered to the agents of their audience.' if changes['state'] == 'published'
-                        else 'Retiring is permanent. A retired revision cannot be published again.'),
-            'consequence': 'Agents follow the change on their next turn.'}
-    if action is Action.SET_COMPANY_MODEL:
-        current = _selection(organization)
-        _expected(current['revision'], call)
-        labels = _model_labels(organization)
-        key = _key_of(changes)
-        if key not in labels:
-            raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'Choose one of the current company models.')
-        return digest({'selection': current['revision']}), {
-            'before': {'model': labels.get(_key_of(current), _key_of(current)) or 'No model'}, 'after': {'model': labels[key]},
-            'consequence': "The company's agents answer with this model from their next turn."}
-    if action is Action.SET_MODEL_RATE:
-        # docs/editions.md owner decision of 2026-11-25: the prices of the price policy of an extension, and the
-        # company's own prices in the open edition (tenancy.company_prices).
-        from .company_prices import current, estimated, revision_key
-        revision, own = current(organization)
-        _expected_price(revision, call)
-        model = changes['model']
-        if changes['rates'] is None and model not in own:
-            raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'The company has no own price for this model.')
-        if changes['rates'] is not None and model not in own and len(own) >= 64:
-            raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'The company can set its own price for at most 64 models.')
-        from .edition_text import text
-        listed = estimated(None, model)
-        return digest({revision_key(): revision}), {
-            'target': {'model': model}, 'before': {'rates': own.get(model)}, 'after': {'rates': changes['rates']},
-            'reason': changes['reason'],
-            'consequence': ('Applies from each member\'s next message.' if changes['rates'] is not None else
-                            'The model returns to ' + (text('admin.default_price') if listed is not None
-                                                       else _no_price_text()))}
-    if action is Action.ADD_MODEL:
-        from workspaces.model_endpoint import CONTEXT_TOKENS, OUTPUT_TOKENS
-        from .model_access import origin_allowed
-        if not origin_allowed(organization, MODEL_ORIGINS[changes['provider']]):
-            raise AdminCommandError(Failure.INVALID_ARGUMENTS,
-                                    'Company security restrictions do not permit this provider origin.')
-        labels = _model_labels_now(organization)
-        if changes['name'] in labels:
-            raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'A company model already has this name.')
-        return digest({'models': labels}), {
-            'target': {'name': changes['name']},
-            'before': {}, 'after': {'provider': changes['provider'], 'model': changes['model'],
-                                    'context_tokens': changes['context_tokens'],
-                                    'max_output_tokens': changes['max_output_tokens'], 'enabled': False},
-            'warning': "It is added turned off, with the company's key for this provider." + ''.join(
-                f' The platform uses at most {most:,} tokens of {kind}, so a larger limit of the model is lowered to it.'
-                for kind, most, value in (('context', CONTEXT_TOKENS[1], changes['context_tokens']),
-                                          ('reply', OUTPUT_TOKENS[1], changes['max_output_tokens']))
-                if value == most),
-            'consequence': 'Open Admin › Models, select Test connection, then turn it on. '
-                           'Then groups can allow it and agents can use it.'}
-    if action is Action.APPLY_MODEL_TUNING:
-        from .model_access import allowed
-        from .model_endpoint_tuning import validate_tuned_changes
-        from .model_endpoints import is_current
-        from .models import ModelEndpoint
-        record = ModelEndpoint.objects.filter(
-            pk=call.arguments['target'], organization_id=organization.pk, removed=False,
-        ).first()
-        if record is None:
-            raise AdminCommandError(Failure.NOT_FOUND)
-        if not is_current(record):
-            raise AdminCommandError(Failure.STALE_REVISION)
-        _expected(record.revision, call)
-        if not allowed(organization, f'endpoint:{record.pk}', endpoint=record):
-            raise AdminCommandError(Failure.NOT_PERMITTED,
-                                    'Company security restrictions do not permit editing this model.',
-                                    reason=Reason.OPERATION_RULE)
-        try:
-            validated = validate_tuned_changes(record, changes)
-        except ValidationError as error:
-            raise AdminCommandError(Failure.INVALID_ARGUMENTS,
-                                    error.messages[0] if error.messages else None) from None
-        before = {field: getattr(record, field) for field in validated}
-        return digest({'endpoint': str(record.pk), 'revision': record.revision}), {
-            'target': {'endpoint': str(record.pk), 'name': record.name, 'model': record.model},
-            'before': before, 'after': validated,
-            'consequence': 'Agents using this model follow the updated settings from their next turn.'}
-    raise AdminCommandError(Failure.UNKNOWN_OPERATION)
+    handler = _BIND_HANDLERS.get(action)
+    if handler is None:
+        raise AdminCommandError(Failure.UNKNOWN_OPERATION)
+    return handler(member, call, now)
 
 
 def _propose(principal, call, now, outside_content=()):
