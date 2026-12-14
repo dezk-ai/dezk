@@ -8,14 +8,15 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from control_plane.content_security import PERMISSIONS_POLICY
-from control_plane.web_templates import VAD_ASSETS
+from control_plane.web_templates import CHAT_BUNDLE_LIMIT, VAD_ASSETS
 from testing.edition_test_support import edge_route_part
 
 from .desktop_gateway import RELEASE_ASSET_CACHE, UNCACHED, private_headers
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from desktop_edge import (  # noqa: E402
-    SHELL_RESPONSE_LIMIT, VAD_ASSET_RESPONSE_LIMITS, _assistant_action, edge_routes, mount_shell,
+    CHAT_BUNDLE_RESPONSE_LIMIT, SHELL_RESPONSE_LIMIT, VAD_ASSET_RESPONSE_LIMITS,
+    _assistant_action, edge_routes, mount_shell, shell_response_limit,
 )
 
 BUNDLE = b'console.log("release");\n' * 4000
@@ -68,6 +69,7 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         upstream.router.add_get('/web-assets/release-1/style.{kind}', typed)
         upstream.router.add_get('/web-assets/release-1/tenancy/{name:.*}', named)
         upstream.router.add_get(f'/web-assets/{RELEASE}/tenancy/chat-assets/vad/silero_vad_v5.onnx', large_asset)
+        upstream.router.add_get(f'/web-assets/{RELEASE}/tenancy/chat-assets/chat-DNRZmPLR.js', large_asset)
         upstream.router.add_get(f'/web-assets/{RELEASE}/other.bin', large_asset)
         upstream.router.add_get('/', page)
         self.upstream = TestServer(upstream, host='127.0.0.1')
@@ -145,6 +147,15 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
                          (200, 'gzip', len(LARGE_VAD)))
         oversized = await self.client.get(f'/web-assets/{RELEASE}/other.bin')
         self.assertEqual(oversized.status, 502)
+        self.assertEqual(CHAT_BUNDLE_RESPONSE_LIMIT, CHAT_BUNDLE_LIMIT)
+        self.assertEqual(shell_response_limit('/static/tenancy/chat-assets/chat-DNRZmPLR.js'),
+                         CHAT_BUNDLE_RESPONSE_LIMIT)
+        self.assertEqual(shell_response_limit(f'/web-assets/{RELEASE}/tenancy/chat-assets/other.js'),
+                         SHELL_RESPONSE_LIMIT)
+        chat_bundle = await self.client.get(f'/web-assets/{RELEASE}/tenancy/chat-assets/chat-DNRZmPLR.js',
+                                            headers={'Accept-Encoding': 'gzip'})
+        self.assertEqual((chat_bundle.status, chat_bundle.headers.get('Content-Encoding'), len(await chat_bundle.read())),
+                         (200, 'gzip', len(LARGE_VAD)))
 
     async def test_only_the_mcp_endpoint_receives_a_bearer_key(self):
         headers = {'Authorization': 'Bearer apak_example', 'Content-Type': 'application/json'}

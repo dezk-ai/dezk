@@ -27,6 +27,7 @@ ANNOUNCEMENT_FEED_PATH = '/api/announcements'
 # (2026-09-28). The body is streamed, so aiohttp's 1 MiB read cap does not apply.
 BODY_LIMIT = 65536
 SHELL_RESPONSE_LIMIT = 2 * 1024 * 1024
+CHAT_BUNDLE_RESPONSE_LIMIT = 4 * 1024 * 1024
 # Exact lazy-loaded voice barge-in VAD and wake-word assets (ADR 0305, ADR 0312, kept equal to
 # control_plane.web_templates.VAD_ASSETS by test).
 VAD_ASSET_RESPONSE_LIMITS = {
@@ -43,13 +44,18 @@ VAD_ASSET_RESPONSE_LIMITS = {
 _VAD_ASSET_PATH = re.compile(
     r'^/(?:static|web-assets/release-[0-9a-f]{32})/(tenancy/chat-assets/vad/[A-Za-z0-9._-]+)\Z'
 )
+_CHAT_BUNDLE_PATH = re.compile(
+    r'^/(?:static|web-assets/release-[0-9a-f]{32})/tenancy/chat-assets/chat-[A-Za-z0-9_-]+\.js\Z'
+)
 
 
 def shell_response_limit(path):
-    """Maximum response bytes for one buffered shell reply; named VAD assets keep their explicit bounds."""
+    """Maximum response bytes for one buffered shell reply; named VAD and chat bundle assets keep their explicit bounds."""
     matched = _VAD_ASSET_PATH.match(path)
     if matched:
         return VAD_ASSET_RESPONSE_LIMITS.get(matched.group(1), SHELL_RESPONSE_LIMIT)
+    if _CHAT_BUNDLE_PATH.match(path):
+        return CHAT_BUNDLE_RESPONSE_LIMIT
     return SHELL_RESPONSE_LIMIT
 # A shared file's bytes and slides answer up to the size a share accepts
 # (tenancy.published_pages.FILE_LIMIT; a test keeps them equal); every other answer keeps the bound above.
