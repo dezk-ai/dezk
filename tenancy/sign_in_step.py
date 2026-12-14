@@ -167,14 +167,14 @@ def second_factor(request):
             return _setup(request)
         if request.method != 'POST':
             # Keep an unconfirmed setup key that this session already showed so a reload or second tab
-            # does not silently invalidate the QR code the member is scanning (#1784).
+            # does not silently invalidate the QR code the member is scanning.
             session_token = request.session.get(SETUP)
             if current_token and type(session_token) is str and hmac.compare_digest(session_token, current_token):
                 return _page(request, 'retry', setup_token=current_token, already_shown=True)
             return _setup(request)
         shown_token = request.POST.get('setup', '')
         if shown_token and (not current_token or not hmac.compare_digest(shown_token, current_token)):
-            # A newer setup page replaced the unconfirmed key shown in this tab (#1784).
+            # A newer setup page replaced the unconfirmed key shown in this tab.
             return _page(request, 'retry', setup_token=current_token, replaced=True,
                          error='A newer setup page replaced this setup key. '
                                'Enter the code from the newer page, or scan a new setup code.')
