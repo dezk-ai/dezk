@@ -790,6 +790,21 @@ class BotGateway:
         identifier(run)
         return self.cancel_reader(cookie, run)
 
+    def steer(self, cookie, conversation, message, request, text, spoken=_ABSENT):
+        """Record a mid-turn steering note for the member's running turn."""
+        _session(cookie)
+        identifier(conversation)
+        identifier(message)
+        identifier(request)
+        bounded_text(text, 16384)
+        if spoken is not _ABSENT and spoken is not True:
+            raise ProviderDenied('Invalid spoken mark.')
+        payload = {'action': 'steer', 'cookie': cookie, 'conversation': conversation,
+                   'message': message, 'request': request, 'text': text}
+        if spoken is True:
+            payload['spoken'] = True
+        return self.content(payload)
+
 
 def _session(cookie):
     """Refuse anything but one bounded session cookie before any content call."""

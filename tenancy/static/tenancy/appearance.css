@@ -2331,6 +2331,11 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 #chat-history .chat-turn > .log-row.you.said .chat-origin { opacity: .8; }
 /* 2026-11-22 (owner): the text sits in the middle of its bubble. The home.css paragraph margin added 8px under it. */
 #chat-history .chat-turn > .log-row.you.said .chat-user { margin: 0; }
+#chat-history .chat-turn > .log-row.you.said .chat-turn-steering {
+  margin-top: 6px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  display: flex; flex-direction: column; gap: 4px; font-size: 0.9em; color: var(--on-accent); }
+.chat-turn-steering-item { margin: 0; }
+.chat-turn-steering-label { font-weight: 600; opacity: .82; margin-right: 6px; }
 #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-answer > :first-child { margin-top: 0; }
 #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-answer > :last-child { margin-bottom: 0; }
 #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-answer { justify-self: start; width: fit-content; max-width: min(85%, 760px);

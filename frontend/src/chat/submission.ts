@@ -152,6 +152,23 @@ export function createSubmissionController(ctx: ChatContext) {
           if (attempt !== state.epoch || state.stopped) return false;
         }
       }
+      if (!files.length && !attachments?.length
+          && state.lastTurns.some(turn => turn.state === 'admitted' && turn.outcome === 'incomplete')) {
+        const steered = await ctx.transport.request<{steered: boolean}>('steer', {
+          conversation: submission.conversation,
+          request: submission.request,
+          text: submission.text,
+          ...(spoken ? {spoken: true as const} : {}),
+        });
+        if (attempt !== state.epoch || state.stopped) return false;
+        if (steered.steered) {
+          state.pending = null;
+          void ctx.ops.readHistory(submission.conversation).then(turns => {
+            if (attempt === state.epoch && !state.stopped) render(turns);
+          }).catch(() => {});
+          return true;
+        }
+      }
       if (!await ctx.transport.submit(submission, attempt) || attempt !== state.epoch || state.stopped) return false;
       state.pending = null;
       // An extension's page reads that had stopped after failures try once more.

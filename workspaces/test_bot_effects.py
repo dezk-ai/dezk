@@ -3405,6 +3405,14 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                          (resumed['records'][2:], 2, 3))
         with self.assertRaises(ProviderDenied):
             self.model.agent_round(grant, 4)
+        # Mid-turn steering reaches subsequent rounds and history while rejecting notes after finish.
+        steer_res = self.user('steer', conversation=self.context['conversation'],
+                              message=self.context['message'], request=str(uuid4()),
+                              text='Focus on PostgreSQL.', spoken=True)
+        self.assertEqual(steer_res, {'message': self.context['message'], 'sequence': 0})
+        steered_tail = self.model.agent_round(grant, 2)
+        self.assertEqual(steered_tail['steering'],
+                         [{'sequence': 0, 'text': 'Focus on PostgreSQL.', 'spoken': True}])
 
         for request in (
             {'action': 'agent.round', 'run': self.claim['slot']},
@@ -3438,6 +3446,12 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                 self.model.finish(grant, 'completed')
         sent = [call.args[0] for call in handled.call_args_list if call.args[0].get('action') == 'finish']
         self.assertEqual([request.get('acknowledged') for request in sent], [{'records': 3, 'pieces': 1}])
+        with self.assertRaisesRegex(ProviderDenied, 'Turn already ended'):
+            self.user('steer', conversation=self.context['conversation'],
+                      message=self.context['message'], request=str(uuid4()), text='Too late')
+        history = self.user('history', conversation=self.context['conversation'])
+        self.assertEqual(history[0]['steering'],
+                         [{'sequence': 0, 'text': 'Focus on PostgreSQL.', 'spoken': True}])
 
     def test_alignment_exposure_uses_host_bound_run_and_reaches_owner_history(self):
         grant = self.model.authorize(self.model)

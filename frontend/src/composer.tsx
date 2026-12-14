@@ -559,9 +559,10 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
           {(() => {
             const isStop = Boolean((running || busy) && actions.stop && !text.trim());
             const stopDisabled = offline || stopping || running === 'canceling' || (!running && busy);
+            const sendTitle = running === 'admitted' ? 'Steer the running turn' : 'Send';
             return <button id={isStop ? 'stop-chat' : 'send-chat'} type={isStop ? 'button' : 'submit'}
               className={'promptbar-action-btn' + (isStop ? ' is-stop' : canSend ? ' ready' : '')}
-              title={isStop ? 'Stop the running turn' : 'Send'}
+              title={isStop ? 'Stop the running turn' : sendTitle}
               aria-label={isStop ? (running === 'canceling' || stopping ? 'Stopping…' : 'Stop') : 'Send'}
               disabled={isStop ? stopDisabled : !canSend}
               onMouseDown={isStop ? event => event.preventDefault() : undefined}

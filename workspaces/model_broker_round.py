@@ -50,6 +50,7 @@ class _RespondV2Round:
         self.preserves_thinking = self.keep_runtime = self.legacy_time_round = self.correction_used = False
         self.thinking_calls, self.thinking_texts, self.scale_options = {}, {}, {}
         self.turn_messages, self.unkept = [], []
+        self.steering = []
         self.built = 0
         self.turn_time_text, self.round_time_sample = '', None
         self.payload = self.metadata = self.policy_input = self.reservation = self.event = None
@@ -104,6 +105,7 @@ class _RespondV2Round:
         broker._turn_host_tools(self.context)
         from .model_runtime_clock import host_clock_checked
         self.host_clock = host_clock_checked(self.context['host_clock']) if 'host_clock' in self.context else ''
+        self.steering = self.context.get('steering') or []
         self.records = self.context['records']
         # The conversation state that the content service holds, which only a route reads (docs/editions.md).
         broker._turn_route_state = broker._route_state(self.context)
@@ -272,6 +274,7 @@ class _RespondV2Round:
         }
         # ADR 0193: messages appended after this point are the host's own.
         self._apply_pending_correction()
+        self._append_steering_notes()
         self._append_runtime_notice(stable_prefix)
 
     async def _build_turn_messages(self):
@@ -427,6 +430,20 @@ class _RespondV2Round:
         # again. The Opus correction is itself the newest user message.
         if not self.preserves_thinking:
             self.raw_context['messages'].append({'role': 'user', 'content': mb.CONTINUE_SAME_REQUEST})
+
+    def _append_steering_notes(self):
+        if not self.steering:
+            return
+        from .connector_completion import SPOKEN_NOTE
+        body = (self.steering[0]['text'] if len(self.steering) == 1
+                else '\n'.join(f'- {item["text"]}' for item in self.steering))
+        note = (
+            'The member sent this steering note while you were working. '
+            'Adjust your current work and final answer accordingly without starting over:\n'
+            f'<member_steering>\n{body}\n</member_steering>')
+        if any(item.get('spoken') for item in self.steering):
+            note += SPOKEN_NOTE
+        self.raw_context['messages'].append({'role': 'user', 'content': note})
 
     def _append_runtime_notice(self, stable_prefix):
         mb = _mb()

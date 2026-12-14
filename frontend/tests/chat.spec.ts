@@ -705,7 +705,10 @@ test('375px layout and keyboard-sized viewport leave composer reachable', async 
 
 test('controller uses bounded APIs and submits once', async ({page}) => {
   await shell(page);
-  let submissions = 0;
+  let submissions = 0, steers: Record<string, unknown>[] = [];
+  let steerResult = {steered: true, message: turn(2).message, sequence: 0};
+  const runningTurn: Turn = {...turn(2), state: 'admitted', outcome: 'incomplete', chunks: ['Working…']};
+  let turns: Turn[] = [turn(1)];
   const conversation = '20000000-0000-4000-8000-000000000001';
   await page.route('https://chat.test/chat/**', async route => {
     const action = route.request().url().split('/').at(-1);
@@ -715,8 +718,18 @@ test('controller uses bounded APIs and submits once', async ({page}) => {
     if (action === 'authorize') result = {csrf: 'csrf'};
     if (action === 'create') result = conversation;
     if (action === 'conversation_bot') result = {bot: null, bot_version: null, name: null};
-    if (action === 'history_page') { expect(body.limit).toBe(50); result = {turns: [turn(1)], next_before: null}; }
-    if (action === 'submit') { submissions++; await new Promise(r => setTimeout(r, 100)); result = {run: turn(2).run, message: turn(2).message, generation: 1}; }
+    if (action === 'history_page') { expect(body.limit).toBe(50); result = {turns, next_before: null}; }
+    if (action === 'submit') {
+      submissions++;
+      if (submissions === 1) turns = [turn(1), runningTurn];
+      await new Promise(r => setTimeout(r, 100));
+      result = {run: turn(2).run, message: turn(2).message, generation: 1};
+    }
+    if (action === 'steer') {
+      steers.push(body);
+      if (steerResult.steered) turns = [turn(1), {...runningTurn, steering: [{sequence: 0, text: body.text}]}];
+      result = steerResult;
+    }
     if (action === 'stream_page') return route.fulfill({status: 503});
     await route.fulfill({json: result});
   });
@@ -728,6 +741,19 @@ test('controller uses bounded APIs and submits once', async ({page}) => {
   await page.evaluate(() => { const f = document.querySelector('#chat-form') as HTMLFormElement; f.requestSubmit(); f.requestSubmit(); });
   await expect.poll(() => submissions).toBe(1);
   await expect(page.locator('#chat-text')).toHaveValue('');
+  // Sending while a turn is admitted steers that turn and renders the note; if it just finished, falls back to submit.
+  await expect(page.locator('#stop-chat')).toBeVisible();
+  await page.locator('#chat-text').fill('Focus on staging');
+  await expect(page.locator('#send-chat')).toHaveAttribute('title', 'Steer the running turn');
+  await page.locator('#chat-text').press('Enter');
+  await expect.poll(() => steers.length).toBe(1);
+  expect(steers[0].text).toBe('Focus on staging');
+  await expect(page.locator('.chat-turn-steering')).toContainText('Focus on staging');
+  steerResult = {steered: false, message: '', sequence: 0};
+  await page.locator('#chat-text').fill('Follow up after finish');
+  await page.locator('#chat-text').press('Enter');
+  await expect.poll(() => steers.length).toBe(2);
+  await expect.poll(() => submissions).toBe(2);
   expect(errors).toEqual([]);
 });
 
@@ -2230,7 +2256,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   answers.push({status: 200, body: {text: 'uh-huh.'}});
   await page.clock.runFor(2200);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
-  await expect(status).toContainText('Working · speak to follow up, or say "stop"');
+  await expect(status).toContainText('Working · speak to steer, or say "stop"');
   await expect(input).toHaveValue('');
   expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeBarge);
   expect(posts.at(-1)?.type).toBe('audio/wav');
@@ -2265,7 +2291,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     (window as any).composer.setAvailability({running: 'admitted'});
     (window as any).view.update('one', [running], false);
   }, {...turn(11), state: 'admitted', outcome: 'incomplete', chunks: ['…']});
-  await expect(status).toContainText('Working · speak to follow up, or say "stop"');
+  await expect(status).toContainText('Working · speak to steer, or say "stop"');
   await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('reset'))).toBe(true);
   await page.evaluate(() => {
     const worker = (window as any).vadWorker;

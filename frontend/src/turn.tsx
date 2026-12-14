@@ -58,6 +58,7 @@ export type ChatTurn = Turn & {
   context_tokens?: {window: number; threshold: number; used: number; caching_off?: true};
   /** ADR 0260: the agent whose text this turn delivers; the host's label, and the member's own text. */
   agent?: string;
+  steering?: {sequence: number; text: string; spoken?: boolean}[];
   attachments?: {id?: string; name: string; size: number}[];
   shown?: ShownFile[];
   citation_details?: CitationDetails;
@@ -553,6 +554,11 @@ export function TurnView({turn, conversation, actions, offline = false, approval
     {/* The owner (2026-11-17): no time on the prompt line; the answer's arrow shows it. */}
     {saidHead(asker, null, 'log-who')}<div className="log-body said-body">
     <p className="chat-user">{turn.origin === 'schedule' && <span className="chat-origin muted">From a routine · {turn.routine ? <><span className="chat-origin-name">{turn.routine}</span> · </> : null}</span>}{delivered && <span className="chat-origin muted">{delivered} <span className="chat-origin-name">{asker}</span> · </span>}{messageText(turn.text)}</p>
+    {turn.steering && turn.steering.length > 0 && <div className="chat-turn-steering" role="note" aria-label="Steering notes">
+      {turn.steering.map(item => <p key={item.sequence} className="chat-turn-steering-item">
+        <span className="chat-turn-steering-label">Steered</span>{messageText(item.text)}
+      </p>)}
+    </div>}
     {turn.attachments && turn.attachments.length > 0 && <Attachments items={turn.attachments} message={turn.message}/>}
     </div></div>
     {/* Owner 2026-11-18: no cursor blinks in the answer; the moving bar shows the agent is working. */}

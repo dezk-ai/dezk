@@ -242,6 +242,15 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         if request['action'] == 'cancel':
             next(row for row in self.messages if row['message'] == request['message'])['outcome'] = 'canceled'
             return True
+        if request['action'] == 'steer':
+            turn = next(row for row in self.messages if row['message'] == request['message'])
+            if turn['outcome'] != 'incomplete':
+                raise ProviderDenied('Turn already ended.')
+            notes = turn.setdefault('steering', [])
+            seq = len(notes)
+            notes.append({'sequence': seq, 'text': request['text'],
+                          **({'spoken': True} if request.get('spoken') else {})})
+            return {'message': request['message'], 'sequence': seq}
         if request['action'] == 'skill_install_prepare':
             from .skill_install_contract import install_request_text
             return {'text': install_request_text(request['identifier'])}
@@ -1068,10 +1077,31 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         # not yet bound to the host slot; a second one succeeded.
         submitted = await (await self.post('submit', {
             'conversation': self.conversation, 'request': str(uuid4()), 'text': 'Long job'})).json()
+        # Before a turn is admitted, steering reports steered=False so the client can submit normally.
+        steer_queued = await self.post('steer', {
+            'conversation': self.conversation, 'request': str(uuid4()), 'text': 'Focus on logs'})
+        self.assertEqual((steer_queued.status, await steer_queued.json()), (200, {'steered': False}))
         with closing(self.admission_queue(self.path, eligible=lambda *args: True,
                 generation=lambda owner: 1, fenced=lambda proof: True)) as queue:
             queue.retire(self.owner, self.desktop['slot'])
             queue.acquire(self.owner, 'bot')
+        # While admitted, /chat/api/steer targets that active turn and preserves the spoken mark.
+        bad_steer = await self.post('steer', {
+            'conversation': self.conversation, 'request': str(uuid4()), 'text': 'bad', 'spoken': 'yes'})
+        self.assertEqual(bad_steer.status, 404)
+        steer_ok = await self.post('steer', {
+            'conversation': self.conversation, 'request': str(uuid4()),
+            'text': 'Check staging too', 'spoken': True})
+        self.assertEqual((steer_ok.status, await steer_ok.json()),
+                         (200, {'steered': True, 'message': submitted['run'], 'sequence': 0}))
+        self.assertEqual(self.messages[0]['steering'],
+                         [{'sequence': 0, 'text': 'Check staging too', 'spoken': True}])
+        # If the turn ended right as the steer arrived, chat_service reports steered=False.
+        self.messages[0]['outcome'] = 'completed'
+        steer_race = await self.post('steer', {
+            'conversation': self.conversation, 'request': str(uuid4()), 'text': 'Late note'})
+        self.assertEqual((steer_race.status, await steer_race.json()), (200, {'steered': False}))
+        self.messages[0]['outcome'] = 'incomplete'
         # An internal issue, ADR 0300: a turn queued behind its own conversation's running turn says that this agent
         # is still busy.
         history = await (await self.post('history', {'conversation': self.conversation})).json()
