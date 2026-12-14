@@ -701,26 +701,29 @@ def speech_stream_finish(request):
     unused = max(0, reserved - actual_seconds)
     try:
         allowance = _allowance()
+        if allowance is not None:
+            if _has_stream_allowance(allowance):
+                state = allowance.release_stream(member.organization_id, claim['r'], unused)
+                if state == 'duplicate':
+                    return JsonResponse({'ok': True})
+                if state != 'consumed':
+                    logger.warning('Streaming dictation finish did not consume reservation %s (%s).',
+                                   claim['r'], state)
+            elif unused > 0:
+                raw_day = claim.get('d')
+                reserved_day = None
+                if type(raw_day) is str:
+                    try:
+                        reserved_day = date.fromisoformat(raw_day)
+                    except ValueError:
+                        reserved_day = None
+                release_day = getattr(allowance, 'release_day', None)
+                if callable(release_day) and reserved_day is not None:
+                    release_day(member.organization_id, unused, reserved_day)
+                else:
+                    allowance.release(member.organization_id, unused)
     except EditionRefused:
-        allowance = None
-    if allowance is not None:
-        if _has_stream_allowance(allowance):
-            state = allowance.release_stream(member.organization_id, claim['r'], unused)
-            if state == 'duplicate':
-                return JsonResponse({'ok': True})
-        elif unused > 0:
-            raw_day = claim.get('d')
-            reserved_day = None
-            if type(raw_day) is str:
-                try:
-                    reserved_day = date.fromisoformat(raw_day)
-                except ValueError:
-                    reserved_day = None
-            release_day = getattr(allowance, 'release_day', None)
-            if callable(release_day) and reserved_day is not None:
-                release_day(member.organization_id, unused, reserved_day)
-            else:
-                allowance.release(member.organization_id, unused)
+        pass
     composer = audit_sink.records()
     fields = {'tenant': claim['t'], 'member': claim['m'], 'endpoint': claim['e'], 'model': claim['mo'],
               'key_version': claim['kv'], 'clip_seconds': actual_seconds, 'clip_bytes': audio_bytes,
