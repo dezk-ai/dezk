@@ -117,7 +117,7 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
         from .bootstrap_view import sign_in_offered
         self.assertEqual(response.context['auth_snapshot']['extensions'], {'offered': sign_in_offered()})
 
-        # Issue #1784: every second-factor mode names the account, offers CSRF-protected POST sign-out,
+        # Every second-factor mode names the account, offers CSRF-protected POST sign-out,
         # and keeps an unconfirmed setup key across reloads/second tabs in the same session.
         seeds, creates = {}, []
 
