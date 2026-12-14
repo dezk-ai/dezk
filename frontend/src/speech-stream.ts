@@ -186,7 +186,8 @@ export function startSpeechStream(options: SpeechStreamOptions = {}): SpeechStre
         trackSegment(id);
         if (!completedById.has(id)) pendingItems.add(id);
       }
-      inFlight.set(id, (inFlight.get(id) || '') + msg.text);
+      const current = inFlight.get(id) || '';
+      inFlight.set(id, msg.replace === true ? msg.text : current + msg.text);
       const text = combinedText();
       if (text) options.onText?.(text);
       return;

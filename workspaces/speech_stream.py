@@ -15,13 +15,16 @@ import base64
 from collections import deque
 import json
 import time
+from urllib.parse import quote
 
 from .errors import ProviderDenied
 from .model_endpoint import OPENAI_API_BASE
-from .speech_transcription import FAILURES, MAX_TEXT_CHARS, endpoint_checked, exchange, failure
+from .speech_transcription import DEEPGRAM_API_BASE, FAILURES, MAX_TEXT_CHARS, endpoint_checked, exchange, failure, model_checked
 
 STREAM_SESSION_SUFFIX = 'realtime/client_secrets'
 STREAM_WS_URL = 'wss://api.openai.com/v1/realtime?intent=transcription'
+DEEPGRAM_GRANT_PATH = '/v1/auth/grant'
+DEEPGRAM_STREAM_WS_BASE = 'wss://api.deepgram.com/v1/listen'
 STREAM_SAMPLE_RATE = 24000
 MAX_STREAM_SECONDS = 120
 MAX_STREAM_AUDIO_BYTES = STREAM_SAMPLE_RATE * 2 * MAX_STREAM_SECONDS
@@ -35,16 +38,28 @@ SERVER_VAD_SILENCE_MS = 500
 SERVER_VAD_PREFIX_MS = 300
 
 
-def supports_streaming(endpoint):
-    """Whether a dictation endpoint supports server-side streaming transcription (currently OpenAI Realtime)."""
+def stream_dialect(endpoint):
+    """Streaming transcription dialect (`'openai'` or `'deepgram'`), or None when batch-only."""
     if not isinstance(endpoint, dict):
-        return False
-    if endpoint.get('provider') != 'openai-api' or endpoint.get('base_url') != OPENAI_API_BASE:
-        return False
+        return None
+    provider = endpoint.get('provider')
+    base_url = endpoint.get('base_url')
     model = endpoint.get('model')
     if type(model) is not str or not model:
-        return False
-    return model == 'whisper-1' or (model.startswith('gpt-') and 'transcribe' in model)
+        return None
+    if provider == 'openai-api' and base_url == OPENAI_API_BASE:
+        if model == 'whisper-1' or (model.startswith('gpt-') and 'transcribe' in model):
+            return 'openai'
+        return None
+    if provider == 'openai' and base_url == DEEPGRAM_API_BASE:
+        if model.startswith(('nova-', 'flux-')):
+            return 'deepgram'
+    return None
+
+
+def supports_streaming(endpoint):
+    """Whether a dictation endpoint supports server-side streaming transcription (OpenAI Realtime or Deepgram)."""
+    return stream_dialect(endpoint) is not None
 
 
 def session_request_checked(request):
@@ -67,7 +82,27 @@ def _secret_checked(value):
 
 
 def mint_session(endpoint, language, credential, *, deadline=SESSION_DEADLINE_SECONDS, connection=None):
-    """Mint one short-lived OpenAI Realtime transcription client secret (GA `/v1/realtime/client_secrets`)."""
+    """Mint one short-lived ephemeral streaming transcription token (OpenAI Realtime or Deepgram `/v1/auth/grant`)."""
+    if stream_dialect(endpoint) == 'deepgram':
+        answer = exchange(endpoint, '', b'{}', 'application/json', 'application/json',
+                          credential, MAX_SESSION_ANSWER_BYTES, deadline=deadline, connection=connection,
+                          auth_header=('Authorization', 'Token ' + credential), path=DEEPGRAM_GRANT_PATH)
+        del credential
+        if 'failure' in answer:
+            return answer
+        try:
+            parsed = json.loads(answer['data'])
+            if not isinstance(parsed, dict):
+                return failure('malformed')
+            secret = parsed.get('access_token')
+            expires_in = parsed.get('expires_in')
+        except (ValueError, AttributeError):
+            return failure('malformed')
+        if (not _secret_checked(secret) or type(expires_in) not in (int, float)
+                or expires_in <= 0):
+            return failure('malformed')
+        return {'outcome': 'succeeded', 'client_secret': secret, 'expires_at': int(time.time()) + int(expires_in)}
+
     transcription = {'model': endpoint['model']}
     if language:
         transcription['language'] = language
@@ -171,8 +206,46 @@ def parse_upstream_event(raw_text):
     return None
 
 
+def parse_deepgram_event(raw_text, segment_id):
+    """Translate one Deepgram live streaming JSON event into sanitized browser events (possibly empty)."""
+    if type(raw_text) is not str or len(raw_text) > MAX_UPSTREAM_MESSAGE_BYTES:
+        return []
+    try:
+        event = json.loads(raw_text)
+    except ValueError:
+        return []
+    if not isinstance(event, dict):
+        return []
+    kind = event.get('type')
+    if kind == 'SpeechStarted':
+        return [{'type': 'speech_started'}]
+    if kind == 'Error':
+        return [{'type': 'error', 'error': 'Streaming dictation failed. Falling back to standard dictation.'}]
+    if kind != 'Results':
+        return []
+    channel = event.get('channel')
+    if not isinstance(channel, dict):
+        return []
+    alternatives = channel.get('alternatives')
+    if not isinstance(alternatives, list) or not alternatives or not isinstance(alternatives[0], dict):
+        return []
+    transcript = alternatives[0].get('transcript')
+    if type(transcript) is not str or len(transcript) > MAX_TEXT_CHARS:
+        return []
+    events = []
+    if event.get('is_final') is True:
+        events.append({'type': 'completed', 'item_id': segment_id, 'text': transcript.strip()})
+        if event.get('from_finalize') is True:
+            events.append({'type': 'commit_synced'})
+        if event.get('speech_final') is True:
+            events.append({'type': 'speech_stopped'})
+    elif transcript:
+        events.append({'type': 'delta', 'item_id': segment_id, 'text': transcript, 'replace': True})
+    return events
+
+
 async def relay_speech_stream(request, csrf, speech_stream, headers):
-    """Run one bounded bidirectional WebSocket relay between the browser and OpenAI Realtime transcription.
+    """Run one bounded bidirectional WebSocket relay between the browser and OpenAI Realtime or Deepgram streaming.
 
     Mints an ephemeral session via ``speech_stream['start']``, opens the upstream WebSocket, drops the ephemeral
     secret immediately after handshake, relays bounded PCM16 audio and sanitized transcript events, and always
@@ -199,8 +272,24 @@ async def relay_speech_stream(request, csrf, speech_stream, headers):
                 status=status, headers=headers)
         client_secret = info.get('client_secret')
         token = info.get('token')
+        dialect = info.get('dialect', 'openai')
+        if dialect not in ('openai', 'deepgram'):
+            raise web.HTTPBadGateway(headers=headers)
         if type(client_secret) is not str or not client_secret or type(token) is not str or not token:
             raise web.HTTPBadGateway(headers=headers)
+        if dialect == 'deepgram':
+            try:
+                dg_model = model_checked(info.get('model'))
+            except ProviderDenied:
+                raise web.HTTPBadGateway(headers=headers) from None
+            upstream_url = (
+                f'{DEEPGRAM_STREAM_WS_BASE}?model={quote(dg_model, safe="")}'
+                f'&encoding=linear16&sample_rate={STREAM_SAMPLE_RATE}&channels=1'
+                f'&interim_results=true&smart_format=true&vad_events=true'
+                f'&endpointing={SERVER_VAD_SILENCE_MS}'
+            )
+        else:
+            upstream_url = STREAM_WS_URL
         connect = speech_stream.get('connect')
         try:
             if connect is not None:
@@ -210,7 +299,7 @@ async def relay_speech_stream(request, csrf, speech_stream, headers):
                     timeout=ClientTimeout(total=None, sock_connect=10, sock_read=30),
                     cookie_jar=DummyCookieJar())
                 upstream_ws = await upstream_session.ws_connect(
-                    STREAM_WS_URL,
+                    upstream_url,
                     headers={'Authorization': f'Bearer {client_secret}'},
                     max_msg_size=MAX_UPSTREAM_MESSAGE_BYTES,
                     heartbeat=15)
@@ -235,10 +324,13 @@ async def relay_speech_stream(request, csrf, speech_stream, headers):
                     if audio_bytes + len(data) > MAX_STREAM_AUDIO_BYTES:
                         break
                     audio_bytes += len(data)
-                    await upstream_ws.send_json({
-                        'type': 'input_audio_buffer.append',
-                        'audio': base64.b64encode(data).decode('ascii'),
-                    })
+                    if dialect == 'deepgram':
+                        await upstream_ws.send_bytes(data)
+                    else:
+                        await upstream_ws.send_json({
+                            'type': 'input_audio_buffer.append',
+                            'audio': base64.b64encode(data).decode('ascii'),
+                        })
                 elif msg.type == WSMsgType.TEXT:
                     try:
                         cmd = json.loads(msg.data)
@@ -248,12 +340,15 @@ async def relay_speech_stream(request, csrf, speech_stream, headers):
                         continue
                     kind = cmd.get('type')
                     if kind == 'commit' and len(clear_kinds) < 64:
-                        # Follow commit with clear so OpenAI emits input_audio_buffer.cleared strictly after any
-                        # input_audio_buffer.committed (or commit_empty) for audio sent before commit.
                         clear_kinds.append('commit_synced')
-                        await upstream_ws.send_json({'type': 'input_audio_buffer.commit'})
-                        await upstream_ws.send_json({'type': 'input_audio_buffer.clear'})
-                    elif kind == 'clear' and len(clear_kinds) < 64:
+                        if dialect == 'deepgram':
+                            await upstream_ws.send_json({'type': 'Finalize'})
+                        else:
+                            # Follow commit with clear so OpenAI emits input_audio_buffer.cleared strictly after any
+                            # input_audio_buffer.committed (or commit_empty) for audio sent before commit.
+                            await upstream_ws.send_json({'type': 'input_audio_buffer.commit'})
+                            await upstream_ws.send_json({'type': 'input_audio_buffer.clear'})
+                    elif kind == 'clear' and dialect == 'openai' and len(clear_kinds) < 64:
                         clear_kinds.append('clear')
                         await upstream_ws.send_json({'type': 'input_audio_buffer.clear'})
                 elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED, WSMsgType.ERROR):
@@ -261,25 +356,42 @@ async def relay_speech_stream(request, csrf, speech_stream, headers):
 
         async def upstream_to_client():
             nonlocal text_chars, outcome, failure_kind
+            segment_seq = 0
             async for msg in upstream_ws:
-                if msg.type == WSMsgType.TEXT:
-                    parsed = parse_upstream_event(msg.data)
-                    if parsed is None:
-                        continue
-                    if parsed['type'] == 'commit_empty':
-                        continue
-                    if parsed['type'] == 'cleared':
-                        if clear_kinds and clear_kinds.popleft() == 'commit_synced' and not ws.closed:
-                            await ws.send_json({'type': 'commit_synced'})
-                        continue
-                    if parsed['type'] == 'completed':
-                        text_chars = min(MAX_TEXT_CHARS, text_chars + len(parsed['text']))
-                    elif parsed['type'] == 'error':
-                        outcome, failure_kind = 'failed', 'provider-error'
-                    if not ws.closed:
-                        await ws.send_json(parsed)
-                elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED, WSMsgType.ERROR):
-                    break
+                if msg.type != WSMsgType.TEXT:
+                    if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED, WSMsgType.ERROR):
+                        break
+                    continue
+                if dialect == 'deepgram':
+                    events = parse_deepgram_event(msg.data, f'dg-{segment_seq}')
+                    for parsed in events:
+                        if parsed['type'] == 'commit_synced':
+                            if clear_kinds and clear_kinds.popleft() == 'commit_synced' and not ws.closed:
+                                await ws.send_json({'type': 'commit_synced'})
+                            continue
+                        if parsed['type'] == 'completed':
+                            segment_seq += 1
+                            text_chars = min(MAX_TEXT_CHARS, text_chars + len(parsed['text']))
+                        elif parsed['type'] == 'error':
+                            outcome, failure_kind = 'failed', 'provider-error'
+                        if not ws.closed:
+                            await ws.send_json(parsed)
+                    continue
+                parsed = parse_upstream_event(msg.data)
+                if parsed is None:
+                    continue
+                if parsed['type'] == 'commit_empty':
+                    continue
+                if parsed['type'] == 'cleared':
+                    if clear_kinds and clear_kinds.popleft() == 'commit_synced' and not ws.closed:
+                        await ws.send_json({'type': 'commit_synced'})
+                    continue
+                if parsed['type'] == 'completed':
+                    text_chars = min(MAX_TEXT_CHARS, text_chars + len(parsed['text']))
+                elif parsed['type'] == 'error':
+                    outcome, failure_kind = 'failed', 'provider-error'
+                if not ws.closed:
+                    await ws.send_json(parsed)
 
         t1 = asyncio.create_task(client_to_upstream())
         t2 = asyncio.create_task(upstream_to_client())

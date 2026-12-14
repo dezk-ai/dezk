@@ -784,7 +784,10 @@ class RegistryTestActionTests(TestCase):
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers['Content-Length']))
-                Speech.posts.append((self.path, self.headers.get('Authorization'), body))
+                auth = self.headers.get('Authorization')
+                if auth is None and self.headers.get('xi-api-key') is not None:
+                    auth = 'xi-api-key:' + self.headers.get('xi-api-key')
+                Speech.posts.append((self.path, auth, body))
                 status, data = Speech.answers.pop(0)
                 if status == 'hang':
                     time.sleep(0.6)
@@ -855,6 +858,23 @@ class RegistryTestActionTests(TestCase):
         self.assertEqual(Speech.posts[-1][0], '/openai/v1/audio/transcriptions')
         self.assertEqual(transcribe({**endpoint, 'base_url': 'http://127.0.0.1:9'}, clip, 'webm', None, 'k'),
                          {'outcome': 'failed', 'failure': 'unreachable'})
+        # ElevenLabs and Deepgram batch STT dialects use provider-specific auth headers, paths, and payload schemas.
+        base_local = endpoint['base_url']
+        with mock.patch('workspaces.speech_transcription.ELEVENLABS_API_BASE', base_local):
+            Speech.answers.append((200, b'{"text": "Read my morning mail."}'))
+            el_ep = {**endpoint, 'model': 'scribe_v2'}
+            self.assertEqual(transcribe(el_ep, clip, 'webm', 'en', 'sk-speech-company'),
+                             {'outcome': 'succeeded', 'text': 'Read my morning mail.'})
+            self.assertEqual((Speech.posts[-1][0], Speech.posts[-1][1]), ('/v1/speech-to-text', 'xi-api-key:sk-speech-company'))
+            self.assertIn(b'name="model_id"\r\n\r\nscribe_v2', Speech.posts[-1][2])
+            self.assertIn(b'name="language_code"\r\n\r\nen', Speech.posts[-1][2])
+        with mock.patch('workspaces.speech_transcription.DEEPGRAM_API_BASE', base_local):
+            Speech.answers.append((200, b'{"results": {"channels": [{"alternatives": [{"transcript": " Check Slack. "}]}]}}'))
+            dg_ep = {**endpoint, 'model': 'nova-3'}
+            self.assertEqual(transcribe(dg_ep, clip, 'webm', 'en', 'sk-speech-company'),
+                             {'outcome': 'succeeded', 'text': 'Check Slack.'})
+            self.assertEqual((Speech.posts[-1][0], Speech.posts[-1][1], Speech.posts[-1][2]),
+                             ('/v1/listen?model=nova-3&smart_format=true&language=en', 'Token sk-speech-company', clip))
         posts = len(Speech.posts)
         # Only the tester sends a clip; the clip must be the container it names and at most 4 MiB; an OpenAI API
         # key goes only to the OpenAI API origin.
@@ -932,6 +952,27 @@ class RegistryTestActionTests(TestCase):
         self.assertEqual(err_evt['type'], 'error')
         self.assertNotIn('sk-123', err_evt['error'])
         self.assertIsNone(parse_upstream_event('{"type":"session.created","session":{"secret":"ek_x"}}'))
+        # Deepgram streaming dialect: Nova-3 / auth grant / live interim replacement and Finalize sync.
+        from .speech_stream import DEEPGRAM_API_BASE, parse_deepgram_event, stream_dialect
+        dg_stream_ep = {'provider': 'openai', 'base_url': DEEPGRAM_API_BASE, 'model': 'nova-3', 'key': KEY}
+        self.assertEqual(stream_dialect(dg_stream_ep), 'deepgram')
+        self.assertTrue(supports_streaming(dg_stream_ep))
+        self.assertFalse(supports_streaming({**dg_stream_ep, 'model': 'whisper-1'}))
+        with mock.patch('workspaces.speech_stream.DEEPGRAM_API_BASE', endpoint['base_url']):
+            Speech.answers.append((200, b'{"access_token": "dg_jwt_tok", "expires_in": 30}'))
+            dg_mint = mint_session(endpoint | {'model': 'nova-3'}, 'en', 'sk-speech-company')
+            self.assertEqual(Speech.posts[-1][0], '/v1/auth/grant')
+            self.assertEqual(Speech.posts[-1][1], 'Token sk-speech-company')
+            self.assertEqual(session_answer_checked(dg_mint)['client_secret'], 'dg_jwt_tok')
+        self.assertEqual(
+            parse_deepgram_event('{"type":"Results","is_final":false,"channel":{"alternatives":[{"transcript":"hello wor"}]}}', 'dg-0'),
+            [{'type': 'delta', 'item_id': 'dg-0', 'text': 'hello wor', 'replace': True}])
+        self.assertEqual(
+            parse_deepgram_event('{"type":"Results","is_final":true,"speech_final":true,"from_finalize":true,'
+                                 '"channel":{"alternatives":[{"transcript":" hello world "}]}}', 'dg-0'),
+            [{'type': 'completed', 'item_id': 'dg-0', 'text': 'hello world'},
+             {'type': 'commit_synced'},
+             {'type': 'speech_stopped'}])
 
 
     def check_speech_output(self, core, custody, endpoint, Speech):
@@ -1062,6 +1103,28 @@ class RegistryTestActionTests(TestCase):
         self.assertEqual((path, authorization), ('/v1/audio/speech', 'Bearer sk-speech-company'))
         self.assertEqual(json.loads(body), {'model': 'whisper-1', 'input': parts[0], 'voice': 'nova', 'response_format': 'mp3'})
         self.assertEqual(custody.requests[-1]['reason'], 'speech.speak')
+        # ElevenLabs and Deepgram TTS dialects + curated voice choice/label helpers.
+        from .speech_output import DEEPGRAM_API_BASE, ELEVENLABS_API_BASE, preview_text, voice_choices_for
+        self.assertIn('EXAVITQu4vr4xnSDxMaL', voice_choices_for('openai', 'eleven_flash_v2_5', base_url=ELEVENLABS_API_BASE))
+        self.assertIn('aura-2-thalia-en', voice_choices_for('openai', 'aura-2', base_url=DEEPGRAM_API_BASE))
+        self.assertIn('aura-asteria-en', voice_choices_for('openai', 'aura-1', base_url=DEEPGRAM_API_BASE))
+        self.assertEqual(preview_text('EXAVITQu4vr4xnSDxMaL'), 'Hello, this is Sarah.')
+        self.assertEqual(preview_text('aura-2-thalia-en'), 'Hello, this is Thalia.')
+        self.assertEqual(preview_text('zCustomVoiceId123456'), 'Hello, this is your selected voice.')
+        with mock.patch('workspaces.speech_transcription.ELEVENLABS_API_BASE', endpoint['base_url']):
+            Speech.answers.append((200, audio))
+            el_tts = speak({**endpoint, 'model': 'eleven_flash_v2_5'}, 'Hello there.', 'EXAVITQu4vr4xnSDxMaL', 'sk-el')
+            self.assertEqual(el_tts['outcome'], 'succeeded')
+            self.assertEqual(Speech.posts[-1][0], '/v1/text-to-speech/EXAVITQu4vr4xnSDxMaL?output_format=mp3_44100_128')
+            self.assertEqual(Speech.posts[-1][1], 'xi-api-key:sk-el')
+            self.assertEqual(json.loads(Speech.posts[-1][2]), {'text': 'Hello there.', 'model_id': 'eleven_flash_v2_5'})
+        with mock.patch('workspaces.speech_transcription.DEEPGRAM_API_BASE', endpoint['base_url']):
+            Speech.answers.append((200, audio))
+            dg_tts = speak({**endpoint, 'model': 'aura-2'}, 'Hello there.', 'aura-2-thalia-en', 'sk-dg')
+            self.assertEqual(dg_tts['outcome'], 'succeeded')
+            self.assertEqual(Speech.posts[-1][0], '/v1/speak?model=aura-2-thalia-en&encoding=mp3')
+            self.assertEqual(Speech.posts[-1][1], 'Token sk-dg')
+            self.assertEqual(json.loads(Speech.posts[-1][2]), {'text': 'Hello there.'})
         # A provider answer that is not MP3 audio, too large, or a refusal maps to one failure class.
         for status, data, kind in ((401, b'{}', 'key-refused'), (400, b'{}', 'refused'), (200, b'{"text": "x"}', 'malformed'),
                                    (200, b'ID3' + bytes(MAX_AUDIO_BYTES), 'malformed')):
