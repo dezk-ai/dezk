@@ -19,6 +19,7 @@ import {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from
 import {FENCE_OPEN, fenceCloses} from './markdown';
 import {ensureAecOutput, resumeAecOutput, setReadingDucked} from './voice-aec';
 import {WAKE_PHRASE, isValidWakePhrase, normalizeWakePhrase} from './wake-match';
+import {setWakeTemplatesOwner} from './wake-templates';
 
 export type BrowserVoices = 'local_and_online' | 'local_only' | 'off';
 type Preferences = {voice?: string; rate?: number; auto?: boolean; send?: boolean;
@@ -469,6 +470,7 @@ export function setReadAloudCompany(value: BrowserVoices | undefined, member: st
   if (next === policy && member === owner && providerVoice === provider) return;
   if (providerVoice !== provider) stopReading();
   policy = next; owner = member; provider = providerVoice;
+  setWakeTemplatesOwner(member);
   if (!readAloudOffered()) stopReading();
   changed();
 }

@@ -16,7 +16,10 @@ No audio may leave the browser while the page waits for the wake phrase.
 ## Decision
 
 1. **Local, zero-network wake-word spotting in the browser.**
-   Wake-word detection runs locally in the dedicated `onnxruntime-web` (MIT) Web Worker using Silero VAD (MIT) to gate active speech frames and quantized Moonshine Tiny INT8 ONNX (`onnx-community/moonshine-tiny-ONNX`, MIT) to spot the wake phrase locally (owner, 2026-12-12).
+   Wake-word detection runs locally in the dedicated `onnxruntime-web` (MIT) Web Worker using Silero VAD (MIT), the Apache-2.0 `openWakeWord` v0.5.1 speech-embedding backbone (`melspectrogram.onnx` and `embedding_model.onnx`) with a compact `hey_dezk.onnx` classifier for the default `"Hey Dezk"` phrase, and quantized Moonshine Tiny INT8 ONNX (`onnx-community/moonshine-tiny-ONNX`, MIT) as the local fallback for untrained custom wake phrases (owner, 2026-12-13).
+   `frontend/models/hey_dezk.onnx` (236 KB, opset 17 Temporal Conv1D) is trained exclusively on permissively licensed data: Piper TTS (MIT) with `en_US-libritts_r-medium` (LibriTTS-R, CC BY 4.0) and `en_GB-vctk-medium` (VCTK, CC BY 4.0) for synthetic positives and adversarial negatives across an 85/15 unseen-speaker split, plus 42.9 hours of LibriSpeech `train-clean-100` (CC BY 4.0) and procedural synthetic noise for real-speech and ambient negatives, evaluated at 0.000 false activations per hour on 10.5 hours of held-out LibriSpeech `test-clean` and `test-other` (CC BY 4.0) and 97.0% 2-frame single-breath recall on unseen speakers.
+   The global 96-dimensional `EMBEDDING_MEAN` vector in `frontend/src/wake-templates.ts` is computed from the same LibriSpeech `train-clean-100` (CC BY 4.0) corpus.
+   A member who sets a custom wake phrase can optionally record three local samples in the browser (via Account → Dictation or `/voice wake train`) to extract and store mean-centered `openWakeWord` speech-embedding templates in member-scoped `localStorage` that clears on sign-out; neither audio nor templates leave the device.
    All WASM, ONNX, and vocabulary files are staged with pinned SHA-256 verification and served from `'self'` under the existing `'wasm-unsafe-eval'` Content-Security-Policy and explicit path-scoped response limits in `control_plane/web_templates.py` and `scripts/desktop_edge.py`.
    Dezk uses no proprietary wake-word engine, no non-commercial pre-trained weights, no per-seat runtime license, and no third-party CDN.
    No audio leaves the browser during wake-word standby, and standby generates zero transcription requests, zero provider cost, and zero audit noise.
@@ -49,7 +52,7 @@ No audio may leave the browser while the page waits for the wake phrase.
 ## What this document does not cover
 
 - Background or hidden-tab wake-word listening when the tab is hidden or the browser or desktop app is closed.
-- Custom member-recorded or per-company wake phrases; slice 1 ships one default wake phrase evaluated offline for false-accept and false-reject rates.
+- Per-company server-stored wake-word models; custom wake-phrase training stays local to the member's browser.
 - Speaker verification or voice biometrics; any voice near the microphone can trigger the wake phrase while the session is unlocked.
 - Full-duplex realtime speech-to-speech streaming, which remains ADR 0305 slice 4.
 

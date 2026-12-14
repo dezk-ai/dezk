@@ -188,6 +188,9 @@ VAD_ASSETS = {
     'tenancy/chat-assets/vad/moonshine-tiny-encoder-int8.onnx': ('application/octet-stream', 10 * 1024 * 1024, None),
     'tenancy/chat-assets/vad/moonshine-tiny-decoder-int8.onnx': ('application/octet-stream', 24 * 1024 * 1024, None),
     'tenancy/chat-assets/vad/moonshine-vocab.json': ('application/json', 1024 * 1024, None),
+    'tenancy/chat-assets/vad/melspectrogram.onnx': ('application/octet-stream', 2 * 1024 * 1024, None),
+    'tenancy/chat-assets/vad/embedding_model.onnx': ('application/octet-stream', 3 * 1024 * 1024, None),
+    'tenancy/chat-assets/vad/hey_dezk.onnx': ('application/octet-stream', 1024 * 1024, None),
 }
 
 

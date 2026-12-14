@@ -1,6 +1,8 @@
-/* Stage pinned MIT Moonshine Tiny INT8 ONNX assets for local browser wake-word spotting (ADR 0312).
- * Downloads each file once into a local cache directory, verifies its exact SHA-256 digest (fail-closed),
- * extracts a compact vocabulary JSON (~252 KB), and copies the assets into tenancy/static/tenancy/chat-assets/vad/. */
+/* Stage pinned MIT Moonshine Tiny INT8 ONNX + Apache-2.0 openWakeWord v0.5.1 backbone +
+ * Hey Dezk classifier ONNX assets for local browser wake-word spotting (ADR 0312).
+ * Downloads each remote file once into a local cache directory, verifies its exact SHA-256 digest
+ * (fail-closed), extracts a compact Moonshine vocabulary JSON (~252 KB), and copies all assets
+ * into tenancy/static/tenancy/chat-assets/vad/. */
 import {createHash} from 'node:crypto';
 import {copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
@@ -11,25 +13,46 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = resolve(HERE, '../tenancy/static/tenancy/chat-assets/vad');
 const HF_REV = 'a6da1241cd305dcd64eab1edbd615f2bb9aabb95';
 const HF_BASE = `https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/${HF_REV}`;
+const OWW_BASE = 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1';
 
-const FILES = [
+const REMOTE_FILES = [
   {
-    remote: 'onnx/encoder_model_int8.onnx',
+    url: `${HF_BASE}/onnx/encoder_model_int8.onnx`,
     cacheName: 'moonshine-tiny-encoder-int8.onnx',
     outName: 'moonshine-tiny-encoder-int8.onnx',
     sha256: '2981b85cfd6a4647ec37fe139e268cbc2c8a24102bf1fbb70dedeb7964995be8',
   },
   {
-    remote: 'onnx/decoder_model_merged_int8.onnx',
+    url: `${HF_BASE}/onnx/decoder_model_merged_int8.onnx`,
     cacheName: 'moonshine-tiny-decoder-int8.onnx',
     outName: 'moonshine-tiny-decoder-int8.onnx',
     sha256: 'bd126e9e95c62b2236116f676f80877ddde488599631014149f92196cd8ae3a7',
   },
   {
-    remote: 'tokenizer.json',
+    url: `${HF_BASE}/tokenizer.json`,
     cacheName: 'moonshine-tokenizer.json',
     outName: null,
     sha256: '7b913404bdd039af4756783218af4440bc07fb7d6d8258d677e34f95b3ec416f',
+  },
+  {
+    url: `${OWW_BASE}/melspectrogram.onnx`,
+    cacheName: 'oww-v0.5.1-melspectrogram.onnx',
+    outName: 'melspectrogram.onnx',
+    sha256: 'ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f',
+  },
+  {
+    url: `${OWW_BASE}/embedding_model.onnx`,
+    cacheName: 'oww-v0.5.1-embedding_model.onnx',
+    outName: 'embedding_model.onnx',
+    sha256: '70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f',
+  },
+];
+
+const LOCAL_FILES = [
+  {
+    src: resolve(HERE, 'models/hey_dezk.onnx'),
+    outName: 'hey_dezk.onnx',
+    sha256: '83fbe03b257d838b7d27b099903b1b7af42f6b2932dc746faee4beba7d1e3b7a',
   },
 ];
 
@@ -51,19 +74,18 @@ function resolveCacheDir() {
       /* try next */
     }
   }
-  throw new Error('Could not create a cache directory for Moonshine wake-word assets.');
+  throw new Error('Could not create a cache directory for wake-word assets.');
 }
 
 async function ensureFile(cacheDir, spec) {
   const dest = join(cacheDir, spec.cacheName);
   if (existsSync(dest) && sha256File(dest) === spec.sha256) return dest;
-  const url = `${HF_BASE}/${spec.remote}`;
-  const response = await fetch(url, {redirect: 'follow'});
-  if (!response.ok) throw new Error(`Failed to fetch ${url}: HTTP ${response.status}`);
+  const response = await fetch(spec.url, {redirect: 'follow'});
+  if (!response.ok) throw new Error(`Failed to fetch ${spec.url}: HTTP ${response.status}`);
   const bytes = Buffer.from(await response.arrayBuffer());
   const actual = createHash('sha256').update(bytes).digest('hex');
   if (actual !== spec.sha256) {
-    throw new Error(`SHA-256 mismatch for ${spec.remote}: expected ${spec.sha256}, got ${actual}`);
+    throw new Error(`SHA-256 mismatch for ${spec.url}: expected ${spec.sha256}, got ${actual}`);
   }
   const tmp = `${dest}.tmp.${process.pid}`;
   writeFileSync(tmp, bytes);
@@ -75,10 +97,17 @@ export async function stageWakeModels() {
   const cacheDir = resolveCacheDir();
   mkdirSync(OUT_DIR, {recursive: true});
   let tokenizerPath = '';
-  for (const spec of FILES) {
+  for (const spec of REMOTE_FILES) {
     const cached = await ensureFile(cacheDir, spec);
     if (spec.outName) copyFileSync(cached, join(OUT_DIR, spec.outName));
     else tokenizerPath = cached;
+  }
+  for (const spec of LOCAL_FILES) {
+    const actual = sha256File(spec.src);
+    if (actual !== spec.sha256) {
+      throw new Error(`SHA-256 mismatch for ${spec.src}: expected ${spec.sha256}, got ${actual}`);
+    }
+    copyFileSync(spec.src, join(OUT_DIR, spec.outName));
   }
   const tok = JSON.parse(readFileSync(tokenizerPath, 'utf8'));
   const rawVocab = tok?.model?.vocab;

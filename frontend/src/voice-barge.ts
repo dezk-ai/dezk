@@ -28,7 +28,9 @@ export type WorkerOut =
   | {type: 'ready'; neural: boolean}
   | {type: 'prob'; p: number; rms: number; neural: boolean; sessionId?: number; seq?: number}
   | {type: 'wav'; buffer: ArrayBuffer; seconds: number; sessionId?: number}
-  | {type: 'wake-ready'; ok: boolean}
+  | {type: 'wake-ready'; ok: boolean; owwReady?: boolean; heyDezkReady?: boolean; asrReady?: boolean}
+  | {type: 'wake-spot'; sessionId?: number; seq: number; score: number; source: 'hey_dezk' | 'custom'}
+  | {type: 'wake-enroll-result'; sessionId?: number; requestId?: number; ok: boolean; template?: number[]; reason?: string}
   | {type: 'wake-result'; sessionId?: number; requestId?: number; text: string; startSeq?: number; checkedEndSeq?: number; aborted?: boolean; error?: string}
   | {type: 'capture-preview-result'; sessionId?: number; requestId?: number; text: string; resumed?: boolean};
 
@@ -36,8 +38,14 @@ export type WorkerHandle = {
   worker: Worker;
   /** true: neural VAD ready; false: RMS fallback ready; null: the worker failed and cannot be used. */
   ready: Promise<boolean | null>;
-  /** true once local Moonshine Tiny ONNX has finished loading inside the shared worker. */
+  /** true once local wake-word models (openWakeWord and/or Moonshine Tiny) have finished loading. */
   wakeReady: boolean;
+  /** true once openWakeWord backbone (melspectrogram + embedding_model) is loaded in the worker. */
+  owwReady: boolean;
+  /** true once built-in hey_dezk.onnx classifier is loaded in the worker. */
+  heyDezkReady: boolean;
+  /** true once Moonshine Tiny ASR is loaded in the worker. */
+  asrReady: boolean;
   onMessage: ((msg: WorkerOut) => void) | null;
   /** Called if the worker fails after it was ready, so a monitor using it can stop and release the microphone. */
   onFatal: (() => void) | null;
@@ -59,7 +67,7 @@ function settleWakeLoad(ok: boolean) {
 }
 
 export function nextVadSessionId(): number { return ++nextSessionId; }
-export function isWakeModelLoaded(): boolean { return sharedWorker?.wakeReady === true; }
+export function isWakeModelLoaded(): boolean { return sharedWorker?.asrReady === true; }
 export function vadWorkletUrl(): string { return chatAsset(__VAD_WORKLET__); }
 export function vadDirUrl(): string { return new URL(chatAsset(__VAD_DIR__), window.location.href).href; }
 
@@ -122,7 +130,7 @@ export function attachAudioResume(audioCtx: AudioContext, onStateChange?: (suspe
 export function ensureWakeModelLoaded(): Promise<boolean> {
   const handle = ensureVadWorker();
   if (!handle) return Promise.resolve(false);
-  if (handle.wakeReady) return Promise.resolve(true);
+  if (handle.asrReady) return Promise.resolve(true);
   if (wakeLoadPromise) return wakeLoadPromise;
   let promise: Promise<boolean> | null = null;
   promise = (async () => {
@@ -131,7 +139,7 @@ export function ensureWakeModelLoaded(): Promise<boolean> {
       if (wakeLoadPromise === promise) wakeLoadPromise = null;
       return false;
     }
-    if (handle.wakeReady) return true;
+    if (handle.asrReady) return true;
     return await new Promise<boolean>(resolve => {
       resolveWakeLoad = resolve;
       wakeLoadTimer = window.setTimeout(() => settleWakeLoad(false), 30000);
@@ -155,6 +163,9 @@ export function ensureVadWorker(): WorkerHandle | null {
     worker,
     ready: Promise.resolve(false),
     wakeReady: false,
+    owwReady: false,
+    heyDezkReady: false,
+    asrReady: false,
     onMessage: null,
     onFatal: null,
     clearTimeout: () => {},
@@ -187,7 +198,10 @@ export function ensureVadWorker(): WorkerHandle | null {
       }
       if (msg.type === 'wake-ready') {
         handle.wakeReady = msg.ok;
-        if (sharedWorker === handle) settleWakeLoad(msg.ok);
+        handle.owwReady = msg.owwReady === true;
+        handle.heyDezkReady = msg.heyDezkReady === true;
+        handle.asrReady = msg.asrReady ?? msg.ok;
+        if (sharedWorker === handle) settleWakeLoad(handle.asrReady);
       }
       handle.onMessage?.(msg);
     };
