@@ -43,7 +43,27 @@ REQUEST_FIELDS = {'action', 'tenant', 'endpoint', 'text', 'voice'}
 # Suggestions only; the administrator names the model and the voice that the endpoint serves.
 SUGGESTED_MODELS = {'openai-api': 'gpt-4o-mini-tts', 'openai': 'tts-1'}
 SUGGESTED_VOICE = 'alloy'
+# OpenAI built-in TTS voices: tts-1 / tts-1-hd support 9 voices; gpt-4o-mini-tts supports all 13.
+OPENAI_LEGACY_VOICES = ('alloy', 'ash', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer')
+OPENAI_MINI_TTS_VOICES = ('alloy', 'ash', 'ballad', 'cedar', 'coral', 'echo', 'fable',
+                          'marin', 'nova', 'onyx', 'sage', 'shimmer', 'verse')
 VOICE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\Z')
+
+
+def voice_choices_for(provider, model, default_voice=''):
+    """Voices a member may choose for a company's configured provider and model.
+
+    Named OpenAI endpoints expose the model's supported built-in voices (plus the admin's default voice if custom);
+    self-hosted OpenAI-compatible endpoints expose only the admin's configured default voice because the host cannot
+    know what voice IDs the external server supports."""
+    if provider == 'openai-api':
+        model_name = (model or '').strip().lower()
+        base = OPENAI_LEGACY_VOICES if model_name in ('tts-1', 'tts-1-hd') else OPENAI_MINI_TTS_VOICES
+        choices = list(base)
+        if default_voice and default_voice not in choices:
+            choices.append(default_voice)
+        return choices
+    return [default_voice] if default_voice else []
 
 _FENCE_OPEN = re.compile(r'^(\s*)(`{3,}|~{3,})([^`]*)$')
 _FENCE_CLOSE = re.compile(r'^\s*(`{3,}|~{3,})\s*$')

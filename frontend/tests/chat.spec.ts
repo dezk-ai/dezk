@@ -335,6 +335,28 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   await company.click();
   await expect(page.locator('.chat-listen-problem')).toHaveText('The company voice is busy. Try again in a moment.');
   await expect(company).toHaveText('Listen');
+  // Member-selected provider voice style: Account -> Read aloud selector passes `voice` in platformSpeechRead.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.speechFails = ''; w.reads = [];
+    w.PlatformChatView.setReadAloudCompany('off', 'member-1', true, 'alloy', ['alloy', 'nova', 'shimmer']);
+    const box = document.createElement('div');
+    box.id = 'test-provider-voice-settings';
+    document.body.append(box);
+    w.PlatformChatView.mountReadAloudSettings(box);
+  });
+  await expect(page.locator('#read-aloud-provider-voice')).toHaveValue('');
+  await page.locator('#read-aloud-provider-voice').selectOption('shimmer');
+  await company.click();
+  await expect.poll(() => page.evaluate(() => (window as any).reads.map((read: any) => [read.part, read.voice])))
+    .toEqual([[0, 'shimmer'], [1, 'shimmer']]);
+  await company.click();
+  await expect(company).toHaveText('Listen');
+  await page.evaluate(() => {
+    document.getElementById('test-provider-voice-settings')?.remove();
+    localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true}));
+    (window as any).PlatformChatView.setReadAloudCompany('off', 'member-1', true);
+  });
   // Company voice streaming: Auto-read starts fetching part 0 with stream: true while the turn is still running,
   // prefetches part 1 when the next sentence settles, and finishes cleanly on completion.
   await page.evaluate(() => { const w = window as any;
@@ -1770,23 +1792,33 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await companyVoice.locator('> details > summary').click();
   await expect(page.getByLabel('Voice provider')).toHaveValue('openai');
   await expect(page.getByLabel('Speech model')).toHaveValue('gpt-4o-mini-tts');
+  await expect(page.getByLabel('Speech model').locator('option')).toHaveCount(3);
   await expect(page.getByLabel('Voice name')).toHaveValue('alloy');
+  await expect(page.getByLabel('Voice name').locator('option')).toHaveCount(13);
+  await page.getByLabel('Speech model').selectOption('tts-1');
+  await expect(page.getByLabel('Voice name').locator('option')).toHaveCount(9);
+  await page.getByLabel('Speech model').selectOption('gpt-4o-mini-tts');
   await expect(page.getByLabel('Voice key').locator('option')).toHaveText(['Choose a key', 'OPENAI 2 (OpenAI API)']);
   await expect(companyVoice.locator('#voice-output-destination')).toHaveText('Reply text goes to https://api.openai.com.');
   await expect(page.getByRole('button', {name: 'Use the company voice'})).toBeDisabled();
   await page.getByLabel('Voice key').selectOption('k1');
-  await page.getByLabel('Voice name').fill('nova');
+  await page.getByLabel('Voice name').selectOption('nova');
   await page.getByRole('button', {name: 'Use the company voice'}).click();
   await expect(companyVoice.locator('.connector-status')).toHaveText('On · OPENAI 2 · gpt-4o-mini-tts · nova');
   expect(saves[2]).toEqual({provider_voice: true, voice_key: 'k1', voice_base_url: '', voice_model: 'gpt-4o-mini-tts', voice_name: 'nova'});
   await expect(page.locator('#voice-browser-unused')).toHaveCount(1);
+  // Switching back to browser voices syncs live read-aloud state and warns when no browser voices are available.
+  await page.getByRole('button', {name: 'Use browser voices'}).click();
+  await expect(companyVoice.locator('.connector-status')).toHaveText('Off · browser voices');
+  await expect(page.locator('#voice-browser-unused')).toHaveCount(0);
+  expect(saves[3]).toEqual({provider_voice: false, voice_key: 'k1', voice_base_url: '', voice_model: 'gpt-4o-mini-tts', voice_name: 'nova'});
   // ADR 0312: Admin -> Voice wake-word policy row defaults to Allowed and toggles cleanly.
   const wakePolicyRow = page.locator('#voice-wake-policy');
   await expect(wakePolicyRow.locator('.connector-status')).toHaveText('Allowed');
   await wakePolicyRow.locator('> details > summary').click();
   await wakePolicyRow.getByRole('button', {name: 'Disable wake word'}).click();
   await expect(wakePolicyRow.locator('.connector-status')).toHaveText('Off');
-  expect(saves[3]).toEqual({wake_word: false});
+  expect(saves[4]).toEqual({wake_word: false});
   await page.locator('#voice-read-aloud summary').click();
   const [radio, words] = [(await page.getByRole('radio', {name: /Local only/}).boundingBox())!, (await page.getByText('Local only', {exact: true}).boundingBox())!];
   expect([Math.abs(radio.y + radio.height / 2 - (words.y + words.height / 2)) < 12, radio.x + radio.width <= words.x]).toEqual([true, true]);

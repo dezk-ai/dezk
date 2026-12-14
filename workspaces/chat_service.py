@@ -1849,13 +1849,15 @@ class _ChatSpeechHandlers:
         audit, checks the allowance and calls the provider (``tenancy.voice_settings.speech_speak``). These are
         application guards, not a boundary."""
         from .speech_output import (AUDIO_TYPE, MAX_PARTS, has_running_tool, reply_text, speech_parts, speech_text,
-                                    streaming_markdown_parts, streaming_reply_text)
+                                    streaming_markdown_parts, streaming_reply_text, voice_checked)
         headers = dict(_NO_STORE_HEADERS)
         cookie, source = await self._edge.authenticate(request)
         if self._edge.speech is None:
             raise web.HTTPNotFound(headers=headers)
         values = await self._edge.body(request, ({'conversation', 'message', 'part'},
-                                                 {'conversation', 'message', 'part', 'stream'}))
+                                                 {'conversation', 'message', 'part', 'stream'},
+                                                 {'conversation', 'message', 'part', 'voice'},
+                                                 {'conversation', 'message', 'part', 'stream', 'voice'}))
         try:
             identifier(values['conversation'])
             identifier(values['message'])
@@ -1864,6 +1866,9 @@ class _ChatSpeechHandlers:
             stream = values.get('stream', False)
             if type(stream) is not bool:
                 raise ProviderDenied('Invalid speech stream flag.')
+            voice = values.get('voice')
+            if voice is not None:
+                voice_checked(voice)
         except ProviderDenied:
             raise web.HTTPBadRequest(headers=headers) from None
         try:
@@ -1883,10 +1888,12 @@ class _ChatSpeechHandlers:
             parts = speech_parts(speech_text(reply_text(turn)))[:MAX_PARTS]
         if values['part'] >= len(parts):
             raise web.HTTPNotFound(headers=headers)
+        payload = {'conversation': values['conversation'], 'message': values['message'],
+                   'part': values['part'], 'text': parts[values['part']]}
+        if voice is not None:
+            payload['voice'] = voice
         try:
-            status, kind, data = await self._edge.speech(request, {'conversation': values['conversation'],
-                                                                   'message': values['message'], 'part': values['part'],
-                                                                   'text': parts[values['part']]})
+            status, kind, data = await self._edge.speech(request, payload)
         except (OSError, TimeoutError):
             raise web.HTTPServiceUnavailable(headers={**headers, 'Retry-After': '1'}) from None
         if status == 200 and kind != AUDIO_TYPE:

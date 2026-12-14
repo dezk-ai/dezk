@@ -6,18 +6,18 @@
  * Auto-read replies. These are application guards, not boundaries.
  * Slice 2: the administrator can choose a company voice instead: a speech provider, a key, a speech model and a
  * voice. Then Listen and Auto-read play audio that the host makes with the company's key. It is off by default. */
-import {type ReactNode, useId, useRef, useState} from 'react';
+import {type ReactNode, useEffect, useId, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ConnectorRow, type Status} from './connector-row';
-import type {BrowserVoices} from './read-aloud';
-import {VOICE_OUTPUT_PROVIDERS, VOICE_PROVIDERS, voiceProviderOf} from './voice-templates';
+import {syncReadAloudCompany, type BrowserVoices} from './read-aloud';
+import {VOICE_OUTPUT_PROVIDERS, VOICE_PROVIDERS, voiceProviderOf, voicesForOutputModel} from './voice-templates';
 
 type KeyChoice = {id: string; name: string; provider: 'openai-api' | 'openai'; kind: string};
 export type VoiceSnapshot = {browser_voices: BrowserVoices; browser_voice_choices: {value: BrowserVoices; label: string; help: string}[];
   dictation: boolean; key: string; base_url: string; model: string; working: boolean; keys: KeyChoice[]; openai_api_base: string;
   suggested_models: Record<string, string>; provider_voice: boolean; voice_key: string; voice_base_url: string;
-  voice_model: string; voice_name: string; voice_working: boolean; suggested_voice_models: Record<string, string>;
-  suggested_voice: string; wake_word?: boolean};
+  voice_model: string; voice_name: string; voice_working: boolean; voice_choices?: string[];
+  suggested_voice_models: Record<string, string>; suggested_voice: string; wake_word?: boolean};
 
 function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) {
   const [data, setData] = useState(initial), [busy, setBusy] = useState(false), [status, setStatus] = useState({text: '', row: ''});
@@ -85,6 +85,8 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
       const body = await response.json().catch(() => ({}));
       if (!response.ok) { setStatus({text: body.error || 'The setting was not saved. Try again.', row}); return; }
       setData(body);
+      syncReadAloudCompany(body.browser_voices, Boolean(body.provider_voice && body.voice_working),
+        body.voice_name || '', Array.isArray(body.voice_choices) ? body.voice_choices : []);
       if (row === 'dictation') {
         const nextSaved = (body.keys || []).find((item: KeyChoice) => item.id === body.key);
         const nextPid = body.key || body.base_url ? voiceProviderOf(nextSaved?.provider, body.base_url || '') : providerId;
@@ -199,8 +201,29 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   </section>;
 }
 
+function useAllowedBrowserVoiceCount(browserVoices: BrowserVoices): number | null {
+  const [count, setCount] = useState<number | null>(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+    if (browserVoices === 'off') return 0;
+    const all = window.speechSynthesis.getVoices();
+    return browserVoices === 'local_only' ? all.filter(v => v.localService).length : all.length;
+  });
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) { setCount(null); return; }
+    const update = () => {
+      if (browserVoices === 'off') { setCount(0); return; }
+      const all = window.speechSynthesis.getVoices();
+      setCount(browserVoices === 'local_only' ? all.filter(v => v.localService).length : all.length);
+    };
+    update();
+    window.speechSynthesis.addEventListener?.('voiceschanged', update);
+    return () => window.speechSynthesis.removeEventListener?.('voiceschanged', update);
+  }, [browserVoices]);
+  return count;
+}
+
 /* ADR 0305 slice 2: the company voice. Off by default; turning it on needs a key of the template's kind, the server
- * URL for a self-hosted server, a speech model and a voice. The server checks every value again. */
+ * URL for a self-hosted server, a speech model and a default voice. The server checks every value again. */
 function CompanyVoice({data, busy, list, save, notice}: {data: VoiceSnapshot; busy: boolean; list: string;
   save: (change: Record<string, unknown>, done: string, row: string) => Promise<void>; notice: ReactNode}) {
   const saved = data.keys.find(item => item.id === data.voice_key);
@@ -215,23 +238,38 @@ function CompanyVoice({data, busy, list, save, notice}: {data: VoiceSnapshot; bu
   const chosen = matchingKeys.find(item => item.id === key);
   const destination = provider.keyProvider === 'openai-api' ? data.openai_api_base : (provider.url || baseUrl.trim());
   const canEnable = Boolean(chosen && model.trim() && voiceName.trim() && destination);
-  const models = useId(), voices = useId();
+  const availableVoices = voicesForOutputModel(provider, model);
+  const voiceOptions = availableVoices.length > 0 && voiceName && !availableVoices.includes(voiceName)
+    ? [...availableVoices, voiceName] : availableVoices;
+  const modelOptions = provider.models.length > 0 && model && !provider.models.some(item => item.id === model)
+    ? [...provider.models, {id: model, label: model}] : provider.models;
+  const browserVoiceCount = useAllowedBrowserVoiceCount(data.browser_voices);
   function chooseProvider(nextId: string) {
     const next = VOICE_OUTPUT_PROVIDERS.find(item => item.id === nextId) || VOICE_OUTPUT_PROVIDERS[0];
+    const nextModel = next.models[0]?.id || data.suggested_voice_models[next.keyProvider] || '';
+    const nextVoices = voicesForOutputModel(next, nextModel);
     setProviderId(next.id); setKey(''); setBaseUrl('');
-    setModel(next.models[0]?.id || data.suggested_voice_models[next.keyProvider] || '');
-    setVoiceName(next.voices[0] || data.suggested_voice);
+    setModel(nextModel);
+    setVoiceName(nextVoices[0] || data.suggested_voice);
+  }
+  function chooseModel(nextModel: string) {
+    setModel(nextModel);
+    const nextVoices = voicesForOutputModel(provider, nextModel);
+    if (nextVoices.length > 0 && !nextVoices.includes(voiceName)) {
+      setVoiceName(nextVoices[0]);
+    }
   }
   const turn = (enabled: boolean) => save(enabled
     ? {provider_voice: true, voice_key: key || null, voice_base_url: provider.keyProvider === 'openai' ? destination : '',
        voice_model: model.trim(), voice_name: voiceName.trim()}
     : {provider_voice: false, voice_key: data.voice_key || null, voice_base_url: data.voice_base_url,
        voice_model: data.voice_model, voice_name: data.voice_name},
-    enabled ? 'Saved. Members hear the company voice the next time they open or reload Dezk.' : 'Saved. Members use browser voices again.',
+    enabled ? 'Saved. Members hear the company voice.' : 'Saved. Members use browser voices again.',
     'provider-voice');
   const status: Status = !data.provider_voice ? {text: 'Off · browser voices', tone: 'off'}
     : data.voice_working ? {text: `On · ${saved?.name ?? 'key'} · ${data.voice_model} · ${data.voice_name}`, tone: 'ok'}
     : {text: 'On, but cannot work now', tone: 'warn'};
+  const formatVoice = (name: string) => name ? name[0].toUpperCase() + name.slice(1) : name;
   return <ConnectorRow id="voice-provider-voice" list={list} name="Company voice" glyph="V" status={status}>
     <p className="muted small">Listen and Auto-read replies can use your company's speech provider instead of browser voices.
       Dezk sends the text of each reply that a member listens to, to the endpoint below with your company's key, and keeps no audio.
@@ -253,11 +291,20 @@ function CompanyVoice({data, busy, list, save, notice}: {data: VoiceSnapshot; bu
         {matchingKeys.map(item => <option key={item.id} value={item.id}>{item.name} ({item.kind})</option>)}
       </select>
       <label htmlFor="voice-output-model">Speech model</label>
-      <input id="voice-output-model" value={model} list={models} spellCheck={false} onChange={event => setModel(event.target.value)}/>
-      <datalist id={models}>{provider.models.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</datalist>
+      {modelOptions.length > 0
+        ? <select id="voice-output-model" value={model} onChange={event => chooseModel(event.target.value)}>
+            {modelOptions.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+        : <input id="voice-output-model" value={model} spellCheck={false} onChange={event => setModel(event.target.value)}/>}
       <label htmlFor="voice-output-voice">Voice name</label>
-      <input id="voice-output-voice" value={voiceName} list={voices} spellCheck={false} onChange={event => setVoiceName(event.target.value)}/>
-      <datalist id={voices}>{provider.voices.map(item => <option key={item} value={item}/>)}</datalist>
+      {voiceOptions.length > 0
+        ? <>
+            <select id="voice-output-voice" value={voiceName} onChange={event => setVoiceName(event.target.value)}>
+              {voiceOptions.map(item => <option key={item} value={item}>{formatVoice(item)}</option>)}
+            </select>
+            <p className="muted small">Default voice for your company. Members can choose another voice style in Account › Read aloud.</p>
+          </>
+        : <input id="voice-output-voice" value={voiceName} spellCheck={false} onChange={event => setVoiceName(event.target.value)}/>}
       <p className="muted small" id="voice-output-destination">
         {destination ? <>Reply text goes to <code>{destination}</code>.</> : 'Enter a server URL to choose where reply text goes.'}
       </p>
@@ -270,6 +317,11 @@ function CompanyVoice({data, busy, list, save, notice}: {data: VoiceSnapshot; bu
     </fieldset>
     {data.provider_voice && !data.voice_working && <p className="model-choice-warning" id="voice-provider-state">The company voice cannot work now:
       the key has no current version, or company security does not permit its server. Members use browser voices meanwhile.</p>}
+    {!data.provider_voice && data.browser_voices === 'off' && <p className="model-choice-warning" id="voice-browser-unavailable">
+      Browser voices are off in Read aloud below, so replies will not be spoken until you allow browser voices or turn on the company voice.</p>}
+    {!data.provider_voice && data.browser_voices !== 'off' && browserVoiceCount === 0 && <p className="model-choice-warning" id="voice-browser-unavailable">
+      This browser currently has no {data.browser_voices === 'local_only' ? 'local ' : ''}speech voices installed (common on Linux Chrome), so browser read-aloud will be silent here.
+      Install OS speech voices, allow online voices below, or turn on the company voice.</p>}
     {notice}
   </ConnectorRow>;
 }

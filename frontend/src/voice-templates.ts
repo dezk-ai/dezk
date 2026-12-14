@@ -57,6 +57,10 @@ export function voiceProviderOf(keyProvider: string | undefined, url: string): s
 
 /* ADR 0305 slice 2: speech output templates for the company voice of Admin › Voice. Each named template keeps its
  * provider URL fixed and suggests the models and voices of POST .../audio/speech with MP3 output. */
+export const OPENAI_LEGACY_VOICES = ['alloy', 'ash', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer'];
+export const OPENAI_MINI_TTS_VOICES = ['alloy', 'ash', 'ballad', 'cedar', 'coral', 'echo', 'fable',
+  'marin', 'nova', 'onyx', 'sage', 'shimmer', 'verse'];
+
 export type VoiceOutputProvider = VoiceProvider & {voices: string[]};
 
 export const VOICE_OUTPUT_PROVIDERS: VoiceOutputProvider[] = [
@@ -71,7 +75,7 @@ export const VOICE_OUTPUT_PROVIDERS: VoiceOutputProvider[] = [
       {id: 'tts-1', label: 'TTS-1 (fast)'},
       {id: 'tts-1-hd', label: 'TTS-1 HD (highest quality)'},
     ],
-    voices: ['alloy', 'ash', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer'],
+    voices: OPENAI_MINI_TTS_VOICES,
   },
   {
     id: 'own',
@@ -83,3 +87,12 @@ export const VOICE_OUTPUT_PROVIDERS: VoiceOutputProvider[] = [
     voices: [],
   },
 ];
+
+/** Built-in voices supported by a named output provider and model (empty for self-hosted servers). */
+export function voicesForOutputModel(provider: VoiceOutputProvider, model: string): string[] {
+  if (provider.id === 'openai') {
+    const clean = model.trim().toLowerCase();
+    return clean === 'tts-1' || clean === 'tts-1-hd' ? OPENAI_LEGACY_VOICES : OPENAI_MINI_TTS_VOICES;
+  }
+  return provider.voices;
+}

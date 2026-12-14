@@ -1677,7 +1677,7 @@ export function startChat(page: ChatPage) {
   };
   // ADR 0305 slice 2: the company voice's audio of one part of a reply, read by the chat edge from this member's own
   // conversation. The edge answers the number of parts beside the audio, and a plain sentence when it refuses.
-  (window as any).platformSpeechRead = async (values: {conversation: string; message: string; part: number; stream?: boolean}, signal?: AbortSignal) => {
+  (window as any).platformSpeechRead = async (values: {conversation: string; message: string; part: number; stream?: boolean; voice?: string}, signal?: AbortSignal) => {
     if (stopped) throw new Error('Listen is unavailable. Reload this page.');
     if (!token) await authorize();
     const response = await fetch('/chat/speech', {method: 'POST', credentials: 'same-origin', signal,
