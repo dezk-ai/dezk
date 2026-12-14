@@ -85,6 +85,25 @@ class RecoveryEdgeTests(IsolatedAsyncioTestCase):
                 response = await client.post(path, headers={
                     'CF-Connecting-IP': '198.51.100.7', 'X-Dezk-Client-Address': '198.51.100.99'})
                 self.assertNotIn('X-Dezk-Client-Address', await response.json())
+        # An install behind a local nginx front can instead trust X-Dezk-Real-IP and ignore CF-Connecting-IP.
+        real_ip = web.Application()
+        with patch.dict('os.environ', {'DEZK_TRUSTED_CLIENT_ADDRESS_HEADER': 'X-Dezk-Real-IP'}):
+            mount_shell(real_ip, str(self.upstream.make_url('/')), self.directory.name)
+        async with TestClient(TestServer(real_ip)) as client:
+            response = await client.post('/accounts/login/', headers={
+                'X-Dezk-Real-IP': '198.51.100.7', 'CF-Connecting-IP': '198.51.100.88',
+                'X-Dezk-Client-Address': '198.51.100.99'})
+            observed = await response.json()
+            self.assertEqual(observed['X-Dezk-Client-Address'], '198.51.100.7')
+            self.assertNotIn('X-Dezk-Real-IP', observed)
+            for headers in ({'CF-Connecting-IP': '198.51.100.88', 'X-Dezk-Client-Address': '198.51.100.99'},
+                            {'X-Dezk-Real-IP': 'not-an-address', 'X-Dezk-Client-Address': '198.51.100.99'},
+                            {'X-Dezk-Real-IP': '127.0.0.1', 'X-Dezk-Client-Address': '198.51.100.99'}):
+                with self.subTest(headers=headers):
+                    response = await client.post('/accounts/login/', headers=headers)
+                    observed = await response.json()
+                    self.assertNotIn('X-Dezk-Client-Address', observed)
+                    self.assertNotIn('X-Dezk-Real-IP', observed)
 
     async def test_only_the_announcement_feed_receives_its_context_header(self):
         # ADR 0208: without this header the feed answers 409 and an open app never shows a banner.
