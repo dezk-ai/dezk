@@ -68,8 +68,4 @@ declare global {
     __platformBots?: PlatformBotsSnapshot;
     Prism?: PrismGlobal;
   }
-
-  interface Navigator {
-    readonly pdfViewerEnabled?: boolean;
-  }
 }

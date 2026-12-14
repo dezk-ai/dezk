@@ -23,36 +23,139 @@ function collectModules(dir) {
   return files.sort();
 }
 
-/* Remove block comments (preserving line count) and single-line comments without
- * losing sync on regex literals or JSX text apostrophes. */
+/* Strip block and line comments in a single string-aware pass (preserving line numbers).
+ * Tracks single-quoted strings, double-quoted strings (capped at newline so JSX text
+ * apostrophes never swallow later lines), and template literals (including `${...}`
+ * interpolations) before recognizing `/*` or `//` comment starts. */
 function stripComments(source) {
-  const withoutBlock = source.replace(/\/\*[\s\S]*?\*\//g, match => match.replace(/[^\n]/g, ' '));
-  return withoutBlock
-    .split('\n')
-    .map(line => {
-      // Remove line comments that begin the line or follow whitespace outside quotes.
-      let quote = '';
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
-        if (quote) {
-          if (ch === '\\') {
-            i++;
-          } else if (ch === quote) {
-            quote = '';
-          }
-          continue;
-        }
-        if (ch === '\'' || ch === '"') {
-          quote = ch;
-        } else if (ch === '/' && line[i + 1] === '/') {
-          // Ignore URL schemes like https:// and escaped slashes inside regexes.
-          const prev = i > 0 ? line[i - 1] : '';
-          if (prev !== ':' && prev !== '\\') return line.slice(0, i);
+  let out = '';
+  let i = 0;
+  const n = source.length;
+  // Stack of brace depths for nested `${...}` expressions inside template literals.
+  const templateBraceDepths = [];
+
+  while (i < n) {
+    const ch = source[i];
+    const next = i + 1 < n ? source[i + 1] : '';
+
+    // Single- or double-quoted string literal (single-line; resets on unescaped newline for JSX text safety).
+    if (ch === '\'' || ch === '"') {
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < n) {
+        const c = source[i];
+        out += c;
+        i++;
+        if (c === '\\' && i < n) {
+          out += source[i];
+          i++;
+        } else if (c === quote || c === '\n') {
+          break;
         }
       }
-      return line;
-    })
-    .join('\n');
+      continue;
+    }
+
+    // Template literal or continuation after `}` closing a `${...}` interpolation.
+    if (ch === '`') {
+      out += ch;
+      i++;
+      while (i < n) {
+        const c = source[i];
+        if (c === '\\' && i + 1 < n) {
+          out += c + source[i + 1];
+          i += 2;
+        } else if (c === '$' && source[i + 1] === '{') {
+          out += '${';
+          i += 2;
+          templateBraceDepths.push(0);
+          break;
+        } else if (c === '`') {
+          out += c;
+          i++;
+          break;
+        } else {
+          out += c;
+          i++;
+        }
+      }
+      continue;
+    }
+
+    // Track braces when inside a template literal `${...}` expression.
+    if (templateBraceDepths.length > 0) {
+      if (ch === '{') {
+        templateBraceDepths[templateBraceDepths.length - 1]++;
+        out += ch;
+        i++;
+        continue;
+      }
+      if (ch === '}') {
+        const depth = templateBraceDepths[templateBraceDepths.length - 1];
+        out += ch;
+        i++;
+        if (depth === 0) {
+          templateBraceDepths.pop();
+          // Resume scanning the enclosing template literal.
+          while (i < n) {
+            const c = source[i];
+            if (c === '\\' && i + 1 < n) {
+              out += c + source[i + 1];
+              i += 2;
+            } else if (c === '$' && source[i + 1] === '{') {
+              out += '${';
+              i += 2;
+              templateBraceDepths.push(0);
+              break;
+            } else if (c === '`') {
+              out += c;
+              i++;
+              break;
+            } else {
+              out += c;
+              i++;
+            }
+          }
+        } else {
+          templateBraceDepths[templateBraceDepths.length - 1] = depth - 1;
+        }
+        continue;
+      }
+    }
+
+    // Block comment `/* ... */` (preserve newlines).
+    if (ch === '/' && next === '*') {
+      out += '  ';
+      i += 2;
+      while (i < n) {
+        if (source[i] === '*' && source[i + 1] === '/') {
+          out += '  ';
+          i += 2;
+          break;
+        }
+        out += source[i] === '\n' ? '\n' : ' ';
+        i++;
+      }
+      continue;
+    }
+
+    // Line comment `// ...` (ignore escaped slash in regex like `\/` or URL scheme `://`).
+    if (ch === '/' && next === '/') {
+      const prev = i > 0 ? source[i - 1] : '';
+      if (prev !== '\\' && prev !== ':') {
+        while (i < n && source[i] !== '\n') {
+          out += ' ';
+          i++;
+        }
+        continue;
+      }
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
 }
 
 /* Extract static import/export-from, side-effect import, and dynamic/type import('...') specifiers. */

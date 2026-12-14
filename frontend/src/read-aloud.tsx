@@ -555,6 +555,7 @@ function stopAudio() {
     player.removeAttribute('src');
   }
 }
+/* The parts of a reply in the provider voice, one after another; the next part is asked for while one plays. */
 function playProvider(reply: Reply, auto: boolean, mine: number) {
   const read = window.platformSpeechRead, element = audioElement();
   const controller = new AbortController();
