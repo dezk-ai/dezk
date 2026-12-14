@@ -1,4 +1,5 @@
 import * as ort from 'onnxruntime-web/wasm';
+import {type AssetLoader, fetchBytesWithStallTimeout} from './asset-loader';
 import {CONTEXT_SAMPLES, ORT_SESSION_OPTIONS, SAMPLE_RATE, configureOrtWasm, ensureOrtWasm} from './types';
 
 export interface SileroState {
@@ -36,20 +37,25 @@ export async function initSilero(
   silero: SileroState,
   baseUrl: string,
   fileHashes?: Record<string, string>,
+  loader?: AssetLoader,
 ): Promise<boolean> {
   const controller = new AbortController();
-  const fetchTimeout = setTimeout(() => controller.abort(), 45000);
   try {
     const {url} = configureOrtWasm(baseUrl, fileHashes);
-    const [, response] = await Promise.all([
-      ensureOrtWasm(url('ort-wasm-simd-threaded.wasm'), controller.signal),
-      fetch(url('silero_vad_v5.onnx'), {
-        credentials: 'same-origin',
-        signal: controller.signal,
-      }),
+    const loadWasm = () => (loader
+      ? loader.take(url, 'ort-wasm-simd-threaded.wasm', controller.signal)
+      : fetchBytesWithStallTimeout(url('ort-wasm-simd-threaded.wasm'), 14848852, undefined, controller.signal));
+    const warmMjs = loader
+      ? loader.warm(url, 'ort-wasm-simd-threaded.mjs', controller.signal).catch(() => {})
+      : Promise.resolve();
+    const loadModel = loader
+      ? loader.take(url, 'silero_vad_v5.onnx', controller.signal)
+      : fetchBytesWithStallTimeout(url('silero_vad_v5.onnx'), 2327524, undefined, controller.signal);
+    const [, , modelBytes] = await Promise.all([
+      ensureOrtWasm(url('ort-wasm-simd-threaded.wasm'), controller.signal, loadWasm),
+      warmMjs,
+      loadModel,
     ]);
-    if (!response.ok) throw new Error(`Model HTTP ${response.status}`);
-    const modelBytes = new Uint8Array(await response.arrayBuffer());
     silero.session = await ort.InferenceSession.create(modelBytes, ORT_SESSION_OPTIONS);
     silero.sr = new ort.Tensor('int64', BigInt64Array.from([BigInt(SAMPLE_RATE)]), [1]);
     silero.state = newHiddenState();
@@ -58,8 +64,6 @@ export async function initSilero(
   } catch {
     silero.session = null;
     silero.neural = false;
-  } finally {
-    clearTimeout(fetchTimeout);
   }
   return silero.neural;
 }

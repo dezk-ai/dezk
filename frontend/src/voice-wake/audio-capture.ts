@@ -1,5 +1,7 @@
 import {attachAudioResume, vadWorkletUrl} from '../vad-worker-client';
 
+const WORKLET_LOAD_TIMEOUT_MS = 15000;
+
 export type WakeAudioOpenResult = 'ok' | 'closed' | 'mic-denied' | 'audio-failed';
 
 export type WakeAudioPipeline = {
@@ -79,7 +81,17 @@ export function createWakeAudioPipeline(): WakeAudioPipeline {
           ? suspended => { if (!isClosed()) onAudioState(suspended); }
           : undefined,
       );
-      await audioCtx.audioWorklet.addModule(vadWorkletUrl());
+      let workletTimer = 0;
+      try {
+        await Promise.race([
+          audioCtx.audioWorklet.addModule(vadWorkletUrl()),
+          new Promise<never>((_, reject) => {
+            workletTimer = window.setTimeout(() => reject(new Error('AudioWorklet load timeout')), WORKLET_LOAD_TIMEOUT_MS);
+          }),
+        ]);
+      } finally {
+        if (workletTimer) window.clearTimeout(workletTimer);
+      }
       if (isClosed()) {
         release();
         return 'closed';
@@ -101,6 +113,7 @@ export function createWakeAudioPipeline(): WakeAudioPipeline {
         silentGain = gain;
       }
     } catch {
+      release();
       return 'audio-failed';
     }
     return 'ok';

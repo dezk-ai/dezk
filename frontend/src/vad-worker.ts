@@ -3,6 +3,7 @@
  *
  * Single-threaded WASM (numThreads = 1) avoids SharedArrayBuffer / COOP / COEP requirements.
  * Every asset loads from the same origin ('self'). */
+import {createAssetLoader} from './vad-worker/asset-loader';
 import {
   armWakeHandoffTimer, cancelCaptureBuffers, clearWakeHandoff, consumeEnrollFrames, createBufferState,
   enqueuePendingFrame, recordStandbyFrame, resetBuffersForSession, resetWakeBurst, sliceRetryWakeFrames,
@@ -14,7 +15,7 @@ import {createSileroState, initSilero, resetSilero, scoreSileroFrame} from './va
 import {
   CAPTURE_FALLBACK_RMS, CAPTURE_SPEECH_PROB, FRAME_DRAIN_SLICE, type IncomingMessage, MAX_PENDING_FRAMES,
   MOONSHINE_MAX_TOKENS, MOONSHINE_PREVIEW_MAX_TOKENS, PREVIEW_MAX_FRAMES, type StoredFrame,
-  WAKE_FALLBACK_RMS, WAKE_SPEECH_PROB, configureOrtWasm, ensureOrtWasm,
+  WAKE_FALLBACK_RMS, WAKE_SPEECH_PROB, configureOrtWasm, ensureOrtWasm, hasCachedOrtWasm,
 } from './vad-worker/types';
 import {computeRms, encodeWav} from './vad-worker/wav';
 import {matchWakePhrase} from './wake-match';
@@ -23,11 +24,26 @@ const silero = createSileroState();
 const oww = createOwwState();
 const moonshine = createMoonshineState();
 const buffers = createBufferState();
+const assetLoader = createAssetLoader((loaded, total) => {
+  self.postMessage({type: 'load-progress', loaded, total});
+});
 let queue: Promise<void> = Promise.resolve();
 
 try {
   self.caches?.delete('dezk-vad-models-v1').catch(() => {});
 } catch { /* ignore restricted storage contexts */ }
+
+function preloadFilesForInit(preload?: {needOww?: boolean; needHeyDezk?: boolean; needAsr?: boolean}): string[] {
+  const files = ['ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs', 'silero_vad_v5.onnx'];
+  if (preload?.needOww) {
+    files.push('melspectrogram.onnx', 'embedding_model.onnx');
+    if (preload.needHeyDezk !== false) files.push('hey_dezk.onnx');
+  }
+  if (preload?.needAsr) {
+    files.push('moonshine-tiny-encoder-int8.onnx', 'moonshine-tiny-decoder-int8.onnx', 'moonshine-vocab.json');
+  }
+  return files;
+}
 
 async function initWakeModels(
   baseUrl: string,
@@ -47,13 +63,27 @@ async function initWakeModels(
     return;
   }
   const controller = new AbortController();
-  const fetchTimeout = setTimeout(() => controller.abort(), 120000);
   try {
     const {url} = configureOrtWasm(baseUrl, fileHashes);
-    const wasmReady = ensureOrtWasm(url('ort-wasm-simd-threaded.wasm'), controller.signal);
+    const missingNames: string[] = hasCachedOrtWasm() ? [] : ['ort-wasm-simd-threaded.wasm'];
+    if (wantOww && (!hasOww || (wantHeyDezk && !hasHeyDezk))) {
+      if (!hasOww) missingNames.push('melspectrogram.onnx', 'embedding_model.onnx');
+      if (wantHeyDezk && !hasHeyDezk) missingNames.push('hey_dezk.onnx');
+    }
+    if (wantAsr && !hasAsr) {
+      missingNames.push('moonshine-tiny-encoder-int8.onnx', 'moonshine-tiny-decoder-int8.onnx', 'moonshine-vocab.json');
+    }
+    if (missingNames.length) assetLoader.preload(url, missingNames);
+    const wasmReady = ensureOrtWasm(
+      url('ort-wasm-simd-threaded.wasm'),
+      controller.signal,
+      () => assetLoader.take(url, 'ort-wasm-simd-threaded.wasm', controller.signal),
+    );
     wasmReady.catch(() => {});
-    if (wantOww) await initOwwModels(oww, url, controller.signal, wantHeyDezk, wasmReady);
-    if (wantAsr) await initMoonshineModels(moonshine, url, controller.signal, wasmReady);
+    await Promise.all([
+      wantOww ? initOwwModels(oww, url, controller.signal, wantHeyDezk, wasmReady, assetLoader) : Promise.resolve(),
+      wantAsr ? initMoonshineModels(moonshine, url, controller.signal, wasmReady, assetLoader) : Promise.resolve(),
+    ]);
     const owwReady = Boolean(oww.mel && oww.emb);
     const heyDezkReady = Boolean(owwReady && oww.heyDezk);
     const asrReady = isMoonshineReady(moonshine);
@@ -63,7 +93,7 @@ async function initWakeModels(
   } catch {
     self.postMessage({type: 'wake-ready', ok: false, owwReady: false, heyDezkReady: false, asrReady: false});
   } finally {
-    clearTimeout(fetchTimeout);
+    assetLoader.resetProgress();
   }
 }
 
@@ -215,12 +245,17 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
   const message = event.data;
   if (!message) return;
   switch (message.type) {
-    case 'init':
+    case 'init': {
       self.postMessage({type: 'alive'});
+      const {url} = configureOrtWasm(message.baseUrl, message.fileHashes);
+      assetLoader.preload(url, preloadFilesForInit(message.preload));
       queue = queue.then(async () => {
-        self.postMessage({type: 'ready', neural: await initSilero(silero, message.baseUrl, message.fileHashes)});
+        const neural = await initSilero(silero, message.baseUrl, message.fileHashes, assetLoader);
+        if (!message.preload) assetLoader.resetProgress();
+        self.postMessage({type: 'ready', neural});
       });
       return;
+    }
     case 'reset':
       buffers.captureEpoch++;
       buffers.pendingFrames = [];

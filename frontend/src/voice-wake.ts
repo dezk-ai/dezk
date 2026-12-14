@@ -28,10 +28,13 @@ import {handleWakeWorkerMessage} from './voice-wake/monitor-handlers';
 import {
   MAX_STANDBY_STREAM_FRAMES,
   WAKE_INIT_TIMEOUT_MS,
+  WAKE_MAX_INIT_MS,
+  WAKE_STALL_TIMEOUT_MS,
   type WakeDiagnostics,
   type WakeEngineKind,
   type WakeEnrollOptions,
   type WakeEnrollSession,
+  type WakeLoadStage,
   type WakeOptions,
   type WakeSession,
 } from './voice-wake/types';
@@ -41,6 +44,7 @@ export type {
   WakeEngineKind,
   WakeEnrollOptions,
   WakeEnrollSession,
+  WakeLoadStage,
   WakeOptions,
   WakeSession,
 };
@@ -73,7 +77,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     state.standbyFrames = [];
     releaseAudio();
     if (state.activeWorker) {
-      state.activeWorker.onMessage = state.activeWorker.onFatal = null;
+      state.activeWorker.onMessage = state.activeWorker.onProgress = state.activeWorker.onFatal = null;
       state.activeWorker.worker.postMessage({type: 'wake-mode', active: false});
       state.activeWorker.worker.postMessage({type: 'capture-cancel'});
       state.activeWorker = null;
@@ -90,44 +94,89 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
   const ctx = createWakeMonitorContext(state, options, releaseAudio, endWithReason);
 
   void (async () => {
-    const workerHandle = ensureVadWorker();
-    if (!workerHandle) { endWithReason('This browser cannot run local wake-word standby.'); return; }
-    if (state.closed) return;
-    // ADR 0312: revoking microphone permission stops all tracks and terminates the worker immediately.
-    const opened = await audio.open({
-      isClosed: () => state.closed,
-      onTrackEnded: () => endWithReason('Wake-word standby is off: microphone access ended.', true),
-      onAudioState: options.onAudioState,
-    });
-    if (opened === 'closed') return;
-    if (opened === 'mic-denied') {
-      endWithReason('The microphone is blocked. Allow it in your browser settings, or type your message.');
-      return;
-    }
-    if (opened === 'audio-failed') {
-      endWithReason('Wake-word standby could not start audio capture.', true);
-      return;
-    }
-    const ready = await workerHandle.ready;
-    if (state.closed) { releaseAudio(); return; }
-    if (ready === null) { endWithReason('Wake-word standby could not start its local worker.', true); return; }
-    state.activeWorker = workerHandle;
-    unsubReadAloud = subscribeReadAloud(() => ctx.syncWakeConfig());
-    unsubTemplates = subscribeWakeTemplates(() => ctx.syncWakeConfig(true));
-    workerHandle.worker.postMessage({type: 'reset', sessionId: state.sessionId});
-    workerHandle.onMessage = msg => handleWakeWorkerMessage(ctx, msg);
-    workerHandle.onFatal = () => endWithReason('Wake-word standby stopped unexpectedly.', true);
-    state.wakeInitTimer = window.setTimeout(() => {
-      if (!state.closed && !state.wakeReady) {
-        endWithReason('Wake-word standby timed out loading its local model.', true);
-      }
-    }, WAKE_INIT_TIMEOUT_MS);
     const phrase = normalizeWakePhrase(wakePhrase());
     const isDefault = !phrase || phrase.toLowerCase() === WAKE_PHRASE.toLowerCase();
     const useCustomTemplates = !isDefault && hasWakeTemplates(phrase);
     const needOww = isDefault || useCustomTemplates;
     const needHeyDezk = isDefault;
     const needAsr = !isDefault && !useCustomTemplates;
+
+    const workerHandle = ensureVadWorker({needOww, needHeyDezk, needAsr});
+    if (!workerHandle) { endWithReason('This browser cannot run local wake-word standby.'); return; }
+    if (state.closed) return;
+
+    const armWakeInitTimeout = (delayMs: number) => {
+      if (state.wakeInitTimer) clearTimeout(state.wakeInitTimer);
+      state.wakeInitTimer = window.setTimeout(() => {
+        if (!state.closed && !state.wakeReady) {
+          endWithReason('Wake-word standby timed out loading its local model.', true);
+        }
+      }, delayMs);
+    };
+
+    let progressLastLoaded = -1;
+    let lastPercent: number | null = null;
+    let micOpened = false;
+    let wakeTimerArmed = false;
+    const initStartedAt = Date.now();
+    let wakeDeadline = initStartedAt + WAKE_INIT_TIMEOUT_MS;
+
+    workerHandle.onProgress = (loaded, total) => {
+      if (state.closed || state.wakeReady) return;
+      if (total > 0) {
+        const pct = Math.min(99, Math.max(0, Math.round((loaded / total) * 100)));
+        if (lastPercent === null || pct > lastPercent) {
+          lastPercent = pct;
+          if (micOpened) options.onLoadProgress?.('models', lastPercent);
+        }
+      }
+      if (wakeTimerArmed && loaded > progressLastLoaded) {
+        progressLastLoaded = loaded;
+        const now = Date.now();
+        const capped = Math.min(initStartedAt + WAKE_MAX_INIT_MS, now + WAKE_STALL_TIMEOUT_MS);
+        if (capped > wakeDeadline) {
+          wakeDeadline = capped;
+          armWakeInitTimeout(Math.max(0, wakeDeadline - now));
+        }
+      }
+    };
+
+    // Yield one microtask so the caller can bind the returned session handle before progress callbacks run.
+    await Promise.resolve();
+    if (state.closed) { workerHandle.onProgress = null; return; }
+
+    options.onLoadProgress?.('mic', null);
+    // ADR 0312: revoking microphone permission stops all tracks and terminates the worker immediately.
+    const opened = await audio.open({
+      isClosed: () => state.closed,
+      onTrackEnded: () => endWithReason('Wake-word standby is off: microphone access ended.', true),
+      onAudioState: options.onAudioState,
+    });
+    if (opened === 'closed') { workerHandle.onProgress = null; return; }
+    if (opened === 'mic-denied') {
+      workerHandle.onProgress = null;
+      endWithReason('The microphone is blocked. Allow it in your browser settings, or type your message.');
+      return;
+    }
+    if (opened === 'audio-failed') {
+      workerHandle.onProgress = null;
+      endWithReason('Wake-word standby could not start audio capture.', true);
+      return;
+    }
+    micOpened = true;
+    options.onLoadProgress?.('models', lastPercent);
+    const ready = await workerHandle.ready;
+    if (state.closed) { workerHandle.onProgress = null; releaseAudio(); return; }
+    if (ready === null) { workerHandle.onProgress = null; endWithReason('Wake-word standby could not start its local worker.', true); return; }
+    state.activeWorker = workerHandle;
+    unsubReadAloud = subscribeReadAloud(() => ctx.syncWakeConfig());
+    unsubTemplates = subscribeWakeTemplates(() => ctx.syncWakeConfig(true));
+    workerHandle.worker.postMessage({type: 'reset', sessionId: state.sessionId});
+    workerHandle.onMessage = msg => handleWakeWorkerMessage(ctx, msg);
+    workerHandle.onFatal = () => endWithReason('Wake-word standby stopped unexpectedly.', true);
+    wakeTimerArmed = true;
+    wakeDeadline = Math.max(wakeDeadline, Date.now() + WAKE_INIT_TIMEOUT_MS);
+    armWakeInitTimeout(Math.max(0, wakeDeadline - Date.now()));
     state.asrFallbackRequested = needAsr;
     workerHandle.worker.postMessage({
       type: 'wake-init',

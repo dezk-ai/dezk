@@ -2,6 +2,7 @@
 import {setAutoRead, setModeReading, stopReading} from '../read-aloud';
 import {formatLivePreview} from '../speech-endpoint';
 import {bargeInSupported} from '../vad-worker-client';
+import type {WakeLoadStage} from '../voice-wake';
 import {MAX_SECONDS, cancelWakeTraining, dictationState, setVoiceMode, setWakeStandby} from './state';
 import type {DictationUiState} from './types';
 
@@ -13,10 +14,12 @@ function statusText(params: {
   interrupt: boolean;
   turnRunning: boolean;
   wakeLoading: boolean;
+  wakeStage: WakeLoadStage;
+  wakeProgress: number | null;
   wakeSuspended: boolean;
   activePhrase: string;
 }): string {
-  const {state, listening, handsFree, voiceRead, interrupt, turnRunning, wakeLoading, wakeSuspended, activePhrase} = params;
+  const {state, listening, handsFree, voiceRead, interrupt, turnRunning, wakeLoading, wakeStage, wakeProgress, wakeSuspended, activePhrase} = params;
   if (dictationState.activeEnrollSession) return dictationState.enrollStatus;
   if (state.phase === 'recording') {
     const previewText = state.preview ? formatLivePreview(state.preview) : '';
@@ -31,7 +34,11 @@ function statusText(params: {
     if (voiceRead.speaking && interrupt && bargeInSupported()) return 'Reading · speak to interrupt';
     if (turnRunning && interrupt && bargeInSupported()) return 'Working · speak to steer, or say "stop"';
     if (dictationState.wakeActive) {
-      if (wakeLoading) return 'Loading wake word…';
+      if (wakeLoading) {
+        if (wakeStage === 'mic') return 'Starting microphone…';
+        if (typeof wakeProgress === 'number' && wakeProgress > 0) return `Loading wake word… ${wakeProgress}%`;
+        return 'Loading wake word…';
+      }
       if (wakeSuspended) return `Click anywhere to activate "${activePhrase}"`;
       return `Listening for "${activePhrase}"`;
     }
@@ -40,7 +47,7 @@ function statusText(params: {
   return voiceRead.speaking ? 'Reading reply aloud' : dictationState.ended;
 }
 
-export function DictationStatusBar({state, listening, handsFree, voiceRead, interrupt, turnRunning, wakeLoading, wakeSuspended, activePhrase, onStopWaiting}: {
+export function DictationStatusBar({state, listening, handsFree, voiceRead, interrupt, turnRunning, wakeLoading, wakeStage, wakeProgress, wakeSuspended, activePhrase, onStopWaiting}: {
   state: DictationUiState;
   listening: boolean;
   handsFree: boolean;
@@ -48,13 +55,15 @@ export function DictationStatusBar({state, listening, handsFree, voiceRead, inte
   interrupt: boolean;
   turnRunning: boolean;
   wakeLoading: boolean;
+  wakeStage: WakeLoadStage;
+  wakeProgress: number | null;
   wakeSuspended: boolean;
   activePhrase: string;
   onStopWaiting: () => void;
 }) {
   const enrolling = Boolean(dictationState.activeEnrollSession);
   const status = statusText({
-    state, listening, handsFree, voiceRead, interrupt, turnRunning, wakeLoading, wakeSuspended, activePhrase,
+    state, listening, handsFree, voiceRead, interrupt, turnRunning, wakeLoading, wakeStage, wakeProgress, wakeSuspended, activePhrase,
   });
   return <p id="dictation-status" className={'chat-command-notice composer-dictation' + (state.phase === 'notice' && state.error ? ' refused' : '')}
     role="status" aria-live="polite" hidden={!status}>

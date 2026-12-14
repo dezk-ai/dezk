@@ -1,4 +1,5 @@
 import * as ort from 'onnxruntime-web/wasm';
+import {type AssetLoader, fetchBytesWithStallTimeout} from './asset-loader';
 import {
   MOONSHINE_BOS,
   MOONSHINE_EOS,
@@ -54,26 +55,28 @@ export async function initMoonshineModels(
   url: (name: string) => string,
   signal: AbortSignal,
   wasmReady: Promise<void> = Promise.resolve(),
+  loader?: AssetLoader,
 ): Promise<void> {
   if (isMoonshineReady(moonshine)) return;
   let nextEnc: ort.InferenceSession | null = null;
   let nextDec: ort.InferenceSession | null = null;
   try {
-    const [encRes, decRes, vocRes] = await Promise.all([
-      fetch(url('moonshine-tiny-encoder-int8.onnx'), {credentials: 'same-origin', signal}),
-      fetch(url('moonshine-tiny-decoder-int8.onnx'), {credentials: 'same-origin', signal}),
-      fetch(url('moonshine-vocab.json'), {credentials: 'same-origin', signal}),
-    ]);
-    if (!encRes.ok || !decRes.ok || !vocRes.ok) return;
+    const takeBytes = (name: string) => (loader
+      ? loader.take(url, name, signal)
+      : fetchBytesWithStallTimeout(url(name), 0, undefined, signal));
+    const takeVocab = loader
+      ? loader.takeJson<unknown>(url, 'moonshine-vocab.json', signal)
+      : fetchBytesWithStallTimeout(url('moonshine-vocab.json'), 307260, undefined, signal)
+          .then(bytes => JSON.parse(utf8Decoder.decode(bytes)) as unknown);
     const [encBytes, decBytes, vocabJson] = await Promise.all([
-      encRes.arrayBuffer(),
-      decRes.arrayBuffer(),
-      vocRes.json(),
+      takeBytes('moonshine-tiny-encoder-int8.onnx'),
+      takeBytes('moonshine-tiny-decoder-int8.onnx'),
+      takeVocab,
     ]);
     if (!Array.isArray(vocabJson) || vocabJson.length < 1000) return;
     await wasmReady;
-    nextEnc = await ort.InferenceSession.create(new Uint8Array(encBytes), ORT_SESSION_OPTIONS);
-    nextDec = await ort.InferenceSession.create(new Uint8Array(decBytes), ORT_SESSION_OPTIONS);
+    nextEnc = await ort.InferenceSession.create(encBytes, ORT_SESSION_OPTIONS);
+    nextDec = await ort.InferenceSession.create(decBytes, ORT_SESSION_OPTIONS);
     await releaseOrtSession(moonshine.encoder);
     await releaseOrtSession(moonshine.decoder);
     moonshine.encoder = nextEnc;
