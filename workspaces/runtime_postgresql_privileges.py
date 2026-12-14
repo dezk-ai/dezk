@@ -24,7 +24,7 @@ def _pairs(actual, grantable, rights, refusal):
             or len(actual) != len(rights) or len(grantable) != len(rights)
             or any(type(value) is not bool for value in (*actual, *grantable))):
         raise ProviderDenied(refusal)
-    return dict(zip(rights, zip(actual, grantable), strict=True))
+    return dict(zip(rights, zip(actual, grantable, strict=True), strict=True))
 
 
 def _rows(cursor, width, refusal):

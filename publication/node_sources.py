@@ -262,9 +262,10 @@ def _statement(renewable_bounds):
         (sql, params), (other_sql, other_params) = (_compiled(*values, renewable_bounds) for values in (first, second))
         bound = [_bound(*values) for values in (first, second)]
         slots = [next((index for index in (0, 1) if left == bound[0][index] and right == bound[1][index]), None)
-                 for left, right in zip(params, other_params)]
+                 for left, right in zip(params, other_params, strict=False)]
         agree = (sql == other_sql and len(params) == len(other_params) and 0 in slots and 1 in slots
-                 and all(slot is not None or left == right for slot, left, right in zip(slots, params, other_params)))
+                 and all(slot is not None or left == right
+                         for slot, left, right in zip(slots, params, other_params, strict=True)))
         _STATEMENTS[key] = (sql, tuple(params), tuple(slots)) if agree else None
     return _STATEMENTS[key]
 
@@ -277,10 +278,10 @@ def _source_values(tenant, since, renewable_bounds):
     sql, params, slots = statement
     bound = _bound(tenant, since)
     with connection.cursor() as cursor:
-        cursor.execute(sql, [param if slot is None else bound[slot] for param, slot in zip(params, slots)])
+        cursor.execute(sql, [param if slot is None else bound[slot] for param, slot in zip(params, slots, strict=True)])
         row = cursor.fetchone()
         names = [column[0] for column in cursor.description]
-    return None if row is None else dict(zip(names, row))
+    return None if row is None else dict(zip(names, row, strict=True))
 
 
 def fingerprint(tenant, *, since, renewable_bounds=True):

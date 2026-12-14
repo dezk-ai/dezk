@@ -104,7 +104,7 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         from .model_protocol import MAX_ROUNDS
         fixtures = [self, self.subject_fixture(tenant=self.owner['tenant'])]
         payloads = []
-        for fixture, now in zip(fixtures, (1_800_000_000, 1_800_000_060)):
+        for fixture, now in zip(fixtures, (1_800_000_000, 1_800_000_060), strict=True):
             # Clock-looking instruction text is preserved; the broker does not parse it.
             fixture.prefix['instructions'] += ' Current date and time: instruction text.'
             fixture.host_clock = BotEffectsService.clock_text(now, 'America/Chicago')

@@ -77,7 +77,8 @@ class SinkWindowStore:
                 return {'reserved': True, 'duplicate': True, 'state': row['state'], 'window': identity[5]}
             if len(self.rows) >= self.window_capacity:
                 raise denied('Hostname window audit capacity unavailable.')
-            row = dict(zip(('tenant', 'subject', 'workspace', 'generation', 'policy_digest'), identity[:5]),
+            row = dict(
+                zip(('tenant', 'subject', 'workspace', 'generation', 'policy_digest'), identity[:5], strict=True),
                        window=identity[5], expires_at=identity[6], binding_digest=None, dns_used=0,
                        connection_used=0, state='reserved')
             self._send('reserve', {**self._event(row), 'policy_digest': row['policy_digest'],

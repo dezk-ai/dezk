@@ -1399,7 +1399,7 @@ class ScheduledWakeTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         rows = self.controller_execute(
             "SELECT id, context, state FROM controller_execution.turns WHERE store=%s AND state='queued' ORDER BY position",
             (self.controller_store,)).fetchall()
-        return [dict(zip(('id', 'context', 'state'), row)) for row in rows]
+        return [dict(zip(('id', 'context', 'state'), row, strict=True)) for row in rows]
 
     def test_due_schedule_is_queued_under_its_login_once(self):
         # ADR 0287 rule 6: a routine starts at a fixed delay of up to 60 s after its due time, from its
@@ -1469,7 +1469,7 @@ class AppWakeTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         rows = self.controller_execute(
             "SELECT id, context, state FROM controller_execution.turns WHERE store=%s AND state='queued' ORDER BY position",
             (self.controller_store,)).fetchall()
-        return [dict(zip(('id', 'context', 'state'), row)) for row in rows]
+        return [dict(zip(('id', 'context', 'state'), row, strict=True)) for row in rows]
 
     def test_a_wake_is_queued_once_under_the_live_sign_in(self):
         self.assertEqual(self.host.request_app_wake(self.login, 'app-1'), 'queued')

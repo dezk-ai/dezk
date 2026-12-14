@@ -623,7 +623,7 @@ def workload(plans, today):
         monday += datetime.timedelta(days=7)
     people = {person: [entry.get(week, {'days': 0, 'tasks': []}) for week in weeks] for person, entry in sorted(days.items())}
     return {'weeks': weeks, 'people': people, 'limit': WEEK_DAYS,
-            'over': {person: [week for week, cell in zip(weeks, cells) if cell['days'] > WEEK_DAYS]
+            'over': {person: [week for week, cell in zip(weeks, cells, strict=True) if cell['days'] > WEEK_DAYS]
                      for person, cells in people.items() if any(cell['days'] > WEEK_DAYS for cell in cells)}}
 
 

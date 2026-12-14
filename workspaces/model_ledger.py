@@ -932,7 +932,7 @@ def repeated_call_rounds(records):
                 [record.get('name'), record.get('arguments')], sort_keys=True, default=str))
     rounds = sorted((r for r in by_round if type(r) is int), reverse=True)
     count = 0
-    for newer, older in zip(rounds, rounds[1:]):
+    for newer, older in zip(rounds, rounds[1:], strict=False):
         if older != newer - 1 or sorted(by_round[newer]) != sorted(by_round[older]):
             break
         count += 1
@@ -1600,7 +1600,7 @@ class ModelLedger:
             outstanding_calls, previous_round if previous_round >= 1 else 1)
         # The guest answers each call under the name it was sent (``guest_call``).
         outstanding_pairs = [(call['id'], guest_call(raw)['name'])
-                             for call, raw in zip(outstanding, outstanding_calls)]
+                             for call, raw in zip(outstanding, outstanding_calls, strict=True)]
         try:
             resolved = {identifier(call_id) for call_id in host_resolved}
         except TypeError:

@@ -186,7 +186,7 @@ class PublisherSweepTests(TestCase):
                   lambda: LegalHold.objects.bulk_create([LegalHold(
                       organization=companies[1], scope='conversation', conversation=uuid4(), reason='Matter',
                       placed_by=members[1])]))
-        for place, model in zip(placed, (IncidentHoldRecord, LegalHold)):
+        for place, model in zip(placed, (IncidentHoldRecord, LegalHold), strict=True):
             with self.subTest(model=model.__name__), mock.patch('workspaces.edition.open_tree', return_value=True):
                 record_purges.refuse_placed_holds()
                 place()

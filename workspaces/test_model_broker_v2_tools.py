@@ -272,7 +272,7 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
     def assert_bridge_names_preserved(self, actual, supplied):
         self.assertEqual([x['function']['name'] for x in actual],
                          [x['function']['name'] for x in supplied])
-        for rendered, original in zip(actual, supplied):
+        for rendered, original in zip(actual, supplied, strict=True):
             if original['function']['name'] != 'tool_call':
                 self.assertEqual(rendered, original)
             else:

@@ -168,7 +168,7 @@ def _members(chain):
 def _dict_keys(node):
     if not isinstance(node, ast.Dict):
         return None
-    return {key.value: value for key, value in zip(node.keys, node.values)
+    return {key.value: value for key, value in zip(node.keys, node.values, strict=True)
             if isinstance(key, ast.Constant) and isinstance(key.value, str)}
 
 

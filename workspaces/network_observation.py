@@ -190,7 +190,7 @@ class PostgreSQLNetworkObservationStore:
         checked = []
         for key, (count, first, last) in entries.items():
             key = observation_key(**dict(zip(('tenant','subject','policy_revision','policy_digest','kind',
-                                               'destination','reason'), key)))
+                                               'destination','reason'), key, strict=True)))
             if type(count) is not int or count < 1:
                 raise ProviderDenied('Invalid observation count.')
             checked.append((key, count, _seconds(first,'time'), _seconds(last,'time')))
@@ -242,7 +242,8 @@ class PostgreSQLNetworkObservationStore:
             total, overflow = db.execute('''SELECT count(*) FILTER (WHERE kind<>'overflow'),
                 coalesce(sum(count) FILTER (WHERE kind='overflow'),0)
                 FROM network_observation.observations WHERE store=%s AND tenant=%s AND policy_revision=%s AND last_seen>=%s''',parameters).fetchone()
-        return {'rows':[dict(zip(('subject','kind','destination','reason','count','first_seen','last_seen'),row)) for row in rows],
+        return {'rows':[dict(zip(('subject','kind','destination','reason','count','first_seen','last_seen'),
+                                 row, strict=True)) for row in rows],
                 'overflow':int(overflow),'rows_total':total}
 
     def expire(self, before):

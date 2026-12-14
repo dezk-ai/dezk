@@ -579,7 +579,7 @@ class _TurnV2Session:
         frames = plugin_frames() if callable(plugin_frames) else []
         if len(frames) != len(turn.get('plugins', [])):
             raise ProviderDenied('Company plugin frames conflict with the turn.')
-        for frame, entry in zip(frames, turn.get('plugins', [])):
+        for frame, entry in zip(frames, turn.get('plugins', []), strict=True):
             await self.send(validate_plugin_frame(frame, entry))
         return turn
 

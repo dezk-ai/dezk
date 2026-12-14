@@ -188,7 +188,8 @@ class AppToolExecutor:
                 return _encode(_wrong_arguments(name))
             if _file_server(values[2]):
                 return _encode({'refused': 'invalid-arguments', 'guidance': FILE_SERVER_GUIDANCE})
-            result = self.content(grant, 'app.propose', **dict(zip(('name', 'port', 'command', 'cwd'), values)))
+            result = self.content(
+                grant, 'app.propose', **dict(zip(('name', 'port', 'command', 'cwd'), values, strict=True)))
             try:
                 result = bot_answer_checked(result)
             except ProviderDenied:
@@ -206,8 +207,9 @@ class AppToolExecutor:
             owner_only = arguments.get('owner_only', False)
             if type(owner_only) is not bool:
                 return _encode(_wrong_arguments(name))
-            result = self.content(grant, 'app.run', **dict(zip(('name', 'port', 'command', 'cwd'), values)),
-                                  owner_only=owner_only)
+            result = self.content(
+                grant, 'app.run', **dict(zip(('name', 'port', 'command', 'cwd'), values, strict=True)),
+                owner_only=owner_only)
             try:
                 result = bot_run_checked(result)
             except ProviderDenied:

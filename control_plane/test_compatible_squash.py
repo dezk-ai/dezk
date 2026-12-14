@@ -154,7 +154,7 @@ class SquashMetadataTests(unittest.TestCase):
                          if isinstance(op, (RunPython, RunSQL))]
             retained = [op for op in replacement.operations if isinstance(op, (RunPython, RunSQL))]
             self.assertEqual(len(originals), len(retained))
-            for before, after in zip(originals, retained):
+            for before, after in zip(originals, retained, strict=True):
                 self.assertIs(type(before), type(after))
                 self.assertEqual(before.elidable, after.elidable)
                 if isinstance(before, RunPython):

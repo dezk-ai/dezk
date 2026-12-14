@@ -1191,7 +1191,7 @@ class Browser:
         if closing:
             outcomes = self.call_many([('Target.closeTarget', {'targetId': entry['target']}, None)
                                        for entry in closing], seconds)
-            for entry, outcome in zip(closing, outcomes):
+            for entry, outcome in zip(closing, outcomes, strict=True):
                 if isinstance(outcome, TimeoutError):
                     remaining.append(entry)
                     continue
@@ -1490,7 +1490,7 @@ class Browser:
         if len(targets) > 64:
             print('BROWSER_TARGETS total=%d pages=%d' % (len(targets), len(pages)), flush=True)
         ids = [bounded_string(target.get('targetId'), 128) for target in pages]
-        by_id = dict(zip(ids, pages))
+        by_id = dict(zip(ids, pages, strict=True))
         selected, unresponsive, sessions = [], [], {}
 
         def lost(target_id):
@@ -1501,7 +1501,7 @@ class Browser:
             outcomes = self.call_many([('Target.attachToTarget', {'targetId': target_id, 'flatten': True}, None)
                                        for target_id in ids], PROBE_SECONDS)
             timings['attach'] = time.monotonic() - mark
-            for target_id, outcome in zip(ids, outcomes):
+            for target_id, outcome in zip(ids, outcomes, strict=True):
                 if isinstance(outcome, TimeoutError):
                     print('BROWSER_UNRESPONSIVE attach', flush=True)
                     lost(target_id)
@@ -1516,7 +1516,7 @@ class Browser:
                 for target_id in attached], PROBE_SECONDS)
             timings['visible'] = time.monotonic() - mark
             visible = []
-            for target_id, outcome in zip(attached, outcomes):
+            for target_id, outcome in zip(attached, outcomes, strict=True):
                 if isinstance(outcome, TimeoutError):
                     print('BROWSER_UNRESPONSIVE page', flush=True)
                     lost(target_id)
@@ -1529,7 +1529,7 @@ class Browser:
                 'expression': 'String(location.href)', 'returnByValue': True}, sessions[target_id])
                 for target_id in visible], PROBE_SECONDS)
             timings['url'] = time.monotonic() - mark
-            for target_id, outcome in zip(visible, outcomes):
+            for target_id, outcome in zip(visible, outcomes, strict=True):
                 if isinstance(outcome, TimeoutError):
                     print('BROWSER_UNRESPONSIVE page', flush=True)
                     lost(target_id)

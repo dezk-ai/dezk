@@ -741,7 +741,9 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         self.assertEqual([t['message'] for t in page['turns']], messages[-2:])
         self.assertEqual([t['cursor'] for t in page['turns']], [4, 5])
         self.assertEqual(page['next_before'], 4)
-        for full, paged in zip(self.store.history(self.subject, self.conversation, include_requests=True)[-2:], page['turns']):
+        for full, paged in zip(
+            self.store.history(self.subject, self.conversation, include_requests=True)[-2:], page['turns'], strict=True
+        ):
             # A page adds its position and, from the activity log, when the turn started and finished.
             self.assertEqual(full, {k: v for k, v in paged.items() if k != 'cursor'})
             self.assertTrue(paged['started_at'] is None or paged['started_at'] <= (paged['finished_at'] or paged['started_at']))

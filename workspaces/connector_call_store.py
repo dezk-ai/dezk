@@ -45,7 +45,7 @@ class CallQueries:
         query += (' ORDER BY id LIMIT ' if before is None else ' ORDER BY id DESC LIMIT ') + self.marker
         cursor = self._execute(query, (*parameters, limit))
         names = [column[0] for column in cursor.description]
-        return [dict(zip(names, row)) for row in cursor.fetchall()]
+        return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
 
     def latest_id(self):
         return int(self._execute('SELECT COALESCE(MAX(id),0) FROM ' + self.table).fetchone()[0])

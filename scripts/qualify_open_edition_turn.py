@@ -183,7 +183,7 @@ def root_processes(root):
     for entry in Path('/proc').iterdir():
         argv = arguments(entry.name) if entry.name.isdigit() else None
         if argv and any(value == '--root' and os.path.realpath(following) == wanted
-                        for value, following in zip(argv, argv[1:])):
+                        for value, following in zip(argv, argv[1:], strict=False)):
             starts.append(entry.name)
     if not starts:
         raise RuntimeError('No process runs the world of this run root.')

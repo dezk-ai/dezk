@@ -283,7 +283,7 @@ def candidate_from_post(organization, post, current):
     }
     if posted:
         labels = ("Company address grants", "Company address restrictions", "Company address locks")
-        for name, label in zip(address_names[:3], labels):
+        for name, label in zip(address_names[:3], labels, strict=True):
             fields[name] = merge_ipv4_tcp_rules(
                 getattr(current, name) if current else [], parse_ipv4_tcp_rules(post[name], label), label)
         fields["team_address_grants"] = merge_team_ipv4_tcp_grants(

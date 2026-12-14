@@ -45,7 +45,7 @@ def _carried_checked(value):
     try:
         if len(json.dumps(value, separators=(',', ':')).encode('utf-8')) > CARRIED_BYTES + 1024:
             return False
-        for call, result in zip(value[::2], value[1::2]):
+        for call, result in zip(value[::2], value[1::2], strict=True):
             ConversationStore.agent_record(1, 'host-observed', call)
             ConversationStore.agent_record(1, 'host-observed', result)
             if (call.get('type') != 'tool_call' or call.get('preload') is True or 'programmatic_parent' in call

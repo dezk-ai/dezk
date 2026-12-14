@@ -73,7 +73,7 @@ def inspect_one(path, data):
                 numeric[i] = False
     return {'file': str(path), 'sha256': hashlib.sha256(data).hexdigest(),
             'headers': headers, 'rows': count,
-            'missing': dict(zip(headers, missing)),
+            'missing': dict(zip(headers, missing, strict=True)),
             'numeric_totals': {h: str(totals[i]) for i, h in enumerate(headers)
                                if numeric[i] and count > missing[i]},
             'totals_scope': 'nonempty finite numeric values; verify units before interpreting'}

@@ -1527,7 +1527,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         for present in product((False, True), repeat=3):
             if all(present) or not any(present):
                 continue
-            values = {name: (lambda *args: None) for name, supplied in zip(names, present) if supplied}
+            values = {name: (lambda *args: None) for name, supplied in zip(names, present, strict=True) if supplied}
             with self.subTest(callbacks=tuple(values)):
                 run = await self.cancellation_turn(admit=True)
                 with patch.object(self.coordinator, 'queue', side_effect=AssertionError('queue opened')):
@@ -1717,7 +1717,8 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         # A fresh queue per tick ran 20 statements; the reused one runs 4 (2026-10-17).
         self.assertLessEqual(per_tick[0], 4, statements[-per_tick[0]:])
         # One login lookup per tick: the one authenticate made for that tick.
-        self.assertEqual([b - a for (_, a, _), (_, b, _) in zip(ticks[1:6], ticks[2:7])], [1] * 5)
+        self.assertEqual(
+            [b - a for (_, a, _), (_, b, _) in zip(ticks[1:6], ticks[2:7], strict=True)], [1] * 5)
         import queue
         from types import SimpleNamespace
         from .stream_wake import CHANNEL, CONTROL, company_key, owner_key, topics

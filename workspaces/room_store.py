@@ -570,7 +570,8 @@ class RoomStore:
                       json.dumps(bot['profile']), bot['profile_version'],
                       self.contexts(turn_row['room']).get(room_bot, {}).get('version', 0))
             parameters = dict(zip(('id', 'room', 'tenant', 'post', 'room_bot', 'owner', 'bot', 'bot_name',
-                'asker', 'created', 'instructions_version', 'profile', 'profile_version', 'context_version'), values))
+                'asker', 'created', 'instructions_version', 'profile', 'profile_version', 'context_version'),
+                values, strict=True))
             self.records.execute(RoomOperation.POST_INSERT, parameters | {'position': len(asked)})
             asked.append(parameters['id'])
         return asked
@@ -653,7 +654,8 @@ class RoomStore:
                     row['instructions_version'], json.dumps(bot['profile']), bot['profile_version'],
                     self.contexts(room).get(bot['id'], {}).get('version', 0))
                 parameters = dict(zip(('id', 'room', 'tenant', 'post', 'room_bot', 'owner', 'bot', 'bot_name',
-                    'asker', 'created', 'instructions_version', 'profile', 'profile_version', 'context_version'), values))
+                    'asker', 'created', 'instructions_version', 'profile', 'profile_version', 'context_version'),
+                    values, strict=True))
                 self.records.execute(RoomOperation.POST_INSERT, parameters | {'position': position})
                 turns.append(turn)
             return {**post, **({'turn': turns[0]} if len(turns) == 1 else {}), 'turns': turns}

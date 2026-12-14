@@ -385,7 +385,7 @@ def _supporting_files(request):
             raise ValidationError(f'{path} is given twice.')
         files[path] = text
 
-    for path, text in zip(request.POST.getlist('file_path'), request.POST.getlist('file_text')):
+    for path, text in zip(request.POST.getlist('file_path'), request.POST.getlist('file_text'), strict=False):
         if path.strip() or text.strip():
             add(path, text)
     folder = request.POST.get('file_folder', '').strip().strip('/')

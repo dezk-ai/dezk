@@ -115,7 +115,7 @@ def main(args):
                 chart = go.Figure(go.Scatter3d(x=x.tolist(), y=y.tolist(), z=z.tolist(), mode='markers'))
             else:
                 xs, ys = sorted(set(x)), sorted(set(y))
-                pairs = {(left, right): value for left, right, value in zip(x, y, z)}
+                pairs = {(left, right): value for left, right, value in zip(x, y, z, strict=True)}
                 if len(pairs) != len(rows) or len(xs) * len(ys) != len(rows):
                     raise ValueError('Surface needs a complete grid with unique coordinate pairs; no interpolation is implicit.')
                 grid = np.array([[pairs[left, right] for left in xs] for right in ys])

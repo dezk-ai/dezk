@@ -78,7 +78,7 @@ def bounded_history_response(history, *, response_limit=RPC_RESPONSE_LIMIT):
         raise ProviderDenied('Conversation history exceeds the transport limit.')
     # Preserve current activity before optional previews from older turns.
     # The returned conversation and per-turn action ordering stay unchanged.
-    for turn, actions in zip(reversed(result), reversed(candidates)):
+    for turn, actions in zip(reversed(result), reversed(candidates), strict=True):
         before = len(canonical(turn).encode('utf-8'))
         for action in actions:
             omitted = turn['actions_omitted']

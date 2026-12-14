@@ -90,7 +90,7 @@ class FixtureNodeRecords:
             try:
                 yield
             except BaseException:
-                for table, rows in zip(self.rows.tables(), saved):
+                for table, rows in zip(self.rows.tables(), saved, strict=False):
                     table.clear()
                     table.update(rows)
                 for name in set(self.rows.added) - added:

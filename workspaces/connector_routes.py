@@ -191,7 +191,7 @@ class RouteTable:
 
     def _bind(self, segments, raw):
         values = {}
-        for compiled, segment in zip(segments, raw):
+        for compiled, segment in zip(segments, raw, strict=True):
             if compiled[0] == "literal":
                 if segment != compiled[1]:
                     return None
