@@ -3440,18 +3440,30 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         with watch.object(type(content.rooms), 'turn_for', side_effect=AssertionError('room turn read')), \
                 watch.object(type(content.schedules), 'chain', side_effect=AssertionError('schedule chain read')):
             self.model.append(grant, 0, 'Done.')
+            # A steering note arriving after the last round blocks finish until another round reads or closes steering.
+            self.user('steer', conversation=self.context['conversation'],
+                      message=self.context['message'], request=str(uuid4()), text='Include migration check.')
+            with self.assertRaisesRegex(ProviderDenied, 'Steering pending'):
+                self.model.finish(grant, 'completed')
+            self.assertEqual(len(self.model.close_steering(grant)), 2)
+            with self.assertRaisesRegex(ProviderDenied, 'Turn already ended'):
+                self.user('steer', conversation=self.context['conversation'],
+                          message=self.context['message'], request=str(uuid4()), text='Too late after close')
             # The finish names what the content service acknowledged to this session.
             service = self.services['content']
             with watch.object(service, 'handle', side_effect=service.handle) as handled:
                 self.model.finish(grant, 'completed')
         sent = [call.args[0] for call in handled.call_args_list if call.args[0].get('action') == 'finish']
         self.assertEqual([request.get('acknowledged') for request in sent], [{'records': 3, 'pieces': 1}])
+        self.assertEqual([request.get('steering_seen') for request in sent], [2])
         with self.assertRaisesRegex(ProviderDenied, 'Turn already ended'):
             self.user('steer', conversation=self.context['conversation'],
                       message=self.context['message'], request=str(uuid4()), text='Too late')
         history = self.user('history', conversation=self.context['conversation'])
-        self.assertEqual(history[0]['steering'],
-                         [{'sequence': 0, 'text': 'Focus on PostgreSQL.', 'spoken': True}])
+        self.assertEqual(history[0]['steering'], [
+            {'sequence': 0, 'text': 'Focus on PostgreSQL.', 'spoken': True},
+            {'sequence': 1, 'text': 'Include migration check.'},
+        ])
 
     def test_alignment_exposure_uses_host_bound_run_and_reaches_owner_history(self):
         grant = self.model.authorize(self.model)

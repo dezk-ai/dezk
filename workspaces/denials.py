@@ -76,6 +76,8 @@ _OPEN_CATALOG = {
                                         'the steps it had already taken. Check the answer.'),
     'final-tool-call-retry': ('model', 'The agent tried to use a tool after its tools were closed, so it was asked '
                                        'once more for its final answer.'),
+    'member-steering': ('model', 'The member sent a steering note while the agent was answering, '
+                                 'so it took another round to incorporate it.'),
     'action-not-completed': ('model', 'The agent did not do what you asked. Ask again, more specifically.'),
     'answer-not-grounded': ('model', 'The agent answered without reading the connected account this request needed, '
                                      'so nothing in the answer above was checked against your data. '

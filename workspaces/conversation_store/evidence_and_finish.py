@@ -390,17 +390,17 @@ class EvidenceFinishMixin:
 
     def finish(self, subject, conversation, message, outcome, *, clock=None, clarification=False,
                stopped=None, set_aside=None, working=None, failure=None, corrected=_CORRECTION_ABSENT,
-               acknowledged=None, context=None, context_tokens=None, restarted=False):
+               acknowledged=None, steering_seen=None, context=None, context_tokens=None, restarted=False):
         with self.record_scope():
             return self._finish(subject, conversation, message, outcome, clock=clock,
                                 clarification=clarification, stopped=stopped, set_aside=set_aside, working=working,
                                 restarted=restarted,
-                                failure=failure, acknowledged=acknowledged, context=context,
-                                context_tokens=context_tokens, corrected=corrected)
+                                failure=failure, acknowledged=acknowledged, steering_seen=steering_seen,
+                                context=context, context_tokens=context_tokens, corrected=corrected)
 
     def _finish(self, subject, conversation, message, outcome, *, clock=None, clarification=False,
                 stopped=None, set_aside=None, working=None, failure=None, corrected=_CORRECTION_ABSENT,
-                acknowledged=None, context=None, context_tokens=None, restarted=False):
+                acknowledged=None, steering_seen=None, context=None, context_tokens=None, restarted=False):
         """``clarification`` says the broker saw the turn end by asking the member
         a question (ADR 0097); it is recorded as its own content-free activity.
         ADR 0250 amendment of 2026-11-20: the finish does not check the answer's words
@@ -433,6 +433,8 @@ class EvidenceFinishMixin:
             if failure not in CATALOG or outcome != 'failed':
                 raise ProviderDenied('Invalid failure terminal.')
         # How full a completed turn's history was, in percent of its compaction threshold.
+        if steering_seen is not None and (outcome != 'completed' or type(steering_seen) is not int or steering_seen < 0):
+            raise ProviderDenied('Invalid steering acknowledgment.')
         if context is not None and (type(context) is not int or not 0 <= context <= CONTEXT_PERCENT_LIMIT
                                     or outcome != 'completed'):
             raise ProviderDenied('Invalid context terminal.')
@@ -474,6 +476,9 @@ class EvidenceFinishMixin:
                 return
             if correction is not _CORRECTION_ABSENT:
                 raise ProviderDenied('Correction content has no terminal.')
+            if outcome == 'completed' and steering_seen is not None and len(
+                    self.records.execute(Op.STEER_SELECT, (subject, conversation, message)).fetchall()) > steering_seen:
+                raise ProviderDenied('Steering pending.')
             reads.close()  # Before the first write: the prefetched rows no longer describe the message.
             if details and (details['references'] or details['omitted']):
                 self.write(cipher, subject, conversation, message, 'citation_details', 0, details)

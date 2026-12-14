@@ -670,6 +670,7 @@ def build_broker(mode, *, session, ledger, profile, transport, policy_store=None
         ledger=ledger, profile=profile, transport=transport, wall=wall,
         agent_context=session.agent_context if v2 else None,
         agent_round=getattr(session, 'agent_round', None) if v2 else None,
+        close_steering=getattr(session, 'close_steering', None) if v2 else None,
         agent_plugin=getattr(session, 'agent_plugin', None) if v2 else None,
         record_plugins=getattr(session, 'record_plugins', None) if v2 else None,
         record_plugin_loads=getattr(session, 'record_plugin_loads', None) if v2 else None,

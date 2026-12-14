@@ -10,6 +10,7 @@ EFFECT_FIELDS = {
     'finish': {'action', 'run', 'outcome'},
     'agent.context': {'action', 'schema', 'run'},
     'agent.round': {'action', 'schema', 'run'},
+    'steering.close': {'action', 'run'},
     'agent.sources': {'action', 'schema', 'run'},
     'agent.message': {'action', 'schema', 'run', 'round', 'call', 'target', 'text'},
     'agent.note.read': {'action', 'schema', 'run', 'target'},
@@ -71,6 +72,7 @@ def _parse_finish_options(request):
         'restarted': False,
         'working': None,
         'acknowledged': None,
+        'steering_seen': None,
         'failure': None,
         'context_fill': None,
         'context_tokens': None,
@@ -111,6 +113,12 @@ def _parse_finish_options(request):
             raise be.ProviderDenied('Invalid agent content operation.')
         opts['acknowledged'] = dict(value)
         request = {k: v for k, v in request.items() if k != 'acknowledged'}
+    if 'steering_seen' in request:
+        if (request.get('outcome') != 'completed' or type(request['steering_seen']) is not int
+                or not 0 <= request['steering_seen'] <= 64):
+            raise be.ProviderDenied('Invalid agent content operation.')
+        opts['steering_seen'] = request['steering_seen']
+        request = {k: v for k, v in request.items() if k != 'steering_seen'}
     if 'failure' in request:
         from ..denials import CATALOG
         if request['failure'] not in CATALOG or request.get('outcome') != 'failed':
@@ -158,6 +166,7 @@ def _parse_effect_request(request):
             'restarted': False,
             'working': None,
             'acknowledged': None,
+            'steering_seen': None,
             'failure': None,
             'context_fill': None,
             'context_tokens': None,
@@ -271,6 +280,7 @@ class TurnEffectsMixin:
         'conversation.search': '_effect_conversation_search',
         'agent.sources': '_effect_agent_sources',
         'agent.round': '_effect_agent_round',
+        'steering.close': '_effect_steering_close',
         'context': '_effect_context',
         'agent.context': '_effect_context',
         'agent.append': '_effect_agent_append',
@@ -737,6 +747,10 @@ class TurnEffectsMixin:
             effect=lambda: store.append(
                 owner['subject'], conversation, message, request['sequence'], request['text']))
 
+    def _effect_steering_close(self, action, request, grant, bot, opts, store, current):
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        return {'steering': store.close_steering(owner['subject'], conversation, message)}
+
     def _effect_finish(self, action, request, grant, bot, opts, store, current):
         owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
         if self.delivery_broker is None:
@@ -756,6 +770,7 @@ class TurnEffectsMixin:
                 **({'context': opts['context_fill']} if opts['context_fill'] is not None else {}),
                 **({'context_tokens': opts['context_tokens']} if opts['context_tokens'] is not None else {}),
                 **({'acknowledged': opts['acknowledged']} if opts['acknowledged'] else {}),
+                **({'steering_seen': opts['steering_seen']} if opts['steering_seen'] is not None else {}),
                 **correction), True)[1])
 
     def _finalize_store_effect(self, action, request, grant, store, result):

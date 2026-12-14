@@ -418,7 +418,7 @@ class BotEffectsService(
                 if action in extension_requests():
                     return self.content.handle(request, uid)
             if uid == self.config['broker_uid'] and action in (
-                    'context', 'append', 'finish', 'agent.context', 'agent.round', 'agent.append', 'agent.answer', 'agent.sources',
+                    'context', 'append', 'finish', 'agent.context', 'agent.round', 'steering.close', 'agent.append', 'agent.answer', 'agent.sources',
                     'agent.note.read', 'agent.note.write', 'agent.note.import', 'agent.message', 'agent.summary',
                     'alignment', 'source', 'citations', 'plugins', 'plugin_loads', 'schedule.propose', 'schedule.list', 'schedule.cancel',
                     'room.files.list', 'room.files.read', 'room.files.write', 'room.files.stage', 'room.skill.helper',

@@ -261,6 +261,8 @@ class _RespondV2Round:
         self.last_round = (round_number
                            if self.time_final or self.repeat_final or self.limit_final or self.content_final
                            else round_limit)
+        if self.round_number == self.last_round and callable(broker.close_steering):
+            self.steering = broker.close_steering(self.grant)
         self.boundary = self.start + len(self.guest_records)
 
     async def assemble_raw_context(self):
@@ -401,6 +403,8 @@ class _RespondV2Round:
     def _apply_pending_correction(self):
         mb = _mb()
         broker = self.broker
+        if broker.ledger.previous_continuation_code(self.grant, self.round_number) == mb.STEERING_CONTINUATION:
+            return
         limit_stop = broker.ledger.continuation_diagnostic(self.grant, self.round_number)
         if not broker.ledger.correction_pending(self.grant, self.round_number):
             return
@@ -1573,7 +1577,14 @@ class _RespondV2Round:
             broker._assistant_host_check(self.grant, self.answered + ''.join(self.round_text))
         if recorded == 'completed' and self.clarification is None:
             await broker._compact_after_answer(self.channel, self.grant, canceled=self.canceled)
-        self._finish_content(recorded)
+        try:
+            self._finish_content(recorded)
+        except mb.ProviderDenied as exc:
+            if recorded == 'completed' and self.round_number < self.last_round and str(exc) == 'Steering pending.':
+                self.outcome = self.policy_outcome = recorded = 'continuation_required'
+                self.terminal_diagnostic = mb.STEERING_CONTINUATION
+            else:
+                raise
         return mb.build_terminal_event(self.request['request'], self.round_number, recorded, self.usage)
 
     def handle_not_attempted(self, exc):

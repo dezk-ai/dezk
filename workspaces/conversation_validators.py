@@ -60,7 +60,7 @@ ANSWER_LIMIT = MAX_ANSWER_BYTES  # 128 KiB.
 # The AES-GCM tag (16 bytes) and the two JSON quotes around a stored answer chunk.
 CHUNK_OVERHEAD = 18
 # The content kinds a finish reads before its first write.
-FINISH_KINDS = ('user', 'answer', 'source', 'terminal', 'correction', 'citations')
+FINISH_KINDS = ('user', 'answer', 'source', 'terminal', 'correction', 'citations', 'steer')
 # The rows of one turn's tool transcript: its start row and its records.
 TRANSCRIPT_KINDS = ('agent-turn', 'agent-record')
 # A turn's history estimate in percent of its compaction threshold; a failed summary can leave it above 100.

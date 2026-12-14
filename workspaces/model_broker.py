@@ -97,6 +97,7 @@ from .model_ledger import (
     OUTPUT_LIMIT_CODES as OUTPUT_LIMIT_CODES,
     CORRECTION_LIMIT_FINAL as CORRECTION_LIMIT_FINAL,
     FINAL_TOOL_CALL_RETRY as FINAL_TOOL_CALL_RETRY,
+    STEERING_CONTINUATION as STEERING_CONTINUATION,
     FINAL_CONTINUATION_CODES as FINAL_CONTINUATION_CODES,
     CONTINUATION_CODES as CONTINUATION_CODES,
     truncated_call_refusal as truncated_call_refusal,
@@ -371,7 +372,7 @@ class ModelBroker:
                  host_tools=None, timing=None, agent_plugin=None,
                  record_plugins=None, record_plugin_loads=None, review_modes=None, advisory_reviewer=None,
                  monotonic=time.monotonic, correction_limit=None, context_preload=False,
-                 attachment_images=None):
+                 attachment_images=None, close_steering=None):
         if ledger.units != profile.units:
             raise ProviderDenied("Model ledger units mismatch.")
         # ADR 0024 amendment 2026-09-26: the family's round limit within the
@@ -412,6 +413,9 @@ class ModelBroker:
         # ADR 0024 amendment of 2026-11-13: the narrow context of a round after a turn's first,
         # and what the turn's first context gave from the earlier turns.
         self.agent_round = agent_round
+        if close_steering is not None and not callable(close_steering):
+            raise ProviderDenied('Invalid steering closure callback.')
+        self.close_steering = close_steering
         self._turn_base = None
         self._turn_records = None
         self.agent_append = agent_append
@@ -2671,6 +2675,10 @@ class ModelBroker:
         """Whether ``round_number`` is this turn's one correction-limit final answer round. The turn
         loop asks, because the terminal event names no diagnostic; the ledger decides, so a replay agrees."""
         return self.ledger.correction_limit_final(self.check(channel), round_number)
+
+    def is_steering_continuation(self, channel, round_number):
+        """Whether ``round_number`` continues because the member sent a late steering note."""
+        return self.ledger.previous_continuation_code(self.check(channel), round_number) == STEERING_CONTINUATION
 
     def notes_imported(self, channel, notes):
         """Copy the note files to the host; this turn then reads them there."""

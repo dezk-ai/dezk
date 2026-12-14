@@ -671,9 +671,12 @@ class TurnsTranscriptsMixin:
         if type(spoken) is not bool:
             raise ProviderDenied('Invalid spoken flag.')
         cipher = self.key(subject, 'submit', conversation)
-        with self.transaction():
+        with self.transaction(conversation):
             self.read(cipher, subject, conversation, message, 'user', 0)
-            if self.terminal_exists(subject, conversation, message):
+            if (self.terminal_exists(subject, conversation, message)
+                    or self.records.execute(
+                        Op.READ_SELECT, (conversation, subject, message, 'steering_closed', 0)
+                    ).fetchone() is not None):
                 raise ProviderDenied('Turn already ended.')
             sequences = [row[0] for row in self.records.execute(
                 Op.STEER_SELECT, (subject, conversation, message)).fetchall()]
@@ -689,6 +692,21 @@ class TurnsTranscriptsMixin:
             payload = {'request': request, 'text': text, **({'spoken': True} if spoken else {})}
             self.write(cipher, subject, conversation, message, 'steer', sequence, payload)
         return {'message': message, 'sequence': sequence}
+
+    def close_steering(self, subject, conversation, message):
+        """Close further steering on the turn's final round and return all accepted notes."""
+        identifier(subject)
+        identifier(conversation)
+        identifier(message)
+        cipher = self.key(subject, 'append', conversation, message)
+        with self.transaction(conversation):
+            self.read(cipher, subject, conversation, message, 'user', 0)
+            if (not self.terminal_exists(subject, conversation, message)
+                    and self.records.execute(
+                        Op.READ_SELECT, (conversation, subject, message, 'steering_closed', 0)
+                    ).fetchone() is None):
+                self.write(cipher, subject, conversation, message, 'steering_closed', 0, {'closed': True})
+            return self.steering_notes(subject, conversation, message, cipher=cipher)
 
     def steering_notes(self, subject, conversation, message, *, cipher=None):
         """Ordered mid-turn steering notes recorded on one turn."""
