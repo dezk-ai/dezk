@@ -1,0 +1,182 @@
+/* Turn rendering, run cancellation, attachment uploads, and composer message submission. */
+import {upload, type ClientError} from '../client';
+import type {RunningTurn} from '../composer';
+import type {Turn} from '../history';
+import {RUN_STRIP_EVENT, type RunStripDetail} from '../run-strip';
+import {useSlot} from '../slots';
+import {ACTIVITY_EVENT, turnActivity} from '../status-pills';
+import {running, turnState, type ChatTurn} from '../turn';
+import {setTurnActive} from '../turn-activity';
+import {botNamesOf, runningOf, uuid, type ChatContext} from './types';
+
+async function uploadAttachments(
+  ctx: ChatContext,
+  files: File[],
+  initial: string[] | undefined,
+): Promise<{ok: true; ids: string[]} | {ok: false}> {
+  const {state, status, failure} = ctx;
+  try {
+    const ids = [...(initial || [])];
+    for (const file of files) {
+      status(`Uploading ${file.name}…`);
+      // A restart of the host ends the page's chat token; ordinary
+      // requests renew it and retry, so an upload does too (2026-10-10).
+      let uploaded: {id: string};
+      try { uploaded = await upload<{id: string}>('/chat/attachments', state.token, file); }
+      catch (exc) {
+        if ((exc as ClientError).status !== 403) throw exc;
+        await ctx.transport.authorize();
+        uploaded = await upload<{id: string}>('/chat/attachments', state.token, file);
+      }
+      ids.push(uploaded.id);
+    }
+    return {ok: true, ids};
+  } catch (exc) {
+    const error = exc as ClientError;
+    if (error.signedOut) { ctx.ops.signedOut(); return {ok: false}; }
+    if (error.status === 403) { await ctx.transport.authorize(); }
+    failure(error.message);
+    return {ok: false};
+  }
+}
+
+export function createSubmissionController(ctx: ChatContext) {
+  const {page, state, storage, composer, status, failure} = ctx;
+
+  // Runs whose failed turn the page is closing: once each, never twice.
+  const closing = new Set<string>();
+
+  async function stopRunning() {
+    const owner = state.conversation;
+    const turn = runningOf(state.lastTurns);
+    if (state.stopped || !owner || !turn) return;
+    await ctx.transport.request('cancel', {run: turn.run});
+    const turns = await ctx.ops.readHistory(owner);
+    if (!state.stopped && owner === state.conversation) render(turns);
+  }
+
+  function render(read: Turn[] | null) {
+    if (!read) return;
+    // A stored turn whose admission is still in flight is on its way, so it does not offer Send now.
+    const turns = read.map(turn => state.admitting.has(turn.request as string) ? {...turn, sending: true} : turn);
+    state.lastTurns = turns;
+    // The rail's state dot follows whether this conversation has a turn in flight.
+    const runningNow = turns.some(turn => ['queued', 'admitted', 'canceling'].includes(turn.state as string));
+    if (runningNow !== state.railRunning) { state.railRunning = runningNow; ctx.ops.renderRail(); }
+    setTurnActive(runningNow);
+    // The composer's Stop follows the turn that runs now.
+    const runningTurn = runningOf(turns);
+    composer.setAvailability({running: runningTurn ? runningTurn.state as RunningTurn : null});
+    page.history.dataset.conversation = state.conversation || '';
+    for (const turn of turns) {
+      if (['retired', 'canceled'].includes(turn.state as string) && turn.outcome === 'incomplete'
+          && uuid(turn.run) && !closing.has(turn.run)) {
+        // A failed turn used to wait for a "Close failed turn" click and
+        // said "close this turn before continuing"; early users did not
+        // know what that meant (2026-09-18). The page closes it as soon
+        // as it sees it, and the message says to send the text again.
+        const run = turn.run;
+        closing.add(run);
+        const owner = state.conversation;
+        ctx.transport.request('cancel', {run})
+          .then(() => ctx.ops.readHistory(owner))
+          .then(refreshed => { if (!state.stopped && state.conversation === owner) render(refreshed); })
+          .catch(exc => { closing.delete(run); failure(exc.message); });
+      }
+    }
+    ctx.views.view.update(state.conversation!, turns, state.pages?.before !== null, botNamesOf(state.knownBots), state.header.name);
+    const last = turns[turns.length - 1];
+    // The header's run strip names the latest run.
+    const latest = last as ChatTurn | undefined;
+    document.dispatchEvent(new CustomEvent<RunStripDetail>(RUN_STRIP_EVENT, {
+      detail: latest && uuid(latest.run) ? {
+        run: latest.run!,
+        state: latest.state === 'canceling' && latest.outcome === 'incomplete' ? 'canceling' : turnState(latest),
+        started_at: latest.started_at,
+        finished_at: latest.finished_at,
+        calls: (latest.actions || []).filter(action => action.type === 'tool_call').length,
+      } : null,
+    }));
+    // The status pills show what the running turn is reaching (browser, computer, connectors).
+    document.dispatchEvent(new CustomEvent(ACTIVITY_EVENT, {
+      detail: last && running(last as Parameters<typeof running>[0])
+        ? turnActivity((last as {actions?: {name?: unknown; type?: unknown; origin?: unknown}[]}).actions) : [],
+    }));
+    if (last && state.currentBot) {
+      const line = ((last.chunks as string[]).join('').trim() || (last.text as string) || '')
+        .replace(/\*\*|^#+ |\n#+ /g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
+      if (line) { storage.remember('preview.' + state.currentBot, line); ctx.ops.renderRail(); }
+    }
+  }
+
+  async function submitText(text: string, files: File[] = [], spoken = false): Promise<boolean> {
+    if (state.stopped || !state.conversation || !state.conversationBotAvailable) return false;
+    await ctx.ops.templateSkillsReady();
+    if (state.stopped || !state.conversation || !state.conversationBotAvailable) return false;
+    state.lastSentAt = Date.now();
+    page.clearFailure();
+    // ADR 0141: each file goes to the edge's spool first; the message carries
+    // only the records' identifiers. A retry with the same text keeps them.
+    let attachments = state.retried;
+    state.retried = undefined;
+    if (files.length) {
+      const key = files.map(file => file.name + ':' + file.size).join('|');
+      if (state.pending && state.pending.text === text && state.pending.conversation === state.conversation && state.pendingFilesKey === key) {
+        attachments = state.pending.attachments;
+      } else {
+        const uploaded = await uploadAttachments(ctx, files, attachments);
+        if (!uploaded.ok) return false;
+        attachments = uploaded.ids;
+        state.pending = null;
+        state.pendingFilesKey = key;
+      }
+    }
+    if (!state.pending || state.pending.text !== text || state.pending.conversation !== state.conversation) {
+      state.pending = {
+        conversation: state.conversation,
+        request: crypto.randomUUID(),
+        text,
+        ...(attachments?.length ? {attachments} : {}),
+        ...(spoken ? {spoken: true as const} : {}),
+      };
+    }
+    const submission = state.pending;
+    const attempt = state.epoch;
+    try {
+      // Queue cancellation can precede closure of encrypted history.
+      // Close only ended turns through the existing authenticated API.
+      // If closure fails, retain the input and do not queue another turn.
+      for (const turn of state.lastTurns) {
+        if (['retired', 'canceled'].includes(turn.state as string) && turn.outcome === 'incomplete' && uuid(turn.run)) {
+          await ctx.transport.request('cancel', {run: turn.run});
+          if (attempt !== state.epoch || state.stopped) return false;
+        }
+      }
+      if (!await ctx.transport.submit(submission, attempt) || attempt !== state.epoch || state.stopped) return false;
+      state.pending = null;
+      // An extension's page reads that had stopped after failures try once more.
+      for (const entry of useSlot('page.read')) entry.hook?.({sent: true});
+      void ctx.ops.refreshConversations(); // this conversation now leads the list
+      // Submission is complete at the durable queue acknowledgement. A slow
+      // history read must not keep the shared composer busy after a bot switch.
+      // The captured page and epoch still exclude replies for an older chat.
+      void ctx.ops.readHistory(submission.conversation).then(turns => {
+        if (attempt === state.epoch && !state.stopped) render(turns);
+      }).catch(() => {
+        if (attempt === state.epoch && !state.stopped) status('Message saved. Reconnecting to history…');
+      });
+      return attempt === state.epoch && !state.stopped;
+    } catch (exc) {
+      if (attempt === state.epoch && !state.stopped && (exc as ClientError).status === 404) {
+        await ctx.ops.showBot();
+        if (attempt !== state.epoch || state.stopped || !state.conversationBotAvailable) return false;
+      }
+      if (attempt === state.epoch && !state.stopped) {
+        failure((exc as Error).message + ' Send the same text again to retry this turn safely.');
+      }
+      return false;
+    }
+  }
+
+  return {render, stopRunning, submitText};
+}

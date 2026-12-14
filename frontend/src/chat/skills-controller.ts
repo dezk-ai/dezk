@@ -1,0 +1,348 @@
+/* Conversation and agent skills controller: drawer actions, skill commands, revision updates, and repairs. */
+import {CommandRefused, setSkillAttacher, setSkillCommands} from '../chat-commands';
+import {knownPersonalSkills, subscribePersonalSkills, type PersonalSelection} from '../personal-skills';
+import {readCatalogSkillText} from '../skill-pane';
+import {mountSkills, type PublicSearch, type Skill} from '../skills';
+import {createCatalogSkills} from './catalog-skills';
+import type {CatalogSkill, ChatContext, SkillsViewHandle} from './types';
+
+type CommandSkills = {
+  attached: Skill[];
+  personal: PersonalSelection[];
+  selected: Skill[];
+  owned: boolean;
+};
+
+type SkillsLocal = {
+  catalog: ReturnType<typeof createCatalogSkills>;
+  skillsView: SkillsViewHandle | null;
+  skillRead: number;
+  selectedSkillRead: number;
+  commandScope: string;
+  commandSkills: CommandSkills;
+  skillUpdateTargets: Map<string, CatalogSkill>;
+  repairTried: Set<string>;
+};
+
+function publishSkillCommands(local: SkillsLocal, change: Partial<CommandSkills>): void {
+  local.commandSkills = {...local.commandSkills, ...change};
+  const known = local.commandSkills.owned ? knownPersonalSkills() || [] : [];
+  setSkillCommands([
+    ...local.commandSkills.attached.map(skill => ({
+      name: skill.name,
+      description: skill.description,
+      kind: skill.source === 'personal' ? 'personal' as const : 'catalog' as const,
+    })),
+    ...local.commandSkills.personal.map(item => ({name: item.name, description: item.description, kind: 'personal' as const})),
+    ...local.commandSkills.selected.map(skill => ({name: skill.name, description: skill.description, kind: 'catalog' as const})),
+    ...known.filter(item => item.state === 'ok').map(item => ({
+      name: item.name,
+      description: item.description,
+      kind: 'personal' as const,
+      attaches: true,
+    })),
+  ]);
+}
+
+/* Owner decision: an agent keeps its selected revision until its owner chooses a newer one, so a
+ * catalog change never alters an agent by itself. The target stays in the selected skill's own scope. The
+ * content service checks the selection. A failed read shows no button. */
+async function skillUpdates(items: Skill[]): Promise<Map<string, CatalogSkill>> {
+  const pinned = new Map(items.flatMap(item => {
+    const revision = /@(\d+)$/.exec(item.identifier)?.[1];
+    return revision && (item.source === 'platform' || item.source === 'company')
+      ? [[item.name, {scope: item.source, revision: Number(revision)}] as const] : [];
+  }));
+  const updates = new Map<string, CatalogSkill>();
+  if (!pinned.size) return updates;
+  try {
+    const response = await fetch(
+      '/skills/catalog.json?names=' + encodeURIComponent([...pinned.keys()].join(',')),
+      {credentials: 'same-origin'},
+    );
+    const value = response.ok ? await response.json() as {skills?: CatalogSkill[]} : null;
+    for (const skill of value?.skills ?? []) {
+      const selected = pinned.get(skill.name);
+      if (selected && selected.scope === skill.scope && skill.revision > selected.revision) {
+        updates.set(skill.name, skill);
+      }
+    }
+  } catch { /* The next read tries again. */ }
+  return updates;
+}
+
+/* Owner decision: a selected Platform or Company skill whose exact revision no longer exists, for
+ * example after a catalog sync, is selected again at its current revision, through the same owner-checked
+ * action with `replace`. It is tried once per agent and skill in this page, so a skill the company no longer
+ * offers is not asked again. This grants nothing: the content service checks each selection. */
+async function repairSelections(local: SkillsLocal, bot: string, items: unknown[]): Promise<boolean> {
+  const broken = items.filter((item): item is {name: string; source: string} => {
+    const value = item as {name?: unknown; source?: unknown; unavailable?: unknown} | null;
+    return !!value && value.unavailable === true && typeof value.name === 'string'
+      && (value.source === 'platform' || value.source === 'company') && !local.repairTried.has(`${bot} ${value.name}`);
+  });
+  let repaired = false;
+  for (const item of broken) {
+    local.repairTried.add(`${bot} ${item.name}`);
+    try {
+      const {skill, refused} = await local.catalog.selectCatalogSkill(bot, item.name, undefined, true);
+      if (skill && !refused) repaired = true;
+    } catch { /* Tried again on the next page load. */ }
+  }
+  return repaired;
+}
+
+async function refreshSelectedSkills(
+  ctx: ChatContext,
+  local: SkillsLocal,
+  attempt: number,
+  bot: string,
+  serial = local.skillRead,
+  showFailure = false,
+): Promise<void> {
+  const {state} = ctx;
+  const selection = ++local.selectedSkillRead;
+  try {
+    const items = await ctx.transport.request('bot_skills', {bot});
+    if (attempt === state.epoch && !state.stopped && serial === local.skillRead && selection === local.selectedSkillRead
+        && bot === state.currentBot) {
+      const list = Array.isArray(items) ? items as Skill[] : [];
+      local.skillsView?.bot(bot, true, list);
+      publishSkillCommands(local, {selected: list});
+      if (await repairSelections(local, bot, list)) void refreshSelectedSkills(ctx, local, attempt, bot, serial, showFailure);
+      else {
+        const updates = await skillUpdates(list);
+        if (attempt === state.epoch && !state.stopped && selection === local.selectedSkillRead && bot === state.currentBot) {
+          local.skillUpdateTargets = updates;
+          local.skillsView?.updates([...updates.keys()]);
+          // The agent's Skills tab button says how many skills have a newer revision.
+          window.dispatchEvent(new CustomEvent('platform:skill-updates', {detail: {bot, count: updates.size}}));
+        }
+      }
+    }
+  } catch {
+    if (showFailure && attempt === state.epoch && !state.stopped && serial === local.skillRead
+        && selection === local.selectedSkillRead && bot === state.currentBot) {
+      local.skillsView?.bot(bot, true, []);
+    }
+  }
+}
+
+// ADR 0202: the owner's personal selections come from the selection store, not the computer.
+// A failed read leaves the other rows and shows a small note.
+async function refreshPersonalSelections(
+  ctx: ChatContext,
+  local: SkillsLocal,
+  attempt: number,
+  bot: string,
+  serial: number,
+): Promise<void> {
+  const {state} = ctx;
+  let items: unknown = null;
+  try { items = await ctx.transport.request('bot_personal_skills', {bot}); } catch { items = null; }
+  if (attempt !== state.epoch || state.stopped || serial !== local.skillRead || bot !== state.currentBot) return;
+  publishSkillCommands(local, {personal: Array.isArray(items) ? items as PersonalSelection[] : []});
+}
+
+async function refreshSkills(ctx: ChatContext, local: SkillsLocal, attempt: number): Promise<void> {
+  const {state} = ctx;
+  const owner = state.conversation;
+  const serial = ++local.skillRead;
+  const bot = state.currentBot || '';
+  const botOwned = !!bot && state.knownBots.some(item => item.id === bot && !item.shared);
+  ++local.selectedSkillRead;
+  local.skillsView?.bot(bot, botOwned, null);
+  window.dispatchEvent(new CustomEvent('platform:skill-updates', {detail: {bot, count: 0}}));
+  local.skillsView?.assistant(state.knownBots.some(item => item.id === bot && !!item.kind));
+  // Another bot or conversation drops the old skill commands before its own reads return.
+  if (local.commandScope !== `${bot} ${owner || ''} ${botOwned}`) {
+    local.commandScope = `${bot} ${owner || ''} ${botOwned}`;
+    publishSkillCommands(local, {attached: [], personal: [], selected: [], owned: botOwned && !!owner});
+  }
+  if (botOwned) void refreshSelectedSkills(ctx, local, attempt, bot, serial, true);
+  if (botOwned) void refreshPersonalSelections(ctx, local, attempt, bot, serial);
+  local.skillsView?.company([]);
+  try {
+    const items = await ctx.transport.request('skills', {conversation: owner});
+    if (attempt !== state.epoch || state.stopped || serial !== local.skillRead || !Array.isArray(items)) return;
+    local.skillsView?.update(owner!, items as Skill[]);
+    publishSkillCommands(local, {attached: items as Skill[]});
+  } catch {
+    if (attempt === state.epoch && !state.stopped && serial === local.skillRead) {
+      local.skillsView?.update(owner!, null, 'Skills are temporarily unavailable. Reconnecting…');
+    }
+  }
+}
+
+async function updateOneSkill(local: SkillsLocal, bot: string, name: string): Promise<string> {
+  const target = local.skillUpdateTargets.get(name);
+  return (await local.catalog.selectCatalogSkill(bot, name, target ? [target] : undefined, true)).refused;
+}
+
+/* Update all moves each Company selection with a newer revision through the same owner-checked
+ * action as one Update, one skill at a time, and reads the list once at the end. */
+async function updateAllSkills(ctx: ChatContext, local: SkillsLocal, bot: string): Promise<string[]> {
+  const {state} = ctx;
+  const refused: string[] = [];
+  for (const name of [...local.skillUpdateTargets.keys()]) {
+    if (state.stopped || bot !== state.currentBot) break;
+    try {
+      const reason = await updateOneSkill(local, bot, name);
+      if (reason) refused.push(name);
+    } catch {
+      refused.push(name);
+    }
+  }
+  void refreshSelectedSkills(ctx, local, state.epoch, bot, local.skillRead, true);
+  return refused;
+}
+
+function mountSkillsPanel(ctx: ChatContext, local: SkillsLocal): SkillsViewHandle | null {
+  const {page, state} = ctx;
+  if (!page.skills) return null;
+
+  // After a personal selection changes in the drawer, the compact tab reads it again.
+  const refreshAfter = async <T>(change: Promise<T>) => {
+    const attempt = state.epoch;
+    const value = await change;
+    if (!state.stopped && attempt === state.epoch) void refreshSkills(ctx, local, attempt);
+    return value;
+  };
+
+  return mountSkills(page.skills, {
+    remind: async (owner: string, name: string) => {
+      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      await ctx.transport.request('skill_remind', {conversation: owner, request: crypto.randomUUID(), name});
+    },
+    detach: async (owner: string, name: string, source = '') => {
+      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.epoch;
+      // ADR 0202 note 2026-10-21: a personal skill that a skill command attached has its own action.
+      await ctx.transport.request(source === 'personal' ? 'skill_personal_detach' : 'skill_detach', {conversation: owner, name});
+      if (!state.stopped && attempt === state.epoch) await refreshSkills(ctx, local, attempt);
+    },
+    selectForBot: async (bot: string, owner: string, name: string) => {
+      if (state.stopped || owner !== state.conversation || bot !== state.currentBot) throw new Error('Conversation changed.');
+      const attempt = state.epoch;
+      const result = await ctx.transport.request<{refused?: string}>('bot_skill_select', {bot, conversation: owner, name});
+      if (!state.stopped && attempt === state.epoch) await refreshSkills(ctx, local, attempt);
+      return result;
+    },
+    removeFromBot: async (bot: string, name: string, source: string) => {
+      if (state.stopped || bot !== state.currentBot) throw new Error('Agent changed.');
+      const attempt = state.epoch;
+      // ADR 0202: a personal row removes the selection only; the file stays on the computer.
+      if (source === 'personal') await ctx.transport.request('bot_personal_remove', {bot, name});
+      else {
+        await ctx.transport.request(
+          source === 'platform' || source === 'company' ? 'bot_skill_catalog_remove' : 'bot_skill_remove',
+          {bot, name},
+        );
+      }
+      if (!state.stopped && attempt === state.epoch) await refreshSkills(ctx, local, attempt);
+    },
+    // ADR 0269: the switch uses the owner-checked action of /skills add.
+    catalog: (query: string) => local.catalog.catalogSkills(query, true),
+    publicSkills: async (query: string) => {
+      const response = await fetch('/skills/public.json?q=' + encodeURIComponent(query), {credentials: 'same-origin'});
+      const value = response.ok ? await response.json().catch(() => null) : null;
+      if (!Array.isArray(value?.skills)) throw new Error('Public skills are unavailable.');
+      return value as PublicSearch;
+    },
+    installPublic: async (bot: string, identifier: string) => {
+      const owner = await ctx.transport.request('ensure', {bot});
+      if (typeof owner !== 'string' || !owner) throw new Error('Invalid conversation.');
+      // Never replay this mutation, including after a refused or lost reply.
+      await ctx.transport.request('skill_install_request', {conversation: owner, request: crypto.randomUUID(), identifier}, false);
+    },
+    skillText: readCatalogSkillText,
+    addToBot: async (bot: string, name: string) => {
+      if (state.stopped || bot !== state.currentBot) throw new Error('Agent changed.');
+      const attempt = state.epoch;
+      const {refused} = await local.catalog.selectCatalogSkill(bot, name);
+      if (!state.stopped && attempt === state.epoch) await refreshSkills(ctx, local, attempt);
+      return refused ? {refused} : {};
+    },
+    updateSkill: async (bot: string, name: string) => {
+      const refused = await updateOneSkill(local, bot, name);
+      if (refused) throw new Error(refused);
+      void refreshSelectedSkills(ctx, local, state.epoch, bot, local.skillRead, true);
+    },
+    updateAllSkills: (bot: string) => updateAllSkills(ctx, local, bot),
+    catalogSkillsOf: (bot: string) => state.knownBots.find(item => item.id === bot)?.catalog_skills === true,
+    setCatalogSkills: async (bot: string, on: boolean) => {
+      if (state.stopped || bot !== state.currentBot) throw new Error('Agent changed.');
+      await ctx.transport.request('bot_catalog_skills', {bot, on});
+      await ctx.ops.refreshBots();
+    },
+    // ADR 0202: the bot owner's personal selections; the content service checks the owner.
+    personal: {
+      list: (bot: string) => ctx.transport.request<PersonalSelection[]>('bot_personal_skills', {bot}),
+      select: (bot: string, name: string, description: string) =>
+        refreshAfter(ctx.transport.request<{refused?: string}>('bot_personal_select', {bot, name, description: description.slice(0, 1024)})),
+      remove: async (bot: string, name: string) => { await refreshAfter(ctx.transport.request('bot_personal_remove', {bot, name})); },
+      forget: async (name: string) => { await refreshAfter(ctx.transport.request('personal_skill_forget', {name})); },
+      botName: (bot: string) => state.knownBots.find(item => item.id === bot)?.name || 'this agent',
+    },
+  });
+}
+
+export function createSkillsController(ctx: ChatContext) {
+  const {state} = ctx;
+  const catalog = createCatalogSkills(ctx);
+  const local: SkillsLocal = {
+    catalog,
+    skillsView: null,
+    skillRead: 0,
+    selectedSkillRead: 0,
+    // ADR 0202 note 2026-10-21: skill commands come from the same three reads as the Skills tab,
+    // in its order: conversation attachments, personal selections, then catalog selections.
+    // ADR 0202 note 2026-10-21 (all personal skills): with the member's own bot, every other
+    // personal skill from the last skills list of this page session also has a command, after
+    // the others. Its command first attaches the skill to this conversation. With a shared bot,
+    // or before any list answered, only the skills above have commands.
+    commandScope: '',
+    commandSkills: {attached: [], personal: [], selected: [], owned: false},
+    skillUpdateTargets: new Map(),
+    repairTried: new Set(),
+  };
+
+  local.skillsView = mountSkillsPanel(ctx, local);
+
+  subscribePersonalSkills(() => { if (!state.stopped) publishSkillCommands(local, {}); });
+
+  // The attach of a skill command: the content service checks the conversation and the bot owner.
+  setSkillAttacher(async (name: string) => {
+    const owner = state.conversation;
+    const bot = state.currentBot;
+    const attempt = state.epoch;
+    if (state.stopped || !owner || !bot || !state.knownBots.some(item => item.id === bot && !item.shared)) {
+      throw new CommandRefused('Your skills can be attached only in a conversation with your own agent.');
+    }
+    const skill = (knownPersonalSkills() || []).find(item => item.name === name);
+    const result = await ctx.transport.request('skill_personal_attach', {
+      conversation: owner,
+      name,
+      description: (skill?.description || '').slice(0, 1024),
+    }) as {refused?: string} | null;
+    // Another page may have attached it already; the command then only sends the message.
+    if (typeof result?.refused === 'string' && result.refused !== 'That skill is already attached to this conversation.') {
+      throw new CommandRefused(`${result.refused} Nothing was sent.`);
+    }
+    if (state.stopped || attempt !== state.epoch || owner !== state.conversation) {
+      throw new CommandRefused('The conversation changed. Nothing was sent.');
+    }
+    void refreshSkills(ctx, local, attempt);
+  });
+
+  return {
+    skillsView: local.skillsView,
+    refreshSkills: (attempt: number) => refreshSkills(ctx, local, attempt),
+    refreshSelectedSkills: (attempt: number, bot: string, serial?: number, showFailure?: boolean) =>
+      refreshSelectedSkills(ctx, local, attempt, bot, serial, showFailure),
+    catalogSkills: catalog.catalogSkills,
+    selectCatalogSkill: catalog.selectCatalogSkill,
+    templateSkillsReady: catalog.templateSkillsReady,
+    applyTemplateSkills: catalog.applyTemplateSkills,
+  };
+}

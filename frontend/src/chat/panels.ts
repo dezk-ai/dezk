@@ -1,0 +1,163 @@
+/* History view, routines panel wiring, and paginated history reading. */
+import type {Proposal} from '../bot-proposals';
+import {mount} from '../chat-mount';
+import type {Page} from '../history';
+import type {RoutineEditResult} from '../routine-edit';
+import {mountRoutines} from '../routines';
+import type {SkillDraft} from '../skill-draft';
+import type {ChatTurn} from '../turn';
+import type {ChatContext} from './types';
+
+export function mountChatPanels(ctx: ChatContext) {
+  const {page, state, composer} = ctx;
+
+  const view = mount(page.history, {
+    actions: {
+      openModelKeys: page.openModelKeys,
+      // A retry sends the files the failed turn carried, by their stored identifiers.
+      retry: (text: string, attachments?: string[]) => {
+        state.retried = attachments;
+        return composer.submit(text);
+      },
+      // ADR 0133, 2026-10-10: share a finished answer to a room, after a preview.
+      // ADR 0133, 2026-10-11: and approve the room a private routine posts to.
+      room: async (
+        action: 'rooms' | 'room_share_preview' | 'room_share' | 'schedules' | 'schedule_room',
+        values: Record<string, unknown>,
+      ) => {
+        const result = await ctx.transport.request(action, values);
+        if (action === 'schedule_room' && !state.stopped) void refreshSchedules(state.epoch);
+        return result;
+      },
+      // ADR 0052 amendment 2026-10-08: a bot's proposed instructions, read and decided by its owner.
+      proposal: (id: string) => ctx.transport.request<Proposal>('bot_proposal', {proposal: id}),
+      decideProposal: async (id: string, decision: 'approve' | 'decline') => {
+        const result = await ctx.transport.request<Proposal>('bot_proposal_decide', {proposal: id, decision});
+        void ctx.ops.refreshBots();
+        return result;
+      },
+      // ADR 0202 /learn: the member's own inactive drafts; Save writes through the Files edge.
+      skillDraft: (owner: string, id: string) =>
+        ctx.transport.request<SkillDraft>('learn_draft', {conversation: owner, draft: id}),
+      closeSkillDraft: (owner: string, id: string) =>
+        ctx.transport.request('learn_draft_close', {conversation: owner, draft: id}),
+      // ADR 0202 note 2026-10-21: a saved draft is also selected for the conversation's bot,
+      // only when the member owns it; the content service checks the owner again.
+      addSkillToBot: async (owner: string, name: string, description: string) => {
+        const bot = state.currentBot;
+        const shown = bot ? state.knownBots.find(item => item.id === bot && !item.shared) : undefined;
+        if (state.stopped || owner !== state.conversation || !bot || !shown) return null;
+        const attempt = state.epoch;
+        const result = await ctx.transport.request<{refused?: string} | null>('bot_personal_select', {
+          bot,
+          name,
+          description: description.slice(0, 1024),
+        });
+        if (!state.stopped && attempt === state.epoch) void ctx.ops.refreshSkills(attempt);
+        return {
+          bot: shown.name || 'this agent',
+          refused: typeof result?.refused === 'string' ? result.refused : undefined,
+        };
+      },
+      openSkills: () => page.openSkills?.(),
+      openComputers: page.openComputers ? () => page.openComputers?.() : undefined,
+      queue: async (owner: string, turn: ChatTurn) => {
+        if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+        await ctx.transport.request('submit', {conversation: owner, request: turn.request, text: turn.text});
+        const turns = await readHistory(owner);
+        if (!state.stopped && owner === state.conversation) ctx.ops.render(turns);
+      },
+    },
+    loadOlder: async () => {
+      const owner = state.conversation;
+      const active = state.pages;
+      if (!active) return;
+      await active.older();
+      if (!state.stopped && owner === state.conversation && active === state.pages) ctx.ops.render(active.turns);
+    },
+  });
+
+  const schedules = page.schedules || null;
+  const routinesView = schedules && mountRoutines(schedules, {
+    add: () => { composer.setDraft('Every weekday at 9:00, wake up and '); composer.focus(); },
+    cancel: async (owner, id) => {
+      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.epoch;
+      await ctx.transport.request('schedule_cancel', {conversation: owner, schedule: id});
+      if (!state.stopped && attempt === state.epoch) await refreshSchedules(attempt);
+    },
+    // ADR 0042, 2026-10-12: the owner pauses or resumes a repeating routine.
+    pause: async (owner, id, paused) => {
+      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.epoch;
+      await ctx.transport.request('schedule_pause', {conversation: owner, schedule: id, paused});
+      if (!state.stopped && attempt === state.epoch) await refreshSchedules(attempt);
+    },
+    // The owner previews an edit, then saves it from the revision the form shows.
+    preview: async (owner, id, spec, timezone) => {
+      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      return ctx.transport.request<RoutineEditResult>('schedule_preview', {conversation: owner, schedule: id, spec, timezone});
+    },
+    edit: async (owner, id, revision, spec, timezone) => {
+      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.epoch;
+      const result = await ctx.transport.request<RoutineEditResult>('schedule_edit', {
+        conversation: owner,
+        schedule: id,
+        revision,
+        spec,
+        timezone,
+      });
+      if ((result?.saved || result?.conflict) && !state.stopped && attempt === state.epoch) {
+        await refreshSchedules(attempt);
+      }
+      return result;
+    },
+    // ADR 0133, 2026-10-11: the owner approves the room a routine posts to.
+    room: async (owner, id, digest) => {
+      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.epoch;
+      const result = await ctx.transport.request<{approved?: boolean}>('schedule_room', {
+        conversation: owner,
+        schedule: id,
+        decision: 'approve',
+        digest,
+      });
+      if (!state.stopped && attempt === state.epoch) await refreshSchedules(attempt);
+      return result;
+    },
+  });
+
+  let scheduleRead = 0;
+
+  async function refreshSchedules(attempt: number) {
+    const owner = state.conversation;
+    const serial = ++scheduleRead;
+    try {
+      const items = await ctx.transport.request('schedules', {conversation: owner});
+      if (attempt !== state.epoch || state.stopped || serial !== scheduleRead || !Array.isArray(items)) return;
+      routinesView?.update(owner!, items);
+    } catch {
+      if (attempt === state.epoch && !state.stopped && serial === scheduleRead) {
+        routinesView?.update(owner!, null, 'Routines are temporarily unavailable. Reconnecting…');
+      }
+    }
+  }
+
+  async function acceptPage(data: Page, active = state.pages) {
+    if (!active) return null;
+    await active.snapshot(data);
+    if (state.stopped || active !== state.pages) return null;
+    state.lastHistoryAt = Date.now();
+    return active.turns;
+  }
+
+  async function readHistory(owner: string | null) {
+    if (owner !== state.conversation || state.stopped) return null;
+    const active = state.pages;
+    const data = await ctx.transport.request<Page>('history_page', {conversation: owner, before: null, limit: 50});
+    return acceptPage(data, active);
+  }
+
+  return {view, routinesView, refreshSchedules, acceptPage, readHistory};
+}
