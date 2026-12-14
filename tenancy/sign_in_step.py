@@ -4,16 +4,15 @@ A password session reaches only what a password alone reaches. This page upgrade
 `password_totp` after an authenticator code or a recovery code. These are application guards.
 """
 import base64
-import hashlib
 import hmac
 from io import BytesIO
 
-from django.conf import settings
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.crypto import salted_hmac
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
@@ -67,8 +66,7 @@ def _account(user):
 
 def _setup_token(handle):
     """Opaque marker for one unconfirmed setup key; holds neither the seed nor the raw custody handle."""
-    return hmac.new(settings.SECRET_KEY.encode(), f'second-factor-setup:{handle}'.encode(),
-                    hashlib.sha256).hexdigest()[:32]
+    return salted_hmac('second-factor-setup', handle).hexdigest()[:32]
 
 
 def _setup(request, *, error=''):
@@ -169,11 +167,12 @@ def second_factor(request):
             # Keep an unconfirmed setup key that this session already showed so a reload or second tab
             # does not silently invalidate the QR code the member is scanning (#1784).
             session_token = request.session.get(SETUP)
-            if current_token and type(session_token) is str and hmac.compare_digest(session_token, current_token):
+            if (current_token and type(session_token) is str
+                    and hmac.compare_digest(session_token.encode(), current_token.encode())):
                 return _page(request, 'retry', setup_token=current_token, already_shown=True)
             return _setup(request)
         shown_token = request.POST.get('setup', '')
-        if shown_token and (not current_token or not hmac.compare_digest(shown_token, current_token)):
+        if shown_token and (not current_token or not hmac.compare_digest(shown_token.encode(), current_token.encode())):
             # A newer setup page replaced the unconfirmed key shown in this tab (#1784).
             return _page(request, 'retry', setup_token=current_token, replaced=True,
                          error='A newer setup page replaced this setup key. '

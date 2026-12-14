@@ -192,6 +192,11 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
             self.assertIn('A newer setup page replaced this setup key', stale.context['error'])
             self.assertEqual(SignInFailure.objects.count(), failures_before)
             check_account_and_signout(stale)
+            # Non-ASCII setup token in POST is treated as a mismatch rather than raising TypeError.
+            non_ascii = self.client.post(reverse('second-factor'), {'code': current_code(), 'setup': 'é'})
+            self.assertEqual(non_ascii.status_code, 200)
+            self.assertEqual(non_ascii.context['mode'], 'retry')
+            self.assertTrue(non_ascii.context['replaced'])
 
             # GET /accounts/logout/ is refused; POST /accounts/logout/ cleanly ends the half-finished sign-in.
             self.assertEqual(self.client.get(reverse('logout')).status_code, 405)
