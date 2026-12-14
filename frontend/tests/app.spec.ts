@@ -3458,6 +3458,7 @@ test('a bot\'s Edit bot settings pick its model', async ({page}) => {
   // The owner (2026-11-21): a line names the model, its class and cost tier; the chosen model's id and rates show under the list.
   await expect(field).toContainText('default');
   await expect(field).toContainText('$$');
+  await expect(field.locator('.cost-slots.cost-tier-2')).toHaveAttribute('data-dim', '$$');
   await expect(panel.locator('.model-details')).toHaveText(`claude-sonnet-5 · $2 in · $10 out per M tokens`);
   await expect(page.locator('.promptbar-model-btn')).toHaveText('Sonnet');
   try {

@@ -77,13 +77,13 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
     setModel(nextModel);
   }
 
-  async function save(change: Record<string, unknown>, done: string, row: string) {
+  async function save(change: Record<string, unknown>, done: string, row: string): Promise<boolean> {
     setBusy(true); setStatus({text: '', row});
     try {
       const response = await fetch('/company/voice-settings', {method: 'POST', credentials: 'same-origin',
         headers: {'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRFToken': csrf}, body: JSON.stringify(change)});
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) { setStatus({text: body.error || 'The setting was not saved. Try again.', row}); return; }
+      if (!response.ok) { setStatus({text: body.error || 'The setting was not saved. Try again.', row}); return false; }
       setData(body);
       syncReadAloudCompany(body.browser_voices, Boolean(body.provider_voice && body.voice_working),
         body.voice_name || '', Array.isArray(body.voice_choices) ? body.voice_choices : []);
@@ -98,8 +98,10 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
         filled.current = '';
       }
       setStatus({text: done, row});
+      return true;
     } catch {
       setStatus({text: 'The setting was not saved. Check your connection and try again.', row});
+      return false;
     } finally { setBusy(false); }
   }
 
@@ -216,7 +218,7 @@ type ReadAloudMode = 'off' | 'browser' | 'company';
  * and Company voice (AI provider, consistent across every device). For named providers such as OpenAI, members choose
  * their own voice style in Account › Read aloud so Admin only configures provider, key, and model. */
 function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; busy: boolean; list: string;
-  save: (change: Record<string, unknown>, done: string, row: string) => Promise<void>; notice: ReactNode}) {
+  save: (change: Record<string, unknown>, done: string, row: string) => Promise<boolean>; notice: ReactNode}) {
   const savedMode: ReadAloudMode = data.provider_voice ? 'company'
     : data.browser_voices === 'off' ? 'off' : 'browser';
   const [mode, setMode] = useState<ReadAloudMode>(savedMode);
@@ -245,7 +247,9 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
   const needsVoiceInput = availableVoices.length === 0;
   const resolvedVoice = needsVoiceInput
     ? voiceName.trim()
-    : (data.voice_name && availableVoices.includes(data.voice_name) ? data.voice_name : availableVoices[0] || data.suggested_voice);
+    : (data.voice_name && (availableVoices.includes(data.voice_name) || data.voice_model === model.trim())
+      ? data.voice_name
+      : availableVoices[0] || data.suggested_voice);
   const canEnableCompany = Boolean(chosen && model.trim() && resolvedVoice && destination);
   const browserVoiceCount = useAllowedBrowserVoiceCount(data.browser_voices);
   const browserSubChoices = data.browser_voice_choices.filter(choice => choice.value !== 'off');
@@ -276,19 +280,21 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
     : {provider_voice: false, voice_key: data.voice_key || null, voice_base_url: data.voice_base_url,
        voice_model: data.voice_model, voice_name: data.voice_name};
 
-  function chooseMode(next: ReadAloudMode) {
+  async function chooseMode(next: ReadAloudMode) {
     setMode(next);
     if (next === 'off') {
       const change: Record<string, unknown> = {browser_voices: 'off'};
       if (data.provider_voice) Object.assign(change, companyPayload(false));
-      void save(change, 'Saved. Read aloud is off for your company.', 'read-aloud');
+      const ok = await save(change, 'Saved. Read aloud is off for your company.', 'read-aloud');
+      if (!ok) setMode(savedMode);
       return;
     }
     if (next === 'browser') {
       const nextBrowser: BrowserVoices = data.browser_voices === 'off' ? 'local_and_online' : data.browser_voices;
       const change: Record<string, unknown> = {browser_voices: nextBrowser};
       if (data.provider_voice) Object.assign(change, companyPayload(false));
-      void save(change, 'Saved. Members use browser voices to read replies aloud.', 'read-aloud');
+      const ok = await save(change, 'Saved. Members use browser voices to read replies aloud.', 'read-aloud');
+      if (!ok) setMode(savedMode);
     }
   }
 
@@ -383,7 +389,10 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
         </div>
       </fieldset>
       {data.provider_voice && !data.voice_working && <p className="model-choice-warning" id="voice-provider-state">The company voice cannot work now:
-        the key has no current version, or company security does not permit its server. Members fall back to browser voices meanwhile.</p>}
+        the key has no current version, or company security does not permit its server.{' '}
+        {data.browser_voices === 'off'
+          ? 'Browser voices are also off, so read-aloud is unavailable until the key or server is fixed.'
+          : 'Members fall back to browser voices meanwhile.'}</p>}
       {data.provider_voice && !data.voice_working && data.browser_voices !== 'off' && browserVoiceCount === 0 && <p className="model-choice-warning" id="voice-browser-unavailable">
         This browser also has no {data.browser_voices === 'local_only' ? 'local ' : ''}speech voices installed, so read-aloud will be silent until the company voice key or server is fixed.</p>}
     </div>}
