@@ -192,6 +192,10 @@ VAD_ASSETS = {
     'tenancy/chat-assets/vad/embedding_model.onnx': ('application/octet-stream', 3 * 1024 * 1024, None),
     'tenancy/chat-assets/vad/hey_dezk.onnx': ('application/octet-stream', 1024 * 1024, None),
 }
+# Compiled main chat bundle (Vite IIFE): bounded separately at 4 MiB so general static assets
+# keep the 2 MiB limit.
+CHAT_BUNDLE_ASSET = re.compile(r'tenancy/chat-assets/chat-[A-Za-z0-9_-]+\.js\Z')
+CHAT_BUNDLE_LIMIT = 4 * 1024 * 1024
 
 
 def public_asset_type(name):
@@ -203,7 +207,11 @@ def public_asset_type(name):
 
 
 def public_asset_limit(name):
-    return VAD_ASSETS[name][1] if name in VAD_ASSETS else 2 * 1024 * 1024
+    if name in VAD_ASSETS:
+        return VAD_ASSETS[name][1]
+    if CHAT_BUNDLE_ASSET.fullmatch(name):
+        return CHAT_BUNDLE_LIMIT
+    return 2 * 1024 * 1024
 
 
 def current_asset(name):

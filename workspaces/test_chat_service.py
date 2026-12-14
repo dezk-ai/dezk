@@ -2566,6 +2566,8 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         (vad_dir / 'ort-wasm-simd-threaded.mjs').write_text('export default {};')
         (vad_dir / 'ort-wasm-simd-threaded.wasm').write_bytes(b'\x00asm\x01\x00\x00\x00' + b'\x00' * (2 * 1024 * 1024))
         (vad_dir / 'silero_vad_v5.onnx').write_bytes(b'\x08\x07' + b'\x00' * (2 * 1024 * 1024))
+        # The compiled main chat bundle is bounded separately at 4 MiB, while other .js files stay capped at 2 MiB.
+        (assets / 'tenancy/chat-assets/chat-AbCd1234.js').write_bytes(b'x' * (2 * 1024 * 1024 + 65536))
         bad_assets = root / 'bad-static'
         (bad_assets / 'tenancy/chat-assets/vad').mkdir(parents=True)
         (bad_assets / 'tenancy/chat-assets/vad/ort-wasm-simd-threaded.wasm').write_bytes(b'not-wasm')
@@ -2575,9 +2577,22 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         (bad_assets / 'other.wasm').write_bytes(b'\x00asm\x01\x00\x00\x00')
         with self.assertRaises(TemplateDeploymentError):
             publish_templates(templates, root / 'bad-dest', static_source=bad_assets, owner_uid=os.geteuid())
+        (bad_assets / 'other.wasm').unlink()
+        (bad_assets / 'other.js').write_bytes(b'x' * (2 * 1024 * 1024 + 1))
+        with self.assertRaises(TemplateDeploymentError):
+            publish_templates(templates, root / 'bad-dest', static_source=bad_assets, owner_uid=os.geteuid())
+        (bad_assets / 'other.js').unlink()
+        (bad_assets / 'tenancy/chat-assets/chat-TooBig12.js').write_bytes(b'x' * (4 * 1024 * 1024 + 1))
+        with self.assertRaises(TemplateDeploymentError):
+            publish_templates(templates, root / 'bad-dest', static_source=bad_assets, owner_uid=os.geteuid())
         destination = root / 'web-templates'
         first = publish_templates(templates, destination, static_source=assets, owner_uid=os.geteuid())
         with override_settings(WEB_TEMPLATE_ROOT=str(destination)):
+            chat_resp = release_asset(RequestFactory().get('/'), first.name, 'tenancy/chat-assets/chat-AbCd1234.js')
+            try:
+                self.assertEqual(chat_resp['Content-Type'], 'text/javascript')
+            finally:
+                chat_resp.close()
             wasm_resp = release_asset(RequestFactory().get('/'), first.name, 'tenancy/chat-assets/vad/ort-wasm-simd-threaded.wasm')
             try:
                 self.assertEqual(wasm_resp['Content-Type'], 'application/wasm')
