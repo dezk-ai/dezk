@@ -1787,12 +1787,22 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await companyVoice.locator('> details > summary').click();
   await expect(page.getByLabel('Voice provider')).toHaveValue('openai');
   await expect(page.getByLabel('Speech model')).toHaveValue('gpt-4o-mini-tts');
-  await expect(page.getByLabel('Speech model').locator('option')).toHaveCount(3);
+  await expect(page.getByLabel('Speech model').locator('option')).toHaveCount(4);
   await expect(page.getByLabel('Voice name')).toHaveValue('alloy');
-  await expect(page.getByLabel('Voice name').locator('option')).toHaveCount(13);
+  await expect(page.getByLabel('Voice name').locator('option')).toHaveCount(14);
   await page.getByLabel('Speech model').selectOption('tts-1');
-  await expect(page.getByLabel('Voice name').locator('option')).toHaveCount(9);
-  await page.getByLabel('Speech model').selectOption('gpt-4o-mini-tts');
+  await expect(page.getByLabel('Voice name').locator('option')).toHaveCount(10);
+  // "Other model…" and "Other voice…" let admins enter newly released or custom OpenAI IDs.
+  await page.locator('#voice-output-model').selectOption('');
+  await expect(page.locator('#voice-output-model-custom')).toBeVisible();
+  await page.locator('#voice-output-model-custom').fill('gpt-4o-mini-tts-2026');
+  await page.locator('#voice-output-voice').selectOption('');
+  await expect(page.locator('#voice-output-voice-custom')).toBeVisible();
+  await page.locator('#voice-output-voice-custom').fill('custom-voice');
+  await page.locator('#voice-output-model').selectOption('gpt-4o-mini-tts');
+  await expect(page.locator('#voice-output-model-custom')).toHaveCount(0);
+  await page.locator('#voice-output-voice').selectOption('alloy');
+  await expect(page.locator('#voice-output-voice-custom')).toHaveCount(0);
   await expect(page.getByLabel('Voice key').locator('option')).toHaveText(['Choose a key', 'OPENAI 2 (OpenAI API)']);
   await expect(companyVoice.locator('#voice-output-destination')).toHaveText('Reply text goes to https://api.openai.com.');
   await expect(page.getByRole('button', {name: 'Use the company voice'})).toBeDisabled();

@@ -467,7 +467,7 @@ setCommandHandler('voice', async (argument = '') => {
     setPauseSeconds(next);
     return done(`End-of-speech pause set to ${formatDuration(next)}.`);
   }
-  if (sub === 'style' || sub === 'voice') {
+  if (sub === 'style') {
     if (!providerVoice()) throw new CommandRefused('Voice styles are available when Company voice is enabled. For browser voices, choose a voice in Account › Read aloud.');
     const choices = providerVoiceChoices();
     const def = defaultProviderVoice();
