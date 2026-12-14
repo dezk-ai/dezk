@@ -90,7 +90,6 @@ export async function scoreSileroFrame(
   const input = new ort.Tensor('float32', withContext, [1, withContext.length]);
   try {
     const out = await silero.session.run({input, state: silero.state, sr: silero.sr});
-    input.dispose();
     const nextState = out.stateN;
     if (nextState) {
       silero.state.dispose();
@@ -101,7 +100,8 @@ export async function scoreSileroFrame(
     out.output?.dispose();
     return {prob, usedNeural: true};
   } catch {
-    input.dispose();
     return {prob: rmsFallbackProb(rms), usedNeural: false};
+  } finally {
+    input.dispose();
   }
 }
