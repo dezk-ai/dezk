@@ -2470,21 +2470,21 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => {
     const w = window as any;
     w.hangWorkerInit = false; w.vadMessages = []; w.wakeInitCalls = []; w.initMeta = []; w.wakeInitMeta = [];
-    w.wakeNextText = ''; w.previewNextText = ''; w.deferWorkerReady = true;
+    w.wakeNextText = ''; w.previewNextText = ''; w.deferWorkerReady = true; w.wakeFailOnce = false; w.deferWakeInit = false;
     const PrevWorker = w.Worker;
     w.Worker = class extends PrevWorker {
       postMessage(msg: any) {
         if (msg.type === 'init') {
           w.vadMessages.push('init');
           w.initMeta.push({baseUrl: msg.baseUrl, fileHashes: msg.fileHashes, preload: msg.preload});
+          w.emitWorkerProgress = (loaded: number, total: number) => {
+            this.onmessage?.({data: {type: 'load-progress', loaded, total}});
+          };
           if (w.deferWorkerReady) {
             queueMicrotask(() => this.onmessage?.({data: {type: 'alive'}}));
             w.flushWorkerReady = () => {
               w.deferWorkerReady = false;
               this.onmessage?.({data: {type: 'ready', neural: true}});
-            };
-            w.emitWorkerProgress = (loaded: number, total: number) => {
-              this.onmessage?.({data: {type: 'load-progress', loaded, total}});
             };
             return;
           }
@@ -2493,13 +2493,25 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
           w.vadMessages.push('wake-init');
           w.wakeInitCalls.push({needOww: msg.needOww, needHeyDezk: msg.needHeyDezk, needAsr: msg.needAsr});
           w.wakeInitMeta.push({baseUrl: msg.baseUrl, fileHashes: msg.fileHashes});
-          queueMicrotask(() => this.onmessage?.({data: {
+          if (w.wakeFailOnce) {
+            w.wakeFailOnce = false;
+            queueMicrotask(() => this.onmessage?.({data: {
+              type: 'wake-ready', ok: false, owwReady: false, heyDezkReady: false, asrReady: false,
+            }}));
+            return;
+          }
+          const reply = {data: {
             type: 'wake-ready',
             ok: true,
             owwReady: !!w.fakeOwwReady,
             heyDezkReady: !!w.fakeOwwReady,
             asrReady: true,
-          }}));
+          }};
+          if (w.deferWakeInit) {
+            w.flushWakeInit = () => { w.deferWakeInit = false; this.onmessage?.(reply); };
+          } else {
+            queueMicrotask(() => this.onmessage?.(reply));
+          }
           return;
         }
         if (msg.type === 'wake-config') {
@@ -2579,6 +2591,25 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   expect(await page.evaluate(() => (window as any).wakeInitCalls.at(-1))).toEqual({
     needOww: true, needHeyDezk: true, needAsr: false,
   });
+  // 1a) Falling back from OWW failure to Moonshine keeps progress reporting and extends the deadline past 125 s.
+  await input.fill('/voice wake off'); await input.press('Enter');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.vadMessages = [];
+    w.wakeFailOnce = true;
+    w.deferWakeInit = true;
+  });
+  await input.fill('/voice wake on'); await input.press('Enter');
+  await expect.poll(() => page.evaluate(() => (window as any).wakeInitCalls.at(-1))).toEqual({
+    needOww: false, needHeyDezk: false, needAsr: true,
+  });
+  await page.clock.runFor(95_000);
+  await page.evaluate(() => (window as any).emitWorkerProgress(40, 100));
+  await expect(status).toContainText('Loading wake word… 40%');
+  await page.clock.runFor(40_000);
+  expect(await page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(false);
+  await page.evaluate(() => (window as any).flushWakeInit());
+  await expect(status).toContainText('Listening for "Hey Dezk"');
   expect(await page.evaluate(() => {
     const w = window as any;
     const files = ['silero_vad_v5.onnx', 'ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs', 'moonshine-tiny-decoder-int8.onnx'];

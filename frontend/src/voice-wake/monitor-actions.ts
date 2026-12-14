@@ -1,16 +1,17 @@
 import {wakePhrase} from '../read-aloud';
-import {vadDirUrl, vadFileHashes} from '../vad-worker-client';
+import {type WorkerHandle, vadDirUrl, vadFileHashes} from '../vad-worker-client';
 import {stripWakePrefix} from '../wake-match';
 import {resolveWakeEngine} from './monitor-stream';
 import {
   SAMPLE_RATE,
   WAKE_CHECK_TIMEOUT_MS,
-  WAKE_INIT_TIMEOUT_MS,
   type WakeDiagnostics,
   type WakeMonitorContext,
   type WakeMonitorState,
   type WakeOptions,
 } from './types';
+
+type ArmWakeLoad = (workerHandle: WorkerHandle, timeoutReason: string, resetProgress?: boolean) => void;
 
 export function createInitialWakeState(sessionId: number): WakeMonitorState {
   return {
@@ -101,6 +102,7 @@ function stopOrEndCapture(state: WakeMonitorState, options: WakeOptions): void {
 function syncWakeConfigFor(
   state: WakeMonitorState,
   endWithReason: (reason?: string, terminate?: boolean) => void,
+  armWakeLoad: ArmWakeLoad,
   force = false,
 ): boolean {
   if (state.closed || !state.wakeReady || !state.activeWorker) return false;
@@ -112,12 +114,8 @@ function syncWakeConfigFor(
   if (!resolved.ok) {
     if (!state.asrReady && !state.asrFallbackRequested && state.activeWorker && !state.closed) {
       state.asrFallbackRequested = true;
-      if (state.wakeInitTimer) clearTimeout(state.wakeInitTimer);
-      state.wakeInitTimer = window.setTimeout(() => {
-        if (!state.closed && !state.asrReady) {
-          endWithReason('Wake-word standby timed out loading local speech recognition.', true);
-        }
-      }, WAKE_INIT_TIMEOUT_MS);
+      state.wakeReady = false;
+      armWakeLoad(state.activeWorker, 'Wake-word standby timed out loading local speech recognition.', true);
       state.activeWorker.worker.postMessage({
         type: 'wake-init', baseUrl: vadDirUrl(), fileHashes: vadFileHashes(), activate: true,
         needOww: false, needHeyDezk: false, needAsr: true,
@@ -201,7 +199,7 @@ function finishCaptureFor(
         state.capturing = false;
         state.finishing = false;
         if (state.activeWorker) {
-          state.activeWorker.onMessage = state.activeWorker.onFatal = null;
+          state.activeWorker.onMessage = state.activeWorker.onProgress = state.activeWorker.onFatal = null;
           state.activeWorker.worker.postMessage({type: 'capture-cancel'});
           state.activeWorker = null;
         }
@@ -259,11 +257,13 @@ export function createWakeMonitorContext(
   options: WakeOptions,
   releaseAudio: () => void,
   endWithReason: (reason?: string, terminate?: boolean) => void,
+  armWakeLoad: ArmWakeLoad,
 ): WakeMonitorContext {
   return {
     state,
     options,
-    syncWakeConfig: (force = false) => syncWakeConfigFor(state, endWithReason, force),
+    armWakeLoad,
+    syncWakeConfig: (force = false) => syncWakeConfigFor(state, endWithReason, armWakeLoad, force),
     requestWakeCheck: wasPause => requestWakeCheckFor(state, wasPause),
     requestCapturePreview: (forPause, now) => requestCapturePreviewFor(state, forPause, now),
     resetStandby: () => resetStandbyFor(state),

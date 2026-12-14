@@ -91,7 +91,10 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     queueMicrotask(() => options.onEnded(reason));
   };
 
-  const ctx = createWakeMonitorContext(state, options, releaseAudio, endWithReason);
+  let armWakeLoadFn = (_workerHandle: NonNullable<typeof state.activeWorker>, _timeoutReason: string, _resetProgress = false) => {};
+  const ctx = createWakeMonitorContext(state, options, releaseAudio, endWithReason, (h, r, reset = false) => {
+    armWakeLoadFn(h, r, reset);
+  });
 
   void (async () => {
     const phrase = normalizeWakePhrase(wakePhrase());
@@ -105,41 +108,63 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     if (!workerHandle) { endWithReason('This browser cannot run local wake-word standby.'); return; }
     if (state.closed) return;
 
-    const armWakeInitTimeout = (delayMs: number) => {
-      if (state.wakeInitTimer) clearTimeout(state.wakeInitTimer);
-      state.wakeInitTimer = window.setTimeout(() => {
-        if (!state.closed && !state.wakeReady) {
-          endWithReason('Wake-word standby timed out loading its local model.', true);
-        }
-      }, delayMs);
-    };
-
     let progressLastLoaded = -1;
     let lastPercent: number | null = null;
     let micOpened = false;
     let wakeTimerArmed = false;
-    const initStartedAt = Date.now();
-    let wakeDeadline = initStartedAt + WAKE_INIT_TIMEOUT_MS;
+    let wakeTimeoutReason = 'Wake-word standby timed out loading its local model.';
+    let loadStartedAt = Date.now();
+    let wakeDeadline = loadStartedAt + WAKE_INIT_TIMEOUT_MS;
 
-    workerHandle.onProgress = (loaded, total) => {
-      if (state.closed || state.wakeReady) return;
-      if (total > 0) {
-        const pct = Math.min(99, Math.max(0, Math.round((loaded / total) * 100)));
-        if (lastPercent === null || pct > lastPercent) {
-          lastPercent = pct;
-          if (micOpened) options.onLoadProgress?.('models', lastPercent);
+    const armWakeInitTimeout = (delayMs: number) => {
+      if (state.wakeInitTimer) clearTimeout(state.wakeInitTimer);
+      state.wakeInitTimer = window.setTimeout(() => {
+        if (!state.closed && !state.wakeReady) {
+          endWithReason(wakeTimeoutReason, true);
         }
-      }
-      if (wakeTimerArmed && loaded > progressLastLoaded) {
-        progressLastLoaded = loaded;
-        const now = Date.now();
-        const capped = Math.min(initStartedAt + WAKE_MAX_INIT_MS, now + WAKE_STALL_TIMEOUT_MS);
-        if (capped > wakeDeadline) {
-          wakeDeadline = capped;
-          armWakeInitTimeout(Math.max(0, wakeDeadline - now));
-        }
-      }
+      }, delayMs);
     };
+
+    const attachProgress = (handle: typeof workerHandle) => {
+      handle.onProgress = (loaded, total) => {
+        if (state.closed || state.wakeReady) return;
+        if (total > 0) {
+          const pct = Math.min(99, Math.max(0, Math.round((loaded / total) * 100)));
+          if (lastPercent === null || pct > lastPercent) {
+            lastPercent = pct;
+            if (micOpened) options.onLoadProgress?.('models', lastPercent);
+          }
+        }
+        if (wakeTimerArmed && loaded > progressLastLoaded) {
+          progressLastLoaded = loaded;
+          const now = Date.now();
+          const capped = Math.min(loadStartedAt + WAKE_MAX_INIT_MS, now + WAKE_STALL_TIMEOUT_MS);
+          if (capped > wakeDeadline) {
+            wakeDeadline = capped;
+            armWakeInitTimeout(Math.max(0, wakeDeadline - now));
+          }
+        }
+      };
+    };
+
+    armWakeLoadFn = (handle, timeoutReason, resetProgress = false) => {
+      if (state.closed) return;
+      if (resetProgress) {
+        loadStartedAt = Date.now();
+        wakeDeadline = loadStartedAt + WAKE_INIT_TIMEOUT_MS;
+        progressLastLoaded = -1;
+        lastPercent = null;
+        if (micOpened) options.onLoadProgress?.('models', null);
+      } else {
+        wakeDeadline = Math.max(wakeDeadline, Date.now() + WAKE_INIT_TIMEOUT_MS);
+      }
+      wakeTimeoutReason = timeoutReason;
+      wakeTimerArmed = true;
+      attachProgress(handle);
+      armWakeInitTimeout(Math.max(0, wakeDeadline - Date.now()));
+    };
+
+    attachProgress(workerHandle);
 
     // Yield one microtask so the caller can bind the returned session handle before progress callbacks run.
     await Promise.resolve();
@@ -174,9 +199,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     workerHandle.worker.postMessage({type: 'reset', sessionId: state.sessionId});
     workerHandle.onMessage = msg => handleWakeWorkerMessage(ctx, msg);
     workerHandle.onFatal = () => endWithReason('Wake-word standby stopped unexpectedly.', true);
-    wakeTimerArmed = true;
-    wakeDeadline = Math.max(wakeDeadline, Date.now() + WAKE_INIT_TIMEOUT_MS);
-    armWakeInitTimeout(Math.max(0, wakeDeadline - Date.now()));
+    armWakeLoadFn(workerHandle, 'Wake-word standby timed out loading its local model.', false);
     state.asrFallbackRequested = needAsr;
     workerHandle.worker.postMessage({
       type: 'wake-init',
