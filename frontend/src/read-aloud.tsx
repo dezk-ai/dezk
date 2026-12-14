@@ -503,10 +503,6 @@ export function setProviderVoiceChoice(voice: string) {
   const next = clean && companyVoiceChoices.includes(clean) ? clean : undefined;
   savePreferences({providerVoice: next});
 }
-export function useProviderVoiceChoice() {
-  useSyncExternalStore(subscribe, () => version);
-  return {selected: providerVoiceOverride(), active: chosenProviderVoice(), defaultVoice: companyVoiceName, choices: companyVoiceChoices};
-}
 
 /* Whether this page offers read-aloud: the browser has speech synthesis, the company allows browser voices, and at
  * least one allowed voice exists. */
@@ -823,9 +819,12 @@ function play(reply: Reply, auto: boolean) {
     return;
   }
   const mine = ++generation, rate = preferences().rate || 1;
+  let finished = false;
   speaking = reply.key; automatic = auto ? reply : null; startedAt = Date.now(); changed();
-  const finishBrowser = (failure?: string) => {
-    if (generation !== mine) return;
+  const finishBrowser = (failure?: string, cancelFirst = false) => {
+    if (finished || generation !== mine) return;
+    finished = true;
+    if (cancelFirst) synth.cancel();
     if (failure) problem = {key: reply.key, text: failure};
     speaking = null; automatic = null; changed();
     // The end of any reading, the member's Listen too, lets the next automatic reply start.
@@ -838,8 +837,7 @@ function play(reply: Reply, auto: boolean) {
     utterance.onerror = (event: SpeechSynthesisErrorEvent) => {
       const code = event?.error;
       if (code && code !== 'canceled' && code !== 'interrupted') {
-        synth.cancel();
-        finishBrowser('Your browser could not play this voice. Choose another voice in Account › Read aloud, or ask an admin to turn on Company voice.');
+        finishBrowser('Your browser could not play this voice. Choose another voice in Account › Read aloud, or ask an admin to turn on Company voice.', true);
         return;
       }
       if (index === parts.length - 1) finishBrowser();

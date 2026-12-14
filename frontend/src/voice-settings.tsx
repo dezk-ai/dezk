@@ -264,7 +264,7 @@ function CompanyVoice({data, busy, list, save, notice}: {data: VoiceSnapshot; bu
        voice_model: model.trim(), voice_name: voiceName.trim()}
     : {provider_voice: false, voice_key: data.voice_key || null, voice_base_url: data.voice_base_url,
        voice_model: data.voice_model, voice_name: data.voice_name},
-    enabled ? 'Saved. Members hear the company voice.' : 'Saved. Members use browser voices again.',
+    enabled ? 'Saved. Members hear the company voice the next time they open or reload Dezk.' : 'Saved. Members use browser voices again the next time they open or reload Dezk.',
     'provider-voice');
   const status: Status = !data.provider_voice ? {text: 'Off · browser voices', tone: 'off'}
     : data.voice_working ? {text: `On · ${saved?.name ?? 'key'} · ${data.voice_model} · ${data.voice_name}`, tone: 'ok'}

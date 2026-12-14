@@ -471,10 +471,11 @@ setCommandHandler('voice', async (argument = '') => {
     if (!providerVoice()) throw new CommandRefused('Voice styles are available when Company voice is enabled. For browser voices, choose a voice in Account › Read aloud.');
     const choices = providerVoiceChoices();
     const def = defaultProviderVoice();
+    const raw = (parts[1] || '').trim().toLowerCase();
     if (choices.length <= 1) {
+      if (raw) throw new CommandRefused(`Your company's voice service only offers "${chosenProviderVoice() || def || 'the configured voice'}".`);
       return `Company voice is ${chosenProviderVoice() || def || 'configured by your company'}.`;
     }
-    const raw = (parts[1] || '').trim().toLowerCase();
     if (!raw) {
       return `Voice style is ${chosenProviderVoice()} (default: ${def}). Choices: ${choices.join(', ')}. Type /voice style <name> or /voice style default.`;
     }
