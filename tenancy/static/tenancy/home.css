@@ -920,8 +920,12 @@ body:is(.assistant-open) #status-pills{display:none}
 .file-preview-note{font-size:0.75rem;margin:4px 0 0}
 .file-preview-script-note{padding:16px;border:1px solid var(--line)}
 .file-preview-script-note p{margin:0 0 4px}
+.second-factor-account{margin:0 0 12px;overflow-wrap:anywhere}
 .second-factor-qr{display:block;margin:12px auto;background:#fff}
-.second-factor-codes{columns:2;list-style:none;padding:0}.second-factor-rescan a{text-decoration:underline}
+.second-factor-codes{columns:2;list-style:none;padding:0}
+.second-factor-rescan,.second-factor-signout{margin-top:16px;text-align:center}
+.auth-card .second-factor-rescan button,.auth-card .second-factor-signout button{display:inline;width:auto;min-height:0;margin:0;padding:0;border:0;background:none;color:var(--accent);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}
+.auth-card .second-factor-rescan button:hover,.auth-card .second-factor-signout button:hover{filter:none;background:none}
 /* Word and Excel previews. Document images fit the width; a sheet shows its column
  * letters and row numbers, which stay in view while the grid scrolls. */
 .office-doc .office-image{display:inline-block;max-width:100%;height:auto;background:#fff}

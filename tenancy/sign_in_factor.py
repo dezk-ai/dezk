@@ -121,6 +121,11 @@ def active(user):
     return SignInFactor.objects.filter(user=user, state='active', confirmed_at__isnull=False).first()
 
 
+def pending(user):
+    """The user's unconfirmed factor ready for a code, or None."""
+    return SignInFactor.objects.filter(user=user, state='active', confirmed_at__isnull=True).first()
+
+
 @sensitive_variables('seed', 'encoded')
 def begin(member):
     """Start enrollment and return the one-time setup link. It replaces an unfinished one."""
@@ -190,7 +195,7 @@ def confirm(user, code):
     """Finish enrollment with one code. Returns the recovery codes once, or None."""
     from .audit_sink import records, reserve_then_record
     composer = records()
-    factor = SignInFactor.objects.filter(user=user, state='active', confirmed_at__isnull=True).first()
+    factor = pending(user)
     if factor is None:
         return None
     step = _step(factor, code)
