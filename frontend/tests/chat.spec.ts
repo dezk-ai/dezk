@@ -2026,9 +2026,11 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(cmdNotice).toContainText('Read-back is off');
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).auto)).toBe(false);
   // Configurable timers in Account -> Voice and via /voice delay, pause, timeout.
+  await page.evaluate(() => { const account = document.querySelector<HTMLElement>('#account'); if (account) account.hidden = false; });
   await page.locator('#dictation-send-delay').selectOption('5');
   await page.locator('#voice-pause').selectOption('2');
   await page.locator('#voice-timeout').selectOption('15');
+  await page.evaluate(() => { const account = document.querySelector<HTMLElement>('#account'); if (account) account.hidden = true; });
   expect(await page.evaluate(() => {
     const p = JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!);
     return [p.sendDelay, p.pause, p.noSpeech];
