@@ -1,0 +1,259 @@
+/* React hooks for wake-word standby monitoring, voice barge-in monitoring, and desktop Space push-to-talk. */
+import {useEffect, useRef, useState} from 'react';
+import {holdReading, stopReading, wakeWordEnabled} from '../read-aloud';
+import {type BargeSession, bargeInSupported, startBargeMonitor, terminateVadWorker} from '../voice-barge';
+import {type WakeSession, startWakeMonitor, wakeWordSupported} from '../voice-wake';
+import {playVoiceWakeCue} from './cues';
+import type {DictationUiState, MeterHandle, MicLatestCallbacks, MicRefs, RecordingActions} from './types';
+import {MAX_SECONDS, dictationState, setVoiceMode, setWakeStandby} from './state';
+
+export function useMicRefs(draft: number, text: string, latest: MicLatestCallbacks): MicRefs {
+  const refs: MicRefs = {
+    recorder: useRef<MediaRecorder | null>(null), started: useRef(0), timer: useRef(0), held: useRef(false),
+    armed: useRef(false), skipInitialArm: useRef(false), meter: useRef<MeterHandle | null>(null),
+    barge: useRef<BargeSession | null>(null), wake: useRef<WakeSession | null>(null),
+    listening: useRef(false), drop: useRef(false), shown: useRef(draft), origin: useRef(draft),
+    press: useRef(0), waiting: useRef(0), box: useRef(text), latest: useRef(latest),
+  };
+  refs.box.current = text;
+  refs.latest.current = latest;
+  refs.shown.current = draft;
+  return refs;
+}
+
+export function useWakeMonitor(params: {
+  available: boolean;
+  disabled: boolean;
+  voiceSpeaking: boolean;
+  turnRunning: boolean;
+  phase: DictationUiState['phase'];
+  refs: MicRefs;
+  actions: RecordingActions;
+}) {
+  const {available, disabled, voiceSpeaking, turnRunning, phase, refs, actions} = params;
+  const [wakeLoading, setWakeLoading] = useState(false);
+  const [wakeSuspended, setWakeSuspended] = useState(false);
+  const restoredWake = useRef(false);
+  const {mode, wakeActive, wakeAllowed} = dictationState;
+
+  const cancelWake = (terminate = false) => {
+    if (!refs.wake.current) { if (terminate && !dictationState.mode) terminateVadWorker(); return; }
+    const wasCapturing = refs.wake.current.isCapturing();
+    const session = refs.wake.current;
+    refs.wake.current = null;
+    if (dictationState.activeWakeSession === session) dictationState.activeWakeSession = null;
+    session.cancel(terminate);
+    setWakeLoading(false);
+    setWakeSuspended(false);
+    if (!wasCapturing) return;
+    refs.listening.current = false; refs.drop.current = false;
+    holdReading(false);
+    actions.setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);
+  };
+
+  useEffect(() => {
+    if (restoredWake.current || !available || !wakeAllowed || !wakeWordSupported()) return;
+    restoredWake.current = true;
+    if (!dictationState.mode && !dictationState.wakeActive && !document.hidden && wakeWordEnabled()) {
+      setWakeStandby(true, '', false);
+    }
+  }, [available, wakeAllowed]);
+
+  useEffect(() => {
+    if (wakeActive) actions.setState(current => current.phase === 'notice' ? {phase: 'idle'} : current);
+    else {
+      if (refs.wake.current?.isCapturing()) refs.drop.current = true;
+      cancelWake(!dictationState.mode);
+    }
+  }, [wakeActive]);
+
+  // ADR 0312: local always-on wake-word standby when explicitly enabled and neither reading nor running a turn.
+  useEffect(() => {
+    const wantWake = wakeActive && wakeAllowed && available && !mode && !voiceSpeaking && !turnRunning
+      && !document.hidden && !disabled && phase === 'idle' && !refs.recorder.current
+      && !refs.barge.current?.isCapturing() && wakeWordSupported();
+    if (!wantWake) {
+      if (refs.wake.current && !refs.wake.current.isCapturing()) cancelWake((!wakeActive && !mode) || !wakeAllowed || !available);
+      return;
+    }
+    if (refs.barge.current) actions.cancelBarge();
+    if (refs.wake.current) return;
+    setWakeLoading(true);
+    setWakeSuspended(false);
+    const session = startWakeMonitor({
+      maxSeconds: MAX_SECONDS,
+      onReady: ok => { if (refs.wake.current === session) setWakeLoading(!ok); },
+      onAudioState: suspended => { if (refs.wake.current === session) setWakeSuspended(suspended); },
+      onWake: () => {
+        if (refs.wake.current !== session) return;
+        refs.armed.current = false;
+        actions.stopWaiting();
+        refs.origin.current = refs.shown.current;
+        refs.listening.current = true;
+        refs.drop.current = false;
+        dictationState.ended = '';
+        playVoiceWakeCue();
+        stopReading(false, true);
+        holdReading(true);
+        refs.latest.current.onInterrupt?.();
+        refs.latest.current.onWarmup?.();
+        actions.setState({phase: 'recording', seconds: 0});
+      },
+      onTick: seconds => actions.setState(current => current.phase === 'recording' ? {...current, seconds} : current),
+      onPreview: (preview, live) => actions.setState(current => current.phase === 'recording' ? {...current, preview, live: !!live} : current),
+      onCommandTimeout: () => {
+        if (refs.wake.current !== session) return;
+        refs.listening.current = false;
+        holdReading(false);
+        actions.setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);
+      },
+      onClip: (blob, seconds, singleBreath) => {
+        refs.wake.current = null;
+        if (dictationState.activeWakeSession === session) dictationState.activeWakeSession = null;
+        setWakeLoading(false);
+        setWakeSuspended(false);
+        refs.listening.current = false;
+        holdReading(false);
+        if (refs.origin.current !== refs.shown.current || refs.drop.current) {
+          refs.drop.current = false; actions.setState({phase: 'idle'}); return;
+        }
+        actions.submitClip(blob, seconds, false, singleBreath, true);
+      },
+      onTranscript: (raw, singleBreath) => {
+        refs.wake.current = null;
+        if (dictationState.activeWakeSession === session) dictationState.activeWakeSession = null;
+        setWakeLoading(false);
+        setWakeSuspended(false);
+        refs.listening.current = false;
+        holdReading(false);
+        if (refs.origin.current !== refs.shown.current || refs.drop.current) {
+          refs.drop.current = false; actions.setState({phase: 'idle'}); return;
+        }
+        actions.deliverTranscript(raw, false, singleBreath, true);
+      },
+      onEnded: reason => {
+        if (refs.wake.current !== session) return;
+        refs.wake.current = null;
+        if (dictationState.activeWakeSession === session) dictationState.activeWakeSession = null;
+        setWakeLoading(false);
+        setWakeSuspended(false);
+        refs.listening.current = false;
+        holdReading(false);
+        actions.setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);
+        if (reason) setWakeStandby(false, reason);
+      },
+    });
+    refs.wake.current = session;
+    dictationState.activeWakeSession = session;
+  }, [wakeActive, wakeAllowed, available, mode, voiceSpeaking, turnRunning, disabled, phase]);
+
+  return {wakeLoading, wakeSuspended, cancelWake};
+}
+
+export function useBargeMonitor(params: {
+  available: boolean;
+  disabled: boolean;
+  interrupt: boolean;
+  voiceSpeaking: boolean;
+  turnRunning: boolean;
+  phase: DictationUiState['phase'];
+  refs: MicRefs;
+  actions: RecordingActions;
+}) {
+  const {available, disabled, interrupt, voiceSpeaking, turnRunning, phase, refs, actions} = params;
+  const {mode, wakeActive} = dictationState;
+
+  // Voice barge-in: monitor with local Silero VAD during read-aloud or an in-flight turn when voice mode or wake standby and interrupt are on.
+  useEffect(() => {
+    const wantBarge = (mode || wakeActive) && available && interrupt && (voiceSpeaking || turnRunning)
+      && !document.hidden && !disabled && phase === 'idle' && !refs.recorder.current
+      && !refs.wake.current && bargeInSupported();
+    if (!wantBarge) {
+      if (refs.barge.current && !refs.barge.current.isCapturing()) actions.cancelBarge();
+      return;
+    }
+    if (refs.barge.current) return;
+    const session = startBargeMonitor({
+      maxSeconds: MAX_SECONDS,
+      onInterrupt: () => {
+        refs.armed.current = false;
+        actions.stopWaiting();
+        refs.origin.current = refs.shown.current;
+        refs.listening.current = true;
+        refs.drop.current = false;
+        dictationState.ended = '';
+        stopReading(false, true);
+        holdReading(true);
+        refs.latest.current.onInterrupt?.();
+        refs.latest.current.onWarmup?.();
+        actions.setState({phase: 'recording', seconds: 0});
+      },
+      onTick: seconds => actions.setState(current => current.phase === 'recording' ? {...current, seconds} : current),
+      onPreview: (preview, live) => actions.setState(current => current.phase === 'recording' ? {...current, preview, live: !!live} : current),
+      onClip: (blob, seconds) => {
+        refs.barge.current = null;
+        refs.listening.current = false;
+        holdReading(false);
+        if (refs.origin.current !== refs.shown.current || refs.drop.current) {
+          refs.drop.current = false; actions.setState({phase: 'idle'}); return;
+        }
+        actions.submitClip(blob, seconds, dictationState.mode);
+      },
+      onTranscript: raw => {
+        refs.barge.current = null;
+        refs.listening.current = false;
+        holdReading(false);
+        if (refs.origin.current !== refs.shown.current || refs.drop.current) {
+          refs.drop.current = false; actions.setState({phase: 'idle'}); return;
+        }
+        actions.deliverTranscript(raw, dictationState.mode);
+      },
+      onEnded: () => {
+        // A session that was cancelled or replaced leaves the newer recording's state alone.
+        if (refs.barge.current !== session) return;
+        refs.barge.current = null;
+        refs.listening.current = false;
+        holdReading(false);
+        actions.setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);
+      },
+    });
+    refs.barge.current = session;
+  }, [mode, wakeActive, available, interrupt, voiceSpeaking, turnRunning, disabled, phase]);
+}
+
+// Hold Space on a desktop, when no text field, button or menu has focus; a hidden page ends the recording.
+export function useDictationShortcuts(params: {
+  available: boolean;
+  refs: MicRefs;
+  start: () => void;
+  stop: () => void;
+  cancelWake: (terminate?: boolean) => void;
+}) {
+  const {available, refs, start, stop, cancelWake} = params;
+  useEffect(() => {
+    if (!available) return;
+    const typing = (target: EventTarget | null) => target instanceof HTMLElement
+      && (target.isContentEditable || !!target.closest('input, textarea, select, button, a, [role="menu"], [role="dialog"], iframe'));
+    const down = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' || event.repeat || event.ctrlKey || event.metaKey || event.altKey || typing(event.target)) return;
+      event.preventDefault(); start();
+    };
+    const up = (event: KeyboardEvent) => { if (event.code === 'Space' && refs.held.current) { event.preventDefault(); stop(); } };
+    // A hidden page ends a recording; voice mode and wake standby end too, so a background tab never listens.
+    const hide = () => {
+      if (!document.hidden) return;
+      if (refs.listening.current || refs.wake.current?.isCapturing()) refs.drop.current = true;
+      stop();
+      cancelWake(true);
+      terminateVadWorker();
+      if (dictationState.mode) setVoiceMode(false, 'Voice mode is off: Dezk went to the background. Type /voice to start it again.');
+      if (dictationState.wakeActive) setWakeStandby(false, 'Wake-word standby is off: Dezk went to the background. Type /voice wake on to start it again.');
+    };
+    document.addEventListener('keydown', down); document.addEventListener('keyup', up);
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      document.removeEventListener('keydown', down); document.removeEventListener('keyup', up);
+      document.removeEventListener('visibilitychange', hide);
+    };
+  });
+}

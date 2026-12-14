@@ -1,0 +1,113 @@
+/* Account page settings UI for dictation, wake-word standby, training, and voice-mode timings. */
+import {useEffect, useState, useSyncExternalStore} from 'react';
+import {createRoot} from 'react-dom/client';
+import {
+  NO_SPEECH_SECONDS, PAUSE_SECONDS, SEND_DELAYS, setInterruptsReading, setNoSpeechSeconds,
+  setPauseSeconds, setSendDelaySeconds, setSendsDictation, setWakePhrase, useInterruptsReading,
+  useNoSpeechSeconds, usePauseSeconds, useSendDelaySeconds, useSendsDictation, useWakePhrase,
+  wakePhrase, wakeWordEnabled,
+} from '../read-aloud';
+import {wakeWordSupported} from '../voice-wake';
+import {MAX_WAKE_PHRASE_CHARS, WAKE_PHRASE, isValidWakePhrase} from '../wake-match';
+import {REQUIRED_ENROLL_SAMPLES, clearWakeTemplates, subscribeWakeTemplates, wakeTemplateCount} from '../wake-templates';
+import {
+  beginWakeTraining, cancelWakeTraining, dictationState, formatDuration,
+  notify, setWakeStandby, useDictationStore,
+} from './state';
+
+/* The Account page choices for dictation and voice mode, for a member whose company has dictation on. */
+export function DictationSettings() {
+  useDictationStore();
+  const send = useSendsDictation();
+  const interrupt = useInterruptsReading();
+  const sendDelay = useSendDelaySeconds();
+  const pause = usePauseSeconds();
+  const idleTimeout = useNoSpeechSeconds();
+  const phrase = useWakePhrase();
+  const trainedCount = useSyncExternalStore(subscribeWakeTemplates, () => wakeTemplateCount(phrase));
+  const isDefaultPhrase = phrase.toLowerCase() === WAKE_PHRASE.toLowerCase();
+  const isTrained = trainedCount >= REQUIRED_ENROLL_SAMPLES;
+  const enrolling = dictationState.activeEnrollSession !== null;
+  const [phraseDraft, setPhraseDraft] = useState(phrase);
+  useEffect(() => { setPhraseDraft(phrase); }, [phrase]);
+  const commitPhrase = () => {
+    const trimmed = phraseDraft.trim();
+    if (!trimmed) { setPhraseDraft(setWakePhrase('')); return; }
+    if (!isValidWakePhrase(trimmed)) { setPhraseDraft(phrase); return; }
+    setPhraseDraft(setWakePhrase(trimmed));
+  };
+  const wakeChecked = dictationState.wakeActive || (dictationState.mode && wakeWordEnabled());
+  return <section className="account-section dictation-settings" aria-labelledby="dictation-settings-title">
+    <h4 id="dictation-settings-title">Dictation</h4>
+    {dictationState.enabled && dictationState.wakeAllowed && wakeWordSupported() && <>
+      <label className="check"><input type="checkbox" id="voice-wake-word" checked={wakeChecked}
+        onChange={event => setWakeStandby(event.target.checked, '', true)}/>
+        <span>Always-on wake word (&ldquo;{phrase}&rdquo;)<small className="muted"> · listens locally in your browser with no audio sent until you say &ldquo;{phrase}&rdquo;</small></span></label>
+      <label className="read-aloud-row"><span>Wake phrase</span>
+        <span style={{display: 'inline-flex', gap: '6px', alignItems: 'center'}}>
+          <input type="text" id="voice-wake-phrase" value={phraseDraft} maxLength={MAX_WAKE_PHRASE_CHARS}
+            placeholder={WAKE_PHRASE} aria-label="Wake phrase"
+            onChange={event => setPhraseDraft(event.target.value)}
+            onBlur={commitPhrase}
+            onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commitPhrase(); } }}/>
+          {phrase !== WAKE_PHRASE && <button type="button" className="secondary small-button" id="voice-wake-phrase-reset"
+            onClick={() => setPhraseDraft(setWakePhrase(''))}>Reset</button>}
+        </span></label>
+      <div className="read-aloud-row"><span>Wake training</span>
+        <span style={{display: 'inline-flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap'}}>
+          {enrolling
+            ? <>
+                <span id="voice-wake-train-status" className="muted small">{dictationState.enrollStatus}</span>
+                <button type="button" className="secondary small-button" id="voice-wake-train-cancel"
+                  onClick={cancelWakeTraining}>Cancel</button>
+              </>
+            : isDefaultPhrase
+              ? <span id="voice-wake-train-status" className="muted small">Built-in neural model</span>
+              : <>
+                  <span id="voice-wake-train-status" className="muted small">
+                    {isTrained ? `Trained (${trainedCount} samples)` : 'Not trained (uses local ASR)'}
+                  </span>
+                  <button type="button" className="secondary small-button" id="voice-wake-train"
+                    onClick={() => {
+                      commitPhrase();
+                      const res = beginWakeTraining(wakePhrase());
+                      if (!res.ok) { dictationState.enrollStatus = res.reason; notify(); }
+                    }}>
+                    {isTrained ? 'Retrain' : `Train (${REQUIRED_ENROLL_SAMPLES} samples)`}
+                  </button>
+                  {isTrained && <button type="button" className="secondary small-button" id="voice-wake-train-clear"
+                    onClick={() => clearWakeTemplates(phrase)}>Clear</button>}
+                </>}
+        </span></div>
+      {!enrolling && dictationState.enrollStatus && <p className="muted small" role="status">{dictationState.enrollStatus}</p>}
+    </>}
+    <label className="check"><input type="checkbox" id="voice-interrupt" checked={interrupt}
+      onChange={event => setInterruptsReading(event.target.checked)}/>
+      <span>Interrupt talk-back by speaking<small className="muted"> · in voice mode, speaking stops the active reply and read-aloud and records your message (works best with company voice or headphones)</small></span></label>
+    <label className="check"><input type="checkbox" id="dictation-send" checked={send}
+      onChange={event => setSendsDictation(event.target.checked)}/>
+      <span>Send dictation when I release<small className="muted"> · words that go into an empty message box send after {formatDuration(sendDelay)}; Edit or typing stops the send</small></span></label>
+    <label className="read-aloud-row"><span>Auto-send delay</span>
+      <select id="dictation-send-delay" value={String(sendDelay)}
+        onChange={event => setSendDelaySeconds(Number(event.target.value))}>
+        {SEND_DELAYS.map(value => <option key={value} value={String(value)}>{formatDuration(value)}</option>)}
+      </select></label>
+    <label className="read-aloud-row"><span>Pause to finish</span>
+      <select id="voice-pause" value={String(pause)}
+        onChange={event => setPauseSeconds(Number(event.target.value))}>
+        {PAUSE_SECONDS.map(value => <option key={value} value={String(value)}>{formatDuration(value)}</option>)}
+      </select></label>
+    <label className="read-aloud-row"><span>Idle timeout</span>
+      <select id="voice-timeout" value={String(idleTimeout)}
+        onChange={event => setNoSpeechSeconds(Number(event.target.value))}>
+        {NO_SPEECH_SECONDS.map(value => <option key={value} value={String(value)}>{formatDuration(value)}</option>)}
+      </select></label>
+  </section>;
+}
+
+/* The Account page choice on its own, for the browser tests. */
+export function mountDictationSettings(root: HTMLElement) {
+  const view = createRoot(root);
+  view.render(<DictationSettings/>);
+  return {clear: () => view.unmount()};
+}
