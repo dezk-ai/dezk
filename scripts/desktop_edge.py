@@ -48,7 +48,9 @@ _CHAT_BUNDLE_PATH = re.compile(
     r'^/(?:static|web-assets/release-[0-9a-f]{32})/tenancy/chat-assets/chat-[A-Za-z0-9_-]+\.js\Z'
 )
 _HASHED_STATIC_CHAT_ASSET = re.compile(
-    r'^/static/tenancy/chat-assets/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+-[A-Za-z0-9_-]{8}\.(?:js|css)\Z'
+    r'^/static/tenancy/chat-assets/'
+    r'(?:(?:chat|security|vad/(?:worker|worklet))|(?:mermaid|office|code|page)/[A-Za-z0-9._-]+)'
+    r'-(?=[A-Za-z0-9_-]{0,7}[A-Z0-9_])[A-Za-z0-9_-]{8}\.(?:js|css)\Z'
 )
 
 

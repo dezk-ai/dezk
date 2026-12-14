@@ -145,7 +145,7 @@ export type WakeMonitorState = {
 export type WakeMonitorContext = {
   state: WakeMonitorState;
   options: WakeOptions;
-  syncWakeConfig(force?: boolean): void;
+  syncWakeConfig(force?: boolean): boolean;
   requestWakeCheck(wasPause: boolean): void;
   requestCapturePreview(forPause: boolean, now: number): void;
   resetStandby(): void;

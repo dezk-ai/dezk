@@ -102,8 +102,8 @@ function syncWakeConfigFor(
   state: WakeMonitorState,
   endWithReason: (reason?: string, terminate?: boolean) => void,
   force = false,
-): void {
-  if (state.closed || !state.wakeReady || !state.activeWorker) return;
+): boolean {
+  if (state.closed || !state.wakeReady || !state.activeWorker) return false;
   const resolved = resolveWakeEngine(wakePhrase(), {
     heyDezkReady: state.heyDezkReady,
     owwReady: state.owwReady,
@@ -121,15 +121,15 @@ function syncWakeConfigFor(
       state.activeWorker.worker.postMessage({
         type: 'wake-init', baseUrl: vadDirUrl(), activate: true, needOww: false, needHeyDezk: false, needAsr: true,
       });
-      return;
+      return false;
     }
     endWithReason(resolved.reason, false);
-    return;
+    return false;
   }
   const count = resolved.templates ? resolved.templates.length : 0;
   if (!force && resolved.engine === state.configuredEngine
       && resolved.phrase === state.configuredPhrase && count === state.configuredTemplateCount) {
-    return;
+    return true;
   }
   state.configuredEngine = resolved.engine;
   state.configuredPhrase = resolved.phrase;
@@ -140,6 +140,7 @@ function syncWakeConfigFor(
     mode: resolved.engine,
     ...(resolved.templates ? {templates: resolved.templates} : {}),
   });
+  return true;
 }
 
 function resetStandbyFor(state: WakeMonitorState): void {
