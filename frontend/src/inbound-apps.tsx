@@ -3,7 +3,7 @@
 import {useEffect, useId, useRef, useState} from 'react';
 import {pageCsrf} from './client';
 import {CopyLink, ResumeAppButton, StopAppButton} from './app-pane';
-import {openBeside} from './panes';
+import {openBeside} from './pane-state';
 import type {PaneSpec} from './pane-spec';
 import {followedChanged, PagePane} from './page-preview';
 import {SharedFile} from './file-preview';

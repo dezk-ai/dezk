@@ -1,9 +1,7 @@
-import {Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactElement} from 'react';
+import {Fragment, useEffect, useRef, useState} from 'react';
 import {useSimpleMode} from './interface-mode';
-import {markdown} from './markdown';
 import {ListenButton, replyText} from './read-aloud';
-import {drawDiagrams} from './markdown-document';
-import {citationMarkup, CitationWarnings, SourceRecord, sourceId, sourceLabel, sourceNames, webHost, type CitationDetails} from './citation-evidence';
+import {CitationWarnings, SourceRecord, sourceId, sourceLabel, sourceNames, webHost, type CitationDetails} from './citation-evidence';
 import {openCitation, registerSources, type SourceDetail} from './source-card';
 import {CONTINUE_TEXT, messageText, plural} from './text';
 import {AppApprovalCard} from './inbound-apps';
@@ -11,7 +9,7 @@ import {InstructionProposalCard, type ProposalActions} from './bot-proposals';
 import {SkillDraftCard, type SkillDraftActions} from './skill-draft';
 import {FileCard, sizeLabel, type ShownFile} from './file-preview';
 import {PAGE} from './page-preview';
-import {openBeside, usePaneNumber} from './panes';
+import {openBeside, usePaneNumber} from './pane-state';
 import {artifactState, isArtifact, paneRoom} from './pane-spec';
 import {durationLabel, tokenLabel, useLiveRunUsage} from './run-usage';
 import {formatRoute, parseRoute} from './route';
@@ -20,6 +18,10 @@ import {RoutineRoomCard} from './routines';
 import type {Turn} from './history';
 import {saidHead, saidLabel, saidTime, YOU} from './speaker';
 import {ToolResultList} from './tool-result';
+import {Answer} from './turn-answer';
+export {Answer, REVEAL_MS} from './turn-answer';
+import {actionName, liveStep, notesSaves, notesStep, planProgress, type ReadService, type StepRecord} from './turn-steps';
+export {actionArgument, actionName, LIVE_NAMES, liveStep, notesSaves, notesStep, planProgress, type ReadService, type StepRecord} from './turn-steps';
 // docs/editions.md (amendment of 2026-11-26): an extension adds the cards of a turn (`turn.card`), the status of a turn paused at
 // its limit (`turn.notice`), and the names and the read notices of its connectors (`turn.source`, citation-evidence.tsx).
 import {extensionText, registeredEntries, useSlot} from './slots';
@@ -102,21 +104,6 @@ export const paused = (turn: ChatTurn) => !!turn.stopped || turn.outcome === 'ro
 const pausedAtExtensionLimit = (turn: ChatTurn) => paused(turn) && extensionLimit(turn);
 const uuid = (value: string) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 
-// The stream sends a running answer about twice a second. New words appear
-// over this interval instead of in one jump; nothing waits on it.
-export const REVEAL_MS = 450;
-const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-const wordEnd = (text: string, from: number) => {
-  const space = text.slice(from).search(/\s/);
-  return space < 0 ? text.length : from + space;
-};
-
-const NO_SOURCES: string[] = [];
-// A whole reply that arrives at once is revealed at about 330 characters a second, between these bounds.
-const WHOLE_REVEAL_MS_PER_CHAR = 3, WHOLE_REVEAL_MAX_MS = 2500;
-/** `reveal`: the built-in assistants get each reply whole, not streamed; a reply that arrived
- * while the page was open types out from its start, so it does not appear all at once. `onPaint`
- * runs after each revealed step, for a page that keeps the newest text in view. */
 /* A number that goes up when ``signal`` changes, at most once per sweep of the bar, so a fast stream of
  * answer text moves the bar steadily and a pause leaves it still. */
 const PULSE_MS = 700;
@@ -131,53 +118,6 @@ function useProgressPulse(signal: string) {
     return () => clearTimeout(timer);
   }, [signal]);
   return pulse;
-}
-const TEXT_TOOL_CALL = /(?:^|\n)[ \t]*<tool_call>\s*(?:<function|\{)[\s\S]*$/;
-export function Answer({text, unverified, live = false, evidence, sources = NO_SOURCES, message = '', offset = 0, reveal = false, onPaint}: {text: string; unverified: boolean; live?: boolean; evidence?: CitationDetails; sources?: string[]; message?: string; offset?: number; reveal?: boolean; onPaint?: () => void}) {
-  const ref = useRef<HTMLDivElement>(null);
-  // Text already on the page when it mounts is shown at once; only what a
-  // live turn adds afterwards is revealed, and the rest of it after the turn ends.
-  const shown = useRef<string | null>(reveal ? '' : null), revealing = useRef(live || reveal), whole = useRef(reveal);
-  // Mermaid diagrams draw only in a complete answer, so a half-written one never shows an error.
-  const undraw = useRef<() => void>(() => {});
-  useEffect(() => () => undraw.current(), []);
-  useLayoutEffect(() => {
-    if (live) revealing.current = true;
-    const paint = (value: string) => {
-      // A tool call the model wrote as text ran nothing; the answer stops before it.
-      const formatted = citationMarkup(value.replace(TEXT_TOOL_CALL, ''), evidence, sources, message, offset);
-      const rich = markdown(formatted.text, formatted.links);
-      const previous = [...ref.current!.querySelectorAll<HTMLElement>('.md-diagram')];
-      ref.current!.classList.toggle('md', !!rich);
-      // Plain text keeps its line breaks, so the blank lines that followed an earlier draft are not shown.
-      ref.current!.replaceChildren(rich || document.createTextNode(formatted.text.replace(/^\s*\n|\n\s*$/g, '')));
-      shown.current = value;
-      undraw.current();
-      undraw.current = !live && value === text ? drawDiagrams(ref.current!, previous) : () => {};
-    };
-    const from = shown.current;
-    if (from === null || !revealing.current || reducedMotion() || !text.startsWith(from) || text.length <= from.length) {
-      paint(text);
-      return;
-    }
-    const duration = whole.current ? Math.min(WHOLE_REVEAL_MAX_MS, Math.max(REVEAL_MS, text.length * WHOLE_REVEAL_MS_PER_CHAR)) : REVEAL_MS;
-    whole.current = false;
-    let frame = 0, painted = from.length, began = -1;
-    const complete = () => { if (painted < text.length) { paint(text); painted = text.length; onPaint?.(); } };
-    // A browser runs no frame in a background tab, so the answer stayed blank there.
-    let finish = setTimeout(complete, duration + 100);
-    const step = (now: number) => {
-      // The reveal starts at its first frame: on a busy page that frame can come after the whole duration.
-      if (began < 0) { began = now; clearTimeout(finish); finish = setTimeout(complete, duration + 100); }
-      const fraction = Math.min(1, (now - began) / duration);
-      const cut = fraction >= 1 ? text.length : wordEnd(text, from.length + Math.floor((text.length - from.length) * fraction));
-      if (cut > painted) { paint(text.slice(0, cut)); painted = cut; onPaint?.(); }
-      if (cut < text.length) frame = requestAnimationFrame(step);
-    };
-    frame = requestAnimationFrame(step);
-    return () => { cancelAnimationFrame(frame); clearTimeout(finish); };
-  }, [text, unverified, live, evidence, sources, message, offset]);
-  return <div ref={ref} className={'chat-answer' + (unverified ? ' unverified' : '')}/>;
 }
 function ActionButton({children, action, offline}: {children: ReactNode; action: () => Promise<void>; offline: boolean}) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -208,8 +148,6 @@ function RetryButton({turn, offline, run, children}: {turn: ChatTurn; offline: b
 // A read names its service. A company MCP connector tool is `connector.<label>.<tool>`, so its service is
 // the label. docs/editions.md: an extension names the service of its own tools (`turn.source`), and may give the
 // account name and the notices of their failed reads.
-/** The service that a read names; the account name of its failed reads, and notices by outcome, where they differ. */
-export type ReadService = {service: string; provider?: string; notices?: Record<string, string>};
 export function readService(name = ''): ReadService {
   for (const named of sourceNames().readServices) {
     const found = named(name);
@@ -417,119 +355,6 @@ function actionOrigin(action: TurnAction) {
   if (action.origin === 'host-observed' && action.type === 'tool_call' && action.preload === true) return ' (loaded automatically)';
   return action.origin === 'host-observed' ? '' : ' (the agent said it did this; not confirmed)';
 }
-// Tool actions read in words; the recorded arguments stay one click away (GUI sweep).
-const ACTION_NAMES: Record<string, string> = {
-  'schedule.propose': 'Set up a routine', 'schedule.list': 'Checked routines', 'schedule.cancel': 'Canceled a routine',
-  cronjob_manage: 'Routines',
-  workspace_notes: 'Workspace notes', memory: 'Notes', project_context: 'Project context', terminal: 'Ran a command',
-  'terminal.run': 'Ran a command', read_file: 'Read a file', write_file: 'Wrote a file', patch: 'Edited a file',
-  search_files: 'Searched files', execute_code: 'Ran code', 'browser.navigate': 'Opened a web page',
-  // ADR 0230 slice 10: the current name; stored turns keep the earlier one.
-  browser_navigate: 'Opened a web page'};
-export function actionName(name: string) {
-  if (ACTION_NAMES[name]) return ACTION_NAMES[name];
-  // ADR 0230: a proxy MCP tool is mcp__<server>__<tool>; it reads as "server · tool".
-  const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
-  if (mcp) return `${mcp[1]} · ${mcp[2].replace(/_/g, ' ')}`;
-  if (name.startsWith('connector.')) return 'Connector: ' + name.slice('connector.'.length).replace(/[._]/g, ' ');
-  const words = name.replace(/[._]/g, ' ').trim();
-  return words ? words[0].toUpperCase() + words.slice(1) : 'Tool';
-}
-const ARGUMENT_KEYS = ['path', 'file', 'query', 'q', 'url', 'command', 'prompt', 'name'];
-function argumentOf(text: string, keys: string[], limit: number): [string, string] {
-  let value: unknown;
-  try { value = JSON.parse(text); } catch { return /^https?:\/\//.test(text) ? ['url', text.slice(0, limit)] : ['', '']; }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return ['', ''];
-  const record = value as Record<string, unknown>;
-  const key = keys.find(item => typeof record[item] === 'string' && (record[item] as string).trim());
-  if (!key) return ['', ''];
-  const found = (record[key] as string).trim().replace(/\s+/g, ' ');
-  return [key, found.length > limit ? found.slice(0, limit - 1) + '…' : found];
-}
-export function actionArgument(text: string) {
-  return argumentOf(text, ARGUMENT_KEYS, 80)[1];
-}
-/* The running box names the step the bot is on and what it works on, in the
- * style of Hermes's tool preview (agent/display.py build_tool_preview, 40 characters). */
-export const LIVE_NAMES: Record<string, string> = {
-  terminal: 'Running a command', 'terminal.run': 'Running a command', read_file: 'Reading a file', write_file: 'Writing a file',
-  patch: 'Editing a file', search_files: 'Searching files', execute_code: 'Running code', 'browser.navigate': 'Opening a web page',
-  browser_navigate: 'Opening a web page', 'browser.extract': 'Extracting page content',
-  web_search: 'Searching the web', 'file.show': 'Showing a file', 'page.publish': 'Asking you to share a page', 'app.run': 'Starting an app', todo_list: 'Updating the plan', skill_view: 'Reading a skill'};
-export function liveStep(action: {name: string; text: string}) {
-  const [key, preview] = argumentOf(action.text, [...ARGUMENT_KEYS, 'code'], 40);
-  const name = LIVE_NAMES[action.name] || actionName(action.name);
-  return !preview ? name : ['query', 'q'].includes(key) ? `${name} for “${preview}”` : `${name} · ${preview}`;
-}
-/* A todo_list call writes the whole plan, so the latest accepted one is the plan.
- * Cancelled items do not count; a call that the guest refused is skipped. */
-export function planProgress(actions: {type?: string; name: string; text: string; call_id?: string}[]) {
-  const refused = new Set<string>();
-  for (const action of [...actions].reverse()) {
-    if (action.name !== 'todo_list') continue;
-    let value: {todos?: unknown; error?: unknown} | null = null;
-    try { value = JSON.parse(action.text); } catch { continue; }
-    if (action.type === 'tool_result' && value?.error && action.call_id) refused.add(action.call_id);
-    if (!value || !Array.isArray(value.todos) || action.call_id && refused.has(action.call_id)) continue;
-    const items = (value.todos as {content?: unknown; status?: unknown}[])
-      .filter(item => item && typeof item.content === 'string' && item.status !== 'cancelled');
-    if (!items.length) return null;
-    const next = items.find(item => item.status === 'in_progress') || items.find(item => item.status === 'pending');
-    return {done: items.filter(item => item.status === 'completed').length, total: items.length, current: (next?.content as string) || ''};
-  }
-  return null;
-}
-/* A workspace_notes call that saves or clears a note reads as a plain step. The
- * recorded arguments start with the action, because they are stored with sorted keys. The words
- * follow the call's own result, paired by its call id: the guest can refuse a save (2026-10-22).
- * Phase 1 adds the entry actions (add, replace, remove) and the user profile (target profile). */
-type NotesStep = {type?: string; name: string; text: string; preload?: boolean; call_id?: string};
-const SAVE_WORDS = ['Saving to notes…', 'Saved to notes', 'Notes save failed'];
-const NOTES_WORDS = {append: SAVE_WORDS, add: SAVE_WORDS, replace: SAVE_WORDS, update: SAVE_WORDS,
-  remove: ['Removing from notes…', 'Removed from notes', 'Notes remove failed'],
-  clear: ['Clearing notes…', 'Cleared notes', 'Notes clear failed']};
-const PROFILE_WORDS = ['Updating your profile…', 'Updated your profile', 'Profile update failed'];
-const NOTES_ACTION = /^\{"action":"(add|append|replace|remove|update|clear)"/;
-/* ADR 0230 slice 7: Hermes's memory tool saves this agent's note (target memory) and the
- * profile (target user); a call has one action or an operations list. */
-const MEMORY_ACTION = /^\{"(?:action":"(add|patch|remove)"|operations")/;
-export function notesStep(steps: NotesStep[], index: number) {
-  const step = steps[index];
-  const memory = step.name === 'memory';
-  if (step.name !== 'workspace_notes' && !memory || step.preload || step.type && step.type !== 'tool_call') return '';
-  const matched = (memory ? MEMORY_ACTION : NOTES_ACTION).exec(step.text);
-  const action = (memory && matched ? (matched[1] === 'remove' ? 'remove' : 'add') : matched?.[1]) as
-    keyof typeof NOTES_WORDS | undefined;
-  if (!action) return '';
-  // A record without a call id pairs with the next notes result that has none either.
-  const result = steps.slice(index + 1).find(later => later.name === step.name && later.type === 'tool_result'
-    && (step.call_id ? later.call_id === step.call_id : !later.call_id));
-  const profile = memory ? /"target":"user"/ : /"target":"profile"/;
-  const [pending, done, failed] = profile.test(step.text) ? PROFILE_WORDS : NOTES_WORDS[action];
-  return !result ? pending : /^\{\s*"success"\s*:\s*true\s*[,}]/.test(result.text) ? done : failed;
-}
-/* The notes saves that the guest reported for a finished turn, in the member's words. The guest
- * reports these results; the host did not see the file change. */
-export function notesSaves(turn: {actions?: {type?: string; name: string; text: string; preload?: boolean}[]}) {
-  const found: string[] = [];
-  for (const action of turn.actions || []) {
-    if (action.name === 'memory' && action.type === 'tool_result' && /^\{\s*"success"\s*:\s*true\s*[,}]/.test(action.text)) {
-      const line = /"target"\s*:\s*"user"/.test(action.text) ? 'Updated your profile' : 'Saved to this agent\'s notes';
-      if (!found.includes(line)) found.push(line);
-      continue;
-    }
-    if (action.name !== 'workspace_notes' || action.preload || action.type !== 'tool_result'
-        || !/"success":true[,}]/.test(action.text)) continue;
-    const done = /"action":"(add|append|replace|remove|update|clear)"/.exec(action.text)?.[1];
-    if (!done) continue;
-    const profile = /"scope":"user-profile-shared-by-bots"/.test(action.text);
-    const scope = /"scope":"bot-own-note/.test(action.text) ? 'this agent\'s notes' : 'the shared notes';
-    const line = profile ? 'Updated your profile' : done === 'clear' ? `Cleared ${scope}`
-      : done === 'remove' ? `Removed from ${scope}` : `Saved to ${scope}`;
-    if (!found.includes(line)) found.push(line);
-  }
-  return found;
-}
 // Context the platform loaded for the bot (and its results) is not the bot's own tool use.
 function platformLoaded(actions: TurnAction[]) {
   const loaded = new Set(actions.filter(action => action.preload === true).map(action => action.name));
@@ -538,10 +363,6 @@ function platformLoaded(actions: TurnAction[]) {
   return (action: TurnAction) => action.preload === true
     || (action.type !== 'tool_call' && (action.call_id ? loadedIds.has(action.call_id) : loaded.has(action.name) && !chosen.has(action.name)));
 }
-/* Console v2: a turn's steps as a short monospaced table of number, tool and arguments,
- * one row for each recorded call or result. A step record has no time or tokens of its own, so the
- * table has no columns for them. The recorded text stays one click away on each row. */
-export type StepRecord = {type?: string; round: number; name: string; origin: string; text: string; truncated?: boolean; omitted_after?: number; preload?: boolean; call_id?: string};
 export function StepTable({steps, current = -1, foot}: {steps: StepRecord[]; current?: number; foot?: ReactNode}) {
   return <ToolResultList steps={steps} active={current >= 0} foot={foot}/>;
 }

@@ -1,6 +1,6 @@
 import type {ReactNode} from 'react';
 import {useSlot} from './slots';
-import type {ReadService} from './turn';
+import type {ReadService} from './turn-steps';
 
 /** docs/editions.md (amendment of 2026-11-26): the names of the reads and sources of a turn that an extension gives as the data
  * of its `turn.source` entry. Each field is optional; without an entry each map is empty and the open text shows.

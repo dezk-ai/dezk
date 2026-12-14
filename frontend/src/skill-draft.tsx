@@ -6,7 +6,7 @@
  * the skill. A refused or failed selection keeps the save and says that the bot does not use it. */
 import {useEffect, useState} from 'react';
 import {editPersonalSkillDraft, listedSkillDigest, personalSkillDigest, savePersonalSkill, skillErrorText, skillFailure,
-  SKILL_MESSAGES} from './personal-skills';
+  SKILL_MESSAGES} from './personal-skills-api';
 import {readComputer, type ComputerStatus as FilesStatus} from './computer-state';
 
 export type SkillDraft = {id: string; name: string; description: string; text: string; created: number};

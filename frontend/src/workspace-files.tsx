@@ -15,7 +15,7 @@ import {startDownload, type DownloadStatus} from './download-feedback';
 import {onScreen} from './polling';
 import {setRailView, useRailView} from './rail-sections';
 import {stamp, timeOfDay, useUtc} from './time';
-import {useTurns} from './panes';
+import {useTurns} from './turns-store';
 import {type RecoveryMode} from './vm-recovery';
 import {askBeforeTrash, saveAskBeforeTrash, useFilesPreferences} from './files-preferences';
 // docs/editions.md (amendment of 2026-11-26): an extension may give the refusal text of a file opening, by its reason (a text slot).

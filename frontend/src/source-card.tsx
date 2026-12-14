@@ -7,7 +7,7 @@
 import {createRoot, type Root} from 'react-dom/client';
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {sourceId, sourceLabel, webHost} from './citation-evidence';
-import {openBeside} from './panes';
+import {openBeside} from './pane-state';
 
 /** One item of a turn's `source_details`, in the order of its sources. */
 export type SourceDetail = {title?: string; snippet?: string} | null;

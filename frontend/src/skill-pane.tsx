@@ -8,7 +8,7 @@ import {useEffect, useState, useSyncExternalStore} from 'react';
 import {CodeView} from './code-preview';
 import {languageOf} from './code-languages';
 import {paneRoom} from './pane-spec';
-import {readPersonalSkill, skillErrorText} from './personal-skills';
+import {readPersonalSkill, skillErrorText} from './personal-skills-api';
 
 export type SkillScope = 'platform' | 'company' | 'personal';
 const SCOPE_LABELS: Record<SkillScope, string> = {platform: 'Platform skill', company: 'Company skill', personal: 'Your skill'};
