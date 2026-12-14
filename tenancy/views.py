@@ -1,5 +1,4 @@
 """Personal web shell; conversation content and desktop streams live elsewhere."""
-import base64
 import hashlib
 import json
 import logging
@@ -21,7 +20,6 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
-from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_GET, require_POST
 
 from workspaces.service_rpc import rpc
@@ -29,81 +27,37 @@ from workspaces.edition import EditionRefused
 from workspaces.extensions import check_guard, required_around, required_run
 from workspaces.errors import ProviderDenied
 from workspaces.model_protocol import DEFAULT_RUN_SECONDS, MAX_ROUNDS, MAX_RUN_SECONDS, MIN_ROUND_LIMIT
-from workspaces.model_family import SAMPLING_FIELDS
 from workspaces.models import Workspace
 from .company_tabs import labelled
-from .edition_features import enabled, offered_roles
+from .edition_features import offered_roles
 from .computer_credential_preflight import credential_route
-from .models import SIGN_IN_PASSWORD_TOTP, Connector, ConnectorGrant, Membership, ModelEndpoint, Organization, SignInFactor, Team
+from .models import SIGN_IN_PASSWORD_TOTP, Connector, ConnectorGrant, Membership, ModelEndpoint, Organization, SignInFactor
 from .connector_endpoints import (
-    ENDPOINT_ROLES,
-    KINDS_KNOWN,
-    connector_summaries,
-    credential_mode_choices,
-    current_connector,
-    describe_connector_test,
-    discover_connector,
-    kind_choices,
-    last_connector_test,
+    ENDPOINT_ROLES as ENDPOINT_ROLES,
     member_mcp_budget,
     member_mcp_connectors,
-    register_connector,
-    remove_connector,
-    set_connector_enabled,
-    set_connector_operations,
-    team_connectors,
-    test_connector_endpoint,
-    trust_store_choices,
     verify_mcp_token,
 )
 from workspaces.mcp_transport import PROTOCOL_REVISIONS
 from workspaces.model_endpoint import CONTEXT_TOKENS, KNOWN_OUTPUT_LIMITS, OUTPUT_TOKENS
-from .model_endpoints import (
-    KIND_DESCRIPTIONS,
-    describe_test,
-    endpoint_summaries,
-    is_current,
-    register_model_endpoint,
-    revise_model_endpoint,
-    remove_model_endpoint,
-    set_enabled,
-    test_model_endpoint,
-    needs_test,
-    proposed_target,
-    record_test,
-    validated_probe,
-)
-from .model_provider_keys import KEY_ROLES, current_key, disable_key, make_default, register_key, rename_key
+from .model_endpoints import KIND_DESCRIPTIONS
+from .model_provider_keys import KEY_ROLES as KEY_ROLES, current_key
 from .model_selection import (
-    SELECTION_ROLES,
     current_model_selection,
-    select_model,
     selection_available,
 )
-from .hostname_policy import (
-    create_hostname_policy,
-    current_hostname_policy,
-    parse_hostname_lines,
-    parse_team_grants,
-)
-from .address_policy import (
-    merge_ipv4_tcp_rules,
-    merge_team_ipv4_tcp_grants,
-    parse_ipv4_tcp_rules,
-    parse_team_ipv4_tcp_grants,
-)
+from .hostname_policy import current_hostname_policy
 from .policy import WorkspaceOperation
 from .company_control_guards import denies as control_denies
 from .mcp_write_approvals import configured as mcp_write_approvals_configured
-from .hostname_policy import served_modes
 from .audit_sink import AuditUnavailable
 from . import recent_sign_in
-from .sign_in import ADMIN_SIGN_IN, PasswordSignInForm, available_memberships, method_reaches, sign_in_again
+from .sign_in import ADMIN_SIGN_IN, PasswordSignInForm, method_reaches, sign_in_again
 from .company_logo import current as current_logo
 from .people import display_name
 from .capability_contract import Capability as C
 from .connector_grants import checked_label, custody, grant_binding, mcp_token_socket, store_grant
-from .teams import memberships_in_force, subject_memberships_in_force, team_names
+from .teams import memberships_in_force, subject_memberships_in_force
 
 
 # docs/editions.md decision 1: an extension may observe the sign-in outcomes; the open edition observes none.
@@ -119,66 +73,66 @@ from .view_session import (
     _policy_team_rows,
 )
 from .views_network import (
-    _parse_network_post,
-    _network_preview,
-    network_policy_delta,
-    hostname_policy_update,
-    _network_observation_action,
-    network_observation_start,
-    network_observation_enforce,
-    network_observation_withdraw,
-    network_observation_report,
+    _parse_network_post as _parse_network_post,
+    _network_preview as _network_preview,
+    network_policy_delta as network_policy_delta,
+    hostname_policy_update as hostname_policy_update,
+    _network_observation_action as _network_observation_action,
+    network_observation_start as network_observation_start,
+    network_observation_enforce as network_observation_enforce,
+    network_observation_withdraw as network_observation_withdraw,
+    network_observation_report as network_observation_report,
     network_panel_snapshot,
 )
 from .views_models import (
-    model_key_register,
-    model_key_disable,
-    model_selection_update,
-    model_key_rename,
-    model_key_delete,
-    model_key_default,
-    _named_key_action,
-    _endpoint_new_key,
-    model_key_rebind,
-    _sampling,
-    _turn_limit,
-    model_endpoint_update,
-    model_endpoint_enable,
-    model_endpoint_remove,
-    model_endpoint_test,
-    model_endpoint_tune,
-    _parse_tuned_changes,
-    model_endpoint_tune_apply,
-    model_endpoint_discover,
+    model_key_register as model_key_register,
+    model_key_disable as model_key_disable,
+    model_selection_update as model_selection_update,
+    model_key_rename as model_key_rename,
+    model_key_delete as model_key_delete,
+    model_key_default as model_key_default,
+    _named_key_action as _named_key_action,
+    _endpoint_new_key as _endpoint_new_key,
+    model_key_rebind as model_key_rebind,
+    _sampling as _sampling,
+    _turn_limit as _turn_limit,
+    model_endpoint_update as model_endpoint_update,
+    model_endpoint_enable as model_endpoint_enable,
+    model_endpoint_remove as model_endpoint_remove,
+    model_endpoint_test as model_endpoint_test,
+    model_endpoint_tune as model_endpoint_tune,
+    _parse_tuned_changes as _parse_tuned_changes,
+    model_endpoint_tune_apply as model_endpoint_tune_apply,
+    model_endpoint_discover as model_endpoint_discover,
     _model_endpoint_rows,
 )
 from .views_connectors import (
     _connector_catalog_context,
-    _connector_answer,
-    connector_endpoint_update,
-    _connector_result,
-    _connector_name,
-    connector_discover,
-    connector_remove,
-    connector_operations,
-    _posted_name_rules,
-    _write_tools_text,
-    _audience_text,
-    connector_enable,
-    connector_endpoint_test,
-    _connector_rows,
-    _plugin_declaration,
-    _plugin_answer,
-    company_plugin_add,
-    company_plugin_update,
-    company_plugin_enable,
-    _skill_description,
-    _plugin_audience_text,
+    _connector_answer as _connector_answer,
+    connector_endpoint_update as connector_endpoint_update,
+    _connector_result as _connector_result,
+    _connector_name as _connector_name,
+    connector_discover as connector_discover,
+    connector_remove as connector_remove,
+    connector_operations as connector_operations,
+    _posted_name_rules as _posted_name_rules,
+    _write_tools_text as _write_tools_text,
+    _audience_text as _audience_text,
+    connector_enable as connector_enable,
+    connector_endpoint_test as connector_endpoint_test,
+    _connector_rows as _connector_rows,
+    _plugin_declaration as _plugin_declaration,
+    _plugin_answer as _plugin_answer,
+    company_plugin_add as company_plugin_add,
+    company_plugin_update as company_plugin_update,
+    company_plugin_enable as company_plugin_enable,
+    _skill_description as _skill_description,
+    _plugin_audience_text as _plugin_audience_text,
 )
 from .views_frames import (
-    desktop_frame,
-    page_frame,
-    html_frame,
+    desktop_frame as desktop_frame,
+    page_frame as page_frame,
+    html_frame as html_frame,
 )
 
 
@@ -634,7 +588,7 @@ def select_company(request):
     try:
         chosen = Membership._meta.pk.to_python(request.POST.get('membership'))
     except ValidationError:
-        raise Http404
+        raise Http404 from None
     choices = list(memberships(request))
     member = next((item for item in choices if item.pk == chosen), None)
     if member is None or len(choices) < 2:
@@ -898,16 +852,16 @@ _people_editor = people_editor
 
 def people_locked_actor(actor, capability=C.PEOPLE):
     """Serialize membership edits per company and recheck the acting admin."""
-    from .models import Organization
     Organization.objects.select_for_update().get(pk=actor.organization_id)
     try:
         current = Membership.objects.select_for_update().get(
             pk=actor.pk, organization_id=actor.organization_id,
             status=Membership.Status.ACTIVE)
-        if not current.has_capability(capability):raise Http404
+        if not current.has_capability(capability):
+            raise Http404
         return current
     except Membership.DoesNotExist:
-        raise Http404
+        raise Http404 from None
 
 
 _people_locked_actor = people_locked_actor
@@ -955,12 +909,16 @@ def people_invite(request):
     from .roles import ROLE_CATALOG
     roles = None
     if 'roles' in request.POST:
-        try:roles=json.loads(request.POST['roles'])
-        except (ValueError,TypeError):return _people_done(request,'Invalid invitation roles.')
+        try:
+            roles = json.loads(request.POST['roles'])
+        except (ValueError, TypeError):
+            return _people_done(request, 'Invalid invitation roles.')
     groups = None
     if 'groups' in request.POST:
-        try:groups=json.loads(request.POST['groups'])
-        except (ValueError,TypeError):return _people_done(request,'Invalid invitation groups.')
+        try:
+            groups = json.loads(request.POST['groups'])
+        except (ValueError, TypeError):
+            return _people_done(request, 'Invalid invitation groups.')
     # docs/editions.md: each listed role is one that this edition offers.
     chosen = roles if type(roles) is list else [role]
     if role not in ROLE_CATALOG - {Membership.Role.COMPANY_OWNER} or any(type(value) is str and not offers_role(value) for value in chosen):
@@ -1040,7 +998,8 @@ def people_roles(request):
             raise ValidationError('Invalid role-set fields.')
         set_roles(actor,UUID(request.POST.get('membership','')),roles=json.loads(request.POST.get('roles','null')),
             expected_revision=int(request.POST.get('expected_role_revision','-1')), acknowledged=request.POST.get('acknowledged')=='true')
-    except Membership.DoesNotExist:raise Http404
+    except Membership.DoesNotExist:
+        raise Http404 from None
     except (ProviderDenied, OSError):
         return _people_authority_unavailable()
     except (ValidationError,ValueError,TypeError) as exc:
@@ -1059,14 +1018,18 @@ def people_ownership(request):
     try:
         if set(request.POST)-{'csrfmiddlewaretoken','membership','expected_role_revision','enabled','acknowledged'} or any(len(request.POST.getlist(k))!=1 for k in request.POST):
             raise ValidationError('Invalid ownership fields.')
-        if request.POST.get('enabled') not in {'true','false'}:raise ValidationError('Choose add or remove owner.')
-        target=Membership.objects.get(pk=UUID(request.POST.get('membership','')),organization=actor.organization)
-        roles=set(target.assigned_roles)
-        if request.POST['enabled']=='true':roles.add(Membership.Role.COMPANY_OWNER)
-        else:roles.discard(Membership.Role.COMPANY_OWNER)
-        set_roles(actor,target.pk,roles=sorted(roles or {'member'}),expected_revision=int(request.POST.get('expected_role_revision','-1')),
-            ownership=True,acknowledged=request.POST.get('acknowledged')=='true')
-    except Membership.DoesNotExist:raise Http404
+        if request.POST.get('enabled') not in {'true', 'false'}:
+            raise ValidationError('Choose add or remove owner.')
+        target = Membership.objects.get(pk=UUID(request.POST.get('membership', '')), organization=actor.organization)
+        roles = set(target.assigned_roles)
+        if request.POST['enabled'] == 'true':
+            roles.add(Membership.Role.COMPANY_OWNER)
+        else:
+            roles.discard(Membership.Role.COMPANY_OWNER)
+        set_roles(actor, target.pk, roles=sorted(roles or {'member'}), expected_revision=int(request.POST.get('expected_role_revision', '-1')),
+            ownership=True, acknowledged=request.POST.get('acknowledged') == 'true')
+    except Membership.DoesNotExist:
+        raise Http404 from None
     except (ProviderDenied, OSError):
         return _people_authority_unavailable()
     except (ValidationError,ValueError,TypeError) as exc:
@@ -1108,7 +1071,7 @@ def people_status(request):
             if not changed:
                 return _people_done(request, f'{_display(target.user)} is already {Membership.Status(status).label.lower()}.')
     except (ValueError, Membership.DoesNotExist):
-        raise Http404
+        raise Http404 from None
     except (ProviderDenied, OSError):
         return _people_authority_unavailable()
     except ValidationError as exc:
@@ -1164,7 +1127,7 @@ def _people_free(request, actor):
                 pk=UUID(str(request.POST.get('membership', ''))), organization=actor.organization,
                 status=Membership.Status.DELETED)
         except (ValueError, Membership.DoesNotExist):
-            raise Http404
+            raise Http404 from None
     return _people_done(request, f'{_display(target.user)}: ' + _freed_notice(target, actor))
 
 
@@ -1297,7 +1260,7 @@ def mcp_grant_connect(request, label):
         return _notice(request, mcp_token_connect(member, label, request.POST.get('token', ''),
                                                   name=request.POST.get('name', ''), replaces=replaces), ok=True)
     except LookupError:
-        raise Http404
+        raise Http404 from None
     except ValidationError as exc:
         return _notice(request, exc.messages[0])
 

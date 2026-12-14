@@ -17,7 +17,6 @@ import math
 import os
 from os import fstat as _provider_lock_fstat
 from pathlib import Path
-import pwd
 import secrets
 import signal
 import stat
@@ -26,6 +25,8 @@ import subprocess
 import tempfile
 import time
 from uuid import UUID, uuid5
+
+from .errors import FreshnessUnavailable as FreshnessUnavailable, ProviderDenied, StartupCapacityUnavailable
 
 
 # A new computer booted in 6 s, and one missed 20 s while the host was under disk load.
@@ -58,8 +59,6 @@ def console_scan(console, markers, offset=0):
                 return True, source.tell()
             tail = data[-keep:] if keep else b""
 
-
-from .errors import FreshnessUnavailable, ProviderDenied, StartupCapacityUnavailable
 
 # ADR 0287 rule 4: the out-of-memory score of each computer's processes (host services keep 0).
 COMPUTER_OOM_SCORE_ADJ = 500
@@ -97,7 +96,9 @@ def same_disk(identity, recorded):
     are compared without it."""
     if not isinstance(identity, dict) or not isinstance(recorded, dict):
         return False
-    strip = lambda value: {key: item for key, item in value.items() if key != "device"}
+    def strip(value):
+        return {key: item for key, item in value.items() if key != "device"}
+
     return strip(identity) == strip(recorded)
 
 
@@ -369,7 +370,8 @@ class LocalWorkspaceStore:
 
     @contextmanager
     def _locked_path(self, path, *, deadline=None, shared=False, existing=False):
-        if type(existing) is not bool:raise ProviderDenied('Invalid provider lock selection.')
+        if type(existing) is not bool:
+            raise ProviderDenied('Invalid provider lock selection.')
         if deadline is not None and (type(deadline) not in (int, float) or not math.isfinite(deadline)):
             raise ProviderDenied("Invalid provider lock deadline.")
         try:
@@ -1874,7 +1876,6 @@ class JailerBackend:
             # and 11); a link writes nothing.
             self.link_artifact(staged, jail / name)
         step("artifacts")
-        disk = self.disk(state)
         if not same_disk(self.disk_identity(state), state["disk_identity"]):
             raise ProviderDenied("Owned disk unavailable.")
         self.attach_disk(state, jail / "data.ext4")

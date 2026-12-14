@@ -85,7 +85,7 @@ from typing import (AbstractSet, Callable, Generic, Literal, Mapping, NotRequire
 from .edition import COMMERCIAL, EDITION_ENVIRONMENT, EditionRefused, selected_edition
 from .errors import ProviderDenied
 from . import plugins
-from .plugins import SCOPES
+from .plugins import SCOPES as SCOPES
 
 # The version of the registry interface. An extension manifest names the version that it was built against.
 # 2 (R18-27): ``audited`` of a chat action is required, and the registry checks each entry against its shape.

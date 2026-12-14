@@ -8,14 +8,13 @@ The callback tests do not qualify host channels or a live model provider.
 and are re-exported here for backwards compatibility.
 ``_RespondV2Round`` lives in ``workspaces.model_broker_round`` and is re-exported here.
 """
-from dataclasses import replace
+from dataclasses import replace as replace
 from types import MappingProxyType
 import asyncio
-import aiohttp
+import aiohttp as aiohttp
 from guest.hermes.protocol import (DELEGATE_TASK, DELEGATE_TASK_HOST_TOOLS_DECLARATION,
                                    proxy_mcp_stub, proxy_mcp_tool_name,
                                    single_tool_search_call)
-from contextlib import contextmanager
 import copy
 from copy import deepcopy
 import hashlib
@@ -23,59 +22,68 @@ import json
 import logging
 import re
 import math
-from pathlib import Path
 import threading
 import time
 import traceback
-from uuid import UUID, uuid4, uuid5
+from uuid import UUID, uuid5
 
-from .agent_message_tools import TOOL_NAME as AGENT_MESSAGE_TOOL, refused as refused_agent_message, roster_note
+from .agent_message_tools import (TOOL_NAME as AGENT_MESSAGE_TOOL, refused as refused_agent_message,
+                                  roster_note as roster_note)
 from .routine_problem_tools import TOOL_NAME as ROUTINE_PROBLEM_TOOL
-from .model_delegation import (CHILD_REFUSED_TOOLS, PARENT as PARENT_LANE, claim_round, delegated_tool_broker,
-                               respond_delegated, round_gap, turn_other_messages)
+from .model_delegation import (CHILD_REFUSED_TOOLS, PARENT as _PARENT_LANE, claim_round as claim_round,
+                               delegated_tool_broker, respond_delegated, round_gap as round_gap,
+                               turn_other_messages)
 
-from .alignment import (ACTION_CLASSES, ActionReviewer, RequiredCheckDenied, action_proposal,
-                        verify_result)
+from .alignment import (ACTION_CLASSES, ActionReviewer, RequiredCheckDenied, action_proposal)
 from .identifiers import json_copy
 from .conversations import ANSWER_LIMIT, ConversationStore, bounded_text, identifier
 from .desktop_authority import canonical_bytes
-from .admission_owner import owner_checked
 from .denials import DiagnosticDenied
 from .edition import audit_accepted
 from .errors import FreshnessUnavailable, ProviderDenied
-from .model_runtime_clock import clock_rules
 from .model_wording import wording
 from .review_modes import review_modes_checked
 from .observations import PERMITTED_WITH_GAP as OBSERVATION_CLASSES
-from .completion_policy import (CORRECTION, FINAL_CORRECTION, FINAL_TOOL_CALL_CORRECTION,
-                                STOPPED_EARLY_CORRECTION, CONTINUE_SAME_REQUEST, ENDING_CHECK, ENDING_CHECK_OPEN,
-                                OUTPUT_LIMIT_CONTINUATIONS, OUTPUT_LIMIT_CORRECTION, REASONING_LIMIT_CORRECTION,
-                                REPEAT_CORRECTIONS, Facts, decide)
-from .skill_index import COMMON_WORDS, OPERATION_WORDS, message_text, words
-from .hermes_guidance import (CURRENT_TOOL_GUIDANCE, HOST_PRELOAD_NOTICE, adapt_web_search_guidance,
-                              without_strict_tool_rules, WORKSPACE_FILE_GUIDANCE, untrusted_wrapped,
-                              workspace_notes_guidance)
-from .shown_files import FILE_SHOW, FILE_SHOW_GUIDANCE
+from .completion_policy import (CORRECTION as CORRECTION, FINAL_CORRECTION as FINAL_CORRECTION,
+                                FINAL_TOOL_CALL_CORRECTION as FINAL_TOOL_CALL_CORRECTION,
+                                STOPPED_EARLY_CORRECTION as STOPPED_EARLY_CORRECTION,
+                                CONTINUE_SAME_REQUEST as CONTINUE_SAME_REQUEST, ENDING_CHECK,
+                                ENDING_CHECK_OPEN as ENDING_CHECK_OPEN,
+                                OUTPUT_LIMIT_CONTINUATIONS as OUTPUT_LIMIT_CONTINUATIONS,
+                                OUTPUT_LIMIT_CORRECTION as OUTPUT_LIMIT_CORRECTION,
+                                REASONING_LIMIT_CORRECTION as REASONING_LIMIT_CORRECTION,
+                                REPEAT_CORRECTIONS as REPEAT_CORRECTIONS, Facts as Facts, decide as decide)
+from .skill_index import message_text
+from .hermes_guidance import (CURRENT_TOOL_GUIDANCE as CURRENT_TOOL_GUIDANCE,
+                              HOST_PRELOAD_NOTICE as HOST_PRELOAD_NOTICE, adapt_web_search_guidance,
+                              without_strict_tool_rules,
+                              WORKSPACE_FILE_GUIDANCE as WORKSPACE_FILE_GUIDANCE, untrusted_wrapped,
+                              workspace_notes_guidance as workspace_notes_guidance)
+from .shown_files import FILE_SHOW, FILE_SHOW_GUIDANCE as FILE_SHOW_GUIDANCE
 from .web_search_contract import ASSISTANT_WEB_SEARCH_GUIDANCE, NEWS_WITHOUT_SEARCH, WEB_SEARCH_GUIDANCE
-from .hermes_clarification import RESEND as CLARIFY_RESEND, render_clarification
-from .tool_provenance import (BROWSER_PAGE_CONTENT_TOOLS, BROWSER_TOOL_NAMES, browser_page_result, browser_tool_aliases,
-                              personal_connector_call_operation)
+from .hermes_clarification import RESEND as _CLARIFY_RESEND, render_clarification as render_clarification
+from .tool_provenance import (BROWSER_TOOL_NAMES, browser_page_result, personal_connector_call_operation)
 from .model_family import Presentation
-from .model_follow_through import RepeatedProse
-from .model_protocol import call_observer
+from .model_follow_through import RepeatedProse as RepeatedProse
+from .model_protocol import call_observer as call_observer
 from .model_protocol import (CORRECTION_LIMITS, MODEL_CORRECTION_LIMIT, DEFAULT_ROUNDS, DEFAULT_RUN_SECONDS, DEFAULT_TURN_ROUNDS, MAX_DECLARED_TOOLS, MAX_FRAME_BYTES, MAX_RECORD_BYTES,
-                             LEGACY_ANSWER_BYTES, LEGACY_ARGUMENT_BYTES, MAX_ROUND_ARGUMENT_BYTES, _encoded_size,
-                             MAX_ROUNDS, MAX_RUN_SECONDS, UNAVAILABLE_DECLARATION, UNAVAILABLE_TOOL, UndeclaredModelTool, build_plugin_frame, round_limit_checked,
-                             MAX_HOST_TOOLS, MAX_TOOLS, MAX_TOOL_BYTES, MAX_TOOL_CALLS, NAME,
+                             LEGACY_ANSWER_BYTES, LEGACY_ARGUMENT_BYTES as LEGACY_ARGUMENT_BYTES,
+                             MAX_ROUND_ARGUMENT_BYTES as MAX_ROUND_ARGUMENT_BYTES, _encoded_size as _encoded_size,
+                             MAX_ROUNDS, MAX_RUN_SECONDS, UNAVAILABLE_DECLARATION,
+                             UNAVAILABLE_TOOL as UNAVAILABLE_TOOL, UndeclaredModelTool as UndeclaredModelTool,
+                             build_plugin_frame, round_limit_checked,
+                             MAX_TOOLS as MAX_TOOLS, MAX_TOOL_BYTES, MAX_TOOL_CALLS as MAX_TOOL_CALLS,
                              MAX_PROGRAMMATIC_READS,
-                             build_programmatic_read_result, build_terminal_event, build_text_event,
-                             build_tool_call_event, build_tool_result_event, build_turn_event, checked_usage,
-                             decode_v2, encode_context, validate_guest_observation_report,
-                             validate_programmatic_read, validate_request, validate_text,
+                             build_programmatic_read_result, build_terminal_event as build_terminal_event,
+                             build_text_event as build_text_event,
+                             build_tool_call_event as build_tool_call_event, build_tool_result_event,
+                             build_turn_event, decode_v2 as decode_v2, encode_context,
+                             validate_guest_observation_report,
+                             validate_programmatic_read, validate_request as validate_request, validate_text,
                              validate_tool_call)
 from .policy_decision import (PolicyDecisionStore, compile_policy_input,
                               compile_terminal_outcome)
-from guest.hermes.protocol import LOCAL_TOOL_DECLARATIONS, MCP_TOOL_DECLARATIONS
+from guest.hermes.protocol import MCP_TOOL_DECLARATIONS
 
 # Re-exports from model_ledger for backwards compatibility. Constants (such as
 # BROWSER_CALL_LIMIT) are bound by value here; callers or tests patching them
@@ -84,66 +92,66 @@ from .model_ledger import (
     EXECUTION_MODES,
     ANSWERED,
     TABLE_EXECUTION_MODES,
-    BROWSER_CALL_LIMIT,
-    TOOL_CALL_TEXT,
-    OUTPUT_LIMIT_CODES,
-    CORRECTION_LIMIT_FINAL,
-    FINAL_TOOL_CALL_RETRY,
-    FINAL_CONTINUATION_CODES,
-    CONTINUATION_CODES,
-    truncated_call_refusal,
-    oversized_call_refusal,
-    RUNTIME_NOT_A_REQUEST,
-    RUNTIME_GUIDANCE,
-    _LEGACY_RUNTIME_GUIDANCE,
-    runtime_guidance,
+    BROWSER_CALL_LIMIT as BROWSER_CALL_LIMIT,
+    TOOL_CALL_TEXT as TOOL_CALL_TEXT,
+    OUTPUT_LIMIT_CODES as OUTPUT_LIMIT_CODES,
+    CORRECTION_LIMIT_FINAL as CORRECTION_LIMIT_FINAL,
+    FINAL_TOOL_CALL_RETRY as FINAL_TOOL_CALL_RETRY,
+    FINAL_CONTINUATION_CODES as FINAL_CONTINUATION_CODES,
+    CONTINUATION_CODES as CONTINUATION_CODES,
+    truncated_call_refusal as truncated_call_refusal,
+    oversized_call_refusal as oversized_call_refusal,
+    RUNTIME_NOT_A_REQUEST as RUNTIME_NOT_A_REQUEST,
+    RUNTIME_GUIDANCE as RUNTIME_GUIDANCE,
+    _LEGACY_RUNTIME_GUIDANCE as _LEGACY_RUNTIME_GUIDANCE,
+    runtime_guidance as runtime_guidance,
     WRAPUP_NOTICE,
-    EMPTY_READS_NOTICE,
-    EMPTY_READ_ROUNDS,
-    REPEATED_CALLS_NOTICE,
-    REPEATED_CALL_ROUNDS,
-    REPEATED_WORK_NOTICE,
-    REPEATED_WORK_FINAL_NOTICE,
-    REPEATED_WORK_NOTICE_ROUNDS,
-    REPEATED_WORK_FINAL_ROUNDS,
-    REPEATABLE_TOOLS,
-    SAME_TOOL_NOTICE,
-    SAME_TOOL_FINAL_NOTICE,
-    SAME_TOOL_NOTICE_ROUNDS,
-    SAME_TOOL_FINAL_ROUNDS,
-    CONTENT_FINAL_SHARE,
-    CONTENT_FINAL_NOTICE,
-    guest_content_bytes,
-    SINGLE_READS_NOTICE,
-    SINGLE_READ_ROUNDS,
-    ROUND_FINAL_NOTICE,
-    TIME_FINAL_NOTICE,
-    MALFORMED_CALL_REFUSAL,
-    UNAVAILABLE_REFUSAL,
-    REVIEW_REFUSALS,
+    EMPTY_READS_NOTICE as EMPTY_READS_NOTICE,
+    EMPTY_READ_ROUNDS as EMPTY_READ_ROUNDS,
+    REPEATED_CALLS_NOTICE as REPEATED_CALLS_NOTICE,
+    REPEATED_CALL_ROUNDS as REPEATED_CALL_ROUNDS,
+    REPEATED_WORK_NOTICE as REPEATED_WORK_NOTICE,
+    REPEATED_WORK_FINAL_NOTICE as REPEATED_WORK_FINAL_NOTICE,
+    REPEATED_WORK_NOTICE_ROUNDS as REPEATED_WORK_NOTICE_ROUNDS,
+    REPEATED_WORK_FINAL_ROUNDS as REPEATED_WORK_FINAL_ROUNDS,
+    REPEATABLE_TOOLS as REPEATABLE_TOOLS,
+    SAME_TOOL_NOTICE as SAME_TOOL_NOTICE,
+    SAME_TOOL_FINAL_NOTICE as SAME_TOOL_FINAL_NOTICE,
+    SAME_TOOL_NOTICE_ROUNDS as SAME_TOOL_NOTICE_ROUNDS,
+    SAME_TOOL_FINAL_ROUNDS as SAME_TOOL_FINAL_ROUNDS,
+    CONTENT_FINAL_SHARE as CONTENT_FINAL_SHARE,
+    CONTENT_FINAL_NOTICE as CONTENT_FINAL_NOTICE,
+    guest_content_bytes as guest_content_bytes,
+    SINGLE_READS_NOTICE as SINGLE_READS_NOTICE,
+    SINGLE_READ_ROUNDS as SINGLE_READ_ROUNDS,
+    ROUND_FINAL_NOTICE as ROUND_FINAL_NOTICE,
+    TIME_FINAL_NOTICE as TIME_FINAL_NOTICE,
+    MALFORMED_CALL_REFUSAL as MALFORMED_CALL_REFUSAL,
+    UNAVAILABLE_REFUSAL as UNAVAILABLE_REFUSAL,
+    REVIEW_REFUSALS as REVIEW_REFUSALS,
     GUEST_TOOL_ACTION_CLASSES,
     MESSAGE_WINDOW,
-    window_messages,
-    DROPPED_STEP_LINES,
-    DROPPED_STEP_CHARACTERS,
-    _STEP_ARGUMENTS,
-    _step_argument,
-    _step_outcome,
+    window_messages as window_messages,
+    DROPPED_STEP_LINES as DROPPED_STEP_LINES,
+    DROPPED_STEP_CHARACTERS as DROPPED_STEP_CHARACTERS,
+    _STEP_ARGUMENTS as _STEP_ARGUMENTS,
+    _step_argument as _step_argument,
+    _step_outcome as _step_outcome,
     _ending_check_outcome,
     _ending_check_tool_summary,
-    dropped_turn_steps,
-    agent_tools,
+    dropped_turn_steps as dropped_turn_steps,
+    agent_tools as agent_tools,
     turn_extension,
-    GUEST_RPC_TOKEN,
-    without_guest_rpc_token,
+    GUEST_RPC_TOKEN as GUEST_RPC_TOKEN,
+    without_guest_rpc_token as without_guest_rpc_token,
     redacted_request,
     _bot_tools,
     NON_REVIEWED_GUEST_TOOLS,
     TOOL_SEARCH_BRIDGE_NAMES,
     PINNED_GUEST_TOOLS,
-    WORKSPACE_NOTES_APPEND_DECLARATION,
-    WORKSPACE_NOTES_PROFILE_DECLARATION,
-    WORKSPACE_NOTES_GENERATIONS,
+    WORKSPACE_NOTES_APPEND_DECLARATION as WORKSPACE_NOTES_APPEND_DECLARATION,
+    WORKSPACE_NOTES_PROFILE_DECLARATION as WORKSPACE_NOTES_PROFILE_DECLARATION,
+    WORKSPACE_NOTES_GENERATIONS as WORKSPACE_NOTES_GENERATIONS,
     workspace_notes_generation,
     notes_reader,
     BRIDGED_SUMMARY_CHARS,
@@ -155,72 +163,72 @@ from .model_ledger import (
     CATALOGED_GUEST_TOOLS,
     HUB_INSTALL_TOOLS,
     HUB_INSTALL_OFF,
-    HOST_TOOL_DESCRIPTIONS,
+    HOST_TOOL_DESCRIPTIONS as HOST_TOOL_DESCRIPTIONS,
     _host_described,
     CONTEXT_PRELOAD_CALLS,
-    CONTEXT_PRELOAD_KIND,
+    CONTEXT_PRELOAD_KIND as CONTEXT_PRELOAD_KIND,
     CONTEXT_PRELOAD_NAMESPACE,
     attachment_preload_records,
     skill_command_records,
-    HOST_SKILL_TEXT,
-    thinking_preload_messages,
-    SKILL_VIEW_TOOLS,
-    SKILL_VIEW_UNCHANGED,
+    HOST_SKILL_TEXT as HOST_SKILL_TEXT,
+    thinking_preload_messages as thinking_preload_messages,
+    SKILL_VIEW_TOOLS as SKILL_VIEW_TOOLS,
+    SKILL_VIEW_UNCHANGED as SKILL_VIEW_UNCHANGED,
     repeat_skill_view,
-    context_preload_records,
+    context_preload_records as context_preload_records,
     opening_context_records,
-    without_context_preload,
+    without_context_preload as without_context_preload,
     guest_segment_record,
     MODEL_POLICY_CONTEXT_FIELDS,
     bounded_model_json,
-    _TASK_URL,
+    _TASK_URL as _TASK_URL,
     _tool_family,
     _task_families,
-    _ONES,
-    _TENS,
-    ROUND_WORDS,
-    FRUITLESS_ROUND_LIMIT,
-    _NETWORK_FAILURE,
-    _TOOL_FAILURE,
-    tool_result_failure,
-    fruitless_rounds,
-    empty_read_rounds,
-    repeated_call_rounds,
-    repeatable_tool,
-    repeated_work_rounds,
-    same_tool_rounds,
-    _connector_read_names,
-    single_read_rounds,
-    round_cache,
-    closed_usage,
+    _ONES as _ONES,
+    _TENS as _TENS,
+    ROUND_WORDS as ROUND_WORDS,
+    FRUITLESS_ROUND_LIMIT as FRUITLESS_ROUND_LIMIT,
+    _NETWORK_FAILURE as _NETWORK_FAILURE,
+    _TOOL_FAILURE as _TOOL_FAILURE,
+    tool_result_failure as tool_result_failure,
+    fruitless_rounds as fruitless_rounds,
+    empty_read_rounds as empty_read_rounds,
+    repeated_call_rounds as repeated_call_rounds,
+    repeatable_tool as repeatable_tool,
+    repeated_work_rounds as repeated_work_rounds,
+    same_tool_rounds as same_tool_rounds,
+    _connector_read_names as _connector_read_names,
+    single_read_rounds as single_read_rounds,
+    round_cache as round_cache,
+    closed_usage as closed_usage,
     agent_record_digest,
     guest_call,
-    canonical_observed_calls,
-    transcript_span,
-    content_receipts,
-    observation_receipt_digests,
+    canonical_observed_calls as canonical_observed_calls,
+    transcript_span as transcript_span,
+    content_receipts as content_receipts,
+    observation_receipt_digests as observation_receipt_digests,
     room_profile_tools,
     read_only_tools,
     PROVIDER_RETRY_DELAYS,
-    server_refusal,
+    server_refusal as server_refusal,
     ModelNotAttempted,
-    AssistantStopped,
-    FruitlessRounds,
+    AssistantStopped as AssistantStopped,
+    FruitlessRounds as FruitlessRounds,
     ROUND_TIMING_KEYS,
-    ROUND_STAGES,
+    ROUND_STAGES as ROUND_STAGES,
     ROUND_STAGE_KEYS,
     ROUND_STAGE_BY_MARK,
-    LEGACY_STAGE_KEYS,
-    ROUND_WAIT_KEYS,
-    MAX_ROUND_TIMING_SECONDS,
+    LEGACY_STAGE_KEYS as LEGACY_STAGE_KEYS,
+    ROUND_WAIT_KEYS as ROUND_WAIT_KEYS,
+    MAX_ROUND_TIMING_SECONDS as MAX_ROUND_TIMING_SECONDS,
     round_timing_checked,
-    RESULT_FILE_DIRECTORY,
-    RESULT_FILE_ROOT,
+    RESULT_FILE_DIRECTORY as RESULT_FILE_DIRECTORY,
+    RESULT_FILE_ROOT as RESULT_FILE_ROOT,
     result_file_content,
     _TIME_SAMPLE_UNSET,
-    _encode_time_sample,
-    _decode_time_sample,
-    ModelTurnAuthorityDenied,
+    _encode_time_sample as _encode_time_sample,
+    _decode_time_sample as _decode_time_sample,
+    ModelTurnAuthorityDenied as ModelTurnAuthorityDenied,
     ModelLedger,
     HostTodo,
     _REBUILD,
@@ -229,6 +237,9 @@ from .model_ledger import (
     _CallLedger,
 )
 from .model_broker_round import _RespondV2Round
+
+PARENT_LANE = _PARENT_LANE
+CLARIFY_RESEND = _CLARIFY_RESEND
 
 
 def _compact_declaration(declaration, *, limit=160):
@@ -1050,7 +1061,7 @@ class ModelBroker:
                                    validate_registry)
         definitions, count = [], len(beside)
         total = sum(len(canonical(item)) for item in beside)
-        for name, tool in sorted(self._proxy_mcp_admitted(bot_tools).items()):
+        for _name, tool in sorted(self._proxy_mcp_admitted(bot_tools).items()):
             try:
                 size = validate_registry([tool['declaration']])
             except CatalogDenied:
@@ -2937,7 +2948,7 @@ class ModelBroker:
             total += size
             entries.append(entry)
             self._plugin_frames.append(frame)
-            for tool, declaration in zip(answer['tools'], declarations):
+            for tool, declaration in zip(answer['tools'], declarations, strict=True):
                 self._turn_plugin_tools[tool['name']] = (json.loads(json.dumps(declaration)), tool['action_class'])
         if entries:
             # The turn's record names what the guest will receive before it does;
@@ -3982,7 +3993,7 @@ class ModelBroker:
                     value = pending.result()
                 except StopAsyncIteration:
                     if not completed:
-                        raise ProviderDenied('Provider ended without terminal usage.')
+                        raise ProviderDenied('Provider ended without terminal usage.') from None
                     break
                 self.check(channel, grant)
                 number = value.get('sequence_number')

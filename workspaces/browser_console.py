@@ -447,7 +447,7 @@ class BrowserToolExecutor(_ExecutorMixin):
         self.tool_client, self.bot = tool_client, bot
         # ADR 0296: the PNG of each browser_vision call until its caller takes it.
         self.images, self.screenshot = {}, None
-        self.hostname_admitted = hostname_admitted or (lambda hostname, **route: False)
+        self.hostname_admitted = hostname_admitted or (lambda hostname, **_kwargs: False)
         self.destinations = destinations
         self.shared_visible = shared_visible
         self.last_route = None
