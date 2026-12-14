@@ -173,6 +173,8 @@ class TurnContextMixin:
             **({'skill_index': index} if (
                 index := self.skill_index(owner, conversation, bot, run, memo, message,
                                           room=turn.get('origin') == 'room')) else {}),
+            **({'steering': steering}
+               if (steering := store.steering_notes(owner['subject'], conversation, message)) else {}),
             **self.attachment_hints(
                 self.preload_hints(owner, conversation, message, store, bot, turn['text'], run,
                                    turn.get('origin'), memo),
@@ -547,6 +549,10 @@ class TurnContextMixin:
                 # ADR 0141: the files are named, never quoted; the bot fetches them.
                 from ..chat_attachments import attachment_note
                 text += attachment_note(turn['attachments'])
+            if turn['message'] != message and turn.get('steering'):
+                text += '\n\n' + '\n\n'.join(
+                    '[Member steering note during this turn: ' + item['text'] + ']'
+                    for item in turn['steering'])
             if turn.get('spoken'):
                 text += be.SPOKEN_NOTE
             note = be.proposal_outcome_note(outcomes.get(turn['message'], ()))

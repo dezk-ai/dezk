@@ -658,3 +658,62 @@ class TurnsTranscriptsMixin:
         if sum(max(size - CHUNK_OVERHEAD, 0) for size in sizes) + added <= ANSWER_LIMIT:
             return True
         return sum(len(chunk.encode()) for chunk in self.chunks(cipher, subject, conversation, message)) + added <= ANSWER_LIMIT
+
+    MAX_STEERING_NOTES = 8
+
+    def append_steering(self, subject, conversation, message, request, text, *, spoken=False):
+        """Record a mid-turn steering note from the conversation owner on an unfinished turn."""
+        identifier(subject)
+        identifier(conversation)
+        identifier(message)
+        identifier(request)
+        bounded_text(text, MESSAGE_LIMIT)
+        if type(spoken) is not bool:
+            raise ProviderDenied('Invalid spoken flag.')
+        cipher = self.key(subject, 'submit', conversation)
+        with self.transaction():
+            self.read(cipher, subject, conversation, message, 'user', 0)
+            if self.terminal_exists(subject, conversation, message):
+                raise ProviderDenied('Turn already ended.')
+            sequences = [row[0] for row in self.records.execute(
+                Op.STEER_SELECT, (subject, conversation, message)).fetchall()]
+            for seq in sequences:
+                existing = self.read(cipher, subject, conversation, message, 'steer', seq)
+                if existing['request'] == request:
+                    if existing['text'] != text or bool(existing.get('spoken')) != spoken:
+                        raise ProviderDenied('Conflict.')
+                    return {'message': message, 'sequence': seq}
+            if len(sequences) >= self.MAX_STEERING_NOTES:
+                raise ProviderDenied('Too many steering notes for this turn.')
+            sequence = len(sequences)
+            payload = {'request': request, 'text': text, **({'spoken': True} if spoken else {})}
+            self.write(cipher, subject, conversation, message, 'steer', sequence, payload)
+        return {'message': message, 'sequence': sequence}
+
+    def steering_notes(self, subject, conversation, message, *, cipher=None):
+        """Ordered mid-turn steering notes recorded on one turn."""
+        identifier(subject)
+        identifier(conversation)
+        identifier(message)
+        if cipher is None:
+            with self.read_snapshot():
+                has_notes = bool(self.records.execute(
+                    Op.STEER_SELECT, (subject, conversation, message)).fetchall())
+            if not has_notes:
+                return []
+            key = self.key(subject, 'history', conversation)
+            with self.read_snapshot():
+                sequences = [row[0] for row in self.records.execute(
+                    Op.STEER_SELECT, (subject, conversation, message)).fetchall()]
+                return [
+                    {'sequence': seq, 'text': data['text'],
+                     **({'spoken': True} if data.get('spoken') else {})}
+                    for seq in sequences
+                    for data in (self.read(key, subject, conversation, message, 'steer', seq),)]
+        sequences = [row[0] for row in self.records.execute(
+            Op.STEER_SELECT, (subject, conversation, message)).fetchall()]
+        return [
+            {'sequence': seq, 'text': data['text'],
+             **({'spoken': True} if data.get('spoken') else {})}
+            for seq in sequences
+            for data in (self.read(cipher, subject, conversation, message, 'steer', seq),)]

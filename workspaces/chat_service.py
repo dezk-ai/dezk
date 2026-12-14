@@ -21,7 +21,7 @@ from aiohttp import web
 from .database_tasks import database_task
 from .bot_gateway import BotGateway
 from .cancellation_audit import CancellationAudit
-from .conversations import conversation_title_checked, identifier
+from .conversations import bounded_text, conversation_title_checked, identifier
 from .desktop_gateway import allowed_origins
 from .dispatch_queue import STOP_CODES, STOPPED_BY_ADMINISTRATOR, WorkspaceAdmission
 from .admission_owner import owner_checked
@@ -51,6 +51,7 @@ ADMISSION_CAPABILITIES = {
     # ADR 0204: the owner's search of their own conversations; not audited, as their own reads are not.
     'conversation_search': 'private_chat',
     'cancel': 'private_chat',
+    'steer': 'private_chat',
     'stream': 'private_chat',
     # ADR 0178: one stream per window; each subscription is admitted for its own capability.
     'window_stream': 'private_chat',
@@ -961,6 +962,10 @@ _ACTION_SCHEMAS = {
     'conversation_files': (frozenset({'conversation'}),),
     'stream_page': (frozenset({'conversation', 'limit'}), frozenset({'conversation', 'limit', 'since'})),
     'cancel': (frozenset({'run'}),),
+    'steer': (
+        frozenset({'conversation', 'request', 'text'}),
+        frozenset({'conversation', 'request', 'text', 'spoken'}),
+    ),
     'stream': (frozenset({'conversation'}),),
     'feedback': (frozenset({'conversation', 'message', 'rating', 'comment'}),),
     'rename': (frozenset({'conversation', 'title'}),),
@@ -1649,6 +1654,31 @@ class _ChatApiHandler:
     async def _handle_gateway_action(self, action, cookie, source, values, headers):
         coordinator = self._edge.coordinator
         attachments = self._edge.attachments
+        if action == 'steer':
+            identifier(values['conversation'])
+            identifier(values['request'])
+            bounded_text(values['text'], 16384)
+            if 'spoken' in values and values['spoken'] is not True:
+                raise ProviderDenied('Invalid spoken mark.')
+            def _find_admitted():
+                with coordinator.read_queue() as queue, queue.read_snapshot():
+                    rows = queue.conversation_turns(source['owner'], values['conversation'])
+                return next((row['id'] for row in rows if row['state'] == 'admitted'), None)
+            admitted = await database_task(_find_admitted)
+            if admitted is None:
+                return web.json_response({'steered': False}, headers=headers)
+            try:
+                res = await database_task(
+                    audited_call, coordinator.audit_sink, source, action, values,
+                    lambda: coordinator.gateway.steer(
+                        cookie, values['conversation'], admitted, values['request'], values['text'],
+                        **({'spoken': values['spoken']} if 'spoken' in values else {})))
+            except ProviderDenied as exc:
+                if str(exc) == 'Turn already ended.':
+                    return web.json_response({'steered': False}, headers=headers)
+                raise
+            return web.json_response({'steered': True, 'message': admitted, 'sequence': res['sequence']},
+                                     headers=headers)
         if action == 'submit' and 'attachments' in values:
             # ADR 0141: the identifiers become the member's own records, or nothing.
             if attachments is None:

@@ -61,6 +61,8 @@ class FollowThroughTests(ModelBrokerV2Fixture):
         ])
         broker = self.broker(transport, host_tools=host_tools)
         self.assertEqual((await broker.respond_v2('trusted', self.request()))['outcome'], 'tool_results_required')
+        # A mid-turn steering note injected before a subsequent round reaches its messages without changing instructions.
+        self.steering = [{'sequence': 0, 'text': 'Keep it brief.', 'spoken': True}]
         result = await broker.respond_v2('trusted', self.request(2), deliver=self.deliver)
         self.assertEqual(result['outcome'], 'completed', broker.follow_through_corrections)
         self.assertEqual(calls, list(reads))
@@ -68,6 +70,16 @@ class FollowThroughTests(ModelBrokerV2Fixture):
         self.assertEqual(self.content_outcomes, ['completed'])
         self.assertEqual(''.join(text for _, text in self.chunks), COMBINED_READ_ANSWER)
         self.assertEqual(len(transport.calls), 2)
+        round1_ctx = transport.calls[0][0]['context']
+        round2_ctx = transport.calls[1][0]['context']
+        self.assertEqual(round1_ctx['instructions'].replace('round 1 of 8.', 'round 2 of 8.'),
+                         round2_ctx['instructions'])
+        from .connector_completion import SPOKEN_NOTE
+        steering_msg = round2_ctx['messages'][-2]
+        self.assertEqual(steering_msg['role'], 'user')
+        self.assertIn('<member_steering>\nKeep it brief.\n</member_steering>', steering_msg['content'])
+        self.assertIn(SPOKEN_NOTE, steering_msg['content'])
+        self.assertIn('<platform_runtime>', round2_ctx['messages'][-1]['content'])
 
 
     async def test_runaway_correction_stops_without_replaying_or_confirming_action(self):

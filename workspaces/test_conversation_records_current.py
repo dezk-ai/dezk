@@ -75,7 +75,8 @@ class CurrentPostgreSQLConversationTests(ContentServiceFixture, SimpleTestCase):
                 (first, 'agent-turn', 0), (first, 'agent-record', 1), (first, 'agent-record', 0),
                 (first, 'alignment', 3), (first, 'alignment', 1), (first, 'source', 0), (first, 'citations', 0),
                 (first, 'plugins', 0), (first, 'shown', 4), (first, 'next_steps', 0), (first, 'stopped', 0),
-                (first, 'set_aside', 1), (second, 'answer', 0), (second, 'agent-turn', 1), (outside, 'answer', 0)]
+                (first, 'set_aside', 1), (first, 'steer', 0), (second, 'answer', 0), (second, 'agent-turn', 1),
+                (outside, 'answer', 0)]
         with self.store.transaction():
             for row_message, kind, sequence in rows:
                 records.execute(Op.WRITE_INSERT, (self.conversation, self.subject, row_message, kind, sequence,

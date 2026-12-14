@@ -170,10 +170,11 @@ _ROW_SEQUENCES = {
     ConversationOperation.CHUNK_COUNT_SELECT: 'answer',
     ConversationOperation.AGENT_RECORDS_SELECT: 'agent-record',
     ConversationOperation.SOURCES_SELECT: 'source',
+    ConversationOperation.STEER_SELECT: 'steer',
     ConversationOperation.SHOWN_META_SELECT: 'shown',
 }
 _TURN_MARKS = ('stopped', 'set_aside', 'working', 'failure', 'citation_details', 'next_steps', 'correction',
-               'compacted', 'context_fill')
+               'compacted', 'context_fill', 'steer')
 
 
 def _kind_of(operation, values):

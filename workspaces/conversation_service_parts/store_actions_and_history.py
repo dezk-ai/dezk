@@ -338,6 +338,16 @@ class StoreActionsAndHistoryMixin:
         self.changed(owner, request['conversation'])
         return True
 
+    def _handle_store_steer(self, store, owner, request):
+        cs = _cs()
+        if 'spoken' in request and request['spoken'] is not True:
+            raise cs.ProviderDenied('Invalid spoken mark.')  # ADR 0305: true or absent
+        result = store.append_steering(
+            owner['subject'], request['conversation'], request['message'],
+            request['request'], request['text'], spoken=request.get('spoken') is True)
+        self.changed(owner, request['conversation'])
+        return result
+
     def _handle_store_feedback(self, store, owner, request):
         result = store.record_feedback(owner['subject'], request['conversation'], request['message'],
                                        request['rating'], request['comment'])

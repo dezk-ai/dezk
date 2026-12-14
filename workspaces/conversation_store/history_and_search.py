@@ -669,6 +669,8 @@ class HistoryAndSearchMixin:
         chunks, marks = _apply_turn_marks(
             self, cipher, subject, conversation, message, turn, chunks, stored, marks,
             include_details=include_details)
+        if 'steer' in marks:
+            turn['steering'] = self.steering_notes(subject, conversation, message, cipher=cipher)
         if include_details:
             _populate_turn_details(
                 self, cipher, subject, conversation, message, turn, chunks, marks,

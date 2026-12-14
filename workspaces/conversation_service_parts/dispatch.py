@@ -52,6 +52,10 @@ class DispatchMixin:
         'schedule_preview': (frozenset({'action', 'cookie', 'conversation', 'schedule', 'spec', 'timezone'}),),
         'schedule_edit': (frozenset({'action', 'cookie', 'conversation', 'schedule', 'revision', 'spec', 'timezone'}),),
         'cancel': (frozenset({'action', 'cookie', 'conversation', 'message'}),),
+        'steer': (
+            frozenset({'action', 'cookie', 'conversation', 'message', 'request', 'text'}),
+            frozenset({'action', 'cookie', 'conversation', 'message', 'request', 'text', 'spoken'}),
+        ),
         'bots': (frozenset({'action', 'cookie'}), frozenset({'action', 'cookie', 'assistants'})),
         # ADR 0209 phase 2: the run owner's page lists, answers, and fails its assistant calls.
         'assistant_calls': (frozenset({'action', 'cookie'}),),
@@ -170,7 +174,7 @@ class DispatchMixin:
     })
 
     _ACTIVE_CONVERSATION_ACTIONS = frozenset({
-        'submit', 'cancel', 'feedback', 'rename', 'history', 'history_page',
+        'submit', 'cancel', 'steer', 'feedback', 'rename', 'history', 'history_page',
         'shown_file', 'shown_versions', 'conversation_files', 'learn_draft', 'learn_draft_close',
     })
 
@@ -179,6 +183,7 @@ class DispatchMixin:
         'ensure': '_handle_store_ensure',
         'submit': '_handle_store_submit',
         'cancel': '_handle_store_cancel',
+        'steer': '_handle_store_steer',
         'feedback': '_handle_store_feedback',
         'rename': '_handle_store_rename',
         'conversation_search': 'conversation_search',
