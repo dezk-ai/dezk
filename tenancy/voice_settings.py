@@ -401,6 +401,25 @@ def _mark_stream_finished(req_id, ttl):
         return True
 
 
+def _release_stream_start(allowance, organization_id, req_id, reserved_seconds):
+    """Release a streaming dictation reservation when session startup fails before returning a token."""
+    if allowance is None:
+        return
+    if _has_stream_allowance(allowance):
+        released = allowance.release_stream(organization_id, req_id, reserved_seconds)
+        if released != 'consumed':
+            logger.warning('Streaming dictation session rollback did not consume reservation %s (%s).',
+                           req_id, released)
+    else:
+        allowance.release(organization_id, reserved_seconds)
+
+
+def _unmark_stream_finished(req_id):
+    """Remove ``req_id`` from the per-worker replay guard if legacy release fails before completing."""
+    with _FINISHED_STREAMS_LOCK:
+        _FINISHED_STREAMS.pop(req_id, None)
+
+
 def _has_stream_allowance(allowance) -> bool:
     """True only when an edition implements both halves of the atomic streaming reservation contract."""
     return (allowance is not None
@@ -623,17 +642,15 @@ def speech_stream_session(request):
                             'endpoint': endpoint, 'language': language})
     except (ProviderDenied, OSError, ValueError) as exc:
         logger.warning('Streaming dictation registry call failed: %s', type(exc).__name__)
+        try:
+            _release_stream_start(allowance, member.organization_id, req_id, reserved_seconds)
+        except Exception as release_exc:
+            logger.warning('Streaming dictation session rollback failed for %s: %s',
+                           req_id, type(release_exc).__name__)
         audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'unknown'}, composer))
         return _refused(FAILURE_TEXT['unreachable'], PROVIDER_FAILED)
     if answer['outcome'] != 'succeeded':
-        if allowance is not None:
-            if _has_stream_allowance(allowance):
-                released = allowance.release_stream(member.organization_id, req_id, reserved_seconds)
-                if released != 'consumed':
-                    logger.warning('Streaming dictation session rollback did not consume reservation %s (%s).',
-                                   req_id, released)
-            else:
-                allowance.release(member.organization_id, reserved_seconds)
+        _release_stream_start(allowance, member.organization_id, req_id, reserved_seconds)
         audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'failed', 'failure': answer['failure']},
                                             composer))
         return _refused(FAILURE_TEXT[answer['failure']], PROVIDER_FAILED)
@@ -682,8 +699,6 @@ def speech_stream_finish(request):
     raw_seconds = body.get('seconds', 0)
     if type(raw_seconds) not in (int, float) or not math.isfinite(raw_seconds) or raw_seconds < 0:
         return _refused('Invalid stream finish payload.', 400)
-    if not _mark_stream_finished(claim['r'], MAX_STREAM_SECONDS + 120):
-        return JsonResponse({'ok': True})
     reserved = int(claim['s'])
     actual_seconds = min(reserved, max(0, math.ceil(raw_seconds)))
     audio_bytes = body.get('audio_bytes', 0)
@@ -699,31 +714,42 @@ def speech_stream_finish(request):
     if failure_kind is not None and failure_kind not in FAILURES:
         failure_kind = 'provider-error'
     unused = max(0, reserved - actual_seconds)
+    consumed_atomically = False
     try:
         allowance = _allowance()
-        if allowance is not None:
-            if _has_stream_allowance(allowance):
-                state = allowance.release_stream(member.organization_id, claim['r'], unused)
-                if state == 'duplicate':
-                    return JsonResponse({'ok': True})
-                if state != 'consumed':
-                    logger.warning('Streaming dictation finish did not consume reservation %s (%s).',
-                                   claim['r'], state)
-            elif unused > 0:
-                raw_day = claim.get('d')
-                reserved_day = None
-                if type(raw_day) is str:
-                    try:
-                        reserved_day = date.fromisoformat(raw_day)
-                    except ValueError:
-                        reserved_day = None
-                release_day = getattr(allowance, 'release_day', None)
+    except EditionRefused:
+        allowance = None
+    if _has_stream_allowance(allowance):
+        # Shared storage is the atomic replay guard: never populate the per-worker cache before it succeeds,
+        # so a transient DB failure and rollback can be retried on the same worker.
+        state = allowance.release_stream(member.organization_id, claim['r'], unused)
+        if state == 'duplicate':
+            return JsonResponse({'ok': True})
+        if state == 'consumed':
+            consumed_atomically = True
+        else:
+            logger.warning('Streaming dictation finish did not consume reservation %s (%s).',
+                           claim['r'], state)
+    if not consumed_atomically:
+        if not _mark_stream_finished(claim['r'], MAX_STREAM_SECONDS + 120):
+            return JsonResponse({'ok': True})
+        if allowance is not None and not _has_stream_allowance(allowance) and unused > 0:
+            raw_day = claim.get('d')
+            reserved_day = None
+            if type(raw_day) is str:
+                try:
+                    reserved_day = date.fromisoformat(raw_day)
+                except ValueError:
+                    reserved_day = None
+            release_day = getattr(allowance, 'release_day', None)
+            try:
                 if callable(release_day) and reserved_day is not None:
                     release_day(member.organization_id, unused, reserved_day)
                 else:
                     allowance.release(member.organization_id, unused)
-    except EditionRefused:
-        pass
+            except BaseException:
+                _unmark_stream_finished(claim['r'])
+                raise
     composer = audit_sink.records()
     fields = {'tenant': claim['t'], 'member': claim['m'], 'endpoint': claim['e'], 'model': claim['mo'],
               'key_version': claim['kv'], 'clip_seconds': actual_seconds, 'clip_bytes': audio_bytes,

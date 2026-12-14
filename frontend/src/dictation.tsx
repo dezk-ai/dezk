@@ -134,7 +134,7 @@ export function beginWakeTraining(targetPhrase = wakePhrase()): {ok: true} | {ok
     },
     onEnded: reason => {
       if (activeEnrollSession !== session) return;
-      stopEnrollSession(true, reason || '');
+      stopEnrollSession(false, reason || '');
     },
   });
   activeEnrollSession = session;
