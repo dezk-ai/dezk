@@ -110,13 +110,13 @@ These capabilities are in the commercial edition, or not built:
 | --- | --- | --- |
 | Agent loop, Firecracker microVMs, Hermes tools, rooms & voice wake words | Included | Included |
 | Password + authenticator sign-in & non-OAuth MCP connectors | Included | Included |
-| Single sign-on (SSO) & SCIM | — | Planned / Commercial |
+| Single sign-on (SSO) & SCIM | — | Commercial |
 | OAuth connectors (Google Workspace, Microsoft 365, OAuth MCP sign-in) | — | Commercial |
 | Audit records and audit export | — | Commercial |
 | KMS for stored conversation and disk keys | Same-host key files | Commercial |
 | Computer backups, snapshots, hibernation & memory overcommit density | — | Commercial |
 | Multi-company tenancy | One company per install | Commercial |
-| Usage telemetry and spend limits | — | Commercial |
+| Usage and spend limits | — | Commercial |
 | Desktop client application & internal VPN access | — | Commercial |
 | Managed AWS fleet | — | Commercial |
 
@@ -127,7 +127,7 @@ It says what each control is, and what the edition does not protect.
 
 ## Contribute
 
-Open pull requests in the [Dezk repository on GitHub](https://github.com/dezk-ai/dezk/pulls), or join [GitHub Discussions](https://github.com/dezk-ai/dezk/discussions).
+Open pull requests in the [Dezk repository on GitHub](https://github.com/dezk-ai/dezk/pulls).
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the sign-off and review rules, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community expectations.
 
 ## Licence
