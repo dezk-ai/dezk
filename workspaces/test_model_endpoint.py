@@ -1,6 +1,8 @@
 """ADR 0076: a registered model endpoint's closed shape, the worker built from it, and the Test probe."""
+import ast
 import base64
 import json
+import re
 import socket
 import threading
 import time
@@ -1108,8 +1110,88 @@ class RegistryTestActionTests(TestCase):
         self.assertEqual((path, authorization), ('/v1/audio/speech', 'Bearer sk-speech-company'))
         self.assertEqual(json.loads(body), {'model': 'whisper-1', 'input': parts[0], 'voice': 'nova', 'response_format': 'mp3'})
         self.assertEqual(custody.requests[-1]['reason'], 'speech.speak')
-        # ElevenLabs and Deepgram TTS dialects + curated voice choice/label helpers.
-        from .speech_output import DEEPGRAM_API_BASE, ELEVENLABS_API_BASE, preview_text, voice_choices_for
+        # ElevenLabs and Deepgram TTS dialects + curated voice choice/label helpers + frontend catalog parity.
+        from .speech_output import (DEEPGRAM_API_BASE, DEEPGRAM_AURA1_VOICES, DEEPGRAM_AURA2_VOICES,
+                                    ELEVENLABS_API_BASE, ELEVENLABS_VOICES, OPENAI_LEGACY_VOICES,
+                                    OPENAI_MINI_TTS_VOICES, preview_text, voice_choices_for)
+        templates_src = (Path(__file__).resolve().parents[1] / 'frontend/src/voice-templates.ts').read_text(encoding='utf-8')
+        ts_str = r'''(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")'''
+
+        def _ts_array(name):
+            head = re.search(rf'\bexport\s+const\s+{name}\b', templates_src)
+            self.assertIsNotNone(head, f'Missing {name} in frontend/src/voice-templates.ts')
+            i, n, quote, depth, seen_eq, start, out = head.end(), len(templates_src), None, 0, False, -1, []
+            while i < n:
+                ch = templates_src[i]
+                if quote:
+                    if start >= 0:
+                        out.append(ch)
+                    if ch == '\\' and i + 1 < n:
+                        if start >= 0:
+                            out.append(templates_src[i + 1])
+                        i += 2
+                        continue
+                    if ch == quote:
+                        quote = None
+                elif templates_src[i:i + 2] == '//':
+                    if start >= 0:
+                        out.append(' ')
+                    nl = templates_src.find('\n', i)
+                    i = n if nl < 0 else nl + 1
+                    continue
+                elif templates_src[i:i + 2] == '/*':
+                    if start >= 0:
+                        out.append(' ')
+                    end = templates_src.find('*/', i + 2)
+                    i = n if end < 0 else end + 2
+                    continue
+                elif ch in ("'", '"'):
+                    quote = ch
+                    if start >= 0:
+                        out.append(ch)
+                elif start < 0:
+                    if ch in '{[(':
+                        if seen_eq and ch == '[' and depth == 0:
+                            start, depth = i, 1
+                        else:
+                            depth += 1
+                    elif ch in '}])':
+                        depth -= 1
+                    elif ch == '=' and depth == 0:
+                        seen_eq = True
+                else:
+                    if ch == '[':
+                        depth += 1
+                    elif ch == ']':
+                        depth -= 1
+                        if depth == 0:
+                            return ''.join(out)
+                    out.append(ch)
+                i += 1
+            self.fail(f'Unterminated array for {name} in frontend/src/voice-templates.ts')
+
+        def _ts_pairs(name):
+            block = _ts_array(name)
+            obj_re = re.compile(r'''\{((?:[^}'"]|''' + ts_str + r''')*)\}''')
+            entries = []
+            for match in obj_re.finditer(block):
+                fields = {k: ast.literal_eval(v) for k, v in re.findall(rf'\b(id|label)\s*:\s*({ts_str})', match.group(1))}
+                self.assertEqual(set(fields), {'id', 'label'}, f'Malformed voice entry in {name}: {match.group(0)}')
+                entries.append((fields['id'], fields['label']))
+            self.assertTrue(entries, f'Empty {name} in frontend/src/voice-templates.ts')
+            self.assertEqual(obj_re.sub('', block).strip(', \n\r\t'), '', f'Unparsed entry in {name}')
+            return tuple(entries)
+
+        for name, py_voices in (('OPENAI_LEGACY_VOICES', OPENAI_LEGACY_VOICES),
+                                ('OPENAI_MINI_TTS_VOICES', OPENAI_MINI_TTS_VOICES)):
+            self.assertEqual(py_voices, tuple(ast.literal_eval(s) for s in re.findall(ts_str, _ts_array(name))), name)
+        for name, py_voices in (('ELEVENLABS_VOICES', ELEVENLABS_VOICES),
+                                ('DEEPGRAM_AURA2_VOICES', DEEPGRAM_AURA2_VOICES),
+                                ('DEEPGRAM_AURA1_VOICES', DEEPGRAM_AURA1_VOICES)):
+            self.assertEqual(py_voices, _ts_pairs(name), name)
+        ts_urls = {ast.literal_eval(m.group(1)) for m in re.finditer(rf'\burl\s*:\s*({ts_str})', templates_src)}
+        for base in (ELEVENLABS_API_BASE, DEEPGRAM_API_BASE):
+            self.assertIn(base, ts_urls)
         self.assertIn('EXAVITQu4vr4xnSDxMaL', voice_choices_for('openai', 'eleven_flash_v2_5', base_url=ELEVENLABS_API_BASE))
         self.assertIn('aura-2-thalia-en', voice_choices_for('openai', 'aura-2', base_url=DEEPGRAM_API_BASE))
         self.assertIn('aura-asteria-en', voice_choices_for('openai', 'aura-1', base_url=DEEPGRAM_API_BASE))
