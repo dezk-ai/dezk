@@ -1931,6 +1931,15 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             self.assertEqual(response.headers['Retry-After'], '1')
             self.assertEqual(response.headers['Cache-Control'], 'no-store')
             self.assertEqual(await response.read(), b'503: Service Unavailable')
+        # A value that is not an identifier names no conversation: the same 404
+        # as a missing one, without a readiness probe, even while publication is pending.
+        probes.clear()
+        for action, extra in (('history', {}), ('history_page', {'before': None, 'limit': 50})):
+            for conversation in ('abc', '', missing + "' AND '1'='1", '../../etc/passwd', 'a' * 300):
+                response = await self.post(action, {'conversation': conversation, **extra})
+                self.assertEqual(response.status, 404, (action, conversation))
+                self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        self.assertNotIn('changes', probes)
         pending = False
         probes.clear()
         self.assertEqual((await self.post(
