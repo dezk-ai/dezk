@@ -58,7 +58,10 @@ function handleWakeReady(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type:
   state.owwReady = msg.owwReady === true;
   state.heyDezkReady = msg.heyDezkReady === true;
   state.asrReady = msg.asrReady ?? true;
-  ctx.syncWakeConfig(true);
+  if (!ctx.syncWakeConfig(true)) {
+    state.wakeReady = false;
+    return;
+  }
   if (!state.closed && state.wakeReady) {
     state.activeWorker?.worker.postMessage({type: 'wake-mode', active: true});
     options.onReady?.(true);

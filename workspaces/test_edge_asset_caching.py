@@ -75,6 +75,7 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         upstream.router.add_get(f'/web-assets/{RELEASE}/tenancy/chat-assets/chat-DNRZmPLR.js', large_asset)
         upstream.router.add_get(f'/web-assets/{RELEASE}/other.bin', large_asset)
         upstream.router.add_get('/static/tenancy/chat-assets/chat-DNRZmPLR.js', uncached_static_asset)
+        upstream.router.add_get('/static/tenancy/chat-assets/chat-settings.js', uncached_static_asset)
         upstream.router.add_get('/static/tenancy/chat-assets/vad/silero_vad_v5.onnx', uncached_static_asset)
         upstream.router.add_get('/static/tenancy/other.js', uncached_static_asset)
         upstream.router.add_get('/', page)
@@ -176,6 +177,11 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         self.assertEqual((static_other.status, static_other.headers['Cache-Control'],
                           static_other.headers.get('Content-Encoding')),
                          (200, UNCACHED, None))
+        unhashed_chat = await self.client.get('/static/tenancy/chat-assets/chat-settings.js',
+                                              headers={'Accept-Encoding': 'gzip'})
+        self.assertEqual((unhashed_chat.status, unhashed_chat.headers['Cache-Control'],
+                          unhashed_chat.headers.get('Content-Encoding')),
+                         (200, UNCACHED, 'gzip'))
 
     async def test_only_the_mcp_endpoint_receives_a_bearer_key(self):
         headers = {'Authorization': 'Bearer apak_example', 'Content-Type': 'application/json'}

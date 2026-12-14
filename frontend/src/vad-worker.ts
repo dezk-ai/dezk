@@ -170,6 +170,16 @@ function decodeMoonshineTokens(ids: number[], vocab: string[]): string {
   return utf8Decoder.decode(new Uint8Array(bytes)).trim();
 }
 
+try {
+  self.caches?.delete('dezk-vad-models-v1').catch(() => {});
+} catch { /* ignore restricted storage contexts */ }
+
+function assetVersionQuery(): string {
+  const href = typeof self !== 'undefined' && self.location ? self.location.href : '';
+  const match = /\/worker-([A-Za-z0-9_-]+)\.js(?:[?#]|$)/.exec(href);
+  return match ? `?v=${match[1]}` : '';
+}
+
 async function initWakeModels(
   baseUrl: string,
   activate = false,
@@ -190,11 +200,12 @@ async function initWakeModels(
   const fetchTimeout = setTimeout(() => controller.abort(), 30000);
   try {
     const prefix = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
+    const ver = assetVersionQuery();
     ort.env.wasm.numThreads = 1;
     ort.env.wasm.proxy = false;
     ort.env.wasm.wasmPaths = {
-      mjs: prefix + 'ort-wasm-simd-threaded.mjs',
-      wasm: prefix + 'ort-wasm-simd-threaded.wasm',
+      mjs: prefix + 'ort-wasm-simd-threaded.mjs' + ver,
+      wasm: prefix + 'ort-wasm-simd-threaded.wasm' + ver,
     };
     const opts: ort.InferenceSession.SessionOptions = {
       executionProviders: ['wasm'],
@@ -210,8 +221,8 @@ async function initWakeModels(
         let nextEmb: ort.InferenceSession | null = null;
         try {
           const [melRes, embRes] = await Promise.all([
-            fetch(prefix + 'melspectrogram.onnx', {credentials: 'same-origin', signal: controller.signal}),
-            fetch(prefix + 'embedding_model.onnx', {credentials: 'same-origin', signal: controller.signal}),
+            fetch(prefix + 'melspectrogram.onnx' + ver, {credentials: 'same-origin', signal: controller.signal}),
+            fetch(prefix + 'embedding_model.onnx' + ver, {credentials: 'same-origin', signal: controller.signal}),
           ]);
           if (melRes.ok && embRes.ok) {
             const [melBytes, embBytes] = await Promise.all([melRes.arrayBuffer(), embRes.arrayBuffer()]);
@@ -230,7 +241,7 @@ async function initWakeModels(
       if (loadHeyDezk && owwMel && owwEmb && !owwHeyDezk) {
         let nextClf: ort.InferenceSession | null = null;
         try {
-          const clfRes = await fetch(prefix + 'hey_dezk.onnx', {credentials: 'same-origin', signal: controller.signal});
+          const clfRes = await fetch(prefix + 'hey_dezk.onnx' + ver, {credentials: 'same-origin', signal: controller.signal});
           if (clfRes.ok) {
             const clfBytes = await clfRes.arrayBuffer();
             nextClf = await ort.InferenceSession.create(new Uint8Array(clfBytes), opts);
@@ -248,9 +259,9 @@ async function initWakeModels(
       let nextDec: ort.InferenceSession | null = null;
       try {
         const [encRes, decRes, vocRes] = await Promise.all([
-          fetch(prefix + 'moonshine-tiny-encoder-int8.onnx', {credentials: 'same-origin', signal: controller.signal}),
-          fetch(prefix + 'moonshine-tiny-decoder-int8.onnx', {credentials: 'same-origin', signal: controller.signal}),
-          fetch(prefix + 'moonshine-vocab.json', {credentials: 'same-origin', signal: controller.signal}),
+          fetch(prefix + 'moonshine-tiny-encoder-int8.onnx' + ver, {credentials: 'same-origin', signal: controller.signal}),
+          fetch(prefix + 'moonshine-tiny-decoder-int8.onnx' + ver, {credentials: 'same-origin', signal: controller.signal}),
+          fetch(prefix + 'moonshine-vocab.json' + ver, {credentials: 'same-origin', signal: controller.signal}),
         ]);
         if (!encRes.ok || !decRes.ok || !vocRes.ok) return;
         const [encBytes, decBytes, vocabJson] = await Promise.all([
@@ -771,13 +782,14 @@ async function initSession(baseUrl: string) {
   const fetchTimeout = setTimeout(() => controller.abort(), 12000);
   try {
     const prefix = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
+    const ver = assetVersionQuery();
     ort.env.wasm.numThreads = 1;
     ort.env.wasm.proxy = false;
     ort.env.wasm.wasmPaths = {
-      mjs: prefix + 'ort-wasm-simd-threaded.mjs',
-      wasm: prefix + 'ort-wasm-simd-threaded.wasm',
+      mjs: prefix + 'ort-wasm-simd-threaded.mjs' + ver,
+      wasm: prefix + 'ort-wasm-simd-threaded.wasm' + ver,
     };
-    const response = await fetch(prefix + 'silero_vad_v5.onnx', {credentials: 'same-origin', signal: controller.signal});
+    const response = await fetch(prefix + 'silero_vad_v5.onnx' + ver, {credentials: 'same-origin', signal: controller.signal});
     if (!response.ok) throw new Error(`Model HTTP ${response.status}`);
     const modelBytes = new Uint8Array(await response.arrayBuffer());
     session = await ort.InferenceSession.create(modelBytes, {
