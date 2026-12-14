@@ -1,0 +1,306 @@
+/* Read-aloud queue, streaming turn tracker, playback orchestration, and page lifecycle listeners. */
+import {setReadingDucked} from '../voice-aec';
+import {setWakeTemplatesOwner} from '../wake-templates';
+import {cancelBrowserSpeech, playBrowserReply, playBrowserStream, primeBrowserSpeech} from './browser-player';
+import {playProvider, playProviderStream, primeProviderAudio, setProviderPlaybackRate, stopAudio} from './provider-player';
+import {
+  autoRead,
+  changed,
+  chosenVoice,
+  numericChoice,
+  preferences,
+  RATES,
+  readAloudOffered,
+  readAloudState,
+  replyRead,
+  savePreferences,
+  synth,
+  type BrowserVoices,
+} from './store';
+import {hasRunningTool, replyText, speechText, streamParts, type Reply, type SpokenTurn, type StreamReply} from './text';
+
+const RUNNING_STATES = ['queued', 'admitted', 'canceling'];
+
+function afterAutomatic(auto: boolean) {
+  if (auto && readAloudState.speaking === null && !readAloudState.queue.length && !readAloudState.held) replyRead();
+}
+
+function afterPlayback(auto: boolean) {
+  nextReply();
+  afterAutomatic(auto);
+}
+
+function cancelSpeech() {
+  readAloudState.automatic = null;
+  readAloudState.activeStream = null;
+  readAloudState.wakeStream = null;
+  readAloudState.startedAt = 0;
+  readAloudState.generation++;
+  setReadingDucked(false, true);
+  stopAudio();
+  cancelBrowserSpeech();
+  if (readAloudState.speaking !== null) { readAloudState.speaking = null; changed(); }
+}
+
+function playStream(entry: StreamReply) {
+  cancelSpeech();
+  if (readAloudState.problem) { readAloudState.problem = null; changed(); }
+  if (readAloudState.provider) {
+    const mine = readAloudState.generation;
+    readAloudState.speaking = entry.key; readAloudState.activeStream = entry; changed();
+    playProviderStream(entry, mine, afterPlayback);
+    return;
+  }
+  const voice = chosenVoice();
+  if (!synth || !voice) {
+    if (entry.final) { readAloudState.streams.delete(entry.key); afterPlayback(true); }
+    return;
+  }
+  const mine = ++readAloudState.generation;
+  readAloudState.speaking = entry.key; readAloudState.activeStream = entry;
+  readAloudState.startedAt = Date.now(); changed();
+  playBrowserStream(entry, mine, afterPlayback);
+}
+
+function play(reply: Reply, auto: boolean) {
+  cancelSpeech();
+  if (readAloudState.problem) { readAloudState.problem = null; changed(); }
+  if (readAloudState.provider) {
+    if (!speechText(reply.text)) { if (auto) afterPlayback(auto); return; }
+    const mine = readAloudState.generation;
+    readAloudState.speaking = reply.key; readAloudState.automatic = auto ? reply : null; changed();
+    playProvider(reply, auto, mine, afterPlayback);
+    return;
+  }
+  playBrowserReply(reply, auto, afterPlayback);
+}
+
+/* The next automatic reply, when nothing is spoken, the microphone is off and the page is in front (iOS stops speech
+ * while it is hidden). */
+function nextReply() {
+  if (readAloudState.held || readAloudState.speaking !== null || (typeof document !== 'undefined' && document.hidden)) return;
+  if (!autoRead()) { readAloudState.queue = []; return; }
+  const reply = readAloudState.queue.shift();
+  if (reply) { play(reply, true); return; }
+  for (const entry of readAloudState.streams.values()) {
+    if (entry.suppressed) continue;
+    const ready = streamParts(entry).length;
+    if (ready > entry.nextPart) { playStream(entry); return; }
+    if (entry.final) {
+      readAloudState.streams.delete(entry.key);
+      if (readAloudState.voiceOn && !readAloudState.queue.length && !readAloudState.held) replyRead();
+    }
+  }
+}
+
+export function setReadRate(rate: number) {
+  const next = numericChoice(rate, RATES, 1);
+  savePreferences({rate: next});
+  setProviderPlaybackRate(next);
+}
+
+export function setAutoRead(on: boolean) {
+  savePreferences({auto: on});
+  if (on) {
+    if (readAloudState.voiceOn && !readAloudState.modeReads) { readAloudState.modeReads = true; changed(); }
+    primeSpeech();
+  } else {
+    const wasSpeaking = readAloudState.speaking !== null;
+    if (readAloudState.modeReads) { readAloudState.modeReads = false; changed(); }
+    stopReading(false);
+    // Voice mode stays on with read-back off: the microphone listens now instead of after the cut reading.
+    if (readAloudState.voiceOn && wasSpeaking) replyRead();
+  }
+}
+
+export function setReadAloudCompany(value: BrowserVoices | undefined, member: string, providerVoice = false,
+  voiceName = '', voiceChoices: readonly string[] = []) {
+  const next = value === 'local_only' || value === 'local_and_online' ? value : 'off';
+  const nextName = providerVoice && typeof voiceName === 'string' ? voiceName.trim() : '';
+  const nextChoices = providerVoice && Array.isArray(voiceChoices)
+    ? voiceChoices.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+    : [];
+  const sameChoices = nextChoices.length === readAloudState.companyVoiceChoices.length
+    && nextChoices.every((item, idx) => item === readAloudState.companyVoiceChoices[idx]);
+  if (next === readAloudState.policy && member === readAloudState.owner && providerVoice === readAloudState.provider
+      && nextName === readAloudState.companyVoiceName && sameChoices) return;
+  if (providerVoice !== readAloudState.provider) stopReading();
+  readAloudState.policy = next; readAloudState.owner = member; readAloudState.provider = providerVoice;
+  readAloudState.companyVoiceName = nextName; readAloudState.companyVoiceChoices = nextChoices;
+  setWakeTemplatesOwner(member);
+  if (!readAloudOffered()) stopReading();
+  changed();
+}
+
+export function syncReadAloudCompany(value: BrowserVoices | undefined, providerVoice = false,
+  voiceName = '', voiceChoices: readonly string[] = []) {
+  setReadAloudCompany(value, readAloudState.owner, providerVoice, voiceName, voiceChoices);
+}
+
+export function setModeReading(on: boolean) {
+  if (readAloudState.voiceOn === on && readAloudState.modeReads === on) return;
+  readAloudState.voiceOn = on; readAloudState.modeReads = on;
+  if (!on && preferences().auto !== true) stopReading();
+  changed();
+}
+
+/* Stop: the reply that is spoken now and every automatic reply that waits. */
+export function stopReading(byMember = false, suppressRunning = false) {
+  if (suppressRunning) {
+    for (const key of readAloudState.running) readAloudState.suppressedRuns.add(key);
+  }
+  for (const [key, entry] of Array.from(readAloudState.streams.entries())) {
+    if (entry.final) readAloudState.streams.delete(key);
+    else if (suppressRunning || readAloudState.activeStream === entry || entry.nextPart > 0) entry.suppressed = true;
+  }
+  readAloudState.queue = [];
+  cancelSpeech();
+  // The member's Stop reading in voice mode: the microphone listens now, instead of after a reading that ended.
+  if (byMember && readAloudState.voiceOn) replyRead();
+}
+
+/* The member's Listen: this reply now, in place of any automatic reading. */
+export function speak(markdown: string, key: string, conversation = '') {
+  readAloudState.queue = [];
+  if (readAloudState.held) return;
+  play({text: markdown, key, conversation}, false);
+}
+
+/* Re-read the latest completed reply in the open conversation, for `/voice replay`. */
+export function replayLastReply(): boolean {
+  if (!readAloudOffered() || !readAloudState.latestReply || !speechText(readAloudState.latestReply.text)) return false;
+  primeSpeech();
+  speak(readAloudState.latestReply.text, readAloudState.latestReply.key, readAloudState.latestReply.conversation);
+  return true;
+}
+
+export function holdReading(on: boolean) {
+  if (readAloudState.held === on) return;
+  readAloudState.held = on;
+  if (on) { const cut = readAloudState.automatic; cancelSpeech(); if (cut) readAloudState.queue.unshift(cut); }
+  else nextReply();
+}
+
+/* A phone speaks only after a tap on the page, also for a reply that arrives later: an empty utterance in the tap
+ * lets the next reply be spoken. */
+export function primeSpeech() {
+  if (readAloudState.provider) { primeProviderAudio(); return; }
+  primeBrowserSpeech();
+}
+
+/* A reply that completed in the open conversation; with Auto-read on, it is spoken after the replies that completed
+ * before it. */
+export function readCompleted(markdown: string, key: string, conversation = '') {
+  if (!autoRead()) { if (readAloudState.voiceOn) replyRead(); return; }
+  readAloudState.queue.push({text: markdown, key, conversation});
+  nextReply();
+}
+
+export function forgetRunningReplies() {
+  if (readAloudState.activeStream) cancelSpeech();
+  readAloudState.running.clear();
+  readAloudState.suppressedRuns.clear();
+  readAloudState.streams.clear();
+  readAloudState.followed = '';
+  readAloudState.queue = [];
+  readAloudState.latestReply = null;
+}
+
+/* Speaks each reply as settled sentences stream in while its conversation is open, and flushes any remaining words
+ * when it completes; replies already complete when the conversation opened are not spoken automatically. */
+export function followTurns(conversation: string, turns: SpokenTurn[]) {
+  if (conversation !== readAloudState.followed) {
+    if (readAloudState.activeStream && readAloudState.activeStream.conversation !== conversation) cancelSpeech();
+    readAloudState.running.clear(); readAloudState.suppressedRuns.clear(); readAloudState.streams.clear();
+    readAloudState.queue = []; readAloudState.latestReply = null; readAloudState.followed = conversation;
+  }
+  let newest: Reply | null = null;
+  for (const turn of turns) {
+    if (RUNNING_STATES.includes(turn.state || '') && turn.outcome === 'incomplete') {
+      readAloudState.running.add(turn.message);
+      if (readAloudState.suppressedRuns.has(turn.message) || !autoRead()) continue;
+      const aside = turn.set_aside && turn.set_aside <= turn.chunks.length ? turn.set_aside : 0;
+      const markdown = turn.chunks.slice(aside).join('');
+      const toolRunning = hasRunningTool(turn);
+      let entry = readAloudState.streams.get(turn.message);
+      if (!entry) {
+        entry = {key: turn.message, conversation, markdown, aside, final: false, toolRunning, nextPart: 0, suppressed: false};
+        readAloudState.streams.set(turn.message, entry);
+      } else {
+        if (aside !== entry.aside) {
+          if (readAloudState.activeStream === entry) cancelSpeech();
+          entry.nextPart = 0;
+        }
+        entry.markdown = markdown;
+        entry.aside = aside;
+        entry.toolRunning = toolRunning;
+      }
+      if (entry.suppressed) continue;
+      const ready = streamParts(entry).length;
+      if (readAloudState.activeStream === entry) {
+        readAloudState.wakeStream?.();
+      } else if (ready > entry.nextPart && readAloudState.speaking === null && !readAloudState.held
+          && !(typeof document !== 'undefined' && document.hidden)) {
+        playStream(entry);
+      }
+      continue;
+    }
+    const completedText = replyText(turn);
+    if (completedText && speechText(completedText)) newest = {text: completedText, key: turn.message, conversation};
+    if (!readAloudState.running.delete(turn.message)) continue;
+    const entry = readAloudState.streams.get(turn.message);
+    if (readAloudState.suppressedRuns.delete(turn.message) || entry?.suppressed) {
+      readAloudState.streams.delete(turn.message);
+      continue;
+    }
+    if (completedText && autoRead()) {
+      const aside = turn.set_aside && turn.set_aside < turn.chunks.length ? turn.set_aside : 0;
+      const startedStreaming = !!entry && (entry.nextPart > 0 || readAloudState.activeStream === entry);
+      if (startedStreaming && aside === entry.aside) {
+        entry.markdown = completedText;
+        entry.toolRunning = false;
+        entry.final = true;
+        if (readAloudState.activeStream === entry) {
+          readAloudState.wakeStream?.();
+        } else {
+          const ready = streamParts(entry).length;
+          if (ready > entry.nextPart) nextReply();
+          else {
+            readAloudState.streams.delete(turn.message);
+            if (readAloudState.voiceOn && readAloudState.speaking === null && !readAloudState.queue.length && !readAloudState.held) replyRead();
+          }
+        }
+      } else {
+        if (entry && readAloudState.activeStream === entry) cancelSpeech();
+        readAloudState.streams.delete(turn.message);
+        readCompleted(completedText, turn.message, conversation);
+      }
+    } else {
+      const wasActive = !!entry && readAloudState.activeStream === entry;
+      if (entry) {
+        entry.markdown = '';
+        entry.toolRunning = false;
+        entry.final = true;
+        if (wasActive) readAloudState.wakeStream?.();
+        else readAloudState.streams.delete(turn.message);
+      }
+      if (!wasActive && readAloudState.voiceOn && readAloudState.speaking === null && !readAloudState.queue.length && !readAloudState.held) replyRead();
+    }
+  }
+  if (newest) readAloudState.latestReply = newest;
+}
+
+if (typeof document !== 'undefined') {
+  synth?.addEventListener?.('voiceschanged', changed);
+  document.addEventListener('visibilitychange', () => {
+    // A hidden page cuts the automatic reply, which starts again from its beginning when the page is in front.
+    if (document.hidden) {
+      const cut = readAloudState.automatic;
+      cancelSpeech();
+      if (cut) readAloudState.queue.unshift(cut);
+      return;
+    }
+    nextReply();
+  });
+  window.addEventListener('pagehide', () => stopReading());
+}
