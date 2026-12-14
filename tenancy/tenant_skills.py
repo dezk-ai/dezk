@@ -263,12 +263,17 @@ def _transition(member, skill_id, before, after, reason):
     return record
 
 
-def published_for_subject(member):
-    """Only the member's current eligible published tenant revisions."""
+def published_for_subject(member, files=True):
+    """Only the member's current eligible published tenant revisions.
+
+    With files=False the rows leave out their file contents; a row loads them only when it is read.
+    """
     from .connector_endpoints import active_team_ids
     if member is None or member.status != member.Status.ACTIVE:
         return []
     teams = set(active_team_ids(member))
-    return [row for row in TenantSkillRevision.objects.filter(
+    rows = TenantSkillRevision.objects.filter(
         organization_id=member.organization_id, state=TenantSkillRevision.State.PUBLISHED).order_by('name', '-revision')
-        if row.audience == everyone_audience() or teams.intersection(row.audience)]
+    if not files:
+        rows = rows.defer('files')
+    return [row for row in rows if row.audience == everyone_audience() or teams.intersection(row.audience)]

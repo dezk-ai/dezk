@@ -125,7 +125,9 @@ def hub(request):
     visible_platform = PlatformSkill.objects.filter(
         state__in=(PlatformSkill.State.PUBLISHED, *read_only)).exclude(name__in=ASSISTANT_ONLY_SKILLS)
     platform_count = visible_platform.values('name').distinct().count()
-    company_count = len(published_for_subject(member))
+    # A revision holds its whole bundle, and a company can hold thousands of revisions. The lists never show file
+    # contents, so they defer them; only the one detail row loads its files.
+    company_count = len(published_for_subject(member, files=False))
     if scope == 'platform':
         # A tenant session cannot enumerate candidate or retired entries.
         found = visible_platform
@@ -137,8 +139,8 @@ def hub(request):
         if detail_id:
             detail = found.filter(pk=detail_id).first() if _is_uuid(detail_id) else None
     elif scope == 'company':
-        found = (list(TenantSkillRevision.objects.filter(organization_id=member.organization_id)
-                        .order_by('name', '-revision')) if manage else published_for_subject(member))
+        found = (list(TenantSkillRevision.objects.filter(organization_id=member.organization_id).defer('files')
+                        .order_by('name', '-revision')) if manage else published_for_subject(member, files=False))
         if query:
             lowered = query.casefold()
             found = [row for row in found if lowered in row.name.casefold() or lowered in row.description.casefold()]
@@ -194,7 +196,7 @@ def catalog_json(request):
     states = (PlatformSkill.State.PUBLISHED, *(part.STATES if part is not None else ()))
     platform = PlatformSkill.objects.filter(state__in=states).exclude(
         name__in=ASSISTANT_ONLY_SKILLS).order_by('name', '-revision')
-    for scope, found in (('company', published_for_subject(member)), ('platform', platform)):
+    for scope, found in (('company', published_for_subject(member, files=False)), ('platform', platform)):
         for row in found:
             if (scope, row.name) in seen or names and row.name not in names or query \
                     and query not in row.name.casefold() and query not in row.description.casefold():
@@ -226,7 +228,7 @@ def skill_text(request):
         rows = PlatformSkill.objects.filter(name=name, state__in=(
             PlatformSkill.State.PUBLISHED, *read_only_states())).exclude(name__in=ASSISTANT_ONLY_SKILLS)
     elif scope == 'company':
-        rows = [row for row in published_for_subject(member) if row.name == name]
+        rows = [row for row in published_for_subject(member, files=False) if row.name == name]
     else:
         raise Http404
     row = max(rows, key=lambda item: item.revision, default=None)
