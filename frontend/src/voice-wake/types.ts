@@ -150,6 +150,7 @@ export type WakeMonitorState = {
 export type WakeMonitorContext = {
   state: WakeMonitorState;
   options: WakeOptions;
+  armWakeLoad(workerHandle: WorkerHandle, timeoutReason: string, resetProgress?: boolean): void;
   syncWakeConfig(force?: boolean): boolean;
   requestWakeCheck(wasPause: boolean): void;
   requestCapturePreview(forPause: boolean, now: number): void;

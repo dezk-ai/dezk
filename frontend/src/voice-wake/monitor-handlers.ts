@@ -14,7 +14,6 @@ import {
   OWW_POST_WAKE_PRE_FRAMES,
   PAUSE_CHECK_MS,
   SPEECH_PROB,
-  WAKE_INIT_TIMEOUT_MS,
   type WakeMonitorContext,
 } from './types';
 
@@ -37,21 +36,17 @@ function startCaptureTickTimer(ctx: WakeMonitorContext): void {
 function handleWakeReady(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type: 'wake-ready'}>): void {
   const {state, options} = ctx;
   if (state.wakeInitTimer) { clearTimeout(state.wakeInitTimer); state.wakeInitTimer = 0; }
-  if (state.activeWorker) state.activeWorker.onProgress = null;
   if (!msg.ok) {
     if (!state.asrFallbackRequested && state.activeWorker && !state.closed) {
       state.asrFallbackRequested = true;
-      state.wakeInitTimer = window.setTimeout(() => {
-        if (!state.closed && !state.wakeReady) {
-          ctx.endWithReason('Wake-word standby timed out loading its local model.', true);
-        }
-      }, WAKE_INIT_TIMEOUT_MS);
+      ctx.armWakeLoad(state.activeWorker, 'Wake-word standby timed out loading its local model.', true);
       state.activeWorker.worker.postMessage({
         type: 'wake-init', baseUrl: vadDirUrl(), fileHashes: vadFileHashes(), activate: true,
         needOww: false, needHeyDezk: false, needAsr: true,
       });
       return;
     }
+    if (state.activeWorker) state.activeWorker.onProgress = null;
     options.onReady?.(false);
     ctx.endWithReason('Wake-word standby could not load its local model. Try again, or use /voice.', true);
     return;
@@ -64,6 +59,7 @@ function handleWakeReady(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type:
     state.wakeReady = false;
     return;
   }
+  if (state.activeWorker) state.activeWorker.onProgress = null;
   if (!state.closed && state.wakeReady) {
     state.activeWorker?.worker.postMessage({type: 'wake-mode', active: true});
     options.onReady?.(true);
@@ -195,7 +191,7 @@ function handleWav(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type: 'wav'
   state.capturing = false;
   state.finishing = false;
   if (state.activeWorker) {
-    state.activeWorker.onMessage = state.activeWorker.onFatal = null;
+    state.activeWorker.onMessage = state.activeWorker.onProgress = state.activeWorker.onFatal = null;
     state.activeWorker = null;
   }
   const blob = new Blob([msg.buffer], {type: 'audio/wav'});
