@@ -75,7 +75,7 @@ import {mountSessionWarning} from './session-warning';
 import {setPagesAllowed} from './page-preview';
 import {startComputerAfterSignIn} from './computer-state';
 import {rememberSignIn} from './last-sign-in';
-import type {AccountIdentityProps, AccountPage, AccountPageEntry, AccountPageProps, ApprovalListData, Bootstrap,
+import type {AccountIdentityProps, AccountPage, AccountPageEntry, ApprovalListData, Bootstrap,
   FontStyle, ModelSelectionDetail, MovedSection, PeoplePanelProps, SettingsTabData, SettingsTabProps, ShellDrawer,
   ShellRail, ShellStart, TextSize, Theme} from './app-types';
 export type {AccountIdentityProps, AccountPageEntry, AccountPageProps, ApprovalListData, Bootstrap, MovedSection,
@@ -798,7 +798,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     const root = drawer === 'activity' ? document.getElementById('activity-view') : null;
     if (!root) return;
     const view = mountActivityView(root, readActivity, (onData, signal) => {
-      const stream = (window as any).platformActivityStream;
+      const stream = window.platformActivityStream;
       if (!stream) return Promise.reject(new Error('Chat access is unavailable.'));
       return stream(onData, signal);
     });
@@ -834,7 +834,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     const byId = (id: string) => document.getElementById(id);
     const views: {clear?: () => void}[] = [];
     const recovery = byId('session-recovery-view');
-    if (recovery) (window as any).platformSessionRecovery = mountSessionRecovery(recovery, options.loginUrl);
+    if (recovery) window.platformSessionRecovery = mountSessionRecovery(recovery, options.loginUrl);
     // Warn before an idle sign-out and before the maximum session length.
     const warning = byId('session-warning-view');
     if (warning) views.push(mountSessionWarning(warning));
@@ -884,7 +884,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
       expandScreen: on => setExpanded(on),
     });
     if (snapshots.connections && byId('connections-view')) {
-      const view = mountConnections(byId('connections-view')!, snapshots.connections, csrf);
+      const view = mountConnections(byId('connections-view')!, snapshots.connections as Parameters<typeof mountConnections>[1], csrf);
       // Closing the drawer discards partially entered credentials, never stores them.
       const connectors = byId('connectors')!;
       const observer = new MutationObserver(() => { if (connectors.hidden) view.reset(); else void view.refresh(); });
@@ -896,10 +896,12 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     // docs/editions.md (amendment of 2026-11-26): an extension's Company page (slot shell.drawer) mounts its own view.
     for (const item of drawers) if (byId(`${item.id}-view`)) views.push(item.mount(byId(`${item.id}-view`)!, shell));
     if (snapshots.company && byId('company-overview-view'))
-      views.push(mountCompany(byId('company-overview-view')!, byId('company-people-view'), snapshots.company, csrf));
+      views.push(mountCompany(byId('company-overview-view')!, byId('company-people-view'), snapshots.company as Parameters<typeof mountCompany>[2], csrf));
     if (snapshots.models && byId('model-setup-view')) {
-      const unavailable = shell.model_selection_available === false, chosen = !!snapshots.models.selected;
-      views.push(mountModelsPage(byId('model-setup-view')!, {models: snapshots.models, setup: snapshots.model_setup,
+      const models = snapshots.models as Parameters<typeof mountModelsPage>[1]['models'];
+      const setup = snapshots.model_setup as Parameters<typeof mountModelsPage>[1]['setup'];
+      const unavailable = shell.model_selection_available === false, chosen = !!models.selected;
+      views.push(mountModelsPage(byId('model-setup-view')!, {models, setup,
         savedStatus: {text: shell.models_current_label || 'No model selected', tone: unavailable || !chosen ? 'warn' : 'ok'},
         saved: <section className="model-current" aria-label="Saved company default">
           <p className="muted">Choose the fallback model for {organization}. Groups can set another default. Members with a choice can select another allowed model for each agent.</p>
@@ -909,17 +911,17 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
           {unavailable && <p id="model-selection-unavailable" className="model-choice-warning" role="status">The saved company default is unavailable. Choose an available model for agents that follow this default.</p>}
           {shell.model_selection_detail && <ModelSelectionDetails detail={shell.model_selection_detail}/>}</section>}, csrf));
     }
-    const islands: [string, string, (root: HTMLElement, data: any, csrf: string) => {clear?: () => void}][] = [
-      ['connector_catalog', 'connector-catalog-view', mountConnectorCatalog as any],
-      ['company_plugins', 'company-plugins-view', mountCompanyPlugins as any],
-      ['network', 'network-view', mountNetwork as any],
-      ['groups', 'company-groups-view', mountGroups as any],
-      ['security', 'company-security-view', mountSecurity as any],
-      ['activity', 'activity-settings-view', mountActivitySettings as any],
-      ['voice', 'voice-settings-view', mountVoiceSettings as any],
-    ];
-    for (const [name, id, mountIsland] of islands)
-      if (snapshots[name] && byId(id)) views.push(mountIsland(byId(id)!, snapshots[name], csrf));
+    const mountIsland = <T,>(name: string, id: string, mount: (root: HTMLElement, data: T, csrf: string) => {clear?: () => void}) => {
+      const root = byId(id), snapshot = snapshots[name];
+      if (snapshot && root) views.push(mount(root, snapshot as T, csrf));
+    };
+    mountIsland('connector_catalog', 'connector-catalog-view', mountConnectorCatalog);
+    mountIsland('company_plugins', 'company-plugins-view', mountCompanyPlugins);
+    mountIsland('network', 'network-view', mountNetwork);
+    mountIsland('groups', 'company-groups-view', mountGroups);
+    mountIsland('security', 'company-security-view', mountSecurity);
+    mountIsland('activity', 'activity-settings-view', mountActivitySettings);
+    mountIsland('voice', 'voice-settings-view', mountVoiceSettings);
     if (shell.admin_assistant && byId('assistant-rail') && byId('assistant-main'))
       views.push(mountAssistantShell({rail: byId('assistant-rail')!, main: byId('assistant-main')!, shell}));
     // ADR 0209 phase 2: the page relays the assistant bots' answered calls and shows their cards.
@@ -927,7 +929,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     for (const item of rails) if (byId(`${item.id}-rail`) && byId(`${item.id}-main`))
       views.push(item.mount({rail: byId(`${item.id}-rail`)!, main: byId(`${item.id}-main`)!}));
     if (snapshots.rooms && byId('room-rail') && byId('room-main') && byId('room-panel'))
-      views.push(mountRoomShell({rail: byId('room-rail')!, main: byId('room-main')!, panel: byId('room-panel')!}, snapshots.rooms, csrf));
+      views.push(mountRoomShell({rail: byId('room-rail')!, main: byId('room-main')!, panel: byId('room-panel')!}, snapshots.rooms as Parameters<typeof mountRoomShell>[1], csrf));
     let cleared = false;
     window.addEventListener('platform-signed-out', () => {
       if (cleared) return;

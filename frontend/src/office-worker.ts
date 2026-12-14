@@ -6,7 +6,7 @@
  * through its own allowlist and shows sheet cells as text. These are application guards; the
  * browser's worker and the page's rebuild are what keep file content out of the page. */
 import * as mammoth from 'mammoth';
-import {read, type CellObject, type WorkSheet} from 'xlsx';
+import {read, type CellObject, type ParsingOptions, type WorkSheet} from 'xlsx';
 import {checkPackage, CELL_TEXT_LIMIT, FILE_LIMIT, COLUMN_LIMIT, DOCUMENT_TEXT_LIMIT, ROW_LIMIT, SHEET_LIMIT,
   type Answer, type OfficeKind, type Parsed, type Sheet, type Verdict} from './office-limits';
 
@@ -27,7 +27,7 @@ async function docx(data: ArrayBuffer): Promise<Parsed> {
       if (!IMAGE_TYPES.has(type)) return {src: ''};
       return {src: `data:${type};base64,${await image.readAsBase64String()}`};
     }),
-  } as any);
+  });
   if (result.value.length > DOCUMENT_TEXT_LIMIT) throw new TooLarge();
   return {kind: 'docx', html: result.value};
 }
@@ -45,8 +45,11 @@ function range(ref: string | undefined) {
   return {rows: Number(match[4] ?? match[2]), columns: column(match[3] ?? match[1])};
 }
 
+type DenseWorkSheet = WorkSheet & {'!data'?: (CellObject[] | undefined)[]; '!fullref'?: string};
+
 function sheet(name: string, hidden: boolean, ws: WorkSheet | undefined): Sheet {
-  const data = ((ws as any)?.['!data'] ?? []) as (CellObject[] | undefined)[];
+  const dense = ws as DenseWorkSheet | undefined;
+  const data = dense?.['!data'] ?? [];
   const rows: string[][] = [];
   let width = 0, wide = 0;
   for (let r = 0; r < Math.min(data.length, ROW_LIMIT); r++) {
@@ -63,7 +66,7 @@ function sheet(name: string, hidden: boolean, ws: WorkSheet | undefined): Sheet 
     .slice(0, 10000)
     .map(m => [m.s.r, m.s.c, Math.min(m.e.r, ROW_LIMIT - 1), Math.min(m.e.c, COLUMN_LIMIT - 1)] as [number, number, number, number]);
   // SheetJS keeps the sheet's whole range in !fullref only when it stopped at the row limit.
-  const fullref = (ws as any)?.['!fullref'] as string | undefined;
+  const fullref = dense?.['!fullref'];
   return {name, hidden, rows, merges,
     totalRows: fullref ? Math.max(range(fullref).rows, rows.length) : rows.length, totalColumns: Math.max(width, wide)};
 }
@@ -72,8 +75,9 @@ function xlsx(data: ArrayBuffer): Parsed {
   const indices = Array.from({length: SHEET_LIMIT}, (_, i) => i);
   // No formulas, styles, HTML or macros are kept, and nothing is recalculated: each cell keeps
   // the value the file stored, shown with its number format.
-  const book = read(new Uint8Array(data), {type: 'array', dense: true, cellFormula: false, cellHTML: false, cellStyles: false,
-    cellNF: false, cellDates: false, sheetRows: ROW_LIMIT, sheets: indices, bookVBA: false, bookFiles: false, WTF: false} as any);
+  const options: ParsingOptions & {sheets?: number[]} = {type: 'array', dense: true, cellFormula: false, cellHTML: false, cellStyles: false,
+    cellNF: false, cellDates: false, sheetRows: ROW_LIMIT, sheets: indices, bookVBA: false, bookFiles: false, WTF: false};
+  const book = read(new Uint8Array(data), options);
   const meta = book.Workbook?.Sheets ?? [];
   const sheets = book.SheetNames.slice(0, SHEET_LIMIT).map((name, i) => sheet(name, !!meta[i]?.Hidden, book.Sheets[name]));
   return {kind: 'xlsx', sheets, totalSheets: book.SheetNames.length};

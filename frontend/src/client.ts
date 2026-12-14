@@ -25,8 +25,8 @@ async function freshCsrf(send: typeof fetch): Promise<string> {
   document.querySelectorAll<HTMLInputElement>('input[name="csrfmiddlewaretoken"]').forEach(input => { input.value = token; });
   return token;
 }
-if (typeof window !== 'undefined' && typeof window.fetch === 'function' && !(window as any).__platformCsrfRetry) {
-  (window as any).__platformCsrfRetry = true;
+if (typeof window !== 'undefined' && typeof window.fetch === 'function' && !window.__platformCsrfRetry) {
+  window.__platformCsrfRetry = true;
   const send = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const response = await send(input, init);
@@ -46,7 +46,7 @@ if (typeof window !== 'undefined' && typeof window.fetch === 'function' && !(win
 export const pageCsrf = () => (document.querySelector('meta[name="platform-activity"]') as HTMLMetaElement | null)?.content
   || (document.querySelector('input[name="csrfmiddlewaretoken"]') as HTMLInputElement | null)?.value || '';
 
-export async function post<T = any>(url: string, token: string,
+export async function post<T = unknown>(url: string, token: string,
     {body = {}, keepalive = false, authorization = false, signal}: {body?: unknown; keepalive?: boolean; authorization?: boolean; signal?: AbortSignal} = {}): Promise<T> {
   let response: Response;
   try {
@@ -73,7 +73,7 @@ export async function post<T = any>(url: string, token: string,
 export const ATTACHMENT_ACCEPT = '.avif,.bmp,.css,.csv,.doc,.docx,.gif,.gz,.html,.ipynb,.jpeg,.jpg,.js,.json,.jsx,.log,.md,.odp,.ods,.odt,.pdf,.png,.ppt,.pptx,.py,.rtf,.sh,.sql,.svg,.tar,.tgz,.ts,.tsv,.tsx,.txt,.webp,.xls,.xlsx,.xml,.yaml,.yml,.zip';
 
 /** ADR 0141: one attached file to the chat edge's spool; the answer is its record. */
-export async function upload<T = any>(url: string, token: string, file: File, signal?: AbortSignal): Promise<T> {
+export async function upload<T = unknown>(url: string, token: string, file: File, signal?: AbortSignal): Promise<T> {
   let response: Response;
   try {
     response = await fetch(url, {method: 'POST', credentials: 'same-origin', body: file,

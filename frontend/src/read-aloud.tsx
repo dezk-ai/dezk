@@ -555,12 +555,9 @@ function stopAudio() {
     player.removeAttribute('src');
   }
 }
-type SpeechRead = (values: {conversation: string; message: string; part: number; stream?: boolean; voice?: string}, signal?: AbortSignal) =>
-  Promise<{audio: Blob; parts: number; final?: boolean}>;
-
 /* The parts of a reply in the provider voice, one after another; the next part is asked for while one plays. */
 function playProvider(reply: Reply, auto: boolean, mine: number) {
-  const read = (window as any).platformSpeechRead as SpeechRead | undefined, element = audioElement();
+  const read = window.platformSpeechRead, element = audioElement();
   const controller = new AbortController();
   fetching = controller;
   const voiceOverride = providerVoiceOverride();
@@ -606,7 +603,7 @@ function playProvider(reply: Reply, auto: boolean, mine: number) {
 
 /* Stream settled parts of a running reply in the provider voice, prefetching the next part as soon as it settles. */
 function playProviderStream(entry: StreamReply, mine: number) {
-  const read = (window as any).platformSpeechRead as SpeechRead | undefined, element = audioElement();
+  const read = window.platformSpeechRead, element = audioElement();
   const controller = new AbortController();
   fetching = controller;
   const voiceOverride = providerVoiceOverride();

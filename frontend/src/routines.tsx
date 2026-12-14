@@ -3,7 +3,7 @@ import {useEffect, useState} from 'react';
 import {RoutineEditForm, type RoutineEditResult, type RoutineSpec} from './routine-edit';
 import {deleteQuestion, RoutineItem, RoutineSection} from './routine-ui';
 import {Slot} from './slots';
-import type {RoomDecision, Routine, RoutineRoom} from './routine-types';
+import type {RoomDecision, Routine} from './routine-types';
 export type {RoomDecision, Routine, RoutineRoom} from './routine-types';
     function whenText(item: Routine) {
         // "Daily at 6:00 AM", "Every Monday at 9:00 AM", "Every 30 min", or the date,
@@ -87,10 +87,10 @@ export function RoutineRoomApproval({item, approve, cancel, full = true}: {item:
     {note && <p className="muted small" role="status">{note}</p>}
   </div>;
 }
-type RoutineRequest = (action: 'schedules' | 'schedule_room', values: Record<string, unknown>) => Promise<any>;
+type RoutineRequest = (action: 'schedules' | 'schedule_room', values: Record<string, unknown>) => Promise<unknown>;
 // The routine cards of one conversation that mount together share
 // one schedules read; a card reads again on its own after its owner acts.
-const mountReads = new WeakMap<RoutineRequest, Map<string, Promise<any>>>();
+const mountReads = new WeakMap<RoutineRequest, Map<string, Promise<unknown>>>();
 function sharedSchedules(request: RoutineRequest, conversation: string) {
   let reads = mountReads.get(request);
   if (!reads) { reads = new Map(); mountReads.set(request, reads); }
@@ -117,7 +117,7 @@ export function RoutineRoomCard({conversation, schedule, request}: {conversation
     <p className="muted small">This routine was declined or canceled.</p></section> : null;
   return <section className="app-approval-card routine-room-card" aria-label="Routine room">
     <RoutineRoomApproval item={item} approve={async (id, digest) => {
-      const result = await request('schedule_room', {conversation, schedule: id, decision: 'approve', digest});
+      const result = await request('schedule_room', {conversation, schedule: id, decision: 'approve', digest}) as {approved?: boolean};
       await load();
       return result;
     }} cancel={async id => {

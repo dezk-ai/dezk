@@ -65,10 +65,6 @@ export function ConversationTitle() {
   }, [editing]);
   if (!current.conversation || current.title === null) return null;
   const shown = current.title || 'New conversation';
-  const open = () => {
-    focusAfterCommit.current = true;
-    setValue(current.renamed ? current.title || '' : ''); setProblem(''); setSaid(''); setEditing(true);
-  };
   const close = (message = '') => {
     focusAfterCommit.current = true;
     setEditing(false); setProblem(''); setSaid(message);

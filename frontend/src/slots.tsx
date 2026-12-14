@@ -38,9 +38,11 @@ export type SlotName = 'shell.start' | 'shell.rail' | 'shell.drawer' | 'settings
   // (skills.tsx).
   'skill.control';
 
-export type SlotEntry<P = any> = {slot: SlotName; id: string; order?: number;
-  render?: (props: P) => ReactNode; elements?: (props: P) => ReactElement[];
-  hook?: (props: P) => unknown; data?: unknown; text?: string};
+/* Method syntax keeps slot callbacks bivariant under strictFunctionTypes so extension modules can register
+ * concrete prop types (`render: (props: ConcreteProps) => ...`) against `SlotEntry<unknown>` without `any`. */
+export type SlotEntry<P = unknown> = {slot: SlotName; id: string; order?: number;
+  render?(props: P): ReactNode; elements?(props: P): ReactElement[];
+  hook?(props: P): unknown; data?: unknown; text?: string};
 
 /** The identifiers that the server offers, by slot (the bootstrap's `shell.extensions.offered`). */
 export type Offered = Partial<Record<SlotName, string[]>>;

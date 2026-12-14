@@ -30,7 +30,8 @@ function flush() {
   runs.forEach(run => wanted.delete(run));
   const read = pageReader();
   if (!runs.length || !read) return;
-  read('run_usage', {runs}).then((value: {runs?: Record<string, RunUsage>}) => {
+  read('run_usage', {runs}).then(raw => {
+    const value = raw as {runs?: Record<string, RunUsage>} | null | undefined;
     for (const run of runs) {
       const usage = value?.runs?.[run] ?? null;
       known.set(run, usage);
@@ -70,7 +71,8 @@ export function useLiveRunUsage(run: string | undefined, active: boolean, steps:
     const read = pageReader();
     if (!run || !active || !read) return;
     let stopped = false;
-    const once = () => read('run_usage', {runs: [run]}).then((value: {runs?: Record<string, RunUsage>}) => {
+    const once = () => read('run_usage', {runs: [run]}).then(raw => {
+      const value = raw as {runs?: Record<string, RunUsage>} | null | undefined;
       if (!stopped) setUsage(value?.runs?.[run] ?? null);
     }, () => {});
     const soon = window.setTimeout(once, 300), every = window.setInterval(once, LIVE_USAGE_MS);

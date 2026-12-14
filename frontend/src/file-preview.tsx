@@ -62,7 +62,7 @@ const PDF = 'application/pdf';
 // The browser's built-in viewer gives page count, page navigation, zoom and fit
 // to width, and renders pages as they are reached. Without one, a PDF keeps its
 // Open and Download controls.
-const pdfViewer = () => typeof navigator !== 'undefined' && (navigator as any).pdfViewerEnabled === true;
+const pdfViewer = () => typeof navigator !== 'undefined' && navigator.pdfViewerEnabled === true;
 const media = (type: string) => VIDEOS.includes(type) || AUDIOS.includes(type);
 export const previewable = (type: string) => IMAGES.includes(type) || TEXTS.includes(type) || type === PDF && pdfViewer()
   || officeKind(type) !== null || media(type) || type === PAGE;
@@ -70,7 +70,7 @@ export const sizeLabel = (size: number) => size < 1024 ? `${size} B` : size < 10
   ? `${(size / 1024).toFixed(size < 10240 ? 1 : 0)} KiB` : `${(size / 1024 / 1024).toFixed(1)} MiB`;
 
 export async function read(source: FileSource, progress?: (received: number, total: number | null) => void,
-  reader: Reader | undefined = (window as any).platformFileRead): Promise<Loaded> {
+  reader: Reader | undefined = window.platformFileRead): Promise<Loaded> {
   if (!reader) throw new Error('Files are not available on this page.');
   return previewBytes(await reader(source, progress));
 }
@@ -333,11 +333,11 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
     try {
       const value = await read(source, (received, total) => {
         if (saving.current) setDownload({busy: true, message: `Preparing download… ${sizeLabel(received)}${total ? ' of ' + sizeLabel(total) : ''} received.`});
-      }, reader || (window as any).platformFileRead);
+      }, reader || window.platformFileRead);
       setLoaded(value); return value;
     }
     catch (exc) {
-      setSignedOut(!!(exc as any).signedOut);
+      setSignedOut(Boolean(typeof exc === 'object' && exc !== null && 'signedOut' in exc && (exc as {signedOut?: unknown}).signedOut));
       const error = exc as Error;
       setError(error.name === 'TimeoutError' ? 'The file transfer timed out. Check your connection and try again.'
         : error instanceof TypeError ? 'Could not connect to the file service. Check your connection and try again.'

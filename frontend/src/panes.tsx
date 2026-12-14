@@ -119,7 +119,7 @@ export function usePanes() {
           index = replaced >= 0 ? replaced : empty >= 0 && empty < limit ? empty : next.length < limit ? next.length : -1;
           if (index < 0) {
             const kind = pane.kind === 'steps' ? ['steps'] : ['file', 'version', 'attachment'];
-            const candidates = next.map((item, i) => i).filter(i => i < limit && kind.includes(next[i].kind));
+            const candidates = next.map((_, i) => i).filter(i => i < limit && kind.includes(next[i].kind));
             const pool = candidates.length ? candidates : next.map((_, i) => i).filter(i => i < limit);
             index = pool.reduce((best, i) => (looked.current[i] ?? 0) < (looked.current[best] ?? 0) ? i : best, pool[0]);
           }
@@ -419,7 +419,7 @@ type RoomThread = {room: {id: string; name: string}; posts: {id: string; author_
 /** Follow one subscription of the window's stream until the pane closes; a
  * subscription that ends is opened again after a short wait. */
 function subscribe(key: string, subscription: object, onData: (value: unknown) => void, signal: AbortSignal): Promise<void> {
-  const join = (window as any).platformWindowSubscribe;
+  const join = window.platformWindowSubscribe;
   if (!join) return Promise.reject(new Error('Chat access is unavailable.'));
   return join(key, subscription, onData, signal);
 }

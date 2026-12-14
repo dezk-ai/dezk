@@ -23,7 +23,7 @@ export function releaseChanged(loaded: string, current: unknown): boolean {
   return !!loaded && typeof current === 'string' && BUNDLE.test(current) && current !== loaded;
 }
 
-async function fetchJson(url: string): Promise<any | null> {
+async function fetchJson(url: string): Promise<Record<string, unknown> | null> {
   try {
     const response = await fetch(url, {credentials: 'same-origin', cache: 'no-store',
       headers: {Accept: 'application/json'}, signal: AbortSignal.timeout(10000)});

@@ -33,7 +33,7 @@ import 'prismjs/components/prism-markdown';
 import {GRAMMARS, PART_LIMIT, ROLES, type CodeAnswer, type Part} from './code-languages';
 
 type Token = {type: string; alias?: string | string[]; content: string | Token | (string | Token)[]};
-const Prism = (self as any).Prism as {languages: Record<string, unknown>; tokenize: (text: string, grammar: unknown) => (string | Token)[];
+const Prism = self.Prism as {languages: Record<string, unknown>; tokenize: (text: string, grammar: unknown) => (string | Token)[];
   hooks: {run: (name: string, env: Record<string, unknown>) => void}};
 
 const role = (name: string) => ROLES.indexOf(name as typeof ROLES[number]);
