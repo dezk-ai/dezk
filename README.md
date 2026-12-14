@@ -1,3 +1,7 @@
+<p>
+  <a href="https://dezk.ai"><img src="tenancy/static/tenancy/favicon.svg" alt="Dezk" width="64" height="64"></a>
+</p>
+
 # Dezk Community Edition
 
 Dezk runs AI agents for a team.
