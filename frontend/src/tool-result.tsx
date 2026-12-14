@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useId, useRef, useState, type ReactNode, type SyntheticEvent} from 'react';
 import {createPortal} from 'react-dom';
-import {actionArgument, actionName, LIVE_NAMES, notesStep, type StepRecord} from './turn';
+import {actionArgument, actionName, LIVE_NAMES, notesStep, type StepRecord} from './turn-steps';
 
 export type ToolResultStatus = 'running' | 'success' | 'error' | 'cancelled';
 export type ToolChipIcon = 'think' | 'write' | 'run' | 'read' | 'web';

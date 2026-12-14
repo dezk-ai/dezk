@@ -29,6 +29,8 @@ import {useTurns} from './turns-store';
 import {RoomFilePane} from './room-file-pane';
 import {SkillPane, skillPaneTitle} from './skill-pane';
 import {pageReader} from './page-reader';
+import {filePaneNumbers, publishNumbers, type Numbered} from './pane-state';
+export {filePaneNumbers, openBeside, usePaneNumber, usePaneNumbers} from './pane-state';
 export {publishTurns, useTurns} from './turns-store';
 
 type Version = ShownFile & {message: string};
@@ -37,37 +39,6 @@ type StepsTurn = Turn & {text?: string; state?: string; outcome?: string; run?: 
   shown?: ShownFile[];
   attachments?: {id?: string; name: string; size: number}[];
   actions?: {type?: string; round: number; name: string; origin: string; text: string; truncated?: boolean}[]};
-
-/* Console v2: file panes are numbered 1, 2, 3 in page order, and a file card in the
- * chat shows the number of the pane that has its file. */
-type Numbered = {number: number; path?: string; message?: string; file?: string};
-let numbered: Numbered[] = [];
-const numberListeners = new Set<() => void>();
-function publishNumbers(next: Numbered[]) {
-  if (JSON.stringify(next) === JSON.stringify(numbered)) return;
-  numbered = next;
-  numberListeners.forEach(listener => listener());
-}
-export function filePaneNumbers(panes: PaneSpec[]) {
-  let number = 0;
-  return panes.map(pane => ['file', 'version', 'attachment'].includes(pane.kind) ? ++number : 0);
-}
-/** The numbered file panes of this page. */
-export function usePaneNumbers() {
-  const [value, setValue] = useState(numbered);
-  useEffect(() => {
-    const listener = () => setValue(numbered);
-    numberListeners.add(listener); listener();
-    return () => { numberListeners.delete(listener); };
-  }, []);
-  return value;
-}
-/** The number of the file pane that shows this file, or 0. */
-export function usePaneNumber(path: string | undefined, message: string, file: string) {
-  const value = usePaneNumbers();
-  return value.find(item => path ? item.path === path : item.message === message && item.file === file)?.number
-    ?? value.find(item => item.message === message && item.file === file)?.number ?? 0;
-}
 
 /** Owner, 2026-11-17: copy the address that opens this room file, such as a CRM view, beside its
  * room. It opens only for the room's members: the room edge answers anyone else as not found. */
@@ -83,13 +54,6 @@ function CopyLink({pane}: {pane: Extract<PaneSpec, {kind: 'roomfile'}>}) {
     <button type="button" className="pane-icon-button" aria-label="Copy link" title="Copy link for room members" onClick={copy}><ControlIcon name="link"/></button>
     {shown && <span className="muted small pane-link-status" role="status">{shown}</span>}
   </>;
-}
-
-/** Open a file or a turn's steps in a pane beside the chat (ADR 0178 "Open beside"). With `replacing`, it
- * takes the place of an open pane that the test names: a room's next view replaces its last one. */
-export function openBeside(pane: PaneSpec, replacing?: (open: PaneSpec) => boolean) {
-  // The detail stays the pane, which other listeners read; the test rides on the event.
-  window.dispatchEvent(Object.assign(new CustomEvent('platform-open-beside', {detail: pane}), {replacing}));
 }
 
 function useWidth() {

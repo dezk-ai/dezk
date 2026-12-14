@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {Answer} from './turn';
+import {Answer} from './turn-answer';
 
 /* ADR 0133, 2026-10-10: a member shares one of their bot's finished answers
  * into a room they are in. They see the exact text and the room's current
