@@ -18,6 +18,7 @@ import ast
 import os
 from pathlib import Path
 import re
+import shlex
 import sys
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -40,7 +41,9 @@ SHELL_SCAN_ROOTS = ('scripts',)
 _FAKE_NAME_MARKERS = ('fake_', '_fake', 'test_support', '_fixture', 'fixture_', 'test_fixtures')
 _ORM_QUERY_METHODS = frozenset({'filter', 'exclude', 'get', 'values', 'values_list'})
 _PGREP_F = re.compile(r'(?<![\w-])(?:pgrep|pkill)\s+([^\n#;`|&]+)')
-_VALUE_FLAGS = frozenset({'-d', '-F', '-g', '-G', '-n', '-o', '-P', '-s', '-t', '-u', '-U', '-c'})
+_VALUE_FLAGS = frozenset({'-d', '-F', '-g', '-G', '-O', '-P', '-s', '-t', '-u', '-U', '--delimiter', '--euid',
+                            '--group', '--parent', '--pgroup', '--pidfile', '--runstate', '--session', '--signal',
+                            '--terminal', '--uid'})
 
 
 def _normalize_roots(roots, base_root):
@@ -48,9 +51,13 @@ def _normalize_roots(roots, base_root):
         root_list = [Path(roots)]
     else:
         root_list = [Path(item) for item in roots]
-    resolved_base = Path(base_root).resolve() if base_root is not None else (
-        root_list[0].resolve() if len(root_list) == 1 else _ROOT
-    )
+    if base_root is not None:
+        resolved_base = Path(base_root).resolve()
+    elif len(root_list) == 1:
+        single = root_list[0].resolve()
+        resolved_base = single.parent if single.is_file() else single
+    else:
+        resolved_base = _ROOT
     return root_list, resolved_base
 
 
@@ -140,6 +147,16 @@ def check_membership_scalar_role(files):
                                 f'forbidden Membership ORM filter `{kw.arg}=`; '
                                 'use tenancy.roles.role_query with explicit company and status scope',
                             ))
+                    if node.func.attr in ('values', 'values_list'):
+                        for arg in node.args:
+                            if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and (
+                                    arg.value == 'role' or arg.value.startswith('role__')):
+                                hits.append((
+                                    'membership-scalar-role',
+                                    f'{rel}:{node.lineno}',
+                                    f'forbidden Membership ORM field `{arg.value}`; '
+                                    'use tenancy.roles.role_query with explicit company and status scope',
+                                ))
     return hits
 
 
@@ -218,11 +235,15 @@ def _has_pgrep_f_flag(tokens):
 
 def _pattern_arg_after_flags(tokens):
     skip_next = False
+    after_double_dash = False
     for tok in tokens:
         if skip_next:
             skip_next = False
             continue
+        if after_double_dash:
+            return tok
         if tok == '--':
+            after_double_dash = True
             continue
         if tok.startswith('-'):
             if tok in _VALUE_FLAGS:
@@ -230,6 +251,13 @@ def _pattern_arg_after_flags(tokens):
             continue
         return tok
     return ''
+
+
+def _shell_tokens(raw_args):
+    try:
+        return shlex.split(raw_args)
+    except ValueError:
+        return raw_args.split()
 
 
 def check_self_matching_pgrep(roots, *, base_root=None, skip_dirs=SKIP_DIRS):
@@ -260,7 +288,7 @@ def check_self_matching_pgrep(roots, *, base_root=None, skip_dirs=SKIP_DIRS):
                 if raw.lstrip().startswith('#'):
                     continue
                 for match in _PGREP_F.finditer(raw):
-                    tokens = match.group(1).split()
+                    tokens = _shell_tokens(match.group(1))
                     if not _has_pgrep_f_flag(tokens):
                         continue
                     pattern = _pattern_arg_after_flags(tokens)
