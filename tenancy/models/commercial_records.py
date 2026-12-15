@@ -306,6 +306,7 @@ class InstallUsageReport(ImmutableBillingRecord):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     install = models.ForeignKey(InstallStack, on_delete=models.PROTECT, related_name='usage_reports')
     key = models.ForeignKey(InstallKey, on_delete=models.PROTECT, related_name='usage_reports')
+    tenant = models.CharField(max_length=36, default='')
     day = models.DateField()
     small = models.PositiveIntegerField()
     medium = models.PositiveIntegerField()
@@ -315,7 +316,9 @@ class InstallUsageReport(ImmutableBillingRecord):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=['install', 'day'], name='one_install_usage_report_per_day')]
+        constraints = [
+            models.UniqueConstraint(fields=['install', 'tenant', 'day'], name='one_install_usage_report_per_tenant_day'),
+        ]
 
 
 class InstallUsageConflict(ImmutableBillingRecord):
