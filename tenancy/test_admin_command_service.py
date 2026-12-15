@@ -293,6 +293,51 @@ class AdminCommandServiceTests(ServiceFixture):
             self.assertEqual((unc_receipt['state'], unc_receipt['outcome']),
                              ('refused', {'failure': 'unknown_outcome'}))
             self.assertEqual([r['outcome'] for r in uncertain_records], ['reserved', 'unknown'])
+            self.assertEqual(ModelProviderKey.objects.filter(
+                organization=self.company, key_id='Uncertain Retire Key',
+                state=ModelProviderKey.State.RETIRING).count(), 1)
+            self.assertFalse(ModelKey.objects.filter(organization=self.company, name='Uncertain Retire Key').exists())
+            create_fail_handles = []
+            def custody_oserror_both(payload):
+                if payload['action'] == 'create':
+                    create_fail_handles.append(payload['handle'])
+                    raise OSError('lost create reply')
+                raise OSError('lost retire reply')
+            oserror_prop = execute(admin, propose('add_model', changes={
+                'provider': 'openai_compatible', 'base_url': bedrock_url, 'model': 'global.amazon.ergo-oserr',
+                'name': 'Amazon Ergo OSErr', 'context_tokens': 1_000_000, 'max_output_tokens': 32_768}))
+            oserr_records = []
+            with mock.patch.object(audit_sink, 'emit', side_effect=lambda rec, **_: oserr_records.append(rec)), \
+                    mock.patch('tenancy.model_provider_keys.custody', side_effect=custody_oserror_both):
+                oserr_receipt, _ = confirm(
+                    admin, oserror_prop['proposal'],
+                    key_input={'secret': 'bbbb-bbbb-bbbb-bbbb-bbbb', 'name': 'Lost Create Key'})
+            self.assertEqual((oserr_receipt['state'], oserr_receipt['outcome']),
+                             ('refused', {'failure': 'unknown_outcome'}))
+            self.assertEqual([r['outcome'] for r in oserr_records], ['reserved', 'unknown'])
+            persisted_retiring = ModelProviderKey.objects.get(
+                organization=self.company, key_id='Lost Create Key', state=ModelProviderKey.State.RETIRING)
+            self.assertEqual(str(persisted_retiring.handle), create_fail_handles[0])
+            self.assertFalse(ModelKey.objects.filter(organization=self.company, name='Lost Create Key').exists())
+            retired_on_oserr_calls = []
+            def custody_oserror_create_retired(payload):
+                retired_on_oserr_calls.append((payload['action'], payload['handle']))
+                if payload['action'] == 'create':
+                    raise OSError('lost create reply')
+                return {'ok': True}
+            oserr_ret_prop = execute(admin, propose('add_model', changes={
+                'provider': 'openai_compatible', 'base_url': bedrock_url, 'model': 'global.amazon.ergo-oserr-ret',
+                'name': 'Amazon Ergo OSErrRet', 'context_tokens': 1_000_000, 'max_output_tokens': 32_768}))
+            with mock.patch('tenancy.model_provider_keys.custody', side_effect=custody_oserror_create_retired):
+                oserr_ret_receipt, _ = confirm(
+                    admin, oserr_ret_prop['proposal'],
+                    key_input={'secret': 'bbbb-bbbb-bbbb-bbbb-bbbb', 'name': 'Lost Create Retired Key'})
+            self.assertEqual((oserr_ret_receipt['state'], oserr_ret_receipt['outcome']),
+                             ('refused', {'failure': 'unknown_outcome'}))
+            self.assertEqual([a for a, _ in retired_on_oserr_calls], ['create', 'retire'])
+            self.assertEqual(retired_on_oserr_calls[0][1], retired_on_oserr_calls[1][1])
+            self.assertFalse(ModelProviderKey.objects.filter(
+                organization=self.company, key_id='Lost Create Retired Key').exists())
             applied_bedrock, _ = confirm(admin, bedrock['proposal'],
                                          key_input={'secret': 'aaaa-aaaa-aaaa-aaaa-aaaa', 'name': ''})
             self.assertEqual((applied_bedrock['state'], applied_bedrock['outcome']['key_name']), ('applied', 'AWS Bedrock'))
