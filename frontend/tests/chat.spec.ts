@@ -5292,11 +5292,25 @@ test('Connector origin help explains private HTTP without a public-only refusal'
 test('Connector private settings say when the deployment allows only public HTTPS', async ({page}) => {
   await catalogShell(page, null, [], {}, false);
   await page.getByRole('button', {name: 'Edit docs'}).click();
-  const form = page.locator('#connector-form');
+  let form = page.locator('#connector-form');
   await form.getByText('Advanced connection settings', {exact: true}).click();
   await expect(form.getByRole('checkbox', {name: 'Server on a private company address'})).toHaveCount(0);
   await expect(form).toContainText('Servers on private addresses are not available on this deployment');
   await expect(form.locator('#connector-origin-help')).not.toContainText('you can use HTTP');
+  // An existing connector with allow_private saved keeps the checkbox so an admin can uncheck it.
+  await catalogShell(page, null, [], {form: {allow_private: true, addresses: '10.20.27.33'}}, false);
+  await page.getByRole('button', {name: 'Edit docs'}).click();
+  form = page.locator('#connector-form');
+  await form.getByText('Advanced connection settings', {exact: true}).click();
+  const privateServer = form.getByRole('checkbox', {name: 'Server on a private company address'});
+  await expect(privateServer).toBeVisible();
+  await expect(privateServer).toBeChecked();
+  await privateServer.uncheck();
+  await form.getByLabel('Pinned addresses (comma-separated)').fill('');
+  await form.getByRole('button', {name: 'Save connector'}).click();
+  const fields = new Map((await page.evaluate(() => (window as any).submitted)).fields);
+  expect(fields.get('allow_private')).toBeUndefined();
+  expect(fields.get('addresses')).toBe('');
 });
 
 test('A connector action applies its answer in place without reloading or scrolling', async ({page}) => {
