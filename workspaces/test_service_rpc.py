@@ -1,11 +1,15 @@
 import json
+import os
 from pathlib import Path
 import socket
+import stat
 from tempfile import TemporaryDirectory
 import threading
+import time
 from unittest import TestCase
+from unittest.mock import patch
 
-from .service_rpc import RPC_NODE_AUTHORITY_RESPONSE_LIMIT, rpc
+from .service_rpc import PooledServer, RPC_NODE_AUTHORITY_RESPONSE_LIMIT, Server, rpc, serve
 from .firecracker import ProviderDenied
 
 
@@ -49,11 +53,187 @@ class HostRpcResponseLimitTests(TestCase):
                           sort_keys=True, separators=(',', ':')).encode() + b'\n'
 
 
+    @staticmethod
+    def _echo_core():
+        class EchoCore:
+            def handle(self, request, uid):
+                return request
+        return EchoCore()
+
+    def _assert_atomic_publish(self, *, threads, group):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'service.sock'
+            bound = []
+            replace_calls = []
+            orig_server_bind = Server.server_bind
+            orig_pooled_bind = PooledServer.server_bind
+            orig_server_activate = Server.server_activate
+            orig_pooled_activate = PooledServer.server_activate
+            orig_chmod = Path.chmod
+            orig_replace = os.replace
+
+            def spy_bind(orig):
+                def wrapped(srv):
+                    self.assertFalse(os.path.lexists(path))
+                    orig(srv)
+                    self.assertFalse(os.path.lexists(path))
+                    bound.append(srv)
+                return wrapped
+
+            def spy_activate(orig):
+                def wrapped(srv):
+                    self.assertFalse(os.path.lexists(path))
+                    orig(srv)
+                    self.assertFalse(os.path.lexists(path))
+                return wrapped
+
+            def spy_chmod(self_path, mode, *args, **kwargs):
+                if self_path.parent == path.parent:
+                    self.assertFalse(os.path.lexists(path))
+                return orig_chmod(self_path, mode, *args, **kwargs)
+
+            def spy_replace(src, dst):
+                src_path, dst_path = Path(src), Path(dst)
+                if dst_path == path:
+                    self.assertFalse(os.path.lexists(path))
+                    self.assertEqual(src_path.parent, path.parent)
+                    self.assertTrue(src_path.name.startswith('.'))
+                    st = src_path.stat()
+                    expected_mode = 0o660 if group is not None else 0o600
+                    self.assertEqual(stat.S_IMODE(st.st_mode), expected_mode)
+                    if group is not None:
+                        self.assertEqual(st.st_gid, group)
+                    self.assertEqual(bound[-1].socket.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN), 1)
+                    replace_calls.append((src_path, dst_path))
+                return orig_replace(src, dst)
+
+            with (
+                patch.object(Server, 'server_bind', spy_bind(orig_server_bind)),
+                patch.object(PooledServer, 'server_bind', spy_bind(orig_pooled_bind)),
+                patch.object(Server, 'server_activate', spy_activate(orig_server_activate)),
+                patch.object(PooledServer, 'server_activate', spy_activate(orig_pooled_activate)),
+                patch.object(Path, 'chmod', spy_chmod),
+                patch('os.replace', side_effect=spy_replace),
+            ):
+                server = serve(path, self._echo_core(), group=group, threads=threads)
+
+            worker = None
+            try:
+                self.assertEqual(len(replace_calls), 1)
+                self.assertTrue(path.exists())
+                self.assertEqual(server.server_address, str(path))
+                self.assertEqual([p.name for p in path.parent.iterdir()], [path.name])
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.connect(str(path))
+                    client.sendall(b'{"action":"ping"}\n')
+                    worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True)
+                    worker.start()
+                    self.assertEqual(json.loads(client.makefile('rb').readline()), {'ok': True, 'result': {'action': 'ping'}})
+                self.assertEqual(rpc(path, {'action': 'ping'}), {'action': 'ping'})
+            finally:
+                if worker is not None:
+                    server.shutdown()
+                    worker.join(timeout=2)
+                    self.assertFalse(worker.is_alive())
+                server.server_close()
+
+    def _assert_publish_failure_cleans_up(self, *, threads):
+        orig_chmod = Path.chmod
+        orig_server_close = Server.server_close
+        orig_pooled_close = PooledServer.server_close
+        for stage in ('chmod', 'activate', 'replace'):
+            with self.subTest(stage=stage, threads=threads), TemporaryDirectory() as directory:
+                path = Path(directory) / 'service.sock'
+                closed = []
+
+                def spy_close(orig):
+                    def wrapped(srv):
+                        closed.append(srv)
+                        return orig(srv)
+                    return wrapped
+
+                def fail_chmod(self_path, mode, *args, **kwargs):
+                    if self_path.parent == path.parent:
+                        raise RuntimeError('chmod failed')
+                    return orig_chmod(self_path, mode, *args, **kwargs)
+
+                def fail_activate(_srv):
+                    raise RuntimeError('activate failed')
+
+                def fail_replace(_src, _dst):
+                    raise RuntimeError('replace failed')
+
+                target_patch = (
+                    patch.object(Path, 'chmod', fail_chmod) if stage == 'chmod'
+                    else patch.object(PooledServer if threads else Server, 'server_activate', fail_activate)
+                    if stage == 'activate'
+                    else patch('os.replace', side_effect=fail_replace)
+                )
+                with (
+                    patch.object(Server, 'server_close', spy_close(orig_server_close)),
+                    patch.object(PooledServer, 'server_close', spy_close(orig_pooled_close)),
+                    target_patch,
+                ):
+                    with self.assertRaisesRegex(RuntimeError, 'failed'):
+                        serve(path, self._echo_core(), threads=threads)
+
+                self.assertEqual(len(closed), 1)
+                self.assertFalse(os.path.lexists(path))
+                self.assertEqual(list(path.parent.iterdir()), [])
+
+        with self.subTest(stage='bind', threads=threads), TemporaryDirectory() as directory:
+            path = Path(directory) / 'service.sock'
+            preexisting = path.parent / '.existing'
+            preexisting.write_text('keep')
+            with patch('secrets.token_hex', return_value='existing'):
+                with self.assertRaises(OSError):
+                    serve(path, self._echo_core(), threads=threads)
+            self.assertTrue(preexisting.exists())
+            self.assertFalse(os.path.lexists(path))
+
+    def _assert_concurrent_poller(self, *, threads):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'service.sock'
+            errors = []
+            connected = threading.Event()
+            stop = threading.Event()
+            orig_bind = (PooledServer if threads else Server).server_bind
+
+            def slow_bind(srv):
+                orig_bind(srv)
+                time.sleep(0.01)
+
+            def poll():
+                try:
+                    while not stop.is_set() and not path.exists():
+                        time.sleep(0.0005)
+                    if stop.is_set():
+                        return
+                    with socket.socket(socket.AF_UNIX) as client:
+                        client.connect(str(path))
+                    connected.set()
+                except BaseException as exc:
+                    errors.append(exc)
+
+            poller = threading.Thread(target=poll, daemon=True)
+            poller.start()
+            server = None
+            try:
+                with patch.object(PooledServer if threads else Server, 'server_bind', slow_bind):
+                    server = serve(path, self._echo_core(), group=os.getegid(), threads=threads)
+                poller.join(timeout=2)
+                self.assertFalse(poller.is_alive())
+                self.assertEqual(errors, [])
+                self.assertTrue(connected.is_set())
+            finally:
+                stop.set()
+                if server is not None:
+                    server.server_close()
+
     def test_authority_response_profile_remains_bounded_and_explicit(self):
         # Note: a tool kind names a further profile and its bound (``rpc_profiles``); two kinds that name
         # one profile refuse it.
         from types import SimpleNamespace
-        from unittest.mock import patch
         from .service_rpc import response_maximum
         entries = [{'rpc_profiles': {'example-transfer': 10}}]
         with patch('workspaces.extensions.registry', lambda kind: SimpleNamespace(entries=lambda: entries)):
@@ -65,3 +245,49 @@ class HostRpcResponseLimitTests(TestCase):
             entries.append({'rpc_profiles': {'example-transfer': 10}})
             with self.assertRaises(ProviderDenied):
                 response_maximum('example-transfer')
+
+        for threads in (None, 2):
+            for group in (None, os.getegid()):
+                with self.subTest(threads=threads, group=group):
+                    self._assert_atomic_publish(threads=threads, group=group)
+            self._assert_publish_failure_cleans_up(threads=threads)
+            with self.subTest(poller_threads=threads):
+                self._assert_concurrent_poller(threads=threads)
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            regular = root / 'regular.sock'
+            regular.write_text('not a socket')
+            with self.assertRaises(ProviderDenied):
+                serve(regular, self._echo_core())
+            self.assertEqual(list(root.iterdir()), [regular])
+
+            dangling = root / 'dangling.sock'
+            dangling.symlink_to(root / 'missing.sock')
+            with self.assertRaises(ProviderDenied):
+                serve(dangling, self._echo_core())
+            self.assertEqual(sorted(root.iterdir()), sorted([regular, dangling]))
+
+            with self.assertRaisesRegex(OSError, 'path too long'):
+                serve(root / ('x' * 200), self._echo_core(), threads=2)
+            self.assertEqual(sorted(root.iterdir()), sorted([regular, dangling]))
+
+            stale = root / 'stale.sock'
+            with socket.socket(socket.AF_UNIX) as old_sock:
+                old_sock.bind(str(stale))
+                old_ino = stale.lstat().st_ino
+            orig_replace = os.replace
+            seen_before_replace = []
+
+            def spy_stale_replace(src, dst):
+                if Path(dst) == stale:
+                    seen_before_replace.append(stale.lstat().st_ino)
+                return orig_replace(src, dst)
+
+            with patch('os.replace', side_effect=spy_stale_replace):
+                replaced = serve(stale, self._echo_core())
+            try:
+                self.assertEqual(seen_before_replace, [old_ino])
+                self.assertNotEqual(stale.lstat().st_ino, old_ino)
+            finally:
+                replaced.server_close()

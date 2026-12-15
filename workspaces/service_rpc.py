@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import signal
 import socket
 import socketserver
@@ -364,13 +365,13 @@ class PooledServer(socketserver.UnixStreamServer):
     request_queue_size = 128
     daemon_threads = True
 
-    def __init__(self, path, handler, *, threads):
+    def __init__(self, path, handler, *, threads, bind_and_activate=True):
         if type(threads) is not int or threads < 1:
             raise ProviderDenied('A positive thread count is required.')
         # The pool exists before the bind, so that a bind failure, which
         # calls server_close, raises its own error and not a missing pool.
         self.pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix='service')
-        super().__init__(path, handler)
+        super().__init__(path, handler, bind_and_activate=bind_and_activate)
 
     def process_request(self, request, client_address):
         def serve_one():
@@ -421,17 +422,37 @@ def serve(path, core, group=None, threads=None):
     (the content service, ADR 0056; the conversation key service, ADR 0057; a
     service whose appends serialize on one writer, ADR 0103)."""
     path = Path(path)
-    if path.exists():
-        if not stat.S_ISSOCK(path.lstat().st_mode) or path.stat().st_uid != os.geteuid():
+    if os.path.lexists(path):
+        info = path.lstat()
+        if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid():
             raise ProviderDenied("Unexpected host socket path.")
-        path.unlink()
-    server = Server(str(path), Handler) if threads is None else PooledServer(str(path), Handler, threads=threads)
+    tmp = path.parent / f'.{secrets.token_hex(4)}'
+    server = (
+        Server(str(tmp), Handler, bind_and_activate=False)
+        if threads is None
+        else PooledServer(str(tmp), Handler, threads=threads, bind_and_activate=False)
+    )
+    bound = False
+    try:
+        # Check the caller's target path length before binding the temp name.
+        if len(os.fsencode(str(path))) >= 108:
+            raise OSError('AF_UNIX path too long')
+        server.server_bind()
+        bound = True
+        if group is not None:
+            os.chown(tmp, -1, group)
+            tmp.chmod(0o660)
+        else:
+            tmp.chmod(0o600)
+        server.server_activate()
+        os.replace(tmp, path)
+    except BaseException:
+        server.server_close()
+        if bound:
+            tmp.unlink(missing_ok=True)
+        raise
+    server.server_address = str(path)
     server.core = core
-    if group is not None:
-        os.chown(path, -1, group)
-        path.chmod(0o660)
-    else:
-        path.chmod(0o600)
     return server
 
 
