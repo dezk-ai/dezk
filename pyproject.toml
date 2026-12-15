@@ -48,9 +48,26 @@ include = ["control_plane*", "tenancy*", "workspaces*", "publication*", "schema_
 
 [tool.ruff]
 target-version = "py314"
-line-length = 120
-exclude = ["*/migrations/*", "frontend/*", "guest/*"]
+extend-exclude = [
+    ".artifacts",
+    ".demo-venvs",
+    ".dezk-export",
+    ".uv-tools",
+    ".venv",
+    "frontend",
+    "**/migrations/**",
+]
 
 [tool.ruff.lint]
-select = ["E", "F", "W"]
-ignore = ["E501"]
+# Focused, high-signal rules: syntax/runtime errors, pyflakes, bugbear, and core security checks.
+select = [
+    "E9",
+    "F",
+    "B",
+    "S102",
+    "S301",
+    "S307",
+    "S324",
+    "S501",
+    "S506",
+]

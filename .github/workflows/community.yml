@@ -41,12 +41,17 @@ jobs:
         run: |
           python3 scripts/check_sign_off.py
           python3 scripts/check_test_budget.py --growth
-      - name: Check open source and guest image pins
+      - name: Check open source, invariants, and guest image pins
         run: |
           python3 scripts/check_open_imports.py
           python3 scripts/check_open_content.py
           python3 scripts/check_open_vocabulary.py
           python3 scripts/check_guest_image_pins.py
+          python3 scripts/check_invariants.py
+      - name: Check Python source with ruff
+        run: |
+          linter=ghcr.io/astral-sh/ruff:0.14.10-alpine@sha256:32dc2ec54b84613805e48195cda8affb8d945df03990478bd3df767ae332888b
+          docker run --rm --network none --volume "$PWD:/repo:ro" -w /repo "$linter" ruff check --no-cache .
       - name: Scan the source and its history
         run: |
           scanner=ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
