@@ -3101,8 +3101,9 @@ button.model-select-trigger .model-logo { flex: none; font-size: 0.95rem; color:
 .model-select-list,
 .promptbar-model-list {
   position: relative; display: flex; flex-direction: column; gap: 2px;
-  max-height: 268px; overflow-y: auto;
+  max-height: 156px; overflow-y: auto;
 }
+.promptbar-model-list { max-height: 268px; }
 .model-select-menu .model-select-list {
   flex: 1 1 auto; min-height: 0; max-height: none;
 }

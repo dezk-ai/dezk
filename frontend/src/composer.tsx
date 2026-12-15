@@ -437,7 +437,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
           {anyModelLogo && <span className="model-option-logo"><PickerModelLogo picker={modelPicker} modelKey={choice.key}/></span>}
           <span className="promptbar-model-row-body">
             <span className="promptbar-model-row-top">
-              <span className="promptbar-model-row-name" title={choice.label}>{choice.label}{choice.key === modelPicker.default ? ' (default)' : ''}</span>
+              <span className="promptbar-model-row-name" title={choice.label + (choice.key === modelPicker.default ? ' (default)' : '')}>{choice.label}{choice.key === modelPicker.default ? ' (default)' : ''}</span>
               <Badge model={choice} place="compact"/>
             </span>
             <span className="promptbar-model-row-meta" title={rateText(choice.rates, choice.tier)}><RateLine rates={choice.rates} tier={choice.tier}/></span>
