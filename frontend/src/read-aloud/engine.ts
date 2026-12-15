@@ -2,7 +2,15 @@
 import {setReadingDucked} from '../voice-aec';
 import {setWakeTemplatesOwner} from '../wake-templates';
 import {cancelBrowserSpeech, playBrowserReply, playBrowserStream, primeBrowserSpeech} from './browser-player';
-import {playProvider, playProviderGreeting, playProviderStream, primeProviderAudio, setProviderPlaybackRate, stopAudio} from './provider-player';
+import {
+  clearProviderGreetingCache,
+  playProvider,
+  playProviderGreeting,
+  playProviderStream,
+  primeProviderAudio,
+  setProviderPlaybackRate,
+  stopAudio,
+} from './provider-player';
 import {
   autoRead,
   changed,
@@ -125,6 +133,7 @@ export function setReadAloudCompany(value: BrowserVoices | undefined, member: st
     && nextChoices.every((item, idx) => item === readAloudState.companyVoiceChoices[idx]);
   if (next === readAloudState.policy && member === readAloudState.owner && providerVoice === readAloudState.provider
       && nextName === readAloudState.companyVoiceName && sameChoices) return;
+  clearProviderGreetingCache();
   if (providerVoice !== readAloudState.provider) stopReading();
   readAloudState.policy = next; readAloudState.owner = member; readAloudState.provider = providerVoice;
   readAloudState.companyVoiceName = nextName; readAloudState.companyVoiceChoices = nextChoices;
@@ -178,7 +187,7 @@ export function speakWakeGreeting(): boolean {
   if (readAloudState.provider) {
     const mine = readAloudState.generation;
     readAloudState.speaking = 'wake-greeting';
-    readAloudState.automatic = null;
+    readAloudState.automatic = {text: WAKE_GREETING_TEXT, key: 'wake-greeting', conversation: ''};
     changed();
     playProviderGreeting(mine, afterPlayback);
     return readAloudState.speaking === 'wake-greeting';

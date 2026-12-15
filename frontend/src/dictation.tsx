@@ -206,6 +206,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     const handsFreeCapture = auto || fromBarge || fromWake || stripWake || dictationState.mode || dictationState.wakeActive;
     if (transcript) {
       if ((auto || fromBarge || fromWake) && isAmbientNoiseTranscript(transcript)) {
+        if (fromBarge) holdReading(false);
         if (auto && dictationState.mode && !refs.latest.current.turnRunning) refs.armed.current = true;
         setState({phase: 'idle'});
         return;

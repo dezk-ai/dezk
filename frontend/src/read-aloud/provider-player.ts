@@ -14,6 +14,10 @@ import {streamParts, type Reply, type StreamReply} from './text';
 let player: HTMLAudioElement | null = null;
 let fetching: AbortController | null = null;
 const greetingCache = new Map<string, Blob>();
+
+export function clearProviderGreetingCache() {
+  greetingCache.clear();
+}
 // A short silent sound that a tap plays to unlock the audio element (iOS plays audio only after a tap).
 const SILENCE = 'data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA==';
 
@@ -149,8 +153,8 @@ export function playProviderGreeting(
       element.onerror = () => { greetingCache.delete(cacheKey); finish(); };
       playElementWithAec(element, mine, () => finish());
     })
-    .catch((error: Error) => {
-      if (readAloudState.generation !== mine || error?.name === 'AbortError') return;
+    .catch(() => {
+      if (readAloudState.generation !== mine || controller.signal.aborted) return;
       finish();
     });
 }
