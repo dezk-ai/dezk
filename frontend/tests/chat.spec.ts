@@ -2044,16 +2044,29 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   const listenAgain = async (said: string, reply: number) => {
     answers.push({status: 200, body: {text: said}});
     await page.evaluate(() => { (window as any).level = 0.2; });
-    await page.clock.runFor(600);
-    await page.evaluate(() => { (window as any).level = 0; });
+    await page.clock.runFor(300);
+    await page.evaluate(() => { (window as any).level = 0.03; });
     await page.clock.runFor(1600);
     await expect(input).toHaveValue(new RegExp(said + '$'));
+    await page.evaluate(() => { (window as any).level = 0; });
     await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
       [{...turn(reply), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(reply), state: 'completed', outcome: 'completed', chunks: [`Reply ${reply}.`]}]);
     await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe(`Reply ${reply}.`);
   };
+  // Adaptive noise floor & near-field RMS gate (#1803): ignore steady ambient noise, distant chatter,
+  // and single-poll spikes while opening and endpointing near-field speech above ambient noise.
+  await page.evaluate(() => { (window as any).level = 0.03; });
   await input.fill('/voice'); await input.press('Enter');
   await expect(status).toContainText('Listening');
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0.075; });
+  await page.clock.runFor(500);
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(100);
+  await page.evaluate(() => { (window as any).level = 0.03; });
+  await page.clock.runFor(400);
+  await expect(status).toContainText('Listening');
+  expect(posts).toHaveLength(4);
   await listenAgain('read me the news', 4);
   let before = await page.evaluate(() => (window as any).opened);
   await page.getByRole('button', {name: 'Stop reading'}).click();
