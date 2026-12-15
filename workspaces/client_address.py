@@ -10,7 +10,7 @@ from ipaddress import IPv6Address, ip_address
 CLIENT_ADDRESS_HEADER = 'X-Dezk-Client-Address'
 # The closed per-install setting: unset, or the one front header that the install trusts.
 CLIENT_ADDRESS_SETTING = 'DEZK_TRUSTED_CLIENT_ADDRESS_HEADER'
-TRUSTED_CLIENT_ADDRESS_HEADERS = frozenset(('CF-Connecting-IP',))
+TRUSTED_CLIENT_ADDRESS_HEADERS = frozenset(('CF-Connecting-IP', 'X-Dezk-Real-IP'))
 # The longest text form of an IPv6 address with an IPv4 tail is 45 characters.
 ADDRESS_LENGTH = 45
 
