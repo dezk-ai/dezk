@@ -1,6 +1,6 @@
 import {wakePhrase} from '../read-aloud';
 import {type WorkerHandle, vadDirUrl, vadFileHashes} from '../vad-worker-client';
-import {stripWakePrefix} from '../wake-match';
+import {stripWakeByMode} from '../wake-match';
 import {resolveWakeEngine} from './monitor-stream';
 import {
   SAMPLE_RATE,
@@ -21,6 +21,7 @@ export function createInitialWakeState(sessionId: number): WakeMonitorState {
     capturing: false,
     finishing: false,
     singleBreath: false,
+    stripMode: 'none',
     commandHeard: false,
     commandSpeechFrames: 0,
     wakeGreetingFired: false,
@@ -161,6 +162,7 @@ function returnToStandbyFor(state: WakeMonitorState): void {
   state.capturing = false;
   state.finishing = false;
   state.singleBreath = false;
+  state.stripMode = 'none';
   state.commandHeard = false;
   state.commandSpeechFrames = 0;
   state.wakeGreetingFired = false;
@@ -192,12 +194,12 @@ function finishCaptureFor(
   releaseAudio();
   const activeStream = state.speechStream;
   state.speechStream = null;
-  const wasSingleBreath = state.singleBreath;
+  const stripMode = state.stripMode;
   if (activeStream && activeStream.isHealthy() && options.onTranscript) {
     void activeStream.commit().then(text => {
       if (state.closed) return;
       const trimmed = text ? text.trim() : '';
-      const usable = stripWakePrefix(trimmed, wakePhrase());
+      const usable = stripWakeByMode(trimmed, stripMode, wakePhrase());
       if (usable) {
         state.closed = true;
         state.capturing = false;
@@ -207,7 +209,7 @@ function finishCaptureFor(
           state.activeWorker.worker.postMessage({type: 'capture-cancel'});
           state.activeWorker = null;
         }
-        options.onTranscript?.(trimmed, wasSingleBreath);
+        options.onTranscript?.(trimmed, stripMode);
         return;
       }
       stopOrEndCapture(state, options);

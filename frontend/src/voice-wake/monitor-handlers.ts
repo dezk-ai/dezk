@@ -1,7 +1,7 @@
 import {pauseSeconds, wakePhrase} from '../read-aloud';
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, looksCompleteUtterance} from '../speech-endpoint';
 import {type WorkerOut, vadDirUrl, vadFileHashes} from '../vad-worker-client';
-import {matchWakePhrase, stripWakePrefix} from '../wake-match';
+import {matchWakePhrase, stripWakeByMode} from '../wake-match';
 import {attachCaptureSpeechStream} from './monitor-stream';
 import {
   CAPTURE_SPEECH_PROB,
@@ -88,6 +88,7 @@ function handleWakeSpot(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type: 
   state.capturing = true;
   state.finishing = false;
   state.singleBreath = false;
+  state.stripMode = 'leading';
   state.commandHeard = false;
   state.commandSpeechFrames = 0;
   state.wakeGreetingFired = false;
@@ -101,7 +102,7 @@ function handleWakeSpot(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type: 
   state.activeWorker?.worker.postMessage({type: 'capture-start', includePreRoll: false, useWakeFrames: false, afterSeq});
   state.activeWorker?.worker.postMessage({type: 'wake-mode', active: false});
   const replay = state.standbyFrames.filter(f => f.seq > afterSeq);
-  attachCaptureSpeechStream(ctx, replay, {stripPrefix: true, markCommandHeardOnText: true});
+  attachCaptureSpeechStream(ctx, replay, {stripPrefix: 'leading', markCommandHeardOnText: true});
   state.standbyFrames = [];
   options.onWake();
   startCaptureTickTimer(ctx);
@@ -136,6 +137,7 @@ function handleWakeResult(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type
     // (including any words already spoken after checkedEndSeq while Moonshine was decoding).
     const hasRemainder = match.remainder.length > 0;
     state.singleBreath = !state.checkWasPause || hasRemainder;
+    state.stripMode = state.singleBreath ? 'any' : 'none';
     const hadPostCheckSpeech = !state.singleBreath && afterSpeech.length > 0;
     state.commandHeard = state.singleBreath || hadPostCheckSpeech;
     state.commandSpeechFrames = 0;
@@ -160,7 +162,7 @@ function handleWakeResult(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type
       const replay = !state.singleBreath
         ? (typeof msg.checkedEndSeq === 'number' ? state.standbyFrames.filter(f => f.seq > msg.checkedEndSeq!) : [])
         : (typeof msg.startSeq === 'number' ? state.standbyFrames.filter(f => f.seq >= msg.startSeq!) : state.standbyFrames.slice());
-      attachCaptureSpeechStream(ctx, replay, {stripPrefix: state.singleBreath, markCommandHeardOnText: false});
+      attachCaptureSpeechStream(ctx, replay, {stripPrefix: state.stripMode, markCommandHeardOnText: false});
     }
     state.standbyFrames = [];
     options.onWake();
@@ -198,7 +200,7 @@ function handleWakeResult(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type
 function handleWav(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type: 'wav'}>): void {
   const {state, options} = ctx;
   if (msg.sessionId !== undefined && msg.sessionId !== state.sessionId) return;
-  const wasSingleBreath = state.singleBreath;
+  const stripMode = state.stripMode;
   state.closed = true;
   state.capturing = false;
   state.finishing = false;
@@ -207,7 +209,7 @@ function handleWav(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type: 'wav'
     state.activeWorker = null;
   }
   const blob = new Blob([msg.buffer], {type: 'audio/wav'});
-  options.onClip(blob, Math.min(options.maxSeconds, Math.max(0.1, msg.seconds)), wasSingleBreath);
+  options.onClip(blob, Math.min(options.maxSeconds, Math.max(0.1, msg.seconds)), stripMode);
 }
 
 function handleCapturePreviewResult(
@@ -223,7 +225,7 @@ function handleCapturePreviewResult(
   state.previewForPause = false;
   if (!state.capturing || state.finishing) return;
   const raw = (msg.text || '').trim();
-  const preview = state.singleBreath ? stripWakePrefix(raw, wakePhrase()) : raw;
+  const preview = stripWakeByMode(raw, state.stripMode, wakePhrase());
   if (preview && !(state.streamHasText && state.speechStream?.isHealthy())) options.onPreview?.(preview);
   if (wasPauseCheck && !msg.resumed && state.commandHeard && state.captureLastSpeechAt === speechAtRequest
       && Date.now() - state.captureLastSpeechAt >= EARLY_PAUSE_MS && looksCompleteUtterance(preview)) {
@@ -299,9 +301,7 @@ function handleCaptureProb(
     return;
   }
   if (!stillSpeaking && state.speechStream && state.speechStream.isHealthy() && state.streamHasText) {
-    const streamText = state.singleBreath
-      ? stripWakePrefix(state.speechStream.currentText(), wakePhrase())
-      : state.speechStream.currentText();
+    const streamText = stripWakeByMode(state.speechStream.currentText(), state.stripMode, wakePhrase());
     if (now - state.captureLastSpeechAt >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
         && looksCompleteUtterance(streamText)) {
       ctx.finishCapture();

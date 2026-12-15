@@ -55,39 +55,54 @@ export function attachCaptureWorklet(
   })();
 }
 
+const AMBIENT_INIT_POLLS = 4;
+
 /** Tracks an adaptive ambient noise floor during idle listening and a hysteresis gate for hands-free capture. */
 export function createVoiceGate(initialFloor = 0) {
   let noiseFloor = initialFloor > 0 ? Math.min(initialFloor, MAX_NOISE_FLOOR) : 0;
   let initialized = initialFloor > 0;
+  let ambientPolls = 0;
+  let ambientSum = 0;
   let voicedPolls = 0;
   return {
     floor(): number { return initialized ? noiseFloor : 0; },
     step(rms: number, heard: boolean): boolean {
       if (heard) {
         voicedPolls = 0;
+        ambientPolls = 0;
+        ambientSum = 0;
         const sustainThreshold = Math.max(SPEECH_LEVEL, noiseFloor * SUSTAIN_SNR_RATIO + SUSTAIN_SNR_MARGIN);
         // Never raise the floor during an active utterance; only decay gently if the room quiets.
         if (initialized && rms < noiseFloor) noiseFloor += 0.1 * (rms - noiseFloor);
         return rms >= sustainThreshold;
       }
-      // Fast-initialize only from sub-speech ambient (< NEAR_FIELD_SPEECH_LEVEL) so immediate speech
-      // right after startup is never mistaken for background noise on a single sample.
-      if (!initialized && rms > 0 && rms < NEAR_FIELD_SPEECH_LEVEL) {
-        noiseFloor = rms;
-        initialized = true;
-        voicedPolls = 0;
-        return false;
-      }
       const openThreshold = Math.max(NEAR_FIELD_SPEECH_LEVEL, noiseFloor * SPEECH_SNR_RATIO + SPEECH_SNR_MARGIN);
       if (rms >= openThreshold) {
+        ambientPolls = 0;
+        ambientSum = 0;
         voicedPolls += 1;
         return voicedPolls >= MIN_VOICED_POLLS;
       }
       voicedPolls = 0;
+      if (!initialized) {
+        // Require sustained sub-speech samples before locking the floor so a gradual quiet onset
+        // (e.g. 0.03 rising to 0.05 speech) is never mistaken for background ambient.
+        if (rms > 0 && rms < NEAR_FIELD_SPEECH_LEVEL) {
+          ambientPolls += 1;
+          ambientSum += rms;
+          if (ambientPolls >= AMBIENT_INIT_POLLS) {
+            noiseFloor = Math.min(ambientSum / ambientPolls, MAX_NOISE_FLOOR);
+            initialized = true;
+          }
+        } else {
+          ambientPolls = 0;
+          ambientSum = 0;
+        }
+        return false;
+      }
       if (rms > 0 || initialized) {
         const target = Math.min(rms, MAX_NOISE_FLOOR);
         noiseFloor += (target < noiseFloor ? 0.15 : 0.08) * (target - noiseFloor);
-        initialized = true;
       }
       return false;
     },

@@ -20,7 +20,7 @@ import {
 import {teardownAecOutput} from './voice-aec';
 import {terminateVadWorker} from './vad-worker-client';
 import {wakeWordSupported} from './voice-wake';
-import {stripWakePrefix} from './wake-match';
+import {stripWakeByMode, type WakeStripMode} from './wake-match';
 import {registerVoiceCommand} from './dictation/commands';
 import {useBargeMonitor, useDictationShortcuts, useMicRefs, useWakeMonitor} from './dictation/monitors';
 import {startRecordingSession} from './dictation/recording';
@@ -208,7 +208,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     if (!speakWakeGreeting()) refs.skipInitialArm.current = false;
     return true;
   };
-  const deliverTranscript = (raw: string, auto: boolean, stripWake = false, fromWake = false, fromBarge = false) => {
+  const deliverTranscript = (raw: string, auto: boolean, stripWake: boolean | WakeStripMode = false, fromWake = false, fromBarge = false) => {
     // A transcript belongs to the draft it was spoken in; after a switch it is dropped.
     if (refs.origin.current !== refs.shown.current) { setState({phase: 'idle'}); return; }
     const learnEmptyClipFloor = () => {
@@ -217,8 +217,9 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       }
       dictationState.lastClipFloor = 0;
     };
-    const transcript = (stripWake || fromWake) ? stripWakePrefix(raw, wakePhrase()) : raw.trim();
-    const handsFreeCapture = auto || fromBarge || fromWake || stripWake || dictationState.mode || dictationState.wakeActive;
+    const stripRequested = Boolean(stripWake && stripWake !== 'none');
+    const transcript = stripWakeByMode(raw, stripWake, wakePhrase());
+    const handsFreeCapture = auto || fromBarge || fromWake || stripRequested || dictationState.mode || dictationState.wakeActive;
     if (transcript) {
       if ((auto || fromBarge || fromWake) && isAmbientNoiseTranscript(transcript)) {
         if (fromBarge) holdReading(false);
@@ -246,7 +247,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     } else if (fromWake) {
       dictationState.lastClipFloor = 0;
       if (!enterVoiceModeAfterBareWake()) setState({phase: 'idle'});
-    } else if (stripWake || fromBarge) {
+    } else if (stripRequested || fromBarge) {
       dictationState.lastClipFloor = 0;
       setState({phase: 'idle'});
     } else {
@@ -255,7 +256,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       if (auto) refs.armed.current = true;
     }
   };
-  const submitClip = (blob: Blob, seconds: number, auto: boolean, stripWake = false, fromWake = false, fromBarge = false) => {
+  const submitClip = (blob: Blob, seconds: number, auto: boolean, stripWake: boolean | WakeStripMode = false, fromWake = false, fromBarge = false) => {
     setState({phase: 'sending'});
     transcribe(blob, Math.min(seconds, MAX_SECONDS))
       .then(raw => deliverTranscript(raw, auto, stripWake, fromWake, fromBarge))

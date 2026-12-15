@@ -135,6 +135,17 @@ class DenialTests(TestCase):
         self.assertTrue(line().endswith(' bytes=- stream_s=114.2 model=- round=7'))
         report['broker_failure']['stream_break']['error'] = 'PRIVATE text'
         self.assertNotIn(' stream=', line())
+        # Closed provider refusal fields appear in the failure line; untrusted values are dropped.
+        report['broker_failure'].update(provider_http_status=400, provider_error_category='invalid-request-other',
+                                        provider_error_param='messages', provider_stream_reason='http-status')
+        self.assertTrue(line().endswith(' http=400 category=invalid-request-other param=messages reason=http-status'))
+        report['broker_failure'].update(provider_http_status='400', provider_error_category='PRIVATE text',
+                                        provider_error_param='attacker_field', provider_stream_reason='PRIVATE!')
+        self.assertNotIn(' http=', line())
+        self.assertNotIn(' category=', line())
+        self.assertNotIn(' param=', line())
+        self.assertNotIn(' reason=', line())
+        self.assertNotIn('PRIVATE', line())
         report.update(failure='PRIVATE text', failure_stage='PRIVATE', failure_frames=[{'file': '../PRIVATE'}],
                       broker_failure={'kind': 'PRIVATE text', 'missing': 'PRIVATE'})
         self.assertNotIn('PRIVATE', line())

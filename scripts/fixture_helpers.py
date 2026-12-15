@@ -187,6 +187,26 @@ def _stream_break_text(value):
         model if isinstance(model, str) and _RPC_NAME.fullmatch(model) else '-', number('round'))
 
 
+def _provider_failure_text(broker):
+    """Append closed provider refusal metadata without leaking provider strings."""
+    parts = []
+    status = broker.get('provider_http_status')
+    if type(status) is int and 100 <= status <= 599:
+        parts.append(f' http={status}')
+    category = broker.get('provider_error_category')
+    if isinstance(category, str) and _FAILURE_STAGE.fullmatch(category):
+        parts.append(f' category={category}')
+    param = broker.get('provider_error_param')
+    if isinstance(param, str):
+        from workspaces.remote_llama import REQUEST_FIELDS
+        if param in REQUEST_FIELDS:
+            parts.append(f' param={param}')
+    reason = broker.get('provider_stream_reason')
+    if isinstance(reason, str) and _FAILURE_STAGE.fullmatch(reason):
+        parts.append(f' reason={reason}')
+    return ''.join(parts)
+
+
 def worker_failure_line(code, result):
     """Log where a failed model worker stopped, from closed report fields only.
 
@@ -226,6 +246,7 @@ def worker_failure_line(code, result):
         cause_text += f' refused_by={service}:{action if isinstance(action, str) and _RPC_NAME.fullmatch(action) else "-"}'
     if cause_text:
         cause_text += _stream_break_text(broker.get('stream_break'))
+        cause_text += _provider_failure_text(broker)
     return 'Model worker failed: code=%s stage=%s failure=%s at=%s rule=%s wanted=%s%s' % (code,
         stage if isinstance(stage, str) and _FAILURE_STAGE.fullmatch(stage) else '-',
         failure if isinstance(failure, str) and _FAILURE_NAME.fullmatch(failure) else '-',
