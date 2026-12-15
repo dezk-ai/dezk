@@ -22,6 +22,8 @@ export function createInitialWakeState(sessionId: number): WakeMonitorState {
     finishing: false,
     singleBreath: false,
     commandHeard: false,
+    commandSpeechFrames: 0,
+    postWakeSettleUntil: 0,
     wakeGreetingFired: false,
     tickTimer: 0,
     wakeInitTimer: 0,
@@ -161,6 +163,8 @@ function returnToStandbyFor(state: WakeMonitorState): void {
   state.finishing = false;
   state.singleBreath = false;
   state.commandHeard = false;
+  state.commandSpeechFrames = 0;
+  state.postWakeSettleUntil = 0;
   state.wakeGreetingFired = false;
   state.previewInFlight = false;
   state.previewForPause = false;
@@ -195,7 +199,7 @@ function finishCaptureFor(
     void activeStream.commit().then(text => {
       if (state.closed) return;
       const trimmed = text ? text.trim() : '';
-      const usable = wasSingleBreath ? stripWakePrefix(trimmed, wakePhrase()) : trimmed;
+      const usable = stripWakePrefix(trimmed, wakePhrase());
       if (usable) {
         state.closed = true;
         state.capturing = false;

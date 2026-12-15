@@ -10,9 +10,11 @@ import {
   FALLBACK_CAPTURE_RMS,
   FALLBACK_RMS,
   MAX_STANDBY_STREAM_FRAMES,
+  MIN_COMMAND_SPEECH_FRAMES,
   MIN_SPEECH_FRAMES,
   OWW_POST_WAKE_PRE_FRAMES,
   PAUSE_CHECK_MS,
+  POST_WAKE_SETTLE_MS,
   SPEECH_PROB,
   WAKE_GREETING_DELAY_MS,
   type WakeMonitorContext,
@@ -88,6 +90,8 @@ function handleWakeSpot(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type: 
   state.finishing = false;
   state.singleBreath = false;
   state.commandHeard = false;
+  state.commandSpeechFrames = 0;
+  state.postWakeSettleUntil = now + POST_WAKE_SETTLE_MS;
   state.wakeGreetingFired = false;
   state.captureStartedAt = now;
   state.captureLastSpeechAt = now;
@@ -136,6 +140,8 @@ function handleWakeResult(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type
     state.singleBreath = !state.checkWasPause || hasRemainder;
     const hadPostCheckSpeech = !state.singleBreath && afterSpeech.length > 0;
     state.commandHeard = state.singleBreath || hadPostCheckSpeech;
+    state.commandSpeechFrames = 0;
+    state.postWakeSettleUntil = 0;
     state.wakeGreetingFired = false;
     state.captureStartedAt = now;
     state.captureLastSpeechAt = hadPostCheckSpeech ? afterSpeech[afterSpeech.length - 1].at : now;
@@ -267,13 +273,24 @@ function handleCaptureProb(
   if (state.finishing) return;
   const stillSpeaking = msg.neural ? msg.p >= CAPTURE_SPEECH_PROB : msg.rms >= FALLBACK_CAPTURE_RMS;
   if (stillSpeaking) {
-    state.commandHeard = true;
-    state.captureLastSpeechAt = now;
-    if (!(state.streamHasText && state.speechStream?.isHealthy())
-        && now - state.lastPreviewAt >= PREVIEW_INTERVAL_MS
-        && now - state.captureStartedAt >= 400) {
-      ctx.requestCapturePreview(false, now);
+    if (!state.commandHeard) {
+      if (now >= state.postWakeSettleUntil) {
+        state.commandSpeechFrames += 1;
+        if (state.commandSpeechFrames >= MIN_COMMAND_SPEECH_FRAMES) {
+          state.commandHeard = true;
+          state.captureLastSpeechAt = now;
+        }
+      }
+    } else {
+      state.captureLastSpeechAt = now;
+      if (!(state.streamHasText && state.speechStream?.isHealthy())
+          && now - state.lastPreviewAt >= PREVIEW_INTERVAL_MS
+          && now - state.captureStartedAt >= 400) {
+        ctx.requestCapturePreview(false, now);
+      }
     }
+  } else if (!state.commandHeard) {
+    state.commandSpeechFrames = 0;
   }
   if (!state.commandHeard) {
     if (!state.wakeGreetingFired && now - state.captureStartedAt >= WAKE_GREETING_DELAY_MS) {

@@ -28,10 +28,11 @@ export function useWakeMonitor(params: {
   voiceSpeaking: boolean;
   turnRunning: boolean;
   phase: DictationUiState['phase'];
+  noticeError: boolean;
   refs: MicRefs;
   actions: RecordingActions;
 }) {
-  const {available, disabled, voiceSpeaking, turnRunning, phase, refs, actions} = params;
+  const {available, disabled, voiceSpeaking, turnRunning, phase, noticeError, refs, actions} = params;
   const [wakeLoading, setWakeLoading] = useState(false);
   const [wakeStage, setWakeStage] = useState<WakeLoadStage>('');
   const [wakeProgress, setWakeProgress] = useState<number | null>(null);
@@ -78,7 +79,7 @@ export function useWakeMonitor(params: {
   // ADR 0312: local always-on wake-word standby when explicitly enabled and neither reading nor running a turn.
   useEffect(() => {
     const wantWake = wakeActive && wakeAllowed && available && !mode && !voiceSpeaking && !turnRunning
-      && !document.hidden && !disabled && phase === 'idle' && !refs.recorder.current
+      && !document.hidden && !disabled && (phase === 'idle' || (phase === 'notice' && !noticeError)) && !refs.recorder.current
       && !refs.barge.current?.isCapturing() && wakeWordSupported();
     if (!wantWake) {
       if (refs.wake.current && !refs.wake.current.isCapturing()) cancelWake((!wakeActive && !mode) || !wakeAllowed || !available);

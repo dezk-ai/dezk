@@ -68,6 +68,15 @@ export function createVoiceGate() {
         if (initialized && rms < noiseFloor) noiseFloor += 0.1 * (rms - noiseFloor);
         return rms >= sustainThreshold;
       }
+      // Calibrate the ambient floor from the first non-zero ambient poll (skipping empty Web Audio buffers).
+      if (!initialized && rms <= MAX_NOISE_FLOOR) {
+        if (rms > 0) {
+          noiseFloor = rms;
+          initialized = true;
+        }
+        voicedPolls = 0;
+        return false;
+      }
       const openThreshold = Math.max(NEAR_FIELD_SPEECH_LEVEL, noiseFloor * SPEECH_SNR_RATIO + SPEECH_SNR_MARGIN);
       if (rms >= openThreshold) {
         voicedPolls += 1;
@@ -75,12 +84,7 @@ export function createVoiceGate() {
       }
       voicedPolls = 0;
       const target = Math.min(rms, MAX_NOISE_FLOOR);
-      if (!initialized) {
-        noiseFloor = target;
-        initialized = true;
-      } else {
-        noiseFloor += (target < noiseFloor ? 0.15 : 0.08) * (target - noiseFloor);
-      }
+      noiseFloor += (target < noiseFloor ? 0.15 : 0.08) * (target - noiseFloor);
       return false;
     },
   };
@@ -100,6 +104,12 @@ export function attachVoiceMeter(
   // Local Moonshine runs live preview every 500 ms while speaking continuously (even alongside
   // Realtime streaming, until server deltas arrive) so words always appear right away.
   const samples = new Float32Array(analyser.fftSize);
+  const readRms = () => {
+    analyser.getFloatTimeDomainData(samples);
+    let sum = 0;
+    for (const value of samples) sum += value * value;
+    return Math.sqrt(sum / samples.length);
+  };
   let speechStartedAt = 0;
   const gate = createVoiceGate();
   let previewHandler: ((msg: WorkerOut) => void) | null = null;
@@ -167,12 +177,8 @@ export function attachVoiceMeter(
     context,
     cleanup: cleanupPreview,
     poll: window.setInterval(() => {
-      analyser.getFloatTimeDomainData(samples);
-      let sum = 0;
-      for (const value of samples) sum += value * value;
       const now = Date.now();
-      const rms = Math.sqrt(sum / samples.length);
-      if (gate.step(rms, cap.heard)) {
+      if (gate.step(readRms(), cap.heard)) {
         if (!cap.heard) {
           cap.heard = true;
           speechStartedAt = now;
