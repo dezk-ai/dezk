@@ -43,13 +43,14 @@ function startCaptureTickTimer(ctx: WakeMonitorContext): void {
 
 function handleWakeReady(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type: 'wake-ready'}>): void {
   const {state, options} = ctx;
+  if (msg.sessionId !== undefined && msg.sessionId !== state.sessionId) return;
   if (state.wakeInitTimer) { clearTimeout(state.wakeInitTimer); state.wakeInitTimer = 0; }
   if (!msg.ok) {
     if (!state.asrFallbackRequested && state.activeWorker && !state.closed) {
       state.asrFallbackRequested = true;
       ctx.armWakeLoad(state.activeWorker, 'Wake-word standby timed out loading its local model.', true);
       state.activeWorker.worker.postMessage({
-        type: 'wake-init', baseUrl: vadDirUrl(), fileHashes: vadFileHashes(), activate: true,
+        type: 'wake-init', sessionId: state.sessionId, baseUrl: vadDirUrl(), fileHashes: vadFileHashes(), activate: true,
         needOww: false, needHeyDezk: false, needAsr: true,
       });
       return;

@@ -3585,14 +3585,62 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
   expect(await page.evaluate(() => (window as any).opened - (window as any).tracksStopped)).toBe(0);
   await page.evaluate(() => { (window as any).hiddenPage = false; });
-  // 4b) With wake word enabled, hitting the /voice idle timeout returns to wake-word standby instead of turning voice off.
-  await input.fill('/voice wake on'); await input.press('Enter');
+  // 4b) With wake word enabled, hitting the /voice idle timeout or switching chats returns to wake-word standby,
+  // and the composer wake button toggles wake-word standby on and off cleanly.
+  const wakeBtn = page.locator('#wake-toggle');
+  await expect(wakeBtn).toBeVisible();
+  await expect(wakeBtn).toHaveAttribute('aria-pressed', 'false');
+  await wakeBtn.click();
   await expect(status).toContainText('Listening for "Hey Dezk"');
+  await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
+  await wakeBtn.click();
+  await expect(wakeBtn).toHaveAttribute('aria-pressed', 'false');
+  await expect(status).toBeHidden();
+  await wakeBtn.click();
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
   await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(31_000);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  // Bare "Hey Dezk" -> voice mode -> failed background Moonshine preview wake-init -> idle timeout -> returns to wake standby.
+  const spokenBeforeTimeout = await page.evaluate(() => (window as any).spoken.length);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.vadWorker.onmessage({data: {type: 'wake-spot', seq: 60, score: 0.99, source: 'hey_dezk'}});
+  });
+  await page.clock.runFor(1600);
+  await expect.poll(() => page.evaluate(before => {
+    const w = window as any;
+    return w.spoken.length > before ? w.spoken.at(-1) : null;
+  }, spokenBeforeTimeout)).toBe('How can I help you today?');
+  await page.evaluate(() => {
+    const w = window as any;
+    for (const utterance of w.utterances.splice(0)) utterance.onend?.();
+    w.vadWorker.onmessage?.({data: {type: 'wake-ready', sessionId: 0, ok: false, owwReady: false, heyDezkReady: false, asrReady: false}});
+  });
   await expect(status).toContainText('Listening · pause when you are done');
   await page.evaluate(() => { (window as any).level = 0; });
   await page.clock.runFor(31_000);
   await expect(status).toContainText('Listening for "Hey Dezk"');
+  await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
+  // Switching conversations during wake-invoked voice mode returns to wake standby instead of turning voice off.
+  const spokenBeforeSwitch = await page.evaluate(() => (window as any).spoken.length);
+  await page.evaluate(() => {
+    (window as any).vadWorker.onmessage({data: {type: 'wake-spot', seq: 65, score: 0.99, source: 'hey_dezk'}});
+  });
+  await page.clock.runFor(1600);
+  await expect.poll(() => page.evaluate(before => {
+    const w = window as any;
+    return w.spoken.length > before ? w.spoken.at(-1) : null;
+  }, spokenBeforeSwitch)).toBe('How can I help you today?');
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await expect(status).toContainText('Listening · pause when you are done');
+  await page.evaluate(() => { (window as any).composer.showDraft(''); });
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
   // 5) Company wake-word policy off refuses activation and stops active standby immediately.
   await page.evaluate(() => { (window as any).vadMessages = []; (window as any).PlatformChatView.setWakeWordPolicy(false); });
   await expect(status).toContainText('Wake-word standby is off: disabled by your company.');

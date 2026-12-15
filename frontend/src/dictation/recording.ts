@@ -1,13 +1,12 @@
 /* Microphone capture, MediaRecorder lifecycle, and live streaming session coordination. */
-import {holdReading, noSpeechSeconds, stopReading, wakeWordEnabled} from '../read-aloud';
+import {holdReading, noSpeechSeconds, stopReading} from '../read-aloud';
 import {EARLY_PAUSE_MS, looksCompleteUtterance} from '../speech-endpoint';
 import {startSpeechStream, streamingDictationEnabled} from '../speech-stream';
 import {bargeInSupported} from '../vad-worker-client';
-import {wakeWordSupported} from '../voice-wake';
 import {attachCaptureWorklet, attachVoiceMeter} from './audio-meter';
 import {
   MAX_SECONDS, MIN_SECONDS, TYPES,
-  dictationState, formatDuration, setVoiceMode, setWakeStandby,
+  dictationState, formatDuration, returnToWakeStandby, setVoiceMode,
 } from './state';
 import type {CaptureSession, DictationUiState, MicRefs, RecordingActions} from './types';
 
@@ -158,10 +157,7 @@ export async function startRecordingSession(
       actions.setState({phase: 'idle'});
       const timeoutSeconds = noSpeechSeconds();
       if (dictationState.mode && seconds * 1000 >= timeoutSeconds * 1000 - 250) {
-        if (wakeWordEnabled() && dictationState.wakeAllowed && wakeWordSupported()) {
-          setVoiceMode(false);
-          setWakeStandby(true, '', false);
-        } else {
+        if (!returnToWakeStandby()) {
           setVoiceMode(false, `Voice mode is off: no speech for ${formatDuration(timeoutSeconds)}.`);
         }
       }

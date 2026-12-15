@@ -831,7 +831,9 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
 .promptbar.expanded .promptbar-field { grid-column: 1 / -1; grid-row: 1; }
 .promptbar-model-wrap { grid-column: 3; grid-row: 1; display: inline-flex; align-items: center; }
 .promptbar.expanded .promptbar-model-wrap { grid-column: 2; grid-row: 2; justify-self: start; }
-.promptbar .composer-mic { grid-column: 4; grid-row: 1; }
+.promptbar .composer-voice-controls,
+.promptbar .composer-mic { grid-column: 4; grid-row: 1; display: inline-flex; align-items: center; gap: 4px; }
+.promptbar.expanded .composer-voice-controls,
 .promptbar.expanded .composer-mic { grid-column: 4; grid-row: 2; }
 .promptbar .promptbar-actions { grid-column: 5; grid-row: 1; display: inline-flex; align-items: center; gap: 4px; }
 .promptbar.expanded .promptbar-actions { grid-column: 5; grid-row: 2; }
@@ -853,7 +855,8 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
 .app .composer.promptbar .composer-mic.recording {
   background: var(--danger, #b5482a) !important; color: #fff !important;
 }
-.app .composer.promptbar .composer-mic.voice-on:not(.recording) {
+.app .composer.promptbar .composer-mic.voice-on:not(.recording),
+.app .composer.promptbar .composer-wake.wake-on {
   background: color-mix(in srgb, var(--accent) 18%, transparent) !important; color: var(--accent) !important;
 }
 .promptbar-eq { display: inline-flex; align-items: center; gap: 2.5px; height: 14px; }
@@ -972,10 +975,12 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
 .promptbar:has(.composer-dictation:not([hidden])) .promptbar-attach,
 .promptbar:has(.composer-dictation:not([hidden])) .promptbar-field,
 .promptbar:has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
+.promptbar:has(.composer-dictation:not([hidden])) .composer-voice-controls,
 .promptbar:has(.composer-dictation:not([hidden])) .composer-mic,
 .promptbar:has(.composer-dictation:not([hidden])) .promptbar-actions { grid-row: 2; }
 .promptbar.expanded:has(.composer-dictation:not([hidden])) .promptbar-attach,
 .promptbar.expanded:has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
+.promptbar.expanded:has(.composer-dictation:not([hidden])) .composer-voice-controls,
 .promptbar.expanded:has(.composer-dictation:not([hidden])) .composer-mic,
 .promptbar.expanded:has(.composer-dictation:not([hidden])) .promptbar-actions { grid-row: 3; }
 @media (min-width: 701px) {
@@ -1370,11 +1375,13 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
   #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .promptbar-field { grid-column: 1 / -1; grid-row: 1; }
   #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .promptbar-attach { grid-column: 1; grid-row: 2; }
   #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .promptbar-model-wrap { grid-column: 2; grid-row: 2; justify-self: start; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .composer-voice-controls,
   #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .composer-mic { grid-column: 4; grid-row: 2; }
   #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .promptbar-actions { grid-column: 5; grid-row: 2; }
   #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-field { grid-row: 2; }
   #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-attach,
   #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
+  #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .composer-voice-controls,
   #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .composer-mic,
   #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-actions { grid-row: 3; }
 }
@@ -2607,7 +2614,8 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .voice-settings label.check { display: flex; align-items: flex-start; gap: 8px; line-height: 1.5; }
 .voice-settings label.check input[type=radio] { width: auto; flex: 0 0 auto; margin: 3px 0 0; }
 .composer-mic.recording { background: var(--danger, #b5482a); border-color: var(--danger, #b5482a); color: #fff; }
-.composer-mic { touch-action: none; user-select: none; -webkit-user-select: none; }
+.composer-mic,
+.composer-wake { touch-action: none; user-select: none; -webkit-user-select: none; }
 /* A dictation notice takes its own line above the message box; the row wraps only while one shows. */
 .composer:has(.composer-dictation:not([hidden])) { flex-wrap: wrap; }
 .composer .composer-dictation { order: -1; flex: 1 0 100%; }

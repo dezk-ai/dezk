@@ -104,6 +104,7 @@ function handleEnrollMessage(
 ): void {
   if (state.closed) return;
   if (msg.type === 'wake-ready') {
+    if (msg.sessionId !== undefined && msg.sessionId !== state.sessionId) return;
     if (state.initTimer) { clearTimeout(state.initTimer); state.initTimer = 0; }
     if (!msg.ok || !msg.owwReady) {
       actions.failWith('Local speech-embedding model could not load for phrase training.');
@@ -197,7 +198,7 @@ export function startWakeEnrollment(rawPhrase: string, options: WakeEnrollOption
       if (!state.closed && !state.ready) failWith('Timed out loading local speech-embedding model.');
     }, WAKE_INIT_TIMEOUT_MS);
     workerHandle.worker.postMessage({
-      type: 'wake-init', baseUrl: vadDirUrl(), fileHashes: vadFileHashes(), activate: true,
+      type: 'wake-init', sessionId: state.sessionId, baseUrl: vadDirUrl(), fileHashes: vadFileHashes(), activate: true,
       needOww: true, needHeyDezk: false, needAsr: false,
     });
     audio.setFrameHandler(frame => {

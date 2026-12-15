@@ -181,6 +181,7 @@ function handleVoiceCommand(argument = '') {
   }
   if (sub === 'off') {
     if (!dictationState.mode && !dictationState.wakeActive) return 'Voice mode is already off.';
+    dictationState.returnToWake = false;
     if (dictationState.mode) setVoiceMode(false);
     if (dictationState.wakeActive) setWakeStandby(false, '', true);
     return done('Voice mode is off.');

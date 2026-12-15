@@ -46,6 +46,7 @@ export type CaptureStopMessage = {type: 'capture-stop'; maxSamples: number};
 export type CaptureCancelMessage = {type: 'capture-cancel'};
 export type WakeInitMessage = {
   type: 'wake-init';
+  sessionId?: number;
   baseUrl: string;
   fileHashes?: Record<string, string>;
   activate?: boolean;
