@@ -283,6 +283,181 @@ class OpenAICredentialTests(TestCase):
         with self.assertRaises(ProviderDenied): resolver(grant, {'request': str(uuid4()), 'round': 3})
         with self.assertRaises(ProviderDenied): resolved_credential(lambda value: resolve('/custody', value), tenant, KEY, 'openai')
 
+        # Bedrock custody binding (`aws-bedrock`) + STS AssumeRole caching until Expiration - 300s.
+        from .aws_sigv4 import (
+            assume_role_async, assume_role_sync, parse_bedrock_credential, parse_bedrock_host, sign_request,
+        )
+        from .bedrock_model import BedrockCredentialResolver
+        self.assertEqual(parse_bedrock_host('bedrock-runtime.us-east-1.amazonaws.com'),
+                         ('us-east-1', 'bedrock.us-east-1.amazonaws.com'))
+        self.assertEqual(parse_bedrock_host('bedrock-runtime-fips.us-gov-west-1.amazonaws.com'),
+                         ('us-gov-west-1', 'bedrock-fips.us-gov-west-1.amazonaws.com'))
+        self.assertEqual(parse_bedrock_host('bedrock-runtime.cn-north-1.amazonaws.com.cn'),
+                         ('cn-north-1', 'bedrock.cn-north-1.amazonaws.com.cn'))
+        for bad_host in ('example.com', 'bedrock.us-east-1.amazonaws.com', 'bedrock-runtime.BAD.amazonaws.com',
+                         'bedrock-runtime.us-east-1.amazonaws.com:443', ''):
+            with self.subTest(bad_host=bad_host), self.assertRaises(ValueError):
+                parse_bedrock_host(bad_host)
+        static_secret = json.dumps({
+            'mode': 'access_key', 'access_key_id': 'TESTBEDROCKKEY000001',
+            'secret_access_key': 'test-secret',
+        }, separators=(',', ':'))
+        parsed = parse_bedrock_credential(static_secret)
+        self.assertEqual((parsed['mode'], parsed['access_key_id'], parsed['role_arn']),
+                         ('access_key', 'TESTBEDROCKKEY000001', None))
+        for bad_secret in ('not-json', '{"mode":"iam"}', '{"mode":"access_key","access_key_id":"short","secret_access_key":"x"}',
+                           '{"mode":"access_key","access_key_id":"TESTBEDROCKKEY000001","secret_access_key":"supersecret","external_id":"ext1"}',
+                           '{"mode":"access_key","access_key_id":"TESTBEDROCKKEY000001","secret_access_key":"supersecret","role_arn":"arn:aws:iam::123:role/bad"}'):
+            with self.subTest(bad_secret=bad_secret):
+                with self.assertRaises(ValueError) as caught:
+                    parse_bedrock_credential(bad_secret)
+                self.assertNotIn('supersecret', str(caught.exception))
+        # Double-URI encoding for model IDs containing ':' and '/'.
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=timezone.utc)
+        headers1 = sign_request(
+            'POST', 'bedrock-runtime.us-east-1.amazonaws.com',
+            '/model/anthropic.claude-sonnet-4-5-20250929-v1%3A0/converse-stream', '',
+            {'content-type': 'application/json'}, b'{}',
+            region='us-east-1', service='bedrock',
+            access_key_id='TESTBEDROCKKEY000001', secret_access_key='test-secret', now=now,
+        )
+        headers2 = sign_request(
+            'POST', 'bedrock-runtime.us-east-1.amazonaws.com',
+            '/model/anthropic.claude-sonnet-4-5-20250929-v1:0/converse-stream', '',
+            {'content-type': 'application/json'}, b'{}',
+            region='us-east-1', service='bedrock',
+            access_key_id='TESTBEDROCKKEY000001', secret_access_key='test-secret', now=now,
+        )
+        self.assertEqual(headers1['Authorization'], headers2['Authorization'])
+        self.assertIn('Credential=TESTBEDROCKKEY000001/20261215/us-east-1/bedrock/aws4_request', headers1['Authorization'])
+
+        sts_xml = (
+            b'<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">'
+            b'<AssumeRoleResult><Credentials>'
+            b'<AccessKeyId>TEMPBEDROCKKEY000009</AccessKeyId>'
+            b'<SecretAccessKey>temp-secret</SecretAccessKey>'
+            b'<SessionToken>temp-token</SessionToken>'
+            b'<Expiration>2026-12-15T13:00:00Z</Expiration>'
+            b'</Credentials></AssumeRoleResult></AssumeRoleResponse>'
+        )
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        class FakeHTTPS:
+            def __init__(self, host, port, context=None, timeout=None):
+                self.host = host
+
+            def request(self, method, path, body=None, headers=None):
+                self.body = body
+
+            def getresponse(self):
+                return SimpleNamespace(status=200, read=lambda n: sts_xml)
+
+            def close(self):
+                pass
+
+        with patch('http.client.HTTPSConnection', FakeHTTPS):
+            assumed = assume_role_sync(
+                'TESTBEDROCKKEY000001', 'test-secret', region='us-east-1',
+                role_arn='arn:aws:iam::123456789012:role/BedrockRole', external_id='ext-123',
+            )
+            self.assertEqual(assumed['access_key_id'], 'TEMPBEDROCKKEY000009')
+        from .aws_sigv4 import _parse_assume_role_xml
+        with self.assertRaises(ValueError):
+            _parse_assume_role_xml(b'<!DOCTYPE foo><AssumeRoleResponse/>')
+
+        role_secret = json.dumps({
+            'mode': 'access_key', 'access_key_id': 'TESTBEDROCKKEY000001',
+            'secret_access_key': 'test-secret', 'role_arn': 'arn:aws:iam::123456789012:role/BedrockRole',
+            'external_id': 'ext-123',
+        }, separators=(',', ':'))
+        b_binding = {
+            'class': 'model-provider-key', 'owner': {'tenant': tenant}, 'provider': 'aws-bedrock',
+            **{k: KEY[k] for k in ('provider_workspace', 'key_id', 'key_version')},
+        }
+        b_current = {'handle': KEY['handle'], 'binding': b_binding}
+        b_authority = ModelProviderKeyAuthority(
+            lambda r: {'run': run, 'generation': 1, 'owner': {'tenant': tenant}},
+            allowed_uid=1, tenant=tenant,
+            registry=lambda t, provider='anthropic': b_current if provider == 'aws-bedrock' else None,
+        )
+        sts_calls = []
+        now_box = [1000.0]
+
+        def fake_assume(*args, **kwargs):
+            sts_calls.append(kwargs)
+            return {
+                'access_key_id': f'TEMPBEDROCK{len(sts_calls):09d}',
+                'secret_access_key': 'temp-sec',
+                'session_token': 'temp-tok',
+                'expiration': now_box[0] + 600.0,
+            }
+
+        def b_resolve(path, value, **kwargs):
+            b_authority.handle({'operation': 'resolve', **{k: v for k, v in value.items() if k not in ('action', 'handle')}}, 1)
+            return base64.b64encode(role_secret.encode()).decode()
+
+        b_resolver = BedrockCredentialResolver(
+            {
+                'tenant': tenant, 'handle': KEY['handle'],
+                'provider_workspace': KEY['provider_workspace'],
+                'key_id': KEY['key_id'], 'key_version': KEY['key_version'],
+            },
+            lambda req: b_resolve('/custody', req),
+            region='us-east-1', assume_role=fake_assume, wall=lambda: now_box[0],
+        )
+        b_resolver.clock = lambda: clock[0]
+        first = b_resolver(grant, {'request': str(uuid4()), 'round': 1})
+        second = b_resolver(grant, {'request': str(uuid4()), 'round': 2})
+        self.assertEqual((first['access_key_id'], second['access_key_id'], len(sts_calls)),
+                         ('TEMPBEDROCK000000001', 'TEMPBEDROCK000000001', 1))
+        now_box[0] += 305.0  # past Expiration - 300s
+        clock[0] += b_resolver.HOLD_SECONDS
+        third = b_resolver(grant, {'request': str(uuid4()), 'round': 3})
+        self.assertEqual((third['access_key_id'], len(sts_calls)), ('TEMPBEDROCK000000002', 2))
+
+        class FakeAiohttpResp:
+            status = 200
+
+            def __init__(self, body):
+                self._body = body
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            @property
+            def content(self):
+                body = self._body
+
+                class C:
+                    async def iter_chunked(self, n):
+                        yield body
+                return C()
+
+        class FakeAiohttpSession:
+            def __init__(self, *a, **kw):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def post(self, *a, **kw):
+                return FakeAiohttpResp(sts_xml)
+
+        with patch('aiohttp.ClientSession', FakeAiohttpSession):
+            async_assumed = asyncio.run(assume_role_async(
+                'TESTBEDROCKKEY000001', 'test-secret', region='us-east-1',
+                role_arn='arn:aws:iam::123456789012:role/BedrockRole',
+            ))
+            self.assertEqual(async_assumed['session_token'], 'temp-token')
+
 
 class OpenAIAPIKeyProviderTests(TestCase):
     """ADR 0076 amendment 2026-09-26: an endpoint at exactly the OpenAI API
@@ -598,3 +773,295 @@ class OpenAIAPIServerSettingTests(TestCase):
             'chat_template_kwargs': {}}))
         with self.assertRaises(ProviderDenied):
             OpenAIProfile({**ENDPOINT, 'effort': 'xhigh'})
+
+        # AWS EventStream binary framing, BedrockProfileV2, BedrockStreamDecoder, and BedrockTransport.
+        import struct
+        import zlib
+        from unittest.mock import patch
+        from .aws_eventstream import EventStreamDecoder, EventStreamError
+        from .bedrock_model import BedrockProfileV2, BedrockStreamDecoder, BedrockTransport
+        from .denials import NoEffectDiagnosticDenied
+        from .remote_llama import ModelStreamSelectionDenied
+
+        def encode_frame(hdrs, payload):
+            hbuf = bytearray()
+            for k, v in hdrs:
+                kb = k.encode('utf-8')
+                hbuf.append(len(kb))
+                hbuf.extend(kb)
+                if isinstance(v, tuple):
+                    htype, raw_val = v
+                    hbuf.append(htype)
+                    hbuf.extend(raw_val)
+                else:
+                    vb = v.encode('utf-8')
+                    hbuf.append(7)
+                    hbuf.extend(struct.pack('!H', len(vb)))
+                    hbuf.extend(vb)
+            total_len = 12 + len(hbuf) + len(payload) + 4
+            prelude = struct.pack('!II', total_len, len(hbuf))
+            prelude_crc = zlib.crc32(prelude) & 0xFFFFFFFF
+            body = prelude + struct.pack('!I', prelude_crc) + bytes(hbuf) + payload
+            msg_crc = zlib.crc32(body) & 0xFFFFFFFF
+            return body + struct.pack('!I', msg_crc)
+
+        sample_uuid = bytes(range(16))
+        all_types_frame = encode_frame([
+            ('b1', (0, b'')), ('b0', (1, b'')),
+            ('i8', (2, struct.pack('!b', -5))), ('i16', (3, struct.pack('!h', -300))),
+            ('i32', (4, struct.pack('!i', 123456))), ('i64', (5, struct.pack('!q', -9876543210))),
+            ('by', (6, struct.pack('!H', 3) + b'abc')),
+            ('st', (7, struct.pack('!H', 2) + b'hi')),
+            ('ts', (8, struct.pack('!q', 1700000000000))),
+            ('uu', (9, sample_uuid)),
+        ], b'{"ok":true}')
+        es = EventStreamDecoder()
+        frames = []
+        for idx in range(0, len(all_types_frame), 5):
+            frames.extend(es.feed(all_types_frame[idx:idx + 5]))
+        es.finish()
+        self.assertEqual(len(frames), 1)
+        self.assertEqual((frames[0][0]['b1'], frames[0][0]['b0'], frames[0][0]['i8'],
+                          frames[0][0]['i16'], frames[0][0]['i32'], frames[0][0]['i64'],
+                          frames[0][0]['by'], frames[0][0]['st'], frames[0][0]['ts']),
+                         (True, False, -5, -300, 123456, -9876543210, b'abc', 'hi', 1700000000000))
+        self.assertEqual(frames[0][1], b'{"ok":true}')
+        # CRC32 mismatch and EOF truncation fail closed.
+        bad_prelude = bytearray(all_types_frame)
+        bad_prelude[8] ^= 1
+        with self.assertRaises(EventStreamError):
+            EventStreamDecoder().feed(bytes(bad_prelude))
+        bad_msg = bytearray(all_types_frame)
+        bad_msg[-1] ^= 1
+        with self.assertRaises(EventStreamError):
+            EventStreamDecoder().feed(bytes(bad_msg))
+        trunc = EventStreamDecoder()
+        trunc.feed(all_types_frame[:10])
+        with self.assertRaises(EventStreamError):
+            trunc.finish()
+
+        bedrock_ep = {
+            'revision': 3, 'label': 'Bedrock', 'kind': 'bedrock',
+            'base_url': 'https://bedrock-runtime.us-east-1.amazonaws.com',
+            'model': 'anthropic.claude-sonnet-4-5-20250929-v1:0',
+            'context_tokens': 200000, 'max_output_tokens': 4096, 'digest': None, 'key': KEY,
+            'prompt_cache': True, 'images': True,
+        }
+        profile = BedrockProfileV2(bedrock_ep, preserves_thinking=True)
+        self.assertTrue(profile.enable_prompt_cache())
+        c1, c2 = str(uuid4()), str(uuid4())
+        dotted_tool = {'type': 'function', 'function': {
+            'name': 'connector.mail.search', 'description': 'Search mail.',
+            'parameters': {'type': 'object', 'properties': {'q': {'type': 'string'}},
+                           'required': ['q'], 'additionalProperties': False},
+        }}
+        img_b64 = base64.b64encode(b'\x89PNG\r\n\x1a\n' + b'0' * 16).decode()
+        ctx = {
+            'instructions': 'Host prompt.',
+            'tools': [dotted_tool],
+            'messages': [
+                {'role': 'user', 'content': 'First user.', 'images': [{'media_type': 'image/png', 'data': img_b64}]},
+                {'role': 'user', 'content': 'Second user.'},
+                {'role': 'assistant', 'content': 'Checking.'},
+                {'role': 'assistant', 'tool_calls': [
+                    {'id': c1, 'type': 'function', 'function': {'name': 'connector.mail.search', 'arguments': {'q': 'a'}}},
+                    {'id': c2, 'type': 'function', 'function': {'name': 'connector.mail.search', 'arguments': {'q': 'b'}}},
+                ]},
+                {'role': 'tool', 'tool_call_id': c1, 'name': 'connector.mail.search', 'content': 'r1',
+                 'images': [{'media_type': 'image/png', 'data': img_b64}]},
+                {'role': 'tool', 'tool_call_id': c2, 'name': 'connector.mail.search', 'content': 'r2'},
+                {'role': 'user', 'content': '<platform_runtime>round 2</platform_runtime>'},
+            ],
+        }
+        payload, bound, total_res = profile.request(ctx, allow_tools=False)
+        self.assertLessEqual(total_res, profile.context_tokens)
+        self.assertEqual(payload['inferenceConfig'], {'maxTokens': 4096})
+        self.assertEqual(payload['system'], [{'text': 'Host prompt.'}, {'cachePoint': {'type': 'default'}}])
+        # Strict user/assistant alternation & toolConfig preserved when history contains tool blocks.
+        self.assertEqual([m['role'] for m in payload['messages']], ['user', 'assistant', 'user'])
+        self.assertIn('toolConfig', payload)
+        self.assertIs(payload.get('allow_tools'), False)
+        self.assertEqual(payload['toolConfig']['tools'][0]['toolSpec']['name'], 'connector_mail_search')
+        self.assertEqual(payload['messages'][0]['content'][0], {'image': {'format': 'png', 'source': {'bytes': img_b64}}})
+        # Even when tools=[] and history has closed tool blocks, fallback toolConfig is retained
+        # and marked allow_tools=False so history-only tools cannot be called as live tools.
+        closed_hist_payload, _, _ = profile.request({
+            'instructions': 'Host.', 'tools': [],
+            'messages': [
+                {'role': 'user', 'content': 'Hi'},
+                {'role': 'assistant', 'tool_calls': [
+                    {'id': c1, 'type': 'function', 'function': {'name': 'closed_tool', 'arguments': {'x': 1}}}]},
+                {'role': 'tool', 'tool_call_id': c1, 'name': 'closed_tool', 'content': 'ok'},
+            ],
+        }, allow_tools=True, closed_tools=('closed_tool', 'tool_unavailable'))
+        self.assertEqual(closed_hist_payload['toolConfig']['tools'][0]['toolSpec']['name'], 'closed_tool')
+        self.assertIs(closed_hist_payload.get('allow_tools'), False)
+        # Whitespace-only user/tool text never emits blank {'text': '   '} blocks that Bedrock rejects.
+        blank_payload, _, _ = profile.request({
+            'instructions': 'Host.', 'tools': [dotted_tool],
+            'messages': [
+                {'role': 'user', 'content': '   '},
+                {'role': 'assistant', 'tool_calls': [
+                    {'id': c1, 'type': 'function', 'function': {'name': 'connector.mail.search', 'arguments': {'q': 'a'}}}]},
+                {'role': 'tool', 'tool_call_id': c1, 'name': 'connector.mail.search', 'content': ' \n '},
+            ],
+        })
+        self.assertEqual(blank_payload['messages'][0]['content'][0], {'text': '(empty)'})
+        self.assertEqual(blank_payload['messages'][2]['content'][0]['toolResult']['content'], [{'text': '(empty)'}])
+        # When allow_tools=False and no tool history, toolConfig is omitted.
+        no_tools_payload, _, _ = profile.request({'instructions': 'Host.', 'tools': [dotted_tool],
+                                                  'messages': [{'role': 'user', 'content': 'Hi'}]}, allow_tools=False)
+        self.assertNotIn('toolConfig', no_tools_payload)
+        # Images refused when endpoint lacks images=True.
+        no_img_profile = BedrockProfileV2({k: v for k, v in bedrock_ep.items() if k != 'images'})
+        with self.assertRaises(ProviderDenied):
+            no_img_profile.request({'instructions': 'Host.', 'tools': [],
+                                    'messages': [{'role': 'user', 'content': 'Hi',
+                                                  'images': [{'media_type': 'image/png', 'data': img_b64}]}]})
+
+        # BedrockStreamDecoder: thinking + tool call + cache usage accounting + replay + exception frame.
+        def ev(event_type, obj):
+            return encode_frame([(':message-type', 'event'), (':event-type', event_type),
+                                 (':content-type', 'application/json')], json.dumps(obj).encode())
+
+        dec = BedrockStreamDecoder('scope1', {'connector_mail_search': 'connector.mail.search'},
+                                   model=profile.model, cache=True, thinking=True)
+        stream_bytes = (
+            ev('messageStart', {'role': 'assistant'})
+            + ev('contentBlockDelta', {'contentBlockIndex': 0, 'delta': {'reasoningContent': {'text': 'thinking ', 'signature': 'sig123'}}})
+            + ev('contentBlockStop', {'contentBlockIndex': 0})
+            + ev('contentBlockDelta', {'contentBlockIndex': 1, 'delta': {'text': 'Running tool.'}})
+            + ev('contentBlockStop', {'contentBlockIndex': 1})
+            + ev('contentBlockStart', {'contentBlockIndex': 2, 'start': {'toolUse': {'toolUseId': 'tu-1', 'name': 'connector_mail_search'}}})
+            + ev('contentBlockDelta', {'contentBlockIndex': 2, 'delta': {'toolUse': {'input': '{"q":"hello"}' }}})
+            + ev('contentBlockStop', {'contentBlockIndex': 2})
+            + ev('messageStop', {'stopReason': 'tool_use'})
+            + ev('metadata', {'usage': {'inputTokens': 100, 'outputTokens': 25,
+                                        'cacheReadInputTokens': 400, 'cacheWriteInputTokens': 50}})
+        )
+        events = dec.feed(stream_bytes)
+        dec.finish()
+        self.assertEqual([e['type'] for e in events],
+                         ['response.output_text.delta', 'response.output_item.done', 'response.completed'])
+        self.assertEqual(events[-1]['response']['usage'], {'input_tokens': 550, 'output_tokens': 25})
+        self.assertEqual(events[-1]['response']['cache'], {'read': 400, 'write': 50})
+        from .model_ledger import round_cache
+        self.assertEqual(round_cache(events[-1]['response']['cache'], events[-1]['response']['usage']),
+                         {'read': 400, 'write': 50})
+        # Replay stored thinking blocks into next round's assistant message.
+        profile.remember_tool_response(dec.provider_blocks, dec.call_mappings)
+        replayed_call_id = next(iter(dec.call_mappings))
+        replay_ctx = {
+            'instructions': 'Host prompt.',
+            'tools': [dotted_tool],
+            'messages': [
+                {'role': 'user', 'content': 'Go.'},
+                {'role': 'assistant', 'content': 'Running tool.'},
+                {'role': 'assistant', 'tool_calls': [
+                    {'id': replayed_call_id, 'type': 'function',
+                     'function': {'name': 'connector.mail.search', 'arguments': {'q': 'hello'}}}]},
+                {'role': 'tool', 'tool_call_id': replayed_call_id, 'name': 'connector.mail.search', 'content': 'done'},
+            ],
+        }
+        r_payload, _, _ = profile.request(replay_ctx)
+        self.assertIn('reasoningContent', r_payload['messages'][1]['content'][0])
+        # Oversized tool call on non-thinking decoder emits oversized marker instead of raising.
+        non_thinking = BedrockStreamDecoder('scope2', {'t': 't'}, model=profile.model, thinking=False)
+        oversized_stream = (
+            ev('messageStart', {'role': 'assistant'})
+            + ev('contentBlockStart', {'contentBlockIndex': 0, 'start': {'toolUse': {'toolUseId': 'tu-big', 'name': 't'}}})
+            + ev('contentBlockDelta', {'contentBlockIndex': 0, 'delta': {'toolUse': {'input': 'x' * 70000}}})
+            + ev('contentBlockStop', {'contentBlockIndex': 0})
+            + ev('messageStop', {'stopReason': 'tool_use'})
+            + ev('metadata', {'usage': {'inputTokens': 10, 'outputTokens': 5}})
+        )
+        ov_events = non_thinking.feed(oversized_stream)
+        self.assertTrue(ov_events[0]['item']['oversized'])
+        # Exception frame fails closed.
+        exc_frame = encode_frame([(':message-type', 'exception'), (':exception-type', 'internalServerException')],
+                                 b'{"message":"bad"}')
+        with self.assertRaises(ProviderDenied):
+            BedrockStreamDecoder('s3', {}, model=profile.model).feed(exc_frame)
+
+        # BedrockTransport HTTP 200, 403/429 (NoEffectDiagnosticDenied), 503 (ModelStreamSelectionDenied), settle().
+        transport = BedrockTransport(bedrock_ep, profile, sock_read_timeout=5)
+        cred = {
+            'access_key_id': 'TESTBEDROCKKEY000001', 'secret_access_key': 'test-secret',
+            'session_token': None, 'provider_workspace': KEY['provider_workspace'],
+            'key_id': KEY['key_id'], 'key_version': KEY['key_version'],
+        }
+
+        async def run_transport_case(status, content_type, chunks, hdrs=None, req_payload=no_tools_payload):
+            class FakeResp:
+                def __init__(self):
+                    self.status = status
+                    self.content_type = content_type
+                    self.headers = hdrs or {}
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *a):
+                    return False
+
+                @property
+                def content(self):
+                    class C:
+                        async def iter_chunked(self, n):
+                            for c in chunks:
+                                yield c
+                    return C()
+
+            class FakeSess:
+                def __init__(self, *a, **kw):
+                    pass
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *a):
+                    return False
+
+                def post(self, *a, **kw):
+                    return FakeResp()
+
+            with patch('aiohttp.ClientSession', FakeSess):
+                out = [event async for event in transport.events(req_payload, dict(cred))]
+                self.assertTrue(await transport.settle(timeout=5))
+                return out
+
+        ok_stream = (
+            ev('messageStart', {'role': 'assistant'})
+            + ev('contentBlockDelta', {'contentBlockIndex': 0, 'delta': {'text': 'Hello Bedrock'}})
+            + ev('contentBlockStop', {'contentBlockIndex': 0})
+            + ev('messageStop', {'stopReason': 'end_turn'})
+            + ev('metadata', {'usage': {'inputTokens': 20, 'outputTokens': 5}})
+        )
+        ok_events = asyncio.run(run_transport_case(200, 'application/vnd.amazon.eventstream', [ok_stream]))
+        self.assertEqual([e['type'] for e in ok_events], ['response.output_text.delta', 'response.completed'])
+        # On an allow_tools=False round with toolConfig retained for history, a toolUse is not accepted as declared.
+        disallowed_tool_stream = (
+            ev('messageStart', {'role': 'assistant'})
+            + ev('contentBlockStart', {'contentBlockIndex': 0, 'start': {'toolUse': {'toolUseId': 'tu-x', 'name': 'connector_mail_search'}}})
+            + ev('contentBlockDelta', {'contentBlockIndex': 0, 'delta': {'toolUse': {'input': '{"q":"x"}'}}})
+            + ev('contentBlockStop', {'contentBlockIndex': 0})
+            + ev('messageStop', {'stopReason': 'tool_use'})
+            + ev('metadata', {'usage': {'inputTokens': 10, 'outputTokens': 5}})
+        )
+        with self.assertRaises(ProviderDenied):
+            asyncio.run(run_transport_case(200, 'application/vnd.amazon.eventstream', [disallowed_tool_stream],
+                                           req_payload=payload))
+        disallowed_mapped = asyncio.run(run_transport_case(
+            200, 'application/vnd.amazon.eventstream', [disallowed_tool_stream], req_payload=closed_hist_payload))
+        self.assertEqual(disallowed_mapped[0]['item']['name'], 'tool_unavailable')
+        with self.assertRaises(NoEffectDiagnosticDenied) as auth_err:
+            asyncio.run(run_transport_case(403, 'application/json', [b'{"message":"denied"}'],
+                                           {'x-amzn-errortype': 'AccessDeniedException'}))
+        self.assertEqual(auth_err.exception.diagnostic['code'], 'provider-authentication')
+        with self.assertRaises(NoEffectDiagnosticDenied) as rate_err:
+            asyncio.run(run_transport_case(429, 'application/json', [b'{"message":"slow down"}'],
+                                           {'x-amzn-errortype': 'ThrottlingException'}))
+        self.assertEqual(rate_err.exception.diagnostic['code'], 'provider-rate-limit')
+        with self.assertRaises(ModelStreamSelectionDenied) as srv_err:
+            asyncio.run(run_transport_case(503, 'application/json', [b'{"message":"unavailable"}']))
+        self.assertEqual(srv_err.exception.status, 503)

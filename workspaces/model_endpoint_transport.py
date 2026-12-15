@@ -189,7 +189,12 @@ def select_endpoint_profile(endpoint):
     if kind == 'openai':
         from .openai_model import OpenAIProfile
         return OpenAIProfile(endpoint)
-    return EndpointAnthropicProfileV2(endpoint)
+    if kind == 'anthropic':
+        return EndpointAnthropicProfileV2(endpoint)
+    if kind == 'bedrock':
+        from .bedrock_model import BedrockProfileV2
+        return BedrockProfileV2(endpoint)
+    raise ProviderDenied('Unsupported endpoint kind.')
 
 
 def select_endpoint_transport(endpoint, profile, *, gate, sock_read_timeout):
@@ -203,7 +208,12 @@ def select_endpoint_transport(endpoint, profile, *, gate, sock_read_timeout):
     if kind == 'openai':
         from .openai_model import OpenAITransport
         return OpenAITransport(endpoint, profile, sock_read_timeout=sock_read_timeout)
-    return anthropic_transport(endpoint, profile, sock_read_timeout=sock_read_timeout)
+    if kind == 'anthropic':
+        return anthropic_transport(endpoint, profile, sock_read_timeout=sock_read_timeout)
+    if kind == 'bedrock':
+        from .bedrock_model import BedrockTransport
+        return BedrockTransport(endpoint, profile, sock_read_timeout=sock_read_timeout)
+    raise ProviderDenied('Unsupported endpoint kind.')
 
 
 __all__ = ['EndpointAnthropicProfileV2', 'EndpointLlamaProfileV2', 'EndpointOllamaProfileV2', 'EndpointOllamaTransport',

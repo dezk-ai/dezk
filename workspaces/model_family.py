@@ -18,7 +18,7 @@ from .errors import ProviderDenied
 from .model_protocol import DEFAULT_TURN_ROUNDS, DEFAULT_RUN_SECONDS, MAX_ROUNDS, MAX_RUN_SECONDS, MIN_ROUND_LIMIT
 
 REASONING_EFFORTS = ('none', 'low', 'medium', 'high', 'xhigh')
-DIALECTS = ('anthropic-messages', 'openai-chat', 'openai-api')
+DIALECTS = ('anthropic-messages', 'openai-chat', 'openai-api', 'bedrock-converse')
 
 
 @dataclass(frozen=True)

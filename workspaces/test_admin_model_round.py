@@ -285,3 +285,43 @@ class AdministrativeRoundServiceTests(TestCase):
         for failure in (False, True):
             with self.subTest(failure=failure):
                 asyncio.run(run(failure))
+
+        from .admin_model_round import model_for
+        from .bedrock_model import BedrockProfileV2, BedrockTransport
+        bedrock_ep = {
+            'revision': 2, 'label': 'Bedrock', 'kind': 'bedrock',
+            'base_url': 'https://bedrock-runtime.us-east-1.amazonaws.com',
+            'model': 'anthropic.claude-sonnet-4-5-20250929-v1:0',
+            'context_tokens': 200000, 'max_output_tokens': 4096, 'digest': None,
+            'key': {'handle': self.handle, 'provider_workspace': 'aws', 'key_id': 'k1', 'key_version': 1},
+        }
+        sel = {'tenant': self.tenant, 'revision': 7, 'transport': 'endpoint',
+               'local_model': None, 'endpoint': bedrock_ep}
+        for prompt_test in (False, True):
+            prof, transp, prov = model_for(sel, prompt_test=prompt_test)
+            self.assertIsInstance(prof, BedrockProfileV2)
+            self.assertIsInstance(transp, BedrockTransport)
+            self.assertEqual(prov, 'aws-bedrock')
+
+        async def run_bedrock(failure):
+            class ScriptedBedrock(BedrockTransport):
+                async def events(self, payload, credential):
+                    self._connector = aiohttp.TCPConnector()
+                    self.saved_connector = self._connector
+                    if failure:
+                        raise ProviderDenied('upstream failed')
+                    yield {'type': 'response.completed', 'response': {
+                        'usage': {'input_tokens': 2, 'output_tokens': 3}}}
+
+            transport = ScriptedBedrock(bedrock_ep, BedrockProfileV2(bedrock_ep))
+            if failure:
+                with self.assertRaises(ProviderDenied):
+                    await collect(transport, {}, None)
+            else:
+                await collect(transport, {}, None)
+            self.assertTrue(transport.saved_connector.closed)
+            self.assertIsNone(transport._connector)
+
+        for failure in (False, True):
+            with self.subTest(bedrock_failure=failure):
+                asyncio.run(run_bedrock(failure))

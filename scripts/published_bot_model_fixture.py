@@ -1248,7 +1248,8 @@ class LiveModelFixture:
         credential = (anthropic_credential(turn, getattr(self, 'model_provider_custody', None),
                                            self.experiment.custody_uid) if turn else None)
         if credential is not None:
-            field = 'model_credential' if (turn.get('endpoint') or {}).get('kind') == 'openai' else 'anthropic_credential'
+            field = ('model_credential' if (turn.get('endpoint') or {}).get('kind') in ('openai', 'bedrock')
+                     else 'anthropic_credential')
             config[field] = credential
         # Browser tools need the chat host's generation, node authority, the
         # capability in this run's grant, and the independent reviewer below.

@@ -173,12 +173,13 @@ def select_transport(mode, profile, *, gate, scripted=None, checkpoint=None, soc
 
 def configured_model_credential(config, mode, *, resolve=rpc):
     """Build the direct-provider resolver from safe host configuration only."""
-    openai = mode.endpoint is not None and mode.endpoint['kind'] == 'openai'
-    if config.get('model_credential') is not None and not openai:
+    kind = mode.endpoint['kind'] if mode.endpoint is not None else None
+    uses_model_credential = kind in ('openai', 'bedrock')
+    if config.get('model_credential') is not None and not uses_model_credential:
         raise ProviderDenied('Model credential configured for another transport.')
-    if openai and config.get('anthropic_credential') is not None:
+    if uses_model_credential and config.get('anthropic_credential') is not None:
         raise ProviderDenied('Anthropic credential configured for another transport.')
-    value = config.get('model_credential' if openai else 'anthropic_credential')
+    value = config.get('model_credential' if uses_model_credential else 'anthropic_credential')
     if not mode.needs_credential():
         if value is not None:
             raise ProviderDenied('Anthropic credential configured for another transport.')
@@ -205,20 +206,28 @@ def configured_model_credential(config, mode, *, resolve=rpc):
     def custody_call(request):
         return resolve(value['socket'], request, expected_uid=value['uid'])
 
-    resolver = AnthropicCredentialResolver
-    if openai:
-        from .openai_model import credential_resolver
-        # The endpoint's kind and exact base URL choose the key provider: an
-        # OpenAI API endpoint binds the `openai-api` key, any other `openai`
-        # endpoint the OpenAI-compatible `openai` key.
-        resolver = credential_resolver(mode.endpoint)
-    return resolver({
+    binding_config = {
         'tenant': tenant,
         'handle': handle,
         'provider_workspace': value['provider_workspace'],
         'key_id': value['key_id'],
         'key_version': value['key_version'],
-    }, custody_call)
+    }
+    if kind == 'openai':
+        from .openai_model import credential_resolver
+        # The endpoint's kind and exact base URL choose the key provider: an
+        # OpenAI API endpoint binds the `openai-api` key, any other `openai`
+        # endpoint the OpenAI-compatible `openai` key.
+        return credential_resolver(mode.endpoint)(binding_config, custody_call)
+    if kind == 'bedrock':
+        from urllib.parse import urlsplit
+        from .aws_sigv4 import parse_bedrock_host, sts_host_for_bedrock_host
+        from .bedrock_model import BedrockCredentialResolver
+        host = urlsplit(mode.endpoint['base_url']).hostname
+        region, _ = parse_bedrock_host(host)
+        sts_host = sts_host_for_bedrock_host(host)
+        return BedrockCredentialResolver(binding_config, custody_call, region=region, sts_host=sts_host)
+    return AnthropicCredentialResolver(binding_config, custody_call)
 
 
 def model_policy_adapter(wall=time.time):
