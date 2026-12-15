@@ -3356,7 +3356,6 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   });
   await expect(status).toContainText('Listening · pause when you are done');
   expect(await page.evaluate(() => (window as any).vadMessages)).toContain('capture-start:fresh:after20');
-  await page.clock.runFor(300);
   await page.evaluate(() => {
     const w = window as any;
     for (let i = 0; i < 3; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
@@ -3367,7 +3366,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   });
   await expect(input).toHaveValue('Open my tasks.');
   await expect(status).toContainText('Listening for "Hey Dezk"');
-  // Bare "Hey Dezk" followed by trailing frames within the 250 ms settle window enters Voice mode
+  // Bare "Hey Dezk" followed by trailing frames below MIN_COMMAND_SPEECH_FRAMES enters Voice mode
   // with "How can I help you today?" and zero /api/speech/transcribe uploads.
   const postsBeforeBareNeural = posts.length;
   await page.evaluate(() => {
