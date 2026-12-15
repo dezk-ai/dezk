@@ -13,7 +13,6 @@ export const MAX_STANDBY_STREAM_FRAMES = 160; // ~5.1 s rolling standby PCM mirr
 export const MAX_SINGLE_BREATH_REPLAY_FRAMES = 120; // leave headroom inside speech-stream's pre-handshake buffer
 export const COMMAND_WAIT_MS = 5000; // wait for a follow-up command after wake-only phrase
 export const WAKE_GREETING_DELAY_MS = 1500; // pause after bare wake word before prompting the member
-export const POST_WAKE_SETTLE_MS = 250; // settle window after wake-spot before post-wake command speech counts
 export const MIN_COMMAND_SPEECH_FRAMES = 3; // ~96 ms of speech required to confirm a post-wake command
 export const WAKE_INIT_TIMEOUT_MS = 125000;
 export const WAKE_STALL_TIMEOUT_MS = 45000;
@@ -108,7 +107,6 @@ export type WakeMonitorState = {
   singleBreath: boolean;
   commandHeard: boolean;
   commandSpeechFrames: number;
-  postWakeSettleUntil: number;
   wakeGreetingFired: boolean;
   tickTimer: number;
   wakeInitTimer: number;

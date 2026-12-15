@@ -23,7 +23,6 @@ export function createInitialWakeState(sessionId: number): WakeMonitorState {
     singleBreath: false,
     commandHeard: false,
     commandSpeechFrames: 0,
-    postWakeSettleUntil: 0,
     wakeGreetingFired: false,
     tickTimer: 0,
     wakeInitTimer: 0,
@@ -164,7 +163,6 @@ function returnToStandbyFor(state: WakeMonitorState): void {
   state.singleBreath = false;
   state.commandHeard = false;
   state.commandSpeechFrames = 0;
-  state.postWakeSettleUntil = 0;
   state.wakeGreetingFired = false;
   state.previewInFlight = false;
   state.previewForPause = false;
