@@ -3324,14 +3324,57 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   });
   await expect(status).toContainText('Listening · pause when you are done');
   expect(await page.evaluate(() => (window as any).vadMessages)).toContain('capture-start:fresh:after20');
+  await page.clock.runFor(300);
   await page.evaluate(() => {
-    (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+    const w = window as any;
+    for (let i = 0; i < 3; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
   });
   await page.clock.runFor(2100);
   await page.evaluate(() => {
     (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}});
   });
   await expect(input).toHaveValue('Open my tasks.');
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  // Bare "Hey Dezk" followed by trailing frames within the 250 ms settle window enters Voice mode
+  // with "How can I help you today?" and zero /api/speech/transcribe uploads.
+  const postsBeforeBareNeural = posts.length;
+  await page.evaluate(() => {
+    const w = window as any;
+    w.vadWorker.onmessage({data: {type: 'wake-spot', seq: 40, score: 0.99, source: 'hey_dezk'}});
+    w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+    w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(1600);
+  await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('How can I help you today?');
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await expect(status).toContainText('Listening · pause when you are done');
+  expect(posts).toHaveLength(postsBeforeBareNeural);
+  await input.fill('/voice off'); await input.press('Enter');
+  await input.fill('/voice wake on'); await input.press('Enter');
+  await input.fill('/voice send off'); await input.press('Enter');
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  // Empty post-wake STT fallback enters Voice mode instead of showing "No speech was heard" and stalling standby.
+  answers.push({status: 200, body: {text: ''}});
+  await page.evaluate(() => {
+    const w = window as any;
+    w.streamCommitSegments = ['', ''];
+    w.vadWorker.onmessage({data: {type: 'wake-spot', seq: 50, score: 0.99, source: 'hey_dezk'}});
+  });
+  await page.clock.runFor(300);
+  await page.evaluate(() => {
+    const w = window as any;
+    for (let i = 0; i < 3; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(1200);
+  await page.evaluate(() => {
+    (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}});
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('How can I help you today?');
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await expect(status).toContainText('Listening · pause when you are done');
+  await input.fill('/voice off'); await input.press('Enter');
+  await input.fill('/voice wake on'); await input.press('Enter');
+  await input.fill('/voice send off'); await input.press('Enter');
   await expect(status).toContainText('Listening for "Hey Dezk"');
   // Training is refused for the default "Hey Dezk" phrase since it already uses the built-in neural model.
   await input.fill('/voice wake train'); await input.press('Enter');

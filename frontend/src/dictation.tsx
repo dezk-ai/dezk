@@ -13,9 +13,9 @@
  * so the microphone does not stay open unattended. */
 import {useEffect, useRef, useState} from 'react';
 import {
-  holdReading, onReplyRead, replayLastReply, sendDelaySeconds, sendsDictation, setAutoRead,
-  setModeReading, stopReading, useInterruptsReading, useSendsDictation, useVoiceReadState,
-  useWakePhrase, wakePhrase, wakeWordEnabled,
+  autoRead, holdReading, onReplyRead, readAloudOffered, replayLastReply, sendDelaySeconds, sendsDictation,
+  setAutoRead, setModeReading, speakWakeGreeting, stopReading, useInterruptsReading, useSendsDictation,
+  useVoiceReadState, useWakePhrase, wakePhrase, wakeWordEnabled,
 } from './read-aloud';
 import {teardownAecOutput} from './voice-aec';
 import {terminateVadWorker} from './vad-worker-client';
@@ -199,14 +199,24 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     else setState({phase: 'notice', error: false, text: 'There is no completed reply to read aloud.'});
     return true;
   };
+  const enterVoiceModeAfterBareWake = () => {
+    if (!dictationState.wakeActive || dictationState.mode || !voiceModeSupported()
+        || !autoRead() || !readAloudOffered()) return false;
+    setState({phase: 'idle'});
+    refs.skipInitialArm.current = true;
+    setVoiceMode(true);
+    if (!speakWakeGreeting()) refs.skipInitialArm.current = false;
+    return true;
+  };
   const deliverTranscript = (raw: string, auto: boolean, stripWake = false, fromWake = false, fromBarge = false) => {
     // A transcript belongs to the draft it was spoken in; after a switch it is dropped.
     if (refs.origin.current !== refs.shown.current) { setState({phase: 'idle'}); return; }
-    const transcript = stripWake ? stripWakePrefix(raw, wakePhrase()) : raw.trim();
+    const transcript = (stripWake || fromWake) ? stripWakePrefix(raw, wakePhrase()) : raw.trim();
     const handsFreeCapture = auto || fromBarge || fromWake || stripWake || dictationState.mode || dictationState.wakeActive;
     if (transcript) {
       if ((auto || fromBarge || fromWake) && isAmbientNoiseTranscript(transcript)) {
         if (fromBarge) holdReading(false);
+        if (fromWake && enterVoiceModeAfterBareWake()) return;
         if (auto && dictationState.mode && !refs.latest.current.turnRunning) refs.armed.current = true;
         setState({phase: 'idle'});
         return;
@@ -225,6 +235,8 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         setVoiceMode(true);
       }
       if (autoSend) wait(transcript); else setState({phase: 'idle'});
+    } else if (fromWake) {
+      if (!enterVoiceModeAfterBareWake()) setState({phase: 'idle'});
     } else if (stripWake || fromBarge) {
       setState({phase: 'idle'});
     } else {
@@ -258,7 +270,8 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   const start = (auto = false) => startRecordingSession(auto, disabled, state.phase, refs, actions);
 
   const {wakeLoading, wakeStage, wakeProgress, wakeSuspended, cancelWake} = useWakeMonitor({
-    available, disabled, voiceSpeaking: voiceRead.speaking, turnRunning, phase: state.phase, refs, actions,
+    available, disabled, voiceSpeaking: voiceRead.speaking, turnRunning,
+    phase: state.phase, noticeError: state.phase === 'notice' && state.error, refs, actions,
   });
   cancelWakeRef.current = cancelWake;
   useBargeMonitor({
