@@ -103,8 +103,8 @@ class ToolsAndGuidanceMixin:
 
     @staticmethod
     def _without_provider_tools(table):
-        from ..connector_manifest import connector_tools
-        names = {name for tool in connector_tools().values() for name in (tool.NAME, tool.CHANGE_NAME)}
+        from ..connector_manifest import provider_tool_names
+        names = provider_tool_names()
         return table if table is None else {name: entry for name, entry in table.items() if name not in names}
 
     def _proxy_skill_hints(self, context):

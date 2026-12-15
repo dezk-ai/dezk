@@ -214,6 +214,11 @@ def connector_tools():
     return _tools(connector_kinds())
 
 
+def provider_tool_names():
+    """The names of the read and change tools of :func:`connector_tools`; empty when no kind has one."""
+    return frozenset(name for tool in connector_tools().values() for name in (tool.NAME, tool.CHANGE_NAME))
+
+
 def source_tool():
     """The registered connector tool that declares ``SOURCE_FAMILIES`` (each action to the source it reads), or None."""
     return next((tool for tool in connector_tools().values() if getattr(tool, 'SOURCE_FAMILIES', None) is not None),
