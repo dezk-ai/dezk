@@ -25,7 +25,7 @@ import {registerVoiceCommand} from './dictation/commands';
 import {useBargeMonitor, useDictationShortcuts, useMicRefs, useWakeMonitor} from './dictation/monitors';
 import {startRecordingSession} from './dictation/recording';
 import {
-  MAX_SECONDS, commandShaped, dictationState, dictationSupported,
+  MAX_NOISE_FLOOR, MAX_SECONDS, commandShaped, dictationState, dictationSupported,
   notify, setVoiceMode, setWakeStandby, transcribe, useDictationStore, voiceModeSupported,
 } from './dictation/state';
 import {DictationStatusBar} from './dictation/status';
@@ -211,16 +211,24 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   const deliverTranscript = (raw: string, auto: boolean, stripWake = false, fromWake = false, fromBarge = false) => {
     // A transcript belongs to the draft it was spoken in; after a switch it is dropped.
     if (refs.origin.current !== refs.shown.current) { setState({phase: 'idle'}); return; }
+    const learnEmptyClipFloor = () => {
+      if (auto && dictationState.mode && dictationState.lastClipFloor > dictationState.ambientFloor) {
+        dictationState.ambientFloor = Math.min(dictationState.lastClipFloor, MAX_NOISE_FLOOR);
+      }
+      dictationState.lastClipFloor = 0;
+    };
     const transcript = (stripWake || fromWake) ? stripWakePrefix(raw, wakePhrase()) : raw.trim();
     const handsFreeCapture = auto || fromBarge || fromWake || stripWake || dictationState.mode || dictationState.wakeActive;
     if (transcript) {
       if ((auto || fromBarge || fromWake) && isAmbientNoiseTranscript(transcript)) {
         if (fromBarge) holdReading(false);
-        if (fromWake && enterVoiceModeAfterBareWake()) return;
+        if (fromWake && enterVoiceModeAfterBareWake()) { dictationState.lastClipFloor = 0; return; }
+        learnEmptyClipFloor();
         if (auto && dictationState.mode && !refs.latest.current.turnRunning) refs.armed.current = true;
         setState({phase: 'idle'});
         return;
       }
+      dictationState.lastClipFloor = 0;
       if (handsFreeCapture && runLocalVoiceCommand(transcript)) return;
       if (fromBarge && isVoiceBackchannel(transcript)) {
         if (auto && dictationState.mode && !refs.latest.current.turnRunning) refs.armed.current = true;
@@ -236,10 +244,13 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       }
       if (autoSend) wait(transcript); else setState({phase: 'idle'});
     } else if (fromWake) {
+      dictationState.lastClipFloor = 0;
       if (!enterVoiceModeAfterBareWake()) setState({phase: 'idle'});
     } else if (stripWake || fromBarge) {
+      dictationState.lastClipFloor = 0;
       setState({phase: 'idle'});
     } else {
+      learnEmptyClipFloor();
       setState({phase: 'notice', error: false, text: 'No speech was heard. Try again closer to the microphone.'});
       if (auto) refs.armed.current = true;
     }

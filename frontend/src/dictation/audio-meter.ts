@@ -6,7 +6,7 @@ import {
   type WorkerOut, bargeInSupported, ensureVadWorker, ensureWakeModelLoaded, nextVadSessionId, vadWorkletUrl,
 } from '../vad-worker-client';
 import {
-  FLOOR_WINDOW_POLLS, MAX_NOISE_FLOOR, MIN_VOICED_POLLS, NEAR_FIELD_SPEECH_LEVEL, SPEECH_LEVEL,
+  MAX_NOISE_FLOOR, MIN_VOICED_POLLS, NEAR_FIELD_SPEECH_LEVEL, SPEECH_LEVEL,
   SPEECH_SNR_MARGIN, SPEECH_SNR_RATIO, SUSTAIN_SNR_MARGIN, SUSTAIN_SNR_RATIO, dictationState,
 } from './state';
 import type {CaptureSession, MicRefs, RecordingActions} from './types';
@@ -55,42 +55,23 @@ export function attachCaptureWorklet(
   })();
 }
 
-/** Tracks an adaptive ambient noise floor, minimum-envelope fallback, and hysteresis gate for hands-free capture. */
+/** Tracks an adaptive ambient noise floor during idle listening and a hysteresis gate for hands-free capture. */
 export function createVoiceGate(initialFloor = 0) {
   let noiseFloor = initialFloor > 0 ? Math.min(initialFloor, MAX_NOISE_FLOOR) : 0;
   let initialized = initialFloor > 0;
   let voicedPolls = 0;
-  let windowMin = Number.POSITIVE_INFINITY;
-  let windowPolls = 0;
-  const observeEnvelope = (rms: number) => {
-    if (rms <= 0) {
-      windowMin = Number.POSITIVE_INFINITY;
-      windowPolls = 0;
-      return;
-    }
-    if (rms < windowMin) windowMin = rms;
-    windowPolls += 1;
-    if (windowPolls < FLOOR_WINDOW_POLLS) return;
-    const floorSample = windowMin;
-    windowMin = Number.POSITIVE_INFINITY;
-    windowPolls = 0;
-    if (floorSample <= MAX_NOISE_FLOOR && floorSample > noiseFloor) {
-      noiseFloor = floorSample;
-      initialized = true;
-    }
-  };
   return {
     floor(): number { return initialized ? noiseFloor : 0; },
     step(rms: number, heard: boolean): boolean {
-      observeEnvelope(rms);
       if (heard) {
         voicedPolls = 0;
         const sustainThreshold = Math.max(SPEECH_LEVEL, noiseFloor * SUSTAIN_SNR_RATIO + SUSTAIN_SNR_MARGIN);
+        // Never raise the floor during an active utterance; only decay gently if the room quiets.
         if (initialized && rms < noiseFloor) noiseFloor += 0.1 * (rms - noiseFloor);
         return rms >= sustainThreshold;
       }
-      // Only fast-initialize from sub-speech ambient (< NEAR_FIELD_SPEECH_LEVEL) so immediate speech
-      // right after startup is never mistaken for the noise floor on a single sample.
+      // Fast-initialize only from sub-speech ambient (< NEAR_FIELD_SPEECH_LEVEL) so immediate speech
+      // right after startup is never mistaken for background noise on a single sample.
       if (!initialized && rms > 0 && rms < NEAR_FIELD_SPEECH_LEVEL) {
         noiseFloor = rms;
         initialized = true;
@@ -134,6 +115,9 @@ export function attachVoiceMeter(
     return Math.sqrt(sum / samples.length);
   };
   let speechStartedAt = 0;
+  let clipMinRms = Number.POSITIVE_INFINITY;
+  let clipMaxRms = 0;
+  dictationState.lastClipFloor = 0;
   const gate = createVoiceGate(dictationState.ambientFloor);
   let previewHandler: ((msg: WorkerOut) => void) | null = null;
   let previewSessionId = 0, previewSeq = 0, pendingPreviewId = 0;
@@ -201,9 +185,14 @@ export function attachVoiceMeter(
     cleanup: cleanupPreview,
     poll: window.setInterval(() => {
       const now = Date.now();
-      const active = gate.step(readRms(), cap.heard);
+      const rms = readRms();
+      const active = gate.step(rms, cap.heard);
       dictationState.ambientFloor = gate.floor();
       if (active) {
+        if (rms > clipMaxRms) clipMaxRms = rms;
+        if (rms > 0 && rms < clipMinRms) clipMinRms = rms;
+        dictationState.lastClipFloor = clipMaxRms <= MAX_NOISE_FLOOR && clipMinRms < Number.POSITIVE_INFINITY
+          ? clipMinRms : 0;
         if (!cap.heard) {
           cap.heard = true;
           speechStartedAt = now;
