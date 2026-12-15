@@ -703,8 +703,15 @@ class BootstrapTests(TestCase):
         self.assertEqual(called.call_args.args[0]['voice'], 'shimmer')
         self.assertEqual({frozenset(record) for record in records}, {frozenset(records[0])})
         for bad_preview in ({'preview': False}, {'preview': True, 'text': 'Say this.'},
-                            {'preview': True, 'voice': 'marin'}):
+                            {'preview': True, 'voice': 'marin'},
+                            {'greeting': False}, {'greeting': True, 'text': 'Say this.'},
+                            {'greeting': True, 'voice': 'marin'}):
             self.assertEqual(speak(body=bad_preview).status_code, 400)
+        answers.append(lambda request: {'outcome': 'succeeded', 'audio': audio})
+        greeting_resp = speak(body={'greeting': True, 'voice': 'shimmer'})
+        self.assertEqual((greeting_resp.status_code, greeting_resp['Content-Type']), (200, 'audio/mpeg'))
+        self.assertEqual((called.call_args.args[0]['text'], called.call_args.args[0]['voice']),
+                         ('How can I help you today?', 'shimmer'))
         # ElevenLabs & Deepgram company voices expose their curated member voice allowlists and friendly preview text.
         el_voice = company_voice(True, str(keys['openai'].pk), 'https://api.elevenlabs.io',
                                  'eleven_flash_v2_5', '21m00Tcm4TlvDq8ikWAM')

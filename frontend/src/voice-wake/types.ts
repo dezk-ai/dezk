@@ -12,6 +12,7 @@ export const CONTINUOUS_CHECK_MS = 650; // mid-utterance check for single-breath
 export const MAX_STANDBY_STREAM_FRAMES = 160; // ~5.1 s rolling standby PCM mirror for post-wake & single-breath streaming
 export const MAX_SINGLE_BREATH_REPLAY_FRAMES = 120; // leave headroom inside speech-stream's pre-handshake buffer
 export const COMMAND_WAIT_MS = 5000; // wait for a follow-up command after wake-only phrase
+export const WAKE_GREETING_DELAY_MS = 1500; // pause after bare wake word before prompting the member
 export const WAKE_INIT_TIMEOUT_MS = 125000;
 export const WAKE_STALL_TIMEOUT_MS = 45000;
 export const WAKE_MAX_INIT_MS = 300000;
@@ -68,6 +69,8 @@ export type WakeOptions = {
   onClip: (blob: Blob, seconds: number, singleBreath: boolean) => void;
   /** Called directly when real-time streaming STT produces the final transcript without a WAV upload. */
   onTranscript?: (text: string, singleBreath: boolean) => void;
+  /** Called when the member spoke only the wake phrase and paused with no command; returns true if handled via voice-mode prompt. */
+  onWakeOnly?: () => boolean;
   /** Called when the member spoke only the wake phrase and paused with no command; session returns to standby. */
   onCommandTimeout?: () => void;
   /** Called if standby could not start or the microphone was revoked. */
@@ -102,6 +105,7 @@ export type WakeMonitorState = {
   finishing: boolean;
   singleBreath: boolean;
   commandHeard: boolean;
+  wakeGreetingFired: boolean;
   tickTimer: number;
   wakeInitTimer: number;
   wakeCheckTimer: number;

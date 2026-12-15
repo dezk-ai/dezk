@@ -1899,17 +1899,20 @@ class _ChatSpeechHandlers:
                                                  {'conversation', 'message', 'part', 'voice'},
                                                  {'conversation', 'message', 'part', 'stream', 'voice'},
                                                  {'preview'},
-                                                 {'preview', 'voice'}))
-        if 'preview' in values:
+                                                 {'preview', 'voice'},
+                                                 {'greeting'},
+                                                 {'greeting', 'voice'}))
+        if 'preview' in values or 'greeting' in values:
+            flag = 'preview' if 'preview' in values else 'greeting'
             try:
-                if values['preview'] is not True:
-                    raise ProviderDenied('Invalid speech preview flag.')
+                if values[flag] is not True:
+                    raise ProviderDenied(f'Invalid speech {flag} flag.')
                 voice = values.get('voice')
                 if voice is not None:
                     voice_checked(voice)
             except ProviderDenied:
                 raise web.HTTPBadRequest(headers=headers) from None
-            payload = {'preview': True}
+            payload = {flag: True}
             if voice is not None:
                 payload['voice'] = voice
             try:

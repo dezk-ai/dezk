@@ -164,8 +164,18 @@ def _inline_code(match):
     return ' ' if re.search(r'[/\\._:=()<>{}\[\]]|\d{3,}', code) else code
 
 
+_SILENT_IGNORE_RE = re.compile(r'^\s*(?:\[\s*(?:no_response|ignore)\s*\]|`?no_response`?)[.!]*\s*\Z', re.IGNORECASE)
+
+
+def is_silent_ignore_reply(markdown):
+    """Whether a reply is the model's silent-ignore sentinel for non-directed background chatter."""
+    return bool(markdown and _SILENT_IGNORE_RE.match(markdown))
+
+
 def _speech_text_with_trailing_space(markdown):
     """Speech text of ``markdown`` plus whether whitespace followed the final spoken character before trimming."""
+    if is_silent_ignore_reply(markdown):
+        return '', False
     a, m = re.ASCII, re.MULTILINE
     text = _without_code(markdown)
     text = re.sub(r'^\|.*\|[ \t]*$(?:\n\|.*\|[ \t]*$)*', _table, text, flags=m)
@@ -543,6 +553,9 @@ def voice_checked(value):
     if type(value) is not str or not VOICE.match(value):
         raise ProviderDenied('Invalid speech voice.')
     return value
+
+
+WAKE_GREETING_TEXT = 'How can I help you today?'
 
 
 def preview_text(voice):

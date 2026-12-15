@@ -76,9 +76,10 @@ function handleWakeCommand(rawParts: string[], parts: string[]) {
   }
   if (parts.length > 2) throw new CommandRefused('Use /voice wake on, /voice wake off, /voice wake phrase <words>, or /voice wake train.');
   const next = parseToggle(parts[1], dictationState.wakeActive, 'Use /voice wake on, /voice wake off, /voice wake phrase <words>, or /voice wake train.');
+  const autoSendEnabled = next && !sendsDictation();
   setWakeStandby(next, '', true);
   return done(next
-    ? `Wake-word standby is on. Say "${wakePhrase()}" to speak a message. Type /voice wake off to turn it off.`
+    ? `Wake-word standby is on. Say "${wakePhrase()}" to speak a message.${autoSendEnabled ? ' Auto-send dictation was turned on.' : ''} Type /voice wake off to turn it off.`
     : 'Wake-word standby is off.');
 }
 
@@ -133,7 +134,7 @@ function handleStatusCommand() {
     }
     items.push(`Wake word: ${wakeSummary}`);
     items.push(`Interrupt: ${interruptsReading() ? 'on' : 'off'}`);
-    items.push(`Auto-send: ${sendsDictation() ? `on (${sendDelaySeconds()} s)` : 'off'}`);
+    items.push(`Auto-send: ${sendsDictation() ? `on (${sendDelaySeconds() === 0 ? 'immediately' : `${sendDelaySeconds()} s`})` : 'off'}`);
     items.push(`Pause: ${pauseSeconds()} s · Idle timeout: ${formatDuration(noSpeechSeconds())}`);
   }
   return items.join(' · ');
@@ -213,7 +214,10 @@ function handleVoiceCommand(argument = '') {
     if (parts.length > 2) throw new CommandRefused('Use /voice send on or /voice send off.');
     const next = parseToggle(parts[1], sendsDictation(), 'Use /voice send on or /voice send off.');
     setSendsDictation(next);
-    return done(next ? `Auto-send is on (sends after ${sendDelaySeconds()} s).` : 'Auto-send is off. Dictated text stays in the message box.');
+    const delay = sendDelaySeconds();
+    return done(next
+      ? (delay === 0 ? 'Auto-send is on (sends immediately).' : `Auto-send is on (sends after ${delay} s).`)
+      : 'Auto-send is off. Dictated text stays in the message box.');
   }
   if (sub === 'speed' || sub === 'rate') return handleSpeedCommand(parts);
   if (sub === 'timeout' || sub === 'cancel' || sub === 'idle') {
@@ -226,11 +230,12 @@ function handleVoiceCommand(argument = '') {
   }
   if (sub === 'delay' || sub === 'send-delay') {
     requireDictationEnabled();
-    if (!parts[1]) return `Auto-send delay is ${formatDuration(sendDelaySeconds())}. Choices: ${SEND_DELAYS.join(', ')} seconds.`;
+    const label = (seconds: number) => seconds === 0 ? '0 seconds (sends immediately)' : formatDuration(seconds);
+    if (!parts[1]) return `Auto-send delay is ${label(sendDelaySeconds())}. Choices: ${SEND_DELAYS.join(', ')} seconds.`;
     const next = parts.length > 2 ? Number.NaN : parseDuration(parts[1]);
     if (!SEND_DELAYS.includes(next)) throw new CommandRefused(`Choose an auto-send delay from ${SEND_DELAYS.join(', ')} seconds.`);
     setSendDelaySeconds(next);
-    return done(`Auto-send delay set to ${formatDuration(next)}.`);
+    return done(`Auto-send delay set to ${label(next)}.`);
   }
   if (sub === 'pause') {
     requireDictationEnabled();

@@ -15,10 +15,11 @@ import {useEffect, useRef, useState} from 'react';
 import {
   holdReading, onReplyRead, replayLastReply, sendDelaySeconds, sendsDictation, setAutoRead,
   setModeReading, stopReading, useInterruptsReading, useSendsDictation, useVoiceReadState,
-  useWakePhrase, wakePhrase,
+  useWakePhrase, wakePhrase, wakeWordEnabled,
 } from './read-aloud';
 import {teardownAecOutput} from './voice-aec';
 import {terminateVadWorker} from './vad-worker-client';
+import {wakeWordSupported} from './voice-wake';
 import {stripWakePrefix} from './wake-match';
 import {registerVoiceCommand} from './dictation/commands';
 import {useBargeMonitor, useDictationShortcuts, useMicRefs, useWakeMonitor} from './dictation/monitors';
@@ -28,7 +29,7 @@ import {
   notify, setVoiceMode, setWakeStandby, transcribe, useDictationStore, voiceModeSupported,
 } from './dictation/state';
 import {DictationStatusBar} from './dictation/status';
-import {isVoiceBackchannel, matchVoiceCommand} from './dictation/voice-commands';
+import {isAmbientNoiseTranscript, isVoiceBackchannel, matchVoiceCommand} from './dictation/voice-commands';
 import type {DictationUiState, RecordingActions} from './dictation/types';
 
 export {playVoiceSendCue, playVoiceWakeCue} from './dictation/cues';
@@ -102,9 +103,17 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     setState(current => current.phase === 'pending' ? {phase: 'idle'} : current);
   };
   const wait = (words: string) => {
-    const delayMs = sendDelaySeconds() * 1000, until = Date.now() + delayMs;
+    const delayMs = sendDelaySeconds() * 1000;
+    clearInterval(refs.waiting.current); refs.waiting.current = 0;
+    if (delayMs <= 0) {
+      setState({phase: 'idle'});
+      if (!refs.latest.current.disabled && sendsDictation() && dictationState.enabled && dictationSupported()) {
+        refs.latest.current.onSend();
+      }
+      return;
+    }
+    const until = Date.now() + delayMs;
     setState({phase: 'pending', text: words, seconds: Math.ceil(delayMs / 1000)});
-    clearInterval(refs.waiting.current);
     refs.waiting.current = window.setInterval(() => {
       const left = until - Date.now();
       if (left > 0) { setState(current => current.phase === 'pending' ? {...current, seconds: Math.ceil(left / 1000)} : current); return; }
@@ -119,9 +128,18 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     const command = matchVoiceCommand(transcript, {
       turnRunning: refs.latest.current.turnRunning,
       wakePhrase: wakePhrase(),
+      canReturnStandby: dictationState.mode && !refs.latest.current.turnRunning && wakeWordEnabled()
+        && dictationState.wakeAllowed && wakeWordSupported(),
     });
     if (!command) return false;
     stopWaiting();
+    if (command === 'return-standby') {
+      stopReading(false);
+      setVoiceMode(false);
+      setWakeStandby(true, '', false);
+      setState({phase: 'idle'});
+      return true;
+    }
     if (command === 'voice-off') {
       stopReading(false, true);
       if (dictationState.mode) {
@@ -187,6 +205,11 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     const transcript = stripWake ? stripWakePrefix(raw, wakePhrase()) : raw.trim();
     const handsFreeCapture = auto || fromBarge || fromWake || stripWake || dictationState.mode || dictationState.wakeActive;
     if (transcript) {
+      if ((auto || fromBarge || fromWake) && isAmbientNoiseTranscript(transcript)) {
+        if (auto && dictationState.mode && !refs.latest.current.turnRunning) refs.armed.current = true;
+        setState({phase: 'idle'});
+        return;
+      }
       if (handsFreeCapture && runLocalVoiceCommand(transcript)) return;
       if (fromBarge && isVoiceBackchannel(transcript)) {
         if (auto && dictationState.mode && !refs.latest.current.turnRunning) refs.armed.current = true;

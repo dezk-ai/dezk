@@ -987,9 +987,17 @@ class RegistryTestActionTests(TestCase):
         company's speech endpoint; the registry resolves the key under `speech.speak`, posts JSON to /v1/audio/speech
         with a bearer key, and answers MP3 audio or a fixed failure class. The speech text follows the page's rules."""
         from .speech_output import (MAX_AUDIO_BYTES, PART_CHARS, STREAM_FIRST_PART_CHARS, STREAM_PART_CHARS,
-                                    answer_checked, has_running_tool, reply_text, speak, speech_parts, speech_text,
-                                    spoken_seconds, stable_streaming_markdown, streaming_markdown_parts,
-                                    streaming_reply_text, streaming_speech_parts)
+                                    answer_checked, has_running_tool, is_silent_ignore_reply, reply_text, speak,
+                                    speech_parts, speech_text, spoken_seconds, stable_streaming_markdown,
+                                    streaming_markdown_parts, streaming_reply_text, streaming_speech_parts)
+        # Silent-ignore sentinels for non-directed background chatter produce no speech text.
+        self.assertTrue(is_silent_ignore_reply('NO_RESPONSE'))
+        self.assertTrue(is_silent_ignore_reply('[IGNORE]'))
+        self.assertFalse(is_silent_ignore_reply('Ignore that warning.'))
+        self.assertEqual((speech_text('NO_RESPONSE'), speech_text('[IGNORE]'),
+                          streaming_markdown_parts('NO_RESPONSE', final=True),
+                          speech_text('Ignore that warning.')),
+                         ('', '', [], 'Ignore that warning.'))
         # The page's own example reply (frontend/tests/chat.spec.ts) gives the same speech text here.
         reply = ('Your **Q3 invoice run** finished:\n\n```python\ntotal += Decimal(row["amount"])\n```\n\n~~~sh\n'
                  'rm -rf build_dir\n~~~\n\n| Region | Orders |\n|---|---|\n| North | 1,204 |\n\nSaved as '

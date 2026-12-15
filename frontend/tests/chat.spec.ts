@@ -1990,7 +1990,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     .toEqual([0, 0, before + 3]);
   await expect(mic).toHaveAttribute('aria-pressed', 'false');
   expect(posts).toHaveLength(5);
-  // Send on release, the member's choice on the Account Voice page: words that go into an empty box send after 2 s.
+  // Send on release, the member's choice on the Account Voice page: words that go into an empty box send after 1 s by default.
   await page.evaluate(() => { const root = document.createElement('div'); document.querySelector('#account')!.append(root);
     (window as any).PlatformChatView.mountDictationSettings(root); (window as any).recorderFails = false; });
   await page.getByRole('checkbox', {name: /Auto-send dictation/}).check();
@@ -2005,8 +2005,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   const already = (await sent()).length;
   await input.fill('');
   await dictate('book the meeting room');
-  await expect(status).toContainText('Sending in 2 s');
-  await page.clock.runFor(2100);
+  await expect(status).toContainText('Sending in 1 s');
+  await page.clock.runFor(1100);
   await expect.poll(sent).toEqual([...(await sent()).slice(0, already), 'book the meeting room']);
   await expect(input).toHaveValue('');
   // Voice mode is off: sending dictated text plays no acknowledgment cue.
@@ -2124,15 +2124,25 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).auto)).toBe(false);
   // Configurable timers in Account -> Voice and via /voice delay, pause, timeout.
   await page.evaluate(() => { const account = document.querySelector<HTMLElement>('#account'); if (account) account.hidden = false; });
-  await page.locator('#dictation-send-delay').selectOption('5');
+  await expect(page.locator('#account')).toContainText('Silence after you finish speaking');
+  await expect(page.locator('#account')).toContainText('Wait after transcription before sending');
+  await expect(page.locator('#account')).toContainText('How long voice mode waits for you to start speaking');
+  await page.locator('#dictation-send-delay').selectOption('3');
   await page.locator('#voice-pause').selectOption('2');
   await page.locator('#voice-timeout').selectOption('15');
   await page.evaluate(() => { const account = document.querySelector<HTMLElement>('#account'); if (account) account.hidden = true; });
   expect(await page.evaluate(() => {
     const p = JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!);
     return [p.sendDelay, p.pause, p.noSpeech];
-  })).toEqual([5, 2, 15]);
+  })).toEqual([3, 2, 15]);
   // Exercise /voice delay, /voice pause, and /voice timeout slash commands (and extra-token rejection).
+  await input.fill('/voice delay 0'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('0 seconds (sends immediately)');
+  await input.fill('/voice send on'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('sends immediately');
+  await input.fill(''); await dictate('send right now');
+  await expect(status).not.toContainText('Sending in');
+  await expect.poll(async () => (await sent()).at(-1)).toBe('send right now');
   await input.fill('/voice delay 3'); await input.press('Enter');
   await expect(cmdNotice).toContainText('3 seconds');
   await input.fill('/voice pause 3'); await input.press('Enter');
@@ -2145,17 +2155,17 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const p = JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!);
     return [p.sendDelay, p.pause, p.noSpeech];
   })).toEqual([3, 3, 30]);
-  await input.fill('/voice delay 5'); await input.press('Enter');
+  await input.fill('/voice delay 3'); await input.press('Enter');
   await input.fill('/voice pause 2'); await input.press('Enter');
   await input.fill('/voice timeout 15'); await input.press('Enter');
   await input.fill('/voice send on'); await input.press('Enter');
-  await expect(cmdNotice).toContainText('sends after 5 s');
-  await input.fill(''); await dictate('wait five seconds');
-  await expect(status).toContainText('Sending in 5 s');
-  await page.clock.runFor(2500);
-  expect((await sent()).at(-1)).not.toBe('wait five seconds');
-  await page.clock.runFor(2700);
-  await expect.poll(async () => (await sent()).at(-1)).toBe('wait five seconds');
+  await expect(cmdNotice).toContainText('sends after 3 s');
+  await input.fill(''); await dictate('wait three seconds');
+  await expect(status).toContainText('Sending in 3 s');
+  await page.clock.runFor(1500);
+  expect((await sent()).at(-1)).not.toBe('wait three seconds');
+  await page.clock.runFor(1700);
+  await expect.poll(async () => (await sent()).at(-1)).toBe('wait three seconds');
   await input.fill('/voice send off'); await input.press('Enter');
   // In voice mode, turning read-back off silences playback, and a completed reply still re-arms the microphone;
   // the configured 15 s idle timeout then ends voice mode cleanly.
@@ -2181,6 +2191,33 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
     [{...turn(6), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(6), state: 'completed', outcome: 'completed', chunks: ['Silent reply 6.']}]);
   await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(openedBeforeQuietReply + 1);
+  await expect(status).toContainText('Listening');
+  // Ambient STT hallucinations are dropped locally without touching the composer or sending anything.
+  await input.fill('');
+  answers.push({status: 200, body: {text: 'Thanks for watching.'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(input).toHaveValue('');
+  await expect(status).toContainText('Listening');
+  // A model NO_RESPONSE sentinel for background chatter renders a muted note, skips read-aloud, and keeps voice mode listening.
+  await input.fill('/voice read on'); await input.press('Enter');
+  await expect(page.locator('#voice-read-toggle')).toHaveText('Read-back: On');
+  const spokenCountBeforeIgnore = await page.evaluate(() => (window as any).spoken.length);
+  const openedBeforeIgnore = await page.evaluate(() => (window as any).opened);
+  answers.push({status: 200, body: {text: 'background chatter nearby'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(16), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(16), state: 'completed', outcome: 'completed', chunks: ['NO_RESPONSE']}]);
+  await expect(page.locator('.chat-ignored-chatter')).toHaveText('Ignored background speech.');
+  await expect(page.locator('article.chat-turn')).not.toContainText('NO_RESPONSE');
+  await expect(page.locator('.chat-listen')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).spoken.length)).toBe(spokenCountBeforeIgnore);
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(openedBeforeIgnore + 1);
   await expect(status).toContainText('Listening');
   await input.fill('/voice status'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Idle timeout: 15 seconds');
@@ -2573,6 +2610,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   const postsBeforeWake = posts.length;
   await input.fill('/voice wake on'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Wake-word standby is on');
+  await expect(cmdNotice).toContainText('Auto-send dictation was turned on.');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).send)).toBe(true);
   await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('init'))).toBe(true);
   await page.clock.runFor(20_000);
   expect(await page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(false);
@@ -2641,8 +2680,25 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(cmdNotice).toContainText('VAD 0.90');
   await expect(cmdNotice).toContainText('last heard "Hey, does it work?"');
   expect(posts).toHaveLength(postsBeforeWake);
-  // 2) Speaking only "Hey Dezk" (plain, punctuated, with a leading filler, or mid-utterance) with no follow-up command times out cleanly without calling /api/speech/transcribe.
-  for (const wakeOnly of ['Hey desk.', 'Hey. Desk.', 'A desk.', 'Um, hey desk.', 'So, hey desk.', 'Wait, hey desk.']) {
+  // 2) Speaking only "Hey Dezk" with read-back on prompts "How can I help you today?" and opens voice-mode listening;
+  //    with read-back off, wake-only variants return to standby cleanly without calling /api/speech/transcribe.
+  await page.evaluate(() => {
+    const w = window as any; w.wakeNextText = 'Hey desk.'; w.cueTones = [];
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(status).toContainText('Listening · pause when you are done');
+  expect(await page.evaluate(() => (window as any).cueTones)).toEqual([587.33, 880]);
+  await page.clock.runFor(1600);
+  await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('How can I help you today?');
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await expect(status).toContainText('Listening · pause when you are done');
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(31_000);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  await input.fill('/voice read off'); await input.press('Enter');
+  for (const wakeOnly of ['Hey. Desk.', 'A desk.', 'Um, hey desk.', 'So, hey desk.', 'Wait, hey desk.']) {
     await page.evaluate(text => {
       const w = window as any; w.wakeNextText = text; w.cueTones = [];
       for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
@@ -2654,6 +2710,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     await page.clock.runFor(5200);
     await expect(status).toContainText('Listening for "Hey Dezk"');
   }
+  await input.fill('/voice read on'); await input.press('Enter');
   expect(posts).toHaveLength(postsBeforeWake);
   // 3) Wake phrase + command with auto-send on enters active follow-up voice mode after the reply, then returns to standby on idle.
   await input.fill('/voice send on'); await input.press('Enter');
@@ -2683,6 +2740,30 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => { (window as any).level = 0; });
   await page.clock.runFor(31_000);
   await expect(status).toContainText('Listening for "Hey Dezk"');
+  // Closing phrases return follow-up voice mode straight to wake-word standby without waiting out the idle timeout,
+  // while negative answers like "No thanks" stay normal replies to the agent.
+  const sentBeforeClosing = await page.evaluate(() => (window as any).sent.length);
+  await input.fill('/voice send off'); await input.press('Enter');
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening · pause when you are done');
+  answers.push({status: 200, body: {text: 'No thanks'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(input).toHaveValue('No thanks');
+  await input.fill('');
+  await input.fill('/voice off'); await input.press('Enter');
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening · pause when you are done');
+  answers.push({status: 200, body: {text: 'Okay, thanks.'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  await expect(input).toHaveValue('');
+  expect(await page.evaluate(() => (window as any).sent.length)).toBe(sentBeforeClosing);
   // 3b) Custom Unicode + hyphenated wake phrase with manual send: matches "Hey café-1", strips prefix, and stays in standby when auto-send is off.
   await input.fill('/voice send off'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Auto-send is off');
@@ -2943,6 +3024,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => { (window as any).streamHoldReady = false; (window as any).previewNextText = ''; });
   await input.fill('');
   await input.fill('/voice wake on'); await input.press('Enter');
+  await input.fill('/voice send off'); await input.press('Enter');
   await expect(status).toContainText('Listening for "Hey Dezk"');
   const postsBeforeTier1 = posts.length;
   // Retry during non-wake decode: deferred non-wake check returns while user already spoke "Hey desk.".
@@ -3021,8 +3103,11 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     w.flushWake?.();
   });
   await expect(status).toContainText('Listening · pause when you are done');
-  await page.clock.runFor(5200);
-  await expect(status).toContainText('Listening for "Hey Dezk"');
+  await page.clock.runFor(1600);
+  await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('How can I help you today?');
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await expect(status).toContainText('Listening · pause when you are done');
+  await input.fill('/voice off'); await input.press('Enter');
   expect(posts).toHaveLength(postsBeforeTier1);
   await page.evaluate(() => {
     const w = window as any;
@@ -3035,6 +3120,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     w.fakeOwwReady = true; w.vadMessages = []; w.streamHoldReady = false;
   });
   await input.fill('/voice wake on'); await input.press('Enter');
+  await input.fill('/voice send off'); await input.press('Enter');
   await expect(status).toContainText('Listening for "Hey Dezk"');
   expect(await page.evaluate(() => (window as any).vadMessages)).toContain('wake-config:hey_dezk:0');
   await input.fill('/voice status'); await input.press('Enter');
@@ -3129,8 +3215,19 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     w.streamHoldReady = false;
     w.PlatformChatView.setStreamingDictation(false);
   });
-  await input.fill('/voice wake on'); await input.press('Enter');
+  // Checking Always-on wake word in Account -> Dictation also enables Auto-send dictation when it was off.
+  await page.evaluate(() => {
+    const drawer = document.createElement('section'); drawer.id = 'account';
+    const root = document.createElement('div'); drawer.append(root); document.body.prepend(drawer);
+    (window as any).PlatformChatView.mountDictationSettings(root);
+  });
+  await page.locator('#dictation-send').uncheck();
+  await expect(page.locator('#voice-wake-word')).not.toBeChecked();
+  await page.locator('#voice-wake-word').check();
+  await expect(page.locator('#dictation-send')).toBeChecked();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).send)).toBe(true);
   await expect(status).toContainText('Listening for "Hey Dezk"');
+  await page.evaluate(() => document.querySelector('#account')?.remove());
   // 4) Revoking mic permission (track.onended), hiding tab, or Turn off stops all tracks and terminates the worker.
   await expect.poll(() => page.evaluate(() => typeof (window as any).lastTracks[0]?.onended)).toBe('function');
   await page.evaluate(() => { (window as any).vadMessages = []; (window as any).lastTracks[0].onended?.(); });
@@ -6016,6 +6113,8 @@ test('Models Manage separates the company default from other enabled models',asy
         recommendations:[{field:'strict_tool_rules',label:'Strict tool rules',current:true,recommended:false,changed:true,reason:'Passed without strict rules.'}]}}},
     {...tuneBase,id:'untuned-1',label:'New Haiku',registration_label:'new-haiku',enabled:true,
       tuning_state:{status:'untuned',needs_tuning:true,summary:'This model has not been tuned yet.',pending_count:0,suite_version:1}},
+    {...tuneBase,id:'failed-1',label:'Broken Local',registration_label:'broken-local',enabled:true,test_ok:false,
+      tuning_state:{status:'untuned',needs_tuning:true,summary:'This model has not been tuned yet.',pending_count:0,suite_version:1}},
     {...tuneBase,id:'disabled-1',label:'Off Model',registration_label:'off-model',enabled:false,selectable:false,
       tuning_state:{status:'untuned',needs_tuning:true,summary:'This model has not been tuned yet.',pending_count:0,suite_version:1}},
   ]);
@@ -6038,7 +6137,12 @@ test('Models Manage separates the company default from other enabled models',asy
       return orig(input,init);
     }) as typeof window.fetch;
   });
-  await expect(page.getByRole('region',{name:'Untuned models'})).toContainText('2 enabled models need tuning');
+  const bulkTune=page.getByRole('region',{name:'Untuned models'});
+  await expect(bulkTune).toContainText('2 enabled models need tuning');
+  await expect(bulkTune).toContainText('Stale Sonnet, New Haiku');
+  await expect(bulkTune).toContainText('1 untuned model failed its last test and is skipped: Broken Local');
+  await expect(bulkTune).toContainText('Apply recommended settings automatically');
+  await expect(bulkTune).not.toContainText('ergonomic');
   await page.getByRole('button',{name:'Tune 2 untuned models'}).click();
   await expect.poll(()=>page.evaluate(()=>(window as any).tunePosts.length)).toBe(2);
   expect(await page.evaluate(()=>(window as any).tunePosts)).toEqual([

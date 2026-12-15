@@ -697,7 +697,8 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
   const [bulkNotice,setBulkNotice]=useState<{text:string;error:boolean}|null>(null);
   const bulkStopRef=useRef(false);
   useEffect(()=>()=>{bulkStopRef.current=true;},[]);
-  const untunedEndpoints=(setup?.endpoints??[]).filter(item=>item.enabled&&item.tuning_state?.needs_tuning&&item.actions.tune);
+  const untunedEndpoints=(setup?.endpoints??[]).filter(item=>item.enabled&&item.test_ok!==false&&item.tuning_state?.needs_tuning&&item.actions.tune);
+  const untunedFailedEndpoints=(setup?.endpoints??[]).filter(item=>item.enabled&&item.test_ok===false&&item.tuning_state?.needs_tuning&&item.actions.tune);
   async function runTuneCall(endpoint:Endpoint,autoApply:boolean,currentEndpoints:Endpoint[]){
     if(!endpoint.actions.tune)return{next:undefined as SetupSnapshot|undefined,text:'',failed:true,targetId:endpoint.id};
     const tuneBody=new FormData();
@@ -869,19 +870,22 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     <ConnectorRow id="model-box-default" list={list} name="Company default" glyph="★" label="Company default" status={savedStatus} open={savedStatus.tone!=='ok'}>
       {saved}<ModelPicker snapshot={models} csrf={csrf}/></ConnectorRow>
     {setup&&<>{GROUP('Models')}
-      {setup.tests_offered && (untunedEndpoints.length > 0 || bulkProgress || bulkNotice) && <div className="model-bulk-tune" role="region" aria-label="Untuned models">
+      {setup.tests_offered && (untunedEndpoints.length > 0 || untunedFailedEndpoints.length > 0 || bulkProgress || bulkNotice) && <div className="model-bulk-tune" role="region" aria-label="Untuned models">
         {bulkProgress ? <div className="model-bulk-tune-row">
           <p role="status" className="small">Tuning {bulkProgress.index} of {bulkProgress.total}: {bulkProgress.label} (up to 8 short prompts each)…</p>
           <button type="button" className="secondary small" onClick={()=>{bulkStopRef.current=true;}}>Stop</button>
         </div> : untunedEndpoints.length > 0 && <div className="model-bulk-tune-row">
           <div className="model-bulk-tune-copy">
-            <p className="small"><strong>{untunedEndpoints.length === 1 ? '1 enabled model needs tuning' : `${untunedEndpoints.length} enabled models need tuning`}</strong> <span className="muted">(skips already-tuned models; up to 8 short prompts and $1.00 max per model).</span></p>
-            <label className="check small"><input type="checkbox" checked={bulkAutoApply} onChange={e=>setBulkAutoApply(e.target.checked)}/> Apply recommended ergonomic settings automatically</label>
+            <p className="small"><strong>{untunedEndpoints.length === 1 ? '1 enabled model needs tuning' : `${untunedEndpoints.length} enabled models need tuning`}</strong>: {untunedEndpoints.map(item => item.label).join(', ')} <span className="muted">(skips already-tuned models; up to 8 short prompts and $1.00 max per model).</span></p>
+            <label className="check small"><input type="checkbox" checked={bulkAutoApply} onChange={e=>setBulkAutoApply(e.target.checked)}/> Apply recommended settings automatically <span className="muted">(tool rules, reasoning effort, response limits, and image support; uncheck to review first)</span></label>
           </div>
           <button type="button" className="small" disabled={!!autoTuningId} onClick={()=>void runBulkTune()}>
             {untunedEndpoints.length === 1 ? 'Tune untuned model' : `Tune ${untunedEndpoints.length} untuned models`}
           </button>
         </div>}
+        {!bulkProgress && untunedFailedEndpoints.length > 0 && <p className="muted small">
+          {untunedFailedEndpoints.length === 1 ? '1 untuned model failed its last test and is skipped' : `${untunedFailedEndpoints.length} untuned models failed their last test and are skipped`}: {untunedFailedEndpoints.map(item => item.label).join(', ')} — fix connectivity first.
+        </p>}
         {bulkNotice && !bulkProgress && <p className={bulkNotice.error?'model-choice-warning':'security-message ok'} role={bulkNotice.error?'alert':'status'}>{bulkNotice.text}</p>}
       </div>}
       <ConnectorRow id="model-box-add" list={list} name={form.editing?`Edit ${form.editing.label}`:'Add a model'} glyph="+" open={setup.task==='add'||!!form.draft}
