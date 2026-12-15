@@ -2053,20 +2053,22 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
       [{...turn(reply), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(reply), state: 'completed', outcome: 'completed', chunks: [`Reply ${reply}.`]}]);
     await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe(`Reply ${reply}.`);
   };
-  // Adaptive noise floor and near-field RMS gate: calibrate noisy startup (both empty-buffer t=0
-  // followed by steady 0.05 ambient and 0.05 present at start), ignore distant chatter and single-poll
-  // spikes, and endpoint near-field speech while steady 0.05 ambient continues.
+  // Adaptive noise floor and near-field RMS gate: skip empty-buffer polls, calibrate noisy startup
+  // at 0.05 RMS so it times out instead of opening, ignore distant chatter and single-poll spikes,
+  // and open/endpoint near-field speech while steady 0.05 ambient continues.
   await page.evaluate(() => { (window as any).level = 0; });
   await input.fill('/voice'); await input.press('Enter');
   await expect(status).toContainText('Listening');
+  const warmupsBeforeGate = await page.evaluate(() => (window as any).warmups);
+  await page.clock.runFor(150);
   await page.evaluate(() => { (window as any).level = 0.05; });
-  await page.clock.runFor(600);
-  await expect(status).toContainText('Listening');
+  await page.clock.runFor(30_500);
+  await expect(status).toHaveText('Voice mode is off: no speech for 30 seconds.');
+  expect(await page.evaluate(() => (window as any).warmups)).toBe(warmupsBeforeGate);
   expect(posts).toHaveLength(4);
   await input.fill('/voice'); await input.press('Enter');
-  await expect(page.locator('#voice-mode-off')).toHaveCount(0);
-  await input.fill('/voice'); await input.press('Enter');
   await expect(status).toContainText('Listening');
+  const warmupsBeforeChatter = await page.evaluate(() => (window as any).warmups);
   await page.clock.runFor(600);
   await page.evaluate(() => { (window as any).level = 0.075; });
   await page.clock.runFor(500);
@@ -2075,8 +2077,10 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => { (window as any).level = 0.05; });
   await page.clock.runFor(400);
   await expect(status).toContainText('Listening');
+  expect(await page.evaluate(() => (window as any).warmups)).toBe(warmupsBeforeChatter);
   expect(posts).toHaveLength(4);
   await listenAgain('read me the news', 4);
+  expect(await page.evaluate(() => (window as any).warmups)).toBe(warmupsBeforeChatter + 1);
   let before = await page.evaluate(() => (window as any).opened);
   await page.getByRole('button', {name: 'Stop reading'}).click();
   await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(before + 1);

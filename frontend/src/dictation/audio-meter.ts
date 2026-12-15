@@ -56,9 +56,9 @@ export function attachCaptureWorklet(
 }
 
 /** Tracks an adaptive ambient noise floor and hysteresis gate for hands-free capture. */
-export function createVoiceGate(initialRms = 0) {
-  let initialized = initialRms > 0;
-  let noiseFloor = initialized ? Math.min(initialRms, MAX_NOISE_FLOOR) : 0;
+export function createVoiceGate() {
+  let noiseFloor = 0;
+  let initialized = false;
   let voicedPolls = 0;
   return {
     step(rms: number, heard: boolean): boolean {
@@ -68,10 +68,12 @@ export function createVoiceGate(initialRms = 0) {
         if (initialized && rms < noiseFloor) noiseFloor += 0.1 * (rms - noiseFloor);
         return rms >= sustainThreshold;
       }
-      // Calibrate the initial ambient floor before opening, even if t=0 was an empty Web Audio buffer (0).
+      // Calibrate the ambient floor from the first non-zero ambient poll (skipping empty Web Audio buffers).
       if (!initialized && rms <= MAX_NOISE_FLOOR) {
-        noiseFloor = rms;
-        initialized = true;
+        if (rms > 0) {
+          noiseFloor = rms;
+          initialized = true;
+        }
         voicedPolls = 0;
         return false;
       }
@@ -82,12 +84,7 @@ export function createVoiceGate(initialRms = 0) {
       }
       voicedPolls = 0;
       const target = Math.min(rms, MAX_NOISE_FLOOR);
-      if (!initialized) {
-        noiseFloor = target;
-        initialized = true;
-      } else {
-        noiseFloor += (target < noiseFloor ? 0.15 : 0.08) * (target - noiseFloor);
-      }
+      noiseFloor += (target < noiseFloor ? 0.15 : 0.08) * (target - noiseFloor);
       return false;
     },
   };
@@ -114,7 +111,7 @@ export function attachVoiceMeter(
     return Math.sqrt(sum / samples.length);
   };
   let speechStartedAt = 0;
-  const gate = createVoiceGate(readRms());
+  const gate = createVoiceGate();
   let previewHandler: ((msg: WorkerOut) => void) | null = null;
   let previewSessionId = 0, previewSeq = 0, pendingPreviewId = 0;
   let previewInFlight = false, previewForPause = false, previewPauseCheckedAt = 0, previewRequestSpeechAt = 0, lastPreviewAt = 0;
