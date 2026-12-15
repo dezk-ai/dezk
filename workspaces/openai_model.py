@@ -255,12 +255,15 @@ class OpenAITransport(RemoteLlamaTransport):
         if not wire['tools']:
             wire.pop('tools')
             wire.pop('tool_choice')
+        aliases = self._aliases(payload)
         if openai_api(self.endpoint):
-            wire = self._openai_api_wire(wire, self._aliases(payload))
-        elif 'reasoning_effort' in wire.get('chat_template_kwargs', {}):
-            # ADR 0289 section 9: Ollama and vLLM read the effort at the top level, llama-server templates in
-            # chat_template_kwargs; the same level goes in both places.
-            wire['reasoning_effort'] = wire['chat_template_kwargs']['reasoning_effort']
+            wire = self._openai_api_wire(wire, aliases)
+        else:
+            wire = self._alias_wire(wire, aliases)
+            if 'reasoning_effort' in wire.get('chat_template_kwargs', {}):
+                # ADR 0289 section 9: Ollama and vLLM read the effort at the top level, llama-server templates in
+                # chat_template_kwargs; the same level goes in both places.
+                wire['reasoning_effort'] = wire['chat_template_kwargs']['reasoning_effort']
         if getattr(self.profile, 'responses', False):
             wire = self._responses_wire(wire)
         return wire
@@ -315,33 +318,43 @@ class OpenAITransport(RemoteLlamaTransport):
 
     @staticmethod
     def _aliases(payload):
-        return tool_aliases([item['function']['name'] for item in payload['tools']])
+        names = [item['function']['name'] for item in payload['tools']]
+        for message in payload.get('messages') or ():
+            for call in message.get('tool_calls') or ():
+                names.append(call['function']['name'])
+        return tool_aliases(list(dict.fromkeys(names)))
 
     @staticmethod
-    def _openai_api_wire(wire, aliases):
-        """Provider tool names and the output bound field of the OpenAI API."""
+    def _alias_wire(wire, aliases):
         wire = deepcopy(wire)
-        template = wire.pop('chat_template_kwargs', None)
-        if template is not None:
-            if set(template) != {'reasoning_effort'}:
-                raise ProviderDenied('Unsupported OpenAI API family presentation.')
-            wire['reasoning_effort'] = template['reasoning_effort']
         for tool in wire.get('tools', []):
             tool['function']['name'] = aliases[tool['function']['name']]
         for message in wire['messages']:
             for call in message.get('tool_calls') or []:
                 call['function']['name'] = aliases[call['function']['name']]
+        return wire
+
+    @staticmethod
+    def _openai_api_wire(wire, aliases):
+        """Provider tool names and the output bound field of the OpenAI API."""
+        wire = OpenAITransport._alias_wire(wire, aliases)
+        template = wire.pop('chat_template_kwargs', None)
+        if template is not None:
+            if set(template) != {'reasoning_effort'}:
+                raise ProviderDenied('Unsupported OpenAI API family presentation.')
+            wire['reasoning_effort'] = template['reasoning_effort']
         wire['max_completion_tokens'] = wire.pop('max_tokens')
         return wire
 
     def _decoder(self, request_scope, payload):
-        if not openai_api(self.endpoint):
+        if not openai_api(self.endpoint) and not payload['tools'] and payload.get('tool_choice') == 'none':
             return super()._decoder(request_scope, payload)
         aliases = self._aliases(payload)
+        declared = {item['function']['name'] for item in payload['tools']}
         responses = getattr(self.profile, 'responses', False)
         decoder = (ResponsesDecoder if responses else SSEDecoder)(
-            request_scope, set(aliases), text_batch_seconds=self.text_batch_seconds,
-            aliases={alias: name for name, alias in aliases.items()},
+            request_scope, declared, text_batch_seconds=self.text_batch_seconds,
+            aliases={aliases[name]: name for name in declared},
             **({'on_terminal': self.profile.remember_reasoning} if responses else {}))
         self._last_decoder = decoder  # Its shape is read by last_stream.
         return decoder

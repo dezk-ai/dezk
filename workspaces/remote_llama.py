@@ -295,7 +295,7 @@ class ModelStreamSelectionDenied(ProviderDenied):
         super().__init__('Remote model did not return the selected stream.')
 
 
-def error_diagnostic(body, status=None):
+def error_diagnostic(body, status=None, *, _unwrap=True):
     """Classify an OpenAI-style error body without retaining its text."""
     status_category = HTTP_STATUS_CATEGORIES.get(status) if type(status) is int else None
     try:
@@ -314,7 +314,22 @@ def error_diagnostic(body, status=None):
                 else status_category or 'provider-error-other')
     param = error.get('param')
     field = param.split('[', 1)[0].split('.', 1)[0] if isinstance(param, str) else None
-    return category, field if field in REQUEST_FIELDS else None
+    valid_field = field if field in REQUEST_FIELDS else None
+    if category == 'provider-error-other' and isinstance(error.get('metadata'), dict):
+        raw = error['metadata'].get('raw')
+        if isinstance(raw, str):
+            raw_bytes = raw.encode('utf-8')
+            if len(raw_bytes) <= ERROR_BODY_LIMIT:
+                from .anthropic_model import error_category as anthropic_error_category
+                upstream = anthropic_error_category(raw_bytes)
+                if upstream not in ('unclassified', 'provider-error-other'):
+                    return upstream, valid_field
+                if _unwrap:
+                    nested_category, nested_field = error_diagnostic(raw_bytes, _unwrap=False)
+                    if nested_category not in ('unclassified', 'provider-error-other') or nested_field is not None:
+                        return (nested_category if nested_category != 'unclassified' else category,
+                                nested_field or valid_field)
+    return category, valid_field
 
 
 # ADR 0289: a fail-closed token count for one image: providers bill a few hundred to about 1,600 tokens.
