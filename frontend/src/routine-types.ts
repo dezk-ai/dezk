@@ -8,7 +8,7 @@ export type Routine = {id: string; prompt: string; due: string; every_seconds?: 
   room?: RoutineRoom;
   // Why the runs stopped: the computer did not start, or a reason of an extension.
   stopped?: {reason: string; at: string};
-  // ADR 0306: closed problem categories reported by the routine's latest scheduled run.
+  // ADR 0313: closed problem categories reported by the routine's latest scheduled run.
   problem?: {count: number; categories: string[]; at: string};
   // ADR 0042, 2026-10-12: when the owner paused this repeating routine.
   paused?: string;

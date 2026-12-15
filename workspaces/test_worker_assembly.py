@@ -295,7 +295,7 @@ class WorkerAssemblyTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Tes
                 self.assemble(host_schedule_tools=invalid)
         # ADR 0230 slice 8: a private turn schedules with Hermes's cronjob_manage name;
         # a room turn (ADR 0133) keeps the schedule.* tools of its room routines.
-        # ADR 0306: routine.report_problem is registered alongside schedule tools and stripped on non-scheduled turns.
+        # ADR 0313: routine.report_problem is registered alongside schedule tools and stripped on non-scheduled turns.
         self.assertEqual(set(self.assemble(host_schedule_tools=True).broker.host_tools),
                          {'cronjob_manage', 'message_agent', 'routine.report_problem'})
         tools = self.assemble(host_schedule_tools=True, room_turn=str(uuid4())).broker.host_tools

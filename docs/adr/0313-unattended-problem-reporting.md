@@ -1,4 +1,4 @@
-# ADR 0306: Structured Problem Reporting for Unattended Routine Runs
+# ADR 0313: Structured Problem Reporting for Unattended Routine Runs
 
 - Status: Proposed
 - Date: 2026-12-09
