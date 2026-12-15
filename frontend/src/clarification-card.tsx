@@ -102,14 +102,13 @@ export function ClarificationCard({
   };
 
   const toggleOther = (questionIndex: number, multiSelect: boolean) => {
-    let turningOn = false;
+    const current = drafts[questionIndex] ?? {selected: [], otherSelected: false, otherText: ''};
+    const turningOn = !current.otherSelected;
     updateDraft(questionIndex, draft => {
       if (!multiSelect) {
-        turningOn = !draft.otherSelected;
         return {...draft, selected: [], otherSelected: true};
       }
-      turningOn = !draft.otherSelected;
-      return {...draft, otherSelected: turningOn};
+      return {...draft, otherSelected: !draft.otherSelected};
     });
     if (turningOn) {
       requestAnimationFrame(() => otherInputs.current[questionIndex]?.focus());
@@ -228,7 +227,7 @@ export function ClarificationCard({
         })}
         <div className="clarify-actions">
           <button type="submit" disabled={!hasAnyAnswer || locked}>
-            {busy || sent ? 'Sending…' : questions.length === 1 ? 'Send answer' : 'Send answers'}
+            {busy ? 'Sending…' : sent ? 'Sent' : questions.length === 1 ? 'Send answer' : 'Send answers'}
           </button>
           {error && <span className="clarify-error" role="alert">{error}</span>}
         </div>

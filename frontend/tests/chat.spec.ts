@@ -7135,6 +7135,7 @@ test('a model service error offers Retry and one Details with its support code',
   await expect(sendAnswers).toBeDisabled();
   await page.locator('.clarify-option', {hasText: 'Slack'}).click();
   await page.locator('.clarify-other-toggle').click();
+  await expect(page.getByLabel('Other answer for Where should I post?')).toBeFocused();
   await page.getByLabel('Other answer for Where should I post?').fill('Jira');
   await page.getByLabel('Any extra note?').fill('Keep it brief');
   await sendAnswers.click();

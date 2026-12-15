@@ -23,8 +23,9 @@ def _text(value, limit):
 
 
 def _choices(value):
-    """Hermes's own tidying: stripped, no blanks, bounded. A refusal here ended the whole turn
-    for a model that offered extra choices (live run, 2026-11-06, `_normalize_questions` of Hermes 0.22.5)."""
+    """Tidy choices (stripped, no blanks, capped at ``MAX_CHOICES``) because the host completes
+    ``clarify`` directly before Hermes runs; a refusal ended the whole turn for a model that
+    offered extra choices (live run, 2026-11-06, ``_normalize_questions`` of Hermes 0.22.5)."""
     if type(value) is not list or not all(isinstance(choice, str) for choice in value):
         raise ProviderDenied('Invalid clarification request.')
     cleaned = list(dict.fromkeys(choice.strip() for choice in value if choice.strip()))[:MAX_CHOICES]
