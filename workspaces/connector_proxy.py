@@ -34,6 +34,7 @@ from uuid import UUID, uuid4
 from .connector_routes import RouteRefused
 from .connector_service import GrantRevoked, QuotaExhausted, TransportFailed
 from .errors import ProviderDenied
+from .extensions import NotOffered
 from .mcp_bearer import signed_in
 
 REQUEST_HEADERS = frozenset({
@@ -204,7 +205,9 @@ class RouteProxy:
                                      _scope(match.route), **named, **fields)
         except ProviderDenied:
             self.refusal = "authority"
-            return self._refused(call, fields, named) or _refusal(REFUSED[1], REFUSED[0])
+            return (self._refused(call, fields, named)
+                    or self._guest_mcp_refusal(match, request.body, REFUSED[0], reason=self.refusal)
+                    or _refusal(REFUSED[1], REFUSED[0]))
         grant = granted.get("grant") if isinstance(granted, dict) else None
         if (not isinstance(granted, dict) or set(granted) - {"read_only"} != {"dispatch", "grant"}
                 or granted.get("read_only", True) is not True
@@ -212,12 +215,14 @@ class RouteProxy:
                 or grant is not None and (not isinstance(grant, dict)
                                           or set(grant) != {"handle", "grant_version", *self.GRANT_FIELDS})):
             self.refusal = "authority grant"
-            return _refusal(REFUSED[1], REFUSED[0])
+            return (self._guest_mcp_refusal(match, request.body, REFUSED[0], reason=self.refusal)
+                    or _refusal(REFUSED[1], REFUSED[0]))
         if "read_only" in granted and (match.route.effect_class != "read"
                                        or admitted is not None and admitted.write is not None):
             # ADR 0260 section 6: a broker boundary. Nothing is staged, so no approval can apply.
             self.refusal = "read-only run"
-            return _refusal(REFUSED[1], REFUSED[0])
+            return (self._guest_mcp_refusal(match, request.body, REFUSED[0], reason=self.refusal)
+                    or _refusal(REFUSED[1], REFUSED[0]))
         if finish is not None:
             return finish(headers, granted)
         if admitted is not None and admitted.write is not None:
@@ -286,7 +291,7 @@ class RouteProxy:
                                           look_up=self._names(write["label"], granted["dispatch"]))
         except ProviderDenied as exc:
             self.detail = str(exc)[:80]  # A fixed host string, as every ProviderDenied text.
-            return _refusal(REFUSED[1], REFUSED[0])
+            return self._guest_mcp_refusal(match, body, REFUSED[0]) or _refusal(REFUSED[1], REFUSED[0])
         from .connector_proxy_mcp import CLOSED, WAITING
         state = row["state"]
 
@@ -379,7 +384,9 @@ class RouteProxy:
             if credential is None:
                 self._log(match, granted, call, event, "denied", "grant-unavailable")
                 done("failed", code="grant-unavailable")
-                return _refusal(REFUSED[1], REFUSED[0])
+                self.refusal = "grant-unavailable"
+                return (self._guest_mcp_refusal(match, call.body, REFUSED[0], reason=self.refusal)
+                        or _refusal(REFUSED[1], REFUSED[0]))
         token = None
         try:
             upstream = call.upstream or self.upstreams(match.provider, dict(self.owner))
@@ -389,7 +396,9 @@ class RouteProxy:
         except ProviderDenied:
             self._log(match, granted, call, event, "denied", "grant-unavailable")
             done("failed", code="grant-unavailable")
-            return _refusal(REFUSED[1], REFUSED[0])
+            self.refusal = "grant-unavailable"
+            return (self._guest_mcp_refusal(match, call.body, REFUSED[0], reason=self.refusal)
+                    or _refusal(REFUSED[1], REFUSED[0]))
         try:
             status, answer, chunks = self._reply(
                 match, headers, self._send(match, call, headers, upstream, credential, token))
@@ -398,20 +407,40 @@ class RouteProxy:
                 self.revoked(dict(self.owner), dict(granted["grant"]))
             self._log(match, granted, call, event, "credential-expired", "grant-revoked")
             done("failed", code="credential-expired")
-            return _refusal(self._expired_status(match), "connector-credential-expired")
+            self.refusal = "credential-expired"
+            return (self._guest_mcp_refusal(match, call.body, "connector-credential-expired")
+                    or _refusal(self._expired_status(match), "connector-credential-expired"))
+        except NotOffered:
+            raise
+        except ProviderDenied as exc:
+            self.refusal = str(exc)[:60] or "provider-denied"
+            write = match.route.effect_class != "read" or (match.provider.key != "mcp" and bool(call.body))
+            if getattr(exc, "unsent", False) is True or not write:
+                self._log(match, granted, call, event, "denied", "provider-denied")
+                done("failed", code="provider-denied")
+            else:
+                self._log(match, granted, call, event, "unknown", "provider-denied")
+                done("unknown", code="provider-denied")
+            return self._guest_mcp_refusal(match, call.body, REFUSED[0]) or _refusal(REFUSED[1], REFUSED[0])
         except TransportFailed as exc:
             label = _label(exc)
+            self.detail = label
             unsent = self._unsent_text(match) if getattr(exc, "unsent", False) is True else None
             if unsent is not None:
                 # The credential failed before any request reached the provider (it marks the failure).
                 self._log(match, granted, call, event, "denied", label)
                 done("failed", code="not-sent")
-                return self._mcp_unsent(match, call, unsent) or _refusal(502, "connector-provider-unavailable")
+                return (self._mcp_unsent(match, call, unsent)
+                        or self._guest_mcp_refusal(match, call.body, "connector-provider-unavailable", label=label)
+                        or _refusal(502, "connector-provider-unavailable"))
             # A write may have reached the provider before the failure: its outcome is unknown.
-            write = call.body or match.route.effect_class != "read"
+            write = match.route.effect_class != "read" or (match.provider.key != "mcp" and bool(call.body))
             self._log(match, granted, call, event, "unknown" if write else "provider-failed", label)
             done("unknown", code=label)
-            return self._mcp_failure(match, call, exc) or _refusal(502, "connector-provider-unavailable")
+            return (self._mcp_failure(match, call, exc)
+                    or (None if label == "session" else self._guest_mcp_refusal(
+                        match, call.body, "connector-provider-unavailable", label=label))
+                    or _refusal(502, "connector-provider-unavailable"))
         finally:
             del token
         # A write's outcome is its provider status, recorded before the body is relayed. An MCP tool
@@ -423,11 +452,28 @@ class RouteProxy:
         chunks, refused = self._guest_body(match, granted, call, event, status, chunks)
         if refused is not None:
             return refused
+        if match.provider.key == "mcp" and status == 403 and not self.bound and _is_tool_call(call.body):
+            # done("failed", status=403) already ran above because status >= 400.
+            _close(chunks)
+            self._log(match, granted, call, event, "provider-failed", "api-403", status=403)
+            return self._guest_mcp_refusal(match, call.body, "connector-provider-unavailable", label="403")
         relay = self._relay(match, granted, call, event, status, chunks,
                             tool_reply=(answer, done) if tool_call else None)
         if match.provider.key == "mcp" and status >= 400:
             return self._mcp_refusal(status, answer, relay, call.body)
         return ProxyResponse(status, answer, relay)
+
+    def _guest_mcp_refusal(self, match, body, code, *, reason=None, label=None):
+        """Translate a closed proxy refusal on a guest MCP `tools/call` into a host-authored tool error."""
+        if self.bound or match.provider.key != "mcp":
+            return None
+        from .connector_proxy_mcp import MCPRouteWrites, classify, proxy_refusal
+        if classify(body)[1] is None:
+            return None
+        text = proxy_refusal(code, reason=reason, label=label)
+        if text is None:
+            return None
+        return ProxyResponse(200, (("content-type", "application/json"),), (MCPRouteWrites.answer(body, text),))
 
     @staticmethod
     def _mcp_unsent(match, call, text):
@@ -575,6 +621,9 @@ def send_route(match, target, headers, body, upstream, credential, token):
     except TransportFailed as exc:
         if sent:
             exc.unsent = False
+        raise
+    except ProviderDenied as exc:
+        exc.unsent = not sent
         raise
     if status == 401 and credential is not None:
         _close(chunks)

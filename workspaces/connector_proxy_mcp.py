@@ -148,6 +148,56 @@ def rpc_refusal(detail):
     return f"The MCP server refused this call: {text}"
 
 
+PROXY_REFUSALS = {
+    "connector-credential-expired": (
+        "The connected account credential has expired or been revoked, so this tool call did not run. "
+        "Ask the member to reconnect this connector in Connections."
+    ),
+    "connector-route-unavailable": (
+        "The platform refused this connector tool call, so nothing was sent. "
+        "Ask an administrator to check the connector configuration and permissions."
+    ),
+    "connector-provider-unavailable": (
+        "The MCP server could not be reached or failed to answer this call. "
+        "Try again shortly, or ask an administrator to check the connector."
+    ),
+}
+PROVIDER_LABEL_REFUSALS = {
+    "401": ("The MCP server refused this call (HTTP 401 Unauthorized). "
+            "Ask the member to reconnect this connector in Connections."),
+    "403": ("The MCP server refused this call (HTTP 403 Forbidden). The connected account may lack "
+            "permission or the server denied access; ask the member or an administrator to check "
+            "permissions and network access."),
+    "quota": ("The MCP server rate-limited this call (HTTP 429). "
+              "Wait a moment and try again, or tell the member."),
+    "not found": ("The MCP server answered HTTP 404 (not found). "
+                  "Ask an administrator to check the connector endpoint path."),
+    "tls": ("The platform refused the MCP server connection because its TLS certificate could not be "
+            "verified. Ask an administrator to check the connector trust settings."),
+    "redirect": ("The MCP server answered with an HTTP redirect, which the connector does not follow. "
+                 "Ask an administrator to check the connector URL."),
+    "connection": "The MCP server could not be reached. Check network connectivity or try again shortly.",
+    "protocol": ("The MCP server failed the protocol handshake. "
+                 "Ask an administrator to check or rediscover the connector."),
+    "capabilities": ("The MCP server does not declare tool support. "
+                     "Ask an administrator to check or rediscover the connector."),
+}
+
+
+def proxy_refusal(code, *, reason=None, label=None):
+    """Safe, host-authored text for a guest MCP `tools/call` refusal."""
+    if code == "connector-route-unavailable":
+        if reason == "grant-unavailable":
+            return ("No connected account credential is available for this connector, so this tool call "
+                    "did not run. Ask the member to connect their account in Connections or ask an "
+                    "administrator to check the connector.")
+        if reason == "read-only run":
+            return "This run is read-only, so write tool calls are not allowed."
+    if code == "connector-provider-unavailable" and label in PROVIDER_LABEL_REFUSALS:
+        return PROVIDER_LABEL_REFUSALS[label]
+    return PROXY_REFUSALS.get(code)
+
+
 class HostRoute:
     """The core route transport (``direct_host``): the connector service's own call to the registered origin from
     the host (ADR 0263 slice 4). A guest never reaches it."""

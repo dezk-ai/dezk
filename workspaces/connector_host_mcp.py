@@ -245,7 +245,11 @@ def call_tool(proxy, label, tool, arguments, opened=None):
         return answered.result, False, opened or (None, None)
     message = _message(reply)
     if "result" not in message:
-        return json.dumps({"error": "The MCP server refused this call."}), False, (session, revision)
+        from .connector_proxy_mcp import rpc_refusal
+        error = message.get("error")
+        detail = error.get("message") if isinstance(error, dict) else error
+        text = rpc_refusal(detail) or "The MCP server refused this call."
+        return json.dumps({"error": text}, ensure_ascii=False), False, (session, revision)
     content = message["result"].get("content") if isinstance(message["result"], dict) else None
     waiting = content == [{"type": "text", "text": MCP_APPROVAL_WAITING}]
     return fitted(result_text(message["result"])), waiting, (session, revision)
