@@ -462,6 +462,202 @@ class RouteProxyCases(SeparateConnectorRecords):
             call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch), "other", "list_issues", {})
         self.assertRegex(str(denied.exception), r"^Connector route refused the MCP session \(route: .+\)\.$")
         self.assertEqual(denied.exception.diagnostic["code"], "connector-call-refused")
+        # Host-path refusals set self.refusal/self.detail so call_tool reports specific causes.
+        with self.assertRaises(ProviderDenied) as denied:
+            call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch, credentials={}),
+                      "tracker", "list_issues", {})
+        self.assertEqual((str(denied.exception), denied.exception.diagnostic["code"]),
+                         ("Connector route refused the MCP session (grant-unavailable).", "connector-call-refused"))
+        FakeHTTP.statuses = [401]
+        with self.assertRaises(ProviderDenied) as denied:
+            call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch), "tracker", "list_issues", {})
+        self.assertEqual((str(denied.exception), denied.exception.diagnostic["code"]),
+                         ("Connector route refused the MCP session (credential-expired).", "connector-call-refused"))
+
+        class DenySend:
+            def header(self, token):
+                raise ProviderDenied("Route authority changed.")
+        with self.assertRaises(ProviderDenied) as denied:
+            call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch,
+                                 credentials={"mcp": DenySend()}), "tracker", "list_issues", {})
+        self.assertEqual((str(denied.exception), denied.exception.diagnostic["code"]),
+                         ("Connector route refused the MCP session (Route authority changed.).", "connector-call-refused"))
+        self.assertEqual((self.log.rows[-1]["outcome"], self.log.rows[-1]["failure"]), ("denied", "provider-denied"))
+
+        class ConnFail:
+            def header(self, token):
+                raise TransportFailed("connection")
+        with self.assertRaises(ProviderDenied) as denied:
+            call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch,
+                                 credentials={"mcp": ConnFail()}), "tracker", "list_issues", {})
+        self.assertEqual((str(denied.exception), denied.exception.diagnostic["code"]),
+                         ("MCP route answered the session with HTTP 502: connection", "connector-server-error"))
+
+        # Approved write ProviderDenied finishes write outcome and returns closed 403 on host path.
+        denied_body = rpc("tools/call", name="create_issue", arguments={"title": "Denied in send"})
+        self.body(self.proxy(None, mcp=routes, mcp_writes=writes).handle(ProxyRequest("POST", "/mcp/tracker", (), denied_body)))
+        (card,) = [item for item in approvals.listing(self.owner)["proposals"]
+                   if item["payload"]["arguments"] == {"title": "Denied in send"}]
+        approvals.decide(self.owner, card["nonce"], card["revision"], True)
+        denied_write = self.proxy(None, mcp=routes, mcp_writes=writes, credentials={"mcp": DenySend()}).handle(
+            ProxyRequest("POST", "/mcp/tracker", (), denied_body))
+        self.assertEqual((denied_write.status, self.body(denied_write)), (403, b'{"error": "connector-route-unavailable"}'))
+        (card,) = [item for item in approvals.listing(self.owner)["proposals"]
+                   if item["payload"]["arguments"] == {"title": "Denied in send"}]
+        self.assertEqual(card["effect_outcome"], {"outcome": "failed"})
+
+        class DenyReply(FakeHTTP):
+            def getresponse(self):
+                raise ProviderDenied("Reply check denied.")
+
+        denied_reply_body = rpc("tools/call", name="create_issue", arguments={"title": "Denied after send"})
+        self.body(self.proxy(None, mcp=routes, mcp_writes=writes).handle(
+            ProxyRequest("POST", "/mcp/tracker", (), denied_reply_body)))
+        (card,) = [item for item in approvals.listing(self.owner)["proposals"]
+                   if item["payload"]["arguments"] == {"title": "Denied after send"}]
+        approvals.decide(self.owner, card["nonce"], card["revision"], True)
+        denied_after = self.proxy(None, mcp=MCPRoutes(FakeEndpoints(), connect=DenyReply), mcp_writes=writes).handle(
+            ProxyRequest("POST", "/mcp/tracker", (), denied_reply_body))
+        self.assertEqual((denied_after.status, self.body(denied_after)), (403, b'{"error": "connector-route-unavailable"}'))
+        (card,) = [item for item in approvals.listing(self.owner)["proposals"]
+                   if item["payload"]["arguments"] == {"title": "Denied after send"}]
+        self.assertEqual(card["effect_outcome"], {"outcome": "unknown"})
+
+        # JSON-RPC error on reply.status == 200 formats bounded error via rpc_refusal().
+        saved_reply = FakeHTTP.reply
+        FakeHTTP.reply = json.dumps({"jsonrpc": "2.0", "id": 2, "error": {
+            "code": -32602, "message": "Invalid params: project_id is required"}}).encode()
+        try:
+            errored = call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch),
+                                "tracker", "list_issues", {})[0]
+            self.assertEqual(json.loads(errored),
+                             {"error": "The MCP server refused this call: Invalid params: project_id is required"})
+            FakeHTTP.reply = json.dumps({"jsonrpc": "2.0", "id": 2, "error": {
+                "code": -32000, "message": "Session not found"}}).encode()
+            session_err = call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch),
+                                    "tracker", "list_issues", {})[0]
+            self.assertEqual(json.loads(session_err), {"error": "The MCP server refused this call."})
+        finally:
+            FakeHTTP.reply = saved_reply
+
+        # Guest proxy path: closed proxy refusals and upstream 403 on tools/call become
+        # safe host-authored JSON-RPC isError tool results, while non-tools/call keeps HTTP status.
+        from .connector_proxy_mcp import HostRoute
+        class GuestRoute(HostRoute):
+            @staticmethod
+            def admits(runtime, from_host):
+                return True
+        guest_routes = MCPRoutes(FakeEndpoints(), connect=FakeHTTP)
+        guest_routes.transports = {"direct_host": GuestRoute}
+        guest_tool = rpc("tools/call", name="list_issues", arguments={})
+        guest_list = rpc("tools/list")
+        for creds, statuses, reply_bytes, expected_frag in (
+                ({}, [], None, "credential"),
+                (None, [401], None, "expired"),
+                ({"mcp": DenySend()}, [], None, "refused"),
+                ({"mcp": ConnFail()}, [], None, "reached"),
+                (None, [403], b"secret upstream text", "403"),
+        ):
+            kw = {"credentials": creds} if creds is not None else {}
+            if statuses:
+                FakeHTTP.statuses = list(statuses)
+            saved = FakeHTTP.reply
+            if reply_bytes is not None:
+                FakeHTTP.reply = reply_bytes
+            try:
+                guest_resp = self.proxy(None, mcp=guest_routes, generation=7, **kw).handle(
+                    ProxyRequest("POST", "/mcp/tracker", (), guest_tool))
+                self.assertEqual(guest_resp.status, 200)
+                parsed = json.loads(self.body(guest_resp))
+                self.assertTrue(parsed["result"]["isError"])
+                text = parsed["result"]["content"][0]["text"]
+                self.assertIn(expected_frag, text.lower())
+                if reply_bytes is not None:
+                    self.assertNotIn("secret upstream text", text)
+                if statuses:
+                    FakeHTTP.statuses = list(statuses)
+                list_resp = self.proxy(None, mcp=guest_routes, generation=7, **kw).handle(
+                    ProxyRequest("POST", "/mcp/tracker", (), guest_list))
+                self.assertNotEqual(list_resp.status, 200)
+            finally:
+                FakeHTTP.statuses = []
+                FakeHTTP.reply = saved
+
+        class SessionParamFail:
+            def header(self, token):
+                err = TransportFailed("rpc--32603")
+                err.detail = "Invalid session parameter for project"
+                raise err
+        param_resp = self.proxy(None, mcp=guest_routes, generation=7, credentials={"mcp": SessionParamFail()}).handle(
+            ProxyRequest("POST", "/mcp/tracker", (), guest_tool))
+        self.assertEqual(param_resp.status, 200)
+        self.assertTrue(json.loads(self.body(param_resp))["result"]["isError"])
+
+        class SessionFail:
+            def header(self, token):
+                raise TransportFailed("session")
+        session_resp = self.proxy(None, mcp=guest_routes, generation=7, credentials={"mcp": SessionFail()}).handle(
+            ProxyRequest("POST", "/mcp/tracker", (), guest_tool))
+        self.assertEqual(session_resp.status, 502)
+
+        # HTTP 403 from an MCP server raises TransportFailed("403"), never GrantRevoked, while
+        # HTTP 401 raises GrantRevoked by default and TransportFailed("401") when allow_auth_retry=True.
+        from pathlib import Path
+        import tempfile
+        from testing.mcp_server_test_support import FakeMCPServer, local_pki
+        from .connector_service import GrantRevoked
+        from .mcp_transport import MCPTransport, discover
+        with tempfile.TemporaryDirectory() as mcp_dir:
+            cert, key = local_pki(Path(mcp_dir))
+            fake_mcp = FakeMCPServer(cert, key)
+            try:
+                cfg = {"api_base": fake_mcp.base, "ca": str(cert), "timeout": 5, "allow_private": True,
+                       "path": "/mcp", "protocol_revision": "2025-11-25"}
+                class ForbiddenHandler(fake_mcp.server.RequestHandlerClass):
+                    def do_POST(handler):
+                        length = int(handler.headers.get("Content-Length", "0"))
+                        handler.rfile.read(length)
+                        handler._send(403, {"error": "forbidden"})
+                original_handler = fake_mcp.server.RequestHandlerClass
+                fake_mcp.server.RequestHandlerClass = ForbiddenHandler
+                try:
+                    with self.assertRaises(TransportFailed) as caught:
+                        discover({**cfg, "protocol_revision": None}, "some-token")
+                    self.assertEqual(str(caught.exception), "403")
+                    with self.assertRaises(TransportFailed) as caught:
+                        MCPTransport(cfg).initialize("some-token")
+                    self.assertEqual(str(caught.exception), "403")
+                finally:
+                    fake_mcp.server.RequestHandlerClass = original_handler
+                fake_mcp.reset()
+                fake_mcp.state.require_token = True
+                with self.assertRaises(GrantRevoked):
+                    MCPTransport(cfg).initialize("wrong-token")
+                with self.assertRaises(TransportFailed) as caught:
+                    MCPTransport(cfg).initialize("wrong-token", allow_auth_retry=True)
+                self.assertEqual(str(caught.exception), "401")
+            finally:
+                fake_mcp.close()
+
+        # Guest approved write answered with HTTP 403 finishes the write outcome as failed and returns isError.
+        guest_write = rpc("tools/call", name="create_issue", arguments={"title": "Guest 403 write"})
+        self.body(self.proxy(None, mcp=guest_routes, generation=7, mcp_writes=writes).handle(
+            ProxyRequest("POST", "/mcp/tracker", (), guest_write)))
+        (card,) = [item for item in approvals.listing(self.owner)["proposals"]
+                   if item["payload"]["arguments"] == {"title": "Guest 403 write"}]
+        approvals.decide(self.owner, card["nonce"], card["revision"], True)
+        FakeHTTP.statuses = [403]
+        try:
+            write_403 = self.proxy(None, mcp=guest_routes, generation=7, mcp_writes=writes).handle(
+                ProxyRequest("POST", "/mcp/tracker", (), guest_write))
+            self.assertEqual(write_403.status, 200)
+            self.assertTrue(json.loads(self.body(write_403))["result"]["isError"])
+            (card,) = [item for item in approvals.listing(self.owner)["proposals"]
+                       if item["payload"]["arguments"] == {"title": "Guest 403 write"}]
+            self.assertEqual(card["effect_outcome"], {"outcome": "failed"})
+            self.assertEqual((self.log.rows[-1]["outcome"], self.log.rows[-1]["failure"]), ("provider-failed", "api-403"))
+        finally:
+            FakeHTTP.statuses = []
         # The server's own HTTP 429 or 5xx reaches the model as a result, at the session or the call; the
         # proxy's own quota 429 stays a denial.
         answered = lambda: call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch),

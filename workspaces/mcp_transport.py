@@ -110,7 +110,7 @@ class MCPTransport:
         """A verified connection to the registered origin. A transport of another route gives its own."""
         return checked_connection(self)
 
-    def _post(self, body, token, *, expect_body=True):
+    def _post(self, body, token, *, expect_body=True, allow_auth_retry=False):
         """One JSON-RPC message; the reply is the JSON-RPC response with this
         message's id, whether the server answered as JSON or as one SSE stream."""
         if self.revision is None:
@@ -142,11 +142,14 @@ class MCPTransport:
             raise TransportFailed("oversized")
         if 300 <= response.status < 400:
             raise TransportFailed("redirect")  # never followed, whatever the destination
-        if response.status in (401, 403):
-            if token is not None:
+        if response.status == 401:
+            if token is not None and not allow_auth_retry:
                 # The closed status label, never the server's text.
-                raise GrantRevoked("api-" + str(response.status))
-            raise TransportFailed(str(response.status))
+                raise GrantRevoked("api-401")
+            raise TransportFailed("401")
+        if response.status == 403:
+            # 403 is a permission/network refusal, never a revoked credential.
+            raise TransportFailed("403")
         if response.status == 429:
             raise TransportFailed("quota")
         if response.status == 404:
@@ -207,16 +210,18 @@ class MCPTransport:
             raise TransportFailed("json")
         return result
 
-    def _request(self, method, params, token):
-        return self._post({"jsonrpc": "2.0", "id": str(uuid4()), "method": method, "params": params}, token)
+    def _request(self, method, params, token, *, allow_auth_retry=False):
+        return self._post({"jsonrpc": "2.0", "id": str(uuid4()), "method": method, "params": params},
+                          token, allow_auth_retry=allow_auth_retry)
 
     # --- session -------------------------------------------------------------
 
-    def initialize(self, token=None):
+    def initialize(self, token=None, *, allow_auth_retry=False):
         """Open the session; refuse any protocol revision but this transport's."""
         self.session_id = None
         result = self._request("initialize", {"protocolVersion": self.revision, "capabilities": {},
-                                              "clientInfo": dict(CLIENT_INFO)}, token)
+                                              "clientInfo": dict(CLIENT_INFO)}, token,
+                               allow_auth_retry=allow_auth_retry)
         # A server may echo a revision it does not support (some managed
         # servers do), so the handshake alone settles nothing: `negotiate`
         # counts a revision only once `tools/list` answers under it.
@@ -227,7 +232,8 @@ class MCPTransport:
         capabilities = result.get("capabilities")
         if not isinstance(capabilities, dict) or not isinstance(capabilities.get("tools"), dict):
             raise TransportFailed("capabilities")
-        self._post({"jsonrpc": "2.0", "method": "notifications/initialized"}, token, expect_body=False)
+        self._post({"jsonrpc": "2.0", "method": "notifications/initialized"}, token, expect_body=False,
+                   allow_auth_retry=allow_auth_retry)
         return dict(self.server_info)
 
     def negotiate(self, token=None):
@@ -250,12 +256,13 @@ class MCPTransport:
         self.revision = None
         raise TransportFailed("protocol")
 
-    def list_tools(self, token=None):
+    def list_tools(self, token=None, *, allow_auth_retry=False):
         """Every tool the server declares, as untrusted dictionaries of its own
         fields (`name`, `description`, `inputSchema`), bounded in count."""
         tools, cursor = [], None
         for _ in range(TOOL_PAGES):
-            result = self._request("tools/list", {"cursor": cursor} if cursor else {}, token)
+            result = self._request("tools/list", {"cursor": cursor} if cursor else {}, token,
+                                   allow_auth_retry=allow_auth_retry)
             page = result.get("tools")
             if not isinstance(page, list) or any(not isinstance(tool, dict) for tool in page):
                 raise TransportFailed("json")
