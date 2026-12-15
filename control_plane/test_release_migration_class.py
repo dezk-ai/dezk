@@ -99,6 +99,21 @@ class CommandTests(TestCase):
             executor.return_value.migration_plan.return_value = plan
             with self.assertRaisesRegex(CommandError, '1 migrations are pending on default: fixture.0002_change'):
                 call_command('classify_release_migrations', '--check', stdout=StringIO())
+        from types import SimpleNamespace
+        from . import migration_upgrade_check as upgrade_check
+
+        graph = SimpleNamespace(
+            nodes={('tenancy', '0211_baseline'), ('tenancy', '0259_latest'),
+                   ('new_app', '0001_initial'), ('other', '0003_latest')},
+            leaf_nodes=lambda: [('tenancy', '0259_latest'), ('new_app', '0001_initial'), ('other', '0003_latest')],
+        )
+        loader = SimpleNamespace(graph=graph)
+        self.assertEqual(
+            upgrade_check.baseline_targets(loader, {'tenancy': '0211_baseline', 'new_app': None}),
+            [('new_app', None), ('other', '0003_latest'), ('tenancy', '0211_baseline')],
+        )
+        with self.assertRaisesRegex(upgrade_check.UpgradeCheckFailed, 'tenancy.0212_missing'):
+            upgrade_check.baseline_targets(loader, {'tenancy': '0212_missing', 'new_app': None})
 
     def test_failures_print_an_incompatible_report_and_exit_non_zero(self):
         for failure in ('conflict', 'unknown-database'):

@@ -20,7 +20,8 @@ import time
 # At each release of that install, set each app to its last applied migration in that release.
 # Service schemas (schema_authority) are not in this check: the upgrade of that install lists
 # and applies their pending migrations.
-# An app that is not named here goes to its current leaf in the baseline step.
+# A value of None means the app had no applied migration at the baseline (target (app, None),
+# Django's unapplied state); an app that is not named here goes to its current leaf in the baseline step.
 # A tree with extensions takes the baseline of its own kept installs (its ``upgrade_baseline`` part,
 # :func:`upgrade_baseline`).
 UPGRADE_BASELINE = {
@@ -94,7 +95,8 @@ def regained_public_execute(before, after):
 
 def baseline_targets(loader, baseline):
     graph = loader.graph
-    missing = [f'{app}.{name}' for app, name in baseline.items() if (app, name) not in graph.nodes]
+    missing = [f'{app}.{name}' for app, name in baseline.items()
+               if name is not None and (app, name) not in graph.nodes]
     if missing:
         raise UpgradeCheckFailed(
             'The baseline names migrations that are not in the graph: ' + ', '.join(missing)
@@ -123,7 +125,7 @@ def run(baseline=None, out=print):
         raise UpgradeCheckFailed('The migration graph has conflicting leaf nodes.')
     targets = baseline_targets(executor.loader, upgrade_baseline() if baseline is None else baseline)
     executor.migrate(targets)
-    step('applied the baseline: ' + ', '.join(f'{app}.{name}' for app, name in targets))
+    step('applied the baseline: ' + ', '.join(f'{app}.{"zero" if name is None else name}' for app, name in targets))
     at_baseline = schema(connection)
 
     executor = MigrationExecutor(connection)
