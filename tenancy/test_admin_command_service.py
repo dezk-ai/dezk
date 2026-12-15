@@ -228,6 +228,71 @@ class AdminCommandServiceTests(ServiceFixture):
             self.assertEqual(
                 AdminProposal.objects.filter(organization=self.company, action='add_model').latest('created_at').state,
                 AdminProposal.State.PENDING)
+            # Audit refusal, discarded/stale proposals, and rollback paths never leave an active inline key behind.
+            from .admin_command_service import discard
+            from .models import ModelKey, ModelProviderKey
+            from workspaces.errors import ProviderDenied
+            with mock.patch('tenancy.model_provider_keys.custody', return_value={'ok': True}) as custody_mock, \
+                    mock.patch.object(audit_sink, 'emit', side_effect=audit_sink.AuditUnavailable('full')):
+                with self.assertRaises(AdminCommandError) as ctx:
+                    confirm(admin, bedrock['proposal'],
+                            key_input={'secret': 'bbbb-bbbb-bbbb-bbbb-bbbb', 'name': 'No Audit Key'})
+                self.assertIs(ctx.exception.code, Failure.AUDIT_UNAVAILABLE)
+            custody_mock.assert_not_called()
+            self.assertFalse(ModelKey.objects.filter(organization=self.company, name='No Audit Key').exists())
+            discarded = execute(admin, propose('add_model', changes={
+                'provider': 'openai_compatible', 'base_url': bedrock_url, 'model': 'global.amazon.ergo-discard',
+                'name': 'Amazon Ergo Discard', 'context_tokens': 1_000_000, 'max_output_tokens': 32_768}))
+            discard(admin, discarded['proposal'])
+            with mock.patch('tenancy.model_provider_keys.custody', return_value={'ok': True}) as custody_mock:
+                discard_receipt, _ = confirm(
+                    admin, discarded['proposal'],
+                    key_input={'secret': 'bbbb-bbbb-bbbb-bbbb-bbbb', 'name': 'Discarded Key'})
+            self.assertEqual((discard_receipt['state'], discard_receipt['outcome'].get('discarded')), ('expired', True))
+            custody_mock.assert_not_called()
+            self.assertFalse(ModelKey.objects.filter(organization=self.company, name='Discarded Key').exists())
+            deny_records = []
+            with mock.patch.object(audit_sink, 'emit', side_effect=lambda rec, **_: deny_records.append(rec)), \
+                    mock.patch('tenancy.model_provider_keys.custody', side_effect=ProviderDenied('denied')):
+                with self.assertRaises(KeyInputRefused):
+                    confirm(admin, bedrock['proposal'],
+                            key_input={'secret': 'bbbb-bbbb-bbbb-bbbb-bbbb', 'name': 'Denied Custody Key'})
+            self.assertEqual([r['outcome'] for r in deny_records], ['reserved', 'failed'])
+            self.assertEqual(
+                AdminProposal.objects.get(organization=self.company, action='add_model',
+                                          arguments__changes__name='Amazon Ergo 1.0').state,
+                AdminProposal.State.PENDING)
+            self.assertFalse(ModelKey.objects.filter(organization=self.company, name='Denied Custody Key').exists())
+            rollback_prop = execute(admin, propose('add_model', changes={
+                'provider': 'openai_compatible', 'base_url': bedrock_url, 'model': 'global.amazon.ergo-rb',
+                'name': 'Amazon Ergo Rollback', 'context_tokens': 1_000_000, 'max_output_tokens': 32_768}))
+            with mock.patch('tenancy.model_provider_keys.custody', return_value={'ok': True}) as custody_mock, \
+                    mock.patch('tenancy.model_endpoints.register_model_endpoint', side_effect=ValidationError('boom')):
+                rb_receipt, _ = confirm(
+                    admin, rollback_prop['proposal'],
+                    key_input={'secret': 'bbbb-bbbb-bbbb-bbbb-bbbb', 'name': 'Rollback Key'})
+            self.assertEqual(rb_receipt['state'], 'refused')
+            self.assertEqual([c.args[0]['action'] for c in custody_mock.call_args_list], ['create', 'retire'])
+            self.assertFalse(ModelKey.all_objects.filter(organization=self.company, name='Rollback Key').exists())
+            self.assertFalse(ModelProviderKey.objects.filter(
+                organization=self.company, key_id='Rollback Key').exists())
+            uncertain_prop = execute(admin, propose('add_model', changes={
+                'provider': 'openai_compatible', 'base_url': bedrock_url, 'model': 'global.amazon.ergo-unc',
+                'name': 'Amazon Ergo Uncertain', 'context_tokens': 1_000_000, 'max_output_tokens': 32_768}))
+            uncertain_records = []
+            def custody_fail_retire(payload):
+                if payload['action'] == 'retire':
+                    raise ProviderDenied('retire failed')
+                return {'ok': True}
+            with mock.patch.object(audit_sink, 'emit', side_effect=lambda rec, **_: uncertain_records.append(rec)), \
+                    mock.patch('tenancy.model_provider_keys.custody', side_effect=custody_fail_retire), \
+                    mock.patch('tenancy.model_endpoints.register_model_endpoint', side_effect=ValidationError('boom')):
+                unc_receipt, _ = confirm(
+                    admin, uncertain_prop['proposal'],
+                    key_input={'secret': 'bbbb-bbbb-bbbb-bbbb-bbbb', 'name': 'Uncertain Retire Key'})
+            self.assertEqual((unc_receipt['state'], unc_receipt['outcome']),
+                             ('refused', {'failure': 'unknown_outcome'}))
+            self.assertEqual([r['outcome'] for r in uncertain_records], ['reserved', 'unknown'])
             applied_bedrock, _ = confirm(admin, bedrock['proposal'],
                                          key_input={'secret': 'aaaa-aaaa-aaaa-aaaa-aaaa', 'name': ''})
             self.assertEqual((applied_bedrock['state'], applied_bedrock['outcome']['key_name']), ('applied', 'AWS Bedrock'))
@@ -241,6 +306,10 @@ class AdminCommandServiceTests(ServiceFixture):
             # Enabling tests the connection first; failure marks the proposal refused, success enables + records test.
             failed_enable = execute(admin, propose('set_model_status', target=str(ergo.pk),
                                                    expected_revision=ergo.revision, changes={'enabled': True}))
+            with mock.patch('tenancy.model_endpoints.validated_probe', side_effect=OSError('socket closed')):
+                with self.assertRaises(AdminCommandError) as ctx:
+                    confirm(admin, failed_enable['proposal'])
+                self.assertIs(ctx.exception.code, Failure.UNAVAILABLE)
             with mock.patch('tenancy.model_endpoints.validated_probe', side_effect=ValidationError('Unreachable.')):
                 refused_enable, _ = confirm(admin, failed_enable['proposal'])
             self.assertEqual(refused_enable['state'], 'refused')
@@ -258,6 +327,21 @@ class AdminCommandServiceTests(ServiceFixture):
                                                   expected_revision=ergo_v2.revision, changes={'enabled': False}))
             disabled_receipt, _ = confirm(admin, disable_prop['proposal'])
             self.assertEqual((disabled_receipt['state'], disabled_receipt['outcome']['enabled']), ('applied', False))
+            stale_prop = execute(admin, propose('add_model', changes={
+                'provider': 'openai_compatible', 'base_url': bedrock_url, 'model': 'global.amazon.ergo-stale',
+                'name': 'Amazon Ergo Stale', 'context_tokens': 1_000_000, 'max_output_tokens': 32_768}))
+            from .model_endpoints import register_model_endpoint
+            register_model_endpoint(
+                self.admin, label='Amazon Ergo Stale', kind=ModelEndpoint.Kind.OPENAI,
+                base_url=bedrock_url, model='global.amazon.ergo-other', context_tokens=128_000,
+                max_output_tokens=8_192, use_key=False, enabled=False)
+            with mock.patch('tenancy.model_provider_keys.custody', return_value={'ok': True}) as custody_mock:
+                stale_receipt, _ = confirm(
+                    admin, stale_prop['proposal'],
+                    key_input={'secret': 'bbbb-bbbb-bbbb-bbbb-bbbb', 'name': 'Stale Key'})
+            self.assertEqual(stale_receipt['state'], 'refused')
+            custody_mock.assert_not_called()
+            self.assertFalse(ModelKey.all_objects.filter(organization=self.company, name='Stale Key').exists())
         if not self.company_model_checks(read):
             return
         # docs/editions.md owner decision of 2026-11-25: Community has no list price and no spend caps. A company
