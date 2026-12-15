@@ -273,7 +273,7 @@ ERROR_CODES = {
 # OpenAI-style error types that name a quota or rate limit without a listed code.
 ERROR_TYPES = {'insufficient_quota': 'billing', 'rate_limit_error': 'rate-limit',
                'requests': 'rate-limit', 'tokens': 'rate-limit'}
-HTTP_STATUS_CATEGORIES = {401: 'authentication', 402: 'billing', 429: 'rate-limit'}
+HTTP_STATUS_CATEGORIES = {401: 'authentication', 402: ERROR_CODES['insufficient_quota'], 429: 'rate-limit'}
 # Our own request fields; a provider's `param` is kept only when it names one.
 REQUEST_FIELDS = frozenset({
     'model', 'messages', 'tools', 'tool_choice', 'stream', 'stream_options', 'max_tokens',
