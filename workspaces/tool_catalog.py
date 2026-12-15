@@ -26,6 +26,7 @@ MAX_DISCOVERY_BYTES = 12 * 1024
 MAX_DISCOVERY_RECORD_BYTES = 16 * 1024
 MAX_QUERIES = 4
 MAX_QUERY_BYTES = 256
+MAX_PRELOAD_TEXT_BYTES = 64 * 1024
 MAX_DESCRIBE_NAMES = 5
 
 
@@ -279,13 +280,16 @@ class CatalogView:
     def preload(self, owner, text, *, hints=(), frequent=()):
         """Return eligible ranking, never a grant or a replacement definition."""
         self._check(owner)
-        if (type(text) is not str or len(text.encode()) > 16 * 1024
+        if (type(text) is not str
                 or len(hints) > 16 or len(frequent) > 16
                 or any(type(name) is not str or len(name) > 64 for name in (*hints, *frequent))):
             raise ProviderDenied('catalog-query-invalid')
-        exact = [name for name in re.findall(r'[A-Za-z0-9_.-]+', text) if name in self._tools]
+        encoded = text.encode('utf-8')
+        bounded = (encoded[:MAX_PRELOAD_TEXT_BYTES].decode('utf-8', errors='ignore')
+                   if len(encoded) > MAX_PRELOAD_TEXT_BYTES else text)
+        exact = [name for name in re.findall(r'[A-Za-z0-9_.-]+', bounded) if name in self._tools]
         # Bound the task query by UTF-8 bytes, without cutting a code point.
-        query = text.encode()[:MAX_QUERY_BYTES].decode('utf-8', errors='ignore').strip()
+        query = encoded[:MAX_QUERY_BYTES].decode('utf-8', errors='ignore').strip()
         relevant = [] if not query else [hit['name'] for hit in self.search(
             owner, {'queries': [query], 'limit': 10})['results'][0]['matches']]
         return list(dict.fromkeys(name for name in [*hints, *exact, *relevant, *frequent]
