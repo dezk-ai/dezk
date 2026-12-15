@@ -846,7 +846,7 @@ def run_tuning_probes(member, record, *, runner=None, clock=time.monotonic, dige
     efforts = list(effort_choices(record))
     is_thinking = _is_known_thinking(record, efforts)
     is_private_self_hosted = _is_private_self_hosted(record)
-    checks_vision = record.kind in (ModelEndpoint.Kind.OPENAI, ModelEndpoint.Kind.LLAMA_SERVER)
+    checks_vision = record.kind in (ModelEndpoint.Kind.OPENAI, ModelEndpoint.Kind.LLAMA_SERVER, ModelEndpoint.Kind.BEDROCK)
     session = _TuningSession(
         member, record, runner=runner, clock=clock,
         output_cap=probe_output_cap(record), task=new_task(),
@@ -1054,7 +1054,7 @@ def reconcile_tuning_report(record, report):
     if not isinstance(report, dict):
         return report
     is_self_hosted = sampling_kind(record.kind, record.base_url)
-    checks_vision = record.kind in (ModelEndpoint.Kind.OPENAI, ModelEndpoint.Kind.LLAMA_SERVER)
+    checks_vision = record.kind in (ModelEndpoint.Kind.OPENAI, ModelEndpoint.Kind.LLAMA_SERVER, ModelEndpoint.Kind.BEDROCK)
     recommendations = []
     for item in report.get('recommendations') or ():
         if not isinstance(item, dict):
@@ -1114,8 +1114,8 @@ def validate_tuned_changes(record, changes):
         elif field == 'reads_images':
             if type(value) is not bool:
                 raise ValidationError('Invalid value for Reads images.')
-            if record.kind not in (ModelEndpoint.Kind.OPENAI, ModelEndpoint.Kind.LLAMA_SERVER):
-                raise ValidationError('Reads images applies only to OpenAI and llama-server models.')
+            if record.kind not in (ModelEndpoint.Kind.OPENAI, ModelEndpoint.Kind.LLAMA_SERVER, ModelEndpoint.Kind.BEDROCK):
+                raise ValidationError('Reads images applies only to OpenAI, llama-server, and Bedrock models.')
             validated[field] = value
         elif field == 'skill_list':
             if value not in ModelEndpoint.SkillList.values:

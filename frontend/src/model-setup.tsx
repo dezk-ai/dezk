@@ -25,7 +25,7 @@ type Credential = null|{id:string;workspace:string;version:number;state:string;r
 // ADR 0199: one named company key; versions rotate inside it.
 export type NamedKey = {id:string;name:string;provider:Provider;provider_label:string;default:boolean;deletable?:boolean;state:'active'|'retired';
   version:number|null;key_id:string|null;workspace:string|null;registered:string;models:string[];stale_models:string[]};
-type Provider = 'anthropic'|'openai'|'openai-api';
+type Provider = 'anthropic'|'openai'|'openai-api'|'aws-bedrock';
 // The OpenAI API origin (workspaces/model_endpoint.py OPENAI_API_BASE). The
 // server decides the key by the stored base URL; this only labels the form.
 const OPENAI_API_HOST='api.openai.com';
@@ -47,6 +47,7 @@ export function apiAddress(kind: string, baseUrl: string): string {
 }
 export function keyProvider(kind: string, baseUrl: string): Provider|null {
   if (kind==='anthropic') return 'anthropic';
+  if (kind==='bedrock') return 'aws-bedrock';
   if (kind==='openai') return isOpenAIAPI(baseUrl) ? 'openai-api' : 'openai';
   return null;
 }
@@ -57,9 +58,9 @@ export type SetupSnapshot = {action: string; discover_action?: string; kinds: {v
   keys: Record<Provider,boolean>; can_register_keys: boolean; endpoints: Endpoint[];
   credentials:Record<Provider,Credential>;model_keys?:NamedKey[];credential_actions:{register:string;disable:string;rebind?:string;rename?:string;default?:string;delete?:string};
   tests_offered:boolean};
-const providerNames:Record<Provider,string>={anthropic:'Anthropic API key',openai:'OpenAI-compatible bearer key','openai-api':'OpenAI API key'};
+const providerNames:Record<Provider,string>={anthropic:'Anthropic API key',openai:'OpenAI-compatible bearer key','openai-api':'OpenAI API key','aws-bedrock':'AWS Bedrock key'};
 // Menus name the provider, not the wire protocol.
-const providerTypes:Record<Provider,string>={anthropic:'Anthropic (Claude)',openai:'Other service or your own server','openai-api':'OpenAI (GPT)'};
+const providerTypes:Record<Provider,string>={anthropic:'Anthropic (Claude)',openai:'Other service or your own server','openai-api':'OpenAI (GPT)','aws-bedrock':'AWS Bedrock (IAM / Access Key)'};
 function Registration({data,csrf,editing,draft,cancel}: {data: SetupSnapshot; csrf: string; editing?: Endpoint;draft?:SetupSnapshot["draft"];cancel:()=>void}) {
   // GUI sweep: a display name already in use replaces that model, so it asks first.
   const [replacing,setReplacing]=useState('');
@@ -121,7 +122,7 @@ function Registration({data,csrf,editing,draft,cancel}: {data: SetupSnapshot; cs
     && Number(outputTokens)>=data.bounds.output[0] && Number(outputTokens)<=data.bounds.output[1]
     && Number(outputTokens)<Number(contextTokens);
   const keyed=keyProvider(kind,url);
-  const requiredKey=kind==='anthropic';
+  const requiredKey=kind==='anthropic' || kind==='bedrock';
   const [keyChoice,setKeyChoice]=useState('');
   const [discovered,setDiscovered]=useState<DiscoveredModel[]|null>(null);
   const [discovering,setDiscovering]=useState(false);
@@ -227,12 +228,13 @@ function Registration({data,csrf,editing,draft,cancel}: {data: SetupSnapshot; cs
       <details className="model-connection" open={details} onToggle={event=>setDetails((event.target as HTMLDetailsElement).open)}>
         <summary>Connection details{template && !details ? ` · ${model}` : ''}</summary>
         <label htmlFor="model-endpoint-url">API address</label><input id="model-endpoint-url" name="base_url" type="url" required maxLength={253}
-          value={url} onChange={event=>setUrl(event.target.value)} placeholder={kind==='openai' ? 'https://models.example.com/v1' : 'https://models.example.com'}/>
+          value={url} onChange={event=>setUrl(event.target.value)} placeholder={kind==='openai' ? 'https://models.example.com/v1' : kind==='bedrock' ? 'https://bedrock-runtime.us-east-1.amazonaws.com' : 'https://models.example.com'}/>
         {kind==='openai' && <p className="muted small">An origin or a URL ending in /v1. Plain HTTP is available only for private IP addresses.</p>}
+        {kind==='bedrock' && <p className="muted small">Regional AWS Bedrock runtime endpoint (for example, https://bedrock-runtime.us-east-1.amazonaws.com or bedrock-runtime-fips).</p>}
         <label htmlFor="model-endpoint-model">{kind==='llama-server' ? 'Model path' : 'Model ID'}</label>
         <input id="model-endpoint-model" name="model" required maxLength={512} value={model}
           onChange={event=>{setModel(event.target.value);suggest(event.target.value,contextTokens);}}
-          placeholder={kind==='ollama' ? 'gemma4:26b' : kind==='openai' ? 'qwen3.8-flash-next' : ''}/>
+          placeholder={kind==='ollama' ? 'gemma4:26b' : kind==='openai' ? 'qwen3.8-flash-next' : kind==='bedrock' ? 'us.anthropic.claude-sonnet-4-5-20250929-v1:0' : ''}/>
       </details>
       {/* Owner, 2026-11-12: the limits stay in view; they are not connection details. */}
       <section className="model-limits" aria-labelledby="model-limits-heading">
@@ -251,10 +253,10 @@ function Registration({data,csrf,editing,draft,cancel}: {data: SetupSnapshot; cs
       {keyed && <KeyChoice key={keyed} data={data} provider={keyed} required={requiredKey} editing={editing?.kind===kind ? editing : undefined}
         drafted={values?.kind===kind ? values : undefined} onChange={setKeyChoice}/>}
       {editing && editing.kind===kind && <Effort endpoint={editing} drafted={values?.effort}/>}
-      {kind==='anthropic' ? <PromptCache editing={editing?.kind===kind ? editing : undefined} drafted={values?.prompt_cache}/>
+      {kind==='anthropic' || kind==='bedrock' ? <PromptCache editing={editing?.kind===kind ? editing : undefined} drafted={values?.prompt_cache} kind={kind}/>
         : <p className="muted small" id="model-prompt-cache-note">Prompt caching: OpenAI reuses the unchanged start of each request by itself, and a server you run does so when its software is set to. Dezk keeps that start the same from step to step, so there is nothing to switch here.</p>}
       {editing && editing.kind===kind && !!editing.families?.length && <BehavesLike endpoint={editing} drafted={values?.family}/>}
-      {(kind==='openai' || kind==='llama-server') && <ReadsImages editing={editing?.kind===kind ? editing : undefined} drafted={values?.reads_images}/>}
+      {(kind==='openai' || kind==='llama-server' || kind==='bedrock') && <ReadsImages editing={editing?.kind===kind ? editing : undefined} drafted={values?.reads_images}/>}
       {editing && editing.kind===kind && kind!=='ollama' && data.bounds.rounds && data.bounds.run_seconds
         && <TurnLimits endpoint={editing} rounds={data.bounds.rounds} seconds={data.bounds.run_seconds} drafted={values}/>}
       {editing && editing.kind===kind && editing.sampling_offered && <Sampling endpoint={editing} drafted={values}/>}
@@ -293,21 +295,21 @@ function Effort({endpoint,drafted}:{endpoint:Endpoint;drafted?:string}) {
     <p id="model-effort-help" className="muted small">How much the model thinks before it answers. A higher level can give better answers and costs more tokens and time. Only the levels this model accepts are listed.</p></>;
 }
 
-// ADR 0289: the card's read-only caching line. Only Anthropic has a switch; the OpenAI API caches a
+// ADR 0289: the card's read-only caching line. Anthropic and Bedrock have a switch; the OpenAI API caches a
 // repeated request start by itself, and a self-hosted server caches as its own configuration says.
 function cacheText(endpoint:Endpoint) {
-  if(endpoint.kind==='anthropic')return endpoint.prompt_cache===false ? 'off' : 'on';
+  if(endpoint.kind==='anthropic' || endpoint.kind==='bedrock')return endpoint.prompt_cache===false ? 'off' : 'on';
   return endpoint.kind==='openai' && endpoint.base_url.replace(/\/+$/,'').startsWith('https://api.openai.com') ? 'automatic (OpenAI)' : 'on your server';
 }
 
-// ADR 0289: Anthropic caches only what the request marks; other providers cache by themselves.
-function PromptCache({editing,drafted}:{editing?:Endpoint;drafted?:string}) {
+// ADR 0289: Anthropic and Bedrock cache only what the request marks; other providers cache by themselves.
+function PromptCache({editing,drafted,kind='anthropic'}:{editing?:Endpoint;drafted?:string;kind?:string}) {
   const saved=drafted ? drafted : editing?.prompt_cache===false ? 'off' : 'on';
   return <><label htmlFor="model-endpoint-prompt-cache">Prompt caching</label>
     <select id="model-endpoint-prompt-cache" name="prompt_cache" defaultValue={saved} aria-describedby="model-prompt-cache-help">
       <option value="on">On</option><option value="off">Off</option>
     </select>
-    <p id="model-prompt-cache-help" className="muted small">Reuses the unchanged start of each request for five minutes, so the later steps of an agent's turn cost less and start sooner. Anthropic keeps the cached state in memory only and keeps each company's cache separate. Changing this needs no new test.</p></>;
+    <p id="model-prompt-cache-help" className="muted small">Reuses the unchanged start of each request for five minutes, so the later steps of an agent's turn cost less and start sooner. {kind==='bedrock' ? 'AWS Bedrock' : 'Anthropic'} keeps the cached state in memory only and keeps each company's cache separate. Changing this needs no new test.</p></>;
 }
 
 // ADR 0289: an Anthropic model always reads images; another model only when it can and the admin says so.
@@ -411,6 +413,62 @@ function BehavesLike({endpoint,drafted}:{endpoint:Endpoint;drafted?:string}) {
     <p id="model-family-help" className="muted small">Dezk has no settings for this model name. Choose the model it is most like to use that model's tested settings for tools, rounds and instructions. Changing this needs no new test.</p></>;
 }
 
+function BedrockCredentialFields({fieldName,idPrefix,resetKey}:{fieldName:'api_key'|'new_key';idPrefix:string;resetKey?:string|number}) {
+  const rootRef=useRef<HTMLDivElement>(null);
+  const roleRef=useRef<HTMLInputElement>(null);
+  const [accessKeyId,setAccessKeyId]=useState('');
+  const [secretAccessKey,setSecretAccessKey]=useState('');
+  const [sessionToken,setSessionToken]=useState('');
+  const [roleArn,setRoleArn]=useState('');
+  const [externalId,setExternalId]=useState('');
+  useEffect(()=>{
+    setAccessKeyId('');setSecretAccessKey('');setSessionToken('');setRoleArn('');setExternalId('');
+  },[resetKey]);
+  useEffect(()=>{
+    const form=rootRef.current?.closest('form');
+    if(!form)return;
+    const clearSecrets=()=>{setSecretAccessKey('');setSessionToken('');};
+    const clearAll=()=>{setAccessKeyId('');setSecretAccessKey('');setSessionToken('');setRoleArn('');setExternalId('');};
+    form.addEventListener('platform:clear-secrets',clearSecrets);
+    form.addEventListener('reset',clearAll);
+    return()=>{
+      form.removeEventListener('platform:clear-secrets',clearSecrets);
+      form.removeEventListener('reset',clearAll);
+    };
+  },[]);
+  useEffect(()=>{
+    if(!roleRef.current)return;
+    roleRef.current.setCustomValidity(externalId.trim()&&!roleArn.trim() ? 'Enter an IAM Role ARN when using an External ID.' : '');
+  },[roleArn,externalId]);
+  const payload:Record<string,string>={
+    mode:'access_key',
+    access_key_id:accessKeyId.trim(),
+    secret_access_key:secretAccessKey.trim(),
+  };
+  if(sessionToken.trim())payload.session_token=sessionToken.trim();
+  if(roleArn.trim())payload.role_arn=roleArn.trim();
+  if(externalId.trim())payload.external_id=externalId.trim();
+  const serialized=JSON.stringify(payload);
+  return <div ref={rootRef} className="bedrock-credentials">
+    <input type="hidden" name={fieldName} value={serialized}/>
+    <label htmlFor={`${idPrefix}-access-key-id`}>Access Key ID</label>
+    <input id={`${idPrefix}-access-key-id`} type="text" required minLength={16} maxLength={128} autoComplete="off" spellCheck={false}
+      placeholder="AKIA..." value={accessKeyId} onChange={event=>setAccessKeyId(event.target.value)}/>
+    <label htmlFor={`${idPrefix}-secret-access-key`}>Secret Access Key</label>
+    <input id={`${idPrefix}-secret-access-key`} type="password" required minLength={1} maxLength={1024} autoComplete="new-password" spellCheck={false}
+      value={secretAccessKey} onChange={event=>setSecretAccessKey(event.target.value)}/>
+    <label htmlFor={`${idPrefix}-session-token`}>Session Token (optional)</label>
+    <input id={`${idPrefix}-session-token`} type="password" maxLength={4096} autoComplete="new-password" spellCheck={false}
+      placeholder="For temporary STS credentials" value={sessionToken} onChange={event=>setSessionToken(event.target.value)}/>
+    <label htmlFor={`${idPrefix}-role-arn`}>IAM Role ARN (optional)</label>
+    <input ref={roleRef} id={`${idPrefix}-role-arn`} type="text" required={Boolean(externalId.trim())} minLength={externalId.trim()?20:undefined} maxLength={2048} autoComplete="off" spellCheck={false}
+      placeholder="arn:aws:iam::123456789012:role/BedrockAccess" value={roleArn} onChange={event=>setRoleArn(event.target.value)}/>
+    <label htmlFor={`${idPrefix}-external-id`}>External ID (optional)</label>
+    <input id={`${idPrefix}-external-id`} type="text" minLength={externalId.trim()?2:undefined} maxLength={1224} autoComplete="off" spellCheck={false}
+      placeholder="Optional STS AssumeRole external ID" value={externalId} onChange={event=>setExternalId(event.target.value)}/>
+  </div>;
+}
+
 function KeyChoice({data,provider,required,editing,drafted,onChange}: {data:SetupSnapshot;provider:Provider;required:boolean;
   editing?:Endpoint;drafted?:Record<string,string>;onChange:(value:string)=>void}) {
   const keys=(data.model_keys||[]).filter(key=>key.provider===provider);
@@ -432,11 +490,12 @@ function KeyChoice({data,provider,required,editing,drafted,onChange}: {data:Setu
     </select>
     {choice==='new' ? <div className="model-new-key">
       <label htmlFor="model-endpoint-new-key-name">Key name</label>
-      <input id="model-endpoint-new-key-name" name="new_key_name" required maxLength={64} defaultValue={drafted?.new_key_name||''} placeholder={provider==='openai' ? 'Team vLLM' : 'Production'}/>
-      <label htmlFor="model-endpoint-new-key">{provider==='openai' ? 'Bearer key' : 'API key'}</label>
-      <input id="model-endpoint-new-key" name="new_key" type="password" required minLength={provider==='anthropic'?20:1} maxLength={4096} autoComplete="new-password" spellCheck={false}/>
+      <input id="model-endpoint-new-key-name" name="new_key_name" required maxLength={64} defaultValue={drafted?.new_key_name||''} placeholder={provider==='openai' ? 'Team vLLM' : provider==='aws-bedrock' ? 'Bedrock production' : 'Production'}/>
+      {provider==='aws-bedrock' ? <BedrockCredentialFields fieldName="new_key" idPrefix="model-endpoint-new-key" resetKey={provider}/>
+        : <><label htmlFor="model-endpoint-new-key">{provider==='openai' ? 'Bearer key' : 'API key'}</label>
+          <input id="model-endpoint-new-key" name="new_key" type="password" required minLength={provider==='anthropic'?20:1} maxLength={4096} autoComplete="new-password" spellCheck={false}/></>}
       <p className="muted small">{slotText('model.key-storage', 'The key is kept on the host, outside members\' computers, when you save. It is never shown again.')}</p></div>
-    : <p className="muted small">{choice ? 'Each model uses its own choice of company key. Rotating a key changes only the models that use it. Saving connection changes uses the key’s current version.' : required ? 'Add an Anthropic key to use this model.' : 'Requests go to the server without an Authorization header.'}</p>}
+    : <p className="muted small">{choice ? 'Each model uses its own choice of company key. Rotating a key changes only the models that use it. Saving connection changes uses the key’s current version.' : required ? `Add ${provider==='aws-bedrock'?'an AWS Bedrock':'an Anthropic'} key to use this model.` : 'Requests go to the server without an Authorization header.'}</p>}
     {retiredBound && choice===retiredBound.id && <p className="model-choice-warning">This key is retired. A name-only change keeps it. To change the connection, rotate the key or choose another.</p>}
     {!data.can_register_keys && <p className="muted small">Saving API keys isn't set up for your company. Ask whoever runs Dezk for your company.</p>}
   </section>;
@@ -444,15 +503,17 @@ function KeyChoice({data,provider,required,editing,drafted,onChange}: {data:Setu
 /** ADR 0199: the company's named keys; each rotates and retires on its own. */
 function NamedKeys({data,csrf,list,reopen}: {data:SetupSnapshot;csrf:string;list:string;reopen:string}) {
   const keys=data.model_keys||[];
+  const [addProvider,setAddProvider]=useState<Provider>('openai');
   return <><ConnectorRow id="model-key-add-section" list={list} name="Add a key" glyph="+" status={{text:keys.length?'Keep one key for each server or provider account':'No company keys yet',tone:'off'}}>
       <BoxNotice box="model-key-add-section"/>
       <p className="muted small">Each model uses one of these keys. A company can keep several keys of each type, for example one for each private server or provider account. Rotating or retiring a key changes only the models that use it. The default key of a type is preselected for new models and serves platform routes that have no model key. Secrets are never displayed or stored in browser state.</p>
-      <form method="post" action={data.credential_actions.register} id="model-key-add-form" autoComplete="off">
+      <form method="post" action={data.credential_actions.register} id="model-key-add-form" autoComplete="off" onReset={()=>setAddProvider('openai')}>
         <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
-        <label htmlFor="model-key-add-type">Key type</label><select id="model-key-add-type" name="provider" defaultValue="openai">
-          {(['anthropic','openai-api','openai'] as Provider[]).map(provider=><option key={provider} value={provider}>{providerTypes[provider]}</option>)}</select>
-        <label htmlFor="model-key-add-name">Key name</label><input id="model-key-add-name" name="name" required maxLength={64} placeholder="Team vLLM"/>
-        <label htmlFor="model-key-add-secret">Secret</label><input id="model-key-add-secret" name="api_key" type="password" required maxLength={4096} autoComplete="new-password" spellCheck={false}/>
+        <label htmlFor="model-key-add-type">Key type</label><select id="model-key-add-type" name="provider" value={addProvider} onChange={event=>setAddProvider(event.target.value as Provider)}>
+          {(['anthropic','openai-api','openai','aws-bedrock'] as Provider[]).map(provider=><option key={provider} value={provider}>{providerTypes[provider]}</option>)}</select>
+        <label htmlFor="model-key-add-name">Key name</label><input id="model-key-add-name" name="name" required maxLength={64} placeholder={addProvider==='aws-bedrock' ? 'Bedrock production' : 'Team vLLM'}/>
+        {addProvider==='aws-bedrock' ? <BedrockCredentialFields fieldName="api_key" idPrefix="model-key-add" resetKey={addProvider}/>
+          : <><label htmlFor="model-key-add-secret">Secret</label><input id="model-key-add-secret" name="api_key" type="password" required maxLength={4096} autoComplete="new-password" spellCheck={false}/></>}
         <button type="submit">Add key</button>
       </form></ConnectorRow>
     {keys.map(key=><NamedKeyRow key={key.id} named={key} data={data} csrf={csrf} list={list} reopen={reopen}/>)}</>;
@@ -509,8 +570,10 @@ function NamedKeyRow({named,data,csrf,list,reopen}: {named:NamedKey;data:SetupSn
       <button type="submit">Save name</button></form>}
     {rotating && <form method="post" action={data.credential_actions.register} autoComplete="off" aria-label={`Rotate ${named.name}`}>
       <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="model_key" value={named.id}/>
-      <label htmlFor={`model-key-${named.id}-secret`}>New secret for {named.name}</label>
-      <input id={`model-key-${named.id}-secret`} name="api_key" type="password" required minLength={named.provider==='anthropic'?20:1} maxLength={4096} autoComplete="new-password" spellCheck={false}/>
+      {named.provider==='aws-bedrock'
+        ? <BedrockCredentialFields fieldName="api_key" idPrefix={`model-key-${named.id}`} resetKey={named.version ?? 0}/>
+        : <><label htmlFor={`model-key-${named.id}-secret`}>New secret for {named.name}</label>
+          <input id={`model-key-${named.id}-secret`} name="api_key" type="password" required minLength={named.provider==='anthropic'?20:1} maxLength={4096} autoComplete="new-password" spellCheck={false}/></>}
       <p className="muted small">The new version is stored first; then the previous version is retired. Models on the previous version stay unavailable until you save them with the new version.</p>
       <button type="submit">Save new version</button></form>}
   </ConnectorRow>;
@@ -789,6 +852,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     const wantsAutoTune=box==='model-box-add'&&!form.editing&&body.get('auto_tune')==='on';
     if(wantsAutoTune)body.delete('auto_tune');
     target.querySelectorAll<HTMLInputElement>('input[type=password]').forEach(input=>{input.value='';});
+    target.dispatchEvent(new Event('platform:clear-secrets'));
     const before=new Set(setup.endpoints.map(item=>item.id)),beforeKeys=new Set((setup.model_keys||[]).map(item=>item.id)),editing=form.editing;
     try{
       // The key form reads its own result from the answer: the session notice could reach another tab first.

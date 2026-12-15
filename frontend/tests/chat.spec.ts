@@ -5972,8 +5972,27 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   expect(boxOrder.indexOf('model-box-add')).toBeLessThan(boxOrder.indexOf('model-box-endpoint-endpoint-1'));
   // The menu names providers, not wire protocols; OpenAI (GPT) fills the OpenAI API address.
   await expect(page.getByLabel('Provider').locator('option')).toHaveText(['Anthropic (Claude)','OpenAI (GPT)','Qwen (Alibaba Cloud)',
-    'Kimi (Moonshot)','DeepSeek','AWS Bedrock (API key)','OpenRouter','Google Gemini','Groq','xAI (Grok)','Mistral','Together AI',
+    'Kimi (Moonshot)','DeepSeek','AWS Bedrock (IAM / Access Key)','AWS Bedrock (API key)','OpenRouter','Google Gemini','Groq','xAI (Grok)','Mistral','Together AI',
     'Other OpenAI-compatible or self-hosted server']);
+  await page.getByLabel('Provider').selectOption('bedrock-converse');
+  await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://bedrock-runtime.us-east-1.amazonaws.com');
+  await expect(page.getByLabel('Model ID')).toHaveValue('us.anthropic.claude-sonnet-4-5-20250929-v1:0');
+  await expect(page.getByLabel('Prompt caching')).toHaveValue('on');
+  await expect(page.getByLabel('Reads images')).toHaveValue('off');
+  await expect(page.getByLabel('AWS Bedrock (IAM / Access Key) key')).toHaveValue('key-bedrock');
+  await page.getByLabel('AWS Bedrock (IAM / Access Key) key').selectOption('new');
+  await page.locator('#model-endpoint-form').getByLabel('Key name',{exact:true}).fill('Bedrock IAM');
+  await page.locator('#model-endpoint-form').getByLabel('Access Key ID',{exact:true}).fill('AKIAIOSFODNN7EXAMPLE');
+  await page.locator('#model-endpoint-form').getByLabel('Secret Access Key',{exact:true}).fill('bedrockSecretExample');
+  await page.locator('#model-endpoint-form').getByLabel('IAM Role ARN (optional)',{exact:true}).fill('arn:aws:iam::123456789012:role/BedrockRole');
+  await page.locator('#model-endpoint-form').getByLabel('External ID (optional)',{exact:true}).fill('ext-123');
+  await page.locator('#model-endpoint-form').getByRole('button',{name:'Add model',exact:true}).click();
+  const bedrockSubmit=(await page.evaluate(()=>(window as any).submitted)).body;
+  expect(bedrockSubmit.kind).toBe('bedrock');
+  expect(JSON.parse(bedrockSubmit.new_key)).toEqual({
+    mode:'access_key',access_key_id:'AKIAIOSFODNN7EXAMPLE',secret_access_key:'bedrockSecretExample',
+    role_arn:'arn:aws:iam::123456789012:role/BedrockRole',external_id:'ext-123',
+  });
   await page.getByLabel('Provider').selectOption('bedrock');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1');
   await expect(page.getByLabel('Name shown to members')).toHaveValue('Amazon Ergo 1.0 (Global)');
@@ -6247,7 +6266,7 @@ test('Models removal asks first and leaves keys outside its submitted fields',as
 });
 
 test('Models identifies known families without branding an arbitrary compatible server as OpenAI',async({page})=>{
-  const families=[['anthropic','claude-haiku-4-5-20251001','Anthropic'],['gpt','gpt-5.5','OpenAI'],['deepseek','deepseek-ai/DeepSeek-R1','DeepSeek'],['gemini','gemini-2.5-pro','Gemini'],['gemma','gemma4:26b','Gemma'],['llama','meta-llama/Llama-3.1','Llama'],['mistral','mistralai/Mistral-Small','Mistral'],['unknown','private-model','']];
+  const families=[['anthropic','claude-haiku-4-5-20251001','Anthropic'],['bedrock-claude','us.anthropic.claude-sonnet-4-5-20250929-v1:0','Anthropic'],['gpt','gpt-5.5','OpenAI'],['deepseek','deepseek-ai/DeepSeek-R1','DeepSeek'],['gemini','gemini-2.5-pro','Gemini'],['gemma','gemma4:26b','Gemma'],['llama','meta-llama/Llama-3.1','Llama'],['mistral','mistralai/Mistral-Small','Mistral'],['unknown','private-model','']];
   const extra=families.map(([id,model])=>({id,label:`Fixture ${id}`,kind:'openai',kind_label:'Compatible server',base_url:'https://models.example.test',model,context_tokens:65536,max_output_tokens:2048,use_key:false,enabled:true,revision:1,selectable:true,reason:'',selected:false,digest:'',test_text:'Never tested.',tested:'',key:null,registered:'today',actions:{select:'/s',test:'/t',enable:'/e'}}));
   await modelsFlowShell(page,true,'manage',extra);
   await expect(page.locator('#model-box-endpoint-endpoint-1').getByRole('img',{name:'Qwen model family'})).toBeVisible();
@@ -6359,6 +6378,46 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
   await expect(keys.getByLabel('Key name',{exact:true})).toHaveValue('');
   await expect(keys.getByLabel('Secret',{exact:true})).toHaveValue('');
   await expect(page.locator('#model-key-add-section > details')).not.toHaveAttribute('open','');
+  // Adding an AWS Bedrock key serializes structured fields to compact JSON and clears secrets on save.
+  await page.locator('#model-key-add-section > details > summary').click();
+  await page.getByLabel('Key type').selectOption('aws-bedrock');
+  await keys.getByLabel('Key name',{exact:true}).fill('Bedrock team');
+  await keys.getByLabel('Access Key ID',{exact:true}).fill('AKIAIOSFODNN7EXAMPLE');
+  await keys.getByLabel('Secret Access Key',{exact:true}).fill('bedrockSecretExample');
+  await keys.getByLabel('Session Token (optional)',{exact:true}).fill('sessionTokenExample');
+  await keys.getByLabel('IAM Role ARN (optional)',{exact:true}).fill('arn:aws:iam::123456789012:role/BedrockRole');
+  await keys.getByLabel('External ID (optional)',{exact:true}).fill('ext-123');
+  await page.evaluate(()=>{
+    const setup=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
+    setup.model_keys=[...setup.model_keys,{id:'key-bedrock-new',name:'Bedrock team',provider:'aws-bedrock',provider_label:'AWS Bedrock',default:true,state:'active',version:1,key_id:'AKIA…MPLE',workspace:'Bedrock team',registered:'today by Admin',models:[],stale_models:[]}];
+    (window as any).bootstrapReply={snapshots:{model_setup:setup},notices:{settings:null}};
+    (window as any).postReply={notice:'AWS Bedrock key AKIA…MPLE saved as Bedrock team, version 1.',saved_key:'key-bedrock-new'};
+  });
+  await page.getByRole('button',{name:'Add key',exact:true}).click();
+  const bedrockKeySubmitted=await page.evaluate(()=>(window as any).submitted);
+  expect(bedrockKeySubmitted.action).toBe('/keys/register');
+  expect(bedrockKeySubmitted.body.provider).toBe('aws-bedrock');
+  expect(bedrockKeySubmitted.body.name).toBe('Bedrock team');
+  expect(JSON.parse(bedrockKeySubmitted.body.api_key)).toEqual({
+    mode:'access_key',access_key_id:'AKIAIOSFODNN7EXAMPLE',secret_access_key:'bedrockSecretExample',
+    session_token:'sessionTokenExample',role_arn:'arn:aws:iam::123456789012:role/BedrockRole',external_id:'ext-123',
+  });
+  await expect(page.locator('#model-key-key-bedrock-new')).toBeVisible();
+  await expect(page.locator('#model-key-add-section > details')).not.toHaveAttribute('open','');
+  // Rotating an AWS Bedrock key serializes the new credentials and clears secrets on submit.
+  const bedrockCard=page.locator('#model-key-key-bedrock-new');
+  await expect(bedrockCard.locator('> details')).toHaveAttribute('open','');
+  await bedrockCard.getByRole('button',{name:'Rotate key'}).click();
+  await bedrockCard.getByLabel('Access Key ID',{exact:true}).fill('TESTBEDROCKKEY000002');
+  await bedrockCard.getByLabel('Secret Access Key',{exact:true}).fill('rotated-synthetic-bedrock-secret');
+  await bedrockCard.getByRole('button',{name:'Save new version'}).click();
+  const bedrockRotate=await page.evaluate(()=>(window as any).submitted);
+  expect(bedrockRotate.action).toBe('/keys/register');
+  expect(bedrockRotate.body.model_key).toBe('key-bedrock-new');
+  expect(JSON.parse(bedrockRotate.body.api_key)).toEqual({
+    mode:'access_key',access_key_id:'TESTBEDROCKKEY000002',secret_access_key:'rotated-synthetic-bedrock-secret',
+  });
+  await expect(bedrockCard.getByLabel('Secret Access Key',{exact:true})).toHaveValue('');
   await page.setViewportSize({width:375,height:812});
   expect(await page.locator('#settings').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
 });

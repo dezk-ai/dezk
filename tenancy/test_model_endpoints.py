@@ -357,11 +357,19 @@ class ModelEndpointTests(TestCase):
             ({'max_output_tokens': 127}, 'Maximum reply length must be between 128 and 32768'),
             ({'max_output_tokens': 32769}, 'Maximum reply length must be between 128 and 32768'),
             ({'context_tokens': 4096, 'max_output_tokens': 4096}, 'smaller than the context'),
-            ({'use_key': True}, 'OpenAI API or compatible server (vLLM) type use a key'),
+            ({'use_key': True}, 'AWS Bedrock type use a key'),
             ({'kind': 'anthropic', 'base_url': 'https://api.anthropic.com', 'model': 'claude-sonnet-5'},
              'An Anthropic model needs a key'),
             ({'kind': 'anthropic', 'base_url': 'https://api.anthropic.com', 'model': 'claude-sonnet-5', 'use_key': True},
              'Your company has no active Anthropic key'),
+            ({'kind': 'bedrock', 'base_url': 'https://example.com', 'model': 'us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'use_key': True},
+             'Enter a supported AWS Bedrock runtime host'),
+            ({'kind': 'bedrock', 'base_url': 'https://bedrock-runtime.us-east-1.amazonaws.com/v1', 'model': 'us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'use_key': True},
+             'no path, query or fragment'),
+            ({'kind': 'bedrock', 'base_url': 'https://bedrock-runtime.us-east-1.amazonaws.com', 'model': 'us.anthropic.claude-sonnet-4-5-20250929-v1:0'},
+             'An AWS Bedrock model needs a key'),
+            ({'kind': 'bedrock', 'base_url': 'https://bedrock-runtime.us-east-1.amazonaws.com', 'model': 'us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'use_key': True},
+             'Your company has no active AWS Bedrock key'),
         )
         for form, message in cases:
             with self.subTest(form=form), self.assertRaises(ValidationError) as caught:
@@ -561,6 +569,52 @@ class ModelEndpointTests(TestCase):
         kept = revise_model_endpoint(self.admin, own, kind='anthropic', base_url=record.base_url, model=record.model,
                                      context_tokens=200000, max_output_tokens=4096, use_key=True)
         self.assertNotIn('sampling', endpoint_answer(kept))
+        # Native AWS Bedrock Converse endpoints bind aws-bedrock keys, preserve prompt_cache/images,
+        # build BedrockProfileV2, disable strict_tool_rules for frontier Claude models, and support discovery.
+        bedrock_key = ModelProviderKey.objects.create(
+            organization=self.company, provider='aws-bedrock', provider_workspace='aws',
+            key_id='AKIA…MPLE', key_version=1, registered_by=self.admin)
+        bedrock_ep = register_model_endpoint(
+            self.admin, label='bedrock-sonnet', kind='bedrock',
+            base_url='https://bedrock-runtime.us-east-1.amazonaws.com',
+            model='us.anthropic.claude-sonnet-4-5-20250929-v1:0',
+            context_tokens=200000, max_output_tokens=4096, use_key=True,
+            model_key=bedrock_key.named_key_id, reads_images=True)
+        bedrock_haiku = register_model_endpoint(
+            self.admin, label='bedrock-haiku', kind='bedrock',
+            base_url='https://bedrock-runtime.us-east-1.amazonaws.com',
+            model='us.anthropic.claude-haiku-4-5-20251001-v1:0',
+            context_tokens=200000, max_output_tokens=4096, use_key=True,
+            model_key=bedrock_key.named_key_id)
+        self.assertEqual((bedrock_ep.strict_tool_rules, bedrock_haiku.strict_tool_rules), (False, True))
+        self.assertEqual(selectable(bedrock_ep), (True, ''))
+        bedrock_answer = endpoint_checked(endpoint_answer(bedrock_ep))
+        self.assertEqual((bedrock_answer['prompt_cache'], bedrock_answer['images']), (True, True))
+        self.assertEqual(bedrock_answer['key']['key_id'], 'AKIA…MPLE')
+        self.assertEqual(select_endpoint_profile(bedrock_answer).model,
+                         'us.anthropic.claude-sonnet-4-5-20250929-v1:0')
+        with self.settings(MODEL_SELECTION_REGISTRY_SOCKET='/tmp/test-registry.sock'), \
+                patch('tenancy.model_endpoints.rpc', return_value={
+                    'outcome': 'ok',
+                    'models': [{'id': 'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
+                                'label': 'US Claude Sonnet 4.5', 'context_tokens': None, 'max_output_tokens': None}],
+                }) as discover_rpc:
+            self.client.force_login(self.admin_user)
+            discovered = self.client.post(reverse('model-endpoint-discover'), {
+                'kind': 'bedrock',
+                'base_url': 'https://bedrock-runtime.us-east-1.amazonaws.com',
+                'model_key': str(bedrock_key.named_key_id),
+            })
+            self.assertEqual(discovered.status_code, 200)
+            self.assertEqual(discovered.json()['models'][0]['id'],
+                             'us.anthropic.claude-sonnet-4-5-20250929-v1:0')
+            self.assertEqual(discover_rpc.call_args.args[1]['endpoint']['kind'], 'bedrock')
+            self.assertEqual(discover_rpc.call_args.args[1]['endpoint']['key']['key_id'], 'AKIA…MPLE')
+        from .admin_round_client import ROUND_RESERVE_CAP, round_reserve
+        bedrock_sel = {'tenant': str(self.company.pk), 'revision': bedrock_ep.revision, 'transport': 'endpoint',
+                       'local_model': None, 'endpoint': endpoint_answer(bedrock_ep)}
+        self.assertLess(round_reserve(bedrock_sel, {'instructions': 'Reply OK.', 'messages': [{'role': 'user', 'content': 'Hi'}], 'tools': []},
+                                      1_700_000_000, prompt_test=True), ROUND_RESERVE_CAP)
         for wrong in (dict(round_limit=1), dict(round_limit=101), dict(run_seconds=200), dict(run_seconds=-1)):
             with self.subTest(**wrong), self.assertRaises(ValidationError):
                 revise_model_endpoint(self.admin, kept_limits, kind='anthropic', base_url=record.base_url, model=record.model,
@@ -735,7 +789,7 @@ class ModelEndpointTests(TestCase):
         self.assertContains(response, 'Your company has no active Anthropic key. Add an Anthropic key under Authentication, or ask whoever runs Dezk for your company.')
         self.assertEqual(response.json()['snapshots']['model_setup']['task'], 'add')
         response = self.post(reverse('model-endpoint-update'), {**OLLAMA, 'enabled': 'on', 'use_key': 'on'})
-        self.assertContains(response, 'Only the Anthropic Messages API type and the OpenAI API or compatible server (vLLM) type use a key.')
+        self.assertContains(response, 'Only the Anthropic Messages API type, OpenAI API or compatible server (vLLM) type and the AWS Bedrock type use a key.')
         self.assertFalse(ModelEndpoint.objects.exists())
         # The key registered from the page (custody first, then the handle) is what the endpoint references.
         registered = self.post(reverse('model-key-register'), {'provider_workspace': 'Fixture WS', 'key_id': 'k-2026',

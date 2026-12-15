@@ -19,6 +19,7 @@ the registry's Test against each of them (ADR 0199 amendment 2026-10-28).
 The models of the key move to the new version before that retire.
 """
 import base64
+import json
 import time
 
 from .capability_contract import Capability as C
@@ -110,11 +111,51 @@ def _label(value, what):
     return value
 
 
+def mask_bedrock_access_key_id(access_key_id):
+    """Return a masked display hint (for example ``AKIA…XXXX``) for an AWS access key ID."""
+    if not isinstance(access_key_id, str) or len(access_key_id) < 8:
+        return "****"
+    return f"{access_key_id[:4]}…{access_key_id[-4:]}"
+
+
+def bedrock_key_hint(raw_secret):
+    """Extract a masked access-key hint from a Bedrock JSON credential without retaining secrets."""
+    from workspaces.aws_sigv4 import parse_bedrock_credential
+    parsed = None
+    try:
+        parsed = parse_bedrock_credential(raw_secret.strip() if isinstance(raw_secret, str) else "")
+        return mask_bedrock_access_key_id(parsed["access_key_id"])
+    except ValueError:
+        return None
+    finally:
+        if isinstance(parsed, dict):
+            parsed.clear()
+
+
 def checked_key(secret, provider=ModelProviderKey.Provider.ANTHROPIC):
     """The typed key, or a ValidationError that names no part of it."""
     if provider not in ModelProviderKey.Provider.values:
         raise ValidationError("Choose a supported model key provider.")
     secret = secret.strip() if isinstance(secret, str) else ""
+    if provider == ModelProviderKey.Provider.AWS_BEDROCK:
+        from workspaces.aws_sigv4 import parse_bedrock_credential
+        parsed = None
+        try:
+            parsed = parse_bedrock_credential(secret)
+            compact = json.dumps(
+                {key: value for key, value in parsed.items() if value is not None},
+                separators=(",", ":"),
+            )
+            parse_bedrock_credential(compact)
+            return compact
+        except ValueError:
+            raise ValidationError(
+                "Enter valid AWS Bedrock credentials (Access Key ID and Secret Access Key, "
+                "and valid optional Role ARN / External ID). Nothing was stored."
+            ) from None
+        finally:
+            if isinstance(parsed, dict):
+                parsed.clear()
     minimum = MIN_KEY_BYTES if provider == ModelProviderKey.Provider.ANTHROPIC else 1
     if (not minimum <= len(secret) <= MAX_KEY_BYTES
             or any(ord(c) < 33 or ord(c) > 126 for c in secret)

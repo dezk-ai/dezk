@@ -44,10 +44,7 @@ def ollama_version_supported(version):
         return tuple(int(number) for number in numbers) + (0,) * (3 - min(len(numbers), 3))
     found = parts(version) if isinstance(version, str) else None
     return found is not None and found >= parts(OLLAMA_VERSION)
-# Exported for the current UI forms (anthropics and OpenAI kinds); Bedrock
-# uses _KEYED_KINDS internally until the UI adds its endpoint kind.
-KINDS_WITH_KEY = ('anthropic', 'openai')
-_KEYED_KINDS = (*KINDS_WITH_KEY, 'bedrock')
+KINDS_WITH_KEY = ('anthropic', 'openai', 'bedrock')
 # The OpenAI API origin. An `openai` endpoint registered at exactly this
 # normalized base URL speaks the openai-api dialect (ADR 0111) and sends the
 # tenant's `openai-api` key; every other `openai` endpoint sends the
@@ -121,14 +118,14 @@ def endpoint_key_provider(kind, base_url):
         return 'openai-api' if base_url == OPENAI_API_BASE else 'openai'
     if kind == 'bedrock':
         try:
-            _bedrock_base_url_checked(base_url)
+            bedrock_base_url_checked(base_url)
         except EndpointInvalid:
             return None
         return 'aws-bedrock'
     return None
 
 
-def _bedrock_base_url_checked(base_url):
+def bedrock_base_url_checked(base_url):
     from .aws_sigv4 import parse_bedrock_host
 
     parts = urlsplit(base_url)
@@ -386,7 +383,7 @@ def endpoint_checked(value):
         kind = checked_kind(value['kind'])
         base_url = normalized_base_url(value['base_url'], allow_path=kind == 'openai')
         if kind == 'bedrock':
-            _bedrock_base_url_checked(base_url)
+            bedrock_base_url_checked(base_url)
         model = normalized_model(kind, value['model'])
         context = checked_tokens(value['context_tokens'], CONTEXT_TOKENS, 'Context')
         output = checked_tokens(value['max_output_tokens'], OUTPUT_TOKENS, 'Output')
@@ -402,7 +399,7 @@ def endpoint_checked(value):
     elif digest is not None:
         raise ProviderDenied('Invalid model endpoint.')
     key = value['key']
-    if kind in _KEYED_KINDS:
+    if kind in KINDS_WITH_KEY:
         if kind == 'anthropic' and (key is None or base_url != ANTHROPIC_API_BASE):
             raise ProviderDenied('Invalid model endpoint.')
         if kind == 'bedrock' and key is None:
@@ -498,7 +495,7 @@ def probe_target_checked(value, *, operator=False):
         kind = checked_kind(value['kind'])
         base_url = normalized_base_url(value['base_url'], operator=operator, allow_path=kind == 'openai')
         if kind == 'bedrock':
-            _bedrock_base_url_checked(base_url)
+            bedrock_base_url_checked(base_url)
         model = normalized_model(kind, value['model'])
     except EndpointInvalid:
         raise ProviderDenied('Invalid model endpoint probe target.') from None
@@ -508,7 +505,7 @@ def probe_target_checked(value, *, operator=False):
     target = {'kind': kind, 'base_url': base_url, 'model': model, 'digest': value['digest'], 'build': value['build']}
     key = value.get('key')
     if key is not None:
-        if kind not in _KEYED_KINDS:
+        if kind not in KINDS_WITH_KEY:
             raise ProviderDenied('Invalid model endpoint probe target.')
         target['key'] = key_reference_checked(key)
     return target
@@ -592,7 +589,7 @@ def _json(data):
 def _checked_probe_credential(kind, credential, message):
     if credential is None:
         return None
-    if kind not in _KEYED_KINDS:
+    if kind not in KINDS_WITH_KEY:
         raise ProviderDenied(message)
     if kind == 'bedrock':
         from .aws_sigv4 import parse_bedrock_credential
@@ -873,7 +870,7 @@ def discover_target_checked(value):
         kind = checked_kind(value['kind'])
         base_url = normalized_base_url(value['base_url'], allow_path=kind == 'openai')
         if kind == 'bedrock':
-            _bedrock_base_url_checked(base_url)
+            bedrock_base_url_checked(base_url)
     except EndpointInvalid:
         raise ProviderDenied('Invalid model discovery target.') from None
     if kind == 'anthropic' and base_url != ANTHROPIC_API_BASE:
@@ -881,7 +878,7 @@ def discover_target_checked(value):
     target = {'kind': kind, 'base_url': base_url}
     key = value.get('key')
     if key is not None:
-        if kind not in _KEYED_KINDS:
+        if kind not in KINDS_WITH_KEY:
             raise ProviderDenied('Invalid model discovery target.')
         target['key'] = key_reference_checked(key)
     return target

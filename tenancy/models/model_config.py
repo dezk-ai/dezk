@@ -45,6 +45,7 @@ class ModelProviderKey(models.Model):
         ANTHROPIC = "anthropic", "Anthropic"
         OPENAI = "openai", "OpenAI-compatible"
         OPENAI_API = "openai-api", "OpenAI API"
+        AWS_BEDROCK = "aws-bedrock", "AWS Bedrock"
 
     class State(models.TextChoices):
         ACTIVE = "active", "Active"
@@ -143,6 +144,7 @@ class ModelEndpoint(models.Model):
         LLAMA_SERVER = "llama-server", "llama-server (OpenAI-compatible)"
         ANTHROPIC = "anthropic", "Anthropic Messages API"
         OPENAI = "openai", "OpenAI API or compatible server (vLLM)"
+        BEDROCK = "bedrock", "AWS Bedrock"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="model_endpoints")

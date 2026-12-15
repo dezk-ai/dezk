@@ -145,7 +145,8 @@ def model_setup_snapshot(context):
                           'endpoints': endpoints})['endpoints']
     credentials = {}
     records = {'anthropic': context['model_key'], 'openai': context['openai_model_key'],
-               'openai-api': context['openai_api_model_key']}
+               'openai-api': context['openai_api_model_key'],
+               'aws-bedrock': context.get('bedrock_model_key')}
     for provider, record in records.items():
         credentials[provider] = None if record is None else {
             'id': record.key_id, 'workspace': record.provider_workspace,

@@ -109,6 +109,34 @@ class NamedModelKeyTests(TestCase):
         # Choosing no key registers a keyless model.
         self.client.post(reverse('model-endpoint-update'), {**form, 'label': 'open', 'model_key': ''})
         self.assertIsNone(ModelEndpoint.objects.get(label='open').key)
+        # Adding a Bedrock endpoint with an inline AWS Bedrock key validates, masks key_id, and rotates cleanly.
+        bedrock_secret = json.dumps({
+            'mode': 'access_key',
+            'access_key_id': 'AKIAIOSFODNN7EXAMPLE',
+            'secret_access_key': 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+        })
+        bedrock_form = {
+            'label': 'bedrock-claude', 'kind': 'bedrock',
+            'base_url': 'https://bedrock-runtime.us-east-1.amazonaws.com',
+            'model': 'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
+            'context_tokens': 200000, 'max_output_tokens': 4096, 'enabled': 'on',
+            'model_key': 'new', 'new_key_name': 'Bedrock IAM', 'new_key': bedrock_secret,
+        }
+        bedrock_resp = self.client.post(reverse('model-endpoint-update'), bedrock_form)
+        self.assertEqual(bedrock_resp.status_code, 302)
+        bedrock_ep = ModelEndpoint.objects.get(label='bedrock-claude')
+        self.assertEqual((bedrock_ep.kind, bedrock_ep.key.provider, bedrock_ep.key.key_id),
+                         ('bedrock', 'aws-bedrock', 'AKIA…MPLE'))
+        rotated_secret = json.dumps({
+            'mode': 'access_key',
+            'access_key_id': 'TESTBEDROCKKEY000002',
+            'secret_access_key': 'rotated-synthetic-bedrock-secret',
+        })
+        self.client.post(reverse('model-key-register'), {
+            'model_key': str(bedrock_ep.key.named_key_id),
+            'api_key': rotated_secret,
+        })
+        self.assertEqual(current_version(bedrock_ep.key.named_key).key_id, 'TEST…0002')
 
     def test_a_rotation_from_the_page_moves_the_models_before_it_retires_the_previous_version(self, custody):
         spark = self.key('spark')
