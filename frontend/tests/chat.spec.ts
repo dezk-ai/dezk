@@ -6149,9 +6149,15 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   const inlineBedrockHtml=await page.locator('#model-endpoint-form .bedrock-credentials').innerHTML();
   expect(inlineBedrockHtml).not.toContain('bedrockSecretExample');
   expect(inlineBedrockHtml).not.toContain('bedrockSessionExample');
+  await page.evaluate(()=>{
+    const form=document.getElementById('model-endpoint-form')!;
+    form.addEventListener('platform:clear-secrets',()=>{
+      (window as any).clearedSecrets=Array.from(form.querySelectorAll<HTMLInputElement>('input[type="password"]'),el=>el.value);
+    },{once:true});
+  });
   await page.locator('#model-endpoint-form').getByRole('button',{name:'Add model',exact:true}).click();
-  await expect(page.locator('#model-endpoint-form').getByLabel('Secret Access Key',{exact:true})).toHaveValue('');
-  await expect(page.locator('#model-endpoint-form').getByLabel('Session Token (optional)',{exact:true})).toHaveValue('');
+  await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://api.anthropic.com');
+  expect(await page.evaluate(()=>(window as any).clearedSecrets)).toEqual(['','']);
   const bedrockSubmit=(await page.evaluate(()=>(window as any).submitted)).body;
   expect(bedrockSubmit.kind).toBe('bedrock');
   expect(JSON.parse(bedrockSubmit.new_key)).toEqual({

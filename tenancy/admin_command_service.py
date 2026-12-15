@@ -1569,13 +1569,12 @@ def confirm(principal, token, *, now=None, login=None, typed=None, key_input=Non
     ADR 0209: `typed` is the text the member typed for a marked high-risk
     proposal; it is checked before the change and before the audit sink hears of it.
     """
-    now = now or timezone.now()
     pending = {'key_input': key_input, 'probe_state': None, 'created_key_record': None, 'committed': False}
     _CONFIRM_STATE.pending = pending
     try:
         try:
             pending['probe_state'] = _prepare_model_probe(
-                principal, token, now=now, typed=typed, key_input=key_input,
+                principal, token, now=now or timezone.now(), typed=typed, key_input=key_input,
             )
         except (ProviderDenied, OSError):
             raise AdminCommandError(Failure.UNAVAILABLE) from None
