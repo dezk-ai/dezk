@@ -146,10 +146,30 @@ class AdminCommandServiceTests(ServiceFixture):
 
 
     def test_expiry_role_change_and_lost_capability_refuse_confirmation(self):
+        from workspaces import extensions
         admin = self.principal(self.admin)
         expired = execute(admin, propose('invite_members', changes={'emails': ['a@admin.example']}))
-        receipt, _ = confirm(admin, expired['proposal'], now=timezone.now() + timedelta(minutes=16))
-        self.assertEqual(receipt['state'], 'expired')
+        explicit_now = timezone.now() + timedelta(minutes=16)
+        seen_nows = []
+        around = extensions.required_around
+
+        def record_confirm_now(event, call):
+            inner = around(event, call)
+            if event != 'authority.write' or call.__name__ != '_confirm':
+                return inner
+
+            def wrapper(*args, **kwargs):
+                seen_nows.append(kwargs['now'])
+                return inner(*args, **kwargs)
+
+            return wrapper
+
+        with mock.patch.object(extensions, 'required_around', record_confirm_now):
+            receipt, _ = confirm(admin, expired['proposal'], now=explicit_now)
+            self.assertEqual(receipt['state'], 'expired')
+            repeated, _ = confirm(admin, expired['proposal'])
+            self.assertEqual(repeated['state'], 'expired')
+        self.assertEqual(seen_nows, [explicit_now, None])
         pending = execute(admin, propose('invite_members', changes={'emails': ['b@admin.example']}))
         self.give(Membership.objects.get(pk=self.admin.pk), Membership.Role.MEMBER)
         with self.assertRaises(AdminCommandError) as caught:
