@@ -259,6 +259,11 @@ def register_key(member, secret, *, provider_workspace, key_id, provider=ModelPr
         if created:
             ModelKey.objects.filter(pk=named_key.pk).delete()
         raise
+    except OSError as exc:
+        # An ambiguous transport failure leaves the RETIRING row for standalone callers;
+        # callers inside an outer savepoint read `model_provider_key` to retire or persist it.
+        exc.model_provider_key = record
+        raise
     finally:
         del secret
     ModelProviderKey.objects.filter(pk=record.pk).update(state=ModelProviderKey.State.ACTIVE)

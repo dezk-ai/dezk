@@ -1328,7 +1328,7 @@ def _apply(member, proposal, now, login=None):
     if action is Action.ADD_MODEL:
         from workspaces.model_endpoint import endpoint_key_provider
         from .model_endpoints import register_model_endpoint
-        from .model_provider_keys import _retire, current_key, register_key
+        from .model_provider_keys import _retire, current_key, custody, key_binding, register_key
         extra = getattr(_CONFIRM_STATE, 'pending', None)
         key_spec = extra.pop('key_spec', None) if isinstance(extra, dict) else None
         secret = key_spec.pop('secret', '') if isinstance(key_spec, dict) else ''
@@ -1346,7 +1346,15 @@ def _apply(member, proposal, now, login=None):
                     raise KeyInputRefused(
                         "We couldn't finish saving the key. Try again in a minute, or add it in Admin › Models."
                     ) from None
-                except OSError:
+                except OSError as error:
+                    reserved_key = getattr(error, 'model_provider_key', None)
+                    if reserved_key is not None:
+                        try:
+                            custody({'action': 'retire', 'handle': str(reserved_key.handle),
+                                     'binding': key_binding(reserved_key)})
+                        except Exception:
+                            if isinstance(extra, dict):
+                                extra['uncertain_key_record'] = reserved_key
                     raise AdminCommandError(Failure.UNKNOWN_OUTCOME) from None
                 if isinstance(extra, dict):
                     extra['created_key_record'] = created_key_record
@@ -1374,6 +1382,8 @@ def _apply(member, proposal, now, login=None):
                 try:
                     _retire(created_key_record)
                 except Exception:
+                    if isinstance(extra, dict):
+                        extra['uncertain_key_record'] = created_key_record
                     raise AdminCommandError(Failure.UNKNOWN_OUTCOME) from None
             raise
         return {'saved_revision': record.revision, 'endpoint': str(record.pk), 'publication': 'pending',
@@ -1517,9 +1527,36 @@ def _retire_created_inline_key(pending):
     from .model_provider_keys import custody, key_binding
     try:
         custody({'action': 'retire', 'handle': str(key_record.handle), 'binding': key_binding(key_record)})
-    except (ProviderDenied, OSError):
+    except Exception:
+        pending['uncertain_key_record'] = key_record
         return False
     return True
+
+
+def _persist_retiring_key_handle(member, key_record, now):
+    """Persist an unretired inline custody handle as RETIRING after savepoint rollback.
+
+    Marks the companion ModelKey deleted and non-default so retries are unblocked
+    and the custody handle and binding stay durable for reconciliation."""
+    if key_record is None:
+        return
+    from .models import ModelKey, ModelProviderKey
+    named = ModelKey.all_objects.create(
+        organization_id=key_record.organization_id, provider=key_record.provider,
+        name=key_record.named_key.name, default=False, created_by=member, deleted_at=now,
+    )
+    ModelProviderKey.objects.create(
+        organization_id=key_record.organization_id, provider=key_record.provider,
+        named_key=named, handle=key_record.handle,
+        provider_workspace=key_record.provider_workspace, key_id=key_record.key_id,
+        key_version=key_record.key_version, registered_by=member,
+        state=ModelProviderKey.State.RETIRING,
+    )
+
+
+def _persist_uncertain_inline_key(member, pending, now):
+    if isinstance(pending, dict):
+        _persist_retiring_key_handle(member, pending.pop('uncertain_key_record', None), now)
 
 
 def confirm(principal, token, *, now=None, login=None, typed=None, key_input=None):
@@ -1610,6 +1647,7 @@ def _confirm(principal, token, *, now=None, login=None, typed=None):
                 raise
             except ValidationError as error:
                 if not _retire_created_inline_key(pending):
+                    _persist_uncertain_inline_key(member, pending, now)
                     audit_sink.emit({**record, 'outcome': 'unknown'})
                     _refused(proposal, Failure.UNKNOWN_OUTCOME, None, now)
                     return _receipt(proposal, now), []
@@ -1619,15 +1657,19 @@ def _confirm(principal, token, *, now=None, login=None, typed=None):
                 return _receipt(proposal, now), []
             except AdminCommandError as error:
                 if not _retire_created_inline_key(pending):
+                    _persist_uncertain_inline_key(member, pending, now)
                     audit_sink.emit({**record, 'outcome': 'unknown'})
                     _refused(proposal, Failure.UNKNOWN_OUTCOME, None, now)
                     return _receipt(proposal, now), []
+                if error.code is Failure.UNKNOWN_OUTCOME:
+                    _persist_uncertain_inline_key(member, pending, now)
                 # A lost host reply can leave an external cancellation uncertain.
                 audit_sink.emit({**record, 'outcome': 'unknown' if error.code is Failure.UNKNOWN_OUTCOME else 'refused'})
                 _refused(proposal, error.code, error.detail, now)
                 return _receipt(proposal, now), []
             except Exception:
                 if not _retire_created_inline_key(pending):
+                    _persist_uncertain_inline_key(member, pending, now)
                     audit_sink.emit({**record, 'outcome': 'unknown'})
                     _refused(proposal, Failure.UNKNOWN_OUTCOME, None, now)
                     return _receipt(proposal, now), []
