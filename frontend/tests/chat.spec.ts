@@ -6142,14 +6142,21 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await page.locator('#model-endpoint-form').getByLabel('Key name',{exact:true}).fill('Bedrock IAM');
   await page.locator('#model-endpoint-form').getByLabel('Access Key ID',{exact:true}).fill('AKIAIOSFODNN7EXAMPLE');
   await page.locator('#model-endpoint-form').getByLabel('Secret Access Key',{exact:true}).fill('bedrockSecretExample');
+  await page.locator('#model-endpoint-form').getByLabel('Session Token (optional)',{exact:true}).fill('bedrockSessionExample');
   await page.locator('#model-endpoint-form').getByLabel('IAM Role ARN (optional)',{exact:true}).fill('arn:aws:iam::123456789012:role/BedrockRole');
   await page.locator('#model-endpoint-form').getByLabel('External ID (optional)',{exact:true}).fill('ext-123');
+  await expect(page.locator('#model-endpoint-form .bedrock-credentials input[type="hidden"][name="new_key"]')).toHaveCount(0);
+  const inlineBedrockHtml=await page.locator('#model-endpoint-form .bedrock-credentials').innerHTML();
+  expect(inlineBedrockHtml).not.toContain('bedrockSecretExample');
+  expect(inlineBedrockHtml).not.toContain('bedrockSessionExample');
   await page.locator('#model-endpoint-form').getByRole('button',{name:'Add model',exact:true}).click();
+  await expect(page.locator('#model-endpoint-form').getByLabel('Secret Access Key',{exact:true})).toHaveValue('');
+  await expect(page.locator('#model-endpoint-form').getByLabel('Session Token (optional)',{exact:true})).toHaveValue('');
   const bedrockSubmit=(await page.evaluate(()=>(window as any).submitted)).body;
   expect(bedrockSubmit.kind).toBe('bedrock');
   expect(JSON.parse(bedrockSubmit.new_key)).toEqual({
     mode:'access_key',access_key_id:'AKIAIOSFODNN7EXAMPLE',secret_access_key:'bedrockSecretExample',
-    role_arn:'arn:aws:iam::123456789012:role/BedrockRole',external_id:'ext-123',
+    session_token:'bedrockSessionExample',role_arn:'arn:aws:iam::123456789012:role/BedrockRole',external_id:'ext-123',
   });
   await page.getByLabel('Provider').selectOption('bedrock');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1');
@@ -6545,6 +6552,10 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
   await keys.getByLabel('Session Token (optional)',{exact:true}).fill('sessionTokenExample');
   await keys.getByLabel('IAM Role ARN (optional)',{exact:true}).fill('arn:aws:iam::123456789012:role/BedrockRole');
   await keys.getByLabel('External ID (optional)',{exact:true}).fill('ext-123');
+  await expect(keys.locator('#model-key-add-form .bedrock-credentials input[type="hidden"][name="api_key"]')).toHaveCount(0);
+  const addBedrockHtml=await keys.locator('#model-key-add-form .bedrock-credentials').innerHTML();
+  expect(addBedrockHtml).not.toContain('bedrockSecretExample');
+  expect(addBedrockHtml).not.toContain('sessionTokenExample');
   await page.evaluate(()=>{
     const setup=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
     setup.model_keys=[...setup.model_keys,{id:'key-bedrock-new',name:'Bedrock team',provider:'aws-bedrock',provider_label:'AWS Bedrock',default:true,state:'active',version:1,key_id:'AKIA…MPLE',workspace:'Bedrock team',registered:'today by Admin',models:[],stale_models:[]}];
@@ -6552,6 +6563,8 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
     (window as any).postReply={notice:'AWS Bedrock key AKIA…MPLE saved as Bedrock team, version 1.',saved_key:'key-bedrock-new'};
   });
   await page.getByRole('button',{name:'Add key',exact:true}).click();
+  await expect(keys.getByLabel('Secret Access Key',{exact:true})).toHaveValue('');
+  await expect(keys.getByLabel('Session Token (optional)',{exact:true})).toHaveValue('');
   const bedrockKeySubmitted=await page.evaluate(()=>(window as any).submitted);
   expect(bedrockKeySubmitted.action).toBe('/keys/register');
   expect(bedrockKeySubmitted.body.provider).toBe('aws-bedrock');
@@ -6568,14 +6581,17 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
   await bedrockCard.getByRole('button',{name:'Rotate key'}).click();
   await bedrockCard.getByLabel('Access Key ID',{exact:true}).fill('TESTBEDROCKKEY000002');
   await bedrockCard.getByLabel('Secret Access Key',{exact:true}).fill('rotated-synthetic-bedrock-secret');
+  await expect(bedrockCard.locator('.bedrock-credentials input[type="hidden"][name="api_key"]')).toHaveCount(0);
+  expect(await bedrockCard.locator('.bedrock-credentials').innerHTML()).not.toContain('rotated-synthetic-bedrock-secret');
   await bedrockCard.getByRole('button',{name:'Save new version'}).click();
+  await expect(bedrockCard.getByLabel('Secret Access Key',{exact:true})).toHaveValue('');
+  await expect(bedrockCard.getByLabel('Session Token (optional)',{exact:true})).toHaveValue('');
   const bedrockRotate=await page.evaluate(()=>(window as any).submitted);
   expect(bedrockRotate.action).toBe('/keys/register');
   expect(bedrockRotate.body.model_key).toBe('key-bedrock-new');
   expect(JSON.parse(bedrockRotate.body.api_key)).toEqual({
     mode:'access_key',access_key_id:'TESTBEDROCKKEY000002',secret_access_key:'rotated-synthetic-bedrock-secret',
   });
-  await expect(bedrockCard.getByLabel('Secret Access Key',{exact:true})).toHaveValue('');
   await page.setViewportSize({width:375,height:812});
   expect(await page.locator('#settings').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
 });

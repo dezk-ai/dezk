@@ -416,50 +416,67 @@ function BehavesLike({endpoint,drafted}:{endpoint:Endpoint;drafted?:string}) {
 function BedrockCredentialFields({fieldName,idPrefix,resetKey}:{fieldName:'api_key'|'new_key';idPrefix:string;resetKey?:string|number}) {
   const rootRef=useRef<HTMLDivElement>(null);
   const roleRef=useRef<HTMLInputElement>(null);
+  const secretRef=useRef<HTMLInputElement>(null);
+  const tokenRef=useRef<HTMLInputElement>(null);
   const [accessKeyId,setAccessKeyId]=useState('');
-  const [secretAccessKey,setSecretAccessKey]=useState('');
-  const [sessionToken,setSessionToken]=useState('');
   const [roleArn,setRoleArn]=useState('');
   const [externalId,setExternalId]=useState('');
+  const valuesRef=useRef({accessKeyId,roleArn,externalId});
+  valuesRef.current={accessKeyId,roleArn,externalId};
   useEffect(()=>{
-    setAccessKeyId('');setSecretAccessKey('');setSessionToken('');setRoleArn('');setExternalId('');
+    valuesRef.current={accessKeyId:'',roleArn:'',externalId:''};
+    if(secretRef.current)secretRef.current.value='';
+    if(tokenRef.current)tokenRef.current.value='';
+    setAccessKeyId('');setRoleArn('');setExternalId('');
   },[resetKey]);
   useEffect(()=>{
     const form=rootRef.current?.closest('form');
     if(!form)return;
-    const clearSecrets=()=>{setSecretAccessKey('');setSessionToken('');};
-    const clearAll=()=>{setAccessKeyId('');setSecretAccessKey('');setSessionToken('');setRoleArn('');setExternalId('');};
+    const onFormData=(event:FormDataEvent)=>{
+      const {accessKeyId:id,roleArn:role,externalId:ext}=valuesRef.current;
+      const secret=(secretRef.current?.value??'').trim();
+      const token=(tokenRef.current?.value??'').trim();
+      const payload:Record<string,string>={
+        mode:'access_key',
+        access_key_id:id.trim(),
+        secret_access_key:secret,
+      };
+      if(token)payload.session_token=token;
+      if(role.trim())payload.role_arn=role.trim();
+      if(ext.trim())payload.external_id=ext.trim();
+      event.formData.set(fieldName,JSON.stringify(payload));
+    };
+    const clearSecrets=()=>{
+      if(secretRef.current)secretRef.current.value='';
+      if(tokenRef.current)tokenRef.current.value='';
+    };
+    const clearAll=()=>{
+      clearSecrets();
+      valuesRef.current={accessKeyId:'',roleArn:'',externalId:''};
+      setAccessKeyId('');setRoleArn('');setExternalId('');
+    };
+    form.addEventListener('formdata',onFormData);
     form.addEventListener('platform:clear-secrets',clearSecrets);
     form.addEventListener('reset',clearAll);
     return()=>{
+      form.removeEventListener('formdata',onFormData);
       form.removeEventListener('platform:clear-secrets',clearSecrets);
       form.removeEventListener('reset',clearAll);
     };
-  },[]);
+  },[fieldName]);
   useEffect(()=>{
     if(!roleRef.current)return;
     roleRef.current.setCustomValidity(externalId.trim()&&!roleArn.trim() ? 'Enter an IAM Role ARN when using an External ID.' : '');
   },[roleArn,externalId]);
-  const payload:Record<string,string>={
-    mode:'access_key',
-    access_key_id:accessKeyId.trim(),
-    secret_access_key:secretAccessKey.trim(),
-  };
-  if(sessionToken.trim())payload.session_token=sessionToken.trim();
-  if(roleArn.trim())payload.role_arn=roleArn.trim();
-  if(externalId.trim())payload.external_id=externalId.trim();
-  const serialized=JSON.stringify(payload);
   return <div ref={rootRef} className="bedrock-credentials">
-    <input type="hidden" name={fieldName} value={serialized}/>
     <label htmlFor={`${idPrefix}-access-key-id`}>Access Key ID</label>
     <input id={`${idPrefix}-access-key-id`} type="text" required minLength={16} maxLength={128} autoComplete="off" spellCheck={false}
       placeholder="AKIA..." value={accessKeyId} onChange={event=>setAccessKeyId(event.target.value)}/>
     <label htmlFor={`${idPrefix}-secret-access-key`}>Secret Access Key</label>
-    <input id={`${idPrefix}-secret-access-key`} type="password" required minLength={1} maxLength={1024} autoComplete="new-password" spellCheck={false}
-      value={secretAccessKey} onChange={event=>setSecretAccessKey(event.target.value)}/>
+    <input ref={secretRef} id={`${idPrefix}-secret-access-key`} type="password" required minLength={1} maxLength={1024} autoComplete="new-password" spellCheck={false}/>
     <label htmlFor={`${idPrefix}-session-token`}>Session Token (optional)</label>
-    <input id={`${idPrefix}-session-token`} type="password" maxLength={4096} autoComplete="new-password" spellCheck={false}
-      placeholder="For temporary STS credentials" value={sessionToken} onChange={event=>setSessionToken(event.target.value)}/>
+    <input ref={tokenRef} id={`${idPrefix}-session-token`} type="password" maxLength={4096} autoComplete="new-password" spellCheck={false}
+      placeholder="For temporary STS credentials"/>
     <label htmlFor={`${idPrefix}-role-arn`}>IAM Role ARN (optional)</label>
     <input ref={roleRef} id={`${idPrefix}-role-arn`} type="text" required={Boolean(externalId.trim())} minLength={externalId.trim()?20:undefined} maxLength={2048} autoComplete="off" spellCheck={false}
       placeholder="arn:aws:iam::123456789012:role/BedrockAccess" value={roleArn} onChange={event=>setRoleArn(event.target.value)}/>
