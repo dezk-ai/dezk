@@ -513,20 +513,17 @@ def suggest_declaration():
     """The closed tool declaration of the routine draft, offered in a conversation, never in a routine run."""
     return {'type': 'function', 'function': {
         'name': SUGGEST_TOOL,
-        'description': 'Suggest a routine draft when the administrator asks for something on a '
-                       'schedule. It saves nothing; the person can save it on the page. prompt is the'
-                       ' question each run asks, using only reads. days is for weekly, month_day for '
-                       "monthly, time is HH:MM (24-hour); without time_zone the person's own zone "
-                       'applies.',
+        'description': 'Suggest a scheduled routine draft (saves nothing). prompt uses reads only. '
+                       'days for weekly, month_day for monthly, time HH:MM (24h); defaults to user time_zone.',
         'parameters': {'type': 'object', 'additionalProperties': False,
                        'required': ['name', 'prompt', 'frequency', 'time'], 'properties': {
-                           'name': {'type': 'string', 'description': f'A short name, at most {NAME_LIMIT} characters.'},
+                           'name': {'type': 'string', 'description': f'Max {NAME_LIMIT} chars.'},
                            'prompt': {'type': 'string'},
                            'frequency': {'type': 'string', 'enum': ['daily', 'weekly', 'monthly']},
                            'days': {'type': 'array', 'maxItems': 7, 'items': {'type': 'string', 'enum': list(DAY_NAMES)}},
-                           'month_day': {'type': 'integer', 'description': 'From 1 to 31.'},
-                           'time': {'type': 'string', 'description': 'HH:MM, for example 08:00.'},
-                           'time_zone': {'type': 'string', 'description': 'An IANA time zone, for example America/New_York.'}}}}}
+                           'month_day': {'type': 'integer', 'description': '1 to 31.'},
+                           'time': {'type': 'string', 'description': 'HH:MM (24h).'},
+                           'time_zone': {'type': 'string', 'description': 'IANA time zone.'}}}}}
 
 
 class SuggestionRefused(Exception):
