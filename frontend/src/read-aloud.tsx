@@ -111,6 +111,7 @@ export {
   primeSpeech,
   readCompleted,
   replayLastReply,
+  resumeSteeredReply,
   setAutoRead,
   setModeReading,
   setReadAloudCompany,

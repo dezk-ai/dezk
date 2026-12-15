@@ -20,6 +20,7 @@ export type StreamReply = {
 export type SpokenTurn = {
   message: string; state?: string; outcome?: string; chunks: string[]; set_aside?: number;
   actions?: {type?: string; call_id?: string}[];
+  steering?: {sequence: number; text: string; spoken?: boolean}[];
 };
 
 export function streamParts(entry: StreamReply): string[] {

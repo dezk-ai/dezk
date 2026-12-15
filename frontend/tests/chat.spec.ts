@@ -278,6 +278,106 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   expect((await said()).slice(beforeStop)).toEqual([
     'local:Here is the first streaming sentence with enough words to begin speaking now.',
   ]);
+  // Steering a suppressed running turn un-suppresses it, skips multi-chunk pre-steer text, and speaks only post-steer parts.
+  const streamSteer = {...turn(14), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Opening the email now.'],
+    actions: [{type: 'tool_call', call_id: 'c2', round: 1, name: 'mail', origin: 'host', text: ''}]};
+  const beforeSteer = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamSteer]);
+  await expect.poll(async () => (await said()).slice(beforeSteer)).toEqual(['local:Opening the email now.']);
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  // Pre-steer chunks that arrive while suppressed stay synced without speaking, and are skipped when steered.
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamSteer, chunks: ['Opening the email now.', '\n\nReading the latest thread from your inbox right now. ']}]);
+  expect((await said()).slice(beforeSteer)).toEqual(['local:Opening the email now.']);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamSteer, state: 'completed', outcome: 'completed',
+      steering: [{sequence: 0, text: 'Just summarize it'}],
+      chunks: ['Opening the email now.', '\n\nReading the latest thread from your inbox right now. ', '\n\nHere is the short summary.'],
+      actions: [...streamSteer.actions, {type: 'tool_result', call_id: 'c2', round: 1, name: 'mail', origin: 'host', text: 'ok'}]}]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeSteer)).toEqual([
+    'local:Opening the email now.',
+    'local:Here is the short summary.',
+  ]);
+  await page.evaluate(() => (window as any).finish());
+  // resumeSteeredReply ignores an already-observed 0-indexed sequence so post-steer chunks and a later steer still speak,
+  // and ignores already-completed turns.
+  const streamSeq = {...turn(15), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Checking calendar first.'],
+    actions: [{type: 'tool_call', call_id: 'c3', round: 1, name: 'calendar', origin: 'host', text: ''}]};
+  const beforeSeq = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamSeq]);
+  await expect.poll(async () => (await said()).slice(beforeSeq)).toEqual(['local:Checking calendar first.']);
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  const steeredFirst = {...streamSeq, steering: [{sequence: 0, text: 'List free slots'}],
+    chunks: ['Checking calendar first.', '\n\nYour morning calendar schedule is completely open today. ']};
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, steeredFirst]);
+  await expect.poll(async () => (await said()).slice(beforeSeq)).toEqual([
+    'local:Checking calendar first.',
+    'local:Your morning calendar schedule is completely open today.',
+  ]);
+  await page.evaluate(([turns, msg]) => (window as any).PlatformChatView.resumeSteeredReply('one', msg, turns, 0),
+    [[...older, history, ...done, steeredFirst], streamSeq.message]);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...steeredFirst, chunks: ['Checking calendar first.', '\n\nYour morning calendar schedule is completely open today. ',
+      'Your afternoon calendar schedule is completely open as well. ']}]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeSeq)).toEqual([
+    'local:Checking calendar first.',
+    'local:Your morning calendar schedule is completely open today.',
+    'local:Your afternoon calendar schedule is completely open as well.',
+  ]);
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  const completedSeq = {...streamSeq, state: 'completed', outcome: 'completed',
+    steering: [{sequence: 0, text: 'List free slots'}, {sequence: 1, text: 'Include tomorrow'}],
+    chunks: ['Checking calendar first.', '\n\nYour morning calendar schedule is completely open today. ',
+      'Your afternoon calendar schedule is completely open as well. ', 'Tomorrow is free.'],
+    actions: [...streamSeq.actions, {type: 'tool_result', call_id: 'c3', round: 1, name: 'calendar', origin: 'host', text: 'ok'}]};
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, completedSeq]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeSeq)).toEqual([
+    'local:Checking calendar first.',
+    'local:Your morning calendar schedule is completely open today.',
+    'local:Your afternoon calendar schedule is completely open as well.',
+    'local:Tomorrow is free.',
+  ]);
+  await page.evaluate(() => (window as any).finish());
+  const afterSeqCompleted = (await said()).length;
+  await page.evaluate(([turns, msg]) => (window as any).PlatformChatView.resumeSteeredReply('one', msg, turns, 2),
+    [[...older, history, ...done, completedSeq], streamSeq.message]);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, completedSeq]);
+  expect((await said()).slice(afterSeqCompleted)).toEqual([]);
+  // resumeSteeredReply when not suppressed does not skip queued unsuppressed parts, and when Auto-read is off creates no stray stream.
+  const streamUnsuppressed = {...turn(16), state: 'admitted', outcome: 'incomplete',
+    chunks: ['First unsuppressed sentence with enough words to start. ', 'Second unsuppressed sentence with enough words is queued here. ']};
+  const beforeUnsuppressed = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamUnsuppressed]);
+  await expect.poll(async () => (await said()).slice(beforeUnsuppressed))
+    .toEqual(['local:First unsuppressed sentence with enough words to start.']);
+  await page.evaluate(([turns, msg]) => (window as any).PlatformChatView.resumeSteeredReply('one', msg, turns, 0),
+    [[...older, history, ...done, streamUnsuppressed], streamUnsuppressed.message]);
+  await page.evaluate(() => (window as any).finish());
+  await expect.poll(async () => (await said()).slice(beforeUnsuppressed)).toEqual([
+    'local:First unsuppressed sentence with enough words to start.',
+    'local:Second unsuppressed sentence with enough words is queued here.',
+  ]);
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamUnsuppressed, state: 'completed', outcome: 'completed'}]);
+  await page.evaluate(() => (window as any).finish());
+  await page.evaluate(() => localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: false})));
+  const streamAutoOff = {...turn(17), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Should not skip when auto-read is off. ']};
+  const beforeAutoOff = (await said()).length;
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamAutoOff]);
+  await page.evaluate(([turns, msg]) => (window as any).PlatformChatView.resumeSteeredReply('one', msg, turns, 0),
+    [[...older, history, ...done, streamAutoOff], streamAutoOff.message]);
+  await page.evaluate(() => localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true})));
+  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
+    {...streamAutoOff, state: 'completed', outcome: 'completed'}]);
+  await expect.poll(async () => (await said()).slice(beforeAutoOff))
+    .toEqual(['local:Should not skip when auto-read is off.']);
+  await page.evaluate(() => (window as any).finish());
   await page.evaluate(() => localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: false, voice: 'cloud'})));
   await page.locator('.history-scroll').evaluate(element => { element.scrollTop = element.scrollHeight; });
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-2'));
@@ -2385,6 +2485,64 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     (window as any).composer.setAvailability({running: null});
     (window as any).view.update('one', [done], false);
   }, {...turn(11), state: 'canceled', outcome: 'incomplete', chunks: ['…']});
+  // When a barge-in is followed by a steer (not a cancel or backchannel), the steered completion is spoken without
+  // re-reading the pre-steer prefix, and completing playback re-arms voice mode.
+  await input.fill('');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.utterances.splice(0);
+    w.spokenStart = w.spoken.length;
+    w.vadMessages = [];
+  });
+  const steerRun = {...turn(17), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Checking the logs now.'],
+    actions: [{type: 'tool_call', call_id: 'c-steer', round: 1, name: 'logs', origin: 'host', text: ''}]};
+  await page.evaluate(running => {
+    (window as any).composer.setAvailability({running: 'admitted'});
+    (window as any).view.update('one', [running], false);
+  }, steerRun);
+  await expect(status).toContainText('Reading · speak to interrupt');
+  await expect.poll(() => page.evaluate(() => (window as any).spoken.slice((window as any).spokenStart))).toEqual(['Checking the logs now.']);
+  await page.clock.runFor(400);
+  await page.evaluate(() => {
+    const worker = (window as any).vadWorker;
+    for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
+  });
+  await expect(status).toContainText('Listening · pause when you are done');
+  answers.push({status: 200, body: {text: 'focus on production'}});
+  await page.clock.runFor(2200);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(status).toContainText('Working · speak to steer, or say "stop"');
+  await expect(input).toHaveValue('focus on production');
+  expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeSilent + 1);
+  expect(await page.evaluate(() => (window as any).spoken.slice((window as any).spokenStart))).toEqual(['Checking the logs now.']);
+  await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('reset'))).toBe(true);
+  await page.evaluate(done => {
+    (window as any).composer.setAvailability({running: null});
+    (window as any).view.update('one', [done], false);
+  }, {
+    ...steerRun,
+    state: 'completed',
+    outcome: 'completed',
+    steering: [{sequence: 0, text: 'focus on production'}],
+    chunks: ['Checking the logs now.', '\n\nProduction is healthy.'],
+    actions: [...steerRun.actions, {type: 'tool_result', call_id: 'c-steer', round: 1, name: 'logs', origin: 'host', text: 'ok'}],
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).spoken.slice((window as any).spokenStart))).toEqual([
+    'Checking the logs now.',
+    'Production is healthy.',
+  ]);
+  await expect(status).toContainText('Reading · speak to interrupt');
+  const openedBeforeSteerReply = await page.evaluate(() => (window as any).opened);
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(openedBeforeSteerReply + 1);
+  await expect(status).toContainText('Listening');
+  answers.push({status: 200, body: {text: 'next question'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(input).toHaveValue('focus on production next question');
   // Spoken local voice control commands: affirmative answers during read-aloud ("Yes.") and questions
   // still go to the agent, while "Turn off voice mode." turns off voice mode locally.
   await input.fill('');

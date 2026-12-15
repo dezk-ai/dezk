@@ -2,6 +2,7 @@
 import {upload, type ClientError} from '../client';
 import type {RunningTurn} from '../composer';
 import type {Turn} from '../history';
+import {resumeSteeredReply} from '../read-aloud';
 import {RUN_STRIP_EVENT, type RunStripDetail} from '../run-strip';
 import {useSlot} from '../slots';
 import {ACTIVITY_EVENT, turnActivity} from '../status-pills';
@@ -154,7 +155,7 @@ export function createSubmissionController(ctx: ChatContext) {
       }
       if (!files.length && !attachments?.length
           && state.lastTurns.some(turn => turn.state === 'admitted' && turn.outcome === 'incomplete')) {
-        const steered = await ctx.transport.request<{steered: boolean}>('steer', {
+        const steered = await ctx.transport.request<{steered: boolean; message?: string; sequence?: number}>('steer', {
           conversation: submission.conversation,
           request: submission.request,
           text: submission.text,
@@ -163,6 +164,7 @@ export function createSubmissionController(ctx: ChatContext) {
         if (attempt !== state.epoch || state.stopped) return false;
         if (steered.steered) {
           state.pending = null;
+          resumeSteeredReply(submission.conversation, steered.message, state.lastTurns as ChatTurn[], steered.sequence);
           void ctx.ops.readHistory(submission.conversation).then(turns => {
             if (attempt === state.epoch && !state.stopped) render(turns);
           }).catch(() => {});
