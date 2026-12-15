@@ -389,18 +389,21 @@ class EvidenceFinishMixin:
         return value['corrected']
 
     def finish(self, subject, conversation, message, outcome, *, clock=None, clarification=False,
-               stopped=None, set_aside=None, working=None, failure=None, corrected=_CORRECTION_ABSENT,
-               acknowledged=None, steering_seen=None, context=None, context_tokens=None, restarted=False):
+               clarification_questions=None, stopped=None, set_aside=None, working=None, failure=None,
+               corrected=_CORRECTION_ABSENT, acknowledged=None, steering_seen=None, context=None, context_tokens=None,
+               restarted=False):
         with self.record_scope():
             return self._finish(subject, conversation, message, outcome, clock=clock,
-                                clarification=clarification, stopped=stopped, set_aside=set_aside, working=working,
+                                clarification=clarification, clarification_questions=clarification_questions,
+                                stopped=stopped, set_aside=set_aside, working=working,
                                 restarted=restarted,
                                 failure=failure, acknowledged=acknowledged, steering_seen=steering_seen,
                                 context=context, context_tokens=context_tokens, corrected=corrected)
 
     def _finish(self, subject, conversation, message, outcome, *, clock=None, clarification=False,
-                stopped=None, set_aside=None, working=None, failure=None, corrected=_CORRECTION_ABSENT,
-                acknowledged=None, steering_seen=None, context=None, context_tokens=None, restarted=False):
+                clarification_questions=None, stopped=None, set_aside=None, working=None, failure=None,
+                corrected=_CORRECTION_ABSENT, acknowledged=None, steering_seen=None, context=None, context_tokens=None,
+                restarted=False):
         """``clarification`` says the broker saw the turn end by asking the member
         a question (ADR 0097); it is recorded as its own content-free activity.
         ADR 0250 amendment of 2026-11-20: the finish does not check the answer's words
@@ -411,6 +414,11 @@ class EvidenceFinishMixin:
             raise ProviderDenied('Invalid conversation outcome.')
         if type(clarification) is not bool or (clarification and outcome != 'completed'):
             raise ProviderDenied('Invalid clarification terminal.')
+        if clarification_questions is not None:
+            if not clarification or outcome != 'completed':
+                raise ProviderDenied('Invalid clarification terminal.')
+            from ..hermes_clarification import validate_clarification_questions
+            clarification_questions = validate_clarification_questions(clarification_questions)
         # ADR 0131: a completed answer from the turn's final round, kept as its
         # own record so the terminal keeps its exact shape.
         if stopped not in (None, 'time', 'rounds', 'repeats', 'corrections') or (stopped and outcome != 'completed'):
@@ -503,6 +511,9 @@ class EvidenceFinishMixin:
                            {'percent': context, **({'tokens': context_tokens} if context_tokens else {})})
             if corrected is not _CORRECTION_ABSENT:
                 self.write(cipher, subject, conversation, message, 'correction', 0, {'corrected': corrected})
+            if clarification_questions is not None:
+                self.write(cipher, subject, conversation, message, 'clarification', 0,
+                           {'questions': clarification_questions})
             self.write(cipher, subject, conversation, message, 'terminal', 0, value)
             preview = clarification_alert_preview(answer) if clarification else None
             if preview:

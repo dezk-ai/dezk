@@ -87,6 +87,12 @@ def _apply_turn_marks(store, cipher, subject, conversation, message, turn, chunk
         # (the reason) only with details. The scheduled pause alert reads
         # ``final_round`` too (ADR 0131, amendment of 2026-10-24).
         turn['final_round'] = True
+    if 'clarification' in marks and include_details:
+        data = store.read(cipher, subject, conversation, message, 'clarification', 0)
+        if not isinstance(data, dict) or set(data) != {'questions'}:
+            raise ProviderDenied('Invalid clarification content.')
+        from ..hermes_clarification import validate_clarification_questions
+        turn['clarification'] = validate_clarification_questions(data['questions'])
     return chunks, marks
 
 

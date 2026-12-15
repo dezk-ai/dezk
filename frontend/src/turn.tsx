@@ -6,6 +6,7 @@ import {openCitation, registerSources, type SourceDetail} from './source-card';
 import {CONTINUE_TEXT, messageText, plural} from './text';
 import {AppApprovalCard} from './inbound-apps';
 import {InstructionProposalCard, type ProposalActions} from './bot-proposals';
+import {ClarificationCard, clarificationProse, hasClarificationChoices, type ClarificationQuestion} from './clarification-card';
 import {SkillDraftCard, type SkillDraftActions} from './skill-draft';
 import {FileCard, sizeLabel, type ShownFile} from './file-preview';
 import {PAGE} from './page-preview';
@@ -81,6 +82,7 @@ export type ChatTurn = Turn & {
   started_at?: number | null; finished_at?: number | null;
   // ADR 0178: the steps the bot proposed after its answer, cut from the answer by the host.
   alignment?: {mode: string; decision: string; reason?: string; statement_version: number};
+  clarification?: ClarificationQuestion[];
 };
 export type TurnActions = {
   openModelKeys?: () => void;
@@ -466,7 +468,7 @@ function ShownFileCard({file, conversation, message, slides}: {file: ShownFile; 
     beside={() => openBeside(file.path ? {kind: 'file', path: file.path} : {kind: 'version', message, file: file.id})}/>;
 }
 
-export function TurnView({turn, conversation, actions, offline = false, approvals, botName}: {turn: ChatTurn; conversation: string; actions: TurnActions; offline?: boolean; approvals?: {done: ReactNode; waiting: ReactNode}; botName?: string | null}) {
+export function TurnView({turn, conversation, actions, offline = false, approvals, botName, isLast = false}: {turn: ChatTurn; conversation: string; actions: TurnActions; offline?: boolean; approvals?: {done: ReactNode; waiting: ReactNode}; botName?: string | null; isLast?: boolean}) {
   const simple = useSimpleMode();
   const a = turn.alignment;
   const showAlignment = a && !(a.mode === 'advisory' && a.decision === 'unavailable' && UNCONFIGURED.includes(a.reason || ''));
@@ -486,6 +488,8 @@ export function TurnView({turn, conversation, actions, offline = false, approval
   // Text the bot wrote before the host asked it to use its tools is kept apart.
   const setAside = !active && turn.set_aside && turn.set_aside < turn.chunks.length ? turn.set_aside : 0;
   const rawAnswer = turn.chunks.slice(setAside).join('');
+  const showClarificationCard = isLast && !active && turn.outcome === 'completed' && hasClarificationChoices(turn.clarification);
+  const answerText = showClarificationCard ? clarificationProse(rawAnswer, turn.clarification!) : rawAnswer;
   const ignoredChatter = isSilentIgnoreReply(rawAnswer);
   // ADR 0305: the reply's text for Listen; the chat view follows completions for Auto-read (followTurns).
   const spoken = uuid(turn.message) && !ignoredChatter ? replyText(turn) : '';
@@ -578,9 +582,10 @@ export function TurnView({turn, conversation, actions, offline = false, approval
       foot={uuid(turn.message) ? <button type="button" className="quiet small-button chat-action-beside" onClick={() => openBeside({kind: 'steps', message: turn.message})}>Open tool calls beside</button> : undefined}/>}
     {ignoredChatter
       ? (!active && <p className="muted chat-ignored-chatter" role="note">Ignored background speech.</p>)
-      : <Answer text={rawAnswer} unverified={turn.outcome === 'unverified' || ungrounded}
+      : (!showClarificationCard || answerText) && <Answer text={answerText} unverified={turn.outcome === 'unverified' || ungrounded}
           evidence={turn.citation_details} sources={turn.sources} message={turn.message} offset={turn.chunks.slice(0, setAside).join('').length}
           live={['queued', 'admitted'].includes(turn.state || '') && turn.outcome === 'incomplete'}/>}
+    {showClarificationCard && <ClarificationCard key={turn.message} questions={turn.clarification!} disabled={offline} onSend={reply => actions.retry(reply)}/>}
     <CitationWarnings details={turn.citation_details}/>
     {/* A save to the notes is visible under the answer, not only among the steps. */}
     {!active && notesSaves(turn).map(line => <p key={line} className="muted chat-notes-saved"><span aria-hidden="true">✎ </span>{line}. Type /memory to see {line.endsWith('profile') ? 'it' : 'them'}.</p>)}

@@ -428,10 +428,13 @@ class ModelSession:
         """The recorded citations the visible answer names, in the order they were read."""
         return cited_sources(self.answer_text, self.recorded_citations)
 
-    def finish(self, grant, outcome, *, clarification=False, stopped=None, set_aside=None, working=None, failure=None,
-               corrected=_CORRECTION_ABSENT, context=None, context_tokens=None, restarted=False):
+    def finish(self, grant, outcome, *, clarification=False, clarification_questions=None, stopped=None, set_aside=None,
+               working=None, failure=None, corrected=_CORRECTION_ABSENT, context=None, context_tokens=None,
+               restarted=False):
         if corrected is not _CORRECTION_ABSENT and (outcome != 'round_limit' or type(corrected) is not bool):
             raise ProviderDenied('Invalid correction terminal.')
+        if clarification_questions is not None and (outcome != 'completed' or clarification is not True):
+            raise ProviderDenied('Invalid clarification terminal.')
         if outcome == 'completed':
             cited = self.cited()
             if cited and self.content(grant, 'citations', citations=cited) is not True:
@@ -442,6 +445,8 @@ class ModelSession:
         if outcome == 'completed' and clarification:
             # ADR 0097: the turn ended by asking the member a question.
             finish['clarification'] = True
+            if clarification_questions is not None:
+                finish['clarification_questions'] = clarification_questions
         if outcome == 'completed' and stopped in ('time', 'rounds', 'repeats', 'corrections'):
             # ADR 0131: the answer came from the turn's final round; Or from the round
             # that the repeated-work guard made final; Or after the correction limit.

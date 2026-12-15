@@ -4,14 +4,14 @@ from .errors import ProviderDenied
 
 
 MAX_QUESTIONS = 5
-MAX_CHOICES = 4
+MAX_CHOICES = 6
 MAX_CHOICE_BYTES = 256
 MAX_RENDERED_BYTES = 8 * 1024
 REPLY_ONE = 'Reply with one choice, or type another answer.'
 REPLY_MANY = 'Reply with one or more choices, or type another answer.'
 # Hermes answers a bad call with an error the model can act on, and this is that answer.
 RESEND = ('This clarify call could not be shown. Send clarify again with questions as a list of objects, each '
-          'with question text and at most four short choices, or ask in your answer.')
+          'with question text and at most six short choices, or ask in your answer.')
 
 
 def _text(value, limit):
@@ -23,8 +23,9 @@ def _text(value, limit):
 
 
 def _choices(value):
-    """Hermes's own tidying: stripped, no blanks, at most four. A refusal here ended the whole turn
-    for a model that offered a fifth source (live run, 2026-11-06, `_normalize_questions` of Hermes 0.22.5)."""
+    """Tidy choices (stripped, no blanks, capped at ``MAX_CHOICES``) because the host completes
+    ``clarify`` directly before Hermes runs; a refusal ended the whole turn for a model that
+    offered extra choices (live run, 2026-11-06, ``_normalize_questions`` of Hermes 0.22.5)."""
     if type(value) is not list or not all(isinstance(choice, str) for choice in value):
         raise ProviderDenied('Invalid clarification request.')
     cleaned = list(dict.fromkeys(choice.strip() for choice in value if choice.strip()))[:MAX_CHOICES]
@@ -33,8 +34,25 @@ def _choices(value):
     return cleaned or None
 
 
-def render_clarification(arguments):
-    """Validate the closed tool arguments and return the visible Markdown answer."""
+def _render_questions(questions):
+    rendered = []
+    for index, item in enumerate(questions, 1):
+        heading = item['question'] if len(questions) == 1 else f'{index}. {item["question"]}'
+        parts = [heading]
+        choices = item['choices']
+        if choices:
+            parts.extend(f'- {choice}' + (' *(recommended)*' if offset == 0 and len(choices) > 1 else '')
+                         for offset, choice in enumerate(choices))
+            parts.append(REPLY_MANY if item['multi_select'] else REPLY_ONE)
+        rendered.append('\n\n'.join(parts))
+    result = '\n\n'.join(rendered)
+    if len(result.encode('utf-8')) > MAX_RENDERED_BYTES:
+        raise ProviderDenied('Invalid clarification request.')
+    return result
+
+
+def normalize_clarification(arguments):
+    """Validate tool arguments and return the closed list of normalized question dicts."""
     if type(arguments) is not dict:
         raise ProviderDenied('Invalid clarification request.')
     # As Hermes reads a call, unknown fields are ignored. One question also arrives bare, as a model
@@ -46,21 +64,47 @@ def render_clarification(arguments):
         questions = [{'question': item} if isinstance(item, str) else item for item in questions]
     if type(questions) is not list or not 1 <= len(questions) <= MAX_QUESTIONS:
         raise ProviderDenied('Invalid clarification request.')
-    rendered = []
-    for index, item in enumerate(questions, 1):
+    normalized = []
+    for item in questions:
         if type(item) is not dict or not _text(item.get('question'), MAX_RENDERED_BYTES):
             raise ProviderDenied('Invalid clarification request.')
-        item = {**item, 'question': item['question'].strip()}
-        choices = None if item.get('choices') is None else _choices(item['choices'])
-        item['multi_select'] = bool(item.get('multi_select')) and bool(choices)
-        heading = item['question'] if len(questions) == 1 else f'{index}. {item["question"]}'
-        parts = [heading]
-        if choices:
-            parts.extend(f'- {choice}' + (' *(recommended)*' if offset == 0 and len(choices) > 1 else '')
-                         for offset, choice in enumerate(choices))
-            parts.append(REPLY_MANY if item.get('multi_select') else REPLY_ONE)
-        rendered.append('\n\n'.join(parts))
-    result = '\n\n'.join(rendered)
-    if len(result.encode('utf-8')) > MAX_RENDERED_BYTES:
+        choices = [] if item.get('choices') is None else (_choices(item['choices']) or [])
+        normalized.append({
+            'question': item['question'].strip(),
+            'choices': choices,
+            'multi_select': bool(item.get('multi_select')) and bool(choices),
+        })
+    _render_questions(normalized)
+    return normalized
+
+
+def validate_clarification_questions(value):
+    """Validate the closed normalized clarification list shape and return a clean copy."""
+    if type(value) is not list or not 1 <= len(value) <= MAX_QUESTIONS:
         raise ProviderDenied('Invalid clarification request.')
-    return result
+    validated = []
+    for item in value:
+        if type(item) is not dict or set(item) != {'question', 'choices', 'multi_select'}:
+            raise ProviderDenied('Invalid clarification request.')
+        if not _text(item['question'], MAX_RENDERED_BYTES):
+            raise ProviderDenied('Invalid clarification request.')
+        choices = item['choices']
+        if type(choices) is not list or len(choices) > MAX_CHOICES or any(
+                not _text(choice, MAX_CHOICE_BYTES) for choice in choices):
+            raise ProviderDenied('Invalid clarification request.')
+        if type(item['multi_select']) is not bool or (item['multi_select'] and not choices):
+            raise ProviderDenied('Invalid clarification request.')
+        validated.append({
+            'question': item['question'].strip(),
+            'choices': [choice.strip() for choice in choices],
+            'multi_select': item['multi_select'],
+        })
+    _render_questions(validated)
+    return validated
+
+
+def render_clarification(arguments):
+    """Validate raw tool arguments or a normalized list and return the visible Markdown answer."""
+    questions = (validate_clarification_questions(arguments) if isinstance(arguments, list)
+                 else normalize_clarification(arguments))
+    return _render_questions(questions)

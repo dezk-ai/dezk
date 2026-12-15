@@ -65,7 +65,7 @@ class _RespondV2Round:
         self.usage = self.charge = self.cache = self.policy_outcome = self.terminal_diagnostic = None
         self.observed, self.observation_receipts, self.host_results = [], [], []
         self.answered_pending, self.buffered_text, self.round_text = [], [], []
-        self.clarification = self.repeated_prose = self.host_answer = None
+        self.clarification = self.clarification_questions = self.repeated_prose = self.host_answer = None
         self.observation_start = self.decoded_text_bytes = self.round_argument_bytes = 0
         self.provider_sequence = -1
         self.argument_bytes = mb.LEGACY_ARGUMENT_BYTES
@@ -358,10 +358,12 @@ class _RespondV2Round:
                 'reserve rounds for actual work and the final answer.')
         if any(tool['function']['name'] == 'clarify' for tool in declared):
             instructions += (
-                '\n\nWhen missing information prevents the requested work, call clarify once with '
-                'the necessary questions and optional short choices. Prefer deciding low-stakes '
-                'details yourself. A clarify call ends this turn; do not combine it with another '
-                'tool call or claim that the requested work was completed.')
+                '\n\nWhen missing information prevents the requested work or you are asking '
+                'multiple-choice questions, call clarify once with the necessary questions and '
+                'short choices (and multi_select when more than one option applies) instead of '
+                'writing bulleted options in plain text. Prefer deciding low-stakes details '
+                'yourself. A clarify call ends this turn; do not combine it with another tool '
+                'call or claim that the requested work was completed.')
         self.correction_used = not broker.ledger.correction_available(self.grant, self.round_number)
         # A prompt-cached turn keeps the system prefix byte-identical across
         # rounds; the round number moves to a notice after the newest result
@@ -1298,7 +1300,8 @@ class _RespondV2Round:
             if self.clarification is not None or self.observed or self.host_results:
                 raise mb.ProviderDenied('Clarification must be the only tool call.')
             try:
-                self.clarification = mb.render_clarification(call['arguments'])
+                self.clarification_questions = mb.normalize_clarification(call['arguments'])
+                self.clarification = mb.render_clarification(self.clarification_questions)
                 return
             except mb.ProviderDenied:
                 # The model can correct its own call, so this does not end the turn.
@@ -1537,7 +1540,9 @@ class _RespondV2Round:
         if recorded == 'completed' and self.clarification is not None:
             # ADR 0097: the member is asked a question; the notifier says so.
             broker.finish_content(
-                self.grant, recorded, clarification=True, **broker._turn_fill(self.grant), **working)
+                self.grant, recorded, clarification=True,
+                clarification_questions=self.clarification_questions,
+                **broker._turn_fill(self.grant), **working)
             return
         flags = {}
         if recorded == 'completed':

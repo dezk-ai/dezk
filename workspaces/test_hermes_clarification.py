@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from guest.hermes.protocol import LOCAL_TOOL_DECLARATIONS
 from .firecracker import ProviderDenied
-from .hermes_clarification import render_clarification
+from .hermes_clarification import MAX_CHOICES, normalize_clarification, render_clarification, validate_clarification_questions
 from testing.model_broker_v2_fixture import ModelBrokerV2Fixture, BatchTransport, completed, tool_event
 
 
@@ -15,6 +15,7 @@ def declaration():
 class ClarificationRenderingTests(ModelBrokerV2Fixture):
 
     def test_invalid_shapes_are_refused(self):
+        self.assertEqual(MAX_CHOICES, 6)
         cases = [None, {}, {'questions': []}, {'questions': [{}]}, {'questions': [{'question': 'x' * 9000}]},
                  {'questions': [{'question': '  '}]},
                  {'questions': [{'question': 'Q?', 'choices': ['  ']}]},
@@ -23,12 +24,30 @@ class ClarificationRenderingTests(ModelBrokerV2Fixture):
             with self.subTest(value=value), self.assertRaisesRegex(
                     ProviderDenied, 'Invalid clarification request'):
                 render_clarification(value)
-        # Hermes tidies what a model sends, so a fifth choice never ends the turn (live run, 2026-11-06).
+        # Hermes tidies what a model sends, so an extra choice never ends the turn (live run, 2026-11-06).
         tidied = render_clarification({'questions': [{'question': ' Which source? ', 'choices': [
-            ' Example mail', 'Example mail', 'Sample mail ', 'Slack', 'Chat', 'Drive', ' ']}]})
-        self.assertEqual(tidied.count('\n- ') + tidied.startswith('- '), 4)
+            ' Example mail', 'Example mail', 'Sample mail ', 'Slack', 'Chat', 'Drive', 'Calendar', 'Docs', ' ']}]})
+        self.assertEqual(tidied.count('\n- ') + tidied.startswith('- '), 6)
         self.assertTrue(tidied.startswith('Which source?'))
-        self.assertNotIn('Drive', tidied)
+        self.assertIn('Calendar', tidied)
+        self.assertNotIn('Docs', tidied)
+        # normalize_clarification produces the closed list shape, and validate_clarification_questions enforces it.
+        normalized = normalize_clarification({'questions': [
+            {'question': ' Which source? ', 'choices': [' Mail ', 'Mail', 'Slack'], 'multi_select': True},
+            {'question': ' Anything else? ', 'multi_select': True}]})
+        self.assertEqual(normalized, [
+            {'question': 'Which source?', 'choices': ['Mail', 'Slack'], 'multi_select': True},
+            {'question': 'Anything else?', 'choices': [], 'multi_select': False}])
+        self.assertEqual(validate_clarification_questions(normalized), normalized)
+        self.assertEqual(render_clarification(normalized), render_clarification({'questions': normalized}))
+        for bad in (None, [], [{}], [{'question': 'Q?', 'choices': [], 'multi_select': True}],
+                    [{'question': 'Q?', 'choices': [' '], 'multi_select': False}],
+                    [{'question': 'Q?', 'choices': ['A'], 'multi_select': 'yes'}],
+                    [{'question': 'Q?', 'choices': [str(i) for i in range(7)], 'multi_select': False}],
+                    [{'question': 'Q?', 'choices': [], 'multi_select': False, 'extra': 1}]):
+            with self.subTest(bad=bad), self.assertRaisesRegex(
+                    ProviderDenied, 'Invalid clarification request'):
+                validate_clarification_questions(bad)
         # Bare shapes that a model sends read as one question.
         for bare in ({'question': 'Which?'}, {'questions': 'Which?'}, {'questions': ['Which?']},
                      {'questions': {'question': 'Which?'}}):
@@ -49,8 +68,12 @@ class ClarificationRenderingTests(ModelBrokerV2Fixture):
 
         self.assertEqual(terminal['outcome'], 'completed')
         self.assertEqual(self.content_outcomes, ['completed'])
-        # ADR 0097: the content service records that the turn asked a question.
-        self.assertEqual(self.content_flags, [{'clarification': True}])
+        # ADR 0097: the content service records that the turn asked a question and its structured choices.
+        self.assertEqual(self.content_flags, [{
+            'clarification': True,
+            'clarification_questions': [{'question': 'Which Alex?', 'choices': ['Alex Chen', 'Alex Rivera'],
+                                         'multi_select': False}],
+        }])
         self.assertEqual(''.join(text for _, text in self.chunks),
                          'Which Alex?\n\n- Alex Chen *(recommended)*\n\n- Alex Rivera\n\n'
                          'Reply with one choice, or type another answer.')
