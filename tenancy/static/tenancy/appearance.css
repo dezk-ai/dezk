@@ -2457,8 +2457,6 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
     border: 2px solid var(--bg); border-radius: 8px; background: var(--accent); color: var(--bg); font-size: 0.625rem; font-weight: 700; line-height: 1; }
   html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .bot-rail-row > .bot-apps-toggle > [aria-hidden] { display: none; }
   html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail .bot-rail-row > .bot-apps-toggle::before { content: ""; position: absolute; inset: -6px -4px -4px -6px; }
-  .rail-strip-button[data-rail-toggle="list"] { position: relative; color: var(--muted); }
-  .rail-strip-button[data-rail-toggle="list"]::after { content: ""; position: absolute; left: 4px; right: 4px; bottom: 0; height: 1px; background: var(--line); }
 }
 @media (min-width: 701px) and (max-width: 1100px) and (hover: hover) and (pointer: fine) {
   html[data-rail-list="collapsed"] #app:not(.panel-shown):not(.split):not(.popout) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0px; }
