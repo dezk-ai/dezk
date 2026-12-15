@@ -370,7 +370,10 @@ class AdminCommandServiceTests(ServiceFixture):
             self.assertEqual(ModelEndpointTest.objects.filter(endpoint=ergo_v2, outcome='reachable').count(), 1)
             disable_prop = execute(admin, propose('set_model_status', target=str(ergo_v2.pk),
                                                   expected_revision=ergo_v2.revision, changes={'enabled': False}))
-            disabled_receipt, _ = confirm(admin, disable_prop['proposal'])
+            from .admin_command_service import _confirm
+            with mock.patch('tenancy.admin_command_service._confirm', wraps=_confirm) as confirm_spy:
+                disabled_receipt, _ = confirm(admin, disable_prop['proposal'])
+            self.assertIsNone(confirm_spy.call_args.kwargs['now'])
             self.assertEqual((disabled_receipt['state'], disabled_receipt['outcome']['enabled']), ('applied', False))
             stale_prop = execute(admin, propose('add_model', changes={
                 'provider': 'openai_compatible', 'base_url': bedrock_url, 'model': 'global.amazon.ergo-stale',
