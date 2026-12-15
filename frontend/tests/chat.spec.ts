@@ -2147,6 +2147,21 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(30_500);
   await expect(status).toHaveText('Voice mode is off: no speech for 30 seconds.');
   expect(posts).toHaveLength(postsBeforeElevated + 2);
+  // A gradual quiet onset (100 ms at 0.03 before 0.05 speech) does not lock the noise floor prematurely.
+  await input.fill('');
+  answers.push({status: 200, body: {text: 'gradual quiet onset'}});
+  await page.evaluate(() => { (window as any).level = 0.03; });
+  await input.fill('/voice'); await input.press('Enter');
+  await expect(status).toContainText('Listening');
+  await page.clock.runFor(100);
+  await page.evaluate(() => { (window as any).level = 0.05; });
+  await page.clock.runFor(500);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(1600);
+  await expect(input).toHaveValue('gradual quiet onset');
+  expect(posts).toHaveLength(postsBeforeElevated + 3);
+  await input.fill('/voice'); await input.press('Enter');
+  await expect(page.locator('#voice-mode-off')).toHaveCount(0);
   await page.evaluate(() => { (window as any).level = 0; });
   // Send on release, the member's choice on the Account Voice page: words that go into an empty box send after 1 s by default.
   await page.evaluate(() => { const root = document.createElement('div'); document.querySelector('#account')!.append(root);
@@ -3280,6 +3295,27 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(input).toHaveValue('Summarize my inbox now.');
   expect(posts).toHaveLength(postsBeforeTier1);
   await expect(status).toContainText('Listening for "Hey Dezk"');
+  // Post-pause ASR follow-up must not strip a mid-sentence wake phrase ("write hey desk on the sign").
+  await input.fill('');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.deferWake = false; w.wakeNextText = 'Hey desk.'; w.wakeNextStartSeq = 1; w.wakeNextEndSeq = 10;
+    w.streamCommitSegments = ['write hey desk', 'on the sign'];
+    for (let i = 0; i < 4; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true, seq: i + 1}});
+  });
+  await page.clock.runFor(300);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true, seq: 10}}); });
+  await expect(status).toContainText('Listening · pause when you are done');
+  await page.evaluate(() => {
+    const w = window as any;
+    for (let i = 0; i < 4; i++) w.workletPort?.onmessage?.({data: new Float32Array(512).fill(0.1)});
+    for (let i = 0; i < 3; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(2100);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('write hey desk on the sign');
+  expect(posts).toHaveLength(postsBeforeTier1);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
   // Single-breath continuous wake (650 ms mid-utterance check) streams over /chat/speech/stream and strips wake prefix.
   await input.fill('');
   await page.evaluate(() => {
@@ -3366,9 +3402,52 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   });
   await expect(input).toHaveValue('Open my tasks.');
   await expect(status).toContainText('Listening for "Hey Dezk"');
+  // Neural wake-spot uses leading-only stripping: a mid-sentence wake phrase stays intact,
+  // while a bare leading wake phrase still strips to empty and enters Voice mode.
+  await input.fill('');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.streamCommitSegments = ['write hey desk', 'on the sign'];
+    w.vadWorker.onmessage({data: {type: 'wake-spot', seq: 30, score: 0.99, source: 'hey_dezk'}});
+  });
+  await page.clock.runFor(300);
+  await page.evaluate(() => {
+    const w = window as any;
+    for (let i = 0; i < 4; i++) w.workletPort?.onmessage?.({data: new Float32Array(512).fill(0.1)});
+    for (let i = 0; i < 3; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(2100);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('write hey desk on the sign');
+  await input.fill('');
+  const spokenBeforeNeuralBareText = await page.evaluate(() => (window as any).spoken.length);
+  answers.push({status: 200, body: {text: 'Hey Dezk.'}});
+  await page.evaluate(() => {
+    const w = window as any;
+    w.streamCommitSegments = ['Hey Dezk.', ''];
+    w.vadWorker.onmessage({data: {type: 'wake-spot', seq: 35, score: 0.99, source: 'hey_dezk'}});
+  });
+  await page.clock.runFor(300);
+  await page.evaluate(() => {
+    const w = window as any;
+    for (let i = 0; i < 3; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(2100);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect.poll(() => page.evaluate(before => {
+    const w = window as any;
+    return w.spoken.length > before ? w.spoken.at(-1) : null;
+  }, spokenBeforeNeuralBareText)).toBe('How can I help you today?');
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await expect(status).toContainText('Listening · pause when you are done');
+  await input.fill('/voice off'); await input.press('Enter');
+  await input.fill('/voice wake on'); await input.press('Enter');
+  await input.fill('/voice send off'); await input.press('Enter');
+  await expect(status).toContainText('Listening for "Hey Dezk"');
   // Bare "Hey Dezk" followed by trailing frames below MIN_COMMAND_SPEECH_FRAMES enters Voice mode
   // with "How can I help you today?" and zero /api/speech/transcribe uploads.
   const postsBeforeBareNeural = posts.length;
+  const spokenBeforeBareNeural = await page.evaluate(() => (window as any).spoken.length);
   await page.evaluate(() => {
     const w = window as any;
     w.vadWorker.onmessage({data: {type: 'wake-spot', seq: 40, score: 0.99, source: 'hey_dezk'}});
@@ -3376,7 +3455,10 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
   });
   await page.clock.runFor(1600);
-  await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('How can I help you today?');
+  await expect.poll(() => page.evaluate(before => {
+    const w = window as any;
+    return w.spoken.length > before ? w.spoken.at(-1) : null;
+  }, spokenBeforeBareNeural)).toBe('How can I help you today?');
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
   await expect(status).toContainText('Listening · pause when you are done');
   expect(posts).toHaveLength(postsBeforeBareNeural);
@@ -3385,6 +3467,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await input.fill('/voice send off'); await input.press('Enter');
   await expect(status).toContainText('Listening for "Hey Dezk"');
   // Empty post-wake STT fallback enters Voice mode instead of showing "No speech was heard" and stalling standby.
+  const spokenBeforeEmptyWakeStt = await page.evaluate(() => (window as any).spoken.length);
   answers.push({status: 200, body: {text: ''}});
   await page.evaluate(() => {
     const w = window as any;
@@ -3396,11 +3479,14 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const w = window as any;
     for (let i = 0; i < 3; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
   });
-  await page.clock.runFor(1200);
+  await page.clock.runFor(2100);
   await page.evaluate(() => {
     (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}});
   });
-  await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('How can I help you today?');
+  await expect.poll(() => page.evaluate(before => {
+    const w = window as any;
+    return w.spoken.length > before ? w.spoken.at(-1) : null;
+  }, spokenBeforeEmptyWakeStt)).toBe('How can I help you today?');
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
   await expect(status).toContainText('Listening · pause when you are done');
   await input.fill('/voice off'); await input.press('Enter');

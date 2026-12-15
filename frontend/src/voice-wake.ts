@@ -37,6 +37,7 @@ import {
   type WakeLoadStage,
   type WakeOptions,
   type WakeSession,
+  type WakeStripMode,
 } from './voice-wake/types';
 
 export type {
@@ -47,6 +48,7 @@ export type {
   WakeLoadStage,
   WakeOptions,
   WakeSession,
+  WakeStripMode,
 };
 
 export {startWakeEnrollment};

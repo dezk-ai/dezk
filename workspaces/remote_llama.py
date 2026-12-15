@@ -273,6 +273,7 @@ ERROR_CODES = {
 # OpenAI-style error types that name a quota or rate limit without a listed code.
 ERROR_TYPES = {'insufficient_quota': 'billing', 'rate_limit_error': 'rate-limit',
                'requests': 'rate-limit', 'tokens': 'rate-limit'}
+HTTP_STATUS_CATEGORIES = {401: 'authentication', 402: 'billing', 429: 'rate-limit'}
 # Our own request fields; a provider's `param` is kept only when it names one.
 REQUEST_FIELDS = frozenset({
     'model', 'messages', 'tools', 'tool_choice', 'stream', 'stream_options', 'max_tokens',
@@ -294,21 +295,23 @@ class ModelStreamSelectionDenied(ProviderDenied):
         super().__init__('Remote model did not return the selected stream.')
 
 
-def error_diagnostic(body):
+def error_diagnostic(body, status=None):
     """Classify an OpenAI-style error body without retaining its text."""
+    status_category = HTTP_STATUS_CATEGORIES.get(status) if type(status) is int else None
     try:
         value = json.loads(body) if isinstance(body, bytes) and len(body) <= ERROR_BODY_LIMIT else None
     except (ValueError, UnicodeError, RecursionError):
         value = None
     error = value.get('error') if isinstance(value, dict) else None
     if not isinstance(error, dict):
-        return 'unclassified', None
+        return status_category or 'unclassified', None
     code = error.get('code')
     kind = error.get('type')
     category = (ERROR_CODES[code] if isinstance(code, str) and code in ERROR_CODES
+                else HTTP_STATUS_CATEGORIES[code] if type(code) is int and code in HTTP_STATUS_CATEGORIES
                 else ERROR_TYPES[kind] if isinstance(kind, str) and kind in ERROR_TYPES
                 else 'invalid-request-other' if kind == 'invalid_request_error'
-                else 'provider-error-other')
+                else status_category or 'provider-error-other')
     param = error.get('param')
     field = param.split('[', 1)[0].split('.', 1)[0] if isinstance(param, str) else None
     return category, field if field in REQUEST_FIELDS else None
@@ -837,7 +840,7 @@ class RemoteLlamaTransport:
                     headers_at = time.monotonic()
                     if response.status != 200:
                         body = await response.content.read(ERROR_BODY_LIMIT + 1)
-                        raise ModelStreamSelectionDenied(response.status, *error_diagnostic(body))
+                        raise ModelStreamSelectionDenied(response.status, *error_diagnostic(body, status=response.status))
                     if not response.content_type.startswith('text/event-stream'):
                         raise ModelStreamSelectionDenied(200, 'content-type')
                     decoder = self._decoder(request_scope, payload)

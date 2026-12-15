@@ -1,6 +1,8 @@
 import {type SpeechStreamSession} from '../speech-stream';
 import {type WorkerHandle} from '../vad-worker-client';
 
+import {type WakeStripMode} from '../wake-match';
+
 export const SAMPLE_RATE = 16000;
 export const SPEECH_PROB = 0.35;
 export const FALLBACK_RMS = 0.025;
@@ -26,6 +28,7 @@ export const ENROLL_TIMEOUT_MS = 60000;
 
 export type WakeEngineKind = 'hey_dezk' | 'custom' | 'asr';
 export type WakeLoadStage = '' | 'mic' | 'models';
+export type {WakeStripMode};
 
 export type WakeDiagnostics = {
   audioState: string;
@@ -67,9 +70,9 @@ export type WakeOptions = {
   /** Called with a local or live-streaming preview transcript while capturing the command. */
   onPreview?: (text: string, live?: boolean) => void;
   /** Called once the post-wake command finishes with the encoded 16 kHz mono WAV clip. */
-  onClip: (blob: Blob, seconds: number, singleBreath: boolean) => void;
+  onClip: (blob: Blob, seconds: number, stripMode: WakeStripMode) => void;
   /** Called directly when real-time streaming STT produces the final transcript without a WAV upload. */
-  onTranscript?: (text: string, singleBreath: boolean) => void;
+  onTranscript?: (text: string, stripMode: WakeStripMode) => void;
   /** Called when the member spoke only the wake phrase and paused with no command; returns true if handled via voice-mode prompt. */
   onWakeOnly?: () => boolean;
   /** Called when the member spoke only the wake phrase and paused with no command; session returns to standby. */
@@ -105,6 +108,7 @@ export type WakeMonitorState = {
   capturing: boolean;
   finishing: boolean;
   singleBreath: boolean;
+  stripMode: WakeStripMode;
   commandHeard: boolean;
   commandSpeechFrames: number;
   wakeGreetingFired: boolean;

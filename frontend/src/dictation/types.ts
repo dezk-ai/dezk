@@ -3,7 +3,7 @@ import type {Dispatch, MutableRefObject, SetStateAction} from 'react';
 import type {SpeechStreamSession} from '../speech-stream';
 import type {WorkerHandle} from '../vad-worker-client';
 import type {BargeSession} from '../voice-barge';
-import type {WakeSession} from '../voice-wake';
+import type {WakeSession, WakeStripMode} from '../voice-wake';
 
 export type DictationUiState =
   | {phase: 'idle'}
@@ -49,8 +49,8 @@ export type RecordingActions = {
   stopWaiting: () => void;
   closeMeter: () => void;
   stop: () => void;
-  deliverTranscript: (raw: string, auto: boolean, stripWake?: boolean, fromWake?: boolean, fromBarge?: boolean) => void;
-  submitClip: (blob: Blob, seconds: number, auto: boolean, stripWake?: boolean, fromWake?: boolean, fromBarge?: boolean) => void;
+  deliverTranscript: (raw: string, auto: boolean, stripWake?: boolean | WakeStripMode, fromWake?: boolean, fromBarge?: boolean) => void;
+  submitClip: (blob: Blob, seconds: number, auto: boolean, stripWake?: boolean | WakeStripMode, fromWake?: boolean, fromBarge?: boolean) => void;
 };
 
 export type CaptureSession = {

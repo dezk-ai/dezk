@@ -147,7 +147,7 @@ export function useWakeMonitor(params: {
         holdReading(false);
         actions.setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);
       },
-      onClip: (blob, seconds, singleBreath) => {
+      onClip: (blob, seconds, stripMode) => {
         refs.wake.current = null;
         if (dictationState.activeWakeSession === session) dictationState.activeWakeSession = null;
         setWakeLoading(false);
@@ -159,9 +159,9 @@ export function useWakeMonitor(params: {
         if (refs.origin.current !== refs.shown.current || refs.drop.current) {
           refs.drop.current = false; actions.setState({phase: 'idle'}); return;
         }
-        actions.submitClip(blob, seconds, false, singleBreath, true);
+        actions.submitClip(blob, seconds, false, stripMode, true);
       },
-      onTranscript: (raw, singleBreath) => {
+      onTranscript: (raw, stripMode) => {
         refs.wake.current = null;
         if (dictationState.activeWakeSession === session) dictationState.activeWakeSession = null;
         setWakeLoading(false);
@@ -173,7 +173,7 @@ export function useWakeMonitor(params: {
         if (refs.origin.current !== refs.shown.current || refs.drop.current) {
           refs.drop.current = false; actions.setState({phase: 'idle'}); return;
         }
-        actions.deliverTranscript(raw, false, singleBreath, true);
+        actions.deliverTranscript(raw, false, stripMode, true);
       },
       onEnded: reason => {
         if (refs.wake.current !== session) return;

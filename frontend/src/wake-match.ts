@@ -89,17 +89,29 @@ function wakePatternsFor(phrase: string): {start: RegExp; mid?: RegExp} {
   return {start: new RegExp(`^${LEADING_FILLER}${parts.join('[\\s,.:;!?-]+')}(?![\\p{L}\\p{N}])[\\s,.:;!?-]*`, 'iu')};
 }
 
-export function matchWakePhrase(transcript: string, phrase = WAKE_PHRASE): {matched: boolean; remainder: string} {
+export function matchWakePhrase(
+  transcript: string,
+  phrase = WAKE_PHRASE,
+  options?: {leadingOnly?: boolean},
+): {matched: boolean; remainder: string} {
   const cleaned = transcript.trim().replace(/^[\s"'([{.,!?-]+/, '');
   const {start, mid} = wakePatternsFor(phrase);
-  const match = start.exec(cleaned) || (mid ? mid.exec(cleaned) : null);
+  const match = start.exec(cleaned) || (!options?.leadingOnly && mid ? mid.exec(cleaned) : null);
   if (!match) return {matched: false, remainder: ''};
   return {matched: true, remainder: cleaned.slice(match.index + match[0].length).trim()};
 }
 
+export type WakeStripMode = 'none' | 'leading' | 'any';
+
 /* Strip a leading wake phrase from a transcribed single-breath command (e.g. "Hey Dezk, check my calendar" ->
  * "check my calendar"), keeping non-wake text untouched. */
-export function stripWakePrefix(transcript: string, phrase = WAKE_PHRASE): string {
-  const result = matchWakePhrase(transcript, phrase);
+export function stripWakePrefix(transcript: string, phrase = WAKE_PHRASE, options?: {leadingOnly?: boolean}): string {
+  const result = matchWakePhrase(transcript, phrase, options);
   return result.matched ? result.remainder : transcript.trim();
+}
+
+export function stripWakeByMode(transcript: string, mode: boolean | WakeStripMode, phrase = WAKE_PHRASE): string {
+  if (mode === 'any' || mode === true) return stripWakePrefix(transcript, phrase);
+  if (mode === 'leading') return stripWakePrefix(transcript, phrase, {leadingOnly: true});
+  return transcript.trim();
 }

@@ -1,13 +1,14 @@
 import {wakePhrase} from '../read-aloud';
 import {EARLY_PAUSE_MS, looksCompleteUtterance} from '../speech-endpoint';
 import {startSpeechStream, streamingDictationEnabled} from '../speech-stream';
-import {WAKE_PHRASE, normalizeWakePhrase, stripWakePrefix} from '../wake-match';
+import {WAKE_PHRASE, normalizeWakePhrase, stripWakeByMode} from '../wake-match';
 import {hasWakeTemplates, loadWakeTemplates} from '../wake-templates';
 import {
   MAX_SINGLE_BREATH_REPLAY_FRAMES,
   type StandbyFrame,
   type WakeEngineKind,
   type WakeMonitorContext,
+  type WakeStripMode,
 } from './types';
 
 export type ResolvedWakeEngine =
@@ -45,14 +46,13 @@ export function resolveWakeEngine(
 export function attachCaptureSpeechStream(
   ctx: WakeMonitorContext,
   replay: StandbyFrame[],
-  behavior: {stripPrefix: boolean; markCommandHeardOnText: boolean},
+  behavior: {stripPrefix: boolean | WakeStripMode; markCommandHeardOnText: boolean},
 ): void {
   const {state, options} = ctx;
   if (!streamingDictationEnabled() || !options.onTranscript) return;
   if (replay.length > MAX_SINGLE_BREATH_REPLAY_FRAMES) return;
 
-  const cleanText = (text: string): string =>
-    behavior.stripPrefix ? stripWakePrefix(text, wakePhrase()) : text.trim();
+  const cleanText = (text: string): string => stripWakeByMode(text, behavior.stripPrefix, wakePhrase());
 
   state.streamHasText = false;
   const opened = startSpeechStream({
