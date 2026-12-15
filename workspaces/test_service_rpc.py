@@ -181,6 +181,16 @@ class HostRpcResponseLimitTests(TestCase):
                 self.assertFalse(os.path.lexists(path))
                 self.assertEqual(list(path.parent.iterdir()), [])
 
+        with self.subTest(stage='bind', threads=threads), TemporaryDirectory() as directory:
+            path = Path(directory) / 'service.sock'
+            preexisting = path.parent / '.existing'
+            preexisting.write_text('keep')
+            with patch('secrets.token_hex', return_value='existing'):
+                with self.assertRaises(OSError):
+                    serve(path, self._echo_core(), threads=threads)
+            self.assertTrue(preexisting.exists())
+            self.assertFalse(os.path.lexists(path))
+
     def _assert_concurrent_poller(self, *, threads):
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'service.sock'
@@ -261,3 +271,23 @@ class HostRpcResponseLimitTests(TestCase):
             with self.assertRaisesRegex(OSError, 'path too long'):
                 serve(root / ('x' * 200), self._echo_core(), threads=2)
             self.assertEqual(sorted(root.iterdir()), sorted([regular, dangling]))
+
+            stale = root / 'stale.sock'
+            with socket.socket(socket.AF_UNIX) as old_sock:
+                old_sock.bind(str(stale))
+                old_ino = stale.lstat().st_ino
+            orig_replace = os.replace
+            seen_before_replace = []
+
+            def spy_stale_replace(src, dst):
+                if Path(dst) == stale:
+                    seen_before_replace.append(stale.lstat().st_ino)
+                return orig_replace(src, dst)
+
+            with patch('os.replace', side_effect=spy_stale_replace):
+                replaced = serve(stale, self._echo_core())
+            try:
+                self.assertEqual(seen_before_replace, [old_ino])
+                self.assertNotEqual(stale.lstat().st_ino, old_ino)
+            finally:
+                replaced.server_close()

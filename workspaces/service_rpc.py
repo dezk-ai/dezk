@@ -426,18 +426,19 @@ def serve(path, core, group=None, threads=None):
         info = path.lstat()
         if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid():
             raise ProviderDenied("Unexpected host socket path.")
-        path.unlink()
     tmp = path.parent / f'.{secrets.token_hex(4)}'
     server = (
         Server(str(tmp), Handler, bind_and_activate=False)
         if threads is None
         else PooledServer(str(tmp), Handler, threads=threads, bind_and_activate=False)
     )
+    bound = False
     try:
-        # Check the caller's target path length before binding the short temp name.
+        # Check the caller's target path length before binding the temp name.
         if len(os.fsencode(str(path))) >= 108:
             raise OSError('AF_UNIX path too long')
         server.server_bind()
+        bound = True
         if group is not None:
             os.chown(tmp, -1, group)
             tmp.chmod(0o660)
@@ -447,7 +448,8 @@ def serve(path, core, group=None, threads=None):
         os.replace(tmp, path)
     except BaseException:
         server.server_close()
-        tmp.unlink(missing_ok=True)
+        if bound:
+            tmp.unlink(missing_ok=True)
         raise
     server.server_address = str(path)
     server.core = core
