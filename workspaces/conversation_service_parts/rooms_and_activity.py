@@ -169,10 +169,9 @@ class RoomAndActivityMixin:
         ``room.wake`` are the host's: a bound turn is written as one turn of a
         new conversation of the bot's owner, attributed to the room, and the
         host of that fresh workspace enqueues it under the authority.
-        ``room.turn`` names the room turn of a message and the member who asked it (ADR 0178). ``room.payer`` is its
-        former name with its former answer, kept for one release (R25; removal tracked in an internal issue)."""
+        ``room.turn`` names the room turn of a message and the member who asked it (ADR 0178)."""
         cs = _cs()
-        if action in ('room.turn', 'room.payer'):
+        if action == 'room.turn':
             if set(request) != {'action', 'conversation', 'message'}:
                 raise cs.ProviderDenied('Content operation denied.')
             cs.identifier(request['conversation'])
@@ -181,7 +180,7 @@ class RoomAndActivityMixin:
                     if self.rooms is not None else None)
             # ADR 0178: and the room turn, so its rounds count for that answer.
             asker, room_turn = (turn['asker'], turn['id']) if turn is not None else (None, None)
-            return {'payer' if action == 'room.payer' else 'asker': asker, 'turn': room_turn}
+            return {'asker': asker, 'turn': room_turn}
         if self.rooms is None:
             raise cs.ProviderDenied('Rooms unavailable.')
         if action == 'room.standing':

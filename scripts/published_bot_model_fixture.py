@@ -31,9 +31,6 @@ from workspaces.model_selection_registry import launch_model, registry_client, r
 LOCAL_TOOL_NAMES = frozenset({'terminal', 'read_file', 'write_file', 'search_files', 'patch', 'execute_code', 'process_manage'})
 # The turns of every host and the owner admissions share one fixture.
 _RUN_BOT_LOCK, _ADMIT_LOCK = threading.Lock(), threading.Lock()
-# Note: the run.bot fields of the release before it, admitted for one release (see run_bot); an internal change tracks
-# its removal.
-FORMER_RUN_BOT_FIELDS = frozenset({'name'})
 from workspaces.model_worker_state import worker_idle, worker_leases
 from workspaces.retained_processes import RetainedProcesses
 
@@ -865,12 +862,11 @@ class LiveModelFixture:
         answer = rpc(target['socket'], {'action': 'run.bot', 'owner': binding['owner'],
                                         'conversation': binding['conversation']}, expected_uid=target['uid'])
         # An extension's fields (``run.bot.fields``) are text that it reads from the kept answer; the open edition
-        # adds none. FORMER_RUN_BOT_FIELDS: a content service of the release before an internal change R25 names the agent in
-        # every answer; it is admitted for one release, then removed.
+        # adds none.
         from workspaces.extensions import contribute
         added = set(answer) - {'bot', 'kind', 'deferred', 'own_browser'} if type(answer) is dict else set()
         if (type(answer) is not dict or 'bot' not in answer
-                or not added <= {*contribute('run.bot.fields'), *FORMER_RUN_BOT_FIELDS}
+                or not added <= set(contribute('run.bot.fields'))
                 or type(answer['bot']) is not str or any(type(answer[key]) is not str for key in added)):
             raise ProviderDenied('Run bot unavailable.')
         # ADR 0209 phase 2: an assistant bot's reserved kind, kept for this turn's configuration.

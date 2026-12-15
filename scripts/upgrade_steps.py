@@ -1,8 +1,7 @@
 """Upgrade steps shared by the upgrade adapters (ADR 0234 Environments).
 
 Each upgrade keeps its own adapter (scripts/dezk_open_upgrade.py in the open edition); these functions are the
-steps that must behave the same in each of them. A further step of another upgrade comes from the ``upgrade_steps``
-part, and this module gives the names that the part lists (``FORMER_NAMES``) to earlier releases.
+steps that must behave the same in each of them. A further step of another upgrade lives in its own module.
 Every step is an application guard run by the root operator.
 """
 from pathlib import Path
@@ -477,17 +476,3 @@ def restore_selection_markers(state, kept, *, refuse=StepRefused):
         os.chmod(staged, entry['mode'])
         os.replace(staged, target)
     return sorted(manifest)
-
-
-def __getattr__(name):
-    """A former name of this module that the ``upgrade_steps`` part gives now (docs/editions.md). Earlier releases
-    import these names from here; without the part there is none."""
-    if not name.startswith('_'):
-        try:
-            from workspaces.extensions import launch_part
-        except ImportError:  # A caller without the repository on its path reaches no launch service.
-            raise AttributeError(f'module {__name__!r} has no attribute {name!r}') from None
-        steps = launch_part('upgrade_steps')
-        if steps is not None and name in steps().FORMER_NAMES:
-            return getattr(steps(), name)
-    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

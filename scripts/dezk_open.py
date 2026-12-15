@@ -45,8 +45,8 @@ DIRECT_PROFILES = {
 ADMIN_FEATURES = ('--admin-assistant', '--assistant-bots')
 # A start that the host configuration refuses exits with this status (EX_CONFIG), which the unit does not restart.
 NO_RESTART_STATUS = 78
-# The line that a ready world prints, and for one release the former line.
-READY_MARKERS = ('Dezk is ready', 'Chat demo is ready')
+# The line that a ready world prints.
+READY_MARKERS = ('Dezk is ready',)
 
 
 def world_options(args):

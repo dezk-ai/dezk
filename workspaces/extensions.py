@@ -1200,11 +1200,9 @@ def provider(point, environment=None):
     """The value that an extension registers for the extension point ``point`` (``workspaces.edition``), or None
     when the tree's edition is open: the open edition registers no value, and the caller keeps its open answer.
     A commercial edition that registers no value for the point, whose entry names no members, or whose value lacks
-    a member that its entry names, refuses (``EditionRefused``); it never takes the open answer. A former point id
-    (``workspaces.edition.FORMER_POINT_IDS``) reads its new point. An unknown point is a programming error
-    (``ValueError``)."""
-    from .edition import EXTENSION_POINTS, FORMER_POINT_IDS
-    point = FORMER_POINT_IDS.get(point, point)
+    a member that its entry names, refuses (``EditionRefused``); it never takes the open answer. An unknown point is
+    a programming error (``ValueError``)."""
+    from .edition import EXTENSION_POINTS
     if point not in EXTENSION_POINTS:
         raise ValueError(f'Unknown extension point {point!r}.')
     edition = _edition(environment)
@@ -1228,8 +1226,8 @@ def provided(name, environment=None):
     (``EditionRefused``); it never takes the open answer. A point name is a programming error (``ValueError``): read
     it with :func:`provider`.
     A caller reads this name from this module when it runs, so a test that patches it applies to each part."""
-    from .edition import EXTENSION_POINTS, FORMER_POINT_IDS
-    if name in EXTENSION_POINTS or name in FORMER_POINT_IDS:
+    from .edition import EXTENSION_POINTS
+    if name in EXTENSION_POINTS:
         raise ValueError(f'{name!r} is an extension point.')
     edition = _edition(environment)
     entry = registry('providers', {EDITION_ENVIRONMENT: edition}).get(name)

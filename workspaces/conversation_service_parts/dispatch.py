@@ -136,7 +136,7 @@ class DispatchMixin:
         'message.due': '_handle_message_due',
         'message.wake': '_handle_message_wake',
         **{name: 'room_turns' for name in (
-            'room.due', 'room.wake', 'room.ended', 'room.turn', 'room.payer', 'room.finished')},
+            'room.due', 'room.wake', 'room.ended', 'room.turn', 'room.finished')},
         'run.bot': '_handle_run_bot',
     })
 
@@ -254,8 +254,6 @@ class DispatchMixin:
         # Node-backed content accepts no consumer session, snapshot or lease publication.
         cs = _cs()
         added = cs.publisher_request(action)
-        if added is None and action == cs.FORMER_RETENTION_SYNC:
-            return self.former_retention_sync(request)
         if action not in cs.PUBLISHER_ACTIONS and added is None:
             raise cs.ProviderDenied('Node-backed content does not accept consumer publications.')
         if added is not None:

@@ -121,21 +121,6 @@ def _extension_requests(actions):
 PUBLISHER_ACTIONS = frozenset({'schedule.standing', 'schedule.bind', 'room.sync', 'room.standing', 'room.bind'})
 
 
-# One-release compatibility: a publisher of an older release sends this request for each company. An
-# open content service takes it with an empty ``holds`` list and keeps nothing, so that a Community upgrade that starts
-# the new content service before the new publisher does not refuse every company's preparation. Remove it once no
-# supported Community release sends retention.sync.
-FORMER_RETENTION_SYNC = 'retention.sync'
-_FORMER_RETENTION_FIELDS = frozenset({'action', 'tenant', 'revision', 'conversation_days', 'issued_at', 'holds'})
-
-
-def former_retention_request(request):
-    """Whether ``request`` is the exact one-release :data:`FORMER_RETENTION_SYNC` request with no keep rule, which the
-    agent effect service routes from the publisher to the content service (an open tree has no handler for it)."""
-    return (request.get('action') == FORMER_RETENTION_SYNC and set(request) == _FORMER_RETENTION_FIELDS
-            and request['holds'] == [])
-
-
 def request_part():
     """The named providers part of the further requests of a tree with extensions, or None in the open tree.
     It gives further publisher requests (``publisher_requests``, ``{action: handler(service, request)}``), further
@@ -343,15 +328,6 @@ class ConversationService(
             self.activity_lock = threading.Lock()
             self.store_lock = threading.Lock()  # ADR 0107: one runtime store creation at a time
             self._stores = stores.pop_all()
-
-    def former_retention_sync(self, request):
-        """The one-release answer to an older publisher's retention publication (:data:`FORMER_RETENTION_SYNC`): an
-        exact request with no keep rule is a no-op, and any other request refuses as before."""
-        if self.role != 'content':
-            raise ProviderDenied('Publisher operation denied.')
-        if set(request) != _FORMER_RETENTION_FIELDS or request['holds'] != []:
-            raise ProviderDenied('Retention publication unavailable.')
-        return {'holds': 0}
 
     def close(self):
         if self.key_windows is not None:

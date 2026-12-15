@@ -17,17 +17,6 @@ def host_state_roots():
     return tuple(Path(root) for root in provided('guarded_roots', {'DEZK_EDITION': COMMERCIAL}))
 
 
-def __getattr__(name):
-    # Rollback for one release (R19; removal tracked in an internal issue): earlier launch services import this name from here.
-    if name == 'PERSISTENT_DEV_STATE_ROOTS':
-        return host_state_roots()
-    # Rollback for one release (R25; removal tracked in an internal issue): the former name of overlaps_guarded_root, which the launchers of earlier
-    # releases import from here.
-    if name == 'overlaps_persistent_dev_state':
-        return overlaps_guarded_root
-    raise AttributeError(name)
-
-
 def paths_overlap(left, right):
     left, right = Path(left).resolve(), Path(right).resolve()
     return left == right or left.is_relative_to(right) or right.is_relative_to(left)

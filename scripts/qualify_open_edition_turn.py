@@ -273,8 +273,7 @@ def main(argv=None):
                                       # --keyed: a key that only the open secret store holds (Ollama ignores it).
                                       **({'DEZK_OPEN_CHECK_KEY': 'open-check-' + uuid.uuid4().hex} if args.keyed else {})})
     try:
-        # The start marker is 'Dezk is ready.'; the former 'Chat demo is ready.' is read for one release.
-        wait_for_line(log, r'Dezk is ready|Chat demo is ready', world, timeout=1800)
+        wait_for_line(log, r'Dezk is ready', world, timeout=1800)
         commercial = commercial_services(world_processes(world.pid))
         row = run_turn(root, args.settle, args.turn_timeout)
         result['first_turn'] = row.get('outcome')
