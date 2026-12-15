@@ -486,9 +486,14 @@ class AssistantAndPreloadMixin:
         self._catalog_owner = RunOwner(grant['owner']['tenant'], grant['owner']['subject'], grant['run'])
         # Owner, 2026-11-16: the tools that the catalog ranks into the declared list follow the
         # conversation's first member message, or its stored summary after a compaction, not each message.
-        self._catalog_task = next((item['content'] for item in context['prefix']['messages']
-                                   if item.get('role') == 'user' and isinstance(item.get('content'), str)),
-                                  message_content)
+        first_user = next((item['content'] for item in context['prefix']['messages']
+                           if item.get('role') == 'user' and isinstance(item.get('content'), str)),
+                          message_content)
+        from ..conversation_compaction import MARKER
+        summary_prefix = MARKER + '\n\n'
+        self._catalog_task = (first_user[len(summary_prefix):]
+                              if isinstance(first_user, str) and first_user.startswith(summary_prefix)
+                              else first_user)
         bot_tools = mb._bot_tools(bot)
         host_definitions = self.guest_called_tools(bot_tools)
         self._hub_install = context.get('guest_hub_skills') is True

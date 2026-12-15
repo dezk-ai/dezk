@@ -243,6 +243,31 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
             [{'name': 'plan.md', 'size': 10}]) + SPOKEN_NOTE}
         spoken.turn('trusted')
         self.assertEqual(COMPACT_COMMAND.fullmatch(spoken._skill_request).group(1), 'launch date')
+        # A follow-up turn after compaction with a >16 KiB summary strips the marker prefix
+        # and preloads catalog tools without refusing with ProviderDenied.
+        from guest.hermes.catalog import BRIDGE_DECLARATIONS
+        from .model_family import Presentation
+        self.setUp()
+        long_summary = 'Read a file and list merge requests. ' + 'd' * (20 * 1024)
+        self.prefix = {
+            'instructions': 'Follow the host instructions.',
+            'messages': summary_messages(long_summary) + [{'role': 'user', 'content': 'Continue.'}],
+        }
+        self.compaction = {'turns': [str(uuid4())], 'summary': True}
+        read_tool = {'type': 'function', 'function': {
+            'name': 'files.read', 'description': 'Read a file',
+            'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False}}}
+        resumed_transport = BatchTransport([completed(text_event('Ready.'))])
+        resumed = self.broker(resumed_transport, host_tools={
+            'files.read': {'execution': 'guest-called', 'declaration': read_tool, 'execute': lambda *_a: '{}'}})
+        resumed.profile.presentation = Presentation('synthetic', 1, host_preload_count=3)
+        resumed.turn('trusted')
+        self.assertTrue(resumed._catalog_task.startswith('Read a file'))
+        self.assertNotIn(MARKER, resumed._catalog_task)
+        terminal = await resumed.respond_v2(
+            'trusted', self.request(tools=list(BRIDGE_DECLARATIONS)), deliver=self.deliver)
+        self.assertEqual(terminal['outcome'], 'completed')
+        self.assertIn('files.read', [tool['function']['name'] for tool in resumed_transport.calls[0][0]['context']['tools']])
 
     async def test_a_failed_or_unstored_summary_keeps_the_history_and_answers(self):
         for writer, first in ((SummaryWriter(), completed(tool_event(str(uuid4())))),

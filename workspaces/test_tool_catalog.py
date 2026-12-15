@@ -163,5 +163,19 @@ class CatalogTests(TestCase):
         self.assertEqual(ranked[:2], ['files.read', 'files.copy'])
         self.assertEqual(len(ranked), len(set(ranked)))
         self.assertNotIn('foreign.tool', ranked)
+        # Preloading a compacted summary over 16 KiB (or multi-byte UTF-8 past 64 KiB)
+        # bounds safely instead of failing with catalog-query-invalid.
+        over_16k = 'files.copy ' + 'x' * (20 * 1024)
+        self.assertEqual(view.preload(self.owner, over_16k)[:1], ['files.copy'])
+        bounded_view = CatalogView(self.owner, [
+            declaration('files.copy'),
+            declaration('calendar.sync', 'Calendar synchronization'),
+        ])
+        split_utf8 = 'files.copy ' + 'a' * (64 * 1024 - 12) + 'é calendar.sync'
+        preloaded = bounded_view.preload(self.owner, split_utf8)
+        self.assertEqual(preloaded[:1], ['files.copy'])
+        self.assertNotIn('calendar.sync', preloaded)
+        with self.assertRaises(ProviderDenied):
+            view.preload(self.owner, None)
         with self.assertRaises(ProviderDenied):
             view.preload(self.owner, 'Read a file', hints=['files.read'] * 17)
