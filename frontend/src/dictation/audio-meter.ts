@@ -56,9 +56,9 @@ export function attachCaptureWorklet(
 }
 
 /** Tracks an adaptive ambient noise floor and hysteresis gate for hands-free capture. */
-export function createVoiceGate() {
-  let noiseFloor = 0;
-  let initialized = false;
+export function createVoiceGate(initialRms = 0) {
+  let initialized = initialRms > 0;
+  let noiseFloor = initialized ? Math.min(initialRms, MAX_NOISE_FLOOR) : 0;
   let voicedPolls = 0;
   return {
     step(rms: number, heard: boolean): boolean {
@@ -67,6 +67,13 @@ export function createVoiceGate() {
         const sustainThreshold = Math.max(SPEECH_LEVEL, noiseFloor * SUSTAIN_SNR_RATIO + SUSTAIN_SNR_MARGIN);
         if (initialized && rms < noiseFloor) noiseFloor += 0.1 * (rms - noiseFloor);
         return rms >= sustainThreshold;
+      }
+      // Calibrate the initial ambient floor before opening, even if t=0 was an empty Web Audio buffer (0).
+      if (!initialized && rms <= MAX_NOISE_FLOOR) {
+        noiseFloor = rms;
+        initialized = true;
+        voicedPolls = 0;
+        return false;
       }
       const openThreshold = Math.max(NEAR_FIELD_SPEECH_LEVEL, noiseFloor * SPEECH_SNR_RATIO + SPEECH_SNR_MARGIN);
       if (rms >= openThreshold) {
@@ -100,8 +107,14 @@ export function attachVoiceMeter(
   // Local Moonshine runs live preview every 500 ms while speaking continuously (even alongside
   // Realtime streaming, until server deltas arrive) so words always appear right away.
   const samples = new Float32Array(analyser.fftSize);
+  const readRms = () => {
+    analyser.getFloatTimeDomainData(samples);
+    let sum = 0;
+    for (const value of samples) sum += value * value;
+    return Math.sqrt(sum / samples.length);
+  };
   let speechStartedAt = 0;
-  const gate = createVoiceGate();
+  const gate = createVoiceGate(readRms());
   let previewHandler: ((msg: WorkerOut) => void) | null = null;
   let previewSessionId = 0, previewSeq = 0, pendingPreviewId = 0;
   let previewInFlight = false, previewForPause = false, previewPauseCheckedAt = 0, previewRequestSpeechAt = 0, lastPreviewAt = 0;
@@ -167,12 +180,8 @@ export function attachVoiceMeter(
     context,
     cleanup: cleanupPreview,
     poll: window.setInterval(() => {
-      analyser.getFloatTimeDomainData(samples);
-      let sum = 0;
-      for (const value of samples) sum += value * value;
       const now = Date.now();
-      const rms = Math.sqrt(sum / samples.length);
-      if (gate.step(rms, cap.heard)) {
+      if (gate.step(readRms(), cap.heard)) {
         if (!cap.heard) {
           cap.heard = true;
           speechStartedAt = now;
