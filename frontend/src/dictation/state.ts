@@ -21,6 +21,13 @@ export const PAUSE_MS = 1000, NO_SPEECH_MS = 30000;
 // Send on release: the time to read the words, and to stop the send, before they go.
 export const SEND_DELAY_MS = 1000;
 export const SPEECH_LEVEL = 0.02;
+export const NEAR_FIELD_SPEECH_LEVEL = 0.035;
+export const SPEECH_SNR_RATIO = 2.6;
+export const SPEECH_SNR_MARGIN = 0.015;
+export const SUSTAIN_SNR_RATIO = 1.6;
+export const SUSTAIN_SNR_MARGIN = 0.008;
+export const MAX_NOISE_FLOOR = 0.12;
+export const MIN_VOICED_POLLS = 2;
 
 export const dictationState = {
   enabled: false,

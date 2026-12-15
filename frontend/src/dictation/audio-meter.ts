@@ -5,7 +5,10 @@ import {streamingDictationEnabled} from '../speech-stream';
 import {
   type WorkerOut, bargeInSupported, ensureVadWorker, ensureWakeModelLoaded, nextVadSessionId, vadWorkletUrl,
 } from '../vad-worker-client';
-import {SPEECH_LEVEL, dictationState} from './state';
+import {
+  MAX_NOISE_FLOOR, MIN_VOICED_POLLS, NEAR_FIELD_SPEECH_LEVEL, SPEECH_LEVEL,
+  SPEECH_SNR_MARGIN, SPEECH_SNR_RATIO, SUSTAIN_SNR_MARGIN, SUSTAIN_SNR_RATIO, dictationState,
+} from './state';
 import type {CaptureSession, MicRefs, RecordingActions} from './types';
 
 export function attachCaptureWorklet(
@@ -52,6 +55,37 @@ export function attachCaptureWorklet(
   })();
 }
 
+/** Tracks an adaptive ambient noise floor and hysteresis gate for hands-free capture. */
+export function createVoiceGate() {
+  let noiseFloor = 0;
+  let initialized = false;
+  let voicedPolls = 0;
+  return {
+    step(rms: number, heard: boolean): boolean {
+      if (heard) {
+        voicedPolls = 0;
+        const sustainThreshold = Math.max(SPEECH_LEVEL, noiseFloor * SUSTAIN_SNR_RATIO + SUSTAIN_SNR_MARGIN);
+        if (initialized && rms < noiseFloor) noiseFloor += 0.1 * (rms - noiseFloor);
+        return rms >= sustainThreshold;
+      }
+      const openThreshold = Math.max(NEAR_FIELD_SPEECH_LEVEL, noiseFloor * SPEECH_SNR_RATIO + SPEECH_SNR_MARGIN);
+      if (rms >= openThreshold) {
+        voicedPolls += 1;
+        return voicedPolls >= MIN_VOICED_POLLS;
+      }
+      voicedPolls = 0;
+      const target = Math.min(rms, MAX_NOISE_FLOOR);
+      if (!initialized) {
+        noiseFloor = target;
+        initialized = true;
+      } else {
+        noiseFloor += (target < noiseFloor ? 0.15 : 0.08) * (target - noiseFloor);
+      }
+      return false;
+    },
+  };
+}
+
 export function attachVoiceMeter(
   context: AudioContext,
   analyser: AnalyserNode,
@@ -67,6 +101,7 @@ export function attachVoiceMeter(
   // Realtime streaming, until server deltas arrive) so words always appear right away.
   const samples = new Float32Array(analyser.fftSize);
   let speechStartedAt = 0;
+  const gate = createVoiceGate();
   let previewHandler: ((msg: WorkerOut) => void) | null = null;
   let previewSessionId = 0, previewSeq = 0, pendingPreviewId = 0;
   let previewInFlight = false, previewForPause = false, previewPauseCheckedAt = 0, previewRequestSpeechAt = 0, lastPreviewAt = 0;
@@ -136,7 +171,8 @@ export function attachVoiceMeter(
       let sum = 0;
       for (const value of samples) sum += value * value;
       const now = Date.now();
-      if (Math.sqrt(sum / samples.length) >= SPEECH_LEVEL) {
+      const rms = Math.sqrt(sum / samples.length);
+      if (gate.step(rms, cap.heard)) {
         if (!cap.heard) {
           cap.heard = true;
           speechStartedAt = now;
