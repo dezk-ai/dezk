@@ -90,7 +90,7 @@ class BotModelChoiceTests(TestCase):
         effort = lambda *bot: current(str(self.org.pk), str(self.person.pk), *bot)['endpoint'].get('effort')
         self.assertEqual((label(self.bot), effort(self.bot), effort(self.other), effort()), ('sol', 'high', None, None))
         self.assertEqual({key: snapshot(self.person, self.bot)[key] for key in ('effort', 'efforts', 'effort_dropped')},
-                         {'effort': 'high', 'efforts': ['none', 'low', 'medium', 'high', 'xhigh'], 'effort_dropped': False})
+                         {'effort': 'high', 'efforts': ['low', 'medium', 'high', 'xhigh'], 'effort_dropped': False})
         # The list says on which models a member can choose an effort. ADR 0289 section 9: a self-hosted
         # model with no family (spark) offers the chat levels; Qwen's measured family offers none.
         self.assertEqual({choice['key']: choice['effort'] for choice in snapshot(self.person, self.bot)['choices']},

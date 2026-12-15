@@ -307,8 +307,10 @@ class OpenAITransport(RemoteLlamaTransport):
                                for tool in wire['tools']]
             result['tool_choice'] = wire['tool_choice']
         if 'reasoning_effort' in wire:
-            result['reasoning'] = {'effort': wire['reasoning_effort']}
-            result['include'] = ['reasoning.encrypted_content']
+            effort = wire['reasoning_effort']
+            result['reasoning'] = {'effort': effort}
+            if effort != 'none':
+                result['include'] = ['reasoning.encrypted_content']
         return result
 
     @staticmethod

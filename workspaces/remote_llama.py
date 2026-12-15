@@ -276,8 +276,9 @@ ERROR_TYPES = {'insufficient_quota': 'billing', 'rate_limit_error': 'rate-limit'
 # Our own request fields; a provider's `param` is kept only when it names one.
 REQUEST_FIELDS = frozenset({
     'model', 'messages', 'tools', 'tool_choice', 'stream', 'stream_options', 'max_tokens',
-    'max_completion_tokens', 'temperature', 'top_p', 'parallel_tool_calls',
-    'top_k', 'min_p', 'presence_penalty', 'chat_template_kwargs', 'stop',
+    'max_completion_tokens', 'max_output_tokens', 'temperature', 'top_p', 'parallel_tool_calls',
+    'top_k', 'min_p', 'presence_penalty', 'chat_template_kwargs', 'reasoning_effort', 'stop',
+    'instructions', 'input', 'store', 'reasoning', 'include',
 })
 ERROR_BODY_LIMIT = 4096
 
