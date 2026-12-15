@@ -137,49 +137,54 @@ class HostRpcResponseLimitTests(TestCase):
                     self.assertFalse(worker.is_alive())
                 server.server_close()
 
+    def _assert_stage_failure_cleans_up(self, stage, *, threads, orig_chmod, orig_server_close, orig_pooled_close):
+        with self.subTest(stage=stage, threads=threads), TemporaryDirectory() as directory:
+            path = Path(directory) / 'service.sock'
+            closed = []
+
+            def spy_close(orig):
+                def wrapped(srv):
+                    closed.append(srv)
+                    return orig(srv)
+                return wrapped
+
+            def fail_chmod(self_path, mode, *args, **kwargs):
+                if self_path.parent == path.parent:
+                    raise RuntimeError('chmod failed')
+                return orig_chmod(self_path, mode, *args, **kwargs)
+
+            def fail_activate(_srv):
+                raise RuntimeError('activate failed')
+
+            def fail_replace(_src, _dst):
+                raise RuntimeError('replace failed')
+
+            target_patch = (
+                patch.object(Path, 'chmod', fail_chmod) if stage == 'chmod'
+                else patch.object(PooledServer if threads else Server, 'server_activate', fail_activate)
+                if stage == 'activate'
+                else patch('os.replace', side_effect=fail_replace)
+            )
+            with (
+                patch.object(Server, 'server_close', spy_close(orig_server_close)),
+                patch.object(PooledServer, 'server_close', spy_close(orig_pooled_close)),
+                target_patch,
+            ):
+                with self.assertRaisesRegex(RuntimeError, 'failed'):
+                    serve(path, self._echo_core(), threads=threads)
+
+            self.assertEqual(len(closed), 1)
+            self.assertFalse(os.path.lexists(path))
+            self.assertEqual(list(path.parent.iterdir()), [])
+
     def _assert_publish_failure_cleans_up(self, *, threads):
         orig_chmod = Path.chmod
         orig_server_close = Server.server_close
         orig_pooled_close = PooledServer.server_close
         for stage in ('chmod', 'activate', 'replace'):
-            with self.subTest(stage=stage, threads=threads), TemporaryDirectory() as directory:
-                path = Path(directory) / 'service.sock'
-                closed = []
-
-                def spy_close(orig):
-                    def wrapped(srv):
-                        closed.append(srv)
-                        return orig(srv)
-                    return wrapped
-
-                def fail_chmod(self_path, mode, *args, **kwargs):
-                    if self_path.parent == path.parent:
-                        raise RuntimeError('chmod failed')
-                    return orig_chmod(self_path, mode, *args, **kwargs)
-
-                def fail_activate(_srv):
-                    raise RuntimeError('activate failed')
-
-                def fail_replace(_src, _dst):
-                    raise RuntimeError('replace failed')
-
-                target_patch = (
-                    patch.object(Path, 'chmod', fail_chmod) if stage == 'chmod'
-                    else patch.object(PooledServer if threads else Server, 'server_activate', fail_activate)
-                    if stage == 'activate'
-                    else patch('os.replace', side_effect=fail_replace)
-                )
-                with (
-                    patch.object(Server, 'server_close', spy_close(orig_server_close)),
-                    patch.object(PooledServer, 'server_close', spy_close(orig_pooled_close)),
-                    target_patch,
-                ):
-                    with self.assertRaisesRegex(RuntimeError, 'failed'):
-                        serve(path, self._echo_core(), threads=threads)
-
-                self.assertEqual(len(closed), 1)
-                self.assertFalse(os.path.lexists(path))
-                self.assertEqual(list(path.parent.iterdir()), [])
+            self._assert_stage_failure_cleans_up(
+                stage, threads=threads, orig_chmod=orig_chmod,
+                orig_server_close=orig_server_close, orig_pooled_close=orig_pooled_close)
 
         with self.subTest(stage='bind', threads=threads), TemporaryDirectory() as directory:
             path = Path(directory) / 'service.sock'
