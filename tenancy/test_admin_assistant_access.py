@@ -172,7 +172,12 @@ class RefusalDetailTests(AccessFixture):
                  {'field': 'allowed_models', 'reason': 'conflict'}),
                 ('tune_model', {'endpoint': str(uuid4()), 'extra': 1}, {'field': None, 'reason': 'unknown_field'}),
                 ('propose_model_tuning', {'endpoint': str(uuid4()), 'strict_tool_rules': False},
-                 {'field': 'expected_revision', 'reason': 'missing'})):
+                 {'field': 'expected_revision', 'reason': 'missing'}),
+                ('propose_model_status', {'endpoint': str(uuid4()), 'enabled': True},
+                 {'field': 'expected_revision', 'reason': 'missing'}),
+                ('propose_model', {'provider': 'openai_compatible', 'model': 'global.amazon.ergo-1.0',
+                                   'name': 'Ergo', 'context_tokens': 262144, 'max_output_tokens': 32768},
+                 {'field': 'base_url', 'reason': 'missing'})):
             with self.subTest(name=name), self.assertRaises(AdminCommandError) as caught:
                 checked_call(command(name, arguments))
             self.assertEqual(caught.exception.wire_detail, expected)
@@ -181,6 +186,8 @@ class RefusalDetailTests(AccessFixture):
                 ('tune_model', {}, {'field': 'endpoint', 'reason': 'missing'}),
                 ('tune_model', {'endpoint': 'not-a-uuid'}, {'field': 'endpoint', 'reason': 'bad_format'}),
                 ('propose_model_tuning', {'expected_revision': 1, 'strict_tool_rules': False},
+                 {'field': 'endpoint', 'reason': 'missing'}),
+                ('propose_model_status', {'expected_revision': 1, 'enabled': True},
                  {'field': 'endpoint', 'reason': 'missing'})):
             with self.subTest(tool=name, arguments=arguments), self.assertRaises(AdminCommandError) as caught:
                 checked_call(command(name, arguments))
@@ -309,7 +316,7 @@ class HistoryToolsTests(AccessFixture):
         # tune_model and propose_model_tuning require models permission; routines never get tune_model.
         from .admin_commands import Adapter
         full_names = {tool['function']['name'] for tool in admin_assistant.tools_for(summary)}
-        self.assertTrue({'tune_model', 'propose_model_tuning'} <= full_names)
+        self.assertTrue({'tune_model', 'propose_model_tuning', 'propose_model_status'} <= full_names)
         inspect_tool = next(tool for tool in admin_assistant.tools_for(summary)
                             if tool['function']['name'] == 'inspect_record')
         self.assertNotIn('model_tuning', inspect_tool['function']['parameters']['properties']['kind']['enum'])
@@ -318,7 +325,7 @@ class HistoryToolsTests(AccessFixture):
         viewer, _ = self.member('access-viewer', ['activity_viewer'])
         viewer_names = {tool['function']['name']
                         for tool in admin_assistant.tools_for(admin_assistant.access_summary(MembershipPrincipal(viewer)))}
-        self.assertFalse({'tune_model', 'propose_model_tuning'} & viewer_names)
+        self.assertFalse({'tune_model', 'propose_model_tuning', 'propose_model_status'} & viewer_names)
 
     def test_a_role_reduction_mid_conversation_keeps_it_valid_and_still_refuses(self):
         owner, _ = self.member('access-reduced', ['company_owner'])

@@ -113,7 +113,9 @@ A proposal result with typed_confirmation needs the administrator to type that p
 A change to member roles, network access, connector tools, or who can use a connector needs this when the conversation read workspace content. A new conversation has no such mark.
 To check which models need tuning, read model_endpoints and check tuning_state (tuned, recommendations, untuned, stale, or unsupported) and needs_tuning.
 To tune an untuned or changed enabled model, call tune_model with its endpoint identifier from model_endpoints, skipping models that are already tuned unless the administrator asks to re-tune them. It sends up to 6 short test prompts (capped at $1.00, may use provider credits) and changes nothing.
-To apply recommended ergonomic model settings, call propose_model_tuning with the endpoint identifier, expected_revision, and only the settings to change."""
+To apply recommended ergonomic model settings, call propose_model_tuning with the endpoint identifier, expected_revision, and only the settings to change.
+To add a model, call propose_model. It supports anthropic, openai, openai_compatible (with base_url, including AWS Bedrock https://bedrock-runtime.<region>.amazonaws.com/openai/v1 or bedrock-mantle.<region>.api.aws/v1, Google Gemini, OpenRouter, DeepSeek, Qwen, Kimi, Groq, xAI, Mistral, Together, or vLLM), ollama, and llama-server. Read model_keys first; pass an existing model_key when one fits, or omit it when no matching key exists yet (the administrator can enter a new API key securely on the confirmation card or later in Admin › Models; never ask for a key in chat).
+To enable or disable an existing registered model, call propose_model_status with its endpoint identifier and revision from model_endpoints; confirming an enable runs a connection test first."""
 
 # Added to the instructions of a routine run, which only reads.
 ROUTINE_INSTRUCTIONS = """This step is a routine that the administrator saved. It runs on a schedule, and nobody reads the answer until later.
@@ -193,12 +195,20 @@ TOOLS = [
                            'endpoint': {'type': 'string'}}}}},
     {'type': 'function', 'function': {
         'name': 'propose_model',
-        'description': (f'Prepare a new Anthropic or OpenAI model, added turned off. Limits above '
-                        f'{CONTEXT_TOKENS[1]:,} context or {OUTPUT_TOKENS[1]:,} reply tokens are lowered.'),
+        'description': (f'Prepare a new model (added off): anthropic, openai, openai_compatible (with base_url, '
+                        f'e.g. AWS Bedrock), ollama, or llama-server. Optional model_key from model_keys. '
+                        f'Limits above {CONTEXT_TOKENS[1]:,} context or {OUTPUT_TOKENS[1]:,} reply are lowered.'),
         'parameters': {'type': 'object', 'additionalProperties': False,
                        'required': ['provider', 'model', 'name', 'context_tokens', 'max_output_tokens'], 'properties': {
-                           'provider': {'type': 'string', 'enum': ['anthropic', 'openai']}, 'model': {'type': 'string'},
-                           'name': {'type': 'string'}, 'context_tokens': {'type': 'integer'},
+                           'provider': {'type': 'string',
+                                        'enum': ['anthropic', 'openai', 'openai_compatible', 'ollama', 'llama-server']},
+                           'model': {'type': 'string'},
+                           'name': {'type': 'string'},
+                           'base_url': {'type': 'string',
+                                        'description': 'Required for openai_compatible, ollama, and llama-server.'},
+                           'model_key': {'type': 'string',
+                                         'description': 'Optional key identifier from list_records kind model_keys.'},
+                           'context_tokens': {'type': 'integer'},
                            'max_output_tokens': {'type': 'integer'}}}}},
     # docs/editions.md owner decision of 2026-11-25: a company price alone. An extension's admin tool kind may leave
     # it out (``omit`` of its ``profile_extension``).
@@ -235,6 +245,13 @@ TOOLS = [
                            'effort': {'type': 'string', 'description': 'Empty for model default.'},
                            'max_output_tokens': {'type': 'integer',
                                                  'description': '16384 only, when raising a lower thinking-model ceiling.'}}}}},
+    {'type': 'function', 'function': {
+        'name': 'propose_model_status',
+        'description': 'Prepare enabling or disabling one registered model. Enabling runs a connection test on confirm.',
+        'parameters': {'type': 'object', 'additionalProperties': False,
+                       'required': ['endpoint', 'expected_revision', 'enabled'], 'properties': {
+                           'endpoint': {'type': 'string'}, 'expected_revision': _REVISION,
+                           'enabled': {'type': 'boolean'}}}}},
     {'type': 'function', 'function': {
         'name': 'propose_revoke_invitation',
         'description': 'Prepare revoking one pending invitation so its sign-in link stops working.',
@@ -392,7 +409,7 @@ ACTION_TOOLS = {
     Action.CREATE_ANNOUNCEMENT: 'propose_announcement', Action.EDIT_ANNOUNCEMENT: 'propose_announcement_edit',
     Action.CANCEL_ANNOUNCEMENT: 'propose_announcement_cancel', Action.END_ANNOUNCEMENT: 'propose_announcement_end',
     Action.ADD_MODEL: 'propose_model', Action.SET_MODEL_RATE: 'propose_model_price',
-    Action.APPLY_MODEL_TUNING: 'propose_model_tuning',
+    Action.APPLY_MODEL_TUNING: 'propose_model_tuning', Action.SET_MODEL_STATUS: 'propose_model_status',
 }
 # Dedicated diagnostic read tools that do not use the generic list_records/inspect_record kind parameter.
 READ_TOOLS = {ReadKind.MODEL_TUNING: 'tune_model'}
@@ -405,7 +422,7 @@ _TARGET_PARAMETER = {
     'propose_connector_tools': 'label', 'propose_tool_discovery': 'label',
     'propose_announcement_edit': 'announcement', 'propose_announcement_cancel': 'announcement',
     'propose_announcement_end': 'announcement',
-    'tune_model': 'endpoint', 'propose_model_tuning': 'endpoint',
+    'tune_model': 'endpoint', 'propose_model_tuning': 'endpoint', 'propose_model_status': 'endpoint',
 }
 
 
@@ -636,6 +653,10 @@ def command(name, arguments):
         if name == 'propose_model_tuning':
             target, revision = values.pop('endpoint', None), _exact_revision(values)
             return call('admin.propose', action='apply_model_tuning', target=target, expected_revision=revision,
+                        changes=values)
+        if name == 'propose_model_status':
+            target, revision = values.pop('endpoint', None), _exact_revision(values)
+            return call('admin.propose', action='set_model_status', target=target, expected_revision=revision,
                         changes=values)
         if name == 'propose_model_price':
             revision = _revision(values.pop('expected_revision', None))

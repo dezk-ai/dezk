@@ -5374,23 +5374,32 @@ for (const viewport of [{name: 'desktop', width: 1280, height: 800}, {name: 'pho
 
 test('an inline confirmation needs the typed phrase of a marked proposal', async ({page}) => {
   const bodies: string[] = [];
+  const keyEntry = {provider: 'openai', provider_label: 'OpenAI-compatible key', suggested_name: 'AWS Bedrock', required: true};
   const {card} = await openInlineCard(page, route => {
-    const marked = inlineReview('pending', {title: "Change a member's roles", typed_phrase: 'change roles', outside: ['a skill'], notice: null});
+    const marked = inlineReview('pending', {
+      title: 'Add a company model', typed_phrase: 'add model', outside: ['web search results'], notice: null,
+      key_entry: keyEntry});
     if (route.request().method() === 'GET') return route.fulfill({json: marked});
     bodies.push(route.request().postData() || '');
-    if (!bodies.at(-1)!.toLowerCase().includes('change+roles')) return route.fulfill({status: 400, json: {...marked, message: 'The typed phrase does not match. Nothing was changed.'}});
-    return route.fulfill({json: inlineReview('applied', {notice: null})});
-  }, {title: 'set_member_roles'});
+    if (!bodies.at(-1)!.toLowerCase().includes('add+model')) return route.fulfill({status: 400, json: {...marked, message: 'The typed phrase does not match. Nothing was changed.'}});
+    return route.fulfill({json: inlineReview('applied', {notice: null, saved: 'Saved. Saved API key "Bedrock Team Key".'})});
+  }, {title: 'add_model'});
   await card.getByRole('button', {name: 'Review'}).click();
   const review = card.locator('.admin-proposal-review');
-  await expect(review).toContainText('Prepared after reading content that others wrote: a skill.');
+  await expect(review).toContainText('Prepared after reading content that others wrote: web search results.');
   const confirm = review.getByRole('button', {name: 'Confirm'});
   await expect(confirm).toBeDisabled();
-  await review.getByLabel('Type change roles to confirm').fill('Change Roles');
+  await review.getByLabel('Type add model to confirm').fill('Add Model');
+  // Required API key still keeps Confirm disabled until entered.
+  await expect(confirm).toBeDisabled();
+  await expect(review.getByLabel('Key name')).toHaveValue('AWS Bedrock');
+  await review.getByLabel('Key name').fill('Bedrock Team Key');
+  await review.getByPlaceholder('Paste API key').fill('bedrock-inline-secret');
   await expect(confirm).toBeEnabled();
   await confirm.click();
   await expect(card.locator('.admin-proposal-state')).toHaveText('Confirmed and applied.');
-  expect(bodies).toEqual(['typed_confirmation=Change+Roles']);
+  await expect(review).toContainText('Saved API key "Bedrock Team Key".');
+  expect(bodies).toEqual(['api_key=bedrock-inline-secret&api_key_name=Bedrock+Team+Key&typed_confirmation=Add+Model']);
 });
 
 test('a refused confirmation keeps the card pending and discard closes the card', async ({page}) => {

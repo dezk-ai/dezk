@@ -85,6 +85,28 @@ class AdminProposalPageTests(TestCase):
         response = self.client.post(self.url, {'emails': 'evil@page.example'})
         self.assertEqual(response.status_code, 400)
         self.assertFalse(CohortInvitation.objects.exists())
+        # API key fields are refused on unrelated proposals, and admitted only on add_model with key_entry.
+        self.assertEqual(self.client.post(self.url, {'api_key': 'sk-unrelated'}).status_code, 400)
+        with override_settings(MODEL_PROVIDER_KEYS_ENABLED=True, MODEL_PROVIDER_CUSTODY_SOCKET='/synthetic/custody'), \
+                mock.patch('tenancy.model_provider_keys.custody', return_value={'ok': True}):
+            bedrock_url = 'https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1'
+            proposal_token = execute(MembershipPrincipal(Membership.objects.get(pk=self.admin.pk)), {
+                'schema': 1, 'operation': 'admin.propose', 'arguments': {
+                    'action': 'add_model', 'changes': {
+                        'provider': 'openai_compatible', 'base_url': bedrock_url, 'model': 'global.amazon.ergo-1.0',
+                        'name': 'Amazon Ergo 1.0', 'context_tokens': 1_000_000, 'max_output_tokens': 32_768}}})['proposal']
+            url = reverse('admin-proposal', args=[proposal_token])
+            page_get = self.client.get(url)
+            self.assertContains(page_get, 'name="api_key"')
+            self.assertContains(page_get, 'AWS Bedrock')
+            bad = self.client.post(url, {'api_key': 'bad secret with spaces', 'api_key_name': 'Bedrock Key'},
+                                   HTTP_ACCEPT='application/json')
+            self.assertEqual((bad.status_code, bad.json()['state']), (400, 'pending'))
+            ok = self.client.post(url, {'api_key': 'aaaa-aaaa-aaaa-aaaa-aaaa', 'api_key_name': 'Bedrock Key'},
+                                  HTTP_ACCEPT='application/json')
+            self.assertEqual((ok.status_code, ok.json()['state']), (200, 'applied'))
+            self.assertIn('Saved API key "Bedrock Key".', ok.json()['saved'])
+            self.assertNotIn('aaaa-aaaa-aaaa-aaaa-aaaa', ok.content.decode('utf-8'))
 
     def test_audit_refusal_is_reported_and_changes_nothing(self):
         from . import audit_sink
@@ -114,6 +136,15 @@ class AdminProposalPageTests(TestCase):
         self.assertEqual(_text('rates', {'input': 100_000, 'output': 500_000, 'cache_read': 10_000, 'cache_write': 125_000}),
                          '$0.10 in · $0.50 out · $0.01 cache read · $0.125 cache write')
         self.assertEqual(TITLES['apply_model_tuning'], 'Apply tuned model settings')
+        self.assertEqual(TITLES['set_model_status'], 'Change model status')
+        self.assertEqual(_text('provider', 'openai_compatible'), 'OpenAI-compatible')
+        self.assertEqual(_rows({'action': 'add_model', 'before': {}, 'after': {
+            'provider': 'openai_compatible', 'base_url': 'https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1',
+            'model': 'global.amazon.ergo-1.0'}}),
+            [{'label': 'Provider', 'before': '', 'after': 'OpenAI-compatible', 'before_tools': None, 'after_tools': None},
+             {'label': 'Server URL', 'before': '', 'after': 'https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1',
+              'before_tools': None, 'after_tools': None},
+             {'label': 'Model', 'before': '', 'after': 'global.amazon.ergo-1.0', 'before_tools': None, 'after_tools': None}])
         self.assertEqual(
             _rows({'action': 'apply_model_tuning',
                    'before': {'strict_tool_rules': True, 'skill_list': 'described', 'effort': '',

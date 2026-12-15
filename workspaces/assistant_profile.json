@@ -197,11 +197,15 @@
    },
    {
     "function": {
-     "description": "Prepare a new Anthropic or OpenAI model, added turned off. Limits above 2,097,152 context or 32,768 reply tokens are lowered.",
+     "description": "Prepare a new model (added off): anthropic, openai, openai_compatible (with base_url, e.g. AWS Bedrock), ollama, or llama-server. Optional model_key from model_keys. Limits above 2,097,152 context or 32,768 reply are lowered.",
      "name": "propose_model",
      "parameters": {
       "additionalProperties": false,
       "properties": {
+       "base_url": {
+        "description": "Required for openai_compatible, ollama, and llama-server.",
+        "type": "string"
+       },
        "context_tokens": {
         "type": "integer"
        },
@@ -211,13 +215,20 @@
        "model": {
         "type": "string"
        },
+       "model_key": {
+        "description": "Optional key identifier from list_records kind model_keys.",
+        "type": "string"
+       },
        "name": {
         "type": "string"
        },
        "provider": {
         "enum": [
          "anthropic",
-         "openai"
+         "openai",
+         "openai_compatible",
+         "ollama",
+         "llama-server"
         ],
         "type": "string"
        }
@@ -356,6 +367,34 @@
       "required": [
        "endpoint",
        "expected_revision"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Prepare enabling or disabling one registered model. Enabling runs a connection test on confirm.",
+     "name": "propose_model_status",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "endpoint": {
+        "type": "string"
+       },
+       "expected_revision": {
+        "description": "From inspect_record; 0 if none.",
+        "type": "integer"
+       }
+      },
+      "required": [
+       "endpoint",
+       "expected_revision",
+       "enabled"
       ],
       "type": "object"
      }

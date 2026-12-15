@@ -204,6 +204,60 @@ class AdminCommandServiceTests(ServiceFixture):
         self.assertEqual(ModelSelection.objects.get(organization=self.company).endpoint, record)
         read = execute(admin, call('admin.inspect', kind='company_model'))
         self.assertEqual(read['current'], {'key': key, 'label': 'luna · luna-model'})
+        # Bedrock / OpenAI-compatible model proposal with optional inline key entry, plus model enable/disable.
+        from django.core.exceptions import ValidationError
+        from .admin_command_service import KeyInputRefused
+        from .models import ModelEndpoint, ModelEndpointTest
+        bedrock_url = 'https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1'
+        with override_settings(MODEL_PROVIDER_KEYS_ENABLED=True, MODEL_PROVIDER_CUSTODY_SOCKET='/synthetic/custody'), \
+                mock.patch('tenancy.model_provider_keys.custody', return_value={'ok': True}):
+            from .model_provider_keys import register_key
+            other_openai_key = register_key(
+                Membership.objects.get(pk=self.admin.pk), 'sk-existing-other',
+                provider_workspace='Other', key_id='Other', provider='openai', name='Existing OpenAI Compat')
+            bedrock = execute(admin, propose('add_model', changes={
+                'provider': 'openai_compatible', 'base_url': bedrock_url, 'model': 'global.amazon.ergo-1.0',
+                'name': 'Amazon Ergo 1.0', 'context_tokens': 1_000_000, 'max_output_tokens': 32_768}))
+            self.assertEqual(bedrock['preview']['after']['base_url'], bedrock_url)
+            self.assertEqual(bedrock['preview']['key_entry'], {
+                'provider': 'openai', 'provider_label': 'OpenAI-compatible key',
+                'suggested_name': 'AWS Bedrock', 'required': False})
+            # Invalid key input keeps the proposal pending for retry.
+            with self.assertRaises(KeyInputRefused):
+                confirm(admin, bedrock['proposal'], key_input={'secret': 'bad key with spaces', 'name': ''})
+            self.assertEqual(
+                AdminProposal.objects.filter(organization=self.company, action='add_model').latest('created_at').state,
+                AdminProposal.State.PENDING)
+            applied_bedrock, _ = confirm(admin, bedrock['proposal'],
+                                         key_input={'secret': 'aaaa-aaaa-aaaa-aaaa-aaaa', 'name': ''})
+            self.assertEqual((applied_bedrock['state'], applied_bedrock['outcome']['key_name']), ('applied', 'AWS Bedrock'))
+            stored_proposal = AdminProposal.objects.filter(
+                organization=self.company, action='add_model').latest('created_at')
+            self.assertNotIn('aaaa-aaaa-aaaa-aaaa-aaaa', str(stored_proposal.arguments) + str(stored_proposal.preview) + str(stored_proposal.outcome))
+            ergo = ModelEndpoint.objects.get(pk=applied_bedrock['outcome']['endpoint'])
+            self.assertEqual((ergo.kind, ergo.base_url, ergo.enabled, ergo.key.named_key.name),
+                             ('openai', bedrock_url, False, 'AWS Bedrock'))
+            self.assertNotEqual(ergo.key.named_key_id, other_openai_key.named_key_id)
+            # Enabling tests the connection first; failure marks the proposal refused, success enables + records test.
+            failed_enable = execute(admin, propose('set_model_status', target=str(ergo.pk),
+                                                   expected_revision=ergo.revision, changes={'enabled': True}))
+            with mock.patch('tenancy.model_endpoints.validated_probe', side_effect=ValidationError('Unreachable.')):
+                refused_enable, _ = confirm(admin, failed_enable['proposal'])
+            self.assertEqual(refused_enable['state'], 'refused')
+            self.assertFalse(ModelEndpoint.objects.filter(organization=self.company, label='Amazon Ergo 1.0').order_by('-revision').first().enabled)
+            ok_enable = execute(admin, propose('set_model_status', target=str(ergo.pk),
+                                               expected_revision=ergo.revision, changes={'enabled': True}))
+            with mock.patch('tenancy.model_endpoints.validated_probe',
+                            return_value={'outcome': 'reachable', 'server_version': '', 'model_digest': '', 'model_path': ''}):
+                enabled_receipt, _ = confirm(admin, ok_enable['proposal'])
+            self.assertEqual((enabled_receipt['state'], enabled_receipt['outcome']['enabled']), ('applied', True))
+            ergo_v2 = ModelEndpoint.objects.get(pk=enabled_receipt['outcome']['endpoint'])
+            self.assertTrue(ergo_v2.enabled)
+            self.assertEqual(ModelEndpointTest.objects.filter(endpoint=ergo_v2, outcome='reachable').count(), 1)
+            disable_prop = execute(admin, propose('set_model_status', target=str(ergo_v2.pk),
+                                                  expected_revision=ergo_v2.revision, changes={'enabled': False}))
+            disabled_receipt, _ = confirm(admin, disable_prop['proposal'])
+            self.assertEqual((disabled_receipt['state'], disabled_receipt['outcome']['enabled']), ('applied', False))
         if not self.company_model_checks(read):
             return
         # docs/editions.md owner decision of 2026-11-25: Community has no list price and no spend caps. A company
