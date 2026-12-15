@@ -773,6 +773,25 @@ class OpenAIAPIServerSettingTests(TestCase):
             'chat_template_kwargs': {}}))
         with self.assertRaises(ProviderDenied):
             OpenAIProfile({**ENDPOINT, 'effort': 'xhigh'})
+        # Responses API reasoning models refuse `none` directly and truncate via `lean_template` to `low`.
+        for model in ('gpt-6.2-sol', 'gpt-6-astra'):
+            with self.assertRaises(ProviderDenied):
+                OpenAIProfile({**api, 'model': model, 'effort': 'none'})
+        sol_low = OpenAIProfile({**api, 'model': 'gpt-6.2-sol', 'effort': 'low'})
+        sol_payload, _, _ = sol_low.request({'instructions': 'Host instructions.',
+                                             'messages': [{'role': 'user', 'content': 'hello'}], 'tools': []})
+        sol_wire = OpenAITransport({**api, 'model': 'gpt-6.2-sol', 'effort': 'low'}, sol_low)._wire(sol_payload)
+        self.assertEqual((sol_wire['reasoning'], sol_wire['include'], sol_low.lean_template()),
+                         ({'effort': 'low'}, ['reasoning.encrypted_content'], {'reasoning_effort': 'low'}))
+        # When a Responses API family ever sets reasoning_effort `none`, encrypted reasoning is not requested.
+        with patch.dict(MEMBERS['openai-api'], {'gpt-synthetic-1': 'gpt-synthetic'}), patch.dict(
+                FAMILIES, {('openai-api', 'gpt-synthetic'): Presentation('gpt-synthetic', 1, reasoning_effort='none')}):
+            resp_none = OpenAIProfile(api)
+            resp_payload, _, _ = resp_none.request({'instructions': 'Host instructions.',
+                                                    'messages': [{'role': 'user', 'content': 'hello'}], 'tools': []})
+            resp_wire = OpenAITransport(api, resp_none)._wire(resp_payload)
+        self.assertEqual(resp_wire['reasoning'], {'effort': 'none'})
+        self.assertNotIn('include', resp_wire)
 
         # AWS EventStream binary framing, BedrockProfileV2, BedrockStreamDecoder, and BedrockTransport.
         import struct

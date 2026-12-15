@@ -272,6 +272,18 @@ class ErrorDiagnosticTests(TestCase):
                          ('invalid-request-other', 'messages'))
         self.assertEqual(error_diagnostic(body(type='invalid_request_error', code='x', param='attacker_field')),
                          ('invalid-request-other', None))
+        self.assertEqual(error_diagnostic(body(type='invalid_request_error', code='unsupported_value',
+                                               param='reasoning.effort')),
+                         ('unsupported-value', 'reasoning'))
+        self.assertEqual(error_diagnostic(body(type='invalid_request_error', code='unsupported_value',
+                                               param='include[0]')),
+                         ('unsupported-value', 'include'))
+        self.assertEqual(error_diagnostic(body(type='invalid_request_error', code='invalid_value',
+                                               param='input[1].content')),
+                         ('invalid-value', 'input'))
+        self.assertEqual(error_diagnostic(body(type='invalid_request_error', code='unsupported_value',
+                                               param='reasoning_effort')),
+                         ('unsupported-value', 'reasoning_effort'))
         self.assertEqual(error_diagnostic(body(type='server_error', code='insufficient_quota')), ('billing', None))
         self.assertEqual(error_diagnostic(body(type='insufficient_quota', code=None)), ('billing', None))
         self.assertEqual(error_diagnostic(body(type='tokens', code='other')), ('rate-limit', None))

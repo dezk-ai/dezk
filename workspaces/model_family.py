@@ -335,8 +335,12 @@ FAMILIES = {
 # ADR 0112 amendment of 2026-10-29: only the levels its wire accepts with
 # tools on this platform's adapter. GPT-6 calls tools on Chat Completions only at
 # `none`; a higher level waits for a Responses API transport.
+# Reasoning Responses API models (such as gpt-6-astra, gpt-6.2-sol, gpt-6.2-astra)
+# refuse `none`, so `gpt-responses` offers `low` through `xhigh`; existing saved
+# `none` endpoints clamp to `low`, agent overrides drop back to the model default,
+# and truncation retries (`lean_template`) fall back to `low`.
 ADMIN_EFFORTS = {('openai-api', 'gpt-luna'): ('none',),
-                 ('openai-api', 'gpt-responses'): ('none', 'low', 'medium', 'high', 'xhigh'),
+                 ('openai-api', 'gpt-responses'): ('low', 'medium', 'high', 'xhigh'),
                  # ADR 0289 section 9: a self-hosted model with no measured family. Ollama, vLLM and llama-server
                  # take these levels; an administrator checks that the model honours the one they choose.
                  ('openai-chat', None): ('none', 'low', 'medium', 'high')}
