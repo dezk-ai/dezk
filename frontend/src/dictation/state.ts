@@ -184,10 +184,10 @@ export function setVoiceMode(on: boolean, why = '') {
   if (on && dictationState.activeEnrollSession) stopEnrollSession(false);
   if (dictationState.mode === on) return;
   dictationState.mode = on;
-  if (on && dictationState.wakeActive) {
-    dictationState.returnToWake = true;
-    dictationState.wakeActive = false;
-  } else if (!on) {
+  if (on) {
+    dictationState.returnToWake = dictationState.wakeActive;
+    if (dictationState.wakeActive) dictationState.wakeActive = false;
+  } else {
     dictationState.returnToWake = false;
   }
   dictationState.ended = on ? '' : why;
@@ -204,8 +204,8 @@ export function setWakeStandby(on: boolean, why = '', persist = false) {
   if (persist) {
     setWakeWordEnabled(on);
     if (on && !sendsDictation()) setSendsDictation(true);
-    if (!on) dictationState.returnToWake = false;
   }
+  if (!on) dictationState.returnToWake = false;
   if (dictationState.wakeActive === on) {
     if (!on && why) { dictationState.ended = why; notify(); }
     return;
@@ -213,6 +213,7 @@ export function setWakeStandby(on: boolean, why = '', persist = false) {
   dictationState.wakeActive = on;
   if (on && dictationState.mode) {
     dictationState.mode = false;
+    dictationState.returnToWake = false;
     dictationState.ambientFloor = 0;
     dictationState.lastClipFloor = 0;
   }

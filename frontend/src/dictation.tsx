@@ -332,7 +332,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       {wakeOffered && <button type="button" id="wake-toggle"
         className={'icon promptbar-btn composer-wake' + (wakeOn ? ' wake-on' : '')}
         aria-pressed={wakeOn}
-        aria-label={wakeOn ? 'Turn off wake word' : 'Turn on wake word'}
+        aria-label="Wake word"
         title={wakeOn ? `Wake word "${activePhrase}" is on. Click to turn off.` : `Turn on wake word ("${activePhrase}").`}
         disabled={disabled || state.phase === 'sending' || Boolean(dictationState.activeEnrollSession)}
         onClick={() => {

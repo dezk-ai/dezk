@@ -254,7 +254,8 @@ export function ensureVadWorker(preload?: WakePreloadSpec): WorkerHandle | null 
         handle.owwReady = msg.owwReady === true;
         handle.heyDezkReady = msg.heyDezkReady === true;
         handle.asrReady = msg.asrReady ?? msg.ok;
-        handle.wakeReady = msg.ok || handle.owwReady || handle.asrReady;
+        if (msg.sessionId !== 0) handle.wakeReady = msg.ok;
+        else if (msg.ok) handle.wakeReady = true;
         if (sharedWorker === handle && resolveWakeLoad && (handle.asrReady || !msg.ok)) {
           settleWakeLoad(handle.asrReady);
         }
