@@ -1328,25 +1328,56 @@ def _apply(member, proposal, now, login=None):
     if action is Action.ADD_MODEL:
         from workspaces.model_endpoint import endpoint_key_provider
         from .model_endpoints import register_model_endpoint
-        from .model_provider_keys import current_key
-        extra = getattr(_CONFIRM_STATE, 'pending', None) or {}
-        created_key = extra.get('created_key')
+        from .model_provider_keys import _retire, current_key, register_key
+        extra = getattr(_CONFIRM_STATE, 'pending', None)
+        key_spec = extra.pop('key_spec', None) if isinstance(extra, dict) else None
+        secret = key_spec.pop('secret', '') if isinstance(key_spec, dict) else ''
+        created_key_record = None
+        try:
+            if key_spec is not None:
+                try:
+                    created_key_record = register_key(
+                        member, secret, provider_workspace=key_spec['name'], key_id=key_spec['name'],
+                        provider=key_spec['provider'], name=key_spec['name'],
+                    )
+                except ValidationError as error:
+                    raise KeyInputRefused(error.messages[0] if error.messages else 'Invalid API key.') from None
+                except ProviderDenied:
+                    raise KeyInputRefused(
+                        "We couldn't finish saving the key. Try again in a minute, or add it in Admin › Models."
+                    ) from None
+                except OSError:
+                    raise AdminCommandError(Failure.UNKNOWN_OUTCOME) from None
+                if isinstance(extra, dict):
+                    extra['created_key_record'] = created_key_record
+        finally:
+            secret = ''
         kind, base_url = _add_model_endpoint(changes)
         key_provider = endpoint_key_provider(kind, base_url)
-        if created_key:
-            use_key, model_key = True, created_key[0]
+        if created_key_record is not None:
+            use_key, model_key = True, str(created_key_record.named_key.pk)
         elif changes.get('model_key'):
             use_key, model_key = True, changes['model_key']
         elif changes['provider'] in MODEL_ORIGINS:
             use_key, model_key = current_key(member.organization, key_provider) is not None, None
         else:
             use_key, model_key = False, None
-        record = register_model_endpoint(
-            member, label=changes['name'], kind=kind, base_url=base_url,
-            model=changes['model'], context_tokens=changes['context_tokens'],
-            max_output_tokens=changes['max_output_tokens'], use_key=use_key, model_key=model_key, enabled=False)
+        try:
+            record = register_model_endpoint(
+                member, label=changes['name'], kind=kind, base_url=base_url,
+                model=changes['model'], context_tokens=changes['context_tokens'],
+                max_output_tokens=changes['max_output_tokens'], use_key=use_key, model_key=model_key, enabled=False)
+        except BaseException:
+            if created_key_record is not None:
+                if isinstance(extra, dict):
+                    extra.pop('created_key_record', None)
+                try:
+                    _retire(created_key_record)
+                except Exception:
+                    raise AdminCommandError(Failure.UNKNOWN_OUTCOME) from None
+            raise
         return {'saved_revision': record.revision, 'endpoint': str(record.pk), 'publication': 'pending',
-                **({'key_name': created_key[1]} if created_key else {})}, []
+                **({'key_name': created_key_record.named_key.name} if created_key_record is not None else {})}, []
     if action is Action.APPLY_MODEL_TUNING:
         from .model_endpoint_tuning import apply_tuned_settings
         from .models import ModelEndpoint
@@ -1398,78 +1429,97 @@ def discard(principal, token, *, now=None):
         return _receipt(proposal, now)
 
 
-def _prepare_model_confirmation(principal, token, *, now, typed, key_input):
-    """Run external key registration or endpoint probe outside any SQL lock
-    when confirming ``add_model`` or ``set_model_status``."""
+def _prepare_model_probe(principal, token, *, now, typed, key_input):
+    """Run an external endpoint probe outside any SQL lock when confirming
+    ``set_model_status`` with ``enabled=True``."""
     if type(token) is not str or not 20 <= len(token) <= 256:
         raise AdminCommandError(Failure.NOT_FOUND)
+    with transaction.atomic():
+        member = _member(principal)
+        proposal = _owned(member, token)
+        key_entry = (proposal.preview or {}).get('key_entry') if isinstance(proposal.preview, dict) else None
+        if (proposal.action != Action.ADD_MODEL.value or not isinstance(key_entry, dict)) and key_input is not None:
+            raise AdminCommandError(Failure.INVALID_ARGUMENTS, reason=Reason.UNKNOWN_FIELD)
+        if proposal.action != Action.SET_MODEL_STATUS.value or (
+                proposal.arguments.get('changes') or {}).get('enabled') is not True:
+            return None
+        pending = proposal.state == AdminProposal.State.PENDING and now < proposal.expires_at
+        if pending:
+            _check_typed(proposal, typed)
+            failure, _ = _confirmation_failure(member, proposal, now)
+        else:
+            failure = Failure.EXPIRED
+    if not pending or failure is not None:
+        return None
+    from .model_endpoints import proposed_target, validated_probe
+    from .models import ModelEndpoint
+    record = ModelEndpoint.objects.select_related('key').filter(
+        pk=proposal.arguments.get('target'), organization_id=member.organization_id, removed=False,
+    ).first()
+    if record is None:
+        return None
+    try:
+        target, probed = proposed_target(
+            member, previous=record, kind=record.kind, base_url=record.base_url, model=record.model,
+            use_key=record.key is not None,
+            model_key=record.key.named_key_id if record.key is not None else None,
+        )
+        result = validated_probe(member, target, replacing=True)
+    except ValidationError as error:
+        return {'error': error}
+    return {'probed': probed, 'result': result}
+
+
+def _validate_inline_key_input(member, proposal, key_input):
+    """Validate optional inline key input read-only before audit reservation."""
+    key_entry = (proposal.preview or {}).get('key_entry') if isinstance(proposal.preview, dict) else None
+    if proposal.action != Action.ADD_MODEL.value or not isinstance(key_entry, dict):
+        return None
     secret = (key_input.get('secret') or '') if isinstance(key_input, dict) else ''
     key_name = ((key_input.get('name') or '') if isinstance(key_input, dict) else '').strip()
-    created_key, probe_state = None, None
+    if not secret.strip():
+        if key_entry.get('required'):
+            raise KeyInputRefused('Enter an Anthropic API key below, or add one in Admin › Models first.')
+        return None
+    if not settings.MODEL_PROVIDER_KEYS_ENABLED:
+        raise KeyInputRefused('Model provider keys are not enabled.')
+    from workspaces.model_endpoint import endpoint_key_provider
+    from .model_provider_keys import _administrator, _label, _served, checked_key, key_name_checked
+    from .models import ModelKey
+    kind, base_url = _add_model_endpoint(proposal.arguments['changes'])
+    provider = endpoint_key_provider(kind, base_url)
+    chosen_name = key_name or key_entry['suggested_name']
     try:
-        with transaction.atomic():
-            member = _member(principal)
-            proposal = _owned(member, token)
-            key_entry = (proposal.preview or {}).get('key_entry') if isinstance(proposal.preview, dict) else None
-            if (proposal.action != Action.ADD_MODEL.value or not isinstance(key_entry, dict)) and key_input is not None:
-                raise AdminCommandError(Failure.INVALID_ARGUMENTS, reason=Reason.UNKNOWN_FIELD)
-            if proposal.action not in (Action.ADD_MODEL.value, Action.SET_MODEL_STATUS.value):
-                return None, None
-            pending = proposal.state == AdminProposal.State.PENDING and now < proposal.expires_at
-            if pending:
-                _check_typed(proposal, typed)
-                failure, _ = _confirmation_failure(member, proposal, now)
-            else:
-                failure = Failure.EXPIRED
-        if not pending or failure is not None:
-            return None, None
-        if proposal.action == Action.ADD_MODEL.value and isinstance(key_entry, dict):
-            if secret.strip():
-                if not settings.MODEL_PROVIDER_KEYS_ENABLED:
-                    raise KeyInputRefused('Model provider keys are not enabled.')
-                from workspaces.model_endpoint import endpoint_key_provider
-                from .model_provider_keys import register_key
-                kind, base_url = _add_model_endpoint(proposal.arguments['changes'])
-                provider = endpoint_key_provider(kind, base_url)
-                chosen_name = key_name or key_entry['suggested_name']
-                try:
-                    key_record = register_key(
-                        member, secret, provider_workspace=chosen_name, key_id=chosen_name,
-                        provider=provider, name=chosen_name,
-                    )
-                except ValidationError as error:
-                    raise KeyInputRefused(error.messages[0] if error.messages else 'Invalid API key.') from None
-                except (ProviderDenied, OSError):
-                    raise KeyInputRefused(
-                        "We couldn't finish saving the key. Try again in a minute, or add it in Admin › Models."
-                    ) from None
-                created_key = (str(key_record.named_key.pk), key_record.named_key.name)
-            elif key_entry.get('required'):
-                raise KeyInputRefused('Enter an Anthropic API key below, or add one in Admin › Models first.')
-        elif proposal.action == Action.SET_MODEL_STATUS.value and (
-                proposal.arguments.get('changes') or {}).get('enabled') is True:
-            from .model_endpoints import proposed_target, validated_probe
-            from .models import ModelEndpoint
-            record = ModelEndpoint.objects.select_related('key').filter(
-                pk=proposal.arguments.get('target'), organization_id=member.organization_id, removed=False,
-            ).first()
-            if record is not None:
-                try:
-                    target, probed = proposed_target(
-                        member, previous=record, kind=record.kind, base_url=record.base_url, model=record.model,
-                        use_key=record.key is not None,
-                        model_key=record.key.named_key_id if record.key is not None else None,
-                    )
-                    result = validated_probe(member, target, replacing=True)
-                except ValidationError as error:
-                    probe_state = {'error': error}
-                else:
-                    probe_state = {'probed': probed, 'result': result}
-        return created_key, probe_state
-    finally:
-        secret = ''
-        if isinstance(key_input, dict) and 'secret' in key_input:
-            key_input['secret'] = ''
+        _administrator(member)
+        _served(member.organization)
+        chosen_name = key_name_checked(chosen_name)
+        _label(chosen_name, 'Provider workspace')
+        _label(chosen_name, 'Key identifier')
+        checked_secret = checked_key(secret, provider)
+        if ModelKey.objects.filter(organization_id=member.organization_id).count() >= ModelKey.MAX_PER_COMPANY:
+            raise ValidationError(f'A company can hold at most {ModelKey.MAX_PER_COMPANY} model keys. Nothing was stored.')
+        if ModelKey.objects.filter(organization_id=member.organization_id, name=chosen_name).exists():
+            raise ValidationError('Another key already has that name. Choose a different name. Nothing was stored.')
+    except ValidationError as error:
+        raise KeyInputRefused(error.messages[0] if error.messages else 'Invalid API key.') from None
+    return {'provider': provider, 'name': chosen_name, 'secret': checked_secret}
+
+
+def _retire_created_inline_key(pending):
+    """Retire an inline custody handle after savepoint rollback.
+
+    Returns False if custody retirement itself failed or was uncertain."""
+    if not isinstance(pending, dict):
+        return True
+    key_record = pending.pop('created_key_record', None)
+    if key_record is None:
+        return True
+    from .model_provider_keys import custody, key_binding
+    try:
+        custody({'action': 'retire', 'handle': str(key_record.handle), 'binding': key_binding(key_record)})
+    except (ProviderDenied, OSError):
+        return False
+    return True
 
 
 def confirm(principal, token, *, now=None, login=None, typed=None, key_input=None):
@@ -1483,18 +1533,34 @@ def confirm(principal, token, *, now=None, login=None, typed=None, key_input=Non
     proposal; it is checked before the change and before the audit sink hears of it.
     """
     now = now or timezone.now()
-    created_key, probe_state = _prepare_model_confirmation(
-        principal, token, now=now, typed=typed, key_input=key_input,
-    )
-    _CONFIRM_STATE.pending = {'created_key': created_key, 'probe_state': probe_state}
+    pending = {'key_input': key_input, 'probe_state': None, 'created_key_record': None, 'committed': False}
+    _CONFIRM_STATE.pending = pending
     try:
-        return _confirm(principal, token, now=now, login=login, typed=typed)
-    except (ProviderDenied, OSError):
-        # Authority entry and completion can fail outside the apply savepoint.
-        # Completion can fail after SQL committed. Do not claim rollback,
-        # change the saved receipt, repeat the effect, or invent an audit fact.
-        raise AdminCommandError(Failure.UNKNOWN_OUTCOME) from None
+        try:
+            pending['probe_state'] = _prepare_model_probe(
+                principal, token, now=now, typed=typed, key_input=key_input,
+            )
+        except (ProviderDenied, OSError):
+            raise AdminCommandError(Failure.UNAVAILABLE) from None
+        try:
+            return _confirm(principal, token, now=now, login=login, typed=typed)
+        except (ProviderDenied, OSError):
+            # Authority entry and completion can fail outside the apply savepoint.
+            # Completion can fail after SQL committed. Do not claim rollback,
+            # change the saved receipt, repeat the effect, or invent an audit fact.
+            if not pending['committed']:
+                _retire_created_inline_key(pending)
+            raise AdminCommandError(Failure.UNKNOWN_OUTCOME) from None
+        except BaseException:
+            if not pending['committed'] and not _retire_created_inline_key(pending):
+                raise AdminCommandError(Failure.UNKNOWN_OUTCOME) from None
+            raise
     finally:
+        key_spec = pending.pop('key_spec', None)
+        if isinstance(key_spec, dict) and 'secret' in key_spec:
+            key_spec['secret'] = ''
+        if isinstance(key_input, dict) and 'secret' in key_input:
+            key_input['secret'] = ''
         _CONFIRM_STATE.pending = None
 
 
@@ -1506,44 +1572,76 @@ def _confirm(principal, token, *, now=None, login=None, typed=None):
     composer = audit_sink.records()
     if type(token) is not str or not 20 <= len(token) <= 256:
         raise AdminCommandError(Failure.NOT_FOUND)
-    with transaction.atomic():
-        member = _member(principal, lock=True)
-        proposal = _owned(member, token, lock=True)
-        if proposal.state != AdminProposal.State.PENDING:
-            return _receipt(proposal, now), []
-        if now >= proposal.expires_at:
-            _decide(proposal, AdminProposal.State.EXPIRED, {'failure': Failure.EXPIRED.value}, now)
-            return _receipt(proposal, now), []
-        _check_typed(proposal, typed)
-        failure, detail = _confirmation_failure(member, proposal, now)
-        if failure is not None:
-            _refused(proposal, failure, detail, now)
-            return _receipt(proposal, now), []
-        record = _proposal_audit_record(member, proposal, uuid4().hex, composer)
-        try:
-            with transaction.atomic():
-                # The audit sink hears of the change before the effect; a refusal leaves nothing changed.
-                audit_sink.emit({**record, 'outcome': 'reserved'}, required=True)
-                outcome, issued = _apply(member, proposal, now, login)
-                _decide(proposal, AdminProposal.State.APPLIED, outcome, now)
-        except audit_sink.AuditUnavailable:
-            raise AdminCommandError(Failure.AUDIT_UNAVAILABLE) from None
-        except ValidationError as error:
-            audit_sink.emit({**record, 'outcome': 'refused'})
-            detail = error.messages[0] if error.messages else None
-            _refused(proposal, Failure.INVALID_ARGUMENTS, detail, now)
-            return _receipt(proposal, now), []
-        except AdminCommandError as error:
-            # A lost host reply can leave an external cancellation uncertain.
-            audit_sink.emit({**record, 'outcome': 'unknown' if error.code is Failure.UNKNOWN_OUTCOME else 'refused'})
-            _refused(proposal, error.code, error.detail, now)
-            return _receipt(proposal, now), []
-        except Exception:
-            # Any other failure rolled the effect back; record that, and leave the proposal to retry.
-            audit_sink.emit({**record, 'outcome': 'failed'})
-            raise AdminCommandError(Failure.UNAVAILABLE) from None
-        transaction.on_commit(lambda: audit_sink.emit({**record, 'outcome': 'succeeded'}))
-        return _receipt(proposal, now), issued
+    pending = getattr(_CONFIRM_STATE, 'pending', None)
+    key_input = pending.get('key_input') if isinstance(pending, dict) else None
+    try:
+        with transaction.atomic():
+            member = _member(principal, lock=True)
+            proposal = _owned(member, token, lock=True)
+            key_entry = (proposal.preview or {}).get('key_entry') if isinstance(proposal.preview, dict) else None
+            if (proposal.action != Action.ADD_MODEL.value or not isinstance(key_entry, dict)) and key_input is not None:
+                raise AdminCommandError(Failure.INVALID_ARGUMENTS, reason=Reason.UNKNOWN_FIELD)
+            if proposal.action != Action.SET_MODEL_STATUS.value and isinstance(pending, dict):
+                pending.pop('probe_state', None)
+            if proposal.state != AdminProposal.State.PENDING:
+                return _receipt(proposal, now), []
+            if now >= proposal.expires_at:
+                _decide(proposal, AdminProposal.State.EXPIRED, {'failure': Failure.EXPIRED.value}, now)
+                return _receipt(proposal, now), []
+            _check_typed(proposal, typed)
+            failure, detail = _confirmation_failure(member, proposal, now)
+            if failure is not None:
+                _refused(proposal, failure, detail, now)
+                return _receipt(proposal, now), []
+            key_spec = _validate_inline_key_input(member, proposal, key_input)
+            if isinstance(pending, dict):
+                pending['key_spec'] = key_spec
+            record = _proposal_audit_record(member, proposal, uuid4().hex, composer)
+            try:
+                with transaction.atomic():
+                    # The audit sink hears of the change before the effect; a refusal leaves nothing changed.
+                    audit_sink.emit({**record, 'outcome': 'reserved'}, required=True)
+                    outcome, issued = _apply(member, proposal, now, login)
+                    _decide(proposal, AdminProposal.State.APPLIED, outcome, now)
+            except audit_sink.AuditUnavailable:
+                raise AdminCommandError(Failure.AUDIT_UNAVAILABLE) from None
+            except KeyInputRefused:
+                audit_sink.emit({**record, 'outcome': 'failed'})
+                raise
+            except ValidationError as error:
+                if not _retire_created_inline_key(pending):
+                    audit_sink.emit({**record, 'outcome': 'unknown'})
+                    _refused(proposal, Failure.UNKNOWN_OUTCOME, None, now)
+                    return _receipt(proposal, now), []
+                audit_sink.emit({**record, 'outcome': 'refused'})
+                detail = error.messages[0] if error.messages else None
+                _refused(proposal, Failure.INVALID_ARGUMENTS, detail, now)
+                return _receipt(proposal, now), []
+            except AdminCommandError as error:
+                if not _retire_created_inline_key(pending):
+                    audit_sink.emit({**record, 'outcome': 'unknown'})
+                    _refused(proposal, Failure.UNKNOWN_OUTCOME, None, now)
+                    return _receipt(proposal, now), []
+                # A lost host reply can leave an external cancellation uncertain.
+                audit_sink.emit({**record, 'outcome': 'unknown' if error.code is Failure.UNKNOWN_OUTCOME else 'refused'})
+                _refused(proposal, error.code, error.detail, now)
+                return _receipt(proposal, now), []
+            except Exception:
+                if not _retire_created_inline_key(pending):
+                    audit_sink.emit({**record, 'outcome': 'unknown'})
+                    _refused(proposal, Failure.UNKNOWN_OUTCOME, None, now)
+                    return _receipt(proposal, now), []
+                # Any other failure rolled the effect back; record that, and leave the proposal to retry.
+                audit_sink.emit({**record, 'outcome': 'failed'})
+                raise AdminCommandError(Failure.UNAVAILABLE) from None
+            if isinstance(pending, dict):
+                transaction.on_commit(lambda: pending.__setitem__('committed', True))
+            transaction.on_commit(lambda: audit_sink.emit({**record, 'outcome': 'succeeded'}))
+            return _receipt(proposal, now), issued
+    except BaseException:
+        if isinstance(pending, dict) and not pending.get('committed') and not _retire_created_inline_key(pending):
+            raise AdminCommandError(Failure.UNKNOWN_OUTCOME) from None
+        raise
 
 
 def _no_price_text():
