@@ -3419,6 +3419,7 @@ test('the model picker, Edit bot and the composer line name each model', async (
   await expect(pill).toHaveText('Qwen');
   await pill.click();
   await expect(picker.getByRole('option', {name: 'Qwen · qwen', exact: true})).toBeVisible();
+  await expect(picker.getByRole('option', {name: /Sonnet · claude-sonnet-5 \(default\)/}).locator('.promptbar-model-row-name')).toHaveAttribute('title', / \(default\)$/);
   const promptBodies = picker.locator('.promptbar-model-row-body');
   const promptCount = await promptBodies.count();
   expect(promptCount).toBe(4);
