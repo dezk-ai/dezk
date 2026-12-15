@@ -3446,9 +3446,10 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             with self.assertRaisesRegex(ProviderDenied, 'Steering pending'):
                 self.model.finish(grant, 'completed')
             self.assertEqual(len(self.model.close_steering(grant)), 2)
-            with self.assertRaisesRegex(ProviderDenied, 'Turn already ended'):
+            with self.assertRaisesRegex(ProviderDenied, 'Turn already ended') as closed:
                 self.user('steer', conversation=self.context['conversation'],
                           message=self.context['message'], request=str(uuid4()), text='Too late after close')
+            self.assertEqual(closed.exception.diagnostic['code'], 'turn-ended')
             # The finish names what the content service acknowledged to this session.
             service = self.services['content']
             with watch.object(service, 'handle', side_effect=service.handle) as handled:
@@ -3456,9 +3457,12 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         sent = [call.args[0] for call in handled.call_args_list if call.args[0].get('action') == 'finish']
         self.assertEqual([request.get('acknowledged') for request in sent], [{'records': 3, 'pieces': 1}])
         self.assertEqual([request.get('steering_seen') for request in sent], [2])
-        with self.assertRaisesRegex(ProviderDenied, 'Turn already ended'):
+        with self.assertRaisesRegex(ProviderDenied, 'Turn already ended') as late:
             self.user('steer', conversation=self.context['conversation'],
                       message=self.context['message'], request=str(uuid4()), text='Too late')
+        # The service RPC sends this closed code and not the text; the chat edge answers steered=False on it (#1798).
+        from .denials import from_exception
+        self.assertEqual(from_exception(late.exception)['code'], 'turn-ended')
         history = self.user('history', conversation=self.context['conversation'])
         self.assertEqual(history[0]['steering'], [
             {'sequence': 0, 'text': 'Focus on PostgreSQL.', 'spoken': True},
