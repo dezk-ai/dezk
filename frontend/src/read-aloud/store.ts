@@ -45,6 +45,7 @@ export const readAloudState = {
   /* The replies seen running in the open conversation. */
   running: new Set<string>(),
   suppressedRuns: new Set<string>(),
+  steeringCounts: new Map<string, number>(),
   streams: new Map<string, StreamReply>(),
   followed: '',
 };

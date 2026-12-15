@@ -230,10 +230,69 @@ export function forgetRunningReplies() {
   if (readAloudState.activeStream) cancelSpeech();
   readAloudState.running.clear();
   readAloudState.suppressedRuns.clear();
+  readAloudState.steeringCounts.clear();
   readAloudState.streams.clear();
   readAloudState.followed = '';
   readAloudState.queue = [];
   readAloudState.latestReply = null;
+}
+
+function isRunningTurn(turn: SpokenTurn): boolean {
+  return RUNNING_STATES.includes(turn.state || '') && turn.outcome === 'incomplete';
+}
+
+function syncStreamEntry(conversation: string, turn: SpokenTurn): StreamReply {
+  const aside = turn.set_aside && turn.set_aside <= turn.chunks.length ? turn.set_aside : 0;
+  const markdown = turn.chunks.slice(aside).join('');
+  const toolRunning = hasRunningTool(turn);
+  let entry = readAloudState.streams.get(turn.message);
+  if (!entry) {
+    entry = {key: turn.message, conversation, markdown, aside, final: false, toolRunning, nextPart: 0, suppressed: false};
+    readAloudState.streams.set(turn.message, entry);
+  } else {
+    if (aside !== entry.aside) {
+      if (readAloudState.activeStream === entry) cancelSpeech();
+      entry.nextPart = 0;
+    }
+    entry.markdown = markdown;
+    entry.aside = aside;
+    entry.toolRunning = toolRunning;
+  }
+  return entry;
+}
+
+function unSuppressOnSteer(message: string, steerCount: number) {
+  const prevSteers = readAloudState.steeringCounts.get(message) ?? 0;
+  if (steerCount <= prevSteers) return;
+  readAloudState.steeringCounts.set(message, steerCount);
+  const wasSuppressed = readAloudState.suppressedRuns.delete(message);
+  const existing = readAloudState.streams.get(message);
+  if (existing && (existing.suppressed || wasSuppressed)) {
+    existing.suppressed = false;
+    existing.nextPart = Math.max(existing.nextPart, streamParts(existing).length);
+  }
+}
+
+/* Re-arm read-aloud for a suppressed running turn when the member steers it, skipping pre-steer settled parts. */
+export function resumeSteeredReply(conversation: string, message: string | undefined, turns: SpokenTurn[], sequence?: number) {
+  if (conversation !== readAloudState.followed) return;
+  const targets = turns.filter(turn => isRunningTurn(turn) && (!message || turn.message === message));
+  for (const turn of targets) {
+    const prev = readAloudState.steeringCounts.get(turn.message) ?? (turn.steering?.length ?? 0);
+    const ackCount = typeof sequence === 'number' && sequence >= 0 ? sequence + 1 : undefined;
+    if (ackCount !== undefined && ackCount <= prev) continue;
+    const nextCount = ackCount !== undefined
+      ? Math.max(turn.steering?.length ?? 0, ackCount)
+      : Math.max(prev + 1, turn.steering?.length ?? 0);
+    readAloudState.running.add(turn.message);
+    readAloudState.steeringCounts.set(turn.message, nextCount);
+    const wasSuppressed = readAloudState.suppressedRuns.delete(turn.message);
+    const existing = readAloudState.streams.get(turn.message);
+    if (!autoRead() || !(wasSuppressed || existing?.suppressed)) continue;
+    const entry = syncStreamEntry(conversation, turn);
+    entry.suppressed = false;
+    entry.nextPart = Math.max(entry.nextPart, streamParts(entry).length);
+  }
 }
 
 /* Speaks each reply as settled sentences stream in while its conversation is open, and flushes any remaining words
@@ -241,30 +300,22 @@ export function forgetRunningReplies() {
 export function followTurns(conversation: string, turns: SpokenTurn[]) {
   if (conversation !== readAloudState.followed) {
     if (readAloudState.activeStream && readAloudState.activeStream.conversation !== conversation) cancelSpeech();
-    readAloudState.running.clear(); readAloudState.suppressedRuns.clear(); readAloudState.streams.clear();
+    readAloudState.running.clear(); readAloudState.suppressedRuns.clear(); readAloudState.steeringCounts.clear();
+    readAloudState.streams.clear();
     readAloudState.queue = []; readAloudState.latestReply = null; readAloudState.followed = conversation;
   }
   let newest: Reply | null = null;
   for (const turn of turns) {
-    if (RUNNING_STATES.includes(turn.state || '') && turn.outcome === 'incomplete') {
+    if (isRunningTurn(turn)) {
+      const steerCount = turn.steering?.length ?? 0;
+      const seen = readAloudState.running.has(turn.message);
       readAloudState.running.add(turn.message);
-      if (readAloudState.suppressedRuns.has(turn.message) || !autoRead()) continue;
-      const aside = turn.set_aside && turn.set_aside <= turn.chunks.length ? turn.set_aside : 0;
-      const markdown = turn.chunks.slice(aside).join('');
-      const toolRunning = hasRunningTool(turn);
-      let entry = readAloudState.streams.get(turn.message);
-      if (!entry) {
-        entry = {key: turn.message, conversation, markdown, aside, final: false, toolRunning, nextPart: 0, suppressed: false};
-        readAloudState.streams.set(turn.message, entry);
-      } else {
-        if (aside !== entry.aside) {
-          if (readAloudState.activeStream === entry) cancelSpeech();
-          entry.nextPart = 0;
-        }
-        entry.markdown = markdown;
-        entry.aside = aside;
-        entry.toolRunning = toolRunning;
-      }
+      if (!seen) readAloudState.steeringCounts.set(turn.message, steerCount);
+      else unSuppressOnSteer(turn.message, steerCount);
+      if (!autoRead()) continue;
+      const suppressedRun = readAloudState.suppressedRuns.has(turn.message);
+      const entry = syncStreamEntry(conversation, turn);
+      if (suppressedRun) { entry.suppressed = true; continue; }
       if (entry.suppressed) continue;
       const ready = streamParts(entry).length;
       if (readAloudState.activeStream === entry) {
@@ -278,6 +329,9 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
     const completedText = replyText(turn);
     if (completedText && speechText(completedText)) newest = {text: completedText, key: turn.message, conversation};
     if (!readAloudState.running.delete(turn.message)) continue;
+    const steerCount = turn.steering?.length ?? 0;
+    unSuppressOnSteer(turn.message, steerCount);
+    readAloudState.steeringCounts.delete(turn.message);
     const entry = readAloudState.streams.get(turn.message);
     if (readAloudState.suppressedRuns.delete(turn.message) || entry?.suppressed) {
       readAloudState.streams.delete(turn.message);
