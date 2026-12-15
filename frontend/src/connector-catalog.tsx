@@ -161,12 +161,13 @@ function Editor({initial, editing, data, csrf, close, submit, busy, focusAccess=
       <details><summary>Advanced connection settings</summary>
         <label htmlFor="connector-addresses">Pinned addresses (comma-separated)</label><input id="connector-addresses" name="addresses" maxLength={640} defaultValue={initial.addresses}/>
         <label htmlFor="connector-ca">Trust store</label><select id="connector-ca" name="ca" defaultValue={initial.ca}>{data.trust_stores.map(store => <option key={store.value} value={store.value}>{store.label} — {store.description}</option>)}</select>
-        {initial.kind === 'mcp' && (privateOffered ? <>
+        {initial.kind === 'mcp' && (privateOffered || initial.allow_private ? <>
           <label className="check"><input type="checkbox" name="allow_private" checked={privateServer} onChange={event => setPrivateServer(event.currentTarget.checked)}/> Server on a private company address</label>
-          <p className="muted small">Pin the server's private addresses above and select this option to use them. Loopback and link-local addresses cannot be used.
-            {routed ? routed.privateHelp : ' You can use HTTP for this private server. With HTTP, credentials and results travel unencrypted on that network. Otherwise, use a public HTTPS origin.'}</p>
+          <p className="muted small">{privateOffered
+            ? <>Pin the server's private addresses above and select this option to use them. Loopback and link-local addresses cannot be used.{routed ? routed.privateHelp : ' You can use HTTP for this private server. With HTTP, credentials and results travel unencrypted on that network. Otherwise, use a public HTTPS origin.'}</>
+            : 'Use a public HTTPS origin. Servers on private addresses are not available on this deployment for the selected connection path. Uncheck this option and clear pinned private addresses to switch to a public HTTPS origin.'}</p>
         </> : <>
-          <input type="hidden" name="allow_private" value={privateServer ? 'on' : ''}/>
+          <input type="hidden" name="allow_private" value=""/>
           <p className="muted small">Use a public HTTPS origin. Servers on private addresses are not available on this deployment for the selected connection path.</p>
         </>)}
       </details>
