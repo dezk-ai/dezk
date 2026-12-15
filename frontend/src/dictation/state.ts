@@ -28,6 +28,7 @@ export const SUSTAIN_SNR_RATIO = 1.6;
 export const SUSTAIN_SNR_MARGIN = 0.008;
 export const MAX_NOISE_FLOOR = 0.12;
 export const MIN_VOICED_POLLS = 2;
+export const FLOOR_WINDOW_POLLS = 20;
 
 export const dictationState = {
   enabled: false,
@@ -35,6 +36,7 @@ export const dictationState = {
   mode: false,
   wakeActive: false,
   ended: '',
+  ambientFloor: 0,
   activeWakeSession: null as WakeSession | null,
   activeEnrollSession: null as WakeEnrollSession | null,
   enrollStatus: '',
@@ -172,6 +174,7 @@ export function setVoiceMode(on: boolean, why = '') {
   dictationState.mode = on;
   if (on && dictationState.wakeActive) dictationState.wakeActive = false;
   dictationState.ended = on ? '' : why;
+  if (!on) dictationState.ambientFloor = 0;
   if (!dictationState.mode && !dictationState.wakeActive) closeVoiceCue();
   setModeReading(dictationState.mode || dictationState.wakeActive);
   notify();
