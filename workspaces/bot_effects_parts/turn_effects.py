@@ -67,6 +67,7 @@ def _parse_finish_options(request):
     be = _be()
     opts = {
         'clarification': False,
+        'clarification_questions': None,
         'stopped': None,
         'set_aside': None,
         'restarted': False,
@@ -83,6 +84,12 @@ def _parse_finish_options(request):
             raise be.ProviderDenied('Invalid agent content operation.')
         opts['clarification'] = True
         request = {k: v for k, v in request.items() if k != 'clarification'}
+    if 'clarification_questions' in request:
+        if not opts['clarification'] or request.get('outcome') != 'completed':
+            raise be.ProviderDenied('Invalid agent content operation.')
+        from ..hermes_clarification import validate_clarification_questions
+        opts['clarification_questions'] = validate_clarification_questions(request['clarification_questions'])
+        request = {k: v for k, v in request.items() if k != 'clarification_questions'}
     if 'stopped' in request:
         if request['stopped'] not in ('time', 'rounds', 'repeats', 'corrections'):
             raise be.ProviderDenied('Invalid agent content operation.')
@@ -161,6 +168,7 @@ def _parse_effect_request(request):
     else:
         opts = {
             'clarification': False,
+            'clarification_questions': None,
             'stopped': None,
             'set_aside': None,
             'restarted': False,
@@ -763,7 +771,10 @@ class TurnEffectsMixin:
                 outcome=request['outcome'], **correction),
             effect=lambda: (store.finish(
                 owner['subject'], conversation, message, request['outcome'],
-                clarification=opts['clarification'], stopped=opts['stopped'], set_aside=opts['set_aside'],
+                clarification=opts['clarification'],
+                **({'clarification_questions': opts['clarification_questions']}
+                   if opts['clarification_questions'] is not None else {}),
+                stopped=opts['stopped'], set_aside=opts['set_aside'],
                 **({'restarted': True} if opts['restarted'] else {}),
                 **({'working': opts['working']} if opts['working'] else {}),
                 **({'failure': opts['failure']} if opts['failure'] else {}),

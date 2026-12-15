@@ -74,7 +74,11 @@ from .shown_files import FILE_SHOW as FILE_SHOW, FILE_SHOW_GUIDANCE as FILE_SHOW
 from .web_search_contract import (ASSISTANT_WEB_SEARCH_GUIDANCE as ASSISTANT_WEB_SEARCH_GUIDANCE,
                                   NEWS_WITHOUT_SEARCH as NEWS_WITHOUT_SEARCH,
                                   WEB_SEARCH_GUIDANCE as WEB_SEARCH_GUIDANCE)
-from .hermes_clarification import RESEND as _CLARIFY_RESEND, render_clarification as render_clarification
+from .hermes_clarification import (
+    RESEND as _CLARIFY_RESEND,
+    normalize_clarification as normalize_clarification,
+    render_clarification as render_clarification,
+)
 from .tool_provenance import (BROWSER_TOOL_NAMES as BROWSER_TOOL_NAMES,
                               browser_page_result as browser_page_result,
                               personal_connector_call_operation as personal_connector_call_operation)

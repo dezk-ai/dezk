@@ -1868,8 +1868,10 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         # ADR 0097: the notifier reads the clarification, not a second finished turn.
         start = self.store.alert_rows(None)['latest']
         asked = self.submit('book me with Alex')
+        questions = [{'question': 'Which Alex?', 'choices': ['Alex Chen', 'Alex Rivera'], 'multi_select': False}]
         self.store.append(self.subject, self.conversation, asked, 0, 'Which Alex?')
-        self.store.finish(self.subject, self.conversation, asked, 'completed', clarification=True)
+        self.store.finish(self.subject, self.conversation, asked, 'completed', clarification=True,
+                          clarification_questions=questions)
         answered = self.submit('what time is it')
         self.store.append(self.subject, self.conversation, answered, 0, 'Noon.')
         self.store.finish(self.subject, self.conversation, answered, 'completed')
@@ -1877,8 +1879,17 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         self.assertEqual([(row['outcome'], row['conversation']) for row in rows],
                          [('clarification', self.conversation), ('completed', self.conversation)])
         self.assertEqual(rows[0]['text'], 'Which Alex?')
-        with self.assertRaises(ProviderDenied):
-            self.store.finish(self.subject, self.conversation, self.submit('x'), 'failed', clarification=True)
+        turns = self.store.history(self.subject, self.conversation)[-2:]
+        self.assertEqual([turn.get('clarification') for turn in turns], [questions, None])
+        page_turns = self.store.history_page(self.subject, self.conversation, before=None, limit=2)['turns']
+        self.assertEqual([turn.get('clarification') for turn in page_turns], [questions, None])
+        bare = self.store.history(self.subject, self.conversation, include_details=False)[-2:]
+        self.assertEqual([turn.get('clarification') for turn in bare], [None, None])
+        for bad in ({'outcome': 'failed', 'clarification': True},
+                    {'outcome': 'completed', 'clarification': False, 'clarification_questions': questions},
+                    {'outcome': 'completed', 'clarification': True, 'clarification_questions': []}):
+            with self.subTest(bad=bad), self.assertRaises(ProviderDenied):
+                self.store.finish(self.subject, self.conversation, self.submit('x'), **bad)
 
     def test_a_final_round_answer_is_shown_stopped_with_its_reason(self):
         # ADR 0131: the reason rides beside the terminal, which keeps its shape.

@@ -2473,16 +2473,23 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         # ADR 0097: the content service records that the turn asked a question.
         grant = self.model.authorize(self.model)
         self.model.append(grant, 0, 'Which Alex?')
-        with self.assertRaises(ProviderDenied):
-            self.model.content(grant, 'finish', outcome='completed', clarification='yes')
+        questions = [{'question': 'Which Alex?', 'choices': ['Alex Chen', 'Alex Rivera'], 'multi_select': False}]
+        for bad in ({'clarification': 'yes'},
+                    {'clarification_questions': questions},
+                    {'clarification': True, 'clarification_questions': [{'question': 'Q?', 'choices': [],
+                                                                         'multi_select': True}]}):
+            with self.subTest(bad=bad), self.assertRaises(ProviderDenied):
+                self.model.content(grant, 'finish', outcome='completed', **bad)
         original, seen = ConversationStore.finish, []
         def finish(store, *args, **kwargs):
-            seen.append(kwargs.get('clarification'))
+            seen.append((kwargs.get('clarification'), kwargs.get('clarification_questions')))
             return original(store, *args, **kwargs)
         with patch.object(ConversationStore, 'finish', finish):
-            self.model.finish(grant, 'completed', clarification=True)
-        self.assertEqual(seen, [True])
-        self.assertEqual(self.user('history', conversation=self.context['conversation'])[0]['outcome'], 'completed')
+            self.model.finish(grant, 'completed', clarification=True, clarification_questions=questions)
+        self.assertEqual(seen, [(True, questions)])
+        stored = self.user('history', conversation=self.context['conversation'])[0]
+        self.assertEqual(stored['outcome'], 'completed')
+        self.assertEqual(stored['clarification'], questions)
 
     def test_a_stopped_finish_reaches_the_store_only_as_time_or_rounds(self):
         # ADR 0131: the content service records why a final-round answer stopped.

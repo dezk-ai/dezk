@@ -7098,6 +7098,61 @@ test('a model service error offers Retry and one Details with its support code',
   await expect(page.locator('.chat-failure-code code')).toHaveText('model-service-error');
   await page.getByRole('button', {name: 'Retry'}).click();
   await expect.poll(() => page.evaluate(() => (window as any).sent)).toEqual([await page.evaluate(() => (window as any).turns[0].text), ['file-1']]);
+  // A latest clarifying turn with choices renders an interactive card and hides duplicate bulleted Markdown,
+  // then reverts to static Markdown once a follow-up turn arrives.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.sent = [];
+    w.view.update('one', [{
+      ...w.turns[0], message: '00000000-0000-4000-8000-000000000002', cursor: 2, outcome: 'completed', state: 'completed',
+      chunks: ['I checked your contacts.\n\nWhich Alex?\n\n- Alex Chen *(recommended)*\n\n- Alex Rivera\n\nReply with one choice, or type another answer.'],
+      clarification: [{question: 'Which Alex?', choices: ['Alex Chen', 'Alex Rivera'], multi_select: false}],
+    }], false);
+  });
+  await expect(page.locator('.clarify-card')).toHaveCount(1);
+  await expect(page.locator('.chat-answer')).toHaveText('I checked your contacts.');
+  await expect(page.locator('.clarify-recommended')).toHaveText('Recommended');
+  const sendAnswer = page.getByRole('button', {name: 'Send answer'});
+  await expect(sendAnswer).toBeDisabled();
+  await page.locator('.clarify-option', {hasText: 'Alex Chen'}).click();
+  await expect(sendAnswer).toBeEnabled();
+  await sendAnswer.click();
+  await expect.poll(() => page.evaluate(() => (window as any).sent)).toEqual(['Alex Chen', undefined]);
+  // Multi-question with multi_select, "Other" custom input, and free-text question.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.sent = [];
+    w.view.update('one', [{
+      ...w.turns[0], message: '00000000-0000-4000-8000-000000000003', cursor: 3, outcome: 'completed', state: 'completed',
+      chunks: ['1. Where should I post?\n\n- Slack *(recommended)*\n\n- Email\n\nReply with one or more choices, or type another answer.\n\n2. Any extra note?'],
+      clarification: [
+        {question: 'Where should I post?', choices: ['Slack', 'Email'], multi_select: true},
+        {question: 'Any extra note?', choices: [], multi_select: false},
+      ],
+    }], false);
+  });
+  const sendAnswers = page.getByRole('button', {name: 'Send answers'});
+  await expect(sendAnswers).toBeDisabled();
+  await page.locator('.clarify-option', {hasText: 'Slack'}).click();
+  await page.locator('.clarify-other-toggle').click();
+  await page.getByLabel('Other answer for Where should I post?').fill('Jira');
+  await page.getByLabel('Any extra note?').fill('Keep it brief');
+  await sendAnswers.click();
+  await expect.poll(() => page.evaluate(() => (window as any).sent)).toEqual(['1. Slack, Jira\n2. Keep it brief', undefined]);
+  // Historical clarifying turn renders static Markdown only once a follow-up turn exists.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.view.update('one', [
+      {
+        ...w.turns[0], message: '00000000-0000-4000-8000-000000000002', cursor: 2, outcome: 'completed', state: 'completed',
+        chunks: ['Which Alex?\n\n- Alex Chen *(recommended)*\n\n- Alex Rivera\n\nReply with one choice, or type another answer.'],
+        clarification: [{question: 'Which Alex?', choices: ['Alex Chen', 'Alex Rivera'], multi_select: false}],
+      },
+      {...w.turns[0], message: '00000000-0000-4000-8000-000000000004', cursor: 4, text: 'Alex Chen', outcome: 'completed', state: 'completed', chunks: ['Booked with Alex Chen.']},
+    ], false);
+  });
+  await expect(page.locator('.clarify-card')).toHaveCount(0);
+  await expect(page.locator('.chat-answer').first()).toContainText('Alex Chen');
 });
 
 test('a failed read names its service and links to Connections instead of the not-grounded banner', async ({page}) => {

@@ -651,6 +651,25 @@ code{font-family:var(--mono);font-size:0.75rem;background:var(--surface);padding
 .app-approval-card .security-code{display:block;margin:8px 0 0;padding:8px 10px;font-size:0.75rem;overflow-wrap:anywhere;user-select:all}
 .app-approval-card.compact{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px}
 .app-approval-card.compact .app-actions{margin-top:0}
+/* Interactive multiple-choice clarification card on the latest clarifying turn. */
+.clarify-card{margin:8px 0 4px;padding:12px 14px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:0;background:var(--bubble);max-width:640px}
+.clarify-form{display:grid;gap:12px}
+.clarify-question{margin:0;padding:0;border:0;min-width:0}
+.clarify-legend{padding:0;margin:0 0 6px;font-weight:600;line-height:1.45}
+.clarify-hint{margin:-2px 0 6px}
+.clarify-options{display:grid;gap:6px}
+.clarify-option{display:flex;align-items:center;gap:8px;margin:0;padding:8px 10px;border:1px solid var(--line);background:var(--surface);color:var(--text);cursor:pointer;line-height:1.4}
+.clarify-option:hover{background:var(--surface-hover)}
+.clarify-option.selected,.clarify-option-other.selected .clarify-other-toggle{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
+.clarify-option input[type=radio],.clarify-option input[type=checkbox]{width:auto;margin:0;flex:none;accent-color:var(--accent)}
+.clarify-option-label{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.clarify-recommended{flex:none;padding:1px 6px;border:1px solid var(--accent);color:var(--accent);font-size:0.6875rem;font-weight:600;letter-spacing:.02em}
+.clarify-option-other{display:grid;gap:6px}
+.clarify-other-input,.clarify-text-input{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line);border-radius:0;background:var(--bg);color:var(--text);font:inherit}
+.clarify-other-input:focus,.clarify-text-input:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.clarify-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.clarify-actions button{margin:0;height:32px;padding:0 14px;font-size:0.875rem}
+.clarify-error{color:var(--danger);font-size:0.8125rem}
 /* ADR 0141: attached files on the composer and on a message. */
 .composer-attachments,.chat-attachments{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:4px 0;padding:0;width:100%}
 /* Attached files take their own row above the composer's controls; in the
