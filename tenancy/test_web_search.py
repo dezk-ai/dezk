@@ -349,6 +349,7 @@ class WebSearchTests(_WebSearchFixture, TestCase):
         self.assertIn('dashboard.exa.ai', exa['help'])
         parallel = next(item for item in state['providers'] if item['name'] == 'parallel')
         self.assertIn("Parallel's terms let it use the queries and the results to train", parallel['notice'])
+        self.assertIn('If your agents read such data, choose another provider.', parallel['notice'])
         with self.assertRaisesRegex(ValidationError, 'Add an API key'):
             web_search.save_settings(self.admin, enabled=True, audience='everyone', daily_cap=40, provider='exa')
         before = web_search.entry(self.company.pk).updated_at

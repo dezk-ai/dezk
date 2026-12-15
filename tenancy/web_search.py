@@ -64,7 +64,8 @@ UNAVAILABLE = (
 # Parallel Customer Terms section 4(b) let it train its models on inputs and outputs.
 TERMS = {
     'exa': " Exa's terms let it use the queries to improve its services.",
-    'parallel': " Parallel's terms let it use the queries and the results to train its models.",
+    'parallel': (" Parallel's terms let it use the queries and the results to train its models. A query can contain "
+                 "words from mail and files that agents read. If your agents read such data, choose another provider."),
 }
 
 
