@@ -132,6 +132,7 @@ export function useWakeMonitor(params: {
         setWakeProgress(null);
         setWakeSuspended(false);
         refs.listening.current = false;
+        stopReading(false);
         holdReading(false);
         actions.setState({phase: 'idle'});
         refs.skipInitialArm.current = true;

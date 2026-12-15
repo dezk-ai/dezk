@@ -111,8 +111,14 @@ export function playProviderGreeting(
   const read = window.platformSpeechRead, element = audioElement();
   const voiceOverride = providerVoiceOverride();
   const cacheKey = voiceOverride || readAloudState.companyVoiceName || 'default';
+  let finished = false;
   const finish = (failure?: string) => {
-    if (readAloudState.generation !== mine) return;
+    if (finished || readAloudState.generation !== mine) return;
+    finished = true;
+    if (element) {
+      element.onended = null;
+      element.onerror = null;
+    }
     if (failure) readAloudState.problem = {key: 'wake-greeting', text: failure};
     fetching = null; readAloudState.speaking = null; readAloudState.automatic = null; changed();
     onDone(true);

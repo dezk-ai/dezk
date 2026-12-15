@@ -181,7 +181,7 @@ export function speakWakeGreeting(): boolean {
     readAloudState.automatic = null;
     changed();
     playProviderGreeting(mine, afterPlayback);
-    return true;
+    return readAloudState.speaking === 'wake-greeting';
   }
   playBrowserReply({text: WAKE_GREETING_TEXT, key: 'wake-greeting', conversation: ''}, true, afterPlayback);
   return readAloudState.speaking === 'wake-greeting';
