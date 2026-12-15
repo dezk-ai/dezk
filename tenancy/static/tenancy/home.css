@@ -752,6 +752,7 @@ body:is(.assistant-open) #status-pills{display:none}
 .admin-proposal-review .proposal-change h2{font-size:0.8125rem}
 .admin-proposal-buttons{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}.admin-proposal-buttons button{margin:0;width:auto}
 .proposal-typed-label{display:grid;gap:6px;margin:.6rem 0 0;font-size:0.8125rem}.proposal-typed-label input{max-width:320px;padding:8px 10px;background:var(--bg);border:1px solid var(--muted)}.proposal-typed-label input:focus{border-color:var(--accent);outline:none}.proposal-typed-warning{color:var(--danger)}
+.proposal-key-entry{display:grid;gap:8px;margin:.6rem 0 0}.proposal-key-entry label{display:grid;gap:4px;font-size:0.8125rem}.proposal-key-entry input{width:100%;max-width:360px;box-sizing:border-box;padding:8px 10px;background:var(--bg);border:1px solid var(--muted);color:var(--text)}.proposal-key-entry input:focus{border-color:var(--accent);outline:none}.proposal-key-entry p{margin:0}
 /* ADR 0155 review page: labelled changes with room for exact values. */
 .proposal-page{max-width:720px}
 /* Pending invitations on the People tab. */

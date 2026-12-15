@@ -89,6 +89,7 @@ _ACTIONS = (
     ('ADD_MODEL', 'add_model'),
     # ADR 0310: apply administrator-confirmed ergonomic tuning recommendations.
     ('APPLY_MODEL_TUNING', 'apply_model_tuning'),
+    ('SET_MODEL_STATUS', 'set_model_status'),
 )
 
 
@@ -228,8 +229,9 @@ FIELDS = frozenset({
     # Announcement fields and tool parameters (ADR 0155 amendment 2026-10-23).
     'title', 'importance', 'starts_at', 'ends_at', 'time_zone', 'popup', 'repeat', 'schedule', 'announcement',
     # Model price, new model, and tuning fields (ADR 0310).
-    'model', 'rates', 'input', 'output', 'cache_read', 'cache_write', 'provider', 'context_tokens',
-    'max_output_tokens', 'strict_tool_rules', 'check_ending', 'skill_list', 'effort', 'cache_warmup', 'reads_images',
+    'model', 'rates', 'input', 'output', 'cache_read', 'cache_write', 'provider', 'base_url', 'model_key',
+    'context_tokens', 'max_output_tokens', 'strict_tool_rules', 'check_ending', 'skill_list', 'effort',
+    'cache_warmup', 'reads_images',
     *_added('FIELDS', str)})
 
 
@@ -350,6 +352,7 @@ ACTION_CAPABILITY = {
     Action.SET_MODEL_RATE: C.MODELS,
     Action.ADD_MODEL: C.MODELS,
     Action.APPLY_MODEL_TUNING: C.MODELS,
+    Action.SET_MODEL_STATUS: C.MODELS,
     **{action: C(value) for action, value in _added_map('ACTION_CAPABILITY', Action).items()},
 }
 
@@ -373,7 +376,7 @@ TARGETED = frozenset({Action.DISCOVER_CONNECTOR_TOOLS, Action.SET_GROUP_MODELS, 
                       Action.SET_CONNECTOR, Action.SET_PLUGIN, Action.SET_SKILL_STATE, Action.REVOKE_INVITATION,
                       Action.SET_NETWORK_ADDRESSES, Action.SET_CONNECTOR_TOOLS,
                       Action.EDIT_ANNOUNCEMENT, Action.CANCEL_ANNOUNCEMENT, Action.END_ANNOUNCEMENT,
-                      Action.APPLY_MODEL_TUNING}
+                      Action.APPLY_MODEL_TUNING, Action.SET_MODEL_STATUS}
                      | _added('TARGETED', Action))
 # Targets that are a label or name rather than an identifier.
 NAMED_TARGET = frozenset({Action.DISCOVER_CONNECTOR_TOOLS, Action.SET_CONNECTOR, Action.SET_PLUGIN,
@@ -388,7 +391,7 @@ ANNOUNCEMENT_ACTIONS = frozenset({Action.CREATE_ANNOUNCEMENT, Action.EDIT_ANNOUN
 # Revision-bound proposals whose revision must be a stated integer, never None.
 EXACT_REVISION = frozenset({Action.DISCOVER_CONNECTOR_TOOLS, Action.SET_NETWORK_ADDRESSES, Action.SET_CONNECTOR_TOOLS,
                             Action.EDIT_ANNOUNCEMENT, Action.CANCEL_ANNOUNCEMENT, Action.END_ANNOUNCEMENT,
-                            Action.APPLY_MODEL_TUNING}
+                            Action.APPLY_MODEL_TUNING, Action.SET_MODEL_STATUS}
                            | _added('EXACT_REVISION', Action))
 # ADR 0208 limits, as tenancy.announcements.AnnouncementForm states them.
 ANNOUNCEMENT_TITLE = 120
@@ -405,7 +408,7 @@ _ANNOUNCEMENT_FIELDS = ('title', 'message', 'importance', 'starts_at', 'ends_at'
 # and the providers a new model can name.
 RATE_FIELDS = ('input', 'output', 'cache_read', 'cache_write')
 MAX_RATE = 10**12 - 1
-MODEL_PROVIDERS = ('anthropic', 'openai')
+MODEL_PROVIDERS = ('anthropic', 'openai', 'openai_compatible', 'ollama', 'llama-server')
 # docs/editions.md: the open roles; an extension's command members add each of its roles after the role it names.
 ROLES = tuple(value for _, value in _members(
     [(role, role) for role in ('member', 'security_admin', 'network_admin', 'company_admin', 'activity_viewer')],
@@ -845,20 +848,78 @@ def _changes_model_rate(value):
 
 
 def _changes_add_model(value):
-    value = _object(value, ('provider', 'model', 'name', 'context_tokens', 'max_output_tokens'), field='changes')
+    value = _object(value, ('provider', 'model', 'name', 'context_tokens', 'max_output_tokens'),
+                    ('base_url', 'model_key'), 'changes')
+    provider = _choice(value['provider'], MODEL_PROVIDERS, 'provider')
     name = _prose(value['name'], 'name', 64)
     if not name.isprintable():
         raise _invalid('name', R.BAD_FORMAT)
-    from workspaces.model_endpoint import CONTEXT_TOKENS, OUTPUT_TOKENS
+    from workspaces.model_endpoint import (ANTHROPIC_API_BASE, CONTEXT_TOKENS, OPENAI_API_BASE, OUTPUT_TOKENS,
+                                         EndpointInvalid, anthropic_alias_refusal, normalized_base_url,
+                                         normalized_model)
+    base_url = None
+    if provider in ('anthropic', 'openai'):
+        canonical = ANTHROPIC_API_BASE if provider == 'anthropic' else OPENAI_API_BASE
+        if 'base_url' in value and value['base_url'] != '':
+            if type(value['base_url']) is not str:
+                raise _invalid('base_url', R.WRONG_TYPE)
+            try:
+                normalized = normalized_base_url(value['base_url'], allow_path=provider == 'openai')
+            except EndpointInvalid:
+                raise _invalid('base_url', R.BAD_FORMAT) from None
+            if normalized != canonical:
+                raise _invalid('base_url', R.CONFLICT)
+    else:
+        raw_url = value.get('base_url', '')
+        if type(raw_url) is not str:
+            raise _invalid('base_url', R.WRONG_TYPE)
+        if not raw_url.strip():
+            raise _invalid('base_url', R.MISSING)
+        try:
+            base_url = normalized_base_url(raw_url, allow_path=provider == 'openai_compatible')
+        except EndpointInvalid:
+            raise _invalid('base_url', R.BAD_FORMAT) from None
+        if provider == 'openai_compatible' and base_url == OPENAI_API_BASE:
+            raise _invalid('base_url', R.CONFLICT)
+    kind = 'openai' if provider == 'openai_compatible' else provider
+    raw_model = value['model']
+    if type(raw_model) is not str:
+        raise _invalid('model', R.WRONG_TYPE)
+    if raw_model != raw_model.strip():
+        raise _invalid('model', R.BAD_FORMAT)
+    try:
+        model = normalized_model(kind, raw_model)
+    except EndpointInvalid:
+        raise _invalid('model', R.BAD_FORMAT) from None
+    if kind == 'anthropic' and anthropic_alias_refusal(model) is not None:
+        raise _invalid('model', R.NOT_ALLOWED_VALUE)
+    model_key = None
+    if 'model_key' in value and value['model_key'] != '':
+        if type(value['model_key']) is not str:
+            raise _invalid('model_key', R.WRONG_TYPE)
+        if provider in ('ollama', 'llama-server'):
+            raise _invalid('model_key', R.CONFLICT)
+        model_key = _text(value['model_key'], _UUID, 'model_key')
     # A model's published limits can be larger than the platform uses. As the Models page does,
     # a larger value is lowered to the platform limit, never refused.
     context = _int(_at_most(value['context_tokens'], CONTEXT_TOKENS[1]), 'context_tokens', *CONTEXT_TOKENS)
     output = _int(_at_most(value['max_output_tokens'], OUTPUT_TOKENS[1]), 'max_output_tokens', *OUTPUT_TOKENS)
     if output >= context:
         raise _invalid('max_output_tokens', R.CONFLICT)
-    return {'provider': _choice(value['provider'], MODEL_PROVIDERS, 'provider'),
-            'model': _text(value['model'], _MODEL_KEY, 'model'), 'name': name.strip(),
-            'context_tokens': context, 'max_output_tokens': output}
+    changes = {'provider': provider, 'model': model, 'name': name.strip(),
+               'context_tokens': context, 'max_output_tokens': output}
+    if base_url is not None:
+        changes['base_url'] = base_url
+    if model_key is not None:
+        changes['model_key'] = model_key
+    return changes
+
+
+def _changes_model_status(value):
+    value = _object(value, ('enabled',), field='changes')
+    if type(value['enabled']) is not bool:
+        raise _invalid('enabled', R.WRONG_TYPE)
+    return {'enabled': value['enabled']}
 
 
 def _changes_model_tuning(value):
@@ -920,6 +981,7 @@ _CHANGES_HANDLERS = {
     Action.SET_MODEL_RATE: _changes_model_rate,
     Action.ADD_MODEL: _changes_add_model,
     Action.APPLY_MODEL_TUNING: _changes_model_tuning,
+    Action.SET_MODEL_STATUS: _changes_model_status,
     Action.SET_COMPANY_MODEL: _changes_company_model,
 }
 

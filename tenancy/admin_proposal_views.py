@@ -22,7 +22,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from . import recent_sign_in
-from .admin_command_service import MembershipPrincipal, TypedConfirmationRefused, confirm, discard, execute
+from .admin_command_service import KeyInputRefused, MembershipPrincipal, TypedConfirmationRefused, confirm, discard, execute
 from .admin_commands import _ACTION_CODE, Action, AdminCommandError, Failure, _added, _added_map, _kinds, message as failure_message
 from .views import selected
 
@@ -49,6 +49,7 @@ TITLES = {
     'set_model_rate': "Change the company's price for a model",
     'add_model': 'Add a company model',
     'apply_model_tuning': 'Apply tuned model settings',
+    'set_model_status': 'Change model status',
 }
 LABELS = {
     'invite': 'Invite', 'role': 'Role', 'expires_days': 'Invitation expires after', 'expires_hours': 'Invitation expires after',
@@ -61,8 +62,8 @@ LABELS = {
     'group': 'Group', 'revision': 'Saved revision',
     'title': 'Title', 'message': 'Text', 'importance': 'Importance', 'start': 'Start', 'end': 'End',
     'popup': 'Popup', 'repeat': 'Popup repeats',
-    'rates': 'Price per million tokens', 'provider': 'Provider', 'context_tokens': 'Context window',
-    'max_output_tokens': 'Maximum response',
+    'rates': 'Price per million tokens', 'provider': 'Provider', 'base_url': 'Server URL',
+    'context_tokens': 'Context window', 'max_output_tokens': 'Maximum response',
     'strict_tool_rules': 'Strict tool rules', 'check_ending': 'Check before ending',
     'skill_list': 'Skill list', 'effort': 'Effort', 'cache_warmup': 'Cache warm-up', 'reads_images': 'Reads images',
 }
@@ -145,7 +146,8 @@ def _text(key, value, code=None):
     if key in ('strict_tool_rules', 'check_ending', 'cache_warmup', 'reads_images') and isinstance(value, bool):
         return 'On' if value else 'Off'
     if key == 'provider' and isinstance(value, str):
-        return {'anthropic': 'Anthropic', 'openai': 'OpenAI'}.get(value, value)
+        return {'anthropic': 'Anthropic', 'openai': 'OpenAI', 'openai_compatible': 'OpenAI-compatible',
+                'ollama': 'Ollama', 'llama-server': 'llama.cpp (llama-server)'}.get(value, value)
     if key == 'roles' and isinstance(value, list):
         from .models import Membership
         labels = dict(Membership.Role.choices)
@@ -204,7 +206,7 @@ DISCARDED = 'You discarded this proposal. Nothing was changed.'
 # The values that the chat card receives: the page's own values, never model text outside the stored proposal.
 CARD_FIELDS = ('title', 'target', 'rows', 'show_before', 'reason', 'consequence', 'warning', 'delta', 'notice',
                *APPLIED_FLAGS, 'uncertain', 'state', 'expires_at', 'message', 'saved', 'invited', 'links',
-               'emailed', 'outside', 'typed_phrase', 'typed_warning')
+               'emailed', 'outside', 'typed_phrase', 'typed_warning', 'key_entry')
 
 
 def _wants_json(request):
@@ -227,6 +229,9 @@ def _values(receipt, *, links=(), emailed=(), message=''):
         title = 'Create a group'
     flags = {field: receipt['action'] == action and outcome.get('state') == state
              for field, (action, state, _) in APPLIED_FLAGS.items()}
+    saved = RECEIPTS.get(outcome.get('publication'), '')
+    if receipt['state'] == 'applied' and outcome.get('key_name'):
+        saved = (saved + ' ' if saved else '') + f'Saved API key "{outcome["key_name"]}".'
     return {
         'title': title, 'target': _target(preview),
         # A new thing has no current value, so the page shows no "Now" column.
@@ -238,11 +243,13 @@ def _values(receipt, *, links=(), emailed=(), message=''):
         **flags, 'done': next((APPLIED_FLAGS[field][2] for field, flag in flags.items() if flag), 'Done.'),
         'uncertain': outcome.get('failure') == Failure.UNKNOWN_OUTCOME.value,
         'state': receipt['state'], 'expires_at': _when(receipt['expires_at']), 'message': message,
-        'saved': RECEIPTS.get(outcome.get('publication'), ''), 'invited': outcome.get('invited', []),
+        'saved': saved, 'invited': outcome.get('invited', []),
         'links': links, 'emailed': emailed,
         'outside': _outside(preview),
         'typed_phrase': _typed(receipt['action'], preview),
         'typed_warning': TYPED_WARNING,
+        'key_entry': (preview.get('key_entry')
+                      if receipt['state'] == 'pending' and isinstance(preview.get('key_entry'), dict) else None),
         'discarded': bool(receipt['state'] == 'expired' and outcome.get('discarded')),
     }
 
@@ -299,9 +306,15 @@ def proposal(request, token):
         return _page(request, receipt)
     # ADR 0209: only a marked high-risk proposal takes the typed phrase; for any other it is an unknown field.
     typed_required = bool(_typed(receipt['action'], receipt['preview']))
-    if set(request.POST) - {'csrfmiddlewaretoken', *(('typed_confirmation',) if typed_required else ())}:
+    key_entry_allowed = (receipt['state'] == 'pending' and receipt['action'] == Action.ADD_MODEL.value
+                         and isinstance(receipt['preview'].get('key_entry'), dict))
+    allowed_fields = {'csrfmiddlewaretoken', *(('typed_confirmation',) if typed_required else ()),
+                      *(('api_key', 'api_key_name') if key_entry_allowed else ())}
+    if set(request.POST) - allowed_fields:
         return _page(request, receipt, status=400, message=failure_message(Failure.INVALID_ARGUMENTS))
     typed = request.POST.get('typed_confirmation') if typed_required else None
+    key_input = ({'secret': request.POST.get('api_key', ''), 'name': request.POST.get('api_key_name', '')}
+                 if key_entry_allowed and request.POST.get('api_key', '').strip() else None)
     if receipt['action'] == Action.SET_MEMBER_ROLES.value and not recent_sign_in.is_recent(request):
         # CASA 2.4.1: a role change needs a recent sign-in, as on the People page; nothing is applied.
         return recent_sign_in.refusal(request, request.path)
@@ -310,13 +323,16 @@ def proposal(request, token):
         with transaction.atomic() if stepped else nullcontext():
             # Only this authenticated adapter may supply identity.
             login = _kinds(Action(receipt['action'])).confirm_login(request, member, token, receipt) if stepped else None
-            receipt, issued = confirm(principal, token, login=login, typed=typed)
-    except TypedConfirmationRefused as error:
+            receipt, issued = confirm(principal, token, login=login, typed=typed, key_input=key_input)
+    except (TypedConfirmationRefused, KeyInputRefused) as error:
         return _page(request, receipt, status=400, message=str(error))
     except AdminCommandError as error:
         if error.code in HIDDEN:
             raise Http404 from None
         return _page(request, receipt, status=503, message=str(error))
+    finally:
+        if key_input is not None:
+            key_input['secret'] = ''
     if receipt['action'] in CONFIRMED_SESSION and receipt['state'] == 'applied':
         # The Admin page shows this for the administrator to confirm, as its own search does.
         key, field, tab = CONFIRMED_SESSION[receipt['action']]

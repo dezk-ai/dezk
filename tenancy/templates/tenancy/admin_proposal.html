@@ -25,7 +25,12 @@
 {% if consequence %}<p class="muted small">{{ consequence }}</p>{% endif %}
 {% if outside %}<p class="proposal-outside muted small" role="note">Prepared after reading content that others wrote: {{ outside|join:', ' }}.</p>{% endif %}
 {% if state == 'pending' %}
-<form method="post">{% csrf_token %}{% if typed_phrase %}
+<form method="post">{% csrf_token %}{% if key_entry %}<div class="proposal-key-entry">
+<label for="api-key-name">Key name <input id="api-key-name" name="api_key_name" type="text" value="{{ key_entry.suggested_name }}" maxlength="64" autocomplete="off"></label>
+<label for="api-key">{{ key_entry.provider_label }}{% if key_entry.required %} (required){% else %} (optional — leave blank to add later in Admin › Models){% endif %}
+<input id="api-key" name="api_key" type="password" {% if key_entry.required %}required {% endif %}maxlength="4096" autocomplete="new-password" spellcheck="false" placeholder="Paste API key"></label>
+<p class="muted small">Sent directly to secure key storage on Confirm. It never enters this conversation or assistant history.</p>
+</div>{% endif %}{% if typed_phrase %}
 <p class="error" role="note" id="typed-confirmation-warning"><strong>Check carefully:</strong> {{ typed_warning }}</p>
 <label for="typed-confirmation">Type <strong class="proposal-typed-phrase">{{ typed_phrase }}</strong> to confirm</label>
 <input id="typed-confirmation" name="typed_confirmation" type="text" required autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" aria-describedby="typed-confirmation-warning">

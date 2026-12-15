@@ -13,9 +13,12 @@ import base64
 import hashlib
 import json
 import secrets
+import threading
 from datetime import timedelta
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
@@ -57,10 +60,12 @@ TYPED_PHRASES = {
     # A model that the assistant may have read from the web. A price change is low risk
     # and takes Confirm only (owner, 2026-11-21).
     Action.ADD_MODEL: 'add model',
+    Action.SET_MODEL_STATUS: 'change model status',
     **_added_map('TYPED_PHRASES', Action),
 }
 TYPED_REFUSED = ('The typed phrase does not match. Nothing was changed. '
                  'Type the phrase shown on this page to confirm.')
+_CONFIRM_STATE = threading.local()
 
 
 class TypedConfirmationRefused(AdminCommandError):
@@ -70,6 +75,14 @@ class TypedConfirmationRefused(AdminCommandError):
 
     def __init__(self):
         super().__init__(Failure.INVALID_ARGUMENTS, TYPED_REFUSED, reason=Reason.OPERATION_RULE)
+
+
+class KeyInputRefused(AdminCommandError):
+    """Invalid API key input on an add-model confirmation; nothing changed and
+    the proposal stays pending until its expiry."""
+
+    def __init__(self, detail):
+        super().__init__(Failure.INVALID_ARGUMENTS, detail, reason=Reason.OPERATION_RULE)
 
 
 def typed_phrase(proposal):
@@ -239,6 +252,52 @@ def _selection(organization):
 
 # The API origin of each provider a proposed model can name, as the Models page presets store them.
 MODEL_ORIGINS = {'anthropic': 'https://api.anthropic.com', 'openai': 'https://api.openai.com'}
+_SUGGESTED_KEY_HOSTS = (
+    ('generativelanguage.googleapis.com', 'Google Gemini'),
+    ('openrouter.ai', 'OpenRouter'),
+    ('api.deepseek.com', 'DeepSeek'),
+    ('api.moonshot.ai', 'Moonshot Kimi'),
+    ('api.groq.com', 'Groq'),
+    ('api.x.ai', 'xAI'),
+    ('api.mistral.ai', 'Mistral'),
+    ('api.together.xyz', 'Together AI'),
+)
+
+
+def _add_model_endpoint(changes):
+    provider = changes['provider']
+    if provider in MODEL_ORIGINS:
+        return provider, MODEL_ORIGINS[provider]
+    kind = 'openai' if provider == 'openai_compatible' else provider
+    return kind, changes['base_url']
+
+
+def _suggested_key_name(organization, provider, base_url, model_name):
+    from .models import ModelKey
+    if provider == 'anthropic':
+        base = 'Anthropic'
+    elif provider == 'openai':
+        base = 'OpenAI'
+    else:
+        host = (urlsplit(base_url).hostname or '').lower()
+        if ((host.startswith('bedrock-mantle.') and host.endswith('.api.aws'))
+                or (host.startswith('bedrock') and host.endswith('.amazonaws.com'))):
+            base = 'AWS Bedrock'
+        elif 'dashscope' in host:
+            base = 'Alibaba DashScope'
+        else:
+            base = next((label for pattern, label in _SUGGESTED_KEY_HOSTS if host == pattern),
+                        host or model_name or 'API Key')
+    base = base[:64]
+    existing = set(ModelKey.objects.filter(organization=organization).values_list('name', flat=True))
+    if base not in existing:
+        return base
+    for index in range(2, 100):
+        suffix = f' {index}'
+        candidate = base[:64 - len(suffix)] + suffix
+        if candidate not in existing:
+            return candidate
+    return base
 
 
 def _model_labels_now(organization):
@@ -743,28 +802,136 @@ def _bind_model_rate(member, call, now):
 
 
 def _bind_add_model(member, call, now):
-    from workspaces.model_endpoint import CONTEXT_TOKENS, OUTPUT_TOKENS
+    from workspaces.model_endpoint import CONTEXT_TOKENS, OUTPUT_TOKENS, endpoint_key_provider
     from .model_access import origin_allowed
+    from .model_endpoints import _binding_key, _check_display_name
+    from .model_provider_keys import current_key
+    from .models import ModelProviderKey
     organization = member.organization
     changes = call.arguments['changes']
-    if not origin_allowed(organization, MODEL_ORIGINS[changes['provider']]):
+    kind, base_url = _add_model_endpoint(changes)
+    if not origin_allowed(organization, base_url):
         raise AdminCommandError(Failure.INVALID_ARGUMENTS,
                                 'Company security restrictions do not permit this provider origin.')
     labels = _model_labels_now(organization)
     if changes['name'] in labels:
         raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'A company model already has this name.')
-    return digest({'models': labels}), {
+    try:
+        _check_display_name(organization, changes['name'], changes['name'])
+    except ValidationError as error:
+        raise AdminCommandError(Failure.INVALID_ARGUMENTS,
+                                error.messages[0] if error.messages else None) from None
+    key_provider = endpoint_key_provider(kind, base_url)
+    key_entry = None
+    if changes.get('model_key'):
+        try:
+            bound = _binding_key(member, kind, base_url, True, changes['model_key'])
+        except ValidationError as error:
+            raise AdminCommandError(Failure.INVALID_ARGUMENTS,
+                                    error.messages[0] if error.messages else None) from None
+        authentication = bound.named_key.name
+    elif changes['provider'] in ('anthropic', 'openai'):
+        default_key = current_key(organization, key_provider)
+        if default_key is not None:
+            authentication = f'{default_key.named_key.name} (company default)'
+        elif changes['provider'] == 'anthropic' and not settings.MODEL_PROVIDER_KEYS_ENABLED:
+            raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'Your company has no active Anthropic key.')
+        else:
+            if settings.MODEL_PROVIDER_KEYS_ENABLED:
+                key_entry = {
+                    'provider': key_provider,
+                    'provider_label': f'{ModelProviderKey.Provider(key_provider).label} key',
+                    'suggested_name': _suggested_key_name(organization, changes['provider'], base_url, changes['name']),
+                    'required': changes['provider'] == 'anthropic',
+                }
+            authentication = ('Enter an Anthropic key below' if changes['provider'] == 'anthropic'
+                              else 'None yet (optional: enter below or add in Admin › Models)')
+    elif changes['provider'] == 'openai_compatible':
+        # Never bind a default OpenAI-compatible key to another third-party host without explicit selection.
+        if settings.MODEL_PROVIDER_KEYS_ENABLED:
+            key_entry = {
+                'provider': key_provider,
+                'provider_label': f'{ModelProviderKey.Provider(key_provider).label} key',
+                'suggested_name': _suggested_key_name(organization, 'openai_compatible', base_url, changes['name']),
+                'required': False,
+            }
+            authentication = 'None yet (enter below or add later in Admin › Models)'
+        else:
+            authentication = 'No key'
+    else:
+        authentication = 'No key'
+    after = {'provider': changes['provider']}
+    if changes['provider'] not in MODEL_ORIGINS:
+        after['base_url'] = base_url
+    after.update({
+        'model': changes['model'],
+        'authentication': authentication,
+        'context_tokens': changes['context_tokens'],
+        'max_output_tokens': changes['max_output_tokens'],
+        'enabled': False,
+    })
+    if key_entry is not None and key_entry['required']:
+        lead = 'It is added turned off. Enter an Anthropic API key below, or add one in Admin › Models first.'
+    elif key_entry is not None:
+        lead = 'It is added turned off. Enter an API key below now, or add one later in Admin › Models.'
+    elif changes['provider'] in ('ollama', 'llama-server'):
+        lead = 'It is added turned off with no API key.'
+    else:
+        lead = "It is added turned off, with the company's key for this provider."
+    preview = {
         'target': {'name': changes['name']},
-        'before': {}, 'after': {'provider': changes['provider'], 'model': changes['model'],
-                                'context_tokens': changes['context_tokens'],
-                                'max_output_tokens': changes['max_output_tokens'], 'enabled': False},
-        'warning': "It is added turned off, with the company's key for this provider." + ''.join(
-            f' The platform uses at most {most:,} tokens of {kind}, so a larger limit of the model is lowered to it.'
-            for kind, most, value in (('context', CONTEXT_TOKENS[1], changes['context_tokens']),
-                                      ('reply', OUTPUT_TOKENS[1], changes['max_output_tokens']))
+        'before': {},
+        'after': after,
+        'warning': lead + ''.join(
+            f' The platform uses at most {most:,} tokens of {kind_name}, so a larger limit of the model is lowered to it.'
+            for kind_name, most, value in (('context', CONTEXT_TOKENS[1], changes['context_tokens']),
+                                           ('reply', OUTPUT_TOKENS[1], changes['max_output_tokens']))
             if value == most),
-        'consequence': 'Open Admin › Models, select Test connection, then turn it on. '
-                       'Then groups can allow it and agents can use it.'}
+        'consequence': 'Open Admin › Models to test the connection, or ask me to enable it once ready. '
+                       'Then groups can allow it and agents can use it.',
+    }
+    if key_entry is not None:
+        preview['key_entry'] = key_entry
+    return digest({'models': labels}), preview
+
+
+def _bind_model_status(member, call, now):
+    from .model_access import allowed, origin_allowed
+    from .model_endpoints import _binding_key, is_current
+    from .models import ModelEndpoint
+    organization = member.organization
+    record = ModelEndpoint.objects.select_related('key__named_key').filter(
+        pk=call.arguments['target'], organization_id=organization.pk, removed=False,
+    ).first()
+    if record is None:
+        raise AdminCommandError(Failure.NOT_FOUND)
+    if not is_current(record):
+        raise AdminCommandError(Failure.STALE_REVISION)
+    _expected(record.revision, call)
+    enabled = call.arguments['changes']['enabled']
+    if enabled:
+        if not origin_allowed(organization, record.base_url) or not allowed(
+                organization, f'endpoint:{record.pk}', endpoint=record):
+            raise AdminCommandError(Failure.NOT_PERMITTED,
+                                    'Company security restrictions do not permit enabling this model.',
+                                    reason=Reason.OPERATION_RULE)
+        try:
+            _binding_key(member, record.kind, record.base_url, record.key is not None,
+                         record.key.named_key_id if record.key is not None else None)
+        except ValidationError as error:
+            raise AdminCommandError(Failure.INVALID_ARGUMENTS,
+                                    error.messages[0] if error.messages else None) from None
+    return digest({'endpoint': str(record.pk), 'revision': record.revision}), {
+        'target': {'endpoint': str(record.pk), 'name': record.name, 'model': record.model},
+        'before': {'enabled': record.enabled},
+        'after': {'enabled': enabled},
+        'warning': ('' if enabled else
+                    'Members and groups using this model will no longer be able to start new turns with it.'),
+        'consequence': ('Confirming runs a connection test first, then enables this model so groups can allow it and '
+                        'agents can use it.' if enabled else
+                        'Existing conversations remain readable. Choose another model for your company or affected '
+                        'groups if needed.'),
+    }
 
 
 def _bind_model_tuning(member, call, now):
@@ -817,6 +984,7 @@ _BIND_HANDLERS = {
     Action.SET_MODEL_RATE: _bind_model_rate,
     Action.ADD_MODEL: _bind_add_model,
     Action.APPLY_MODEL_TUNING: _bind_model_tuning,
+    Action.SET_MODEL_STATUS: _bind_model_status,
 }
 
 
@@ -1158,12 +1326,27 @@ def _apply(member, proposal, now, login=None):
         # docs/editions.md R5-W: an extension's price part saves the rate in its own policy.
         return policy.save_model_rate(member, changes, arguments['expected_revision']), []
     if action is Action.ADD_MODEL:
+        from workspaces.model_endpoint import endpoint_key_provider
         from .model_endpoints import register_model_endpoint
+        from .model_provider_keys import current_key
+        extra = getattr(_CONFIRM_STATE, 'pending', None) or {}
+        created_key = extra.get('created_key')
+        kind, base_url = _add_model_endpoint(changes)
+        key_provider = endpoint_key_provider(kind, base_url)
+        if created_key:
+            use_key, model_key = True, created_key[0]
+        elif changes.get('model_key'):
+            use_key, model_key = True, changes['model_key']
+        elif changes['provider'] in MODEL_ORIGINS:
+            use_key, model_key = current_key(member.organization, key_provider) is not None, None
+        else:
+            use_key, model_key = False, None
         record = register_model_endpoint(
-            member, label=changes['name'], kind=changes['provider'], base_url=MODEL_ORIGINS[changes['provider']],
+            member, label=changes['name'], kind=kind, base_url=base_url,
             model=changes['model'], context_tokens=changes['context_tokens'],
-            max_output_tokens=changes['max_output_tokens'], use_key=True, enabled=False)
-        return {'saved_revision': record.revision, 'publication': 'pending'}, []
+            max_output_tokens=changes['max_output_tokens'], use_key=use_key, model_key=model_key, enabled=False)
+        return {'saved_revision': record.revision, 'endpoint': str(record.pk), 'publication': 'pending',
+                **({'key_name': created_key[1]} if created_key else {})}, []
     if action is Action.APPLY_MODEL_TUNING:
         from .model_endpoint_tuning import apply_tuned_settings
         from .models import ModelEndpoint
@@ -1174,6 +1357,24 @@ def _apply(member, proposal, now, login=None):
             raise ValidationError('This model is no longer available.')
         revised = apply_tuned_settings(member, record, revision=arguments['expected_revision'], changes=changes)
         return {'saved_revision': revised.revision, 'endpoint': str(revised.pk), 'publication': 'next_turn'}, []
+    if action is Action.SET_MODEL_STATUS:
+        from .model_endpoints import record_test, set_enabled
+        from .models import ModelEndpoint
+        extra = getattr(_CONFIRM_STATE, 'pending', None) or {}
+        probe_state = extra.get('probe_state') or {}
+        if 'error' in probe_state:
+            raise probe_state['error']
+        record = ModelEndpoint.objects.select_related('key').filter(
+            pk=arguments['target'], organization=member.organization, removed=False,
+        ).first()
+        if record is None:
+            raise ValidationError('This model is no longer available.')
+        probed = probe_state.get('probed', False)
+        revised = set_enabled(member, record, changes['enabled'], probed=probed)
+        if changes['enabled'] and probe_state.get('result') is not None:
+            record_test(member, revised, probe_state['result'])
+        return {'saved_revision': revised.revision, 'endpoint': str(revised.pk), 'enabled': revised.enabled,
+                'publication': 'next_turn'}, []
     raise AdminCommandError(Failure.UNKNOWN_OPERATION)
 
 
@@ -1197,7 +1398,81 @@ def discard(principal, token, *, now=None):
         return _receipt(proposal, now)
 
 
-def confirm(principal, token, *, now=None, login=None, typed=None):
+def _prepare_model_confirmation(principal, token, *, now, typed, key_input):
+    """Run external key registration or endpoint probe outside any SQL lock
+    when confirming ``add_model`` or ``set_model_status``."""
+    if type(token) is not str or not 20 <= len(token) <= 256:
+        raise AdminCommandError(Failure.NOT_FOUND)
+    secret = (key_input.get('secret') or '') if isinstance(key_input, dict) else ''
+    key_name = ((key_input.get('name') or '') if isinstance(key_input, dict) else '').strip()
+    created_key, probe_state = None, None
+    try:
+        with transaction.atomic():
+            member = _member(principal)
+            proposal = _owned(member, token)
+            key_entry = (proposal.preview or {}).get('key_entry') if isinstance(proposal.preview, dict) else None
+            if (proposal.action != Action.ADD_MODEL.value or not isinstance(key_entry, dict)) and key_input is not None:
+                raise AdminCommandError(Failure.INVALID_ARGUMENTS, reason=Reason.UNKNOWN_FIELD)
+            if proposal.action not in (Action.ADD_MODEL.value, Action.SET_MODEL_STATUS.value):
+                return None, None
+            pending = proposal.state == AdminProposal.State.PENDING and now < proposal.expires_at
+            if pending:
+                _check_typed(proposal, typed)
+                failure, _ = _confirmation_failure(member, proposal, now)
+            else:
+                failure = Failure.EXPIRED
+        if not pending or failure is not None:
+            return None, None
+        if proposal.action == Action.ADD_MODEL.value and isinstance(key_entry, dict):
+            if secret.strip():
+                if not settings.MODEL_PROVIDER_KEYS_ENABLED:
+                    raise KeyInputRefused('Model provider keys are not enabled.')
+                from workspaces.model_endpoint import endpoint_key_provider
+                from .model_provider_keys import register_key
+                kind, base_url = _add_model_endpoint(proposal.arguments['changes'])
+                provider = endpoint_key_provider(kind, base_url)
+                chosen_name = key_name or key_entry['suggested_name']
+                try:
+                    key_record = register_key(
+                        member, secret, provider_workspace=chosen_name, key_id=chosen_name,
+                        provider=provider, name=chosen_name,
+                    )
+                except ValidationError as error:
+                    raise KeyInputRefused(error.messages[0] if error.messages else 'Invalid API key.') from None
+                except (ProviderDenied, OSError):
+                    raise KeyInputRefused(
+                        "We couldn't finish saving the key. Try again in a minute, or add it in Admin › Models."
+                    ) from None
+                created_key = (str(key_record.named_key.pk), key_record.named_key.name)
+            elif key_entry.get('required'):
+                raise KeyInputRefused('Enter an Anthropic API key below, or add one in Admin › Models first.')
+        elif proposal.action == Action.SET_MODEL_STATUS.value and (
+                proposal.arguments.get('changes') or {}).get('enabled') is True:
+            from .model_endpoints import proposed_target, validated_probe
+            from .models import ModelEndpoint
+            record = ModelEndpoint.objects.select_related('key').filter(
+                pk=proposal.arguments.get('target'), organization_id=member.organization_id, removed=False,
+            ).first()
+            if record is not None:
+                try:
+                    target, probed = proposed_target(
+                        member, previous=record, kind=record.kind, base_url=record.base_url, model=record.model,
+                        use_key=record.key is not None,
+                        model_key=record.key.named_key_id if record.key is not None else None,
+                    )
+                    result = validated_probe(member, target, replacing=True)
+                except ValidationError as error:
+                    probe_state = {'error': error}
+                else:
+                    probe_state = {'probed': probed, 'result': result}
+        return created_key, probe_state
+    finally:
+        secret = ''
+        if isinstance(key_input, dict) and 'secret' in key_input:
+            key_input['secret'] = ''
+
+
+def confirm(principal, token, *, now=None, login=None, typed=None, key_input=None):
     """Apply one pending proposal for its initiating administrator. The
     website calls this only after its CSRF check.
 
@@ -1207,6 +1482,11 @@ def confirm(principal, token, *, now=None, login=None, typed=None):
     ADR 0209: `typed` is the text the member typed for a marked high-risk
     proposal; it is checked before the change and before the audit sink hears of it.
     """
+    now = now or timezone.now()
+    created_key, probe_state = _prepare_model_confirmation(
+        principal, token, now=now, typed=typed, key_input=key_input,
+    )
+    _CONFIRM_STATE.pending = {'created_key': created_key, 'probe_state': probe_state}
     try:
         return _confirm(principal, token, now=now, login=login, typed=typed)
     except (ProviderDenied, OSError):
@@ -1214,6 +1494,8 @@ def confirm(principal, token, *, now=None, login=None, typed=None):
         # Completion can fail after SQL committed. Do not claim rollback,
         # change the saved receipt, repeat the effect, or invent an audit fact.
         raise AdminCommandError(Failure.UNKNOWN_OUTCOME) from None
+    finally:
+        _CONFIRM_STATE.pending = None
 
 
 @routed_write

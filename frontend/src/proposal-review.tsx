@@ -10,11 +10,12 @@ export type CardState = 'pending' | 'applied' | 'refused' | 'expired' | 'closed'
 export type Proposal = {title: string; url: string; expires_at: string; after?: number; state?: CardState; subject?: string};
 type Row = {label: string; before: string; after: string; before_tools: {name: string; effect: string}[] | null;
   after_tools: {name: string; effect: string}[] | null};
+type KeyEntry = {provider: string; provider_label: string; suggested_name: string; required: boolean};
 type Review = {title: string; target: string; rows: Row[]; show_before: boolean; reason: string; consequence: string;
   warning: string; delta: string; notice: {title: string; message: string; importance: string; issuer: string; audience: string} | null;
   uncertain: boolean; state: CardState; expires_at: string; message: string; saved: string;
   invited: string[]; links: {email: string; url: string}[]; emailed: string[]; outside: string[]; typed_phrase: string;
-  typed_warning: string};
+  typed_warning: string; key_entry?: KeyEntry | null};
 
 export const TITLES: Record<string, string> = {invite_members: 'Invite members', set_group_models: "Change a group's models",
   set_company_model: 'Change the company model',
@@ -26,7 +27,8 @@ export const TITLES: Record<string, string> = {invite_members: 'Invite members',
   cancel_announcement: 'Cancel an announcement', end_announcement: 'End an announcement now',
   set_network_addresses: 'Change group IP endpoint access', set_connector_tools: 'Change enabled connector tools',
   register_connector: 'Add an MCP server', discover_connector_tools: 'Discover the tools of an MCP server',
-  add_model: 'Add a company model', apply_model_tuning: 'Apply tuned model settings'};
+  add_model: 'Add a company model', apply_model_tuning: 'Apply tuned model settings',
+  set_model_status: 'Change model status'};
 /** A proposal's title. docs/editions.md (amendment of 2026-11-26): an extension names its own operations
  * as the slot text `proposal.ACTION`; any other operation shows a general title. */
 const title = (action: string) => TITLES[action] || slotText(`proposal.${action}`, 'Administrative change');
@@ -91,6 +93,8 @@ export function ProposalCard({proposal, csrf, onChanged}: {proposal: Proposal; c
   const [open, setOpen] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
   const [typed, setTyped] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [apiKeyName, setApiKeyName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => { if (proposal.state) setState(current => current === 'pending' ? proposal.state! : current); }, [proposal.state]);
@@ -100,7 +104,12 @@ export function ProposalCard({proposal, csrf, onChanged}: {proposal: Proposal; c
 
   const take = (next: Review) => {
     setReview(next);
-    if (next.state && next.state !== state) { setState(next.state); onChanged?.(); }
+    if (next.key_entry) setApiKeyName(current => current || next.key_entry!.suggested_name);
+    if (next.state && next.state !== state) {
+      setState(next.state);
+      if (next.state !== 'pending') setApiKey('');
+      onChanged?.();
+    }
   };
   const load = async () => {
     if (!valid) return;
@@ -117,7 +126,12 @@ export function ProposalCard({proposal, csrf, onChanged}: {proposal: Proposal; c
     setBusy(true); setError('');
     try {
       const body = new URLSearchParams();
+      if (!discard && review?.key_entry && apiKey.trim()) {
+        body.set('api_key', apiKey);
+        if (apiKeyName.trim()) body.set('api_key_name', apiKeyName.trim());
+      }
       if (!discard && review?.typed_phrase) body.set('typed_confirmation', typed);
+      if (discard) setApiKey('');
       const response = await fetch(discard ? `${proposal.url}discard/` : proposal.url, {method: 'POST', credentials: 'same-origin',
         headers: {Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRFToken': csrf()}, body});
       const answer = await response.json().catch(() => null) as (Review & {error?: string}) | null;
@@ -129,6 +143,7 @@ export function ProposalCard({proposal, csrf, onChanged}: {proposal: Proposal; c
   };
 
   const phraseOk = !review?.typed_phrase || typed.trim().toLowerCase() === review.typed_phrase.toLowerCase();
+  const keyOk = !review?.key_entry?.required || Boolean(apiKey.trim());
   return <section className={'app-approval-card compact admin-proposal-card' + (pending ? '' : ' done') + (open ? ' open' : '')}
     aria-label="Proposed change">
     <div className="admin-proposal-head">
@@ -151,12 +166,22 @@ export function ProposalCard({proposal, csrf, onChanged}: {proposal: Proposal; c
       {review && <Done review={review}/>}
       {review && !pending && review.message && <p className="muted">{review.message}</p>}
       {review && pending && <>
+        {review.key_entry && <div className="proposal-key-entry">
+          <label>Key name
+            <input type="text" value={apiKeyName} maxLength={64} autoComplete="off"
+              onChange={event => setApiKeyName(event.target.value)}/></label>
+          <label>{review.key_entry.provider_label}
+            {review.key_entry.required ? ' (required)' : ' (optional — leave blank to add later in Admin › Models)'}
+            <input type="password" value={apiKey} maxLength={4096} autoComplete="new-password" spellCheck={false}
+              placeholder="Paste API key" onChange={event => setApiKey(event.target.value)}/></label>
+          <p className="muted small">Sent directly to secure key storage on Confirm. It never enters this conversation or assistant history.</p>
+        </div>}
         {review.typed_phrase && <label className="proposal-typed-label">
           <span><strong className="proposal-typed-warning">Check carefully:</strong> {review.typed_warning} Type <strong className="proposal-typed-phrase">{review.typed_phrase}</strong> to confirm.</span>
           <input type="text" value={typed} maxLength={100} autoComplete="off" autoCapitalize="off" spellCheck={false}
             placeholder={review.typed_phrase} onChange={event => setTyped(event.target.value)}/></label>}
         <div className="admin-proposal-buttons">
-          <button type="button" className="small" disabled={busy || !phraseOk} onClick={() => void act(false)}>Confirm</button>
+          <button type="button" className="small" disabled={busy || !phraseOk || !keyOk} onClick={() => void act(false)}>Confirm</button>
           <button type="button" className="secondary small" disabled={busy} onClick={() => void act(true)}>Discard</button>
         </div></>}
       {error && <p className="error" role="alert">{error}</p>}

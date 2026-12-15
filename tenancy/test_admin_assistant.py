@@ -100,6 +100,18 @@ class AdminAssistantTests(AdminAssistantFixture):
         self.assertEqual(command('propose_model', {'provider': 'openai', 'model': 'gpt-6.2-sol', 'name': 'GPT-6.2 Sol',
                                                    'context_tokens': 262144, 'max_output_tokens': 32768}
                                  )['arguments']['action'], 'add_model')
+        bedrock = command('propose_model', {
+            'provider': 'openai_compatible',
+            'base_url': 'https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1',
+            'model': 'global.amazon.ergo-1.0', 'name': 'Amazon Ergo 1.0',
+            'model_key': '11111111-1111-4111-8111-111111111111',
+            'context_tokens': 1_000_000, 'max_output_tokens': 32_768})['arguments']
+        self.assertEqual((bedrock['action'], bedrock['changes']['provider'], bedrock['changes']['base_url']),
+                         ('add_model', 'openai_compatible', 'https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1'))
+        status = command('propose_model_status', {
+            'endpoint': '6a1f0d58-3c8e-4e36-9a45-8f3b9b1c2e10', 'expected_revision': 2, 'enabled': True})['arguments']
+        self.assertEqual(status, {'action': 'set_model_status', 'target': '6a1f0d58-3c8e-4e36-9a45-8f3b9b1c2e10',
+                                  'expected_revision': 2, 'changes': {'enabled': True}})
         # docs/editions.md owner decision of 2026-11-25: the company price tool; remove leaves the model unpriced.
         price = command('propose_model_price', {'expected_revision': 0, 'model': 'gpt-6-luna', 'remove': True,
                                                 'reason': 'r'})['arguments']

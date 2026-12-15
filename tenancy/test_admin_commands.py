@@ -138,6 +138,46 @@ class ContractTests(SimpleTestCase):
         huge = {**fable, 'context_tokens': 10_000_000}
         self.assertEqual(checked_call(call('admin.propose', action='add_model', changes=huge)).arguments['changes'],
                          {**model, 'context_tokens': 2_097_152})
+        # Non-canonical providers: openai_compatible (e.g. AWS Bedrock), ollama, llama-server, and optional model_key.
+        bedrock = {'provider': 'openai_compatible', 'base_url': 'https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1',
+                   'model': 'global.amazon.ergo-1.0', 'name': 'Amazon Ergo 1.0', 'context_tokens': 1_000_000,
+                   'max_output_tokens': 32_768}
+        self.assertEqual(checked_call(call('admin.propose', action='add_model', changes=bedrock)).arguments['changes'],
+                         bedrock)
+        key_id = '6a1f0d58-3c8e-4e36-9a45-8f3b9b1c2e10'
+        with_key = {**bedrock, 'model_key': key_id}
+        self.assertEqual(checked_call(call('admin.propose', action='add_model', changes=with_key)).arguments['changes'],
+                         with_key)
+        ollama = {'provider': 'ollama', 'base_url': 'http://10.0.0.5:11434/', 'model': 'qwen3.8:27b',
+                  'name': 'Local Qwen', 'context_tokens': 131_072, 'max_output_tokens': 16_384}
+        self.assertEqual(checked_call(call('admin.propose', action='add_model', changes=ollama)).arguments['changes']['base_url'],
+                         'http://10.0.0.5:11434')
+        llama = {'provider': 'llama-server', 'base_url': 'http://127.0.0.1:8080', 'model': '/models/qwen.gguf',
+                 'name': 'Local Llama', 'context_tokens': 65_536, 'max_output_tokens': 8_192}
+        self.assertEqual(checked_call(call('admin.propose', action='add_model', changes=llama)).arguments['changes']['model'],
+                         '/models/qwen.gguf')
+        for bad_model in (
+                {'provider': 'openai_compatible', 'model': 'm', 'name': 'No URL', 'context_tokens': 8192, 'max_output_tokens': 1024},
+                {**bedrock, 'base_url': 'https://api.openai.com'},
+                {**model, 'base_url': 'https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1'},
+                {**ollama, 'model_key': key_id},
+                {**bedrock, 'model': 'claude-3-5-sonnet-latest', 'provider': 'anthropic', 'base_url': ''}):
+            with self.subTest(bad_model=bad_model):
+                self.assertIs(failure(call('admin.propose', action='add_model', changes=bad_model)),
+                              Failure.INVALID_ARGUMENTS)
+        # set_model_status requires a UUID endpoint target, exact revision, and boolean enabled.
+        endpoint = '6a1f0d58-3c8e-4e36-9a45-8f3b9b1c2e10'
+        enable_call = checked_call(call('admin.propose', action='set_model_status', target=endpoint,
+                                        expected_revision=3, changes={'enabled': True}))
+        self.assertEqual(enable_call.arguments, {'action': 'set_model_status', 'target': endpoint,
+                                                 'expected_revision': 3, 'changes': {'enabled': True}})
+        for bad_status in (
+                call('admin.propose', action='set_model_status', target=endpoint, expected_revision=None,
+                     changes={'enabled': True}),
+                call('admin.propose', action='set_model_status', target=endpoint, expected_revision=3,
+                     changes={'enabled': 'yes'})):
+            with self.subTest(bad_status=bad_status):
+                self.assertIs(failure(bad_status), Failure.INVALID_ARGUMENTS)
         # ADR 0310: apply_model_tuning accepts only closed ergonomic fields with an exact revision and UUID target.
         endpoint = '6a1f0d58-3c8e-4e36-9a45-8f3b9b1c2e10'
         tuned = checked_call(call('admin.propose', action='apply_model_tuning', target=endpoint, expected_revision=2,
