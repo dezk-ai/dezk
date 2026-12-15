@@ -9,7 +9,8 @@ import type {StartNote} from './typing-start';
 import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
 import {MicButton, playVoiceSendCue, voiceMode} from './dictation';
-import {Badge, badgeText, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, RateLine, useCurrentModelPicker} from './model-pill';
+import {hasModelLogo} from './model-logo';
+import {Badge, badgeText, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, RateLine, rateText, useCurrentModelPicker} from './model-pill';
 import {extensionText} from './slots';
 import {commands, CommandRefused, type CommandAction, type CommandAnswer, attachSkill, done, parseCommand, runCommand, setCommandHandler, skillCommands, skillMark, skillMessage,
   subscribeSkillCommands, suggestions, type CommandSpec} from './chat-commands';
@@ -227,6 +228,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     field.style.overflowY = contentHeight > 140 ? 'auto' : 'hidden';
   }, [text, expanded, modelPicker?.current]);
   const modelChoices = modelPicker?.choices ?? [];
+  const anyModelLogo = modelChoices.some(c => hasModelLogo({model: c.model}));
   const mq = modelQuery.trim().toLowerCase();
   const rankedModels = rankModelChoices(modelChoices, modelQuery);
   const modelIndex = modelPicker ? rankedModels.findIndex(entry => entry.item.key === modelPicker.current) : -1;
@@ -244,9 +246,9 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     if (!modelOpen || !anchorRef.current || !modelBtnRef.current) return;
     const anchorRect = anchorRef.current.getBoundingClientRect();
     const triggerRect = modelBtnRef.current.getBoundingClientRect();
-    const menuWidth = 224;
+    const menuWidth = Math.min(360, window.innerWidth - 24);
     setModelPos({
-      left: Math.max(0, Math.min(triggerRect.left - anchorRect.left, anchorRect.width - menuWidth)),
+      left: Math.max(8 - anchorRect.left, Math.min(triggerRect.left - anchorRect.left, window.innerWidth - 8 - anchorRect.left - menuWidth)),
       bottom: anchorRect.bottom - triggerRect.top + 8,
     });
   }, [modelOpen, expanded, modelPicker?.current]);
@@ -432,13 +434,13 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
             const ok = await pickModel(choice.key);
             if (ok) { setModelOpen(false); input.current?.focus(); }
           }}>
-          <PickerModelLogo picker={modelPicker} modelKey={choice.key}/>
+          {anyModelLogo && <span className="model-option-logo"><PickerModelLogo picker={modelPicker} modelKey={choice.key}/></span>}
           <span className="promptbar-model-row-body">
             <span className="promptbar-model-row-top">
-              <span className="promptbar-model-row-name">{choice.label}{choice.key === modelPicker.default ? ' (default)' : ''}</span>
+              <span className="promptbar-model-row-name" title={choice.label}>{choice.label}{choice.key === modelPicker.default ? ' (default)' : ''}</span>
               <Badge model={choice} place="compact"/>
             </span>
-            <span className="promptbar-model-row-meta"><RateLine rates={choice.rates} tier={choice.tier}/></span>
+            <span className="promptbar-model-row-meta" title={rateText(choice.rates, choice.tier)}><RateLine rates={choice.rates} tier={choice.tier}/></span>
           </span>
           <span className={'promptbar-model-row-check' + ((modelPending ?? modelPicker.current) === choice.key ? ' on' : '')} aria-hidden="true">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
