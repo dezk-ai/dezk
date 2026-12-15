@@ -301,6 +301,25 @@ class ErrorDiagnosticTests(TestCase):
         self.assertEqual(error_diagnostic(b'not json'), ('unclassified', None))
         self.assertEqual(error_diagnostic(b'x' * 5000), ('unclassified', None))
         self.assertNotIn('PRIVATE', repr(error_diagnostic(body(type='other'))))
+        # OpenRouter wraps upstream Anthropic and OpenAI errors in error.metadata.raw.
+        wrapped = lambda raw: json.dumps({'error': {
+            'message': 'Provider returned error', 'code': 400,
+            'metadata': {'raw': raw, 'provider_name': 'Anthropic'}}}).encode()
+        anthropic_raw = lambda msg: json.dumps({'type': 'error', 'error': {
+            'type': 'invalid_request_error', 'message': msg}})
+        self.assertEqual(error_diagnostic(wrapped(anthropic_raw('tools.5.name: PRIVATE invalid name')), status=400),
+                         ('tools-field', None))
+        self.assertEqual(error_diagnostic(wrapped(anthropic_raw('messages.0.content: PRIVATE invalid')), status=400),
+                         ('messages-field', None))
+        self.assertEqual(error_diagnostic(wrapped(anthropic_raw('prompt is too long: PRIVATE count')), status=400),
+                         ('context-limit', None))
+        openai_raw = json.dumps({'error': {'type': 'invalid_request_error', 'code': 'invalid_value',
+                                           'param': 'messages[2].content', 'message': 'PRIVATE'}})
+        self.assertEqual(error_diagnostic(wrapped(openai_raw), status=400), ('invalid-value', 'messages'))
+        self.assertEqual(error_diagnostic(wrapped('not json PRIVATE'), status=400), ('provider-error-other', None))
+        self.assertEqual(error_diagnostic(wrapped(anthropic_raw('x' * 5000)), status=400),
+                         ('unclassified', None))
+        self.assertNotIn('PRIVATE', repr(error_diagnostic(wrapped(anthropic_raw('tools.5.name: PRIVATE')), status=400)))
 
 
 class FinalRoundThinkingTests(TestCase):

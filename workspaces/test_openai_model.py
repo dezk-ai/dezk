@@ -158,6 +158,26 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         self.body = sse(chunk({'content': '42'}), chunk(finish='stop'), chunk(usage={'prompt_tokens': 10, 'completion_tokens': 1}))
         self.assertEqual((await self.events())[-1]['type'], 'response.completed')
         self.assertEqual(self.seen[-1][2]['messages'][-1]['tool_call_id'], call['call_id'])
+        # Non-openai-api endpoints (e.g. OpenRouter) also alias dotted tool names on the wire
+        # and map returned calls back to the host's dotted names.
+        dotted = {'type': 'function', 'function': {'name': 'connector.mail.search', 'description': 'Search mail.',
+                  'parameters': {'type': 'object', 'properties': {'query': {'type': 'string'}},
+                                 'required': ['query'], 'additionalProperties': False}}}
+        self.context = {'instructions': 'Be brief.', 'messages': [{'role': 'user', 'content': 'Find mail.'}], 'tools': [dotted]}
+        self.body = sse(chunk({'tool_calls': [{'index': 0, 'id': 'call_d', 'type': 'function',
+                         'function': {'name': 'connector_mail_search', 'arguments': '{"query":'}}]}),
+                        chunk({'tool_calls': [{'index': 0, 'function': {'arguments': '"y"}'}}]}),
+                        chunk(finish='tool_calls'), chunk(usage={'prompt_tokens': 8, 'completion_tokens': 2}))
+        events = await self.events()
+        self.assertEqual(self.seen[-1][2]['tools'][0]['function']['name'], 'connector_mail_search')
+        call = next(e['item'] for e in events if e['type'] == 'response.output_item.done')
+        self.assertEqual((call['name'], call['arguments']), ('connector.mail.search', {'query': 'y'}))
+        self.context['messages'] += [{'role': 'assistant', 'tool_calls': [{'id': call['call_id'], 'type': 'function',
+                                     'function': {'name': call['name'], 'arguments': call['arguments']}}]},
+                                    {'role': 'tool', 'tool_call_id': call['call_id'], 'name': call['name'], 'content': 'none'}]
+        self.body = sse(chunk({'content': 'Done.'}), chunk(finish='stop'), chunk(usage={'prompt_tokens': 12, 'completion_tokens': 1}))
+        self.assertEqual((await self.events())[-1]['type'], 'response.completed')
+        self.assertEqual(self.seen[-1][2]['messages'][-2]['tool_calls'][0]['function']['name'], 'connector_mail_search')
 
     async def test_missing_model_auth_failure_redirect_and_incomplete_stream_fail(self):
         for status, models, outcome in [(401, {}, 'key-refused'), (403, {}, 'key-refused'),
@@ -734,6 +754,28 @@ class OpenAIAPIPresentationTests(TestCase):
         self.assertEqual(payload['messages'][-1]['content'], [{'type': 'image_url', 'image_url': {'url': url}}, {
             'type': 'text', 'text': f'[Host: the images of the test_number result for call {first}.]'}])
         self.assertLess(bound, IMAGE_TOKENS + 1000)
+        # OpenAI-compatible endpoints (such as OpenRouter) alias dotted tool names on the wire
+        # including in final answer-only rounds whose `tools` list is hidden but `tool_calls` remain in history.
+        openrouter = {**ENDPOINT, 'base_url': 'https://openrouter.ai/api/v1'}
+        dotted = {'type': 'function', 'function': {'name': 'connector.mail.search', 'description': 'Search mail.',
+                  'parameters': {'type': 'object', 'properties': {'query': {'type': 'string'}},
+                                 'required': ['query'], 'additionalProperties': False}}}
+        or_profile = OpenAIProfile(openrouter)
+        or_transport = OpenAITransport(openrouter, or_profile)
+        or_payload, _, _ = or_profile.request({'instructions': 'Host.', 'tools': [dotted], 'messages': [
+            {'role': 'user', 'content': 'Search.'},
+            {'role': 'assistant', 'tool_calls': [{'id': first, 'type': 'function',
+             'function': {'name': 'connector.mail.search', 'arguments': {'query': 'x'}}}]},
+            {'role': 'tool', 'tool_call_id': first, 'name': 'connector.mail.search', 'content': 'ok'}]})
+        self.assertEqual(or_payload['tools'][0]['function']['name'], 'connector.mail.search')
+        or_wire = or_transport._wire(or_payload)
+        self.assertEqual(or_wire['tools'][0]['function']['name'], 'connector_mail_search')
+        self.assertEqual(or_wire['messages'][-2]['tool_calls'][0]['function']['name'], 'connector_mail_search')
+        hidden = {**or_payload, 'tools': [], 'tool_choice': 'none'}
+        hidden_wire = or_transport._wire(hidden)
+        self.assertNotIn('tools', hidden_wire)
+        self.assertEqual(hidden_wire['messages'][-2]['tool_calls'][0]['function']['name'], 'connector_mail_search')
+        self.assertIsNone(or_transport._decoder('scope-hidden', hidden).declared_tools)
 
 
 class OpenAIAPIServerSettingTests(TestCase):
