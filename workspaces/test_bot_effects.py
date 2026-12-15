@@ -3460,7 +3460,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         with self.assertRaisesRegex(ProviderDenied, 'Turn already ended') as late:
             self.user('steer', conversation=self.context['conversation'],
                       message=self.context['message'], request=str(uuid4()), text='Too late')
-        # The service RPC sends this closed code and not the text; the chat edge answers steered=False on it (#1798).
+        # The service RPC sends this closed code and not the text; the chat edge answers steered=False on it.
         from .denials import from_exception
         self.assertEqual(from_exception(late.exception)['code'], 'turn-ended')
         history = self.user('history', conversation=self.context['conversation'])

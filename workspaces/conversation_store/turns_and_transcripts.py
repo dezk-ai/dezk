@@ -677,7 +677,7 @@ class TurnsTranscriptsMixin:
                     or self.records.execute(
                         Op.READ_SELECT, (conversation, subject, message, 'steering_closed', 0)
                     ).fetchone() is not None):
-                # The code crosses the service RPC, which drops the text (#1798); the chat edge reads it.
+                # The code crosses the service RPC, which drops the text; the chat edge reads it.
                 from ..denials import diagnostic
                 ended = ProviderDenied('Turn already ended.')
                 ended.diagnostic = diagnostic('turn-ended')

@@ -1676,7 +1676,7 @@ class _ChatApiHandler:
             except ProviderDenied as exc:
                 # The turn ended or closed steering after the read above: the page submits the note as a
                 # new turn. Across the service RPC only the closed code arrives, never the text; a 404 here
-                # lost the note and told the member that access had ended (#1798).
+                # lost the note and told the member that access had ended (2026-12-14).
                 if (getattr(exc, 'diagnostic', None) or {}).get('code') == 'turn-ended':
                     return web.json_response({'steered': False}, headers=headers)
                 raise
