@@ -389,7 +389,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                           if entry['operation'] == 'conversation.bot-alert'], ['confirmed'])
         with self.assertRaises(ProviderDenied):
             self.model.content(grant, 'desktop.alert', subject=str(uuid4()))
-        # ADR 0306: routine.problem fails closed on a non-scheduled member turn, atomically records up to
+        # ADR 0313: routine.problem fails closed on a non-scheduled member turn, atomically records up to
         # MAX_REPORTS_PER_TURN in durable turn activity (idempotent by call_id and surviving transient
         # service state resets), and logs only closed category/count to stderr (never summary or tool text).
         self.assertEqual(self.model.content(grant, 'routine.problem', category='missing_input', summary='No file.'),
@@ -2004,7 +2004,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.user('schedule_limits', conversation=self.context['conversation'], schedule=proposed['id'],
                       continuations=2, continuation_seconds=600)
         self.assertNotIn('continuations', self.user('schedules', conversation=self.context['conversation'])[0])
-        # ADR 0306: schedules listing surfaces closed problem categories from the routine's latest run
+        # ADR 0313: schedules listing surfaces closed problem categories from the routine's latest run
         # (never summary text) and clears the badge once a subsequent run finishes without problems.
         repeating, woken = self.wake({'due': 600, 'every': 3600, 'prompt': 'Check daily inbox'})
         model, grant = self.woken_session(woken)

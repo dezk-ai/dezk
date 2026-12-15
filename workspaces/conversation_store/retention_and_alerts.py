@@ -319,7 +319,7 @@ class RetentionAlertsMixin:
         return {'queued': True}
 
     def record_routine_problem(self, subject, conversation, message, category, *, call_id=None, limit=None):
-        """ADR 0306: atomically record one scheduled-turn problem report in tenant_activity,
+        """ADR 0313: atomically record one scheduled-turn problem report in tenant_activity,
         enforcing the per-turn cap and idempotency by call_id."""
         from ..routine_problem_tools import MAX_REPORTS_PER_TURN, problem_call_id, problem_category
         category = problem_category(category)
@@ -347,7 +347,7 @@ class RetentionAlertsMixin:
             return {'reported': True, 'category': category, 'count': len(existing) + 1}, True
 
     def routine_problems(self, subject, conversation, messages):
-        """ADR 0306: closed problem counts and categories recorded in tenant_activity for each
+        """ADR 0313: closed problem counts and categories recorded in tenant_activity for each
         given message of this owner's conversation. Metadata only; needs no conversation key."""
         from ..routine_problem_tools import CATEGORIES
         from ..schedule_store import rfc3339

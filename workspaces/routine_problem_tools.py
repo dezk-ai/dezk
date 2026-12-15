@@ -1,4 +1,4 @@
-"""Run-bound structured problem reporting for unattended scheduled turns (ADR 0306).
+"""Run-bound structured problem reporting for unattended scheduled turns (ADR 0313).
 
 The tool is offered only on turns woken by a schedule, never on interactive turns
 or delegated children. The content service verifies schedule origin, caps reports

@@ -2213,7 +2213,7 @@ class GuestToolClassificationTests(SimpleTestCase):
         self.assertEqual(unclassified, set(), 'classify these guest tools for action review')
         # A tool is one or the other, never both.
         self.assertEqual(set(GUEST_TOOL_ACTION_CLASSES) & set(NON_REVIEWED_GUEST_TOOLS), set())
-        # ADR 0306: routine.report_problem is offered only on scheduled turns, blocked for delegated
+        # ADR 0313: routine.report_problem is offered only on scheduled turns, blocked for delegated
         # children, and rejects invalid arguments cleanly without executing a content effect.
         from guest.hermes.protocol import CHILD_BLOCKED_HOST_TOOLS
         from .routine_problem_tools import (MAX_REPORTS_PER_TURN, TOOL_NAME, RoutineProblemToolExecutor,

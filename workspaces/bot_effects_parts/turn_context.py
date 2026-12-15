@@ -164,7 +164,7 @@ class TurnContextMixin:
             **(self._roster_context(owner, bot) if _be().may_message(turn) else {}),
             # ADR 0243 section 5: the member's notes are on the host.
             **({'host_notes': True} if notes_imported else {}),
-            # ADR 0306: structured problem reporting is offered only on scheduled turns.
+            # ADR 0313: structured problem reporting is offered only on scheduled turns.
             **({'scheduled_turn': True} if turn.get('origin') == 'schedule' else {}),
             # The turn context fields of the answers of a connector kind; none in the open edition.
             **self._answer_context(answers, turn, bot),
