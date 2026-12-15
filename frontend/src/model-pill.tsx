@@ -5,7 +5,7 @@
 import {Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {pageCsrf as csrf} from './client';
-import {ModelLogo} from './model-logo';
+import {hasModelLogo, ModelLogo} from './model-logo';
 import {pollVisible} from './polling';
 import {accountInterval, onAccountChange} from './feed';
 import {EFFORT_NAMES} from './run-usage';
@@ -388,13 +388,14 @@ export function ModelSelect({
   const [query, setQuery] = useState('');
   const [hovered, setHovered] = useState<number | null>(null);
   const [box, setBox] = useState<{top: number; height: number} | null>(null);
-  const [pos, setPos] = useState<{left: number; width: number; top?: number; bottom?: number}>({left: 0, width: 260, top: 0});
+  const [pos, setPos] = useState<{left: number; width: number; top?: number; bottom?: number; maxHeight?: number}>({left: 0, width: 356, top: 0});
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const choices = picker.choices;
+  const anyLogo = choices.some(c => hasModelLogo({model: c.model}));
   const q = query.trim().toLowerCase();
   const ranked = rankModelChoices(choices, query);
   const selected = choices.find(item => item.key === value) ?? null;
@@ -419,13 +420,17 @@ export function ModelSelect({
     const place = () => {
       const rect = triggerRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const estimatedH = Math.min(195, choices.length * 46 + 52);
-      const fitsBelow = rect.bottom + 6 + estimatedH <= window.innerHeight - 12;
-      const width = Math.max(rect.width, 250);
+      const width = Math.min(Math.max(rect.width, 356), window.innerWidth - 16);
       const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+      const availBelow = window.innerHeight - rect.bottom - 18;
+      const availAbove = rect.top - 18;
+      const estimatedH = Math.min(320, choices.length * 52 + 56);
+      const fitsBelow = availBelow >= estimatedH || availBelow >= availAbove;
+      const maxHeight = Math.max(160, Math.min(320, Math.floor(fitsBelow ? availBelow : availAbove)));
       setPos({
         left,
         width,
+        maxHeight,
         ...(fitsBelow ? {top: rect.bottom + 6} : {bottom: window.innerHeight - rect.top + 6}),
       });
     };
@@ -488,7 +493,7 @@ export function ModelSelect({
     </button>
     {open && typeof document !== 'undefined' && createPortal(
       <div ref={menuRef} className="model-select-menu" role="listbox" aria-label={ariaLabel}
-        style={{left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom}}>
+        style={{left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight}}>
         {choices.length > 5 && <div className="model-picker-search">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
@@ -504,14 +509,14 @@ export function ModelSelect({
               aria-selected={isCurrent} className={'model-select-option' + (isCurrent ? ' is-selected' : '') + (!matched ? ' is-dimmed' : '')}
               onMouseEnter={() => setHovered(idx)}
               onClick={() => { onChange(item.key); setOpen(false); triggerRef.current?.focus(); }}>
-              <PickerModelLogo picker={picker} modelKey={item.key}/>
+              {anyLogo && <span className="model-option-logo"><PickerModelLogo picker={picker} modelKey={item.key}/></span>}
               <span className="model-select-option-body">
                 <span className="model-select-option-top">
-                  <span className="model-select-option-name">{item.name || item.label}</span>
+                  <span className="model-select-option-name" title={item.name || item.label}>{item.name || item.label}</span>
                   {item.key === picker.default && <span className="model-select-default">default</span>}
                   <Badge model={item} place="compact"/>
                 </span>
-                <span className="model-select-option-meta num"><RateLine rates={item.rates} tier={item.tier}/></span>
+                <span className="model-select-option-meta" title={rateText(item.rates, item.tier)}><RateLine rates={item.rates} tier={item.tier}/></span>
               </span>
               <span className={'model-select-check' + (isCurrent ? ' on' : '')} aria-hidden="true">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>

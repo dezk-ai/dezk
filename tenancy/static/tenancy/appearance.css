@@ -928,7 +928,7 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
   animation: promptbar-pop-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 .promptbar-model-menu {
-  position: absolute; z-index: 30; width: 268px; padding: 4px;
+  position: absolute; z-index: 30; width: min(360px, calc(100vw - 24px)); padding: 6px;
   border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
   box-shadow: 0 8px 28px #0006;
   animation: promptbar-pop-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
@@ -940,16 +940,16 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
   transition: top 200ms cubic-bezier(0.23, 1, 0.32, 1), height 200ms cubic-bezier(0.23, 1, 0.32, 1), opacity 150ms ease;
 }
 .promptbar-model-row {
-  position: relative; z-index: 1; display: flex; align-items: center; gap: 8px;
-  width: 100%; min-height: 40px; padding: 5px 8px; border: 0 !important; border-radius: 6px !important;
-  background: transparent !important; color: var(--text); font-size: 0.8rem; text-align: left;
+  position: relative; z-index: 1; display: flex; align-items: center; gap: 10px;
+  width: 100%; min-height: 44px; padding: 7px 10px; border: 0 !important; border-radius: 6px !important;
+  background: transparent !important; color: var(--text); font-size: 0.8rem; line-height: 1.3; text-align: left;
 }
 .promptbar-model-row:hover { filter: none; }
 .promptbar-model-row .model-logo { width: 15px; height: 15px; flex: none; margin: 0; }
-.promptbar-model-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.promptbar-model-row-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.promptbar-model-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.promptbar-model-row-meta { font-size: 0.7rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.promptbar-model-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.promptbar-model-row-top { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 1.25; }
+.promptbar-model-row-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.promptbar-model-row-meta { font-size: 0.7rem; line-height: 1.3; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .promptbar-model-row-check { flex: none; display: inline-flex; color: var(--text); visibility: hidden; }
 .promptbar-model-row-check.on { visibility: visible; }
 .promptbar-model-note { margin: 4px 4px 2px; padding: 6px 4px 2px; border-top: 1px solid var(--line); font-size: 0.72rem; color: var(--muted); line-height: 1.4; }
@@ -3080,7 +3080,7 @@ button.model-select-trigger .model-logo { flex: none; font-size: 0.95rem; color:
 }
 .model-select-chev.is-open { transform: rotate(180deg); }
 .model-select-menu {
-  position: fixed; z-index: 95; padding: 4px; max-height: 195px; overflow: hidden;
+  position: fixed; z-index: 95; padding: 6px; max-height: 320px; overflow: hidden;
   border: 1px solid var(--line); border-radius: 12px;
   background: var(--surface); box-shadow: 0 12px 32px #0008;
   display: flex; flex-direction: column;
@@ -3100,8 +3100,11 @@ button.model-select-trigger .model-logo { flex: none; font-size: 0.95rem; color:
 .model-picker-search input::placeholder { color: var(--faint); }
 .model-select-list,
 .promptbar-model-list {
-  position: relative; display: flex; flex-direction: column; gap: 1px;
-  max-height: 156px; overflow-y: auto;
+  position: relative; display: flex; flex-direction: column; gap: 2px;
+  max-height: 268px; overflow-y: auto;
+}
+.model-select-menu .model-select-list {
+  flex: 1 1 auto; min-height: 0; max-height: none;
 }
 button.model-select-option.is-dimmed,
 button.promptbar-model-row.is-dimmed { opacity: 0.38; transition: opacity 120ms ease; }
@@ -3115,21 +3118,29 @@ button.promptbar-model-row.is-dimmed:hover { opacity: 0.78; }
 }
 button.model-select-option {
   position: relative; z-index: 1;
-  display: flex; align-items: center; gap: 8px;
-  width: 100%; min-height: 42px; padding: 6px 8px;
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; min-height: 46px; padding: 8px 10px;
   border: 0 !important; border-radius: 8px !important;
   background: transparent !important; color: var(--text) !important;
-  text-align: left; cursor: pointer;
+  line-height: 1.3; text-align: left; cursor: pointer;
 }
 button.model-select-option:hover { background: transparent !important; }
 button.model-select-option .model-logo { flex: none; font-size: 0.95rem; color: var(--text); }
-.model-select-option-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
-.model-select-option-top { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.model-option-logo { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; }
+.model-option-logo .model-logo { width: 16px; height: 16px; flex: none; margin: 0; color: var(--text); }
+.model-select-option-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.model-select-option-top { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 1.25; }
 .model-select-option-name {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 0.8rem; font-weight: 500; color: var(--text);
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 0.8125rem; font-weight: 500; color: var(--text);
 }
-.model-select-option-meta { font-size: 0.6875rem; color: var(--muted); font-weight: 400; }
+.model-select-label > :not(.model-select-name),
+.model-select-option-top > :not(.model-select-option-name),
+.promptbar-model-row-top > :not(.promptbar-model-row-name) { flex: none; white-space: nowrap; }
+.model-select-option-meta {
+  font-size: 0.7rem; line-height: 1.3; color: var(--muted); font-weight: 400;
+  font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .model-select-check {
   flex: none; display: grid; place-items: center; width: 16px; height: 16px;
   color: var(--run); opacity: 0; transition: opacity 120ms ease;

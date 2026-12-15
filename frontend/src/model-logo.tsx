@@ -28,6 +28,7 @@ function brand({kind, model = '', baseUrl}: Model): keyof typeof marks | null {
       || kind === 'openai' && baseUrl?.replace(/\/$/, '') === 'https://api.openai.com') return 'openai';
   return null;
 }
+export const hasModelLogo = (model: Model) => brand(model) !== null;
 export function ModelLogo(model: Model) {
   const key = brand(model);
   if (!key) return null;

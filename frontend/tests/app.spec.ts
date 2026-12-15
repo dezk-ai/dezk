@@ -3407,18 +3407,50 @@ test('each bot has its own model, picked from the model pill and back to the def
 
 // The picker, Edit bot and the composer line name each model.
 test('the model picker, Edit bot and the composer line name each model', async ({page}) => {
-  await botModels(page, {[bot]: 'endpoint:qwen'});
+  await page.route('https://app.test/account/model/api/**', route => {
+    const forBot = new URL(route.request().url()).searchParams.get('bot')!;
+    const base = modelPicker(forBot, 'endpoint:qwen', 'endpoint:qwen');
+    return route.fulfill({json: {...base, choices: [...base.choices,
+      {key: 'endpoint:custom', label: 'Custom · custom-local', name: 'Custom', model: 'custom-local', rates: {input: 500000, output: 1500000}, tier: '$'}]}});
+  });
   await start(page);
   const picker = page.getByRole('listbox', {name: 'Choose a model'});
   const pill = page.locator('.promptbar-model-btn');
   await expect(pill).toHaveText('Qwen');
   await pill.click();
   await expect(picker.getByRole('option', {name: 'Qwen · qwen', exact: true})).toBeVisible();
+  const promptBodies = picker.locator('.promptbar-model-row-body');
+  const promptCount = await promptBodies.count();
+  expect(promptCount).toBe(4);
+  const promptBodyBoxes = await Promise.all(Array.from({length: promptCount}, (_, i) => promptBodies.nth(i).boundingBox()));
+  for (let i = 1; i < promptBodyBoxes.length; i++) {
+    expect(Math.abs(promptBodyBoxes[i]!.x - promptBodyBoxes[0]!.x)).toBeLessThanOrEqual(0.5);
+  }
   await page.keyboard.press('Escape');
   await page.locator('#edit-bot-tab').click();
   const field = page.getByRole('button', {name: 'Model for this agent'});
   await field.click();
-  await expect(page.getByRole('listbox', {name: 'Model for this agent'}).getByRole('option', {name: /Haiku/})).toContainText('Haiku');
+  const listbox = page.getByRole('listbox', {name: 'Model for this agent'});
+  await expect(listbox.getByRole('option', {name: /Haiku/})).toContainText('Haiku');
+  const menuBox = await listbox.boundingBox();
+  expect(menuBox!.width).toBeGreaterThanOrEqual(340);
+  const options = listbox.getByRole('option');
+  const count = await options.count();
+  expect(count).toBe(4);
+  const optBoxes = await Promise.all(Array.from({length: count}, (_, i) => options.nth(i).boundingBox()));
+  for (let i = 1; i < optBoxes.length; i++) {
+    expect(optBoxes[i]!.y).toBeGreaterThanOrEqual(optBoxes[i - 1]!.y + optBoxes[i - 1]!.height - 0.5);
+  }
+  const metas = listbox.locator('.model-select-option-meta');
+  for (let i = 0; i < count; i++) {
+    const metaBox = await metas.nth(i).boundingBox();
+    expect(metaBox!.height).toBeLessThanOrEqual(24);
+  }
+  const bodies = listbox.locator('.model-select-option-body');
+  const bodyBoxes = await Promise.all(Array.from({length: count}, (_, i) => bodies.nth(i).boundingBox()));
+  for (let i = 1; i < bodyBoxes.length; i++) {
+    expect(Math.abs(bodyBoxes[i]!.x - bodyBoxes[0]!.x)).toBeLessThanOrEqual(0.5);
+  }
 });
 
 test('a bot\'s Edit bot settings pick its model', async ({page}) => {
