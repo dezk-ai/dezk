@@ -37,7 +37,7 @@ def _profile(selection, *, prompt_test=False):
     """The model profile the service will use for this selection, or None
     when the service serves no such selection."""
     endpoint = selection.get('endpoint')
-    kinds = ('anthropic', 'openai') + (('llama-server', 'ollama') if prompt_test else ())
+    kinds = ('anthropic', 'openai', 'bedrock') + (('llama-server', 'ollama') if prompt_test else ())
     if selection.get('transport') == 'endpoint' and type(endpoint) is dict and endpoint.get('kind') in kinds:
         from workspaces.model_endpoint_transport import select_endpoint_profile
         return select_endpoint_profile(endpoint)

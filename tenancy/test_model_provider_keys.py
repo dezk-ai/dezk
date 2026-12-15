@@ -1,5 +1,6 @@
 """ADR 0070: the Settings drawer registers a tenant's Anthropic key into custody and keeps only the handle."""
 import base64
+import json
 from unittest import skipUnless
 from unittest.mock import patch
 
@@ -83,6 +84,54 @@ class ModelProviderKeyTests(TestCase):
         self.assertNotContains(boot, str(record.handle))
         for field in ModelProviderKey._meta.get_fields():
             self.assertNotEqual(str(getattr(record, field.name, '')), KEY)
+        # AWS Bedrock keys store compact JSON in custody and keep only a masked Access Key ID hint.
+        bedrock_payload = {
+            'mode': 'access_key',
+            'access_key_id': 'AKIAIOSFODNN7EXAMPLE',
+            'secret_access_key': 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+            'session_token': 'FwoGZXIvYXdzESyntheticSessionToken',
+            'role_arn': 'arn:aws:iam::123456789012:role/BedrockConverseRole',
+            'external_id': 'tenant-external-id',
+        }
+        bedrock_answer = self.client.post(
+            reverse('model-key-register'),
+            {
+                'provider': 'aws-bedrock',
+                'name': 'Bedrock Prod',
+                'api_key': json.dumps(bedrock_payload, separators=(',', ':')),
+            },
+            HTTP_ACCEPT='application/json',
+        )
+        bedrock_record = ModelProviderKey.objects.get(provider='aws-bedrock')
+        self.assertEqual(bedrock_record.key_id, 'AKIA…MPLE')
+        self.assertEqual(bedrock_answer.json()['saved_key'], str(bedrock_record.named_key_id))
+        self.assertIn('AWS Bedrock key AKIA…MPLE saved as Bedrock Prod', bedrock_answer.json()['notice'])
+        for secret_text in (
+            bedrock_payload['access_key_id'],
+            bedrock_payload['secret_access_key'],
+            bedrock_payload['session_token'],
+            bedrock_payload['role_arn'],
+            bedrock_payload['external_id'],
+        ):
+            self.assertNotIn(secret_text, bedrock_answer.content.decode())
+        _, bedrock_req = rpc.call_args.args
+        self.assertEqual(bedrock_req['binding']['provider'], 'aws-bedrock')
+        self.assertEqual(bedrock_req['binding']['key_id'], 'AKIA…MPLE')
+        self.assertEqual(
+            base64.b64decode(bedrock_req['secret']).decode(),
+            json.dumps(bedrock_payload, separators=(',', ':')),
+        )
+        bedrock_boot = self.client.get(reverse('api-bootstrap'))
+        self.assertEqual(
+            bedrock_boot.json()['snapshots']['model_setup']['credentials']['aws-bedrock']['id'],
+            'AKIA…MPLE',
+        )
+        for secret_text in (
+            bedrock_payload['access_key_id'],
+            bedrock_payload['secret_access_key'],
+            bedrock_payload['session_token'],
+        ):
+            self.assertNotIn(secret_text, bedrock_boot.content.decode())
 
 
     @patch('tenancy.model_provider_keys.rpc')
@@ -137,9 +186,17 @@ class ModelProviderKeyTests(TestCase):
     def test_malformed_keys_and_labels_are_refused_without_touching_custody(self, rpc):
         self.client.force_login(self.admin_user)
         for bad in ({'api_key': 'not-a-key'}, {'api_key': 'sk-ant-short'}, {'api_key': KEY + ' with space'},
-                    {'provider_workspace': ''}, {'key_id': 'tab\there'}, {'key_id': 'k' * 257}):
+                    {'provider_workspace': ''}, {'key_id': 'tab\there'}, {'key_id': 'k' * 257},
+                    {'provider': 'aws-bedrock', 'api_key': 'not-json'},
+                    {'provider': 'aws-bedrock', 'api_key': json.dumps({'mode': 'imds', 'access_key_id': 'AKIAIOSFODNN7EXAMPLE', 'secret_access_key': 'secret'})},
+                    {'provider': 'aws-bedrock', 'api_key': json.dumps({'mode': 'access_key', 'access_key_id': 'AKIA_SHORT', 'secret_access_key': 'secret'})},
+                    {'provider': 'aws-bedrock', 'api_key': json.dumps({'mode': 'access_key', 'access_key_id': 'AKIAIOSFODNN7EXAMPLE', 'secret_access_key': 'secret', 'role_arn': 'not-an-arn'})},
+                    {'provider': 'aws-bedrock', 'api_key': json.dumps({'mode': 'access_key', 'access_key_id': 'AKIAIOSFODNN7EXAMPLE', 'secret_access_key': 'secret', 'external_id': 'ext-only'})}):
             notice = self.notice(self.register(**bad))
             self.assertIn('Nothing was stored' if 'api_key' in bad else 'must be one line of printable text', notice)
+            if bad.get('provider') == 'aws-bedrock':
+                self.assertNotIn('AKIAIOSFODNN7EXAMPLE', notice)
+                self.assertNotIn('ext-only', notice)
         rpc.assert_not_called()
         self.assertFalse(ModelProviderKey.objects.exists())
 

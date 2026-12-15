@@ -3,7 +3,7 @@ name: dezk-help-admin
 description: Setup and administration for Dezk, covering agent model rules, computer sizes, company models, the Admin assistant and skills. Use for setup and admin questions. For everyday member tasks, use dezk-help.
 license: MIT
 metadata:
-  version: "1.7.8"
+  version: "1.7.9"
   author: Dezk
   dezk:
     edition: open
@@ -68,28 +68,23 @@ Resetting erases files and browser state; the account, agents, and connections s
 
 ## Register and test company models
 
-A person with Manage models and provider keys permission uses Admin → Models.
-Add a model: choose its provider, then a popular model or Other model; check its connection details and token limits.
-An Anthropic model connects only to https://api.anthropic.com; for another server, choose the OpenAI-compatible type.
-For a known model, Dezk suggests the maximum response; you can change it.
-Choose an appropriate company key under Authentication when the provider needs one.
-Only the person who entered an OpenAI-compatible key can use it for a new server; another administrator adds a new key.
-Enter secrets only in the designated key fields, never in chat.
-Saving an enabled model runs its connection test first.
-If the test fails, nothing is saved; read the reason shown.
-If no test result shows, open its box and run Test connection.
-Test connection checks discovery and auth; Test model also sends a short prompt.
-New models auto-tune (opt-out); Tune settings or Tune untuned (max $1.00) tunes stale or new models.
-Checks may use provider credits.
-Read the failed stage if a test fails; a local key load error does not mean the provider rejected it.
-Tests do not prove full capacity or answer quality.
-Match context and response limits to the provider or server.
+Admins with Manage models and provider keys use Admin → Models.
+Add a model: pick a provider and template or Other model, then check connection details, token limits, and Authentication.
+Anthropic uses https://api.anthropic.com only; other OpenAI servers use OpenAI-compatible.
+AWS Bedrock (IAM / Access Key) uses a regional endpoint like https://bedrock-runtime.us-east-1.amazonaws.com and an AWS Bedrock key (Access Key ID, Secret Access Key, optional Session Token, Role ARN, and External ID).
+Dezk suggests max response for known models; match limits to your provider.
+Only the person who entered an OpenAI-compatible key can bind it to a new server; others add a new key.
+Enter secrets only in key fields, never in chat.
+Saving an enabled model runs Test connection (discovery and auth) first; failures save nothing.
+Open a model box to run Test connection or Test model (short prompt).
+New models auto-tune (opt-out); Tune settings or Tune untuned (max $1.00) tunes new or stale models.
+Checks may use credits and do not prove full capacity or quality.
+A local key-load failure does not mean the provider rejected the key.
 
-Adding a model does not by itself change the company default or group choices.
-Use Company default model and Save company default, or Set as company default in an eligible model's box, when that is the intended change.
-Agents that follow that default use the change on their next turn.
-People → Groups controls which registered models members can choose and each group's default.
-Read the current result before claiming a model or key change succeeded.
+Adding a model does not change the company default or group choices.
+Use Save company default or Set as company default; agents use it on the next turn.
+People → Groups sets each group's allowed models and default.
+Confirm the saved result before saying a change succeeded.
 
 ## Use the Admin assistant
 

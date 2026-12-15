@@ -63,6 +63,14 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
       {id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', context: 1_000_000},
       {id: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash', context: 1_000_000},
     ]},
+  {id: 'bedrock-converse', label: 'AWS Bedrock (IAM / Access Key)', kind: 'bedrock', url: 'https://bedrock-runtime.us-east-1.amazonaws.com',
+    help: 'Amazon Bedrock native Converse API using IAM access keys (with optional session token or STS AssumeRole). Change the AWS region if needed.',
+    models: [
+      {id: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0', label: 'Claude Sonnet 4.5 (US)', context: 200_000, output: 64_000},
+      {id: 'us.anthropic.claude-opus-4-6-v1', label: 'Claude Opus 4.6 (US)', context: 1_000_000, output: 128_000},
+      {id: 'us.anthropic.claude-haiku-4-5-20251001-v1:0', label: 'Claude Haiku 4.5 (US)', context: 200_000, output: 64_000},
+      {id: 'us.amazon.ergo-1.0', label: 'Amazon Ergo 1.0 (US)', context: 1_000_000, output: 131_072},
+    ]},
   {id: 'bedrock', label: 'AWS Bedrock (API key)', kind: 'openai', url: 'https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1',
     help: 'Amazon Bedrock OpenAI-compatible endpoint. Change the AWS region if needed (or use bedrock-mantle.<region>.api.aws/v1 for Mantle partner models) and use a Bedrock API key.',
     models: [
@@ -104,6 +112,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
 /** The provider an existing model matches, for an edit; `own` when none does. */
 export function providerOf(kind: string, url: string): string {
   if (kind === 'anthropic') return 'anthropic';
+  if (kind === 'bedrock') return 'bedrock-converse';
   if (kind === 'ollama' || kind === 'llama-server') return 'own';
   let parsed: URL;
   try { parsed = new URL(url); } catch { return 'own'; }

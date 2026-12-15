@@ -23,7 +23,7 @@ function brand({kind, model = '', baseUrl}: Model): keyof typeof marks | null {
   if (/(^|[/])gemma(?:[-_.:/]|\d|$)/.test(id)) return 'gemma';
   if (/(^|[/])(?:meta-)?llama(?:[-_.:/]|\d|$)/.test(id)) return 'meta';
   if (/(^|[/])(?:mistral|mixtral)(?:[-_.:/]|\d|$)/.test(id)) return 'mistral';
-  if (kind === 'anthropic' || /(^|[/])claude[-_.]/.test(id)) return 'anthropic';
+  if (kind === 'anthropic' || /(^|[/.])claude[-_.]/.test(id)) return 'anthropic';
   if (/(^|[/])(?:gpt[-_.]|o[1-9](?:[-_.]|$))/.test(id)
       || kind === 'openai' && baseUrl?.replace(/\/$/, '') === 'https://api.openai.com') return 'openai';
   return null;

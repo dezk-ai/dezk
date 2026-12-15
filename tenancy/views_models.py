@@ -8,9 +8,9 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 from workspaces.errors import ProviderDenied
 from workspaces.model_family import SAMPLING_FIELDS
-from .models import ModelEndpoint
+from .models import ModelEndpoint, ModelProviderKey
 from .model_endpoints import describe_test, endpoint_summaries, register_model_endpoint, revise_model_endpoint, remove_model_endpoint, set_enabled, test_model_endpoint, needs_test, proposed_target, record_test, validated_probe
-from .model_provider_keys import disable_key, make_default, register_key, rename_key
+from .model_provider_keys import bedrock_key_hint, disable_key, make_default, register_key, rename_key
 from .model_selection import select_model, selection_available
 from .capability_contract import Capability as C
 from .view_session import selected
@@ -37,12 +37,16 @@ def model_key_register(request):
             named = named_key_checked(member, rotated) if rotated else None
             previous = current_version(named) if named else None
             fallback = named.name if named else request.POST.get('name', '')
+            effective_provider = named.provider if named else request.POST.get('provider', 'anthropic')
+            hint = (bedrock_key_hint(secret)
+                    if effective_provider == ModelProviderKey.Provider.AWS_BEDROCK else None)
             record = register_key(member, secret,
                                   provider_workspace=request.POST.get('provider_workspace', '').strip()
                                   or (previous.provider_workspace if previous else fallback),
                                   key_id=request.POST.get('key_id', '').strip()
+                                  or hint
                                   or (previous.key_id if previous else fallback),
-                                  provider=request.POST.get('provider', 'anthropic'), named_key=rotated,
+                                  provider=effective_provider, named_key=rotated,
                                   name=request.POST.get('name') if 'name' in request.POST else None)
         except ValidationError as exc:
             notice = '; '.join(exc.messages)
@@ -177,18 +181,25 @@ def _endpoint_new_key(member, request):
     """ADR 0199: register the key typed in the model form; its type follows the
     form's server type and URL. Returns the new named key's id. If custody
     refuses, nothing is stored and the form shows why."""
-    from workspaces.model_endpoint import endpoint_key_provider
+    from workspaces.model_endpoint import EndpointInvalid, bedrock_base_url_checked, endpoint_key_provider
     from .model_endpoints import _registered_base_url
-    provider = endpoint_key_provider(request.POST.get('kind', ''),
-                                     _registered_base_url(request.POST.get('kind', ''), request.POST.get('base_url', '')))
+    kind = request.POST.get('kind', '')
+    base_url = _registered_base_url(kind, request.POST.get('base_url', ''))
+    if kind == ModelEndpoint.Kind.BEDROCK:
+        try:
+            bedrock_base_url_checked(base_url)
+        except EndpointInvalid as exc:
+            raise ValidationError(str(exc)) from None
+    provider = endpoint_key_provider(kind, base_url)
     if provider is None or not settings.MODEL_PROVIDER_KEYS_ENABLED:
         raise ValidationError('This server type does not use a key.')
     secret = request.POST.get('new_key', '')
     name = request.POST.get('new_key_name', '')
+    hint = bedrock_key_hint(secret) if provider == ModelProviderKey.Provider.AWS_BEDROCK else None
     try:
         record = register_key(member, secret, provider=provider, name=name,
                               provider_workspace=request.POST.get('new_key_workspace', '') or name,
-                              key_id=request.POST.get('new_key_id', '') or name)
+                              key_id=request.POST.get('new_key_id', '') or hint or name)
     except (ProviderDenied, OSError):
         raise ValidationError("We couldn't save the new key. Nothing was stored. Try again in a minute.") from None
     finally:

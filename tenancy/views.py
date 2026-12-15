@@ -452,6 +452,7 @@ def home_context(request):
         'model_key': current_key(member.organization) if member else None,
         'openai_model_key': current_key(member.organization, 'openai') if member else None,
         'openai_api_model_key': current_key(member.organization, 'openai-api') if member else None,
+        'bedrock_model_key': current_key(member.organization, 'aws-bedrock') if member else None,
         'settings_notice': settings_notice,
         'room_notice': room_notice,
         'connector_result': connector_result,

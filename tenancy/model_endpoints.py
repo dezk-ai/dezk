@@ -9,6 +9,7 @@ the administrative round service. The page itself connects nowhere.
 """
 import logging
 import os
+import re
 
 from .capability_contract import Capability as C
 from django.conf import settings
@@ -18,7 +19,8 @@ from django.db import transaction
 from workspaces.service_rpc import RPC_HISTORY_RESPONSE_LIMIT, rpc
 from workspaces.errors import ProviderDenied
 from workspaces.model_endpoint import (ANTHROPIC_API_BASE, CONTEXT_TOKENS, EFFORTS, KINDS_WITH_KEY, OPENAI_API_BASE,
-                                       OUTPUT_TOKENS, EndpointInvalid, anthropic_alias_refusal, checked_kind, checked_tokens,
+                                       OUTPUT_TOKENS, EndpointInvalid, anthropic_alias_refusal,
+                                       bedrock_base_url_checked, checked_kind, checked_tokens,
                                        clamp_effort, discover_result_checked, efforts_checked, endpoint_key_provider,
                                        normalized_base_url, normalized_label, normalized_model, result_checked, sampling_kind)
 from workspaces.model_family import admin_efforts
@@ -38,6 +40,10 @@ KIND_DESCRIPTIONS = {
     ModelEndpoint.Kind.LLAMA_SERVER: 'A llama.cpp llama-server (OpenAI-compatible); the model is the path /props reports.',
     ModelEndpoint.Kind.ANTHROPIC: 'The Anthropic Messages API with a company Anthropic key, which you choose under '
                                   'Authentication; the model is the model id, and Test verifies it with that key.',
+    ModelEndpoint.Kind.BEDROCK: ('Native AWS Bedrock Converse API using IAM access keys (with optional session token '
+                                 'or STS AssumeRole). Enter a regional runtime endpoint such as '
+                                 'https://bedrock-runtime.us-east-1.amazonaws.com and choose an AWS Bedrock key '
+                                 'under Authentication.'),
 }
 OUTCOME_TEXT = {
     'reachable': 'Reachable, model present.',
@@ -229,7 +235,7 @@ def selectable(record, *, ignore_security=False, policy=UNRESOLVED, digests=None
     if record.kind == ModelEndpoint.Kind.OLLAMA and not (
             recorded_digest(record) if digests is None else digests.get(record.pk, '')):
         return False, 'Test required'
-    if ((record.kind == 'anthropic' and record.key is None)
+    if ((record.kind in (ModelEndpoint.Kind.ANTHROPIC, ModelEndpoint.Kind.BEDROCK) and record.key is None)
             or (record.key is not None and record.key.state != ModelProviderKey.State.ACTIVE)):
         return False, 'unavailable: its key is retired'
     if record.key is not None and record.key.provider != endpoint_key_provider(record.kind, record.base_url):
@@ -271,11 +277,12 @@ def endpoint_answer(record):
             'key': key_reference(record),
             **({'thinking': thinking} if (thinking := recorded_thinking(record)) else {}),
             **({'effort': effort} if (effort := _answer_effort(record)) else {}),
-            # ADR 0289: an Anthropic model's prompt caching; other kinds cache by themselves.
-            **({'prompt_cache': True} if record.kind == ModelEndpoint.Kind.ANTHROPIC and record.prompt_cache else {}),
+            # ADR 0289: Anthropic and Bedrock prompt caching; other kinds cache by themselves.
+            **({'prompt_cache': True} if record.kind in (
+                ModelEndpoint.Kind.ANTHROPIC, ModelEndpoint.Kind.BEDROCK) and record.prompt_cache else {}),
             **({'family': record.family} if record.family else {}),
             **({'images': True} if record.reads_images and record.kind in (
-                ModelEndpoint.Kind.OPENAI, ModelEndpoint.Kind.LLAMA_SERVER) else {}),
+                ModelEndpoint.Kind.OPENAI, ModelEndpoint.Kind.LLAMA_SERVER, ModelEndpoint.Kind.BEDROCK) else {}),
             **_turn_limits(record),
             **({'sampling': record.sampling} if record.sampling and sampling_kind(record.kind, record.base_url) else {}),
             **({'strict_tools': False} if not record.strict_tool_rules else {}),
@@ -361,7 +368,7 @@ def _registered_base_url(kind, base_url):
 
 # The article before each key type label, by sound; a test checks that every type has one.
 KEY_ARTICLES = {ModelProviderKey.Provider.ANTHROPIC: 'an', ModelProviderKey.Provider.OPENAI: 'an',
-                ModelProviderKey.Provider.OPENAI_API: 'an'}
+                ModelProviderKey.Provider.OPENAI_API: 'an', ModelProviderKey.Provider.AWS_BEDROCK: 'an'}
 
 
 def _no_default_key(organization, provider):
@@ -395,6 +402,11 @@ def _binding_key(member, kind, base_url, use_key, model_key):
         # The company's Anthropic key goes only to Anthropic.
         raise ValidationError(f'An Anthropic model uses {ANTHROPIC_API_BASE} only. '
                               'For another server, choose the OpenAI-compatible type.')
+    if kind == 'bedrock':
+        try:
+            bedrock_base_url_checked(base_url)
+        except EndpointInvalid as exc:
+            raise ValidationError(str(exc)) from None
     provider = endpoint_key_provider(kind, base_url)
     if model_key is not None and (use_key is not True or provider is None):
         raise ValidationError('Only a model that uses a key can name one.')
@@ -409,14 +421,17 @@ def _binding_key(member, kind, base_url, use_key, model_key):
         key = current_key(member.organization, provider)
         if key is None:
             raise _no_default_key(member.organization, provider)
-    elif kind == 'anthropic':
+    elif kind in ('anthropic', 'bedrock'):
         if use_key is not True:
-            raise ValidationError('An Anthropic model needs a key. Choose an Anthropic key under Authentication.')
-        key = current_key(member.organization) if key is None else key
+            if kind == 'anthropic':
+                raise ValidationError('An Anthropic model needs a key. Choose an Anthropic key under Authentication.')
+            raise ValidationError('An AWS Bedrock model needs a key. Choose an AWS Bedrock key under Authentication.')
+        key = current_key(member.organization, provider)
         if key is None:
-            raise _no_default_key(member.organization, ModelProviderKey.Provider.ANTHROPIC)
+            raise _no_default_key(member.organization, provider)
     elif use_key is True:
-        types = ' and the '.join(f'{ModelEndpoint.Kind(value).label} type' for value in KINDS_WITH_KEY)
+        labels = [f'{ModelEndpoint.Kind(value).label} type' for value in KINDS_WITH_KEY]
+        types = f"{', '.join(labels[:-1])} and the {labels[-1]}" if len(labels) > 1 else labels[0]
         raise ValidationError(f'Only the {types} use a key.')
     if (key is not None and provider == ModelProviderKey.Provider.OPENAI
             and key.registered_by_id != member.pk):
@@ -433,6 +448,9 @@ def _binding_key(member, kind, base_url, use_key, model_key):
     return key
 
 
+_BEDROCK_FRONTIER_CLAUDE = re.compile(r'(?:^|[./:])claude-(?:opus|sonnet|fable)-(?:[4-9]|[1-9]\d)\b')
+
+
 def default_strict_tool_rules(kind, base_url, model, *, family=None, thinking=None):
     """Default strict_tool_rules for a newly registered model endpoint (ADR 0289 section 6 amendment).
 
@@ -445,6 +463,8 @@ def default_strict_tool_rules(kind, base_url, model, *, family=None, thinking=No
     if kind == ModelEndpoint.Kind.OPENAI and _registered_base_url(kind, base_url) == OPENAI_API_BASE:
         from workspaces.model_family import resolve
         return resolve('openai-api', model, family or None).chat_completions
+    if kind == ModelEndpoint.Kind.BEDROCK:
+        return not (family == 'claude-thinking' or _BEDROCK_FRONTIER_CLAUDE.search((model or '').lower()) is not None)
     return True
 
 
@@ -468,6 +488,8 @@ def register_model_endpoint(member, *, label, kind, base_url, model, context_tok
         # Accept OpenAI-compatible base URLs with optional path prefixes (OpenRouter, Qwen, Gemini, Groq);
         # bare /v1 collapses to the canonical origin.
         base_url = normalized_base_url(base_url, allow_path=kind == 'openai')
+        if kind == ModelEndpoint.Kind.BEDROCK:
+            bedrock_base_url_checked(base_url)
         model = normalized_model(kind, model)
         refusal = anthropic_alias_refusal(model) if kind == 'anthropic' else None
         if refusal is not None:
@@ -869,6 +891,8 @@ def discover_provider_models(member, *, kind, base_url, model_key_id=''):
         checked = checked_kind(kind)
         url = ANTHROPIC_API_BASE if checked == ModelEndpoint.Kind.ANTHROPIC else normalized_base_url(
             base_url, allow_path=checked == ModelEndpoint.Kind.OPENAI)
+        if checked == ModelEndpoint.Kind.BEDROCK:
+            bedrock_base_url_checked(url)
     except EndpointInvalid as exc:
         raise ValidationError(str(exc)) from None
     from .model_access import origin_allowed
@@ -879,7 +903,7 @@ def discover_provider_models(member, *, kind, base_url, model_key_id=''):
     if key_id == 'new':
         key_id = ''
     provider = endpoint_key_provider(checked, url)
-    use_key = bool(key_id) or checked == ModelEndpoint.Kind.ANTHROPIC or provider == 'openai-api'
+    use_key = bool(key_id) or checked in (ModelEndpoint.Kind.ANTHROPIC, ModelEndpoint.Kind.BEDROCK) or provider == 'openai-api'
     version = _binding_key(member, checked, url, use_key, key_id or None)
     if version is not None:
         target['key'] = {'handle': str(version.handle), 'provider_workspace': version.provider_workspace,
@@ -933,6 +957,8 @@ def proposed_target(member, *, previous=None, kind, base_url, model, use_key=Fal
     try:
         kind = checked_kind(kind)
         base_url = normalized_base_url(_registered_base_url(kind, base_url), allow_path=kind == 'openai')
+        if kind == ModelEndpoint.Kind.BEDROCK:
+            bedrock_base_url_checked(base_url)
         model = normalized_model(kind, model)
     except EndpointInvalid as exc:
         raise ValidationError(str(exc)) from None
