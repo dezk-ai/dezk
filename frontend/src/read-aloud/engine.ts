@@ -2,7 +2,15 @@
 import {setReadingDucked} from '../voice-aec';
 import {setWakeTemplatesOwner} from '../wake-templates';
 import {cancelBrowserSpeech, playBrowserReply, playBrowserStream, primeBrowserSpeech} from './browser-player';
-import {playProvider, playProviderStream, primeProviderAudio, setProviderPlaybackRate, stopAudio} from './provider-player';
+import {
+  clearProviderGreetingCache,
+  playProvider,
+  playProviderGreeting,
+  playProviderStream,
+  primeProviderAudio,
+  setProviderPlaybackRate,
+  stopAudio,
+} from './provider-player';
 import {
   autoRead,
   changed,
@@ -20,6 +28,7 @@ import {
 import {hasRunningTool, replyText, speechText, streamParts, type Reply, type SpokenTurn, type StreamReply} from './text';
 
 const RUNNING_STATES = ['queued', 'admitted', 'canceling'];
+export const WAKE_GREETING_TEXT = 'How can I help you today?';
 
 function afterAutomatic(auto: boolean) {
   if (auto && readAloudState.speaking === null && !readAloudState.queue.length && !readAloudState.held) replyRead();
@@ -65,8 +74,8 @@ function playStream(entry: StreamReply) {
 function play(reply: Reply, auto: boolean) {
   cancelSpeech();
   if (readAloudState.problem) { readAloudState.problem = null; changed(); }
+  if (!speechText(reply.text)) { if (auto) afterPlayback(auto); return; }
   if (readAloudState.provider) {
-    if (!speechText(reply.text)) { if (auto) afterPlayback(auto); return; }
     const mine = readAloudState.generation;
     readAloudState.speaking = reply.key; readAloudState.automatic = auto ? reply : null; changed();
     playProvider(reply, auto, mine, afterPlayback);
@@ -124,6 +133,7 @@ export function setReadAloudCompany(value: BrowserVoices | undefined, member: st
     && nextChoices.every((item, idx) => item === readAloudState.companyVoiceChoices[idx]);
   if (next === readAloudState.policy && member === readAloudState.owner && providerVoice === readAloudState.provider
       && nextName === readAloudState.companyVoiceName && sameChoices) return;
+  clearProviderGreetingCache();
   if (providerVoice !== readAloudState.provider) stopReading();
   readAloudState.policy = next; readAloudState.owner = member; readAloudState.provider = providerVoice;
   readAloudState.companyVoiceName = nextName; readAloudState.companyVoiceChoices = nextChoices;
@@ -164,6 +174,26 @@ export function speak(markdown: string, key: string, conversation = '') {
   readAloudState.queue = [];
   if (readAloudState.held) return;
   play({text: markdown, key, conversation}, false);
+}
+
+/* Speak a short prompt ("How can I help you today?") when a wake phrase had no follow-up command. */
+export function speakWakeGreeting(): boolean {
+  if (!autoRead() || !readAloudOffered()) {
+    if (readAloudState.voiceOn) replyRead();
+    return false;
+  }
+  cancelSpeech();
+  if (readAloudState.problem) { readAloudState.problem = null; changed(); }
+  if (readAloudState.provider) {
+    const mine = readAloudState.generation;
+    readAloudState.speaking = 'wake-greeting';
+    readAloudState.automatic = {text: WAKE_GREETING_TEXT, key: 'wake-greeting', conversation: ''};
+    changed();
+    playProviderGreeting(mine, afterPlayback);
+    return readAloudState.speaking === 'wake-greeting';
+  }
+  playBrowserReply({text: WAKE_GREETING_TEXT, key: 'wake-greeting', conversation: ''}, true, afterPlayback);
+  return readAloudState.speaking === 'wake-greeting';
 }
 
 /* Re-read the latest completed reply in the open conversation, for `/voice replay`. */

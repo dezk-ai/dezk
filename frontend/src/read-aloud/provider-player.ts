@@ -13,6 +13,11 @@ import {streamParts, type Reply, type StreamReply} from './text';
 /* Slice 2: one audio element plays every part, so the tap that unlocked it on a phone serves the replies after it. */
 let player: HTMLAudioElement | null = null;
 let fetching: AbortController | null = null;
+const greetingCache = new Map<string, Blob>();
+
+export function clearProviderGreetingCache() {
+  greetingCache.clear();
+}
 // A short silent sound that a tap plays to unlock the audio element (iOS plays audio only after a tap).
 const SILENCE = 'data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA==';
 
@@ -100,6 +105,58 @@ export function playProvider(
     });
   };
   playPart(0, ask(0));
+}
+
+/* Speak the fixed wake greeting ("How can I help you today?") in the company's provider voice, caching the clip. */
+export function playProviderGreeting(
+  mine: number,
+  onDone: (auto: boolean) => void,
+) {
+  const read = window.platformSpeechRead, element = audioElement();
+  const voiceOverride = providerVoiceOverride();
+  const cacheKey = voiceOverride || readAloudState.companyVoiceName || 'default';
+  let finished = false;
+  const finish = (failure?: string) => {
+    if (finished || readAloudState.generation !== mine) return;
+    finished = true;
+    if (element) {
+      element.onended = null;
+      element.onerror = null;
+    }
+    if (failure) readAloudState.problem = {key: 'wake-greeting', text: failure};
+    fetching = null; readAloudState.speaking = null; readAloudState.automatic = null; changed();
+    onDone(true);
+  };
+  if (!element) { finish(); return; }
+  const cached = greetingCache.get(cacheKey);
+  if (cached) {
+    if (element.src.startsWith('blob:')) URL.revokeObjectURL(element.src);
+    element.src = URL.createObjectURL(cached);
+    element.playbackRate = preferences().rate || 1;
+    element.onended = () => finish();
+    element.onerror = () => { greetingCache.delete(cacheKey); finish(); };
+    playElementWithAec(element, mine, () => finish());
+    return;
+  }
+  if (!read) { finish(); return; }
+  const controller = new AbortController();
+  fetching = controller;
+  if (readAloudState.voiceOn && interruptsReading()) void ensureAecOutput(element).catch(() => {});
+  read(voiceOverride ? {greeting: true, voice: voiceOverride} : {greeting: true}, controller.signal)
+    .then(({audio}) => {
+      if (readAloudState.generation !== mine) return;
+      greetingCache.set(cacheKey, audio);
+      if (element.src.startsWith('blob:')) URL.revokeObjectURL(element.src);
+      element.src = URL.createObjectURL(audio);
+      element.playbackRate = preferences().rate || 1;
+      element.onended = () => finish();
+      element.onerror = () => { greetingCache.delete(cacheKey); finish(); };
+      playElementWithAec(element, mine, () => finish());
+    })
+    .catch(() => {
+      if (readAloudState.generation !== mine || controller.signal.aborted) return;
+      finish();
+    });
 }
 
 /* Stream settled parts of a running reply in the provider voice, prefetching the next part as soon as it settles. */

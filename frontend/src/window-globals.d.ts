@@ -27,7 +27,8 @@ export type FileRead = (
 
 export type SpeechReadRequest =
   | {conversation: string; message: string; part: number; stream?: boolean; voice?: string}
-  | {preview: true; voice?: string};
+  | {preview: true; voice?: string}
+  | {greeting: true; voice?: string};
 
 export type SpeechRead = (
   values: SpeechReadRequest,

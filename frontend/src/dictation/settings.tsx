@@ -84,24 +84,31 @@ export function DictationSettings() {
     <label className="check"><input type="checkbox" id="voice-interrupt" checked={interrupt}
       onChange={event => setInterruptsReading(event.target.checked)}/>
       <span>Interrupt talk-back by speaking<small className="muted"> · in voice mode, speaking stops read-aloud and sends your follow-up into the active reply; say &ldquo;stop&rdquo; or &ldquo;cancel&rdquo; to end it (works best with company voice or headphones)</small></span></label>
-    <label className="check"><input type="checkbox" id="dictation-send" checked={send}
-      onChange={event => setSendsDictation(event.target.checked)}/>
-      <span>Auto-send dictation<small className="muted"> · when the message box is empty, sends automatically after {formatDuration(sendDelay)} once you pause or release; click Edit or type to cancel</small></span></label>
-    <label className="read-aloud-row"><span>Auto-send delay</span>
-      <select id="dictation-send-delay" value={String(sendDelay)}
-        onChange={event => setSendDelaySeconds(Number(event.target.value))}>
-        {SEND_DELAYS.map(value => <option key={value} value={String(value)}>{formatDuration(value)}</option>)}
-      </select></label>
     <label className="read-aloud-row"><span>Pause to finish</span>
       <select id="voice-pause" value={String(pause)}
         onChange={event => setPauseSeconds(Number(event.target.value))}>
         {PAUSE_SECONDS.map(value => <option key={value} value={String(value)}>{formatDuration(value)}</option>)}
-      </select></label>
+      </select>
+      <small className="muted read-aloud-hint">Silence after you finish speaking before Dezk stops recording and transcribes.</small></label>
+    <label className="check"><input type="checkbox" id="dictation-send" checked={send}
+      onChange={event => setSendsDictation(event.target.checked)}/>
+      <span>Auto-send dictation<small className="muted">{sendDelay === 0
+        ? ' · when the message box is empty, sends immediately once you pause or release'
+        : ` · when the message box is empty, sends automatically after ${formatDuration(sendDelay)} once you pause or release; click Edit or type to cancel`}</small></span></label>
+    <label className="read-aloud-row"><span>Auto-send delay</span>
+      <select id="dictation-send-delay" value={String(sendDelay)}
+        onChange={event => setSendDelaySeconds(Number(event.target.value))}>
+        {SEND_DELAYS.map(value => <option key={value} value={String(value)}>
+          {value === 0 ? 'Immediately (0 seconds)' : formatDuration(value)}
+        </option>)}
+      </select>
+      <small className="muted read-aloud-hint">Wait after transcription before sending automatically so you can click Edit or type to cancel (0 seconds sends immediately).</small></label>
     <label className="read-aloud-row"><span>Idle timeout</span>
       <select id="voice-timeout" value={String(idleTimeout)}
         onChange={event => setNoSpeechSeconds(Number(event.target.value))}>
         {NO_SPEECH_SECONDS.map(value => <option key={value} value={String(value)}>{formatDuration(value)}</option>)}
-      </select></label>
+      </select>
+      <small className="muted read-aloud-hint">How long voice mode waits for you to start speaking before turning off (or returning to wake-word standby).</small></label>
   </section>;
 }
 

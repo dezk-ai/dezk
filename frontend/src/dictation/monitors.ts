@@ -1,12 +1,12 @@
 /* React hooks for wake-word standby monitoring, voice barge-in monitoring, and desktop Space push-to-talk. */
 import {useEffect, useRef, useState} from 'react';
-import {holdReading, stopReading, wakeWordEnabled} from '../read-aloud';
+import {autoRead, holdReading, readAloudOffered, speakWakeGreeting, stopReading, wakeWordEnabled} from '../read-aloud';
 import {bargeInSupported, terminateVadWorker} from '../vad-worker-client';
 import {type BargeSession, startBargeMonitor} from '../voice-barge';
 import {type WakeLoadStage, type WakeSession, startWakeMonitor, wakeWordSupported} from '../voice-wake';
 import {playVoiceWakeCue} from './cues';
 import type {DictationUiState, MeterHandle, MicLatestCallbacks, MicRefs, RecordingActions} from './types';
-import {MAX_SECONDS, dictationState, setVoiceMode, setWakeStandby} from './state';
+import {MAX_SECONDS, dictationState, setVoiceMode, setWakeStandby, voiceModeSupported} from './state';
 
 export function useMicRefs(draft: number, text: string, latest: MicLatestCallbacks): MicRefs {
   const refs: MicRefs = {
@@ -121,6 +121,25 @@ export function useWakeMonitor(params: {
       },
       onTick: seconds => actions.setState(current => current.phase === 'recording' ? {...current, seconds} : current),
       onPreview: (preview, live) => actions.setState(current => current.phase === 'recording' ? {...current, preview, live: !!live} : current),
+      onWakeOnly: () => {
+        if (refs.wake.current !== session) return false;
+        if (!autoRead() || !readAloudOffered() || !voiceModeSupported()) return false;
+        refs.wake.current = null;
+        if (dictationState.activeWakeSession === session) dictationState.activeWakeSession = null;
+        session.cancel(false);
+        setWakeLoading(false);
+        setWakeStage('');
+        setWakeProgress(null);
+        setWakeSuspended(false);
+        refs.listening.current = false;
+        stopReading(false);
+        holdReading(false);
+        actions.setState({phase: 'idle'});
+        refs.skipInitialArm.current = true;
+        setVoiceMode(true);
+        if (!speakWakeGreeting()) refs.skipInitialArm.current = false;
+        return true;
+      },
       onCommandTimeout: () => {
         if (refs.wake.current !== session) return;
         refs.listening.current = false;

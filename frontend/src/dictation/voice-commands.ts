@@ -13,7 +13,8 @@ export type VoiceCommand =
   | 'read-back-off'
   | 'read-back-on'
   | 'replay'
-  | 'cancel-turn';
+  | 'cancel-turn'
+  | 'return-standby';
 
 const VOICE_OFF = new Set([
   'turn off voice mode',
@@ -128,6 +129,56 @@ const BACKCHANNELS = new Set([
   'makes sense',
 ]);
 
+// Closing phrases spoken while idle in follow-up voice mode return immediately to wake-word standby
+// instead of waiting out the idle timeout. Negative answers ("no thanks", "no thank you") are excluded
+// so replying to a question never drops out of voice mode.
+const CLOSING_PHRASES = new Set([
+  'thanks',
+  'thank you',
+  'thanks a lot',
+  'thank you very much',
+  'thanks so much',
+  'many thanks',
+  "that's all",
+  'thats all',
+  'that is all',
+  "that'll be all",
+  'thatll be all',
+  "that's it",
+  'thats it',
+  'all done',
+  'all set',
+  "i'm good",
+  'im good',
+  "i'm all set",
+  'im all set',
+  "i'm done",
+  'im done',
+  "we're done",
+  'were done',
+  'nothing else',
+  'never mind',
+  'nevermind',
+  'stand by',
+  'standby',
+]);
+
+const AMBIENT_NOISE_PHRASES = new Set([
+  'thanks for watching',
+  'thank you for watching',
+  'thanks for watching this video',
+  'thank you for watching this video',
+  'thanks for listening',
+  'thank you for listening',
+  'please subscribe',
+  'like and subscribe',
+  'subscribe to my channel',
+  "don't forget to subscribe",
+  'dont forget to subscribe',
+  'amara org',
+]);
+const AMBIENT_NOISE_PREFIX = /^(?:subtitles|captions|transcribed)\s+(?:created\s+)?by\b/;
+
 function normalizeSpoken(raw: string): string {
   return raw
     .toLowerCase()
@@ -176,7 +227,7 @@ function stripConversationalWrapper(normalized: string): string {
 
 export function matchVoiceCommand(
   raw: string,
-  options: {turnRunning: boolean; wakePhrase?: string},
+  options: {turnRunning: boolean; wakePhrase?: string; canReturnStandby?: boolean},
 ): VoiceCommand | null {
   const withoutWake = options.wakePhrase ? stripWakePrefix(raw, options.wakePhrase) : raw;
   const base = normalizeSpoken(withoutWake);
@@ -190,6 +241,7 @@ export function matchVoiceCommand(
     if (STOP_READING.has(text)) return 'stop-reading';
     if (REPLAY.has(text)) return 'replay';
     if (options.turnRunning && CANCEL_TURN.has(text)) return 'cancel-turn';
+    if (options.canReturnStandby && !options.turnRunning && CLOSING_PHRASES.has(text)) return 'return-standby';
   }
   return null;
 }
@@ -197,4 +249,16 @@ export function matchVoiceCommand(
 export function isVoiceBackchannel(raw: string): boolean {
   const normalized = normalizeSpoken(raw);
   return Boolean(normalized) && BACKCHANNELS.has(normalized);
+}
+
+/* Non-speech tags ([Music], (applause), ♪) and known stock STT hallucinations on ambient silence. */
+export function isAmbientNoiseTranscript(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  const stripped = trimmed
+    .replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪[^♪]*♪|♪+/g, ' ')
+    .trim();
+  const normalized = normalizeSpoken(stripped);
+  if (!normalized) return true;
+  return AMBIENT_NOISE_PHRASES.has(normalized) || AMBIENT_NOISE_PREFIX.test(normalized);
 }

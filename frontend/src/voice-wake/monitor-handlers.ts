@@ -14,6 +14,7 @@ import {
   OWW_POST_WAKE_PRE_FRAMES,
   PAUSE_CHECK_MS,
   SPEECH_PROB,
+  WAKE_GREETING_DELAY_MS,
   type WakeMonitorContext,
 } from './types';
 
@@ -24,9 +25,15 @@ function startCaptureTickTimer(ctx: WakeMonitorContext): void {
     const t = Date.now();
     const elapsed = Math.floor((t - state.captureStartedAt) / 1000);
     options.onTick?.(elapsed);
-    if (!state.commandHeard && t - state.captureStartedAt >= COMMAND_WAIT_MS) {
-      ctx.returnToStandby();
-      options.onCommandTimeout?.();
+    if (!state.commandHeard) {
+      if (!state.wakeGreetingFired && t - state.captureStartedAt >= WAKE_GREETING_DELAY_MS) {
+        state.wakeGreetingFired = true;
+        if (options.onWakeOnly?.()) return;
+      }
+      if (t - state.captureStartedAt >= COMMAND_WAIT_MS) {
+        ctx.returnToStandby();
+        options.onCommandTimeout?.();
+      }
       return;
     }
     if (t - state.captureStartedAt >= options.maxSeconds * 1000) ctx.finishCapture();
@@ -81,6 +88,7 @@ function handleWakeSpot(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type: 
   state.finishing = false;
   state.singleBreath = false;
   state.commandHeard = false;
+  state.wakeGreetingFired = false;
   state.captureStartedAt = now;
   state.captureLastSpeechAt = now;
   state.previewInFlight = false;
@@ -128,6 +136,7 @@ function handleWakeResult(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type
     state.singleBreath = !state.checkWasPause || hasRemainder;
     const hadPostCheckSpeech = !state.singleBreath && afterSpeech.length > 0;
     state.commandHeard = state.singleBreath || hadPostCheckSpeech;
+    state.wakeGreetingFired = false;
     state.captureStartedAt = now;
     state.captureLastSpeechAt = hadPostCheckSpeech ? afterSpeech[afterSpeech.length - 1].at : now;
     state.previewInFlight = false;
@@ -267,6 +276,10 @@ function handleCaptureProb(
     }
   }
   if (!state.commandHeard) {
+    if (!state.wakeGreetingFired && now - state.captureStartedAt >= WAKE_GREETING_DELAY_MS) {
+      state.wakeGreetingFired = true;
+      if (options.onWakeOnly?.()) return;
+    }
     if (now - state.captureStartedAt >= COMMAND_WAIT_MS) {
       ctx.returnToStandby();
       options.onCommandTimeout?.();

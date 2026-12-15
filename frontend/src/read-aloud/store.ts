@@ -13,10 +13,10 @@ export const synth: SpeechSynthesis | null = typeof window !== 'undefined' && 's
   && typeof SpeechSynthesisUtterance !== 'undefined' ? window.speechSynthesis : null;
 
 export const RATES = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
-export const SEND_DELAYS = [1, 2, 3, 5];
-export const PAUSE_SECONDS = [1, 1.5, 2, 3, 4];
-export const NO_SPEECH_SECONDS = [15, 30, 60, 120];
-export const DEFAULT_SEND_DELAY = 2, DEFAULT_PAUSE = 1.5, DEFAULT_NO_SPEECH = 30;
+export const SEND_DELAYS = [0, 0.5, 1, 2, 3];
+export const PAUSE_SECONDS = [0.7, 1, 1.5, 2, 3];
+export const NO_SPEECH_SECONDS = [10, 15, 30, 60, 120];
+export const DEFAULT_SEND_DELAY = 1, DEFAULT_PAUSE = 1, DEFAULT_NO_SPEECH = 30;
 
 export const readAloudState = {
   policy: 'off' as BrowserVoices,

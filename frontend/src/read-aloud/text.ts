@@ -49,11 +49,18 @@ function withoutCode(markdown: string) {
   return kept.join('\n');
 }
 
+const SILENT_IGNORE_RE = /^\s*(?:\[\s*(?:no_response|ignore)\s*\]|`?no_response`?)[.!]*\s*$/i;
+
+export function isSilentIgnoreReply(markdown: string): boolean {
+  return Boolean(markdown) && SILENT_IGNORE_RE.test(markdown);
+}
+
 /* The speech text of a reply's markdown, after the rules of the Hermes desktop app (sanitizeTextForSpeech).
  * Code blocks, URLs, file paths, identifiers, hashes and emoji are silent; a link reads as its text; a table reads as
  * its header cells; a colon at the end of a line becomes a stop. Silence, not an English placeholder word, keeps the
  * speech right for a voice in another language. */
 function speechTextWithTrailingSpace(markdown: string): {text: string; trailingSpace: boolean} {
+  if (isSilentIgnoreReply(markdown)) return {text: '', trailingSpace: false};
   const sanitized = withoutCode(markdown)
     .replace(/^\|.*\|[ \t]*$(?:\n^\|.*\|[ \t]*$)*/gm, block => {
       const head = block.split('\n')[0].split('|').map(cell => cell.trim()).filter(Boolean);

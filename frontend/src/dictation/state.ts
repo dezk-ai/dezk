@@ -2,7 +2,10 @@
 import {useSyncExternalStore} from 'react';
 import {offerCommand} from '../chat-commands';
 import {pageCsrf} from '../client';
-import {primeSpeech, readAloudOffered, setModeReading, setWakeWordEnabled, wakePhrase} from '../read-aloud';
+import {
+  primeSpeech, readAloudOffered, sendsDictation, setModeReading, setSendsDictation,
+  setWakeWordEnabled, wakePhrase,
+} from '../read-aloud';
 import {terminateVadWorker} from '../vad-worker-client';
 import {type WakeEnrollSession, type WakeSession, startWakeEnrollment, wakeWordSupported} from '../voice-wake';
 import {WAKE_PHRASE} from '../wake-match';
@@ -14,9 +17,9 @@ export const MIN_SECONDS = 0.4;
 // The recorder types in order of preference; the host takes WebM and MP4.
 export const TYPES = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'];
 // Voice mode: the pause that ends a recording, the wait for speech, and the level that counts as speech (RMS).
-export const PAUSE_MS = 1500, NO_SPEECH_MS = 30000;
+export const PAUSE_MS = 1000, NO_SPEECH_MS = 30000;
 // Send on release: the time to read the words, and to stop the send, before they go.
-export const SEND_DELAY_MS = 2000;
+export const SEND_DELAY_MS = 1000;
 export const SPEECH_LEVEL = 0.02;
 
 export const dictationState = {
@@ -171,7 +174,10 @@ export function setVoiceMode(on: boolean, why = '') {
 export function setWakeStandby(on: boolean, why = '', persist = false) {
   if (on && (!dictationState.enabled || !dictationState.wakeAllowed || !wakeWordSupported())) return;
   if (on && dictationState.activeEnrollSession) stopEnrollSession(false);
-  if (persist) setWakeWordEnabled(on);
+  if (persist) {
+    setWakeWordEnabled(on);
+    if (on && !sendsDictation()) setSendsDictation(true);
+  }
   if (dictationState.wakeActive === on) {
     if (!on && why) { dictationState.ended = why; notify(); }
     return;

@@ -43,6 +43,7 @@ export {
   STREAM_MIN_CHARS,
   STREAM_MIN_WORDS,
   STREAM_PART_CHARS,
+  isSilentIgnoreReply,
   replyText,
   speechParts,
   speechText,
@@ -103,6 +104,7 @@ export {
 } from './read-aloud/store';
 
 export {
+  WAKE_GREETING_TEXT,
   followTurns,
   forgetRunningReplies,
   holdReading,
@@ -114,6 +116,7 @@ export {
   setReadAloudCompany,
   setReadRate,
   speak,
+  speakWakeGreeting,
   stopReading,
   syncReadAloudCompany,
 } from './read-aloud/engine';

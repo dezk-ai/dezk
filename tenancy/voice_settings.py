@@ -545,7 +545,7 @@ def speech_speak(request):
     and the failure class, never the text or the audio."""
     from django.http import Http404, HttpResponse
     from workspaces.conversations import identifier
-    from workspaces.speech_output import PART_CHARS, preview_text, spoken_seconds, voice_choices_for
+    from workspaces.speech_output import PART_CHARS, WAKE_GREETING_TEXT, preview_text, spoken_seconds, voice_choices_for
     from . import audit_sink
     from .views import selected
     if request.headers.get(EDGE_SPEECH_HEADER) != '1':
@@ -574,6 +574,15 @@ def speech_speak(request):
                     raise ProviderDenied('Invalid speech voice.')
                 chosen_voice = body['voice']
             text = preview_text(chosen_voice)
+            conversation_id, message_id, part_index = None, None, None
+        elif 'greeting' in body:
+            if not set(body) <= {'greeting', 'voice'} or body['greeting'] is not True:
+                raise ProviderDenied('Invalid speech greeting.')
+            if 'voice' in body and body['voice'] not in (None, ''):
+                if type(body['voice']) is not str or body['voice'] not in allowed_voices:
+                    raise ProviderDenied('Invalid speech voice.')
+                chosen_voice = body['voice']
+            text = WAKE_GREETING_TEXT
             conversation_id, message_id, part_index = None, None, None
         else:
             required_keys = {'conversation', 'message', 'part', 'text'}

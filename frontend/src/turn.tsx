@@ -1,6 +1,6 @@
 import {Fragment, useEffect, useRef, useState} from 'react';
 import {useSimpleMode} from './interface-mode';
-import {ListenButton, replyText} from './read-aloud';
+import {ListenButton, isSilentIgnoreReply, replyText} from './read-aloud';
 import {CitationWarnings, SourceRecord, sourceId, sourceLabel, sourceNames, webHost, type CitationDetails} from './citation-evidence';
 import {openCitation, registerSources, type SourceDetail} from './source-card';
 import {CONTINUE_TEXT, messageText, plural} from './text';
@@ -485,8 +485,10 @@ export function TurnView({turn, conversation, actions, offline = false, approval
     && !['canceled-by-member', 'stopped-by-administrator'].includes(turn.failure.code) ? turn.failure.code : '';
   // Text the bot wrote before the host asked it to use its tools is kept apart.
   const setAside = !active && turn.set_aside && turn.set_aside < turn.chunks.length ? turn.set_aside : 0;
+  const rawAnswer = turn.chunks.slice(setAside).join('');
+  const ignoredChatter = isSilentIgnoreReply(rawAnswer);
   // ADR 0305: the reply's text for Listen; the chat view follows completions for Auto-read (followTurns).
-  const spoken = uuid(turn.message) ? replyText(turn) : '';
+  const spoken = uuid(turn.message) && !ignoredChatter ? replyText(turn) : '';
   const actionRows = turn.actions && <StepTable steps={turn.actions} current={active ? turn.actions.length - 1 : -1}
     foot={uuid(turn.message) && <button type="button" className="quiet small-button chat-action-beside" onClick={() => openBeside({kind: 'steps', message: turn.message})}>Open the steps beside</button>}/>;
   const fromPlatform = turn.actions ? platformLoaded(turn.actions) : () => false;
@@ -513,7 +515,7 @@ export function TurnView({turn, conversation, actions, offline = false, approval
   const asked = saidTime(turn.started_at), answered = saidTime(turn.finished_at);
   /* A turn that set up a routine posting to a room has its own card; Share there read as part of it. */
   const share = ['completed', 'unverified'].includes(turn.outcome || '') && uuid(turn.message) && actions.room && turn.chunks.length > 0
-    && !roomRoutines(turn).length ? <ShareToRoom conversation={conversation} message={turn.message} request={actions.room} offline={offline}/> : null;
+    && !roomRoutines(turn).length && !ignoredChatter ? <ShareToRoom conversation={conversation} message={turn.message} request={actions.room} offline={offline}/> : null;
   // Web search results are not read from an account; name where the sources came from.
   const webCount = (turn.sources || []).filter(source => webHost(source)).length;
   const sourceOrigin = !webCount ? 'from your connected accounts' : webCount === turn.sources?.length ? 'from the web'
@@ -574,9 +576,11 @@ export function TurnView({turn, conversation, actions, offline = false, approval
     {banner && <p className="chat-ungrounded" role="note">Not based on your connected data · The agent answered without reading the source this request needed. Nothing below was checked against your data.</p>}
     {(botSteps.length > 0 || hidden > 0) && <ToolResultList steps={botSteps} active={active} outcome={turn.outcome} omitted={hidden}
       foot={uuid(turn.message) ? <button type="button" className="quiet small-button chat-action-beside" onClick={() => openBeside({kind: 'steps', message: turn.message})}>Open tool calls beside</button> : undefined}/>}
-    <Answer text={turn.chunks.slice(setAside).join('')} unverified={turn.outcome === 'unverified' || ungrounded}
-      evidence={turn.citation_details} sources={turn.sources} message={turn.message} offset={turn.chunks.slice(0, setAside).join('').length}
-      live={['queued', 'admitted'].includes(turn.state || '') && turn.outcome === 'incomplete'}/>
+    {ignoredChatter
+      ? (!active && <p className="muted chat-ignored-chatter" role="note">Ignored background speech.</p>)
+      : <Answer text={rawAnswer} unverified={turn.outcome === 'unverified' || ungrounded}
+          evidence={turn.citation_details} sources={turn.sources} message={turn.message} offset={turn.chunks.slice(0, setAside).join('').length}
+          live={['queued', 'admitted'].includes(turn.state || '') && turn.outcome === 'incomplete'}/>}
     <CitationWarnings details={turn.citation_details}/>
     {/* A save to the notes is visible under the answer, not only among the steps. */}
     {!active && notesSaves(turn).map(line => <p key={line} className="muted chat-notes-saved"><span aria-hidden="true">✎ </span>{line}. Type /memory to see {line.endsWith('profile') ? 'it' : 'them'}.</p>)}
