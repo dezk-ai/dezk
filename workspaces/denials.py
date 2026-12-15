@@ -60,7 +60,7 @@ _OPEN_CATALOG = {
                                    'message did not run. A routine runs again at its next time; you can also ask again now.'),
     'session-unavailable': ('admission', 'Your sign-in ended before this message ran. Sign in again and send it again.'),
     'turn-interrupted': ('admission', 'The service restarted before your message ran. Send it again.'),
-    # A mid-turn steering note for a turn that ended or closed steering (#1798). The chat edge reads this code,
+    # A mid-turn steering note for a turn that ended or closed steering. The chat edge reads this code,
     # because the service RPC carries only the code across, never the refusal text, and submits the note as a new turn.
     'turn-ended': ('host', 'The agent had already finished that reply, so the note was not added to it.'),
     'model-output-repeated': ('model', 'The agent kept repeating itself, so the answer was stopped. Steps it already took may have completed; check them before trying again.'),
