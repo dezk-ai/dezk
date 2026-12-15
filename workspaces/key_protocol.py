@@ -47,7 +47,7 @@ TOKEN_PROVIDER = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
 TOKEN_LIMIT = 4096
 # `openai` is the OpenAI-compatible bearer (vLLM and compatible servers);
 # `openai-api` is the OpenAI API key (ADR 0076 amendment 2026-09-26).
-MODEL_PROVIDERS = ("anthropic", "openai", "openai-api")
+MODEL_PROVIDERS = ("anthropic", "openai", "openai-api", "aws-bedrock")
 # A model round's resolve (the model service, under an admitted dispatch) and
 # the Models tab's Test (the registrar identity: the key is read inside the
 # registry process to verify the model id and never leaves it, ADR 0076).

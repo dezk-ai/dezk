@@ -30,7 +30,7 @@ from .errors import ProviderDenied
 from .local_model import VERSION as OLLAMA_VERSION
 from .model_protocol import MODEL_CORRECTION_LIMIT as CORRECTION_LIMIT
 
-KINDS = ('ollama', 'llama-server', 'anthropic', 'openai')
+KINDS = ('ollama', 'llama-server', 'anthropic', 'openai', 'bedrock')
 
 
 def ollama_version_supported(version):
@@ -44,7 +44,10 @@ def ollama_version_supported(version):
         return tuple(int(number) for number in numbers) + (0,) * (3 - min(len(numbers), 3))
     found = parts(version) if isinstance(version, str) else None
     return found is not None and found >= parts(OLLAMA_VERSION)
+# Exported for the current UI forms (anthropics and OpenAI kinds); Bedrock
+# uses _KEYED_KINDS internally until the UI adds its endpoint kind.
 KINDS_WITH_KEY = ('anthropic', 'openai')
+_KEYED_KINDS = (*KINDS_WITH_KEY, 'bedrock')
 # The OpenAI API origin. An `openai` endpoint registered at exactly this
 # normalized base URL speaks the openai-api dialect (ADR 0111) and sends the
 # tenant's `openai-api` key; every other `openai` endpoint sends the
@@ -93,7 +96,7 @@ OPTIONAL_ANSWER_FIELDS = frozenset({'thinking', 'effort', 'prompt_cache', 'famil
 # ADR 0290: the range of a model's Compact at setting, in percent of its context window.
 COMPACT_AT = (20, 95)
 # ADR 0289: the kinds whose profile has a family presentation, which holds a turn's round limit and run time.
-TURN_LIMIT_KINDS = frozenset({'anthropic', 'openai', 'llama-server'})
+TURN_LIMIT_KINDS = frozenset({'anthropic', 'openai', 'llama-server', 'bedrock'})
 KEY_FIELDS = frozenset({'handle', 'provider_workspace', 'key_id', 'key_version'})
 TARGET_FIELDS = frozenset({'kind', 'base_url', 'model', 'digest', 'build'})
 # Whether an Anthropic model refuses thinking disabled, as its connection test
@@ -116,7 +119,25 @@ def endpoint_key_provider(kind, base_url):
         return 'anthropic' if base_url == ANTHROPIC_API_BASE else None
     if kind == 'openai':
         return 'openai-api' if base_url == OPENAI_API_BASE else 'openai'
+    if kind == 'bedrock':
+        try:
+            _bedrock_base_url_checked(base_url)
+        except EndpointInvalid:
+            return None
+        return 'aws-bedrock'
     return None
+
+
+def _bedrock_base_url_checked(base_url):
+    from .aws_sigv4 import parse_bedrock_host
+
+    parts = urlsplit(base_url)
+    if parts.scheme != 'https' or parts.path or parts.query or parts.fragment or parts.port is not None:
+        raise EndpointInvalid('A Bedrock endpoint must use https with no path or custom port.')
+    try:
+        return parse_bedrock_host(parts.hostname)
+    except ValueError as exc:
+        raise EndpointInvalid('Enter a supported AWS Bedrock runtime host.') from exc
 
 
 class EndpointInvalid(ValueError):
@@ -230,7 +251,7 @@ def normalized_model(kind, value):
     """The model name (Ollama, Anthropic) or the model path or --alias a
     llama-server reports: one line, bounded, no control characters."""
     value = value.strip() if isinstance(value, str) else ''
-    limit = MODEL_PATH_LIMIT if kind in ('llama-server', 'openai') else MODEL_LIMIT
+    limit = MODEL_PATH_LIMIT if kind in ('llama-server', 'openai', 'bedrock') else MODEL_LIMIT
     if (not value or len(value) > limit or any(ord(c) < 33 or ord(c) > 126 for c in value)):
         raise EndpointInvalid(f'The model name is one word of printable ASCII without spaces, at most {limit} characters.')
     # ADR 0120 test 20: a dot segment is never a model, and an Anthropic model
@@ -241,6 +262,8 @@ def normalized_model(kind, value):
         raise EndpointInvalid('The model name is not a dot segment.')
     if kind == 'anthropic' and ('/' in value or '%' in value or '\\' in value):
         raise EndpointInvalid('An Anthropic model id has no path separator or percent-encoding.')
+    if kind == 'bedrock' and ('%' in value or '\\' in value):
+        raise EndpointInvalid('A Bedrock model id has no percent-encoding or backslash.')
     return value
 
 
@@ -335,9 +358,9 @@ def endpoint_checked(value):
             raise ProviderDenied('Invalid model endpoint.')
         Presentation('sampling', 1, **chosen)
         chosen = {key: chosen[key] for key in SAMPLING_FIELDS if key in chosen}
-    # ADR 0289: present only as True, for a kind whose profile encodes images on the OpenAI chat wire.
+    # ADR 0289: present only as True, for a kind whose profile encodes images on the OpenAI chat or Bedrock wire.
     images = value.get('images')
-    if 'images' in value and (images is not True or value['kind'] not in ('openai', 'llama-server')):
+    if 'images' in value and (images is not True or value['kind'] not in ('openai', 'llama-server', 'bedrock')):
         raise ProviderDenied('Invalid model endpoint.')
     # ADR 0289: the presentation an administrator chose for a model name the family table does not list.
     family = value.get('family')
@@ -348,9 +371,9 @@ def endpoint_checked(value):
                 or chosen_family(dialect, value.get('model'), family) != family):
             raise ProviderDenied('Invalid model endpoint.')
     thinking, effort = value.get('thinking'), value.get('effort')
-    # ADR 0289: present only as True, and only for an Anthropic model.
+    # ADR 0289: present only as True, and only for an Anthropic or Bedrock model.
     prompt_cache = value.get('prompt_cache')
-    if 'prompt_cache' in value and (prompt_cache is not True or value['kind'] != 'anthropic'):
+    if 'prompt_cache' in value and (prompt_cache is not True or value['kind'] not in ('anthropic', 'bedrock')):
         raise ProviderDenied('Invalid model endpoint.')
     if thinking is not None and (thinking not in THINKING[1:] or value['kind'] != 'anthropic'):
         raise ProviderDenied('Invalid model endpoint.')
@@ -362,6 +385,8 @@ def endpoint_checked(value):
         label = normalized_label(value['label'])
         kind = checked_kind(value['kind'])
         base_url = normalized_base_url(value['base_url'], allow_path=kind == 'openai')
+        if kind == 'bedrock':
+            _bedrock_base_url_checked(base_url)
         model = normalized_model(kind, value['model'])
         context = checked_tokens(value['context_tokens'], CONTEXT_TOKENS, 'Context')
         output = checked_tokens(value['max_output_tokens'], OUTPUT_TOKENS, 'Output')
@@ -377,8 +402,10 @@ def endpoint_checked(value):
     elif digest is not None:
         raise ProviderDenied('Invalid model endpoint.')
     key = value['key']
-    if kind in KINDS_WITH_KEY:
+    if kind in _KEYED_KINDS:
         if kind == 'anthropic' and (key is None or base_url != ANTHROPIC_API_BASE):
+            raise ProviderDenied('Invalid model endpoint.')
+        if kind == 'bedrock' and key is None:
             raise ProviderDenied('Invalid model endpoint.')
         key = key_reference_checked(key) if key is not None else None
     elif key is not None:
@@ -416,6 +443,8 @@ def endpoint_dialect(kind, base_url):
         return 'openai-api' if base_url == OPENAI_API_BASE else 'openai-chat'
     if kind == 'llama-server':
         return 'openai-chat'
+    if kind == 'bedrock':
+        return 'bedrock-converse'
     return None
 
 
@@ -468,6 +497,8 @@ def probe_target_checked(value, *, operator=False):
     try:
         kind = checked_kind(value['kind'])
         base_url = normalized_base_url(value['base_url'], operator=operator, allow_path=kind == 'openai')
+        if kind == 'bedrock':
+            _bedrock_base_url_checked(base_url)
         model = normalized_model(kind, value['model'])
     except EndpointInvalid:
         raise ProviderDenied('Invalid model endpoint probe target.') from None
@@ -477,7 +508,7 @@ def probe_target_checked(value, *, operator=False):
     target = {'kind': kind, 'base_url': base_url, 'model': model, 'digest': value['digest'], 'build': value['build']}
     key = value.get('key')
     if key is not None:
-        if kind not in KINDS_WITH_KEY:
+        if kind not in _KEYED_KINDS:
             raise ProviderDenied('Invalid model endpoint probe target.')
         target['key'] = key_reference_checked(key)
     return target
@@ -558,6 +589,128 @@ def _json(data):
     return value
 
 
+def _checked_probe_credential(kind, credential, message):
+    if credential is None:
+        return None
+    if kind not in _KEYED_KINDS:
+        raise ProviderDenied(message)
+    if kind == 'bedrock':
+        from .aws_sigv4 import parse_bedrock_credential
+        try:
+            parse_bedrock_credential(credential)
+        except ValueError:
+            raise ProviderDenied(message) from None
+        return credential
+    if (not isinstance(credential, str) or not credential or len(credential.encode()) > 4096
+            or any(ord(c) < 33 or ord(c) > 126 for c in credential)):
+        raise ProviderDenied(message)
+    return credential
+
+
+def _bedrock_signing_creds(base_url, credential, timeout):
+    from .aws_sigv4 import assume_role_sync, parse_bedrock_credential, parse_bedrock_host, sts_host_for_bedrock_host
+    host = urlsplit(base_url).hostname
+    region, control_host = parse_bedrock_host(host)
+    sts_host = sts_host_for_bedrock_host(host)
+    parsed = parse_bedrock_credential(credential)
+    try:
+        if parsed['role_arn'] is not None:
+            assumed = assume_role_sync(
+                parsed['access_key_id'],
+                parsed['secret_access_key'],
+                region=region,
+                role_arn=parsed['role_arn'],
+                external_id=parsed['external_id'],
+                session_token=parsed['session_token'],
+                sts_host=sts_host,
+                timeout=timeout,
+            )
+            return region, control_host, host, {
+                'access_key_id': assumed['access_key_id'],
+                'secret_access_key': assumed['secret_access_key'],
+                'session_token': assumed['session_token'],
+            }
+        return region, control_host, host, {
+            'access_key_id': parsed['access_key_id'],
+            'secret_access_key': parsed['secret_access_key'],
+            'session_token': parsed['session_token'],
+        }
+    finally:
+        parsed.clear()
+
+
+def _probe_bedrock(target, client, timeout, credential):
+    from .aws_sigv4 import sign_request
+    if credential is None:
+        return _result('key-refused')
+    creds = None
+    try:
+        try:
+            region, control_host, runtime_host, creds = _bedrock_signing_creds(target['base_url'], credential, timeout)
+        except ssl.SSLError:
+            return _result('tls-refused')
+        except (ValueError, OSError, http.client.HTTPException, TimeoutError, socket.timeout):
+            return _result('key-refused')
+        model = target['model']
+        control = _Probe(f'https://{control_host}', timeout)
+        path = f"/inference-profiles/{quote(model, safe='')}"
+        headers = sign_request(
+            'GET', control_host, path, '', {}, b'',
+            region=region, service='bedrock',
+            access_key_id=creds['access_key_id'],
+            secret_access_key=creds['secret_access_key'],
+            session_token=creds.get('session_token'),
+        )
+        status, data = control.get(path, headers)
+        if status == 404 and not model.startswith('arn:'):
+            path = f"/foundation-models/{quote(model, safe='')}"
+            headers = sign_request(
+                'GET', control_host, path, '', {}, b'',
+                region=region, service='bedrock',
+                access_key_id=creds['access_key_id'],
+                secret_access_key=creds['secret_access_key'],
+                session_token=creds.get('session_token'),
+            )
+            status, data = control.get(path, headers)
+        if status == 200:
+            _json(data)
+            return _result('reachable')
+        if status == 401:
+            return _result('key-refused')
+        if status in (403, 404):
+            converse_path = f"/model/{quote(model, safe='')}/converse"
+            body = b'{"messages":[]}'
+            post_headers = sign_request(
+                'POST', runtime_host, converse_path, '',
+                {'Content-Type': 'application/json'}, body,
+                region=region, service='bedrock',
+                access_key_id=creds['access_key_id'],
+                secret_access_key=creds['secret_access_key'],
+                session_token=creds.get('session_token'),
+            )
+            status, resp_data = client.send('POST', converse_path, body, post_headers)
+            if status in (200, 422):
+                return {**_result('reachable'), 'model_unverified': True}
+            if status == 400:
+                try:
+                    msg = _json(resp_data).get('message')
+                except (ValueError, UnicodeError, RecursionError):
+                    msg = None
+                if isinstance(msg, str) and any(phrase in msg.lower() for phrase in (
+                        'model identifier', 'model id', 'invalid model', 'does not exist', 'not found')):
+                    return _result('model-missing')
+                return {**_result('reachable'), 'model_unverified': True}
+            if status in (401, 403):
+                return _result('key-refused')
+            if status == 404:
+                return _result('model-missing')
+            return _result('unreachable')
+        return _result('unreachable')
+    finally:
+        if isinstance(creds, dict):
+            creds.clear()
+
+
 def probe(target, *, timeout=PROBE_TIMEOUT, credential=None):
     """Run the connection preflight without member content or a model gate.
 
@@ -577,13 +730,12 @@ def probe(target, *, timeout=PROBE_TIMEOUT, credential=None):
     target = probe_target_checked(target, operator=True)  # already checked at registration or as a pin
     if type(timeout) not in (int, float) or not 1 <= timeout <= 60:
         raise ProviderDenied('Invalid model endpoint probe timeout.')
-    if credential is not None and (target['kind'] not in KINDS_WITH_KEY or not isinstance(credential, str)
-                                   or not credential or len(credential.encode()) > 4096
-                                   or any(ord(c) < 33 or ord(c) > 126 for c in credential)):
-        raise ProviderDenied('Invalid model endpoint probe credential.')
+    credential = _checked_probe_credential(target['kind'], credential, 'Invalid model endpoint probe credential.')
     kind, model = target['kind'], target['model']
     client = _Probe(target['base_url'], timeout)
     try:
+        if kind == 'bedrock':
+            return _probe_bedrock(target, client, timeout, credential)
         if kind == 'ollama':
             status, data = client.get('/api/version')
             if status != 200:
@@ -720,6 +872,8 @@ def discover_target_checked(value):
     try:
         kind = checked_kind(value['kind'])
         base_url = normalized_base_url(value['base_url'], allow_path=kind == 'openai')
+        if kind == 'bedrock':
+            _bedrock_base_url_checked(base_url)
     except EndpointInvalid:
         raise ProviderDenied('Invalid model discovery target.') from None
     if kind == 'anthropic' and base_url != ANTHROPIC_API_BASE:
@@ -727,7 +881,7 @@ def discover_target_checked(value):
     target = {'kind': kind, 'base_url': base_url}
     key = value.get('key')
     if key is not None:
-        if kind not in KINDS_WITH_KEY:
+        if kind not in _KEYED_KINDS:
             raise ProviderDenied('Invalid model discovery target.')
         target['key'] = key_reference_checked(key)
     return target
@@ -772,7 +926,9 @@ def _discover_entries(kind, rows):
     for row in rows if isinstance(rows, list) else ():
         if not isinstance(row, dict):
             continue
-        raw_id = row.get('name') if kind == 'ollama' else row.get('id')
+        raw_id = (row.get('name') if kind == 'ollama'
+                  else (row.get('inferenceProfileId') or row.get('modelId') or row.get('id')) if kind == 'bedrock'
+                  else row.get('id'))
         try:
             model_id = normalized_model(kind, raw_id)
         except EndpointInvalid:
@@ -788,6 +944,10 @@ def _discover_entries(kind, rows):
             context = _positive_int(row.get('context_length')) or _positive_int(row.get('context_window'))
             top = row.get('top_provider') if isinstance(row.get('top_provider'), dict) else {}
             output = _positive_int(top.get('max_completion_tokens')) or _positive_int(row.get('max_output_tokens'))
+        elif kind == 'bedrock':
+            label = _clean_label(row.get('inferenceProfileName') or row.get('modelName') or row.get('name'))
+            context = _positive_int(row.get('context_tokens'))
+            output = _positive_int(row.get('max_output_tokens'))
         else:
             label, context, output = '', None, None
         entry = {'id': model_id, 'label': label, 'context_tokens': context, 'max_output_tokens': output}
@@ -800,6 +960,67 @@ def _discover_entries(kind, rows):
     return models
 
 
+def _discover_bedrock(target, timeout, credential):
+    from .aws_sigv4 import sign_request
+    if credential is None:
+        return {'outcome': 'key-refused', 'models': []}
+    creds = None
+    try:
+        try:
+            region, control_host, _, creds = _bedrock_signing_creds(target['base_url'], credential, timeout)
+        except ssl.SSLError:
+            return {'outcome': 'tls-refused', 'models': []}
+        except (ValueError, OSError, http.client.HTTPException, TimeoutError, socket.timeout):
+            return {'outcome': 'key-refused', 'models': []}
+        control = _Probe(f'https://{control_host}', timeout)
+        rows = []
+        statuses = []
+        for path, key in (('/inference-profiles', 'inferenceProfileSummaries'),
+                          ('/foundation-models', 'modelSummaries')):
+            next_token = None
+            for _ in range(10):
+                query = {'nextToken': next_token} if next_token else ''
+                req_path = f"{path}?nextToken={quote(next_token, safe='')}" if next_token else path
+                headers = sign_request(
+                    'GET', control_host, path, query, {}, b'',
+                    region=region, service='bedrock',
+                    access_key_id=creds['access_key_id'],
+                    secret_access_key=creds['secret_access_key'],
+                    session_token=creds.get('session_token'),
+                )
+                status, data = control.get(req_path, headers)
+                statuses.append(status)
+                if status != 200:
+                    break
+                body = _json(data)
+                items = body.get(key)
+                if isinstance(items, list):
+                    for item in items:
+                        if not isinstance(item, dict):
+                            continue
+                        if item.get('responseStreamingSupported') is False:
+                            continue
+                        if path == '/foundation-models' and 'inferenceTypesSupported' in item:
+                            types = item.get('inferenceTypesSupported')
+                            if not isinstance(types, list) or 'ON_DEMAND' not in types:
+                                continue
+                        rows.append(item)
+                token = body.get('nextToken')
+                if not isinstance(token, str) or not token:
+                    break
+                next_token = token
+        if 200 in statuses:
+            return {'outcome': 'ok', 'models': _discover_entries('bedrock', rows)}
+        if all(status in (401, 403) for status in statuses):
+            return {'outcome': 'key-refused', 'models': []}
+        if any(status in (404, 405) for status in statuses):
+            return {'outcome': 'unsupported', 'models': []}
+        return {'outcome': 'unreachable', 'models': []}
+    finally:
+        if isinstance(creds, dict):
+            creds.clear()
+
+
 def discover_models(target, *, timeout=PROBE_TIMEOUT, credential=None):
     """Read a provider's model list without member content or a model gate.
 
@@ -808,13 +1029,12 @@ def discover_models(target, *, timeout=PROBE_TIMEOUT, credential=None):
     target = discover_target_checked(target)
     if type(timeout) not in (int, float) or not 1 <= timeout <= 60:
         raise ProviderDenied('Invalid model discovery timeout.')
-    if credential is not None and (target['kind'] not in KINDS_WITH_KEY or not isinstance(credential, str)
-                                   or not credential or len(credential.encode()) > 4096
-                                   or any(ord(c) < 33 or ord(c) > 126 for c in credential)):
-        raise ProviderDenied('Invalid model discovery credential.')
+    credential = _checked_probe_credential(target['kind'], credential, 'Invalid model discovery credential.')
     kind = target['kind']
     client = _Probe(target['base_url'], timeout)
     try:
+        if kind == 'bedrock':
+            return _discover_bedrock(target, timeout, credential)
         if kind == 'anthropic':
             if credential is None:
                 return {'outcome': 'key-refused', 'models': []}

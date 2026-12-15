@@ -23,6 +23,13 @@ from .worker_assembly import (assemble, build_broker, configured_model_credentia
                               model_policy_adapter, resolve_statement, select_profile, select_transport,
                               worker_mode)
 
+BEDROCK = {
+    'revision': 1, 'label': 'Bedrock', 'kind': 'bedrock',
+    'base_url': 'https://bedrock-runtime.us-east-1.amazonaws.com',
+    'model': 'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
+    'context_tokens': 200000, 'max_output_tokens': 4096, 'digest': None, 'key': KEY,
+}
+
 
 class FakeSession:
     def __init__(self):
@@ -130,6 +137,8 @@ class WorkerAssemblyTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Tes
         for removed in ('anthropic-direct', 'default', 'local'):
             with self.subTest(removed=removed), self.assertRaises(ProviderDenied):
                 worker_mode({'model_protocol_version': 2, 'model_transport': removed})
+        from .bedrock_model import BedrockProfileV2
+        self.assertIsInstance(select_profile(self.endpoint_mode(BEDROCK)), BedrockProfileV2)
         scripted = object()
         local = worker_mode({'model_protocol_version': 2, 'local_tools': True})
         self.assertIs(select_profile(local, scripted=scripted), scripted)
@@ -139,6 +148,8 @@ class WorkerAssemblyTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Tes
 
     def test_transport_uses_scripted_fixture_or_checkpoint_only_when_configured(self):
         local = worker_mode({'model_protocol_version': 2, 'local_tools': True})
+        from .bedrock_model import BedrockProfileV2
+        self.assertIsInstance(select_profile(self.endpoint_mode(BEDROCK)), BedrockProfileV2)
         scripted = object()
         self.assertIs(select_transport(local, object(), gate=self.gate, scripted=scripted), scripted)
         with self.assertRaises(ProviderDenied):
@@ -155,13 +166,19 @@ class WorkerAssemblyTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Tes
         with self.assertRaises(ProviderDenied):
             select_transport(checkpointed, select_profile(checkpointed), gate=self.gate)
         # The delivery fixture proves completion by the host gate: a loopback Ollama endpoint only.
-        for endpoint in (ANTHROPIC, LLAMA, ollama_endpoint(base_url='https://ollama.example.test')):
+        from .bedrock_model import BedrockTransport
+        for endpoint in (ANTHROPIC, LLAMA, BEDROCK, ollama_endpoint(base_url='https://ollama.example.test')):
             with self.subTest(endpoint=endpoint['kind']), self.assertRaises(ProviderDenied):
                 self.endpoint_mode(endpoint, delivery_checkpoint=True)
         anthropic = self.endpoint_mode(ANTHROPIC)
         self.assertIsInstance(
             select_transport(anthropic, select_profile(anthropic), gate=self.gate),
             AnthropicTransport,
+        )
+        bedrock = self.endpoint_mode(BEDROCK)
+        self.assertIsInstance(
+            select_transport(bedrock, select_profile(bedrock), gate=self.gate),
+            BedrockTransport,
         )
 
     def anthropic_endpoint(self):
@@ -224,9 +241,37 @@ class WorkerAssemblyTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Tes
                 {**config, 'anthropic_credential': {**config['anthropic_credential'],
                                                     'api_key_handle': 'custody://not-a-uuid'}},
                 {**self.config, 'anthropic_credential': config['anthropic_credential']},
+                {**config, 'model_credential': config['anthropic_credential']},
         ):
             with self.subTest(changed=changed), self.assertRaises(ProviderDenied):
                 configured_model_credential(changed, worker_mode(changed), resolve=resolve)
+
+        from .bedrock_model import BedrockCredentialResolver
+        import json
+        bedrock_secret = json.dumps({
+            'mode': 'access_key',
+            'access_key_id': 'TESTBEDROCKKEY000001',
+            'secret_access_key': 'test-secret',
+        }, separators=(',', ':')).encode()
+        bedrock_cfg = {
+            **self.config, 'model_transport': 'endpoint', 'model_endpoint': BEDROCK,
+            'model_credential': config['anthropic_credential'],
+        }
+
+        def resolve_bedrock(path, request, *, expected_uid):
+            requests.append((path, request, expected_uid))
+            import base64
+            return base64.b64encode(bedrock_secret).decode()
+
+        bedrock_cred = configured_model_credential(bedrock_cfg, worker_mode(bedrock_cfg), resolve=resolve_bedrock)
+        self.assertIsInstance(bedrock_cred, BedrockCredentialResolver)
+        resolved_bedrock = bedrock_cred({'owner': {'tenant': self.tenant}, 'run': run, 'generation': 3},
+                                        {'request': str(uuid4()), 'round': 1})
+        self.assertEqual((resolved_bedrock['access_key_id'], requests[-1][1]['binding']['provider']),
+                         ('TESTBEDROCKKEY000001', 'aws-bedrock'))
+        with self.assertRaises(ProviderDenied):
+            configured_model_credential({**bedrock_cfg, 'anthropic_credential': config['anthropic_credential']},
+                                        worker_mode(bedrock_cfg), resolve=resolve_bedrock)
 
     def test_a_registered_endpoint_key_refuses_a_registry_route(self):
         """ADR 0199: an endpoint resolves exactly the key version it binds."""

@@ -89,7 +89,7 @@ def model_for(selection, *, prompt_test=False):
     the administrative assistant does not use. A loopback `ollama` runs under the
     host model gate (ADR 0076), which this service does not hold, so it is refused."""
     endpoint = selection['endpoint']
-    kinds = ('anthropic', 'openai') + (('llama-server', 'ollama') if prompt_test else ())
+    kinds = ('anthropic', 'openai', 'bedrock') + (('llama-server', 'ollama') if prompt_test else ())
     if selection['transport'] == 'endpoint' and endpoint['kind'] in kinds:
         from .model_endpoint import endpoint_key_provider
         from .model_endpoint_transport import (NoGate, endpoint_is_loopback, select_endpoint_profile,

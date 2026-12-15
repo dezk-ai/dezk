@@ -131,6 +131,34 @@ class EndpointShapeTests(TestCase):
         self.assertEqual([clamp_effort(level, ('low', 'high')) for level in ('high', 'xhigh', 'medium', 'none')],
                          ['high', 'high', 'low', 'low'])
         self.assertIsNone(clamp_effort('high', ()))
+        from .model_endpoint import endpoint_dialect, endpoint_key_provider
+        arn_model = 'arn:aws:bedrock:us-east-1:123456789012:inference-profile/' + ('a' * 150)
+        bedrock = {
+            'revision': 2, 'label': 'Bedrock', 'kind': 'bedrock',
+            'base_url': 'https://bedrock-runtime.us-east-1.amazonaws.com',
+            'model': arn_model, 'context_tokens': 200000, 'max_output_tokens': 4096,
+            'digest': None, 'key': KEY, 'prompt_cache': True, 'images': True,
+            'rounds': 40, 'run_seconds': 600,
+        }
+        checked_bedrock = endpoint_checked(bedrock)
+        self.assertEqual((checked_bedrock['model'], checked_bedrock['prompt_cache'], checked_bedrock['images']),
+                         (arn_model, True, True))
+        self.assertEqual(endpoint_key_provider('bedrock', bedrock['base_url']), 'aws-bedrock')
+        self.assertEqual(endpoint_dialect('bedrock', bedrock['base_url']), 'bedrock-converse')
+        self.assertIsNone(endpoint_key_provider('bedrock', 'https://example.com'))
+        for bad_bedrock in (
+                {**bedrock, 'base_url': 'https://example.com'},
+                {**bedrock, 'base_url': 'http://bedrock-runtime.us-east-1.amazonaws.com'},
+                {**bedrock, 'base_url': 'https://bedrock-runtime.us-east-1.amazonaws.com:8443'},
+                {**bedrock, 'key': None},
+                {**bedrock, 'model': 'anthropic.claude%3A0'},
+                {**bedrock, 'model': 'anthropic\\claude'},
+                {**bedrock, 'thinking': 'required'},
+                {**bedrock, 'effort': 'medium'},
+                {**bedrock, 'sampling': {'temperature': 0.5}},
+        ):
+            with self.subTest(bad_bedrock=bad_bedrock), self.assertRaises(ProviderDenied):
+                endpoint_checked(bad_bedrock)
         for bad in ({**ANTHROPIC, 'thinking': 'maybe'}, {**endpoint(), 'thinking': 'optional'},
                     {**ANTHROPIC, 'effort': 'ultra'}, {**endpoint(), 'effort': 'low'}, endpoint(revision=0),
                     {**ANTHROPIC, 'prompt_cache': False}, {**endpoint(), 'prompt_cache': True},
@@ -246,6 +274,31 @@ class EndpointWorkerTests(TestCase):
         self.assertEqual(anthropic.request(CONTEXT)[0]['model'], 'claude-sonnet-5')
         from .model_endpoint import KNOWN_OUTPUT_LIMITS
         self.assertEqual((KNOWN_OUTPUT_LIMITS['claude-opus-5'], KNOWN_OUTPUT_LIMITS['claude-haiku-5-5']), (128000, 128000))
+        from .bedrock_model import BedrockProfileV2, BedrockTransport
+        bedrock_ep = {
+            'revision': 4, 'label': 'Bedrock', 'kind': 'bedrock',
+            'base_url': 'https://bedrock-runtime-fips.us-gov-west-1.amazonaws.com',
+            'model': 'anthropic.claude-sonnet-4-5-20250929-v1:0',
+            'context_tokens': 200000, 'max_output_tokens': 4096, 'digest': None,
+            'key': KEY, 'prompt_cache': True, 'images': True,
+        }
+        bedrock_profile = select_profile(self.mode(bedrock_ep))
+        self.assertIsInstance(bedrock_profile, BedrockProfileV2)
+        self.assertEqual((bedrock_profile.model, bedrock_profile.accepts_images,
+                          bedrock_profile.accepts_tool_images, bedrock_profile.accepts_closed_tools),
+                         ('anthropic.claude-sonnet-4-5-20250929-v1:0', True, True, True))
+        bedrock_transport = select_transport(self.mode(bedrock_ep), bedrock_profile, gate=gate)
+        self.assertIsInstance(bedrock_transport, BedrockTransport)
+        from .aws_sigv4 import sts_host_for_bedrock_host
+        self.assertEqual((bedrock_transport.region, bedrock_transport.control_host, bedrock_transport.sts_host),
+                         ('us-gov-west-1', 'bedrock-fips.us-gov-west-1.amazonaws.com', 'sts.us-gov-west-1.amazonaws.com'))
+        self.assertEqual(sts_host_for_bedrock_host('bedrock-runtime-fips.us-east-1.amazonaws.com'),
+                         'sts-fips.us-east-1.amazonaws.com')
+        b_prof, b_transp, b_prov = model_for({'transport': 'endpoint', 'endpoint': bedrock_ep, 'revision': 4,
+                                              'local_model': None})
+        self.assertIsInstance(b_prof, BedrockProfileV2)
+        self.assertIsInstance(b_transp, BedrockTransport)
+        self.assertEqual(b_prov, 'aws-bedrock')
         # A profile for another endpoint or kind is refused by the transport selection.
         with self.assertRaises(ProviderDenied):
             select_endpoint_transport(endpoint(), llama, gate=gate, sock_read_timeout=30)
@@ -603,6 +656,107 @@ class ProbeTests(TestCase):
             with self.subTest(credential=credential), self.assertRaises(ProviderDenied):
                 probe(bad_target, credential=credential)
         self.assertEqual(len(Handler.seen), requests)
+
+        # Bedrock probe and discovery: JSON credential (even spaced) + control-plane/runtime fallback.
+        from .model_endpoint import discover_models
+        bedrock_secret = json.dumps({
+            'mode': 'access_key',
+            'access_key_id': 'TESTBEDROCKKEY000001',
+            'secret_access_key': 'test-secret',
+        })
+        bedrock_target = {
+            'kind': 'bedrock',
+            'base_url': 'https://bedrock-runtime.us-east-1.amazonaws.com',
+            'model': 'anthropic.claude-sonnet-4-5-20250929-v1:0',
+            'digest': None,
+            'build': None,
+            'key': KEY,
+        }
+        self.assertEqual(probe(bedrock_target, credential=None)['outcome'], 'key-refused')
+        self.assertEqual(discover_models({'kind': 'bedrock', 'base_url': bedrock_target['base_url']},
+                                         credential=None)['outcome'], 'key-refused')
+        with self.assertRaises(ProviderDenied):
+            probe(bedrock_target, credential='not-json')
+        with self.assertRaises(ProviderDenied):
+            discover_models({'kind': 'bedrock', 'base_url': bedrock_target['base_url']}, credential='not-json')
+
+        probe_calls = []
+
+        class FakeBedrockProbe:
+            responses = {}
+
+            def __init__(self, base_url, timeout):
+                self.base_url = base_url
+
+            def get(self, path, headers=None):
+                return self.send('GET', path, None, headers)
+
+            def send(self, method, path, body, headers=None):
+                probe_calls.append((self.base_url, method, path, dict(headers or {})))
+                status, payload = self.responses[(self.base_url, method, path)]
+                return status, json.dumps(payload).encode()
+
+        with mock.patch('workspaces.model_endpoint._Probe', FakeBedrockProbe):
+            ctrl = 'https://bedrock.us-east-1.amazonaws.com'
+            rt = 'https://bedrock-runtime.us-east-1.amazonaws.com'
+            enc_model = 'anthropic.claude-sonnet-4-5-20250929-v1%3A0'
+            FakeBedrockProbe.responses = {
+                (ctrl, 'GET', f'/inference-profiles/{enc_model}'): (404, {}),
+                (ctrl, 'GET', f'/foundation-models/{enc_model}'): (200, {'modelId': bedrock_target['model']}),
+            }
+            res = probe(bedrock_target, credential=bedrock_secret)
+            self.assertEqual(res['outcome'], 'reachable')
+            self.assertIn('Authorization', probe_calls[-1][3])
+            self.assertNotIn('test-secret', json.dumps(res))
+
+            FakeBedrockProbe.responses = {
+                (ctrl, 'GET', f'/inference-profiles/{enc_model}'): (403, {}),
+                (rt, 'POST', f'/model/{enc_model}/converse'): (400, {'message': 'messages empty'}),
+            }
+            res = probe(bedrock_target, credential=bedrock_secret)
+            self.assertEqual((res['outcome'], res.get('model_unverified')), ('reachable', True))
+
+            FakeBedrockProbe.responses[(rt, 'POST', f'/model/{enc_model}/converse')] = (
+                400, {'message': 'The provided model identifier is invalid.'},
+            )
+            self.assertEqual(probe(bedrock_target, credential=bedrock_secret)['outcome'], 'model-missing')
+
+            FakeBedrockProbe.responses[(rt, 'POST', f'/model/{enc_model}/converse')] = (404, {})
+            self.assertEqual(probe(bedrock_target, credential=bedrock_secret)['outcome'], 'model-missing')
+
+            FakeBedrockProbe.responses[(rt, 'POST', f'/model/{enc_model}/converse')] = (403, {})
+            self.assertEqual(probe(bedrock_target, credential=bedrock_secret)['outcome'], 'key-refused')
+
+            FakeBedrockProbe.responses = {
+                (ctrl, 'GET', '/inference-profiles'): (200, {'inferenceProfileSummaries': [
+                    {'inferenceProfileId': 'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
+                     'inferenceProfileName': 'US Claude Sonnet 4.5', 'extra': 'drop'},
+                ], 'nextToken': 'page2'}),
+                (ctrl, 'GET', '/inference-profiles?nextToken=page2'): (200, {'inferenceProfileSummaries': [
+                    {'inferenceProfileId': 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+                     'inferenceProfileName': 'US Claude Haiku 4.5'},
+                ]}),
+                (ctrl, 'GET', '/foundation-models'): (200, {'modelSummaries': [
+                    {'modelId': 'anthropic.claude-sonnet-4-5-20250929-v1:0', 'modelName': 'Claude Sonnet 4.5',
+                     'responseStreamingSupported': True, 'inferenceTypesSupported': ['ON_DEMAND']},
+                    {'modelId': 'anthropic.claude-provisioned-only-v1:0', 'modelName': 'Provisioned Only',
+                     'responseStreamingSupported': True, 'inferenceTypesSupported': ['PROVISIONED']},
+                    {'modelId': 'amazon.titan-embed-text-v1', 'modelName': 'Titan Embed',
+                     'responseStreamingSupported': False},
+                ]}),
+            }
+            listed = discover_models({'kind': 'bedrock', 'base_url': rt}, credential=bedrock_secret)
+            self.assertEqual(listed, {
+                'outcome': 'ok',
+                'models': [
+                    {'id': 'us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'label': 'US Claude Sonnet 4.5',
+                     'context_tokens': None, 'max_output_tokens': None},
+                    {'id': 'us.anthropic.claude-haiku-4-5-20251001-v1:0', 'label': 'US Claude Haiku 4.5',
+                     'context_tokens': None, 'max_output_tokens': None},
+                    {'id': 'anthropic.claude-sonnet-4-5-20250929-v1:0', 'label': 'Claude Sonnet 4.5',
+                     'context_tokens': None, 'max_output_tokens': None},
+                ],
+            })
 
     def test_an_unreachable_or_silent_endpoint_ends_within_the_bounded_timeout(self):
         started = time.monotonic()
@@ -1335,6 +1489,23 @@ class EndpointCredentialPathTests(TestCase):
         with self.assertRaises(ProviderDenied):
             resolver(self.grant, {'request': str(uuid4()), 'round': 2})
         self.assertEqual(len(Handler.posts), 1)
+
+        # Bedrock fixture custody routing uses model_credential and BedrockCredentialResolver.
+        from .bedrock_model import BedrockCredentialResolver
+        bedrock_ep = endpoint(
+            kind='bedrock', base_url='https://bedrock-runtime.us-east-1.amazonaws.com',
+            model='anthropic.claude-sonnet-4-5-20250929-v1:0', context_tokens=200000,
+            max_output_tokens=4096, digest=None, key=KEY,
+        )
+        b_turn = resolve_turn_model(launch_model(key_store=True),
+                                    {'tenant': self.tenant, 'revision': 3, 'transport': 'endpoint',
+                                     'local_model': None, 'endpoint': bedrock_ep})
+        b_cred = anthropic_credential(b_turn, '/run/model-provider-custody/custody.sock', 101)
+        b_cfg = {'model_protocol_version': 2, 'model_transport': 'endpoint', 'model_endpoint': bedrock_ep,
+                 'binding': {'owner': {'tenant': self.tenant}}, 'model_credential': b_cred}
+        b_mode = worker_mode(b_cfg)
+        self.assertIsInstance(configured_model_credential(b_cfg, b_mode, resolve=self.custody.rpc),
+                              BedrockCredentialResolver)
 
     def test_the_transport_takes_https_anywhere_and_http_on_the_loopback_only(self):
         for good in ('https://api.anthropic.com/v1/messages', 'http://127.0.0.1:8080/v1/messages', 'http://localhost/v1/messages',
