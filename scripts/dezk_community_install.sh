@@ -884,14 +884,14 @@ release_skills() {
   log "release skills: $(tail -1 "$skills")"
 }
 
-# The start marker is 'Dezk is ready. Run root: RUN'. The readers below accept the former 'Dezk is ready.' and
-# 'Chat demo is ready.' of an earlier release when its run root holds the access file that the world writes first.
+# The start marker is 'Dezk is ready. Run root: RUN'. The readers below accept the former 'Dezk is ready.' of an
+# earlier release when its run root holds the access file that the world writes first.
 ready_line() {
   # S4: whether the start with run root $1 printed its ready line since $2. Only a line of a root process counts.
   local run=$1 since=$2 lines current="Dezk is ready. Run root: $1"
-  # Read journalctl to the end so pipefail can report a journal error. Only the two bare lines are historical.
+  # Read journalctl to the end so pipefail can report a journal error. Only the bare line is historical.
   lines=$(journalctl -q -t dezk-community _UID=0 --since "$since" -o cat |
-    grep -Fx -e "$current" -e 'Dezk is ready.' -e 'Chat demo is ready.') || return 1
+    grep -Fx -e "$current" -e 'Dezk is ready.') || return 1
   grep -Fxq -- "$current" <<< "$lines" || [ -f "$run/interactive.json" ]
 }
 

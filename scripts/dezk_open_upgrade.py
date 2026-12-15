@@ -95,7 +95,7 @@ SAFE_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
 OWNER_SQL = "SELECT tableowner FROM pg_tables WHERE schemaname='public' AND tablename='django_migrations'"
 IDENTITY_SQL = 'SELECT identity FROM tenancy_controlplanedatabaseidentity WHERE id = 1'
 # Older releases report readiness without a run root.
-LEGACY_READY = frozenset(('Dezk is ready.', 'Chat demo is ready.'))
+LEGACY_READY = frozenset(('Dezk is ready.',))
 READY_SECONDS = 1200
 
 

@@ -231,12 +231,10 @@ class RoomTurnStoreTests(ContentServiceFixture, TestCase):
         self.assertEqual(conversations(), 1)
         self.assertEqual(self.store.turn_for(conversation, message)['state'], 'running')
         # ADR 0148 test 11: the host charges the turn to the member who asked, not the bot's owner.
-        # Note: room.payer is the former name of room.turn, with its former answer, for one release.
-        asker = lambda c, m, action='room.turn': ConversationService.room_turns(
-            SimpleNamespace(rooms=self.store), action, {'action': action, 'conversation': c, 'message': m})
+        asker = lambda c, m: ConversationService.room_turns(
+            SimpleNamespace(rooms=self.store), 'room.turn', {'action': 'room.turn', 'conversation': c, 'message': m})
         self.assertEqual(asker(conversation, message), {'asker': self.sales, 'turn': post['turn']})
         self.assertEqual(asker(conversation, str(uuid4())), {'asker': None, 'turn': None})  # an ordinary turn
-        self.assertEqual(asker(conversation, message, 'room.payer'), {'payer': self.sales, 'turn': post['turn']})
         self.assertEqual(self.store.due(), [])
         with self.assertRaisesRegex(ProviderDenied, 'not due'):
             self.store.woken(turn['id'], conversation, message)

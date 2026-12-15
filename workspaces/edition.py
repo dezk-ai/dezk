@@ -135,11 +135,6 @@ EXTENSION_POINTS = {
     'features': FeatureSet, 'density': ComputerDensity,
 }
 
-# Like FORMER_PROVIDER_IDS of the providers registrations: the former ids of the renamed extension points,
-# for one release, so that a reader of a former id still finds the value of its new id
-# (``workspaces.extensions.provider``). A later release removes them.
-FORMER_POINT_IDS = {'capacity': 'hosts'}
-
 # docs/editions.md decisions 1, 2b and 2c, amendment of 2026-11-26: the feature groups are the entries of
 # the ``edition`` registry (workspaces/extensions.py). An extension adds each group; the core names none.
 def feature_groups(edition):

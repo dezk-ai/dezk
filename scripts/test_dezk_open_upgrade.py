@@ -239,7 +239,7 @@ class CommunityUpgradeTests(SimpleTestCase):
             if 'journalctl' in text:
                 self.assertIn('_UID=0', argv)
                 out = (f'Dezk is ready. Run root: {run_root.read_text().strip()}' if 'b' * 40 in config.read_text()
-                       else 'Chat demo is ready.')
+                       else 'Dezk is ready.')
             elif 'ActiveState' in text:
                 out = 'ActiveState=active\nNRestarts=0' if steps[-1] == 'systemctl start' else 'ActiveState=inactive\nNRestarts=0'
             elif community.IDENTITY_SQL in text:
@@ -598,8 +598,8 @@ class CommunityUpgradeTests(SimpleTestCase):
         ready_cases = ((modern, True, True), ('unrelated\n' + modern + '\nmore output', True, True),
                        (modern + '0', False, False), ('Dezk is ready. Run root: /other', False, False),
                        ('diagnostic: ' + modern, False, False), (modern + ' trailing text', False, False),
-                       ('Dezk is ready', False, False), ('previous: Chat demo is ready.', False, False),
-                       ('Dezk is ready.\nother output', False, True), ('Chat demo is ready.', False, True))
+                       ('Dezk is ready', False, False), ('previous: Dezk is ready.', False, False),
+                       ('Dezk is ready.\nother output', False, True), ('Chat demo is ready.', False, False))
         for present in (False, True):
             if present:
                 access.touch()

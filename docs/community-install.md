@@ -743,7 +743,7 @@ The script does these steps:
    A rollback restores the database dump, which keeps the grants of the previous release.
 6. `start`: it changes `community.env` to the new release and its desktop guest image, and starts the service. It waits until the world is ready, for a maximum of 20 minutes.
    A root process must write the exact line `Dezk is ready. Run root: <folder>` for this start.
-   An older release can write `Dezk is ready.` or `Chat demo is ready.` when this run folder holds its access file.
+   An older release can write `Dezk is ready.` when this run folder holds its access file.
    After the line, the service must be active with no restart.
 7. `release-skills`: after the activation, it runs `scripts/dezk_open.py release-skills` of the new release, which publishes the new and changed platform skill seeds that the seed scan of the release passed. A failure of this step is in the journal, and the upgrade does not roll back for it.
 

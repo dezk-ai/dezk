@@ -16,8 +16,7 @@ import time
 from uuid import UUID as UUID, uuid4, uuid5 as uuid5
 
 from .activity_state import tool_name as tool_name
-from .conversation_service import (
-    PUBLISHER_ACTIONS, ConversationService, former_retention_request, publisher_request, request_part)
+from .conversation_service import PUBLISHER_ACTIONS, ConversationService, publisher_request, request_part
 from .conversation_custody import ConversationKeys
 from .agent_message_tools import message_prompt as message_prompt
 from .connector_completion import PROPOSAL_OUTCOME_NOTES as PROPOSAL_OUTCOME_NOTES, SPOKEN_NOTE as SPOKEN_NOTE
@@ -366,9 +365,6 @@ class BotEffectsService(
         if uid == self.authority.publisher_uid and (action in PUBLISHER_ACTIONS or publisher_request(action) is not None):
             # ADR 0053: the publisher keeps each pending schedule's authority.
             return self.content.handle(request, uid)
-        if uid == self.authority.publisher_uid and former_retention_request(request):
-            # Note: the one-release retention.sync of an older publisher (an open tree has no handler for it).
-            return self.content.handle(request, uid)
         if uid == self.authority.publisher_uid and type(action) is str and action.startswith('skill_catalog.'):
             if self.consumer.role != 'content' or self.catalog_publication is None:
                 raise ProviderDenied('Skill catalog publication unavailable.')
@@ -397,7 +393,7 @@ class BotEffectsService(
             if uid == self.config['caller_uid'] and action in (
                     'create', 'ensure', 'submit', 'steer', 'skill_install_prepare', 'history', 'history_page', 'shown_file', 'shown_versions', 'conversation_files', 'attachment_wrap', 'attachment_key', 'feedback', 'rename', 'conversation_search', 'learn_draft', 'learn_draft_close', 'changes', 'cancel', 'schedules', 'schedule_cancel', 'schedule_pause', 'schedule_room',
                     'schedule_preview', 'schedule_edit',
-                    'schedule.due', 'schedule.wake', 'schedule.continue', 'message.due', 'message.wake', 'room.due', 'room.wake', 'room.ended', 'room.turn', 'room.payer', 'room.finished', 'run.bot',  # room.payer: one release
+                    'schedule.due', 'schedule.wake', 'schedule.continue', 'message.due', 'message.wake', 'room.due', 'room.wake', 'room.ended', 'room.turn', 'room.finished', 'run.bot',
                     'conversations', 'active', 'past_conversations', 'reopen_conversation',
                     'bots', 'bot_create', 'bot_update', 'bot_catalog_skills', 'bot_own_browser', 'bot_delete', 'bot_share', 'bot_unshare',
                     'turn_bot', 'bot_proposal', 'bot_proposal_decide',

@@ -5063,25 +5063,18 @@ class SeveralBotsTests(ContentServiceFixture, TestCase):
         # extension (a providers part); without one the content service refuses them, so an open tree expires and
         # erases with its daily run.
         with patch('workspaces.conversation_service.request_part', return_value=None):
-            # One release: an older publisher's publication with no keep rule is a no-op, routed by the agent effect
-            # service to the content service; a keep rule refuses, and another caller is not routed there.
-            facts = {'action': 'retention.sync', 'tenant': tenant, 'revision': 2, 'conversation_days': 120,
-                     'issued_at': clock[0], 'holds': []}
-            self.assertEqual(self.services['content'].handle(facts, content.publisher_uid), {'holds': 0})
-            self.assertNotIn('retention_facts', vars(content))
-            publisher = content.publisher_uid
-            for bad, uid in ((dict(facts, holds=[{'scope': 'member', 'member': colleague['subject']}]), publisher),
-                             ({key: value for key, value in facts.items() if key != 'revision'}, publisher), (facts, 300)):
-                with self.assertRaises(ProviderDenied):
-                    self.services['content'].handle(bad, uid)
-                if uid == publisher:
-                    with self.assertRaisesRegex(ProviderDenied, r'^Retention publication unavailable\.$'):
-                        content.handle(bad, uid)
-            for action, fields in (('retention.expire', {'delete': False}), ('retention.erase-member', {'subject': str(uuid4())}),
-                                   ('retention.retire-key', {'subject': str(uuid4())})):
-                with self.subTest(action=action), self.assertRaisesRegex(
-                        ProviderDenied, r'^Node-backed content does not accept consumer publications\.$'):
-                    content.handle({'action': action, 'tenant': tenant, **fields}, content.publisher_uid)
+            for action, fields in (
+                    ('retention.sync', {'revision': 2, 'conversation_days': 120, 'issued_at': clock[0], 'holds': []}),
+                    ('retention.expire', {'delete': False}),
+                    ('retention.erase-member', {'subject': str(uuid4())}),
+                    ('retention.retire-key', {'subject': str(uuid4())})):
+                request = {'action': action, 'tenant': tenant, **fields}
+                with self.subTest(action=action):
+                    with self.assertRaises(ProviderDenied):
+                        self.services['content'].handle(request, content.publisher_uid)
+                    with self.assertRaisesRegex(
+                            ProviderDenied, r'^Node-backed content does not accept consumer publications\.$'):
+                        content.handle(request, content.publisher_uid)
         self.content_rows('''INSERT INTO tenant_activity (recorded_at,subject,operation,outcome,conversation,message,tenant)
             VALUES (?,?,?,?,?,?,?),(?,?,?,?,?,?,?)''', (clock[0] - 3 * 86400, colleague['subject'], 'turn.started', 'recorded',
             theirs, str(uuid4()), tenant, clock[0] - 3 * 86400 + 60, colleague['subject'], 'turn.finished', 'completed', theirs,
