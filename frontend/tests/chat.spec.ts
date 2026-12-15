@@ -2061,8 +2061,10 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   const warmupsBeforeImmediate = await page.evaluate(() => (window as any).warmups);
   await page.clock.runFor(150);
   await page.evaluate(() => { (window as any).level = 0.05; });
-  await page.clock.runFor(500);
+  await page.clock.runFor(2500);
+  await expect(status).toContainText('Listening');
   expect(await page.evaluate(() => (window as any).warmups)).toBe(warmupsBeforeImmediate + 1);
+  expect(posts).toHaveLength(4);
   await input.fill('/voice'); await input.press('Enter');
   await expect(page.locator('#voice-mode-off')).toHaveCount(0);
   expect(posts).toHaveLength(4);
@@ -2117,19 +2119,34 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     .toEqual([0, 0, before + 3]);
   await expect(mic).toHaveAttribute('aria-pressed', 'false');
   expect(posts).toHaveLength(5);
-  // Steady elevated 0.05 RMS noise from startup learns the ambient floor via the 2 s minimum envelope,
-  // stops the initial clip instead of hanging, and keeps the persisted floor quiet through idle timeout.
-  const postsBeforeEnvelope = posts.length;
-  answers.push({status: 200, body: {text: ''}});
+  // Continuous 0.05 RMS speech past 2 s does not elevate ambientFloor or cut off mid-utterance,
+  // whereas an empty/ambient 0.05 clip teaches ambientFloor so re-armed listening stays quiet.
+  const postsBeforeElevated = posts.length;
+  answers.push({status: 200, body: {text: 'quiet sentence'}});
   await page.evaluate(() => { (window as any).recorderFails = false; (window as any).level = 0.05; });
   await input.fill('/voice'); await input.press('Enter');
   await expect(status).toContainText('Listening');
-  await page.clock.runFor(4500);
+  await page.clock.runFor(2500);
   await expect(status).toContainText('Listening');
-  expect(posts).toHaveLength(postsBeforeEnvelope + 1);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(1600);
+  await expect(input).toHaveValue('quiet sentence');
+  expect(posts).toHaveLength(postsBeforeElevated + 1);
+  await input.fill('/voice'); await input.press('Enter');
+  await expect(page.locator('#voice-mode-off')).toHaveCount(0);
+  answers.push({status: 200, body: {text: ''}});
+  await page.evaluate(() => { (window as any).level = 0.05; });
+  await input.fill('/voice'); await input.press('Enter');
+  await expect(status).toContainText('Listening');
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(1600);
+  await expect(status).toContainText('Listening');
+  expect(posts).toHaveLength(postsBeforeElevated + 2);
+  await page.evaluate(() => { (window as any).level = 0.05; });
   await page.clock.runFor(30_500);
   await expect(status).toHaveText('Voice mode is off: no speech for 30 seconds.');
-  expect(posts).toHaveLength(postsBeforeEnvelope + 1);
+  expect(posts).toHaveLength(postsBeforeElevated + 2);
   await page.evaluate(() => { (window as any).level = 0; });
   // Send on release, the member's choice on the Account Voice page: words that go into an empty box send after 1 s by default.
   await page.evaluate(() => { const root = document.createElement('div'); document.querySelector('#account')!.append(root);
