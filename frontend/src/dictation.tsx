@@ -11,7 +11,7 @@
  * speech, its text goes into the composer for the member to check and send, the reply is read aloud, and then the
  * microphone listens again. A recording with no speech is never sent, and 30 seconds without speech end voice mode,
  * so the microphone does not stay open unattended. */
-import {useEffect, useRef, useState} from 'react';
+import {memo, type MutableRefObject, useEffect, useRef, useState} from 'react';
 import {
   autoRead, holdReading, onReplyRead, readAloudOffered, replayLastReply, sendDelaySeconds, sendsDictation,
   setAutoRead, setModeReading, speakWakeGreeting, stopReading, useInterruptsReading, useSendsDictation,
@@ -59,13 +59,15 @@ registerVoiceCommand();
  * the message box text, `attached` its files, and `onSend` sends it: with send on release, words that went into an
  * empty box are sent after SEND_DELAY_MS, unless the member changes the text or the files, selects Edit, turns the
  * choice off, or dictation goes away first. */
-export function MicButton({disabled, draft, onText, text, attached, onSend, turnRunning = false, onInterrupt, onWarmup}: {
-  disabled: boolean; draft: number; onText: (text: string) => void; text: string; attached: unknown;
+export const MicButton = memo(function MicButton({disabled, draft, onText, text, draftRef, subscribeDraft, attached, onSend, turnRunning = false, onInterrupt, onWarmup}: {
+  disabled: boolean; draft: number; onText: (text: string) => void; text?: string; draftRef?: MutableRefObject<string>;
+  subscribeDraft?: (listener: () => void) => () => void; attached: unknown;
   onSend: () => void; turnRunning?: boolean; onInterrupt?: () => void; onWarmup?: () => void;
 }) {
-  useDictationStore();
+  const dictationVersion = useDictationStore();
   const [state, setState] = useState<DictationUiState>({phase: 'idle'});
-  const refs = useMicRefs(draft, text, {onSend, disabled, turnRunning, onInterrupt, onWarmup});
+  const currentDraft = draftRef ? draftRef.current : (text ?? '');
+  const refs = useMicRefs(draft, currentDraft, {onSend, disabled, turnRunning, onInterrupt, onWarmup});
 
   const sends = useSendsDictation(), interrupt = useInterruptsReading();
   const voiceRead = useVoiceReadState(), activePhrase = useWakePhrase(), wakeEnabled = useWakeWordEnabled();
@@ -237,7 +239,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         setState({phase: 'idle'});
         return;
       }
-      const empty = !refs.box.current.trim();
+      const empty = !(draftRef ? draftRef.current : refs.box.current).trim();
       const autoSend = empty && sendsDictation() && !commandShaped(transcript);
       onText(transcript);
       if (fromWake && autoSend && dictationState.wakeActive && !dictationState.mode && voiceModeSupported()) {
@@ -293,7 +295,15 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   });
   useDictationShortcuts({available, refs, start: () => { void start(); }, stop, cancelWake});
 
-  useEffect(() => { if (state.phase === 'pending' && text !== state.text) stopWaiting(); }, [text]);
+  useEffect(() => {
+    if (state.phase !== 'pending') return;
+    const check = () => {
+      const latest = draftRef ? draftRef.current : refs.box.current;
+      if (latest !== state.text) stopWaiting();
+    };
+    check();
+    return subscribeDraft ? subscribeDraft(check) : undefined;
+  }, [state.phase, state.phase === 'pending' ? state.text : '', ...(subscribeDraft ? [] : [text])]);
   useEffect(() => { stopWaiting(); }, [attached]);
   useEffect(() => { if (disabled || !sends || !available) stopWaiting(); }, [disabled, sends, available]);
   useEffect(() => () => clearInterval(refs.waiting.current), []);
@@ -323,7 +333,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       || refs.recorder.current || refs.barge.current?.isCapturing() || refs.wake.current?.isCapturing()) return;
     refs.armed.current = false;
     void start(true);
-  });
+  }, [dictationVersion, dictationState.mode, available, disabled, state.phase, voiceRead.speaking, turnRunning]);
 
   if (!available && !voiceRead.speaking) return null;
   const recording = state.phase === 'recording', handsFree = dictationState.mode || dictationState.wakeActive;
@@ -362,4 +372,4 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
       wakeLoading={wakeLoading} wakeStage={wakeStage} wakeProgress={wakeProgress} wakeSuspended={wakeSuspended} activePhrase={activePhrase}
       onStopWaiting={stopWaiting}/>
   </>;
-}
+});

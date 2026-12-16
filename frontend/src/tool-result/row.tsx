@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useId, useRef, useState} from 'react';
+import {memo, useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {formatPayload, type PairedToolStep} from './formatters';
 import {CheckIcon, Chevron, CopyIcon, SpinnerIcon, StepIcon} from './icons';
 
@@ -22,9 +22,10 @@ function DetailLines({text, mono}: {text: string; mono: boolean}) {
   );
 }
 
-export function ToolChipRow({item}: {item: PairedToolStep}) {
+export const ToolChipRow = memo(function ToolChipRow({item}: {item: PairedToolStep}) {
   const baseId = useId();
   const [rowOpen, setRowOpen] = useState(false);
+  const [hasOpened, setHasOpened] = useState(false);
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<number | null>(null);
 
@@ -32,9 +33,13 @@ export function ToolChipRow({item}: {item: PairedToolStep}) {
     if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
   }, []);
 
-  const formattedCall = formatPayload(item.callText, item.callTruncated);
-  const formattedResult = formatPayload(item.resultText, item.resultTruncated);
-  const copyText = formattedResult || formattedCall;
+  const showDetails = rowOpen || hasOpened;
+  const {formattedCall, formattedResult, copyText} = useMemo(() => {
+    if (!showDetails) return {formattedCall: '', formattedResult: '', copyText: ''};
+    const call = formatPayload(item.callText, item.callTruncated);
+    const result = formatPayload(item.resultText, item.resultTruncated);
+    return {formattedCall: call, formattedResult: result, copyText: result || call};
+  }, [showDetails, item.callText, item.callTruncated, item.resultText, item.resultTruncated]);
 
   const handleCopy = useCallback(() => {
     if (!copyText || !navigator.clipboard?.writeText) return;
@@ -52,7 +57,11 @@ export function ToolChipRow({item}: {item: PairedToolStep}) {
         className={`toolchips-row${rowOpen ? ' is-open' : ''}`}
         aria-expanded={rowOpen}
         aria-controls={`${baseId}-detail`}
-        onClick={() => setRowOpen(v => !v)}
+        onClick={() => setRowOpen(v => {
+          const next = !v;
+          if (next) setHasOpened(true);
+          return next;
+        })}
       >
         <span className={`toolchips-icon-slot is-${item.status}`}>
           <span className="toolchips-icon-glyph">
@@ -74,6 +83,7 @@ export function ToolChipRow({item}: {item: PairedToolStep}) {
         aria-hidden={!rowOpen}
         inert={!rowOpen}
       >
+        {showDetails ? (
         <div className="toolchips-detail-clip">
           <div className="toolchips-detail-tree">
             {copyText ? (
@@ -105,6 +115,7 @@ export function ToolChipRow({item}: {item: PairedToolStep}) {
             ) : null}
           </div>
         </div>
+        ) : null}
       </div>
 
       {item.omittedAfter > 0 ? (
@@ -112,4 +123,4 @@ export function ToolChipRow({item}: {item: PairedToolStep}) {
       ) : null}
     </div>
   );
-}
+});

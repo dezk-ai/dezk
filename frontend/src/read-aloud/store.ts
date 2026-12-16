@@ -52,7 +52,26 @@ export const readAloudState = {
 
 let version = 0;
 const listeners = new Set<() => void>();
-export function changed() { version++; listeners.forEach(listener => listener()); }
+let cachedPrefsKey = '';
+let cachedPrefsRaw: string | null = null;
+let cachedPrefs: Preferences | null = null;
+let cachedOfferedPolicy: string | null = null;
+let cachedOfferedVoices: SpeechSynthesisVoice[] | null = null;
+let cachedVoiceKey = '';
+let cachedChosenVoice: SpeechSynthesisVoice | null = null;
+
+function invalidateVoiceCaches() {
+  cachedOfferedPolicy = null;
+  cachedOfferedVoices = null;
+  cachedVoiceKey = '';
+  cachedChosenVoice = null;
+}
+
+export function changed() {
+  invalidateVoiceCaches();
+  version++;
+  listeners.forEach(listener => listener());
+}
 export function subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 export function subscribeReadAloud(listener: () => void) { return subscribe(listener); }
 
@@ -63,13 +82,27 @@ export function replyRead() { readListeners.forEach(listener => listener()); }
 
 function storageKey() { return 'dezk.read-aloud.' + (readAloudState.owner || 'member'); }
 export function preferences(): Preferences {
+  const key = storageKey();
+  let raw = '{}';
+  try { raw = localStorage.getItem(key) || '{}'; } catch { raw = '{}'; }
+  if (cachedPrefs !== null && cachedPrefsKey === key && cachedPrefsRaw === raw) return cachedPrefs;
+  let parsed: Preferences;
   try {
-    const value = JSON.parse(localStorage.getItem(storageKey()) || '{}');
-    return value && typeof value === 'object' ? value : {};
-  } catch { return {}; }
+    const value = JSON.parse(raw);
+    parsed = value && typeof value === 'object' ? value : {};
+  } catch { parsed = {}; }
+  cachedPrefs = parsed;
+  cachedPrefsKey = key;
+  cachedPrefsRaw = raw;
+  return parsed;
 }
 export function savePreferences(change: Preferences) {
-  try { localStorage.setItem(storageKey(), JSON.stringify({...preferences(), ...change})); } catch { /* this page only */ }
+  const next = {...preferences(), ...change};
+  const serialized = JSON.stringify(next);
+  cachedPrefsKey = storageKey();
+  cachedPrefsRaw = serialized;
+  cachedPrefs = next;
+  try { localStorage.setItem(cachedPrefsKey, serialized); } catch { /* this page only */ }
   changed();
 }
 
@@ -117,8 +150,11 @@ export function readingStartedAt() { return readAloudState.startedAt; }
 /* The voices that the company setting lets this page offer, in the browser's order. */
 export function offeredVoices(): SpeechSynthesisVoice[] {
   if (!synth || readAloudState.policy === 'off') return [];
+  if (cachedOfferedVoices !== null && cachedOfferedPolicy === readAloudState.policy) return cachedOfferedVoices;
   const all = synth.getVoices();
-  return readAloudState.policy === 'local_only' ? all.filter(voice => voice.localService) : all;
+  cachedOfferedPolicy = readAloudState.policy;
+  cachedOfferedVoices = readAloudState.policy === 'local_only' ? all.filter(voice => voice.localService) : all;
+  return cachedOfferedVoices;
 }
 
 /* The voices in the order of the Account list: those of the browser language first, then those of the same language
@@ -155,8 +191,12 @@ export function defaultVoice(voices: SpeechSynthesisVoice[], language = typeof n
 }
 
 export function chosenVoice(): SpeechSynthesisVoice | null {
-  const voices = offeredVoices(), saved = preferences().voice;
-  return voices.find(voice => voice.voiceURI === saved) || defaultVoice(voices);
+  const voices = offeredVoices(), saved = preferences().voice || '';
+  const key = `${readAloudState.policy}\0${saved}\0${voices.length}`;
+  if (cachedVoiceKey === key) return cachedChosenVoice;
+  cachedVoiceKey = key;
+  cachedChosenVoice = voices.find(voice => voice.voiceURI === saved) || defaultVoice(voices);
+  return cachedChosenVoice;
 }
 
 export function providerVoiceChoices(): string[] { return readAloudState.companyVoiceChoices; }

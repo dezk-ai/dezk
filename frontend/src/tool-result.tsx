@@ -1,4 +1,4 @@
-import {useState, type ReactNode, type SyntheticEvent} from 'react';
+import {memo, useMemo, useState, type ReactNode, type SyntheticEvent} from 'react';
 import {type StepRecord} from './turn-steps';
 import {
   computeDiffPreview,
@@ -27,7 +27,7 @@ export type {
 
 export {pairToolSteps};
 
-export function ToolResultList({
+export const ToolResultList = memo(function ToolResultList({
   steps,
   active = false,
   outcome,
@@ -40,9 +40,15 @@ export function ToolResultList({
   omitted?: number;
   foot?: ReactNode;
 }) {
-  const paired = pairToolSteps(steps, active, outcome);
+  const paired = useMemo(() => pairToolSteps(steps, active, outcome), [steps, active, outcome]);
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState<DiffPreviewState | null>(null);
+  const diffs = useMemo(
+    () => paired
+      .filter((item): item is PairedToolStep & {diff: ToolDiff} => item.diff !== null)
+      .map(item => ({id: `${item.key}:${item.diff.file}`, diff: item.diff})),
+    [paired],
+  );
 
   if (!paired.length && !omitted) return null;
 
@@ -55,10 +61,6 @@ export function ToolResultList({
     : errorCount > 0
       ? `${countLabel} · ${errorCount} failed`
       : countLabel;
-
-  const diffs = paired
-    .filter((item): item is PairedToolStep & {diff: ToolDiff} => item.diff !== null)
-    .map(item => ({id: `${item.key}:${item.diff.file}`, diff: item.diff}));
 
   const openPreview = (id: string, diff: ToolDiff) => (event: SyntheticEvent) => {
     const next = computeDiffPreview(id, diff, event);
@@ -104,4 +106,4 @@ export function ToolResultList({
       <ToolDiffPopover preview={preview} />
     </div>
   );
-}
+});

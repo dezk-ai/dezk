@@ -279,23 +279,25 @@ export function useDictationShortcuts(params: {
 }) {
   const {available, refs, start, stop, cancelWake} = params;
   const resumeWakeOnVisible = useRef(false);
+  const actionsRef = useRef({start, stop, cancelWake});
+  actionsRef.current = {start, stop, cancelWake};
   useEffect(() => {
     if (!available) { resumeWakeOnVisible.current = false; return; }
     const typing = (target: EventTarget | null) => target instanceof HTMLElement
       && (target.isContentEditable || !!target.closest('input, textarea, select, button, a, [role="menu"], [role="dialog"], iframe'));
     const down = (event: KeyboardEvent) => {
       if (event.code !== 'Space' || event.repeat || event.ctrlKey || event.metaKey || event.altKey || typing(event.target)) return;
-      event.preventDefault(); start();
+      event.preventDefault(); actionsRef.current.start();
     };
-    const up = (event: KeyboardEvent) => { if (event.code === 'Space' && refs.held.current) { event.preventDefault(); stop(); } };
+    const up = (event: KeyboardEvent) => { if (event.code === 'Space' && refs.held.current) { event.preventDefault(); actionsRef.current.stop(); } };
     // A hidden page ends a recording; voice mode and wake standby stop so a background tab never listens.
     // Returning to the tab resumes wake-word standby automatically when it was active or armed to return.
     const onVisibility = () => {
       if (document.hidden) {
         const shouldResumeWake = (dictationState.wakeActive || shouldReturnToWakeStandby()) && wakeWordEnabled();
         if (refs.listening.current || refs.wake.current?.isCapturing()) refs.drop.current = true;
-        stop();
-        cancelWake(true);
+        actionsRef.current.stop();
+        actionsRef.current.cancelWake(true);
         terminateVadWorker();
         if (dictationState.mode) setVoiceMode(false, 'Voice mode is off: Dezk went to the background. Type /voice to start it again.');
         if (dictationState.wakeActive) setWakeStandby(false, 'Wake-word standby is off: Dezk went to the background. Type /voice wake on to start it again.');
@@ -314,5 +316,5 @@ export function useDictationShortcuts(params: {
       document.removeEventListener('keydown', down); document.removeEventListener('keyup', up);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  });
+  }, [available, refs]);
 }

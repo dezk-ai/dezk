@@ -156,6 +156,10 @@ export function setModeReading(on: boolean) {
 
 /* Stop: the reply that is spoken now and every automatic reply that waits. */
 export function stopReading(byMember = false, suppressRunning = false) {
+  if (!suppressRunning && !byMember && readAloudState.speaking === null && !readAloudState.queue.length
+      && !readAloudState.streams.size && readAloudState.activeStream === null && !readAloudState.held) {
+    return;
+  }
   if (suppressRunning) {
     for (const key of readAloudState.running) readAloudState.suppressedRuns.add(key);
   }
@@ -295,6 +299,8 @@ export function resumeSteeredReply(conversation: string, message: string | undef
   }
 }
 
+let lastCompletedTurn: SpokenTurn | null = null;
+
 /* Speaks each reply as settled sentences stream in while its conversation is open, and flushes any remaining words
  * when it completes; replies already complete when the conversation opened are not spoken automatically. */
 export function followTurns(conversation: string, turns: SpokenTurn[]) {
@@ -303,8 +309,20 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
     readAloudState.running.clear(); readAloudState.suppressedRuns.clear(); readAloudState.steeringCounts.clear();
     readAloudState.streams.clear();
     readAloudState.queue = []; readAloudState.latestReply = null; readAloudState.followed = conversation;
+    lastCompletedTurn = null;
   }
-  let newest: Reply | null = null;
+  const hasPrevRunning = readAloudState.running.size > 0;
+  let newestCompleted: SpokenTurn | null = null;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const turn = turns[i];
+    if (isRunningTurn(turn)) continue;
+    // Fast-scan backwards for the newest completed turn instead of regex-cleaning all 50 historical turns per SSE tick.
+    if (turn === lastCompletedTurn && !hasPrevRunning && !autoRead()) break;
+    if (replyText(turn) && speechText(replyText(turn))) {
+      newestCompleted = turn;
+      break;
+    }
+  }
   for (const turn of turns) {
     if (isRunningTurn(turn)) {
       const steerCount = turn.steering?.length ?? 0;
@@ -326,9 +344,8 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
       }
       continue;
     }
-    const completedText = replyText(turn);
-    if (completedText && speechText(completedText)) newest = {text: completedText, key: turn.message, conversation};
     if (!readAloudState.running.delete(turn.message)) continue;
+    const completedText = replyText(turn);
     const steerCount = turn.steering?.length ?? 0;
     unSuppressOnSteer(turn.message, steerCount);
     readAloudState.steeringCounts.delete(turn.message);
@@ -371,7 +388,10 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
       if (!wasActive && readAloudState.voiceOn && readAloudState.speaking === null && !readAloudState.queue.length && !readAloudState.held) replyRead();
     }
   }
-  if (newest) readAloudState.latestReply = newest;
+  if (newestCompleted && newestCompleted !== lastCompletedTurn) {
+    lastCompletedTurn = newestCompleted;
+    readAloudState.latestReply = {text: replyText(newestCompleted), key: newestCompleted.message, conversation};
+  }
 }
 
 if (typeof document !== 'undefined') {

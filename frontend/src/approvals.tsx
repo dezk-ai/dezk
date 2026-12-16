@@ -21,6 +21,8 @@ async function listed(url: string | undefined) {
   if (!response.ok) throw new Error();
   return response.text();
 }
+const NO_APPROVALS: {done: ReactNode; waiting: ReactNode} = {done: null, waiting: null};
+
 export function useApprovals(conversation: string, botNames: Record<string, string> = {}, offline = false) {
   const panel = document.getElementById('write-approvals');
   const savedPanel = document.getElementById('saved-write-approvals-container');
@@ -97,6 +99,7 @@ export function useApprovals(conversation: string, botNames: Record<string, stri
       // Decided cards are one line. The owner (2026-11-25): they go inside the turn's steps arrow,
       // and only a waiting card shows under the answer; it scrolls into view so the member sees what waits.
       const mine = proposals.filter(p => p.conversation === conversation && p.run === run);
+      if (!mine.length) return NO_APPROVALS;
       // A turn that ended cannot run its proposals, so the card offers no decision.
       const waits = (p: Proposal) => !ended && p.state === 'waiting' && clock < p.expires_at * 1000;
       const card = (p: Proposal) =>

@@ -1,9 +1,9 @@
 /* Active room conversation view: coordinates chat token, SSE stream, post sending, timeline, and composer. */
-import {useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {post, type ClientError} from '../client';
 import {reportRoomFolder} from '../room-file-pane';
 import {useChatToken, useRoomStream} from './api';
-import {RoomComposer} from './composer';
+import {RoomComposer, type RoomComposerHandle} from './composer';
 import {RoomTimeline} from './timeline';
 import {ASKED_PER_POST, rememberAsks, rememberedAsks, roomHeader, type Done, type OnError, type Post, type Room, type RoomsSnapshot, type Thread, type ThreadBot} from './types';
 
@@ -18,7 +18,7 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
   });
   // An open room file pane follows the live folder.
   useEffect(() => { if (thread?.folder) reportRoomFolder(room.id, thread.folder.files); }, [thread, room.id]);
-  const [text, setText] = useState(''), [asks, setAsks] = useState<string[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [asks, setAsks] = useState<string[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState('');
   // ADR 0178: "Ask another bot about this" quotes one posted answer to one bot.
   const [quote, setQuote] = useState<Post | null>(null);
   // ADR 0178: a phone shows the chips as an "Ask bots (n)" checklist.
@@ -28,9 +28,10 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
   // The answer whose facts are open.
   const [more, setMore] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<RoomComposerHandle>(null);
 
   useEffect(() => {
-    setThread(null); setText('');
+    setThread(null);
     const last = rememberedAsks(room.id);
     setAsks(last); setRemembered(last.length > 0);
     setQuote(null); setHandoff(null); setMore(null); setError('');
@@ -45,45 +46,54 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
   useEffect(() => { onBots(Object.fromEntries((thread?.room.bots || []).filter(bot => bot.name).map(bot => [bot.id, bot.name!]))); },
     [thread?.room.bots.map(bot => bot.id + (bot.name || '')).join('|')]);
 
-  const invitations = room.bots.filter(bot => bot.mine && bot.state === 'invited' && !bot.invited_by_me);
-  const bots = thread?.room.bots || [];
+  const invitations = useMemo(
+    () => room.bots.filter(bot => bot.mine && bot.state === 'invited' && !bot.invited_by_me),
+    [room.bots],
+  );
+  const bots = useMemo(() => thread?.room.bots || [], [thread?.room.bots]);
   // A remembered bot that has left the room is not asked; the post goes to the room.
   const limit = quote ? 1 : ASKED_PER_POST;
-  const targets = asks.filter(id => bots.some(bot => bot.id === id)).slice(0, limit);
-  const setChosen = (next: string[]) => { setAsks(next); setRemembered(false); rememberAsks(room.id, next); };
-  const choose = (value: string) => setChosen(value ? [value] : []);
-  const toggle = (value: string) => setChosen(targets.includes(value) ? targets.filter(id => id !== value)
-    : quote ? [value] : targets.length < ASKED_PER_POST ? [...targets, value] : targets);
+  const targets = useMemo(() => asks.filter(id => bots.some(bot => bot.id === id)).slice(0, limit), [asks, bots, limit]);
+  const setChosen = useCallback((next: string[]) => { setAsks(next); setRemembered(false); rememberAsks(room.id, next); }, [room.id]);
+  const choose = useCallback((value: string) => setChosen(value ? [value] : []), [setChosen]);
+  const toggle = useCallback((value: string) => setChosen(targets.includes(value) ? targets.filter(id => id !== value)
+    : quote ? [value] : targets.length < ASKED_PER_POST ? [...targets, value] : targets), [setChosen, targets, quote]);
   // The thread names members by subject and the snapshot by handle; their shared name says which is the
   // viewer, and only when no other member has it. It labels the viewer's own posts "you"; it grants nothing.
-  const viewerName = room.members.find(person => person.handle === data.viewer)?.name;
-  const named = (thread?.room.members || []).filter(person => person.name === viewerName);
-  const me = named.length === 1 ? named[0].subject : null;
+  const viewerName = useMemo(() => room.members.find(person => person.handle === data.viewer)?.name, [room.members, data.viewer]);
+  const me = useMemo(() => {
+    const named = (thread?.room.members || []).filter(person => person.name === viewerName);
+    return named.length === 1 ? named[0].subject : null;
+  }, [thread?.room.members, viewerName]);
   const focusText = () => document.getElementById('room-text')?.focus();
   // Ask again puts the question back in the composer for that bot alone; the member still sends it.
-  const askAgain = (bot: ThreadBot, question: Post) => { setQuote(null); setChosen([bot.id]); setText(question.text); setHandoff(null); focusText(); };
-  const handleHandoff = (item: Post, targetId?: string) => {
+  const askAgain = useCallback((bot: ThreadBot, question: Post) => {
+    setQuote(null); setChosen([bot.id]); composerRef.current?.setDraft(question.text); setHandoff(null); focusText();
+  }, [setChosen]);
+  const handleHandoff = useCallback((item: Post, targetId?: string) => {
     setQuote(item);
     setChosen(targetId ? [targetId] : []);
     if (targetId) setHandoff(null);
     focusText();
-  };
+  }, [setChosen]);
 
-  async function send() {
-    const body = text.trim();
-    if (!body || busy || !token) return;
+  const send = useCallback(async (rawText: string): Promise<boolean> => {
+    const body = rawText.trim();
+    if (!body || busy || !token) return false;
     setBusy(true); setError('');
     try {
       const result = await post<Post>('/chat/api/room_post', token, {body: {room: room.id, request: crypto.randomUUID(), text: body,
         ...(targets.length ? {asks: targets} : {}), ...(quote && targets.length ? {quote: quote.id} : {})}});
-      setText(''); setQuote(null);
+      setQuote(null);
       setThread(current => current && !current.posts.some(item => item.id === result.id) ? {...current, posts: [...current.posts, result]} : current);
+      return true;
     } catch (exc) {
       setError((exc as ClientError).signedOut ? (exc as Error).message : (exc as ClientError).status === 404 && targets.length
         ? (targets.length > 1 ? 'Those agents cannot be asked right now; one may have reached its limit for today.'
           : 'That agent cannot be asked right now; it may have reached its limit for today.') : 'The post was not accepted. Try again.');
+      return false;
     } finally { setBusy(false); }
-  }
+  }, [busy, token, room.id, targets, quote, setThread]);
 
   return <>
     <RoomTimeline room={room} data={data} csrf={csrf} token={token} chatToken={chat.token} thread={thread} state={state}
@@ -91,9 +101,9 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
       onSetMore={setMore} onSetHandoff={setHandoff} onAskAgain={askAgain} onHandoff={handleHandoff}
       onSetStatus={setStatus} onDone={onDone} onError={onError}/>
     {/* A press on a control keeps the text box's focus, so a phone keeps its keyboard and the bottom tabs stay hidden. */}
-    <RoomComposer room={room} token={token} state={state} bots={bots} targets={targets} limit={limit}
-      text={text} busy={busy} error={error} quote={quote} checklist={checklist} remembered={remembered}
-      onSetText={setText} onSetQuote={setQuote} onSetChecklist={setChecklist} onChoose={choose} onToggle={toggle}
-      onSend={() => void send()}/>
+    <RoomComposer ref={composerRef} room={room} token={token} state={state} bots={bots} targets={targets} limit={limit}
+      busy={busy} error={error} quote={quote} checklist={checklist} remembered={remembered}
+      onSetQuote={setQuote} onSetChecklist={setChecklist} onChoose={choose} onToggle={toggle}
+      onSend={send}/>
   </>;
 }
