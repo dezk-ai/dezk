@@ -6913,6 +6913,9 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
   await expect(page.locator('#model-key-add-section > details')).not.toHaveAttribute('open','');
   await expect(page.locator('#model-key-add-type')).toHaveValue('openai');
   await expect(page.locator('#model-key-add-secret')).toHaveValue('');
+  const addKeySection=page.locator('#model-key-add-section');
+  await expect(addKeySection.getByLabel('Secret Access Key',{exact:true})).toHaveCount(0);
+  await expect(addKeySection.getByLabel('Session Token (optional)',{exact:true})).toHaveCount(0);
   const bedrockKeySubmitted=await page.evaluate(()=>(window as any).submitted);
   expect(bedrockKeySubmitted.action).toBe('/keys/register');
   expect(bedrockKeySubmitted.body.provider).toBe('aws-bedrock');
