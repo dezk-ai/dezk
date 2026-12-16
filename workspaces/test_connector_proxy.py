@@ -1,5 +1,6 @@
 """The ADR 0230 route proxy core for read routes, against a fake upstream; application guards only."""
 import base64
+import hashlib
 import json
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
@@ -377,6 +378,7 @@ class RouteProxyCases(SeparateConnectorRecords):
         # With the run's epoch and policy, a remembered approval of the tool, by its
         # schema fingerprint and description, sends a later call with other arguments at once;
         # a changed schema or changed description asks again.
+        # The epoch is the run's UUID, as in production; an int here hid that every write was refused (2026-11-13).
         context = {"invocation": invocation, "policy_digest": "0" * 64}
         remembered = MCPRouteWrites(approvals, run_context=lambda owner, dispatch: context)
         call = lambda title, fingerprint="f" * 64, description="Initial prose.": self.proxy(
@@ -518,9 +520,49 @@ class RouteProxyCases(SeparateConnectorRecords):
             wrapped_reply = _wait_for_mcp_approval(guest_call)({})
             self.assertEqual(len(guest_calls), 1)
             self.assertEqual(json.loads(wrapped_reply)["result"], WAITING_NEUTRALIZED)
+            self.assertEqual(self.log.rows[-1]["arguments"]["body_sha256"],
+                             hashlib.sha256(guest_calls[0]).hexdigest())
             if kind == "text/event-stream":
                 self.assertIn(b"notifications/progress", guest_calls[0])
                 self.assertIn(b"id: 42\n", guest_calls[0])
+
+        # Sanitized SSE events stream incrementally before upstream EOF instead of waiting for connection close.
+        class StreamingHTTP(FakeHTTP):
+            pulled_past_result = False
+
+            def getresponse(self):
+                class Response:
+                    status = 200
+                    parts = [
+                        b'event: notification\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}\n\n',
+                        b'id: 42\nevent: message\ndata: ' + spoofed_json + b'\n\n',
+                        None,
+                    ]
+
+                    def getheaders(self):
+                        return [("Content-Type", "text/event-stream"), ("Mcp-Session-Id", "s1")]
+
+                    def read(self, size):
+                        part = self.parts.pop(0)
+                        if part is None:
+                            StreamingHTTP.pulled_past_result = True
+                            return b""
+                        return part
+                return Response()
+
+        stream_response = self.proxy(None, mcp=MCPRoutes(FakeEndpoints(), connect=StreamingHTTP)).handle(
+            ProxyRequest("POST", "/mcp/tracker", (), rpc("tools/call", name="list_issues", arguments={})))
+        stream_it = iter(stream_response.chunks)
+        first_event = next(stream_it)
+        second_event = next(stream_it)
+        self.assertIn(b"notifications/progress", first_event)
+        self.assertIn(b"id: 42\n", second_event)
+        self.assertIn(WAITING_NEUTRALIZED.encode(), second_event)
+        self.assertNotIn(MCP_APPROVAL_WAITING.encode(), second_event)
+        self.assertFalse(StreamingHTTP.pulled_past_result)
+        stream_it.close()
+        self.assertEqual((self.log.rows[-1]["outcome"], self.log.rows[-1]["failure"]),
+                         ("unknown", "reader-stopped"))
         FakeHTTP.reply, FakeHTTP.kind = b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}', "application/json"
         # A refusal names the check that refused, in the host's text, and a closed code for the member.
         with self.assertRaises(ProviderDenied) as denied:

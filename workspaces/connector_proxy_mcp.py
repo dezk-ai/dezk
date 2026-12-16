@@ -65,10 +65,27 @@ def classify(body):
     return method, tool
 
 
+_SSE_EVENT_BOUNDARY = re.compile(rb"\r?\n\r?\n")
+
+
+def is_sse_reply(headers):
+    """Whether response headers announce a `text/event-stream` SSE body."""
+    return any(k.lower() == "content-type" and v.lower().startswith("text/event-stream") for k, v in headers)
+
+
+def split_sse_events(buffer):
+    """Split complete SSE event frames (up to blank-line separators) and return ``(events, remainder)``."""
+    events, pos = [], 0
+    for match in _SSE_EVENT_BOUNDARY.finditer(buffer):
+        events.append(buffer[pos:match.end()])
+        pos = match.end()
+    return events, buffer[pos:]
+
+
 def _parse_tool_reply(raw, headers, request):
     from .connector_service import TransportFailed
     from .mcp_transport import MCPTransport
-    stream = any(k.lower() == "content-type" and v.lower().startswith("text/event-stream") for k, v in headers)
+    stream = is_sse_reply(headers)
     try:
         message = MCPTransport._sse_response(raw, json.loads(request).get("id")) if stream else json.loads(raw)
     except (TransportFailed, ValueError, AttributeError):
@@ -153,6 +170,11 @@ def _sanitize_sse_waiting(raw):
         updated_lines[data_indexes[0]] = f"data: {sanitized}{ending}"
         rebuilt.append("".join(updated_lines))
     return "".join(rebuilt).encode("utf-8") if changed else raw
+
+
+def sanitize_sse_event(event):
+    """Neutralize any approval-wait sentinel within one complete SSE event frame."""
+    return _sanitize_sse_waiting(event)
 
 
 def neutralize_waiting(raw, headers, request):

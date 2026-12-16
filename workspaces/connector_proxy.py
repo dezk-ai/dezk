@@ -539,25 +539,45 @@ class RouteProxy:
 
     def _relay(self, match, granted, call, event, status, chunks, tool_reply=None):
         digest, size, outcome, failure = hashlib.sha256(), 0, "unknown", "relay-interrupted"
-        # An MCP tool reply is buffered so its protocol outcome and approval-wait sentinel can be checked.
+        # An MCP tool reply streams complete sanitized SSE frames as they arrive while keeping a copy
+        # for tool_failed; non-SSE replies are checked as one JSON body before yielding.
         kept = [] if tool_reply is not None else None
+        sse, pending = False, b""
+        if tool_reply is not None:
+            from .connector_proxy_mcp import (
+                is_sse_reply, neutralize_waiting, sanitize_sse_event, split_sse_events, tool_failed,
+            )
+            sse = is_sse_reply(tool_reply[0])
         try:
             for chunk in chunks:
                 size += len(chunk)
                 if size > match.route.max_response_bytes:
                     outcome, failure = "provider-failed", "oversized"
                     raise RelayStopped("Connector response exceeded its route cap.")
-                digest.update(chunk)
                 if kept is not None:
                     kept.append(chunk)
+                    if sse and chunk:
+                        ready, pending = split_sse_events(pending + chunk)
+                        for item in ready:
+                            out = sanitize_sse_event(item)
+                            digest.update(out)
+                            if out:
+                                yield out
                 else:
+                    digest.update(chunk)
                     yield chunk
             raw = b"".join(kept) if kept is not None else None
             if tool_reply is not None:
-                from .connector_proxy_mcp import neutralize_waiting, tool_failed
-                out = neutralize_waiting(raw, tool_reply[0], call.body)
-                if out:
-                    yield out
+                if sse:
+                    if pending:
+                        out = sanitize_sse_event(pending)
+                        digest.update(out)
+                        yield out
+                else:
+                    out = neutralize_waiting(raw, tool_reply[0], call.body)
+                    digest.update(out)
+                    if out:
+                        yield out
             success = "written" if match.route.effect_class != "read" else "read"
             outcome, failure = ((success, None) if status < 400
                                 else ("unknown" if self._uncertain(match, status) else "provider-failed",
