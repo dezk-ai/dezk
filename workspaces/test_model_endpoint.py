@@ -1163,6 +1163,19 @@ class RegistryTestActionTests(TestCase):
         parts = speech_parts(text)
         self.assertEqual((len(parts), max(map(len, parts)) <= PART_CHARS, ' '.join(parts)), (2, True, text))
         self.assertEqual((spoken_seconds('a' * 31), spoken_seconds('Hi.')), (3, 1))
+        no_ids = speech_text(
+            'Check git.example.com/org/repo/-/merge_requests/42 and app.example.com/accounts/login/. '
+            'The address 0xdeadbeef12345678 and zero 0x0000000000000000 finished. '
+            'The stack 863bc74a-b752-4e0a-8392-e5891494f82b digested sha256:4f89c82ed59a70b49afb. '
+            'Instance i-0d6d87af6bff3e79b with role arn:aws:iam::005846036557:role/support and token '
+            'ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ123456 on account 005846036557. '
+            'Keep config.yaml, $12.50, (v1.5), 1,250,000, 2026, and [the staging page](https://example.com/deploy/123).'
+        )
+        for hidden in ('example.com', '0xdeadbeef12345678', '0x0000000000000000', '863bc74a', '-b752-', 'sha256:',
+                       '4f89c82ed59a70b49afb', 'i-0d6d87af6bff3e79b', 'arn:aws:', 'ghp_', '005846036557'):
+            self.assertNotIn(hidden, no_ids)
+        for kept in ('config.yaml', '$12.50', '(v1.5)', '1,250,000', '2026', 'the staging page'):
+            self.assertIn(kept, no_ids)
         # Streaming speech parts stay append-only as words arrive, never exceeding STREAM_PART_CHARS,
         # and keep inline decimals, filenames, and quoted endings intact.
         stream_sample = (
