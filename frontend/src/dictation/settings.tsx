@@ -3,9 +3,9 @@ import {useEffect, useState, useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
   NO_SPEECH_SECONDS, PAUSE_SECONDS, SEND_DELAYS, setInterruptsReading, setNoSpeechSeconds,
-  setPauseSeconds, setSendDelaySeconds, setSendsDictation, setWakePhrase, useInterruptsReading,
-  useNoSpeechSeconds, usePauseSeconds, useSendDelaySeconds, useSendsDictation, useWakePhrase,
-  wakePhrase, wakeWordEnabled,
+  setNoiseFilterLevel, setPauseSeconds, setSendDelaySeconds, setSendsDictation, setWakePhrase,
+  useInterruptsReading, useNoSpeechSeconds, useNoiseFilterLevel, usePauseSeconds,
+  useSendDelaySeconds, useSendsDictation, useWakePhrase, wakePhrase, wakeWordEnabled, type NoiseFilterLevel,
 } from '../read-aloud';
 import {wakeWordSupported} from '../voice-wake';
 import {MAX_WAKE_PHRASE_CHARS, WAKE_PHRASE, isValidWakePhrase} from '../wake-match';
@@ -23,6 +23,7 @@ export function DictationSettings() {
   const sendDelay = useSendDelaySeconds();
   const pause = usePauseSeconds();
   const idleTimeout = useNoSpeechSeconds();
+  const noiseFilter = useNoiseFilterLevel();
   const phrase = useWakePhrase();
   const trainedCount = useSyncExternalStore(subscribeWakeTemplates, () => wakeTemplateCount(phrase));
   const isDefaultPhrase = phrase.toLowerCase() === WAKE_PHRASE.toLowerCase();
@@ -109,6 +110,14 @@ export function DictationSettings() {
         {NO_SPEECH_SECONDS.map(value => <option key={value} value={String(value)}>{formatDuration(value)}</option>)}
       </select>
       <small className="muted read-aloud-hint">How long voice mode waits for you to start speaking before turning off (or returning to wake-word standby).</small></label>
+    <label className="read-aloud-row"><span>Background noise filtering</span>
+      <select id="voice-noise-filter" value={noiseFilter}
+        onChange={event => setNoiseFilterLevel(event.target.value as NoiseFilterLevel)}>
+        <option value="quiet">Quiet room (more sensitive)</option>
+        <option value="normal">Normal (default)</option>
+        <option value="noisy">Noisy room (stricter)</option>
+      </select>
+      <small className="muted read-aloud-hint">Adjusts how easily voice mode, wake standby, and interruption ignore room noise.</small></label>
   </section>;
 }
 

@@ -4,9 +4,11 @@ import {WAKE_PHRASE, isValidWakePhrase, normalizeWakePhrase} from '../wake-match
 import type {Reply, StreamReply} from './text';
 
 export type BrowserVoices = 'local_and_online' | 'local_only' | 'off';
+export type NoiseFilterLevel = 'quiet' | 'normal' | 'noisy';
 export type Preferences = {
   voice?: string; providerVoice?: string; rate?: number; auto?: boolean; send?: boolean;
   sendDelay?: number; pause?: number; noSpeech?: number; interrupt?: boolean; wake?: boolean; wakePhrase?: string;
+  noiseFilter?: NoiseFilterLevel;
 };
 
 export const synth: SpeechSynthesis | null = typeof window !== 'undefined' && 'speechSynthesis' in window
@@ -16,7 +18,9 @@ export const RATES = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
 export const SEND_DELAYS = [0, 0.5, 1, 2, 3];
 export const PAUSE_SECONDS = [0.7, 1, 1.5, 2, 3];
 export const NO_SPEECH_SECONDS = [10, 15, 30, 60, 120];
+export const NOISE_FILTER_LEVELS: readonly NoiseFilterLevel[] = ['quiet', 'normal', 'noisy'];
 export const DEFAULT_SEND_DELAY = 1, DEFAULT_PAUSE = 1, DEFAULT_NO_SPEECH = 30;
+export const DEFAULT_NOISE_FILTER: NoiseFilterLevel = 'normal';
 
 export const readAloudState = {
   policy: 'off' as BrowserVoices,
@@ -112,6 +116,16 @@ export function useNoSpeechSeconds() { useSyncExternalStore(subscribe, () => ver
 export function interruptsReading() { return preferences().interrupt !== false; }
 export function setInterruptsReading(on: boolean) { savePreferences({interrupt: on}); }
 export function useInterruptsReading() { useSyncExternalStore(subscribe, () => version); return interruptsReading(); }
+export function noiseFilterLevel(): NoiseFilterLevel {
+  const saved = preferences().noiseFilter;
+  return typeof saved === 'string' && NOISE_FILTER_LEVELS.includes(saved as NoiseFilterLevel)
+    ? (saved as NoiseFilterLevel)
+    : DEFAULT_NOISE_FILTER;
+}
+export function setNoiseFilterLevel(level: NoiseFilterLevel) {
+  savePreferences({noiseFilter: NOISE_FILTER_LEVELS.includes(level) ? level : DEFAULT_NOISE_FILTER});
+}
+export function useNoiseFilterLevel() { useSyncExternalStore(subscribe, () => version); return noiseFilterLevel(); }
 export function readingStartedAt() { return readAloudState.startedAt; }
 
 /* The voices that the company setting lets this page offer, in the browser's order. */

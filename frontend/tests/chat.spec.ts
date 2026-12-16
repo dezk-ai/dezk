@@ -2907,9 +2907,19 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
     await expect(status).toContainText('Listening for "Hey Dezk"');
   }
+  const liveMeter = status.locator('.voice-live-meter');
+  await expect(liveMeter).toBeVisible();
+  await expect(liveMeter).toHaveAttribute('data-audio', 'quiet');
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.1, rms: 0.015, neural: true}}); });
+  await expect(liveMeter).toHaveAttribute('data-audio', 'noise');
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.08, neural: true}}); });
+  await expect(liveMeter).toHaveAttribute('data-audio', 'speech');
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(liveMeter).toHaveAttribute('data-audio', 'quiet');
   await input.fill('/voice status'); await input.press('Enter');
   await expect(cmdNotice).toContainText('VAD 0.90');
   await expect(cmdNotice).toContainText('last heard "Hey, does it work?"');
+  await expect(cmdNotice).toContainText('Noise:');
   expect(posts).toHaveLength(postsBeforeWake);
   // 2) Speaking only "Hey Dezk" with read-back on prompts "How can I help you today?" and opens voice-mode listening;
   //    with read-back off, wake-only variants return to standby cleanly without calling /api/speech/transcribe.
@@ -3600,6 +3610,33 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await input.fill('/voice on'); await input.press('Enter');
   await expect(status).toContainText('Listening · pause when you are done');
   await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
+  const voiceMeter = status.locator('.voice-live-meter');
+  const micEq = page.locator('#dictate .promptbar-eq');
+  await expect(voiceMeter).toBeVisible();
+  await expect(micEq).toBeVisible();
+  await page.evaluate(() => { (window as any).level = 0.015; });
+  await page.clock.runFor(500);
+  await expect(voiceMeter).toHaveAttribute('data-audio', 'noise');
+  await expect(micEq).toHaveAttribute('data-audio', 'noise');
+  await input.fill('/voice status'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Noise gate: normal, floor 0.015, trigger 0.054');
+  await input.fill('/voice noise noisy'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Noisy room (stricter)');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).noiseFilter)).toBe('noisy');
+  await input.fill('/voice status'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Noise gate: noisy, floor 0.015, trigger 0.070');
+  await page.evaluate(() => {
+    const drawer = document.createElement('section'); drawer.id = 'account';
+    const root = document.createElement('div'); drawer.append(root); document.body.prepend(drawer);
+    (window as any).PlatformChatView.mountDictationSettings(root);
+  });
+  const noiseSelect = page.locator('#voice-noise-filter');
+  await expect(noiseSelect).toHaveValue('noisy');
+  await noiseSelect.selectOption('quiet');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).noiseFilter)).toBe('quiet');
+  await noiseSelect.selectOption('normal');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).noiseFilter)).toBe('normal');
+  await page.evaluate(() => document.querySelector('#account')?.remove());
   await page.evaluate(() => { (window as any).level = 0; });
   await page.clock.runFor(31_000);
   await expect(status).toContainText('Listening for "Hey Dezk"');

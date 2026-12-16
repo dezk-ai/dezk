@@ -2,20 +2,42 @@
 import {CommandRefused, done, setCommandHandler} from '../chat-commands';
 import {
   NO_SPEECH_SECONDS, PAUSE_SECONDS, RATES, SEND_DELAYS, autoRead, chosenProviderVoice, chosenVoice,
-  defaultProviderVoice, interruptsReading, noSpeechSeconds, pauseSeconds, primeSpeech, providerVoice,
-  providerVoiceChoices, readAloudOffered, readRate, replayLastReply, sendDelaySeconds, sendsDictation,
-  setAutoRead, setInterruptsReading, setModeReading, setNoSpeechSeconds, setPauseSeconds,
-  setProviderVoiceChoice, setReadRate, setSendDelaySeconds, setSendsDictation, setWakePhrase,
-  stopReading, subscribeReadAloud, wakePhrase,
+  defaultProviderVoice, interruptsReading, noSpeechSeconds, noiseFilterLevel, pauseSeconds, primeSpeech,
+  providerVoice, providerVoiceChoices, readAloudOffered, readRate, replayLastReply, sendDelaySeconds,
+  sendsDictation, setAutoRead, setInterruptsReading, setModeReading, setNoSpeechSeconds, setNoiseFilterLevel,
+  setPauseSeconds, setProviderVoiceChoice, setReadRate, setSendDelaySeconds, setSendsDictation, setWakePhrase,
+  stopReading, subscribeReadAloud, wakePhrase, type NoiseFilterLevel,
 } from '../read-aloud';
 import {wakeWordSupported} from '../voice-wake';
 import {WAKE_PHRASE, isValidWakePhrase} from '../wake-match';
 import {REQUIRED_ENROLL_SAMPLES, clearWakeTemplates, hasWakeTemplates, wakeTemplateCount} from '../wake-templates';
 import {primeVoiceCue} from './cues';
+import {formatMicProcessing, getMicAudioSnapshot} from './mic-level';
 import {
   beginWakeTraining, cancelWakeTraining, dictationState, formatDuration,
-  setVoiceMode, setWakeStandby, updateVoiceCommand, voiceModeSupported,
+  setVoiceMode, setWakeStandby, updateVoiceCommand, voiceGateOpenThreshold, voiceModeSupported,
 } from './state';
+
+function noiseFilterLabel(level: NoiseFilterLevel): string {
+  if (level === 'quiet') return 'Quiet room (more sensitive)';
+  if (level === 'noisy') return 'Noisy room (stricter)';
+  return 'Normal (default)';
+}
+
+function handleNoiseCommand(parts: string[]) {
+  if (!parts[1]) return `Background noise filtering is ${noiseFilterLabel(noiseFilterLevel())}. Choices: quiet, normal, noisy.`;
+  const raw = parts[1];
+  const mapped: NoiseFilterLevel | '' = (raw === 'quiet' || raw === 'low' || raw === 'sensitive')
+    ? 'quiet'
+    : (raw === 'normal' || raw === 'default' || raw === 'balanced' || raw === 'medium')
+      ? 'normal'
+      : (raw === 'noisy' || raw === 'high' || raw === 'strict')
+        ? 'noisy'
+        : '';
+  if (parts.length > 2 || !mapped) throw new CommandRefused('Choose background noise filtering from quiet, normal, or noisy.');
+  setNoiseFilterLevel(mapped);
+  return done(`Background noise filtering set to ${noiseFilterLabel(mapped)}.`);
+}
 
 function parseDuration(raw: string): number {
   const clean = raw.trim().toLowerCase();
@@ -136,6 +158,21 @@ function handleStatusCommand() {
     items.push(`Interrupt: ${interruptsReading() ? 'on' : 'off'}`);
     items.push(`Auto-send: ${sendsDictation() ? `on (${sendDelaySeconds() === 0 ? 'immediately' : `${sendDelaySeconds()} s`})` : 'off'}`);
     items.push(`Pause: ${pauseSeconds()} s · Idle timeout: ${formatDuration(noSpeechSeconds())}`);
+    const filterLevel = noiseFilterLevel();
+    if (dictationState.mode || dictationState.ambientFloor > 0) {
+      const floor = dictationState.ambientFloor;
+      const trigger = voiceGateOpenThreshold(floor, filterLevel);
+      const proc = formatMicProcessing(dictationState.micProcessing);
+      const noiseParts = [filterLevel, floor > 0 ? `floor ${floor.toFixed(3)}` : 'calibrating', `trigger ${trigger.toFixed(3)}`, getMicAudioSnapshot().state];
+      if (proc) noiseParts.push(proc);
+      items.push(`Noise gate: ${noiseParts.join(', ')}`);
+    } else if (dictationState.wakeActive && dictationState.activeWakeSession) {
+      const proc = formatMicProcessing(dictationState.activeWakeSession.diagnostics().micSettings);
+      const noiseParts = [filterLevel, ...(proc ? [proc] : []), getMicAudioSnapshot().state];
+      items.push(`Noise: ${noiseParts.join(', ')}`);
+    } else if (filterLevel !== 'normal') {
+      items.push(`Noise filter: ${filterLevel}`);
+    }
   }
   return items.join(' · ');
 }
@@ -246,12 +283,13 @@ function handleVoiceCommand(argument = '') {
     setPauseSeconds(next);
     return done(`End-of-speech pause set to ${formatDuration(next)}.`);
   }
+  if (sub === 'noise' || sub === 'filter' || sub === 'sensitivity') { requireDictationEnabled(); return handleNoiseCommand(parts); }
   if (sub === 'style') return handleStyleCommand(parts);
   if (sub === 'status') return handleStatusCommand();
   if (sub === 'help') {
-    return 'Voice commands: /voice [on|off], /voice style [<name>|default], /voice wake [on|off|phrase <words>|train [clear|cancel]], /voice read [on|off], /voice interrupt [on|off], /voice stop, /voice replay, /voice send [on|off], /voice speed <rate|faster|slower>, /voice pause <sec>, /voice delay <sec>, /voice timeout <sec>, /voice status.';
+    return 'Voice commands: /voice [on|off], /voice style [<name>|default], /voice wake [on|off|phrase <words>|train [clear|cancel]], /voice read [on|off], /voice interrupt [on|off], /voice stop, /voice replay, /voice send [on|off], /voice speed <rate|faster|slower>, /voice pause <sec>, /voice delay <sec>, /voice timeout <sec>, /voice noise [quiet|normal|noisy], /voice status.';
   }
-  throw new CommandRefused('Unknown /voice option. Try: on, off, style, wake on|off, read on|off, interrupt on|off, stop, replay, send on|off, speed, pause, delay, timeout, or status.');
+  throw new CommandRefused('Unknown /voice option. Try: on, off, style, wake on|off, read on|off, interrupt on|off, stop, replay, send on|off, speed, pause, delay, timeout, noise, or status.');
 }
 
 export function registerVoiceCommand() {

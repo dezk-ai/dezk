@@ -5,6 +5,7 @@ import {bargeInSupported, terminateVadWorker} from '../vad-worker-client';
 import {type BargeSession, startBargeMonitor} from '../voice-barge';
 import {type WakeLoadStage, type WakeSession, startWakeMonitor, wakeWordSupported} from '../voice-wake';
 import {playVoiceWakeCue} from './cues';
+import {pulseWakeHit, reportMicLevel, resetMicLevel} from './mic-level';
 import type {DictationUiState, MeterHandle, MicLatestCallbacks, MicRefs, RecordingActions} from './types';
 import {MAX_SECONDS, dictationState, setVoiceMode, setWakeStandby, shouldReturnToWakeStandby, voiceModeSupported} from './state';
 
@@ -47,6 +48,7 @@ export function useWakeMonitor(params: {
     refs.wake.current = null;
     if (dictationState.activeWakeSession === session) dictationState.activeWakeSession = null;
     session.cancel(terminate);
+    resetMicLevel();
     setWakeLoading(false);
     setWakeStage('');
     setWakeProgress(null);
@@ -103,9 +105,15 @@ export function useWakeMonitor(params: {
         setWakeLoading(!ok);
         if (ok) { setWakeStage(''); setWakeProgress(null); }
       },
-      onAudioState: suspended => { if (refs.wake.current === session) setWakeSuspended(suspended); },
+      onLevel: reportMicLevel,
+      onAudioState: suspended => {
+        if (refs.wake.current !== session) return;
+        setWakeSuspended(suspended);
+        if (suspended) resetMicLevel();
+      },
       onWake: () => {
         if (refs.wake.current !== session) return;
+        pulseWakeHit();
         refs.armed.current = false;
         actions.stopWaiting();
         refs.origin.current = refs.shown.current;
@@ -179,6 +187,7 @@ export function useWakeMonitor(params: {
         if (refs.wake.current !== session) return;
         refs.wake.current = null;
         if (dictationState.activeWakeSession === session) dictationState.activeWakeSession = null;
+        resetMicLevel();
         setWakeLoading(false);
         setWakeStage('');
         setWakeProgress(null);
@@ -222,6 +231,7 @@ export function useBargeMonitor(params: {
     if (refs.barge.current) return;
     const session = startBargeMonitor({
       maxSeconds: MAX_SECONDS,
+      onLevel: reportMicLevel,
       onInterrupt: () => {
         refs.armed.current = false;
         actions.stopWaiting();
@@ -260,6 +270,7 @@ export function useBargeMonitor(params: {
         // A session that was cancelled or replaced leaves the newer recording's state alone.
         if (refs.barge.current !== session) return;
         refs.barge.current = null;
+        resetMicLevel();
         refs.listening.current = false;
         holdReading(false);
         actions.setState(current => current.phase === 'recording' ? {phase: 'idle'} : current);

@@ -71,9 +71,14 @@ export function createInitialWakeState(sessionId: number): WakeMonitorState {
   };
 }
 
-export function buildWakeDiagnostics(state: WakeMonitorState, audioState: string): WakeDiagnostics {
+export function buildWakeDiagnostics(
+  state: WakeMonitorState,
+  audioState: string,
+  micSettings: WakeDiagnostics['micSettings'] = null,
+): WakeDiagnostics {
   return {
     audioState,
+    micSettings,
     ready: state.wakeReady,
     neural: state.diagNeural,
     engine: state.diagEngine,
