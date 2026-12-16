@@ -187,6 +187,14 @@ class ToolsAndGuidanceMixin:
                 if entry['execution'] in mb.EXECUTION_MODES
                 and (allowed is None or name in allowed)]
 
+    def _bot_admits_host_tool(self, name, allowed):
+        """Whether ``allowed`` (None or a set of names) admits host tool ``name``,
+        matching a remote MCP tool by its Hermes name or its ``connector.<label>.<tool>`` host name."""
+        if allowed is None or name in allowed:
+            return True
+        mcp = self.native_mcp_tools.get(name)
+        return mcp is not None and mcp.get('host_name') in allowed
+
     def programmatic_read_tools(self, bot_tools=None):
         """Names of this bot's explicitly selected read-only host operations."""
         if self.host_tools is None:
@@ -195,7 +203,7 @@ class ToolsAndGuidanceMixin:
         return sorted(name for name, entry in self.host_tools.items()
                       if entry.get('programmatic_read', False)
                       and entry['execution'] == 'guest-called'
-                      and (allowed is None or name in allowed))
+                      and self._bot_admits_host_tool(name, allowed))
 
     @staticmethod
     def _tool_search_bridge(guest_tools):

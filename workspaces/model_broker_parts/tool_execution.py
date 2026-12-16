@@ -223,8 +223,8 @@ class ToolExecutionMixin:
         bot_tools = mb._bot_tools(bot)
         if entry is None or entry['execution'] != 'guest-called':
             raise NoEffectDiagnosticDenied('tool-not-admitted')
-        if ('bridge_name' in call and bot_tools is not None
-                and execution_call['name'] not in set(bot_tools)):
+        if ('bridge_name' in call and not self._bot_admits_host_tool(
+                execution_call['name'], None if bot_tools is None else set(bot_tools))):
             raise NoEffectDiagnosticDenied('tool-not-admitted')
         self.ledger.host_result_admissible(grant, request, call['id'])
         semantic = self._semantic_call(execution_call)
@@ -357,8 +357,8 @@ class ToolExecutionMixin:
         bot_tools = mb._bot_tools(bot)
         if entry is None or entry['execution'] != 'guest-called':
             raise NoEffectDiagnosticDenied('tool-not-admitted')
-        if ('bridge_name' in call and bot_tools is not None
-                and execution_call['name'] not in set(bot_tools)):
+        if ('bridge_name' in call and not self._bot_admits_host_tool(
+                execution_call['name'], None if bot_tools is None else set(bot_tools))):
             raise NoEffectDiagnosticDenied('tool-not-admitted')
         observed = [(wire['id'], wire['name']) for item in records
                     if item.get('round') == round_number and item['record']['type'] == 'tool_call'
@@ -482,7 +482,7 @@ class ToolExecutionMixin:
         bot_tools = mb._bot_tools(bot)
         if (entry is None or not entry.get('programmatic_read', False)
                 or entry['execution'] != 'guest-called'
-                or bot_tools is not None and request['name'] not in set(bot_tools)):
+                or not self._bot_admits_host_tool(request['name'], None if bot_tools is None else set(bot_tools))):
             # Nothing runs and nothing is recorded, so a retry gets the same
             # answer. Ending the turn here stopped Qwen's meeting-prep on
             # iteration 585; the model can call the tool directly instead.
