@@ -97,7 +97,7 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     ctx.views.routinesView?.update(id, null);
     ctx.views.skillsView?.update(id, null);
     composer.setAvailability({disabled: true});
-    ctx.views.view.clear();
+    ctx.views.view.loading();
     state.pages = new PageHistory(before => {
       if (state.stopped || state.conversation !== id) throw new DOMException('Conversation changed.', 'AbortError');
       return ctx.transport.request('history_page', {conversation: id, before, limit: 50});

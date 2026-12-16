@@ -124,6 +124,23 @@ export function useListedBots() {
   return listed;
 }
 
+export function useIsAssistantBot(enabled: boolean) {
+  const compute = (detail?: ListedBots) => {
+    if (!enabled) return false;
+    const state = detail ?? (window as Window & {__platformBots?: ListedBots}).__platformBots;
+    return Boolean(state && state.bots.find(bot => bot.id === state.current)?.kind);
+  };
+  const [isAssistant, setIsAssistant] = useState<boolean>(() => compute());
+  useEffect(() => {
+    setIsAssistant(compute());
+    if (!enabled) return;
+    const changed = (event: Event) => setIsAssistant(compute((event as CustomEvent<ListedBots>).detail));
+    window.addEventListener('platform-bots', changed);
+    return () => window.removeEventListener('platform-bots', changed);
+  }, [enabled]);
+  return isAssistant;
+}
+
 /* Whether the body carries a class another controller sets (a room page), read live. */
 export function useBodyClass(name: string) {
   return useSyncExternalStore(listener => {

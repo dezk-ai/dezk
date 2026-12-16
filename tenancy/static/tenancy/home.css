@@ -294,6 +294,7 @@ code{font-family:var(--mono);font-size:0.75rem;background:var(--surface);padding
 .react-history .chat-turn{min-width:0;overflow-wrap:anywhere}
 .react-history pre{max-width:100%;overflow:auto}
 .thread:has(.react-history .chat-turn) .chat-starters{display:none}
+.thread:has(.react-history[data-loading="true"]) .chat-starters{display:none}
 @media(max-width:700px){
  .app,.app.panel-hidden,.app.panel-shown{grid-template-columns:60px minmax(0,1fr);height:var(--chat-viewport-height,100dvh)}
  .app > .rail{display:flex;padding-top:8px;padding-bottom:env(safe-area-inset-bottom)}

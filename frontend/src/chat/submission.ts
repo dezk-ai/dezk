@@ -17,21 +17,34 @@ async function uploadAttachments(
 ): Promise<{ok: true; ids: string[]} | {ok: false}> {
   const {state, status, failure} = ctx;
   try {
-    const ids = [...(initial || [])];
-    for (const file of files) {
-      status(`Uploading ${file.name}…`);
-      // A restart of the host ends the page's chat token; ordinary
-      // requests renew it and retry, so an upload does too (2026-10-10).
-      let uploaded: {id: string};
-      try { uploaded = await upload<{id: string}>('/chat/attachments', state.token, file); }
-      catch (exc) {
-        if ((exc as ClientError).status !== 403) throw exc;
-        await ctx.transport.authorize();
-        uploaded = await upload<{id: string}>('/chat/attachments', state.token, file);
+    const base = [...(initial || [])];
+    const uploadedIds = new Array<string>(files.length);
+    let refreshing: Promise<void> | null = null;
+    const ensureToken = () => {
+      if (!refreshing) refreshing = ctx.transport.authorize().finally(() => { refreshing = null; });
+      return refreshing;
+    };
+    const CONCURRENCY = 3;
+    let nextIndex = 0;
+    const worker = async () => {
+      while (nextIndex < files.length) {
+        const idx = nextIndex++;
+        const file = files[idx];
+        status(`Uploading ${file.name}…`);
+        // A restart of the host ends the page's chat token; ordinary
+        // requests renew it and retry, so an upload does too (2026-10-10).
+        let uploaded: {id: string};
+        try { uploaded = await upload<{id: string}>('/chat/attachments', state.token, file); }
+        catch (exc) {
+          if ((exc as ClientError).status !== 403) throw exc;
+          await ensureToken();
+          uploaded = await upload<{id: string}>('/chat/attachments', state.token, file);
+        }
+        uploadedIds[idx] = uploaded.id;
       }
-      ids.push(uploaded.id);
-    }
-    return {ok: true, ids};
+    };
+    await Promise.all(Array.from({length: Math.min(CONCURRENCY, files.length)}, worker));
+    return {ok: true, ids: [...base, ...uploadedIds]};
   } catch (exc) {
     const error = exc as ClientError;
     if (error.signedOut) { ctx.ops.signedOut(); return {ok: false}; }
@@ -148,6 +161,13 @@ export function createSubmissionController(ctx: ChatContext) {
     }
     const submission = state.pending;
     const attempt = state.epoch;
+    let optimisticApplied = false;
+    const prevTurns = state.lastTurns;
+    const rollbackOptimistic = () => {
+      if (!optimisticApplied || attempt !== state.epoch || state.stopped) return;
+      optimisticApplied = false;
+      render(prevTurns);
+    };
     try {
       // Queue cancellation can precede closure of encrypted history.
       // Close only ended turns through the existing authenticated API.
@@ -198,7 +218,24 @@ export function createSubmissionController(ctx: ChatContext) {
           return true;
         }
       }
-      if (!await ctx.transport.submit(submission, attempt) || attempt !== state.epoch || state.stopped) return false;
+      if (!files.length && !attachments?.length) {
+        const lastCursor = prevTurns.reduce((max, t) => Math.max(max, Number(t.cursor) || 0), 0);
+        const optimisticTurn: ChatTurn = {
+          message: submission.request,
+          request: submission.request,
+          cursor: lastCursor + 1,
+          text: submission.text,
+          chunks: [],
+          actions: [],
+          state: 'queued',
+          outcome: 'incomplete',
+          sending: true,
+        };
+        optimisticApplied = true;
+        render([...prevTurns, optimisticTurn]);
+      }
+      if (!await ctx.transport.submit(submission, attempt)) { rollbackOptimistic(); return false; }
+      if (attempt !== state.epoch || state.stopped) return false;
       state.pending = null;
       // An extension's page reads that had stopped after failures try once more.
       for (const entry of useSlot('page.read')) entry.hook?.({sent: true});
@@ -213,6 +250,7 @@ export function createSubmissionController(ctx: ChatContext) {
       });
       return attempt === state.epoch && !state.stopped;
     } catch (exc) {
+      rollbackOptimistic();
       if (attempt === state.epoch && !state.stopped && (exc as ClientError).status === 404) {
         await ctx.ops.showBot();
         if (attempt !== state.epoch || state.stopped || !state.conversationBotAvailable) return false;

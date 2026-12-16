@@ -103,6 +103,21 @@ function Mark({kind, state}: {kind: 'bot' | 'person'; state: string}) {
   return <span className={`activity-mark ${kind}-${state}`} aria-hidden="true"></span>;
 }
 
+function ActivityAge({receivedAt}: {receivedAt: number}) {
+  const now = useClock(at => at);
+  return <>{` · ${Math.max(0, Math.round((now - receivedAt) / 1000))} s ago`}</>;
+}
+
+function LiveRunDuration({since}: {since: number}) {
+  const now = useClock(at => at);
+  return <span className="num"> {runFor(now / 1000 - since)}</span>;
+}
+
+function LivePersonAge({lastSeen}: {lastSeen: number}) {
+  const now = useClock(at => at);
+  return <>{age(now / 1000 - lastSeen)}</>;
+}
+
 /** Callbacks identify the source subscription. Keep them stable for the same source.
  * Replacing a callback stops the previous source, including its pending reads. */
 export function ActivityView({read, stream}: {read: Read; stream: Stream}) {
@@ -114,10 +129,11 @@ export function ActivityView({read, stream}: {read: Read; stream: Stream}) {
   const [utc, setUtc] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [person, setPerson] = useState<string | null>(null);
-  // The page shows seconds ("12 s ago"), so it renders on each tick of the shared clock.
-  const now = useClock(at => at);
   const received = useRef(0);
   const [range, setRange] = useState(3600);
+  // Only re-render the dashboard on the clock when staleness transitions or while the received ref needs its first tick.
+  const staleLimit = range === 3600 ? STALE_MS : HISTORY_MS + HISTORY_READ_BUDGET_MS + STALE_MS;
+  const stale = useClock(at => !!bots && received.current > 0 && at - received.current > staleLimit);
   // Console v2: a phone shows the live hour as cards; lanes, the table and history need a wider screen.
   const phone = usePhone();
   const [show, setShow] = useState<'all' | 'attention' | 'running'>('all');
@@ -199,7 +215,6 @@ export function ActivityView({read, stream}: {read: Read; stream: Stream}) {
   const shown = show === 'all' ? lanes
     : lanes.map(row => ({...row, bots: row.bots.filter(keep)})).filter(row => row.bots.length);
   const running = (bots?.bots || []).filter(lane => lane.state === 'running').length;
-  const stale = !!bots && now - received.current > (range === 3600 ? STALE_MS : HISTORY_MS + HISTORY_READ_BUDGET_MS + STALE_MS);
   const delay = bots ? (Date.now() / 1000 - bots.at) : null;
   const attention = (bots?.bots || []).filter(lane => (lane.state === 'failed' && !lane.acknowledged) || lane.state === 'lost');
   const [acking, setAcking] = useState('');
@@ -272,7 +287,7 @@ export function ActivityView({read, stream}: {read: Read; stream: Stream}) {
       onClick={() => setOpen(open === key(lane) ? null : key(lane))}>
       <span className="activity-bot-name">{botName(lane)}</span>
       <span className={'activity-state bot-' + lane.state + (lane.state === 'failed' && !lane.acknowledged ? ' unacknowledged' : '')}><Mark kind="bot" state={lane.state}/>{BOT_LABEL[lane.state]}
-        {phone && lane.state === 'running' && lane.since ? <span className="num"> {runFor(now / 1000 - lane.since)}</span> : null}
+        {phone && lane.state === 'running' && lane.since ? <LiveRunDuration since={lane.since}/> : null}
         {phone && lane.state === 'scheduled' && lane.next_run ? <span className="num"> {clock(lane.next_run, utc)}</span> : null}</span>
       <span className={'activity-cells' + (range === 3600 ? ' live' : '')} aria-hidden="true">{bots && (list => list.map((cell, index) =>
         <span key={index} className={'cell ' + cell + (range === 3600 && (list.length - index) * bots.step_seconds > PHONE_STRIP_SECONDS ? ' early' : '')
@@ -280,7 +295,7 @@ export function ActivityView({read, stream}: {read: Read; stream: Stream}) {
       <span className="num muted small activity-tool">{lane.tool || (lane.input_tokens != null ? `${tokens(lane)} · ${cost(lane)}` : '')}</span></button>
     {open === key(lane) && detail(lane)}</div>;
   const presence = (subject: Person) => <span className="activity-presence">{subject.state && <span className={'activity-state person-' + subject.state}><Mark kind="person" state={subject.state}/>{PERSON_LABEL[subject.state]}</span>}
-    {subject.last_seen ? <span className="muted small num">{phone ? age(now / 1000 - subject.last_seen) : `seen ${clock(subject.last_seen, utc)}`}</span> : null}</span>;
+    {subject.last_seen ? <span className="muted small num">{phone ? <LivePersonAge lastSeen={subject.last_seen}/> : `seen ${clock(subject.last_seen, utc)}`}</span> : null}</span>;
   const axis = <div className="activity-axis num" aria-hidden="true"><span></span><span></span>
     <span className="activity-ticks">{(TICKS[bots?.window_seconds || range] || TICKS[3600]).map((label, index, all) =>
       <span key={label} style={{left: `${100 * index / (all.length - 1)}%`}}>{label}</span>)}</span><span></span></div>;
@@ -316,7 +331,7 @@ export function ActivityView({read, stream}: {read: Read; stream: Stream}) {
         : <span>{bots && range === 3600 && <span className="live-dot" aria-hidden="true"></span>}Updated {clock(bots?.at, utc, true)}
           {/* A phone prints the feed delay once, in the rule line, and counts no seconds (owner, 2026-10-19). */}
           {!phone && delay !== null ? ` · feed delay ${delay.toFixed(1)} s` : ''}
-          {!phone && bots && received.current ? ` · ${Math.max(0, Math.round((now - received.current) / 1000))} s ago` : ''}</span>}
+          {!phone && bots && received.current ? <ActivityAge receivedAt={received.current}/> : ''}</span>}
       <span className="activity-spacer"></span>
       {!phone && bots && !page && <div className="activity-switch activity-filter" role="group" aria-label="Show">
         {([['all', 'Everyone'], ['attention', `Needs attention ${attention.length}`], ['running', `Running now ${running}`]] as const)

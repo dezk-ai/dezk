@@ -18,3 +18,12 @@ export function useTurns() {
   }, []);
   return value;
 }
+export function useConversationId() {
+  const [conversation, setConversation] = useState(latest.conversation);
+  useEffect(() => {
+    const listener = () => setConversation(latest.conversation);
+    listeners.add(listener); listener();
+    return () => { listeners.delete(listener); };
+  }, []);
+  return conversation;
+}

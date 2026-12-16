@@ -191,14 +191,18 @@ function useBannerHeight(header: RefObject<HTMLElement | null>) {
     };
     const children = new MutationObserver(watch);
     children.observe(parent, {childList: true});
+    const onScroll = (event: Event) => {
+      if (event.target !== document && event.target !== document.documentElement && event.target !== window) return;
+      measure();
+    };
     // A scroll of the page or of the visual viewport (a phone keyboard) moves the top bar without a resize.
-    window.addEventListener('scroll', measure, {capture: true, passive: true});
+    window.addEventListener('scroll', onScroll, {passive: true});
     viewport?.addEventListener('resize', measure);
     viewport?.addEventListener('scroll', measure);
     watch();
     return () => {
       sizes.disconnect(); children.disconnect();
-      window.removeEventListener('scroll', measure, {capture: true});
+      window.removeEventListener('scroll', onScroll);
       viewport?.removeEventListener('resize', measure); viewport?.removeEventListener('scroll', measure);
       root.style.removeProperty('--banner-h');
     };

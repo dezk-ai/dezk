@@ -185,12 +185,19 @@ export function mount(container: HTMLElement, options: Options) {
   viewport?.addEventListener('resize', resize); resize();
   return {
     update(conversation: string, turns: Turn[], hasOlder: boolean, botNames: Record<string, string> = {}, botName: string | null = null, fromCache = false) {
+      delete container.dataset.loading;
       root.render(<Conversation key={conversation} state={{conversation, turns, hasOlder, botNames, botName}} options={options}/>);
       // ADR 0178: the panes beside the chat follow the same turns.
       publishTurns(conversation, turns);
       // ADR 0305: Auto-read follows every turn of the open conversation, mounted or not; skip stale frame-0 SWR snapshots.
       if (!fromCache) followTurns(conversation, turns as ChatTurn[]);
     },
-    clear() { clearLocalNotices(); root.render(null); publishTurns('', []); },
+    loading() {
+      container.dataset.loading = 'true';
+      clearLocalNotices();
+      root.render(null);
+      publishTurns('', []);
+    },
+    clear() { delete container.dataset.loading; clearLocalNotices(); root.render(null); publishTurns('', []); },
   };
 }

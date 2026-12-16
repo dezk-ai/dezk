@@ -48,14 +48,17 @@ function RailStrip({view, rooms, files, filesCurrent, mainActive, onOpenFiles, s
 
 function RailActiveIndicator({view}: {view: RailView}) {
   const ref = useRef<HTMLDivElement>(null);
-  const [box, setBox] = useState<{left: number; top: number; height: number; accent: string; ready: boolean}>({left: 0, top: 0, height: 0, accent: '', ready: false});
   useLayoutEffect(() => {
     const el = ref.current, rail = el?.parentElement;
     if (!rail || !el) return;
-    let frame = 0, scrollReset = 0, viewReset1 = 0, viewReset2 = 0;
+    let frame = 0, scrollReset = 0, viewReset1 = 0, viewReset2 = 0, ready = false;
+    const hide = () => {
+      el.style.height = '0px';
+      el.style.opacity = '0';
+    };
     const measure = () => {
       if ((view !== 'bots' && view !== 'rooms') || !rail.offsetHeight) {
-        setBox(b => (b.height || b.ready ? {...b, height: 0, ready: false} : b));
+        hide();
         return;
       }
       const inRoom = document.body.classList.contains('room-open');
@@ -66,7 +69,7 @@ function RailActiveIndicator({view}: {view: RailView}) {
         : (inRoom ? null : ((activeAssistant ? (activeAssistant.closest<HTMLElement>('.bot-rail-row') ?? activeAssistant) : null)
           ?? rail.querySelector<HTMLElement>('#bot-list li.bot-rail-row[data-current="true"]')));
       if (!row || !row.offsetHeight) {
-        setBox(b => (b.height || b.ready ? {...b, height: 0, ready: false} : b));
+        hide();
         return;
       }
       const railRect = rail.getBoundingClientRect();
@@ -82,9 +85,15 @@ function RailActiveIndicator({view}: {view: RailView}) {
       const left = rowRect.left - railRect.left;
       const top = visTop - railRect.top;
       const accent = row.dataset.accent || '';
-      setBox(prev => (prev.left === left && prev.top === top && prev.height === height && prev.accent === accent
-        ? prev
-        : {left, top, height, accent, ready: prev.height > 0 || prev.ready}));
+      if (!ready && height > 0) {
+        ready = true;
+        el.classList.add('is-ready');
+      }
+      if (accent) el.dataset.accent = accent;
+      else delete el.dataset.accent;
+      el.style.height = `${height}px`;
+      el.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+      el.style.opacity = height > 0 ? '1' : '0';
     };
     const schedule = () => {
       cancelAnimationFrame(frame);
@@ -95,21 +104,21 @@ function RailActiveIndicator({view}: {view: RailView}) {
     viewReset1 = requestAnimationFrame(() => {
       viewReset2 = requestAnimationFrame(() => { el.style.transition = ''; });
     });
-    const mo = new MutationObserver(records => {
-      if (records.every(r => r.target === el)) return;
-      schedule();
-    });
+    const mo = new MutationObserver(schedule);
     mo.observe(document.body, {attributes: true, attributeFilter: ['class']});
-    mo.observe(rail, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-current', 'class', 'data-accent']});
-    const ro = new ResizeObserver(schedule);
-    ro.observe(rail);
     const botList = rail.querySelector('#bot-list');
     const roomList = rail.querySelector('#room-list');
+    const assistantRails = [...rail.querySelectorAll('.assistant-rail')];
+    for (const target of [botList, roomList, ...assistantRails]) {
+      if (target) mo.observe(target, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-current', 'class', 'data-accent']});
+    }
+    const ro = new ResizeObserver(schedule);
+    ro.observe(rail);
     if (botList) ro.observe(botList);
     if (roomList) ro.observe(roomList);
     const onScroll = () => {
       el.style.transition = 'none';
-      measure();
+      schedule();
       cancelAnimationFrame(scrollReset);
       scrollReset = requestAnimationFrame(() => { el.style.transition = ''; });
     };
@@ -127,8 +136,7 @@ function RailActiveIndicator({view}: {view: RailView}) {
       roomList?.removeEventListener('scroll', onScroll);
     };
   }, [view]);
-  return <div ref={ref} className={'bot-rail-indicator' + (box.ready ? ' is-ready' : '')} data-accent={box.accent || undefined} aria-hidden="true"
-    style={{height: box.height, transform: `translate3d(${box.left}px, ${box.top}px, 0)`, opacity: box.height > 0 ? 1 : 0}}/>;
+  return <div ref={ref} className="bot-rail-indicator" aria-hidden="true" style={{height: 0, opacity: 0}}/>;
 }
 
 export type NavigationRailProps = {

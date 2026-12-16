@@ -111,7 +111,8 @@ export function StatusPills({onOpen}: {onOpen: (kind: StatusPill['kind']) => voi
     const onActivity = (event: Event) => {
       const detail = (event as CustomEvent).detail;
       const text = activityText();
-      setActivity(Array.isArray(detail) ? detail.filter((kind): kind is Activity => kind in text) : []);
+      const next = Array.isArray(detail) ? detail.filter((kind): kind is Activity => kind in text) : [];
+      setActivity(prev => prev.length === next.length && prev.every((item, index) => item === next[index]) ? prev : next);
     };
     document.addEventListener(ACTIVITY_EVENT, onActivity);
     return () => document.removeEventListener(ACTIVITY_EVENT, onActivity);

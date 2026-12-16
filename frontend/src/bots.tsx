@@ -4,7 +4,7 @@ import {useSimpleMode} from './interface-mode';
 import {createRoot} from 'react-dom/client';
 import {ConfirmButton} from './confirm';
 import {createPortal} from 'react-dom';
-import {useEffect, useLayoutEffect, useRef, useState, type LiHTMLAttributes, type RefObject} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState, type LiHTMLAttributes, type RefObject} from 'react';
 import {moveBot, orderBots, useBotOrder} from './bot-order';
 import {accentOf, setAccentBots, useAccents} from './bot-accents';
 import {ICONS, TEMPLATES, templateBlurb, templateInstructions, templateSkills} from './bot-presets';
@@ -547,7 +547,9 @@ export function mountBots(actions: BotActions) {
     // ADR 0083 amendment 2026-10-11: the status row's model pill names the shown bot's model.
     useEffect(() => setCurrentBot(state.current), [state.current]);
     // Accents follow the member's bot list; the header icon repeats the shown bot's accent.
-    setAccentBots(state.bots.map(bot => bot.id));
+    useEffect(() => {
+      setAccentBots(state.bots.map(bot => bot.id));
+    }, [state.bots]);
     useEffect(() => {
       if (!avatar) return;
       if (state.current) avatar.dataset.accent = accentOf(state.current); else delete avatar.dataset.accent;
@@ -575,8 +577,11 @@ export function mountBots(actions: BotActions) {
     const previewOf = (bot: Bot) => state.previews[bot.id] || (bot.kind ? assistant(bot.kind, 'about') : bot.instructions
       || (bot.default ? "The platform's own instructions." : 'No conversation yet.'));
     const botOrder = useBotOrder();
-    const ordered = railOrder(state.bots, botOrder.order);
-    const matching = ordered.filter(bot => !query || (bot.name + ' ' + previewOf(bot)).toLowerCase().includes(query));
+    const ordered = useMemo(() => railOrder(state.bots, botOrder.order), [state.bots, botOrder.order]);
+    const matching = useMemo(
+      () => ordered.filter(bot => !query || (bot.name + ' ' + previewOf(bot)).toLowerCase().includes(query)),
+      [ordered, query, state.previews],
+    );
     // The member places their bots by drag and drop, or with Move up and Move down in a bot's menu.
     // A filtered list is not reordered, because a move among some bots has no clear place among the others.
     const [dragging, setDragging] = useState<string | null>(null), [drop, setDrop] = useState<{id: string; after: boolean} | null>(null);

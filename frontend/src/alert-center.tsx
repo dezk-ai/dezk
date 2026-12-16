@@ -82,7 +82,7 @@ function AlertNote({event,bot}: {event: Event;bot?: BotContext}) {
 let showsPopups = () => true;
 export function alertPopups(test: () => boolean) { showsPopups = test; }
 
-export function AlertCenter({csrf,onUnreadChange,onOpenConnections}: {csrf:string;onUnreadChange:(count:number)=>void;
+export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnections}: {csrf:string; open?:boolean; onUnreadChange:(count:number)=>void;
   onOpenConnections?:()=>void}) {
   const [events,setEvents] = useState<Event[]>([]);
   const [severityFilter,setSeverityFilter] = useState<Level|'all'>('all');
@@ -191,22 +191,56 @@ export function AlertCenter({csrf,onUnreadChange,onOpenConnections}: {csrf:strin
     return ()=>{poller.stop();unsubscribe();worker?.removeEventListener('message',pushed);};
   },[]);
   async function markRead(event:string) {
+    let changedUnread = false;
+    setEvents(rows => rows.map(row => {
+      if (row.event !== event) return row;
+      if (!row.read) changedUnread = true;
+      return {...row, read: true};
+    }));
+    if (changedUnread) setUnread(count => Math.max(0, count - 1));
+    setPopup(current => current?.event === event ? {...current, read: true} : current);
     try {
       await post('/api/alerts/read',csrf,{body:{event}});
-      setEvents(rows=>rows.map(row=>row.event===event?{...row,read:true}:row));
-      setUnread(count=>Math.max(0,count-1));
-      setPopup(current=>current?.event===event?{...current,read:true}:current);
-    } catch {setProblem('The alert could not be marked read.');}
+    } catch {
+      if (changedUnread) {
+        setEvents(rows => rows.map(row => row.event === event ? {...row, read: false} : row));
+        setUnread(count => count + 1);
+        setPopup(current => current?.event === event ? {...current, read: false} : current);
+      }
+      setProblem('The alert could not be marked read.');
+    }
   }
   async function deleteAlert(item:Event) {
+    let removedIndex = -1;
+    deleted.current.add(item.event);
+    setEvents(rows => {
+      removedIndex = rows.findIndex(row => row.event === item.event);
+      return removedIndex >= 0 ? rows.filter(row => row.event !== item.event) : rows;
+    });
+    if (!item.read) setUnread(count => Math.max(0, count - 1));
+    let removedPopup = false;
+    setPopup(current => {
+      if (current?.event !== item.event) return current;
+      removedPopup = true;
+      return null;
+    });
+    setProblem('');
     try {
       await post('/api/alerts/delete',csrf,{body:{event:item.event}});
-      deleted.current.add(item.event);
-      setEvents(rows=>rows.filter(row=>row.event!==item.event));
-      if (!item.read) setUnread(count=>Math.max(0,count-1));
-      setPopup(current=>current?.event===item.event?null:current);
-      setProblem('');
-    } catch {setProblem('The alert could not be deleted.');}
+    } catch {
+      deleted.current.delete(item.event);
+      if (removedIndex >= 0) {
+        setEvents(rows => {
+          if (rows.some(row => row.event === item.event)) return rows;
+          const next = [...rows];
+          next.splice(Math.min(removedIndex, next.length), 0, item);
+          return next;
+        });
+      }
+      if (!item.read) setUnread(count => count + 1);
+      if (removedPopup) setPopup(item);
+      setProblem('The alert could not be deleted.');
+    }
   }
   async function deleteAll() {
     if (deletingAll || !confirmingAll) return;
@@ -279,13 +313,13 @@ export function AlertCenter({csrf,onUnreadChange,onOpenConnections}: {csrf:strin
     {problem&&<p role="alert">{problem}</p>}
     {!events.length&&<p className="muted small">No recent alerts.</p>}
     {events.length > 0 && !shown.length && <p className="muted small">No alerts match these filters.</p>}
-    <ol className="alert-history-list">{shown.map(item=><li key={item.event} className={'alert-history-item '+item.severity+(item.read?' read':' unread')}>
+    {open && <ol className="alert-history-list">{shown.map(item=><li key={item.event} className={'alert-history-item '+item.severity+(item.read?' read':' unread')}>
       <div className="alert-item-head"><strong>{item.severity.toUpperCase()} · {item.read?'Read':'Unread'}</strong>
         <time dateTime={new Date(item.created*1000).toISOString()}>{new Date(item.created*1000).toLocaleString()}</time></div>
       <AlertBody event={item} bot={item.conversation ? bots[item.conversation] : undefined}/>
       <AlertNote event={item} bot={item.conversation ? bots[item.conversation] : undefined}/>
       {actions(item)}
-    </li>)}</ol>
+    </li>)}</ol>}
     {older&&<button type="button" className="secondary" onClick={()=>void loadOlder()}>Older alerts</button>}
     {popup&&createPortal(<aside className={'alert-popup '+popup.severity} role="dialog" aria-label="New alert" aria-live="polite">
       <div className="alert-popup-head"><strong>{popup.severity.toUpperCase()} · New alert</strong>

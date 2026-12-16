@@ -84,14 +84,18 @@ export function usePanelEvents({
     return () => { window.removeEventListener('platform:bot-edit', edit); window.removeEventListener('platform:bot-skills', skills); };
   }, []);
   // A restart hint or an older link opens the Computer tab with Manage computer open.
+  const manageHandlersRef = useRef({showPanelView, openComputer, setManageOpen});
+  manageHandlersRef.current = {showPanelView, openComputer, setManageOpen};
   useEffect(() => {
     const manage = () => {
-      showPanelView('computer'); openComputer(); setManageOpen(true);
+      manageHandlersRef.current.showPanelView('computer');
+      manageHandlersRef.current.openComputer();
+      manageHandlersRef.current.setManageOpen(true);
       requestAnimationFrame(() => document.getElementById('manage-computer')?.scrollIntoView({block: 'nearest'}));
     };
     window.addEventListener('platform:manage-computer', manage);
     return () => window.removeEventListener('platform:manage-computer', manage);
-  });
+  }, []);
   return skillUpdates;
 }
 

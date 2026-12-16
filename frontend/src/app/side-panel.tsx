@@ -67,15 +67,23 @@ function PanelSplitter({width, onResize}: {width: number | null; onResize: (next
         if (event.button !== 0) return;
         event.preventDefault();
         const startX = event.clientX, startW = currentWidth(), target = event.currentTarget;
-        let latest = startW;
+        const appEl = document.getElementById('app');
+        let latest = startW, frame = 0;
         target.setPointerCapture(event.pointerId);
         document.body.classList.add('resizing-panel');
+        const applyPreview = () => {
+          frame = 0;
+          if (appEl) appEl.style.setProperty('--panel-w', `${latest}px`);
+          target.setAttribute('aria-valuenow', String(Math.round(latest)));
+        };
         const drag = (moved: PointerEvent) => {
           latest = clampPanelWidth(startW + (startX - moved.clientX));
-          onResize(latest);
+          if (!frame) frame = requestAnimationFrame(applyPreview);
         };
         const stop = () => {
+          if (frame) { cancelAnimationFrame(frame); frame = 0; }
           document.body.classList.remove('resizing-panel');
+          onResize(latest);
           savePanelWidth(latest);
           target.removeEventListener('pointermove', drag);
           target.removeEventListener('pointerup', stop);

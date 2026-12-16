@@ -29,7 +29,7 @@ import type {Drawer, Tab} from '../route';
 import {mountSecurity} from '../security';
 import {mountSessionWarning} from '../session-warning';
 import {mountVoiceSettings} from '../voice-settings';
-import {desktopNote, type ExtensionPage, type Options, type PanelState, type PanelViewKey, type ResolvedDrawer, type ResolvedRail} from './shell';
+import {desktopNote, PEOPLE_TABS, type ExtensionPage, type Options, type PanelState, type PanelViewKey, type ResolvedDrawer, type ResolvedRail} from './shell';
 
 function ModelSelectionDetails({detail}: {detail: ModelSelectionDetail}) {
   return <details><summary>Technical details</summary>{detail.default
@@ -60,25 +60,31 @@ export type MountControllersParams = {
   canOpenDesktop: boolean;
   drawers: ResolvedDrawer[];
   rails: ResolvedRail[];
+  drawer: Drawer | null;
+  tab: Tab;
   onSetTab: (tab: Tab) => void;
   onOpen: (drawer: Drawer) => void;
   onSetExpanded: (expanded: boolean) => void;
 };
 
-// The controllers and islands start once, into the elements rendered by the shell.
+// The controllers and live shells start once on boot; hidden settings/admin/connections drawer islands
+// mount on first activation so initial boot avoids 12+ unnecessary React trees and DOM nodes.
 export function useMountControllers({
-  data, options, canOpenDesktop, drawers, rails, onSetTab, onOpen, onSetExpanded,
+  data, options, canOpenDesktop, drawers, rails, drawer, tab, onSetTab, onOpen, onSetExpanded,
 }: MountControllersParams) {
   const started = useRef(false);
+  const mounted = useRef(new Set<string>());
+  const viewsRef = useRef<{clear?: () => void}[]>([]);
+  const paramsRef = useRef({data, options, drawers, onSetTab, onOpen});
+  paramsRef.current = {data, options, drawers, onSetTab, onOpen};
   useLayoutEffect(() => {
     if (started.current) return;
     started.current = true;
     const {shell, member, snapshots} = data;
     const csrf = options.csrf;
-    const organization = member?.organization;
     const desktop = shell.desktop;
     const byId = (id: string) => document.getElementById(id);
-    const views: {clear?: () => void}[] = [];
+    const views = viewsRef.current;
     const recovery = byId('session-recovery-view');
     if (recovery) window.platformSessionRecovery = mountSessionRecovery(recovery, options.loginUrl);
     // Warn before an idle sign-out and before the maximum session length.
@@ -129,45 +135,6 @@ export function useMountControllers({
       initialCaption: 'Cloud computer', initialNote: desktopNote(shell),
       expandScreen: on => onSetExpanded(on),
     });
-    if (snapshots.connections && byId('connections-view')) {
-      const view = mountConnections(byId('connections-view')!, snapshots.connections as Parameters<typeof mountConnections>[1], csrf);
-      // Closing the drawer discards partially entered credentials, never stores them.
-      const connectors = byId('connectors')!;
-      const observer = new MutationObserver(() => { if (connectors.hidden) view.reset(); else void view.refresh(); });
-      if (!connectors.hidden) void view.refresh();
-      observer.observe(connectors, {attributes: true, attributeFilter: ['hidden']});
-      window.addEventListener('pagehide', () => view.reset());
-      views.push({clear: () => { observer.disconnect(); view.clear(); }});
-    }
-    // docs/editions.md (amendment of 2026-11-26): an extension's Company page (slot shell.drawer) mounts its own view.
-    for (const item of drawers) if (byId(`${item.id}-view`)) views.push(item.mount(byId(`${item.id}-view`)!, shell));
-    if (snapshots.company && byId('company-overview-view'))
-      views.push(mountCompany(byId('company-overview-view')!, byId('company-people-view'), snapshots.company as Parameters<typeof mountCompany>[2], csrf));
-    if (snapshots.models && byId('model-setup-view')) {
-      const models = snapshots.models as Parameters<typeof mountModelsPage>[1]['models'];
-      const setup = snapshots.model_setup as Parameters<typeof mountModelsPage>[1]['setup'];
-      const unavailable = shell.model_selection_available === false, chosen = !!models.selected;
-      views.push(mountModelsPage(byId('model-setup-view')!, {models, setup,
-        savedStatus: {text: shell.models_current_label || 'No model selected', tone: unavailable || !chosen ? 'warn' : 'ok'},
-        saved: <section className="model-current" aria-label="Saved company default">
-          <p className="muted">Choose the fallback model for {organization}. Groups can set another default. Members with a choice can select another allowed model for each agent.</p>
-          <p className="model-review" id="model-review-current"><strong>Review model:</strong> {shell.models_review_label
-            ? `${shell.models_review_label}. It checks agent commands and connector actions; a security administrator changes it in People › Groups.`
-            : 'None selected. A security administrator chooses one in People › Groups.'}</p>
-          {unavailable && <p id="model-selection-unavailable" className="model-choice-warning" role="status">The saved company default is unavailable. Choose an available model for agents that follow this default.</p>}
-          {shell.model_selection_detail && <ModelSelectionDetails detail={shell.model_selection_detail}/>}</section>}, csrf));
-    }
-    const mountIsland = <T,>(name: string, id: string, mount: (root: HTMLElement, data: T, csrf: string) => {clear?: () => void}) => {
-      const root = byId(id), snapshot = snapshots[name];
-      if (snapshot && root) views.push(mount(root, snapshot as T, csrf));
-    };
-    mountIsland('connector_catalog', 'connector-catalog-view', mountConnectorCatalog);
-    mountIsland('company_plugins', 'company-plugins-view', mountCompanyPlugins);
-    mountIsland('network', 'network-view', mountNetwork);
-    mountIsland('groups', 'company-groups-view', mountGroups);
-    mountIsland('security', 'company-security-view', mountSecurity);
-    mountIsland('activity', 'activity-settings-view', mountActivitySettings);
-    mountIsland('voice', 'voice-settings-view', mountVoiceSettings);
     if (shell.admin_assistant && byId('assistant-rail') && byId('assistant-main'))
       views.push(mountAssistantShell({rail: byId('assistant-rail')!, main: byId('assistant-main')!, shell}));
     // ADR 0209 phase 2: the page relays the assistant bots' answered calls and shows their cards.
@@ -180,11 +147,69 @@ export function useMountControllers({
     window.addEventListener('platform-signed-out', () => {
       if (cleared) return;
       cleared = true;
-      for (const view of views) view.clear?.();
+      for (const view of viewsRef.current) view.clear?.();
       for (const input of document.querySelectorAll<HTMLInputElement>('#settings input[type=password]')) input.value = '';
     });
     wireMobileNavigation();
   }, []);
+
+  useLayoutEffect(() => {
+    const {data: d, options: opts, drawers: resolvedDrawers} = paramsRef.current;
+    const {shell, member, snapshots} = d;
+    const csrf = opts.csrf;
+    const organization = member?.organization;
+    const byId = (id: string) => document.getElementById(id);
+    const once = (key: string) => {
+      if (mounted.current.has(key)) return false;
+      mounted.current.add(key);
+      return true;
+    };
+    const mountIsland = <T,>(key: string, name: string, id: string, mount: (root: HTMLElement, value: T, csrf: string) => {clear?: () => void}) => {
+      const root = byId(id), snapshot = snapshots[name];
+      if (snapshot && root && once(key)) viewsRef.current.push(mount(root, snapshot as T, csrf));
+    };
+
+    if (drawer === 'connectors' && snapshots.connections && byId('connections-view') && once('connections')) {
+      const view = mountConnections(byId('connections-view')!, snapshots.connections as Parameters<typeof mountConnections>[1], csrf);
+      const connectors = byId('connectors')!;
+      const observer = new MutationObserver(() => { if (connectors.hidden) view.reset(); else void view.refresh(); });
+      if (!connectors.hidden) void view.refresh();
+      observer.observe(connectors, {attributes: true, attributeFilter: ['hidden']});
+      window.addEventListener('pagehide', () => view.reset());
+      viewsRef.current.push({clear: () => { observer.disconnect(); view.clear(); }});
+    }
+    for (const item of resolvedDrawers) {
+      if (drawer === item.id && byId(`${item.id}-view`) && once(`drawer:${item.id}`)) {
+        viewsRef.current.push(item.mount(byId(`${item.id}-view`)!, shell));
+      }
+    }
+    if (drawer === 'settings') {
+      if ((tab === 'overview' || PEOPLE_TABS.includes(tab)) && snapshots.company && byId('company-overview-view') && once('company')) {
+        viewsRef.current.push(mountCompany(byId('company-overview-view')!, byId('company-people-view'), snapshots.company as Parameters<typeof mountCompany>[2], csrf));
+      }
+      if (tab === 'models' && snapshots.models && byId('model-setup-view') && once('models')) {
+        const models = snapshots.models as Parameters<typeof mountModelsPage>[1]['models'];
+        const setup = snapshots.model_setup as Parameters<typeof mountModelsPage>[1]['setup'];
+        const unavailable = shell.model_selection_available === false, chosen = !!models.selected;
+        viewsRef.current.push(mountModelsPage(byId('model-setup-view')!, {models, setup,
+          savedStatus: {text: shell.models_current_label || 'No model selected', tone: unavailable || !chosen ? 'warn' : 'ok'},
+          saved: <section className="model-current" aria-label="Saved company default">
+            <p className="muted">Choose the fallback model for {organization}. Groups can set another default. Members with a choice can select another allowed model for each agent.</p>
+            <p className="model-review" id="model-review-current"><strong>Review model:</strong> {shell.models_review_label
+              ? `${shell.models_review_label}. It checks agent commands and connector actions; a security administrator changes it in People › Groups.`
+              : 'None selected. A security administrator chooses one in People › Groups.'}</p>
+            {unavailable && <p id="model-selection-unavailable" className="model-choice-warning" role="status">The saved company default is unavailable. Choose an available model for agents that follow this default.</p>}
+            {shell.model_selection_detail && <ModelSelectionDetails detail={shell.model_selection_detail}/>}</section>}, csrf));
+      }
+      if (tab === 'connectors') mountIsland('connector_catalog', 'connector_catalog', 'connector-catalog-view', mountConnectorCatalog);
+      if (tab === 'skills') mountIsland('company_plugins', 'company_plugins', 'company-plugins-view', mountCompanyPlugins);
+      if (tab === 'network') mountIsland('network', 'network', 'network-view', mountNetwork);
+      if (tab === 'groups') mountIsland('groups', 'groups', 'company-groups-view', mountGroups);
+      if (tab === 'security') mountIsland('security', 'security', 'company-security-view', mountSecurity);
+      if (tab === 'activity') mountIsland('activity', 'activity', 'activity-settings-view', mountActivitySettings);
+      if (tab === 'voice') mountIsland('voice', 'voice', 'voice-settings-view', mountVoiceSettings);
+    }
+  }, [drawer, tab]);
 }
 
 export type ChatCommandsParams = {
@@ -205,31 +230,32 @@ export type ChatCommandsParams = {
 };
 
 // ADR 0202: the commands whose controls this page owns. Each does what its control does.
-export function useChatCommands({
-  shell, member, simple, phone, menuFolds, filesAvailable, commandPages, opener,
-  openFiles, crumbList, setSimplePanel, setPanel, setAccountPage, setDrawer,
-}: ChatCommandsParams) {
+export function useChatCommands(params: ChatCommandsParams) {
+  const {shell, commandPages} = params;
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+  const commandNamesKey = commandPages.map(page => page.command!.name).join('\0');
   useEffect(() => {
     if (!shell.chat) return;
     const inRoom = () => document.body.classList.contains('room-open');
     const fullOnly = (what: string) => new CommandRefused(`${what} are in the full layout. Choose Full in Account, Appearance.`);
     setCommandHandler('files', () => {
-      if (!filesAvailable) throw new CommandRefused('Files are not available for your account.');
-      openFiles();
+      if (!paramsRef.current.filesAvailable) throw new CommandRefused('Files are not available for your account.');
+      paramsRef.current.openFiles();
       return 'Files are open.';
     });
     setCommandHandler('computer', () => {
-      if (simple) setSimplePanel('computer'); else setPanel('panel-shown');
+      if (paramsRef.current.simple) paramsRef.current.setSimplePanel('computer'); else paramsRef.current.setPanel('panel-shown');
       return 'The computer is shown.';
     });
     setCommandHandler('settings', () => {
-      if (simple) throw fullOnly('Agent settings');
+      if (paramsRef.current.simple) throw fullOnly('Agent settings');
       if (inRoom()) throw new CommandRefused('Close the room to edit an agent.');
       document.getElementById('open-settings')?.click();
       return 'Agent settings are open.';
     });
     setCommandHandler('model', () => {
-      if (simple) throw fullOnly('Model choices');
+      if (paramsRef.current.simple) throw fullOnly('Model choices');
       const detail = {opened: false, missing: false};
       window.dispatchEvent(new CustomEvent(OPEN_MODEL_PICKER, {detail}));
       if (!detail.opened && detail.missing) throw new CommandRefused(NO_WORKING_MODEL);
@@ -237,7 +263,8 @@ export function useChatCommands({
       return 'The model choice is open.';
     });
     // The chat commands of an extension's Account pages: each opens its page.
-    for (const page of commandPages) setCommandHandler(page.command!.name, () => {
+    for (const page of paramsRef.current.commandPages) setCommandHandler(page.command!.name, () => {
+      const {member, opener, setAccountPage, setDrawer} = paramsRef.current;
       if (!member) throw new CommandRefused(page.command!.refused);
       opener.current = document.activeElement; setAccountPage(page.id); setDrawer('account');
       return `${page.name} is open.`;
@@ -249,16 +276,18 @@ export function useChatCommands({
       setRailView('bots');
       window.dispatchEvent(new CustomEvent('platform:conversation-search', {detail: {query: text.trim()}}));
       // A folded list opens over the content; on a phone or a touch screen beside split panes the list is a sheet.
-      if (menuFolds && railFolded()) setRailFlyout(true); else document.getElementById('open-navigation')?.click();
+      if (paramsRef.current.menuFolds && railFolded()) setRailFlyout(true); else document.getElementById('open-navigation')?.click();
       try { return await searchConversations(text, {announce: false}); }
       catch (error) { throw new CommandRefused(error instanceof SearchRefused ? error.message : 'The search did not work. Try again in a moment.'); }
     });
     setCommandHandler('room', () => {
-      if (!shell.rooms) throw new CommandRefused('Rooms are not available for your company.');
+      const {shell: s, crumbList, phone} = paramsRef.current;
+      if (!s.rooms) throw new CommandRefused('Rooms are not available for your company.');
       crumbList('rooms');
       if (phone) document.getElementById('open-navigation')?.click();
       return 'Your rooms are shown.';
     });
-    return () => { for (const command of ['files', 'computer', 'settings', 'model', 'search', 'room', ...commandPages.map(page => page.command!.name)]) setCommandHandler(command, null); };
-  });
+    const names = commandNamesKey ? commandNamesKey.split('\0') : [];
+    return () => { for (const command of ['files', 'computer', 'settings', 'model', 'search', 'room', ...names]) setCommandHandler(command, null); };
+  }, [shell.chat, commandNamesKey]);
 }

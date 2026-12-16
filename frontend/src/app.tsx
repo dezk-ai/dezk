@@ -5,7 +5,7 @@
  * every existing island work unchanged. Drawers, tabs, the side panel and the
  * expanded screen are React state synced with the hash route. The bootstrap is
  * display data; every action keeps its existing server authorization. */
-import {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createRoot, type Root} from 'react-dom/client';
 import {AboutDialog} from './about';
 import {AccountMenu} from './account-menu';
@@ -33,7 +33,7 @@ import {ChatStage} from './app/chat-stage';
 import {useActivityView, useChatCommands, useMountControllers} from './app/controllers';
 import {AppDrawers} from './app/drawers';
 import {NavigationRail} from './app/rail';
-import {extensionPages, PEOPLE_TABS, resolveShellCaps, useBodyClass, useListedBots, type Options, type PanelState, type PanelViewKey} from './app/shell';
+import {extensionPages, PEOPLE_TABS, resolveShellCaps, useBodyClass, useIsAssistantBot, type Options, type PanelState, type PanelViewKey} from './app/shell';
 import {readSavedPanelWidth, SidePanel} from './app/side-panel';
 import {buildCompanyPages, useAssistantPanel, useDrawerNavigation, usePanelEvents, useShellPolicies} from './app/use-shell-sync';
 
@@ -80,7 +80,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const nav = useDrawerNavigation({data, initial, caps, opener, setExpanded});
   const {drawer, setDrawer, accountPage, setAccountPage, tab, setTab, extensionDrawer, open, close, toggleDrawer, crumbList} = nav;
   useActivityView(drawer);
-  useMountControllers({data, options, canOpenDesktop, drawers, rails, onSetTab: setTab, onOpen: open, onSetExpanded: setExpanded});
+  useMountControllers({data, options, canOpenDesktop, drawers, rails, drawer, tab, onSetTab: setTab, onOpen: open, onSetExpanded: setExpanded});
 
   const organization = member?.organization;
   const peoplePage = peopleTabs.includes(tab);
@@ -108,8 +108,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     ? member.display_name : emailName;
   const assistantsOn = Boolean(shell.admin_assistant || rails.length);
   const {assistantOpen, assistantView, setAssistantView} = useAssistantPanel(simple, phone, setSimplePanel, setPanel);
-  const listedBots = useListedBots();
-  const assistantBot = Boolean(shell.assistant_bots && listedBots.bots.find(bot => bot.id === listedBots.current)?.kind);
+  const assistantBot = useIsAssistantBot(Boolean(shell.assistant_bots));
   // Owner request 2026-10-23: the top bar computer chip opens the Computer panel, as /computer does.
   const openComputer = () => {
     if (simple) setSimplePanel('computer'); else setPanel('panel-shown');
@@ -137,6 +136,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
       return openNow ? 'panel-hidden' : 'panel-shown';
     });
 
+  const companyPages = useMemo(() => buildCompanyPages(shell, companyTabs, railTabs, setTab, open), [shell, companyTabs, railTabs, setTab, open]);
   return <>
     {serviceUnavailable && <div id="service-disconnected" className="service-disconnected" role="alert">
       <strong>Server connection lost.</strong>
@@ -147,7 +147,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     <UpdateNotices/>
     <TopBar onAbout={member ? () => { opener.current = document.activeElement; setAccountPage('help'); setDrawer('account'); } : undefined} organization={organization} logoUrl={member?.logo_url} lost={serviceUnavailable} rooms={Boolean(shell.rooms)}
       computer={filesAvailable && phone ? computerChip : undefined}
-      companyPages={buildCompanyPages(shell, companyTabs, railTabs, setTab, open)}
+      companyPages={companyPages}
       account={<AccountMenu name={shownName} email={data.account.email} logoutUrl={data.account.logout_url} privacyUrl={data.account.privacy_url} csrf={csrf}
         pages={extensionPages().filter(page => page.menu).map(page => ({id: page.id, name: page.name}))}
         onOpen={page => { if (!page) { open('account'); return; } opener.current = document.getElementById('account-button'); setAccountPage(page); setDrawer('account'); }}/>}/>

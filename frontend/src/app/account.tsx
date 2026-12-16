@@ -81,12 +81,12 @@ export function Account({data, csrf, page, setPage}: {data: Bootstrap; csrf: str
             {values[key] && <span className="account-row-value">{values[key]}</span>}<span className="account-row-go" aria-hidden="true">›</span></button></li>)}
       </ul>
     </div>
-    {pageFrame('appearance', <>
+    {pageFrame('appearance', (current === 'appearance' || opened.includes('appearance')) && <>
       <p className="muted small" id="account-timezone">Time zone: <strong>{member?.timezone || 'not yet reported'}</strong> · taken from this browser when chat connects; the agent's clock and your reminders use it.</p>
       {member && <Appearance appearance={member.appearance} csrf={csrf} onSaved={saved => setLook({theme: saved.theme, text_size: saved.text_size})}/>}
     </>)}
-    {pageFrame('notifications', data.shell.alerts && member && <AlertSettings csrf={csrf}/>)}
-    {pageFrame('read-aloud', member && <>{dictates && <DictationSettings/>}
+    {pageFrame('notifications', (current === 'notifications' || opened.includes('notifications')) && data.shell.alerts && member && <AlertSettings csrf={csrf}/>)}
+    {pageFrame('read-aloud', (current === 'read-aloud' || opened.includes('read-aloud')) && member && <>{dictates && <DictationSettings/>}
       {reads && <>{dictates && <h4 id="read-aloud-settings-title">Read aloud</h4>}<ReadAloudSettings/></>}</>)}
     {pages.map(page => <Fragment key={page.id}>{pageFrame(page.id, page.keep === 'opened' ? opened.includes(page.id) && page.render?.({csrf, open: current === page.id})
       : member && (page.keep === 'always' || current === page.id) && page.render?.({csrf, open: current === page.id}))}</Fragment>)}
@@ -98,7 +98,7 @@ export function Account({data, csrf, page, setPage}: {data: Bootstrap; csrf: str
       </section>
       {data.shell.activity_notice && <ActivityNoticeSection notice={data.shell.activity_notice}/>}
     </>)}
-    {pageFrame('help', <>
+    {pageFrame('help', (current === 'help' || opened.includes('help')) && <>
       {member && help.filter(entry => (entry.order ?? 0) < HELP_AFTER_ABOUT).map(entry => <Fragment key={entry.id}>{entry.render?.({})}</Fragment>)}
       {member && <a className="account-action" href="/updates/?client=standalone"><span><strong>What's new</strong><small>Recent changes to agents, computers, and administration.</small></span><span aria-hidden="true">→</span></a>}
       <button type="button" className="account-action" id="account-about" onClick={openAbout}><span><strong>About Dezk</strong><small>Version, build, your company, and details to copy for support.</small></span><span aria-hidden="true">→</span></button>

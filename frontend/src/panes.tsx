@@ -25,7 +25,7 @@ import {changedLines, comparisonLines, formatPane, MARK_SECONDS, paneRoom, parse
 import {stepsAt, turnsAt, turnTimes, useMoment} from './moment';
 import {timeOfDay} from './time';
 export {formatPane, parsePane, type PaneSpec} from './pane-spec';
-import {useTurns} from './turns-store';
+import {useTurns, useConversationId} from './turns-store';
 import {RoomFilePane} from './room-file-pane';
 import {SkillPane, skillPaneTitle} from './skill-pane';
 import {pageReader} from './page-reader';
@@ -56,14 +56,14 @@ function CopyLink({pane}: {pane: Extract<PaneSpec, {kind: 'roomfile'}>}) {
   </>;
 }
 
-function useWidth() {
-  const [width, setWidth] = useState(() => window.innerWidth);
+function usePaneRoom() {
+  const [room, setRoom] = useState(() => paneRoom(window.innerWidth));
   useEffect(() => {
-    const resize = () => setWidth(window.innerWidth);
+    const resize = () => setRoom(paneRoom(window.innerWidth));
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   }, []);
-  return width;
+  return room;
 }
 
 /** The panes of this page and the route that carries them. */
@@ -72,8 +72,7 @@ export function usePanes() {
     .filter((pane): pane is PaneSpec => pane !== null));
   const looked = useRef<number[]>([]);
   const [popped, setPopped] = useState<string[]>([]);
-  const width = useWidth();
-  const room = paneRoom(width);
+  const room = usePaneRoom();
   const setPanes = (next: PaneSpec[]) => {
     setPanesState(next);
     const route = parseRoute(location.hash);
@@ -524,14 +523,28 @@ function Splitter({state, column, label}: {state: ReturnType<typeof usePanes>; c
     const before = column === 1 ? document.querySelector('#app > .chat') as HTMLElement | null : pane?.previousElementSibling as HTMLElement | null;
     return pane && before ? [before.getBoundingClientRect().width, pane.getBoundingClientRect().width] : null;
   };
-  const move = (start: number[], widths: number[], delta: number) => {
+  const compute = (start: number[], widths: number[], delta: number) => {
     const [a, b] = widths;
     const shift = Math.max(SPLIT_MIN - a, Math.min(b - SPLIT_MIN, delta));
-    if (a + shift <= 0 || b - shift <= 0) return;
+    if (a + shift <= 0 || b - shift <= 0) return null;
     const next = [...start];
     next[column - 1] = start[column - 1] * (a + shift) / a;
     next[column] = start[column] * (b - shift) / b;
-    state.resize(next);
+    return next;
+  };
+  const applyPreview = (next: number[]) => {
+    const app = document.getElementById('app');
+    const panesEl = own.current?.closest('#panes') as HTMLElement | null;
+    const tracks = next.slice(1);
+    const total = tracks.reduce((sum, value) => sum + value, 0);
+    if (app && next[0] > 0) app.style.setProperty('--pane-columns', `minmax(0, ${total / next[0]}fr)`);
+    if (panesEl && total > 0) panesEl.style.gridTemplateColumns = tracks.map(value => `minmax(0, ${value / total * tracks.length}fr)`).join(' ');
+    const l = next[column - 1] ?? 1, r = next[column] ?? 1;
+    own.current?.setAttribute('aria-valuenow', String(Math.round(100 * l / (l + r))));
+  };
+  const move = (start: number[], widths: number[], delta: number) => {
+    const next = compute(start, widths, delta);
+    if (next) state.resize(next);
   };
   const left = state.weights[column - 1] ?? 1, right = state.weights[column] ?? 1;
   return <div ref={own} className="pane-splitter" role="separator" aria-orientation="vertical" tabIndex={0} aria-label={label}
@@ -541,9 +554,20 @@ function Splitter({state, column, label}: {state: ReturnType<typeof usePanes>; c
       if (!widths || event.button !== 0) return;
       event.preventDefault();
       const start = [...state.weights], x = event.clientX, target = event.currentTarget;
+      let latest = start, frame = 0;
       target.setPointerCapture(event.pointerId);
-      const drag = (moved: PointerEvent) => move(start, widths, moved.clientX - x);
-      const stop = () => { target.removeEventListener('pointermove', drag); target.removeEventListener('pointerup', stop); target.removeEventListener('pointercancel', stop); };
+      const flush = () => { frame = 0; applyPreview(latest); };
+      const drag = (moved: PointerEvent) => {
+        const next = compute(start, widths, moved.clientX - x);
+        if (!next) return;
+        latest = next;
+        if (!frame) frame = requestAnimationFrame(flush);
+      };
+      const stop = () => {
+        if (frame) { cancelAnimationFrame(frame); frame = 0; }
+        state.resize(latest);
+        target.removeEventListener('pointermove', drag); target.removeEventListener('pointerup', stop); target.removeEventListener('pointercancel', stop);
+      };
       target.addEventListener('pointermove', drag); target.addEventListener('pointerup', stop); target.addEventListener('pointercancel', stop);
     }}
     onKeyDown={event => {
@@ -580,10 +604,12 @@ export function printPane(pane: HTMLElement) {
 
 /* The owner (2026-11-17): each conversation keeps its own documents and apps. Switching agents hides them,
  * and switching back shows them again; Files, rooms, activity, the computer and notes stay in view. */
+const EMPTY_TURNS: Turn[] = [];
+const TURN_PANES = new Set<PaneSpec['kind']>(['file', 'version', 'attachment', 'steps', 'sources']);
 const OWNED: PaneSpec['kind'][] = ['file', 'version', 'attachment', 'steps', 'sources', 'app', 'page'];
 const parked = new Map<string, PaneSpec[]>();
 export function Panes({state, csrf, choices = {rooms: [], activity: false}}: {state: ReturnType<typeof usePanes>; csrf: string; choices?: PaneChoices}) {
-  const {conversation, turns} = useTurns();
+  const conversation = useConversationId();
   const left = useRef(conversation);
   useEffect(() => {
     if (!conversation) return;
@@ -646,8 +672,32 @@ export function Panes({state, csrf, choices = {rooms: [], activity: false}}: {st
     publishNumbers(state.popout ? [] : state.panes.flatMap((pane, i): Numbered[] => pane.kind === 'file' ? [{number: numbers[i], path: pane.path}]
       : pane.kind === 'version' ? [{number: numbers[i], message: pane.message, file: pane.file}]
       : pane.kind === 'attachment' ? [{number: numbers[i], message: pane.message, file: pane.attachment}] : []));
-  });
+  }, [state.panes, state.popout]);
   if (!visible.length) return null;
+  const props = {state, csrf, choices, conversation, visible, overlay, container, numbers};
+  return visible.some(pane => TURN_PANES.has(pane.kind))
+    ? <PanesWithTurns {...props}/>
+    : <PanesGrid {...props} turns={EMPTY_TURNS}/>;
+}
+
+type PanesGridProps = {
+  state: ReturnType<typeof usePanes>;
+  csrf: string;
+  choices: PaneChoices;
+  conversation: string;
+  visible: PaneSpec[];
+  overlay: boolean;
+  container: React.RefObject<HTMLElement | null>;
+  numbers: number[];
+  turns: Turn[];
+};
+
+function PanesWithTurns(props: Omit<PanesGridProps, 'turns'>) {
+  const {turns} = useTurns();
+  return <PanesGrid {...props} turns={turns}/>;
+}
+
+function PanesGrid({state, csrf, choices, conversation, visible, overlay, container, numbers, turns}: PanesGridProps) {
   const split = state.room > 0 && !state.popout;
   const tracks = visible.map((_, i) => split ? state.weights[i + 1] ?? 1 : 1);
   const total = tracks.reduce((sum, value) => sum + value, 0);
