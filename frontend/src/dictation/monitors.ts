@@ -6,7 +6,7 @@ import {type BargeSession, startBargeMonitor} from '../voice-barge';
 import {type WakeLoadStage, type WakeSession, startWakeMonitor, wakeWordSupported} from '../voice-wake';
 import {playVoiceWakeCue} from './cues';
 import type {DictationUiState, MeterHandle, MicLatestCallbacks, MicRefs, RecordingActions} from './types';
-import {MAX_SECONDS, dictationState, setVoiceMode, setWakeStandby, voiceModeSupported} from './state';
+import {MAX_SECONDS, dictationState, setVoiceMode, setWakeStandby, shouldReturnToWakeStandby, voiceModeSupported} from './state';
 
 export function useMicRefs(draft: number, text: string, latest: MicLatestCallbacks): MicRefs {
   const refs: MicRefs = {
@@ -278,8 +278,9 @@ export function useDictationShortcuts(params: {
   cancelWake: (terminate?: boolean) => void;
 }) {
   const {available, refs, start, stop, cancelWake} = params;
+  const resumeWakeOnVisible = useRef(false);
   useEffect(() => {
-    if (!available) return;
+    if (!available) { resumeWakeOnVisible.current = false; return; }
     const typing = (target: EventTarget | null) => target instanceof HTMLElement
       && (target.isContentEditable || !!target.closest('input, textarea, select, button, a, [role="menu"], [role="dialog"], iframe'));
     const down = (event: KeyboardEvent) => {
@@ -287,21 +288,31 @@ export function useDictationShortcuts(params: {
       event.preventDefault(); start();
     };
     const up = (event: KeyboardEvent) => { if (event.code === 'Space' && refs.held.current) { event.preventDefault(); stop(); } };
-    // A hidden page ends a recording; voice mode and wake standby end too, so a background tab never listens.
-    const hide = () => {
-      if (!document.hidden) return;
-      if (refs.listening.current || refs.wake.current?.isCapturing()) refs.drop.current = true;
-      stop();
-      cancelWake(true);
-      terminateVadWorker();
-      if (dictationState.mode) setVoiceMode(false, 'Voice mode is off: Dezk went to the background. Type /voice to start it again.');
-      if (dictationState.wakeActive) setWakeStandby(false, 'Wake-word standby is off: Dezk went to the background. Type /voice wake on to start it again.');
+    // A hidden page ends a recording; voice mode and wake standby stop so a background tab never listens.
+    // Returning to the tab resumes wake-word standby automatically when it was active or armed to return.
+    const onVisibility = () => {
+      if (document.hidden) {
+        const shouldResumeWake = (dictationState.wakeActive || shouldReturnToWakeStandby()) && wakeWordEnabled();
+        if (refs.listening.current || refs.wake.current?.isCapturing()) refs.drop.current = true;
+        stop();
+        cancelWake(true);
+        terminateVadWorker();
+        if (dictationState.mode) setVoiceMode(false, 'Voice mode is off: Dezk went to the background. Type /voice to start it again.');
+        if (dictationState.wakeActive) setWakeStandby(false, 'Wake-word standby is off: Dezk went to the background. Type /voice wake on to start it again.');
+        if (shouldResumeWake) resumeWakeOnVisible.current = true;
+        return;
+      }
+      if (!resumeWakeOnVisible.current) return;
+      resumeWakeOnVisible.current = false;
+      if (!dictationState.mode && !dictationState.wakeActive && wakeWordEnabled()) {
+        setWakeStandby(true, '', false);
+      }
     };
     document.addEventListener('keydown', down); document.addEventListener('keyup', up);
-    document.addEventListener('visibilitychange', hide);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       document.removeEventListener('keydown', down); document.removeEventListener('keyup', up);
-      document.removeEventListener('visibilitychange', hide);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   });
 }
