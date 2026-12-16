@@ -30,38 +30,49 @@ export function reportRoomFolder(room: string, files: FolderFileView[]) {
 
 /** The pane reads through the chat controller's reader, which holds the chat token (a 403 otherwise). */
 export function RoomFilePane({room, name}: {room: string; name: string}) {
-  const [file, setFile] = useState<FolderFileView | null | undefined>(() => known.get(room)?.find(item => item.name === name));
-  const [preloaded, setPreloaded] = useState<Loaded | undefined>(undefined);
+  const targetKey = `${room}\0${name}`;
+  const [loaded, setLoaded] = useState<{key: string; file: FolderFileView | null | undefined; preloaded?: Loaded}>(() => ({
+    key: targetKey,
+    file: known.get(room)?.find(item => item.name === name),
+    preloaded: undefined,
+  }));
+  const currentFile = loaded.key === targetKey ? loaded.file : known.get(room)?.find(item => item.name === name);
+  const currentPreloaded = loaded.key === targetKey ? loaded.preloaded : undefined;
   useEffect(() => {
-    setFile(known.get(room)?.find(item => item.name === name));
-    setPreloaded(undefined);
-  }, [room, name]);
+    setLoaded({
+      key: targetKey,
+      file: known.get(room)?.find(item => item.name === name),
+      preloaded: undefined,
+    });
+  }, [room, name, targetKey]);
   useEffect(() => {
     const follow = (event: Event) => {
       if ((event as CustomEvent).detail?.room !== room) return;
       const next = known.get(room)?.find(item => item.name === name) ?? null;
-      setFile(next);
-      if (!next || next.updated !== 0) setPreloaded(undefined);
+      setLoaded(prev => ({
+        key: targetKey,
+        file: next,
+        preloaded: !next || next.updated !== 0 ? undefined : (prev.key === targetKey ? prev.preloaded : undefined),
+      }));
     };
     window.addEventListener(FOLDER_EVENT, follow);
     return () => window.removeEventListener(FOLDER_EVENT, follow);
-  }, [room, name]);
+  }, [room, name, targetKey]);
   useEffect(() => {
     // A pane restored from the address before the room loads learns the type and size from the file itself
     // and passes the already-downloaded payload into FileCard so it is never fetched twice or leaked.
-    if (file !== undefined) return;
+    if (currentFile !== undefined) return;
     let live = true;
     read({room, name}).then(value => {
       if (!live) { URL.revokeObjectURL(value.url); return; }
-      setPreloaded(value);
-      setFile({name, type: value.type, size: value.blob.size, updated: 0});
-    }, () => { if (live) setFile(null); });
+      setLoaded({key: targetKey, file: {name, type: value.type, size: value.blob.size, updated: 0}, preloaded: value});
+    }, () => { if (live) setLoaded(prev => prev.key === targetKey ? {...prev, file: null} : {key: targetKey, file: null}); });
     return () => { live = false; };
-  }, [room, name, file]);
-  if (file === undefined) return <div className="pane-body"><p className="muted" role="status">Loading {name}…</p></div>;
-  if (file === null) return <div className="pane-body"><p className="muted" role="status">{name} is no longer in the room folder.</p></div>;
+  }, [room, name, targetKey, currentFile]);
+  if (currentFile === undefined) return <div className="pane-body"><p className="muted" role="status">Loading {name}…</p></div>;
+  if (currentFile === null) return <div className="pane-body"><p className="muted" role="status">{name} is no longer in the room folder.</p></div>;
   return <div className="pane-body room-file-pane">
-    <FileCard key={`${file.updated}:${file.size}`} source={{room, name}} name={name} type={file.type} size={file.size} autoOpen bare
-      initial={file.updated === 0 ? preloaded : undefined}/>
+    <FileCard key={`${room}:${name}:${currentFile.updated}:${currentFile.size}`} source={{room, name}} name={name} type={currentFile.type} size={currentFile.size} autoOpen bare
+      initial={currentFile.updated === 0 ? currentPreloaded : undefined}/>
   </div>;
 }

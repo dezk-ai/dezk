@@ -135,6 +135,8 @@ export function NotesView({bot}: {bot: string}) {
   const [status, setStatus] = useState<Status | null>(null);
   const [note, setNote] = useState<Note | null>(null);
   const [draft, setDraft] = useState('');
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState<{text: string; error: boolean} | null>(null);
   const [starting, setStarting] = useState(false);
@@ -150,6 +152,7 @@ export function NotesView({bot}: {bot: string}) {
       notesCache.delete(key);
       notesCache.set(key, cached);
       setNote(cached);
+      draftRef.current = cached.text;
       setDraft(cached.text);
     } else {
       setNote(null);
@@ -188,8 +191,12 @@ export function NotesView({bot}: {bot: string}) {
           notesCache.delete(oldest);
         }
       }
-      setNote(read);
-      setDraft(current => (!cached || forceStatus || current === cached.text ? read.text : current));
+      const edited = cached !== undefined && !forceStatus && draftRef.current !== cached.text;
+      if (!edited) {
+        setNote(read);
+        setDraft(read.text);
+        draftRef.current = read.text;
+      }
     } catch (error) {
       if (mine !== epoch.current) return;
       if (error instanceof NotesError && error.reason === 'off') setStatus({state: 'asleep'});

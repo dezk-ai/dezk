@@ -123,6 +123,7 @@ export function PastConversations() {
       loadEpoch.current++;
       pastCacheGen++;
       if (agent) pastCache.delete(agent.bot);
+      setState('idle');
       setItems(old => old.map(row => row.conversation === item.conversation
         ? {...row, title: saved.title, renamed: saved.renamed} : row));
       closeRename(item.conversation);

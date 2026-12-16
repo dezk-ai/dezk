@@ -329,11 +329,20 @@ const openedKey = (request: string) => 'dezk.app-auto-open.' + request;
 function opened(request: string) { try { return sessionStorage.getItem(openedKey(request)) === '1'; } catch { return true; } }
 function remember(request: string) { try { sessionStorage.setItem(openedKey(request), '1'); } catch { /* opened once anyway */ } }
 
+const snapshotHasRequest = (s: Snapshot | null, request: string) => Boolean(
+  s && Array.isArray(s.pending) && (
+    s.pending.some(item => item.id === request)
+    || s.active.some(item => item.request === request)
+    || Boolean(s.paused?.some(item => item.request === request))
+    || s.stopped.some(item => item.request === request)
+  ),
+);
+
 export function AppApprovalCard({request, run = false}: {request: string; run?: boolean}) {
   const appsStore = useAppsSnapshot();
   const [data, setData] = useState<Snapshot | null>(() => {
     const s = appsStore.snapshot as Snapshot | null;
-    return s && Array.isArray(s.pending) ? s : null;
+    return snapshotHasRequest(s, request) ? s : null;
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -341,18 +350,40 @@ export function AppApprovalCard({request, run = false}: {request: string; run?: 
   const autoOpened = useRef(false);
   const hasDataRef = useRef(data !== null);
   hasDataRef.current = data !== null;
+  const settledRef = useRef(data !== null);
   useEffect(() => {
     const s = appsStore.snapshot as Snapshot | null;
     if (s === null) { setData(null); return; }
-    if (Array.isArray(s.pending)) { setData(s); }
-  }, [appsStore.snapshot]);
+    if (Array.isArray(s.pending) && (settledRef.current || snapshotHasRequest(s, request))) {
+      setData(s);
+    }
+  }, [appsStore.snapshot, request]);
   useEffect(() => {
     let live = true;
-    const load = () => appsStore.refresh().then(ok => {
+    const initial = appsStore.snapshot as Snapshot | null;
+    const hasInitial = snapshotHasRequest(initial, request);
+    settledRef.current = hasInitial;
+    setData(hasInitial ? initial : null);
+    const load = async () => {
+      const coalesced = appsStore.isLoading();
+      let ok = await appsStore.refresh();
       if (!live) return;
-      if (ok) setError(prev => prev === 'The app request could not be loaded.' ? '' : prev);
-      else if (!hasDataRef.current) setError('The app request could not be loaded.');
-    });
+      if (ok && coalesced) {
+        const snap = appsStore.currentSnapshot() as Snapshot | null;
+        if (!snapshotHasRequest(snap, request)) {
+          ok = await appsStore.refresh();
+          if (!live) return;
+        }
+      }
+      if (ok) {
+        settledRef.current = true;
+        const snap = appsStore.currentSnapshot() as Snapshot | null;
+        if (snap && Array.isArray(snap.pending)) setData(snap);
+        setError(prev => prev === 'The app request could not be loaded.' ? '' : prev);
+      } else if (!hasDataRef.current) {
+        setError('The app request could not be loaded.');
+      }
+    };
     void load();
     // A request shared, declined, or stopped elsewhere is reflected when the page is seen again.
     const visible = () => { if (document.visibilityState === 'visible') void load(); };

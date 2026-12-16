@@ -460,7 +460,7 @@ export function PagePane({id, file, bare = false}: {id: string; file?: (value: S
         if (!live || gen !== pagePaneCacheGen) return;
         if (err === 401 || err === 403) {
           pagePaneCache.delete(id);
-          setShown('missing');
+          setShown('error');
         } else if (!cached) {
           setShown('error');
         }

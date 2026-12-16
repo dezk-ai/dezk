@@ -85,7 +85,13 @@ export function useAppsSnapshot(active = true) {
     listeners.add(listener);
     return () => { listeners.delete(listener); };
   }, [active]);
-  return {snapshot: apps?.snapshot ?? null, failed, refresh: load};
+  return {
+    snapshot: apps?.snapshot ?? null,
+    failed,
+    refresh: load,
+    currentSnapshot: () => apps?.snapshot ?? null,
+    isLoading: () => loading !== null,
+  };
 }
 
 /** The member's apps while `enabled`, refreshed while the page is visible. */
