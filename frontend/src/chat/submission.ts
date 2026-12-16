@@ -165,6 +165,28 @@ export function createSubmissionController(ctx: ChatContext) {
         if (steered.steered) {
           state.pending = null;
           resumeSteeredReply(submission.conversation, steered.message, state.lastTurns as ChatTurn[], steered.sequence);
+          const targetId = steered.message;
+          let targetIdx = targetId ? state.lastTurns.findIndex(turn => turn.message === targetId) : -1;
+          if (!targetId) {
+            for (let i = state.lastTurns.length - 1; i >= 0; i--) {
+              if (state.lastTurns[i].state === 'admitted' && state.lastTurns[i].outcome === 'incomplete') {
+                targetIdx = i;
+                break;
+              }
+            }
+          }
+          const seq = typeof steered.sequence === 'number' ? steered.sequence : undefined;
+          if (targetIdx >= 0) {
+            const optimistic = state.lastTurns.map((turn, index) => {
+              if (index !== targetIdx) return turn;
+              const prev = Array.isArray((turn as ChatTurn).steering) ? (turn as ChatTurn).steering! : [];
+              const nextSeq = seq ?? prev.length;
+              if (prev.some(item => item.sequence === nextSeq)) return turn;
+              const entry = {sequence: nextSeq, text: submission.text, ...(spoken ? {spoken: true} : {})};
+              return {...turn, steering: [...prev, entry]};
+            });
+            if (attempt === state.epoch && !state.stopped) render(optimistic);
+          }
           void ctx.ops.readHistory(submission.conversation).then(turns => {
             if (attempt === state.epoch && !state.stopped) render(turns);
           }).catch(() => {});
