@@ -798,11 +798,11 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
   100% { box-shadow: 0 0 0 7px transparent; }
 }
-#chat-composer, .assistant-promptbar-host { flex-shrink: 0; padding: 0 14px 12px; }
+#chat-composer, .assistant-promptbar-host, .room-promptbar-host { flex-shrink: 0; padding: 0 14px 12px; }
 .assistant-promptbar-host[hidden] { display: none; }
-@media (max-width: 700px) { #chat-composer, .assistant-promptbar-host { padding: 0 8px max(8px, env(safe-area-inset-bottom)); } }
+@media (max-width: 700px) { #chat-composer, .assistant-promptbar-host, .room-promptbar-host { padding: 0 8px max(8px, env(safe-area-inset-bottom)); } }
 @media (max-width: 700px) and (max-height: 450px) {
-  #chat-composer, .assistant-promptbar-host { padding: 0 8px 4px; }
+  #chat-composer, .assistant-promptbar-host, .room-promptbar-host { padding: 0 8px 4px; }
   .app .composer.promptbar { padding: 4px 6px; gap: 4px; }
   .app .composer.promptbar .promptbar-controls { row-gap: 4px; }
   .app .composer.promptbar textarea { max-height: 72px; padding: 2px 4px; }
@@ -912,12 +912,39 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
 .promptbar-model-btn .model-logo { width: 13px; height: 13px; flex: none; margin: 0; }
 .promptbar-model-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .promptbar-chevron { opacity: 0.7; flex: none; }
-.app .composer.promptbar.assistant-promptbar .promptbar-controls { grid-template-columns: minmax(0, 1fr) auto; }
-.app .composer.promptbar.assistant-promptbar .promptbar-field { grid-column: 1; grid-row: 1; padding-left: 6px; }
-.app .composer.promptbar.assistant-promptbar .promptbar-actions { grid-column: 2; grid-row: 1; }
-.app .composer.promptbar.assistant-promptbar.expanded .promptbar-controls { grid-template-columns: minmax(0, 1fr) auto; }
-.app .composer.promptbar.assistant-promptbar.expanded .promptbar-field { grid-column: 1 / -1; grid-row: 1; padding-left: 6px; }
-.app .composer.promptbar.assistant-promptbar.expanded .promptbar-actions { grid-column: 2; grid-row: 2; justify-self: end; }
+.app .composer.promptbar.assistant-promptbar .promptbar-controls,
+.app .composer.promptbar.room-composer .promptbar-controls { grid-template-columns: minmax(0, 1fr) auto; }
+.app .composer.promptbar.assistant-promptbar .promptbar-field,
+.app .composer.promptbar.room-composer .promptbar-field { grid-column: 1; grid-row: 1; padding-left: 6px; }
+.app .composer.promptbar.assistant-promptbar .promptbar-actions,
+.app .composer.promptbar.room-composer .promptbar-actions { grid-column: 2; grid-row: 1; }
+.app .composer.promptbar.assistant-promptbar.expanded .promptbar-controls,
+.app .composer.promptbar.room-composer.expanded .promptbar-controls { grid-template-columns: minmax(0, 1fr) auto; }
+.app .composer.promptbar.assistant-promptbar.expanded .promptbar-field,
+.app .composer.promptbar.room-composer.expanded .promptbar-field { grid-column: 1 / -1; grid-row: 1; padding-left: 6px; }
+.app .composer.promptbar.assistant-promptbar.expanded .promptbar-actions,
+.app .composer.promptbar.room-composer.expanded .promptbar-actions { grid-column: 2; grid-row: 2; justify-self: end; }
+.app .composer.promptbar.room-composer textarea { min-width: 0; }
+.app .composer.promptbar.room-composer.asking { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.app .composer.promptbar.room-composer .room-chips {
+  margin-bottom: 0; padding: 0 2px 6px; border-bottom: 1px solid var(--line-soft);
+}
+.app .composer.promptbar.room-composer .room-chip { border-radius: 999px; }
+.app .composer.promptbar.room-composer .room-quote-draft {
+  margin: 0; border-radius: 8px;
+}
+.app .composer.promptbar.room-composer .room-mentions.promptbar-menu {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 25;
+  margin: 0; padding: 4px; list-style: none;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+  box-shadow: 0 8px 28px #0006;
+  animation: promptbar-pop-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  transform-origin: bottom center;
+}
+.app .composer.promptbar.room-composer .room-ask-hint,
+.app .composer.promptbar.room-composer .room-composer-error {
+  margin: 0; padding: 4px 6px 0; border-top: 1px solid var(--line-soft);
+}
 .app .composer.promptbar .promptbar-action-btn,
 .app .composer.promptbar #send-chat,
 .app .composer.promptbar #stop-chat {
@@ -1410,13 +1437,13 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
   #app.files-view.split:not(.popout) .composer { flex-wrap: wrap; }
   #app.files-view.split:not(.popout) .composer-field { flex: 1 0 calc(100% - 68px); }
   #app.files-view.split:not(.popout) .composer:has(#send-chat):has(#stop-chat) .composer-field { flex-basis: calc(100% - 126px); }
-  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .promptbar-controls { grid-template-columns: 30px auto minmax(0, 1fr) auto auto; }
-  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .promptbar-field { grid-column: 1 / -1; grid-row: 1; }
-  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .promptbar-attach { grid-column: 1; grid-row: 2; }
-  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .promptbar-model-wrap { grid-column: 2; grid-row: 2; justify-self: start; }
-  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .composer-voice-controls,
-  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .composer-mic { grid-column: 4; grid-row: 2; }
-  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar) .promptbar-actions { grid-column: 5; grid-row: 2; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer) .promptbar-controls { grid-template-columns: 30px auto minmax(0, 1fr) auto auto; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer) .promptbar-field { grid-column: 1 / -1; grid-row: 1; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer) .promptbar-attach { grid-column: 1; grid-row: 2; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer) .promptbar-model-wrap { grid-column: 2; grid-row: 2; justify-self: start; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer) .composer-voice-controls,
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer) .composer-mic { grid-column: 4; grid-row: 2; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer) .promptbar-actions { grid-column: 5; grid-row: 2; }
   #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-field { grid-row: 2; }
   #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-attach,
   #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
@@ -2323,7 +2350,8 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 #chat-history .chat-time-divider { max-width: 924px; margin-inline: auto; }
 .app > .chat > .composer-bar,
 .app > .chat > #chat-composer,
-.assistant-promptbar-host { width: 100%; max-width: 952px; margin-inline: auto; box-sizing: border-box; }
+.assistant-promptbar-host,
+.room-promptbar-host { width: 100%; max-width: 952px; margin-inline: auto; box-sizing: border-box; }
 #chat-history .chat-turn > .log-row > .said-body > :is(.file-card, .run-box, .chat-answer) { max-width: 100%; }
 .chat-turn > .log-row.you.said { flex-direction: row; align-items: baseline; gap: 2px 10px; padding: 4px 12px 5px; }
 .chat-turn > .log-row.you.said > .said-head { flex: none; }
