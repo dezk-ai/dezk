@@ -72,6 +72,32 @@ KNOWN_OUTPUT_LIMITS = {
     'claude-3-5-sonnet': 8192, 'claude-3-5-haiku': 8192, 'claude-3-opus': 4096,
     'claude-3-sonnet': 4096, 'claude-3-haiku': 4096, 'minimax': 131072, 'qwen3': 65536,
 }
+KNOWN_CONTEXT_LIMITS = {
+    'claude-fable': 1_000_000, 'claude-opus-5': 1_000_000, 'claude-sonnet-5': 1_000_000, 'claude-haiku-5-5': 1_000_000,
+    'claude-opus-4-8': 1_000_000, 'claude-opus-4-7': 1_000_000, 'claude-opus-4-6': 1_000_000,
+    'claude-sonnet-4-6': 1_000_000, 'claude-opus-4-5': 200_000, 'claude-sonnet-4-5': 200_000,
+    'claude-haiku-4-5': 200_000, 'claude-opus-4': 200_000, 'claude-sonnet-4': 200_000,
+    'claude-3-7-sonnet': 200_000, 'claude-3-5-sonnet': 200_000, 'claude-3-5-haiku': 200_000,
+    'claude-3-opus': 200_000, 'claude-3-sonnet': 200_000, 'claude-3-haiku': 200_000,
+    'gpt-6-2': 1_050_000, 'gpt-6-1': 1_050_000, 'gpt-6': 1_050_000, 'gpt-5-6': 1_050_000, 'gpt-5-5': 1_050_000,
+    'qwen3-8-max': 1_000_000, 'qwen3-7-plus': 1_048_576, 'qwen3-coder-plus': 1_000_000,
+    'kimi-k3': 1_048_576, 'kimi-k2-6': 262_144, 'deepseek-v4': 1_000_000, 'amazon-ergo-1-0': 1_000_000,
+}
+
+
+def known_model_limit(model, table):
+    """Published limit from ``table`` by longest substring with dots read as hyphens, or None."""
+    normalized = (model or '').lower().replace('.', '-')
+    matches = [key for key in table if key in normalized]
+    return table[max(matches, key=len)] if matches else None
+
+
+def known_context_limit(model):
+    return known_model_limit(model, KNOWN_CONTEXT_LIMITS)
+
+
+def known_output_limit(model):
+    return known_model_limit(model, KNOWN_OUTPUT_LIMITS)
 LABEL_LIMIT = 64
 MODEL_LIMIT = 128
 MODEL_PATH_LIMIT = 512

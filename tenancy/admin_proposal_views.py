@@ -49,6 +49,7 @@ TITLES = {
     'set_model_rate': "Change the company's price for a model",
     'add_model': 'Add a company model',
     'apply_model_tuning': 'Apply tuned model settings',
+    'set_model_limits': 'Change model limits',
     'set_model_status': 'Change model status',
 }
 LABELS = {
@@ -182,6 +183,21 @@ def _rows(preview):
     code = _kind_code(preview.get('action'))
     labels = {**LABELS, **text('admin.proposal_labels')}
     before, after = preview.get('before') or {}, preview.get('after') or {}
+    if (preview.get('action') == 'set_model_limits'
+            and isinstance(before.get('models'), list) and isinstance(after.get('models'), list)):
+        rows = []
+        multi = len(after['models']) > 1
+        for prev, nxt in zip(before['models'], after['models'], strict=False):
+            if not isinstance(prev, dict) or not isinstance(nxt, dict):
+                continue
+            prefix = f"{nxt.get('name', nxt.get('model', ''))} · " if multi else ''
+            for field in ('context_tokens', 'max_output_tokens'):
+                if field in nxt:
+                    rows.append({'label': f'{prefix}{labels[field]}',
+                                 'before': _text(field, prev.get(field), code) if field in prev else '',
+                                 'after': _text(field, nxt.get(field), code),
+                                 'before_tools': None, 'after_tools': None})
+        return rows
     keys = [key for key in after if key in labels] + [key for key in before if key in labels and key not in after]
     return [{'label': labels[key], 'before': _text(key, before.get(key), code) if key in before else '',
              'after': _text(key, after.get(key), code) if key in after else '',

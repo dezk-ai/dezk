@@ -136,6 +136,7 @@ class AdminProposalPageTests(TestCase):
         self.assertEqual(_text('rates', {'input': 100_000, 'output': 500_000, 'cache_read': 10_000, 'cache_write': 125_000}),
                          '$0.10 in · $0.50 out · $0.01 cache read · $0.125 cache write')
         self.assertEqual(TITLES['apply_model_tuning'], 'Apply tuned model settings')
+        self.assertEqual(TITLES['set_model_limits'], 'Change model limits')
         self.assertEqual(TITLES['set_model_status'], 'Change model status')
         self.assertEqual(_text('provider', 'openai_compatible'), 'OpenAI-compatible')
         self.assertEqual(_rows({'action': 'add_model', 'before': {}, 'after': {
@@ -157,4 +158,16 @@ class AdminProposalPageTests(TestCase):
              {'label': 'Effort', 'before': 'Model default', 'after': 'medium',
               'before_tools': None, 'after_tools': None},
              {'label': 'Maximum response', 'before': '8,192 tokens', 'after': '16,384 tokens',
+              'before_tools': None, 'after_tools': None}])
+        self.assertEqual(
+            _rows({'action': 'set_model_limits',
+                   'before': {'models': [{'name': 'Sonnet', 'context_tokens': 128000, 'max_output_tokens': 4096},
+                                         {'name': 'Local', 'context_tokens': 32768}]},
+                   'after': {'models': [{'name': 'Sonnet', 'context_tokens': 200000, 'max_output_tokens': 32768},
+                                        {'name': 'Local', 'context_tokens': 65536}]}}),
+            [{'label': 'Sonnet · Context window', 'before': '128,000 tokens', 'after': '200,000 tokens',
+              'before_tools': None, 'after_tools': None},
+             {'label': 'Sonnet · Maximum response', 'before': '4,096 tokens', 'after': '32,768 tokens',
+              'before_tools': None, 'after_tools': None},
+             {'label': 'Local · Context window', 'before': '32,768 tokens', 'after': '65,536 tokens',
               'before_tools': None, 'after_tools': None}])

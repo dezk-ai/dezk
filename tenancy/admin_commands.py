@@ -89,6 +89,7 @@ _ACTIONS = (
     ('ADD_MODEL', 'add_model'),
     # ADR 0310: apply administrator-confirmed ergonomic tuning recommendations.
     ('APPLY_MODEL_TUNING', 'apply_model_tuning'),
+    ('SET_MODEL_LIMITS', 'set_model_limits'),
     ('SET_MODEL_STATUS', 'set_model_status'),
 )
 
@@ -229,7 +230,7 @@ FIELDS = frozenset({
     # Announcement fields and tool parameters (ADR 0155 amendment 2026-10-23).
     'title', 'importance', 'starts_at', 'ends_at', 'time_zone', 'popup', 'repeat', 'schedule', 'announcement',
     # Model price, new model, and tuning fields (ADR 0310).
-    'model', 'rates', 'input', 'output', 'cache_read', 'cache_write', 'provider', 'base_url', 'model_key',
+    'model', 'models', 'rates', 'input', 'output', 'cache_read', 'cache_write', 'provider', 'base_url', 'model_key',
     'context_tokens', 'max_output_tokens', 'strict_tool_rules', 'check_ending', 'skill_list', 'effort',
     'cache_warmup', 'reads_images',
     *_added('FIELDS', str)})
@@ -352,6 +353,7 @@ ACTION_CAPABILITY = {
     Action.SET_MODEL_RATE: C.MODELS,
     Action.ADD_MODEL: C.MODELS,
     Action.APPLY_MODEL_TUNING: C.MODELS,
+    Action.SET_MODEL_LIMITS: C.MODELS,
     Action.SET_MODEL_STATUS: C.MODELS,
     **{action: C(value) for action, value in _added_map('ACTION_CAPABILITY', Action).items()},
 }
@@ -385,7 +387,7 @@ OPTIONAL_TARGET = frozenset({Action.SAVE_GROUP, Action.SET_NETWORK_HOSTS})
 NETWORK_LISTS = ('company_defaults', 'company_restrictions', 'company_locks', 'group_grants')
 _HOST = re.compile(r'(\*\.)?[A-Za-z0-9]([A-Za-z0-9-]{0,62}\.)*[A-Za-z0-9-]{1,63}')
 UNREVISED = frozenset({Action.REGISTER_CONNECTOR, Action.INVITE_MEMBERS, Action.SET_MEMBER_STATUS, Action.SET_SKILL_STATE,
-                       Action.REVOKE_INVITATION, Action.CREATE_ANNOUNCEMENT, Action.ADD_MODEL})
+                       Action.REVOKE_INVITATION, Action.CREATE_ANNOUNCEMENT, Action.ADD_MODEL, Action.SET_MODEL_LIMITS})
 ANNOUNCEMENT_ACTIONS = frozenset({Action.CREATE_ANNOUNCEMENT, Action.EDIT_ANNOUNCEMENT, Action.CANCEL_ANNOUNCEMENT,
                                   Action.END_ANNOUNCEMENT})
 # Revision-bound proposals whose revision must be a stated integer, never None.
@@ -943,6 +945,33 @@ def _changes_model_tuning(value):
     return changes
 
 
+def _changes_model_limits(value):
+    from workspaces.model_endpoint import CONTEXT_TOKENS, OUTPUT_TOKENS
+    value = _object(value, ('models',), (), 'changes')
+    items = _list(value['models'], 'models', 50, 1)
+    entries = []
+    seen = set()
+    for raw in items:
+        item = _object(raw, ('endpoint', 'expected_revision'), ('context_tokens', 'max_output_tokens'), 'models')
+        endpoint = _text(item['endpoint'], _UUID, 'endpoint')
+        if endpoint in seen:
+            raise _invalid('endpoint', R.DUPLICATE)
+        seen.add(endpoint)
+        expected_revision = _int(item['expected_revision'], 'expected_revision', 1, 2**31 - 1)
+        if 'context_tokens' not in item and 'max_output_tokens' not in item:
+            raise _invalid('context_tokens', R.MISSING)
+        entry = {'endpoint': endpoint, 'expected_revision': expected_revision}
+        if 'context_tokens' in item:
+            entry['context_tokens'] = _int(item['context_tokens'], 'context_tokens', *CONTEXT_TOKENS)
+        if 'max_output_tokens' in item:
+            entry['max_output_tokens'] = _int(item['max_output_tokens'], 'max_output_tokens', *OUTPUT_TOKENS)
+        if ('context_tokens' in entry and 'max_output_tokens' in entry
+                and entry['max_output_tokens'] >= entry['context_tokens']):
+            raise _invalid('max_output_tokens', R.CONFLICT)
+        entries.append(entry)
+    return {'models': entries}
+
+
 def _changes_company_model(value):
     value = _object(value, ('transport',), ('local_model', 'endpoint'), 'changes')
     transport = _choice(value['transport'], TRANSPORTS, 'transport')
@@ -981,6 +1010,7 @@ _CHANGES_HANDLERS = {
     Action.SET_MODEL_RATE: _changes_model_rate,
     Action.ADD_MODEL: _changes_add_model,
     Action.APPLY_MODEL_TUNING: _changes_model_tuning,
+    Action.SET_MODEL_LIMITS: _changes_model_limits,
     Action.SET_MODEL_STATUS: _changes_model_status,
     Action.SET_COMPANY_MODEL: _changes_company_model,
 }

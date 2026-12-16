@@ -521,6 +521,50 @@ class AdminCommandServiceTests(ServiceFixture):
                                                   expected_revision=updated.revision,
                                                   changes={'strict_tool_rules': False})),
                       Failure.INVALID_ARGUMENTS)
+        # #1548: set_model_limits checks known provider caps, cross-tenant hiding, self-hosted warnings, and batch confirm.
+        claude_ep = register_model_endpoint(
+            Membership.objects.get(pk=self.admin.pk), label='haiku-3', kind='openai',
+            base_url='https://off.example.test', model='claude-3-haiku-20240307',
+            context_tokens=65_536, max_output_tokens=2_048, use_key=False, enabled=False)
+        ollama_ep = register_model_endpoint(
+            Membership.objects.get(pk=self.admin.pk), label='local-ollama', kind='ollama',
+            base_url='http://10.0.0.5:11434', model='custom-model',
+            context_tokens=32_768, max_output_tokens=4_096, enabled=False)
+        self.assertIs(self.refused(admin, propose('set_model_limits', changes={'models': [
+            {'endpoint': str(claude_ep.pk), 'expected_revision': claude_ep.revision, 'max_output_tokens': 8192}]})),
+            Failure.INVALID_ARGUMENTS)
+        self.assertIs(self.refused(admin, propose('set_model_limits', changes={'models': [
+            {'endpoint': str(claude_ep.pk), 'expected_revision': claude_ep.revision, 'context_tokens': 500_000}]})),
+            Failure.INVALID_ARGUMENTS)
+        self.assertIs(self.refused(admin, propose('set_model_limits', changes={'models': [
+            {'endpoint': str(claude_ep.pk), 'expected_revision': claude_ep.revision, 'max_output_tokens': 65_536}]})),
+            Failure.INVALID_ARGUMENTS)
+        for missing_id in (str(uuid4()), str(foreign_ep.pk)):
+            with self.assertRaises(AdminCommandError) as caught:
+                execute(admin, propose('set_model_limits', changes={'models': [
+                    {'endpoint': missing_id, 'expected_revision': 1, 'context_tokens': 65_536}]}))
+            self.assertEqual((caught.exception.code, caught.exception.wire_detail), (Failure.NOT_FOUND, None))
+        self.assertIs(self.refused(admin, propose('set_model_limits', changes={'models': [
+            {'endpoint': str(claude_ep.pk), 'expected_revision': claude_ep.revision, 'context_tokens': 65_536}]})),
+            Failure.INVALID_ARGUMENTS)
+        self.assertIs(self.refused(admin, propose('set_model_limits', changes={'models': [
+            {'endpoint': str(claude_ep.pk), 'expected_revision': 999, 'context_tokens': 200_000}]})),
+            Failure.STALE_REVISION)
+        batch = execute(admin, propose('set_model_limits', changes={'models': [
+            {'endpoint': str(claude_ep.pk), 'expected_revision': claude_ep.revision,
+             'context_tokens': 200_000, 'max_output_tokens': 4_096},
+            {'endpoint': str(ollama_ep.pk), 'expected_revision': ollama_ep.revision,
+             'context_tokens': 131_072, 'max_output_tokens': 16_384},
+        ]}))
+        self.assertIn('server’s configured maximum', batch['preview']['warning'])
+        self.assertEqual(len(batch['preview']['after']['models']), 2)
+        receipt, _ = confirm(admin, batch['proposal'])
+        self.assertEqual((receipt['state'], receipt['outcome']['publication']), ('applied', 'next_turn'))
+        self.assertEqual(len(receipt['outcome']['endpoints']), 2)
+        updated_claude = ModelEndpoint.objects.get(pk=receipt['outcome']['endpoints'][0]['endpoint'])
+        updated_ollama = ModelEndpoint.objects.get(pk=receipt['outcome']['endpoints'][1]['endpoint'])
+        self.assertEqual((updated_claude.context_tokens, updated_claude.max_output_tokens), (200_000, 4_096))
+        self.assertEqual((updated_ollama.context_tokens, updated_ollama.max_output_tokens), (131_072, 16_384))
 
 
     def test_proposals_are_rate_limited(self):

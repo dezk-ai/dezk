@@ -51,6 +51,7 @@ def model_endpoints(member, call):
     from .model_endpoint_tuning import endpoint_tuning_state, last_tuning_tests, reconcile_tuning_report
     from .model_endpoints import endpoint_summaries
     from .models import ModelKey, ModelProviderKey
+    from workspaces.model_endpoint import CONTEXT_TOKENS, OUTPUT_TOKENS, known_context_limit, known_output_limit
     organization = member.organization
     summaries = endpoint_summaries(organization)
     records = [row['record'] for row in summaries]
@@ -100,6 +101,8 @@ def model_endpoints(member, call):
             'endpoint': str(record.pk), 'key': key, 'name': record.name, 'label': record.label,
             'kind': record.kind, 'kind_label': record.get_kind_display(), 'model': record.model,
             'context_tokens': record.context_tokens, 'max_output_tokens': record.max_output_tokens,
+            'known_max_context_tokens': known_context_limit(record.model),
+            'known_max_output_tokens': known_output_limit(record.model),
             'strict_tool_rules': record.strict_tool_rules, 'check_ending': record.check_ending,
             'skill_list': record.skill_list, 'effort': record.effort, 'cache_warmup': record.cache_warmup,
             'reads_images': record.reads_images,
@@ -116,6 +119,7 @@ def model_endpoints(member, call):
     answer = {'rows': rows,
               'untuned_enabled_count': untuned_enabled,
               'groups_following_company_catalog': following[:GROUP_NAMES],
+              'platform_limits': {'context_tokens': list(CONTEXT_TOKENS), 'max_output_tokens': list(OUTPUT_TOKENS)},
               'note': ('A group that follows the company catalog uses the company default model. '
                        'groups_allowing names the groups whose own model list includes the model. '
                        'tuning_state shows whether each model is tuned for its current settings and tuning version.')}

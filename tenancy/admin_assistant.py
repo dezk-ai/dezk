@@ -115,6 +115,8 @@ To check which models need tuning, read model_endpoints and check tuning_state (
 To tune an untuned or changed enabled model, call tune_model with its endpoint identifier from model_endpoints, skipping models that are already tuned unless the administrator asks to re-tune them. It sends up to 6 short test prompts (capped at $1.00, may use provider credits) and changes nothing.
 To apply recommended ergonomic model settings, call propose_model_tuning with the endpoint identifier, expected_revision, and only the settings to change.
 To add a model, call propose_model. It supports anthropic, openai, openai_compatible (with base_url, including AWS Bedrock https://bedrock-runtime.<region>.amazonaws.com/openai/v1 or bedrock-mantle.<region>.api.aws/v1, Google Gemini, OpenRouter, DeepSeek, Qwen, Kimi, Groq, xAI, Mistral, Together, or vLLM), ollama, and llama-server. Read model_keys first; pass an existing model_key when one fits, or omit it when no matching key exists yet (the administrator can enter a new API key securely on the confirmation card or later in Admin › Models; never ask for a key in chat).
+To check or raise registered models' context_tokens or max_output_tokens, read model_endpoints (compare against known_max_context_tokens, known_max_output_tokens, and platform_limits, or look up published provider limits and cite your source; never guess a self-hosted server limit) and call propose_model_limits to change one or more models in one card.
+When asked to price or update limits of a model not yet registered, offer propose_model with its limits (and propose_model_price if pricing was asked) rather than stopping.
 To enable or disable an existing registered model, call propose_model_status with its endpoint identifier and revision from model_endpoints; confirming an enable runs a connection test first."""
 
 # Added to the instructions of a routine run, which only reads.
@@ -237,6 +239,15 @@ TOOLS = [
                            'effort': {'type': 'string', 'description': 'Empty for default.'},
                            'max_output_tokens': {'type': 'integer',
                                                  'description': '16384 only, to raise a lower thinking ceiling.'}}}}},
+    {'type': 'function', 'function': {
+        'name': 'propose_model_limits',
+        'description': 'Change context_tokens or max_output_tokens of one or more models in one card.',
+        'parameters': {'type': 'object', 'additionalProperties': False, 'required': ['models'], 'properties': {
+            'models': {'type': 'array', 'minItems': 1, 'maxItems': 50, 'items': {
+                'type': 'object', 'additionalProperties': False,
+                'required': ['endpoint', 'expected_revision'], 'properties': {
+                    'endpoint': {'type': 'string'}, 'expected_revision': _REVISION,
+                    'context_tokens': {'type': 'integer'}, 'max_output_tokens': {'type': 'integer'}}}}}}}},
     {'type': 'function', 'function': {
         'name': 'propose_model_status',
         'description': 'Enable or disable a model (enabling tests connection on confirm).',
@@ -389,7 +400,8 @@ ACTION_TOOLS = {
     Action.CREATE_ANNOUNCEMENT: 'propose_announcement', Action.EDIT_ANNOUNCEMENT: 'propose_announcement_edit',
     Action.CANCEL_ANNOUNCEMENT: 'propose_announcement_cancel', Action.END_ANNOUNCEMENT: 'propose_announcement_end',
     Action.ADD_MODEL: 'propose_model', Action.SET_MODEL_RATE: 'propose_model_price',
-    Action.APPLY_MODEL_TUNING: 'propose_model_tuning', Action.SET_MODEL_STATUS: 'propose_model_status',
+    Action.APPLY_MODEL_TUNING: 'propose_model_tuning', Action.SET_MODEL_LIMITS: 'propose_model_limits',
+    Action.SET_MODEL_STATUS: 'propose_model_status',
 }
 # Dedicated diagnostic read tools that do not use the generic list_records/inspect_record kind parameter.
 READ_TOOLS = {ReadKind.MODEL_TUNING: 'tune_model'}
@@ -634,6 +646,8 @@ def command(name, arguments):
             target, revision = values.pop('endpoint', None), _exact_revision(values)
             return call('admin.propose', action='apply_model_tuning', target=target, expected_revision=revision,
                         changes=values)
+        if name == 'propose_model_limits':
+            return call('admin.propose', action='set_model_limits', changes=values)
         if name == 'propose_model_status':
             target, revision = values.pop('endpoint', None), _exact_revision(values)
             return call('admin.propose', action='set_model_status', target=target, expected_revision=revision,

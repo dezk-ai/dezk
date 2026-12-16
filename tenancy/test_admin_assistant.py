@@ -112,6 +112,10 @@ class AdminAssistantTests(AdminAssistantFixture):
             'endpoint': '6a1f0d58-3c8e-4e36-9a45-8f3b9b1c2e10', 'expected_revision': 2, 'enabled': True})['arguments']
         self.assertEqual(status, {'action': 'set_model_status', 'target': '6a1f0d58-3c8e-4e36-9a45-8f3b9b1c2e10',
                                   'expected_revision': 2, 'changes': {'enabled': True}})
+        limits = command('propose_model_limits', {'models': [
+            {'endpoint': '6a1f0d58-3c8e-4e36-9a45-8f3b9b1c2e10', 'expected_revision': 2,
+             'context_tokens': 262144, 'max_output_tokens': 32768}]})['arguments']
+        self.assertEqual(limits['action'], 'set_model_limits')
         # docs/editions.md owner decision of 2026-11-25: the company price tool; remove leaves the model unpriced.
         price = command('propose_model_price', {'expected_revision': 0, 'model': 'gpt-6-luna', 'remove': True,
                                                 'reason': 'r'})['arguments']
