@@ -14,7 +14,8 @@ export type SkillScope = 'platform' | 'company' | 'personal';
 const SCOPE_LABELS: Record<SkillScope, string> = {platform: 'Platform skill', company: 'Company skill', personal: 'Your skill'};
 
 const MAX_SKILL_TEXT_CACHE = 32;
-const skillTextCache = new Map<string, string>();
+const SKILL_TEXT_TTL_MS = 60_000;
+const skillTextCache = new Map<string, {text: string; at: number}>();
 
 function clearSkillTextCache() {
   skillTextCache.clear();
@@ -28,10 +29,11 @@ if (typeof window !== 'undefined') {
 export async function readCatalogSkillText(scope: string, name: string) {
   const key = `${scope}:${name}`;
   const cached = skillTextCache.get(key);
-  if (cached !== undefined) {
+  const now = Date.now();
+  if (cached && now - cached.at >= 0 && now - cached.at < SKILL_TEXT_TTL_MS) {
     skillTextCache.delete(key);
     skillTextCache.set(key, cached);
-    return cached;
+    return cached.text;
   }
   const query = new URLSearchParams({scope, name});
   const response = await fetch('/skills/text.json?' + query, {credentials: 'same-origin'});
@@ -39,7 +41,7 @@ export async function readCatalogSkillText(scope: string, name: string) {
   if (typeof value?.text !== 'string') throw new Error('Skill text is unavailable.');
   const text = value.text as string;
   if (skillTextCache.has(key)) skillTextCache.delete(key);
-  skillTextCache.set(key, text);
+  skillTextCache.set(key, {text, at: Date.now()});
   while (skillTextCache.size > MAX_SKILL_TEXT_CACHE) {
     const oldest = skillTextCache.keys().next().value;
     if (oldest === undefined) break;

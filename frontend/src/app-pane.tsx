@@ -37,9 +37,11 @@ export const APP_FRAME_SANDBOX = 'allow-scripts allow-forms allow-popups allow-p
 let apps: Apps | null = null;
 let failed = false;
 let loading: Promise<boolean> | null = null;
+let generation = 0;
 const listeners = new Set<() => void>();
 
 function clearAppsStore() {
+  generation++;
   apps = null;
   failed = false;
   loading = null;
@@ -56,16 +58,21 @@ function read(url: string) {
 }
 
 function load(): Promise<boolean> {
-  loading ??= read(API)
-    .then(value => {
-      if (!value || !Array.isArray(value.active) || !Array.isArray(value.stopped)) throw new Error('shape');
-      apps = {allowed: value.allowed === true, shareAllowed: value.share_allowed === true, snapshot: value, active: value.active, paused: Array.isArray(value.paused) ? value.paused : [], stopped: value.stopped,
-        company: Array.isArray(value.company) ? value.company : [], groups: Array.isArray(value.groups) ? value.groups : []};
-      failed = false;
-      return true;
-    })
-    .catch(() => { failed = true; return false; })
-    .finally(() => { loading = null; listeners.forEach(listener => listener()); });
+  if (!loading) {
+    const gen = generation;
+    const inflight = read(API)
+      .then(value => {
+        if (!value || !Array.isArray(value.active) || !Array.isArray(value.stopped)) throw new Error('shape');
+        if (gen !== generation) return false;
+        apps = {allowed: value.allowed === true, shareAllowed: value.share_allowed === true, snapshot: value, active: value.active, paused: Array.isArray(value.paused) ? value.paused : [], stopped: value.stopped,
+          company: Array.isArray(value.company) ? value.company : [], groups: Array.isArray(value.groups) ? value.groups : []};
+        failed = false;
+        return true;
+      })
+      .catch(() => { if (gen === generation) failed = true; return false; })
+      .finally(() => { if (loading === inflight) loading = null; listeners.forEach(listener => listener()); });
+    loading = inflight;
+  }
   return loading;
 }
 

@@ -188,18 +188,30 @@ function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, p
   const mine = useSyncExternalStore(subscribePersonalSkills, knownPersonalSkills) || [];
   const personal = suppliedPersonal ?? fallbackPersonal ?? [];
   const personalFailed = suppliedPersonalFailed || (suppliedPersonal === null && fallbackPersonalFailed);
+  const botRef = useRef(bot);
+  botRef.current = bot;
   const readPersonal = () => {
-    actions.personal?.list(bot).then(items => { setFallbackPersonal(Array.isArray(items) ? items : []); setFallbackPersonalFailed(false); })
-      .catch(() => { setFallbackPersonal([]); setFallbackPersonalFailed(true); });
+    const target = bot;
+    actions.personal?.list(target).then(items => {
+      if (botRef.current !== target) return;
+      setFallbackPersonal(Array.isArray(items) ? items : []);
+      setFallbackPersonalFailed(false);
+    }).catch(() => {
+      if (botRef.current !== target) return;
+      setFallbackPersonal([]);
+      setFallbackPersonalFailed(true);
+    });
   };
   useEffect(() => {
     setFallbackPersonal(null);
     setFallbackPersonalFailed(false);
+  }, [bot]);
+  useEffect(() => {
     if (!actions.personal || suppliedPersonal !== null || suppliedPersonalFailed) return;
     // Defer fallback only when skills-controller isn't supplying personal selections (e.g. direct tests).
     const timer = setTimeout(() => { readPersonal(); }, 250);
     return () => clearTimeout(timer);
-  }, [actions, bot]);
+  }, [actions, bot, suppliedPersonal, suppliedPersonalFailed]);
   const [query, setQuery] = useState(''), [view, setView] = useState<View>('on');
   const onOnly = view === 'on';
   const [catalog, setCatalog] = useState<CatalogRow[] | null>(null), [failed, setFailed] = useState(false);
@@ -239,6 +251,8 @@ function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, p
   useEffect(() => {
     setQuery('');
     setView('on');
+    setCatalog(null);
+    setFailed(false);
     setReading(null);
   }, [conversation, bot]);
   const read = (key: string, source: string, name: string) => {
@@ -252,12 +266,12 @@ function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, p
   const toggle = (row: typeof rows[number]) => void control.run('switch:' + row.name, async () => {
     if (row.on) {
       await actions.removeFromBot(bot, row.name, row.source);
-      if (row.source === 'personal') readPersonal();
+      if (row.source === 'personal' && suppliedPersonal === null && !suppliedPersonalFailed) readPersonal();
       return `${row.name} is off for this agent.`;
     }
     if (row.source === 'personal') {
       const result = await actions.personal?.select(bot, row.name, row.description);
-      readPersonal();
+      if (suppliedPersonal === null && !suppliedPersonalFailed) readPersonal();
       return result?.refused || `${row.name} is on for this agent.`;
     }
     const result = await actions.addToBot?.(bot, row.name);

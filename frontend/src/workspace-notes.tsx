@@ -174,11 +174,12 @@ export function NotesView({bot}: {bot: string}) {
         if (oldest === undefined) break;
         notesCache.delete(oldest);
       }
-      setNote(read); setDraft(read.text);
+      setNote(read);
+      setDraft(current => (!cached || forceStatus || current === cached.text ? read.text : current));
     } catch (error) {
       if (mine !== epoch.current) return;
       if (error instanceof NotesError && error.reason === 'off') setStatus({state: 'asleep'});
-      else if (!cached) setMessage({text: error instanceof NotesError ? error.message : MESSAGES.unreachable, error: true});
+      else if (!cached || forceStatus) setMessage({text: error instanceof NotesError ? error.message : MESSAGES.unreachable, error: true});
     }
   }
   useEffect(() => {setMessage(null); void refresh(scope);}, [scope, bot]);

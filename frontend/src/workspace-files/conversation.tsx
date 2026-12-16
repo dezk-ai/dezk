@@ -53,10 +53,10 @@ export function useConversationSource() {
   useEffect(() => {
     const key = conversation ? `${conversation}:${finished}` : '';
     if (key === conversationFiles.key) return;
-    const cached = key ? convFilesCache.get(key) : undefined;
-    if (cached) {
-      convFilesCache.delete(key);
-      convFilesCache.set(key, cached);
+    const cached = conversation ? convFilesCache.get(conversation) : undefined;
+    if (cached && conversation) {
+      convFilesCache.delete(conversation);
+      convFilesCache.set(conversation, cached);
     }
     setConversation(conversation === conversationFiles.conversation
       ? (cached ? {key, files: cached} : {key})
@@ -65,8 +65,8 @@ export function useConversationSource() {
     if (!conversation || !read) return;
     read('conversation_files', {conversation}).then(value => {
       const files = checkedFiles(value);
-      if (convFilesCache.has(key)) convFilesCache.delete(key);
-      convFilesCache.set(key, files);
+      if (convFilesCache.has(conversation)) convFilesCache.delete(conversation);
+      convFilesCache.set(conversation, files);
       while (convFilesCache.size > MAX_CONV_FILES_CACHE) {
         const oldest = convFilesCache.keys().next().value;
         if (oldest === undefined) break;

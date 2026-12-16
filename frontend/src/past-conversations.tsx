@@ -42,8 +42,12 @@ export function PastConversations() {
   const renameInput = useRef<HTMLInputElement>(null);
   const renameButtons = useRef<Map<string, HTMLButtonElement>>(new Map());
   const restoreFocusTo = useRef('');
+  const loadEpoch = useRef(0);
+  const paginated = useRef(false);
   async function load(bot: string, before: number | null) {
     if (!lister) return;
+    const mine = loadEpoch.current;
+    if (before !== null) paginated.current = true;
     const cached = before === null ? pastCache.get(bot) : undefined;
     if (cached) {
       pastCache.delete(bot);
@@ -65,13 +69,17 @@ export function PastConversations() {
           pastCache.delete(oldest);
         }
       }
+      if (mine !== loadEpoch.current) return;
+      if (before === null && paginated.current) return;
       setItems(old => before === null ? page.conversations : [...old, ...page.conversations]);
       setNext(page.next_before); setState('idle');
-    } catch { if (!cached) setState('failed'); }
+    } catch { if (mine === loadEpoch.current && !cached) setState('failed'); }
   }
   useEffect(() => {
     const show = (event: Event) => {
       const detail = (event as CustomEvent<{bot: string; name: string}>).detail;
+      loadEpoch.current++;
+      paginated.current = false;
       setAgent(detail); setItems([]); setNext(null); setBusy(''); setEditing(''); setRenameError('');
       if (!dialog.current?.open) dialog.current?.showModal();
       void load(detail.bot, null);

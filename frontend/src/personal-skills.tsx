@@ -83,9 +83,10 @@ export function PersonalSkills({bot, botOwned, actions, knownSelection}: {
   useEffect(() => {if (visible) void refresh();}, [visible]);
   useEffect(() => {
     if (!visible) return;
+    if (!bot || !botOwned) { setSelected([]); return; }
     if (knownSelection && knownSelection.bot === bot) {
       if (knownSelection.items !== null) { setSelected(knownSelection.items); return; }
-      if (knownSelection.failed) { setSelected(null); return; }
+      setSelected(null);
       return;
     }
     setSelected(null);

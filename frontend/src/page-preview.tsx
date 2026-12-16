@@ -453,7 +453,15 @@ export function PagePane({id, file, bare = false}: {id: string; file?: (value: S
           setShown(entry);
         } else if (!cached) setShown('error');
       })
-      .catch(() => { if (live && !cached) setShown('error'); });
+      .catch(err => {
+        if (!live) return;
+        if (err === 401 || err === 403) {
+          pagePaneCache.delete(id);
+          setShown('missing');
+        } else if (!cached) {
+          setShown('error');
+        }
+      });
     return () => { live = false; };
   }, [id, attempt]);
   if (bare && typeof shown !== 'object') return null;

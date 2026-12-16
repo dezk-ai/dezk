@@ -78,6 +78,7 @@ export const useComputer = () => useSyncExternalStore(subscribeComputer, compute
 let token: Promise<string> | null = null;
 export function filesToken(fresh = false): Promise<string> {
   if (fresh) token = null;
+  else if (token) return token;
   else {
     const own = session?.csrf() || '';
     if (own && !session!.paused()) return Promise.resolve(own);
@@ -89,7 +90,7 @@ export function filesToken(fresh = false): Promise<string> {
   return token;
 }
 let session: ComputerSession | null = null;
-export function setComputerSession(value: ComputerSession | null) {session = value;}
+export function setComputerSession(value: ComputerSession | null) {session = value; token = null;}
 
 /* One POST to a Files status or start route. A session token that the edge refuses is authorized
  * again by the session; the own Files token takes one fresh token after a 403, as the notes did. */

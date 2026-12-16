@@ -71,6 +71,7 @@ function clearPickers() {
 if (typeof window !== 'undefined') {
   window.addEventListener('platform-signed-out', clearPickers);
   window.addEventListener('pagehide', clearPickers);
+  onAccountChange('model', () => { loadedAt.clear(); });
 }
 /** The bot list says which bot the chat shows, so the pill names that bot's model. */
 export const setCurrentBot = (bot: string | null) => currentBot.set(bot);
@@ -108,7 +109,7 @@ function watchPicker(bot: string) {
     polls.set(bot, entry);
     // An empty picker may gain choices. Keep discovery active while the document is visible.
     const age = Date.now() - (loadedAt.get(bot) ?? 0);
-    const firstMs = age < PICKER_FRESH_MS ? Math.max(1000, PICKER_FRESH_MS - age) : undefined;
+    const firstMs = age >= 0 && age < PICKER_FRESH_MS ? Math.max(1000, PICKER_FRESH_MS - age) : undefined;
     entry.stop = pollVisible(() => load(bot, () => polls.get(bot) === entry), {
       selector: null,
       intervalMs: accountInterval(REFRESH_MS),

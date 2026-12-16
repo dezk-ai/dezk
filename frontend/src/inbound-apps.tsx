@@ -141,7 +141,10 @@ export function SharedGallery({csrf, open, onOpen = openBeside}: {csrf: string; 
   const accent = useAccents();
   const builtBy = (bot: string) => bot ? <span className="muted small app-bot">Built by {names[bot] || 'a removed agent'}</span> : null;
   const appsStore = useAppsSnapshot(open);
-  const [data, setData] = useState<Snapshot | null>(() => (appsStore.snapshot as Snapshot | null));
+  const [data, setData] = useState<Snapshot | null>(() => {
+    const s = appsStore.snapshot as Snapshot | null;
+    return s && Array.isArray(s.pending) ? s : null;
+  });
   const [pages, setPages] = useState<{pages: PublishedPage[]; company: Shared[]; snapshot: unknown} | null>(null);
   const [message, setMessage] = useState<{text: string; error: boolean} | null>(null);
   const [busy, setBusy] = useState('');
@@ -151,10 +154,9 @@ export function SharedGallery({csrf, open, onOpen = openBeside}: {csrf: string; 
   const [chosen, setChosen] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (appsStore.snapshot && typeof (appsStore.snapshot as Snapshot).pending !== 'undefined'
-        && Array.isArray((appsStore.snapshot as Snapshot).pending)) {
-      setData(appsStore.snapshot as Snapshot);
-    }
+    const s = appsStore.snapshot as Snapshot | null;
+    if (s === null) { setData(null); return; }
+    if (Array.isArray(s.pending)) setData(s);
   }, [appsStore.snapshot]);
 
   useEffect(() => {
@@ -336,14 +338,17 @@ export function AppApprovalCard({request, run = false}: {request: string; run?: 
   const [error, setError] = useState('');
   const [reach, setReach] = useState(run ? 'private' : 'company');
   const autoOpened = useRef(false);
+  const hasDataRef = useRef(data !== null);
+  hasDataRef.current = data !== null;
   useEffect(() => {
     const s = appsStore.snapshot as Snapshot | null;
-    if (s && Array.isArray(s.pending)) { setData(s); setError(''); }
+    if (s === null) { setData(null); return; }
+    if (Array.isArray(s.pending)) { setData(s); setError(''); }
   }, [appsStore.snapshot]);
   useEffect(() => {
     let live = true;
     const load = () => appsStore.refresh().then(ok => {
-      if (live && !ok && !appsStore.snapshot) setError('The app request could not be loaded.');
+      if (live && !ok && !hasDataRef.current) setError('The app request could not be loaded.');
     });
     void load();
     // A request shared, declined, or stopped elsewhere is reflected when the page is seen again.
