@@ -17,6 +17,8 @@ from the room conversation; room turns and the room conversation store
 follow. These are control-plane application guards; the content service
 checks the bot's ownership again at each room turn.
 """
+import copy
+import threading
 from uuid import UUID
 
 from django.conf import settings
@@ -360,6 +362,7 @@ def available_sources(member):
 
 
 _SKILL_SOURCE_CACHE_LIMIT = 1024
+_SKILL_SOURCE_CACHE_LOCK = threading.Lock()
 # Skill revisions are content-addressed by (scope, pk, digest), so extracted helper metadata is immutable.
 _SKILL_SOURCE_CACHE: dict[tuple[str, str, str], tuple[str, list] | None] = {}
 
@@ -395,31 +398,44 @@ def skill_sources(member):
             continue
         candidates.append(('company', pk, name, digest))
 
+    resolved: dict[tuple[str, str, str], tuple[str, list] | None] = {}
     misses = {'platform': [], 'company': []}
-    for tag, pk, _name, digest in candidates:
-        if (tag, str(pk), digest) not in _SKILL_SOURCE_CACHE:
-            misses[tag].append((pk, digest))
+    with _SKILL_SOURCE_CACHE_LOCK:
+        for tag, pk, _name, digest in candidates:
+            key = (tag, str(pk), digest)
+            if key in _SKILL_SOURCE_CACHE:
+                resolved[key] = _SKILL_SOURCE_CACHE[key]
+            else:
+                misses[tag].append((pk, digest))
     for tag, model in (('platform', PlatformSkill), ('company', TenantSkillRevision)):
         if not misses[tag]:
             continue
         pks = [pk for pk, _ in misses[tag]]
         files_by_pk = dict(model.objects.filter(pk__in=pks).values_list('pk', 'files'))
+        updates = []
         for pk, digest in misses[tag]:
             key = (tag, str(pk), digest)
             text = (files_by_pk.get(pk) or {}).get('SKILL.md')
             pins = room_helpers_of(text) if isinstance(text, str) else None
             entry = (pins[1], room_views_of(text)) if pins else None
-            if len(_SKILL_SOURCE_CACHE) >= _SKILL_SOURCE_CACHE_LIMIT and key not in _SKILL_SOURCE_CACHE:
-                _SKILL_SOURCE_CACHE.pop(next(iter(_SKILL_SOURCE_CACHE)))
-            _SKILL_SOURCE_CACHE[key] = entry
+            resolved[key] = entry
+            updates.append((key, entry))
+        with _SKILL_SOURCE_CACHE_LOCK:
+            for key, entry in updates:
+                while len(_SKILL_SOURCE_CACHE) >= _SKILL_SOURCE_CACHE_LIMIT and key not in _SKILL_SOURCE_CACHE:
+                    oldest = next(iter(_SKILL_SOURCE_CACHE), None)
+                    if oldest is None:
+                        break
+                    _SKILL_SOURCE_CACHE.pop(oldest, None)
+                _SKILL_SOURCE_CACHE[key] = entry
 
     newest = {}
     for tag, pk, name, digest in candidates:
-        entry = _SKILL_SOURCE_CACHE.get((tag, str(pk), digest))
+        entry = resolved.get((tag, str(pk), digest))
         if entry is not None:
             newest[name] = entry
     # ADR 0292 amendment 2026-11-17: the room panel folds the files under the prefix and shows the views.
-    return [{'value': f'skill:{name}', 'label': f'{name} (skill helpers)', 'files': prefix, 'views': views}
+    return [{'value': f'skill:{name}', 'label': f'{name} (skill helpers)', 'files': prefix, 'views': copy.deepcopy(views)}
             for name, (prefix, views) in sorted(newest.items())]
 
 

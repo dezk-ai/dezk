@@ -489,3 +489,35 @@ class RoomTests(TestCase):
         self.finance.status = Membership.Status.ACTIVE
         self.finance.save(update_fields=['status'])
         self.assertTrue(leave_room(self.sales, room))
+
+    def test_skill_sources_cache_returns_copies_and_preserves_evicted_batch_entries(self):
+        from unittest import mock
+        from workspaces.skill_store import bundle_digest
+        from .models import PlatformSkill
+        from .rooms import _SKILL_SOURCE_CACHE, _SKILL_SOURCE_CACHE_LOCK, skill_sources
+
+        for suffix in ('a', 'b'):
+            name = f'helper-{suffix}'
+            prefix = f'h{suffix}-'
+            files = {
+                'SKILL.md': (
+                    f'---\nname: {name}\ndescription: Helper.\nmetadata:\n  dezk:\n'
+                    f'    room_helpers: {{h{suffix}.py: {"a" * 64}}}\n    room_files: {prefix}\n'
+                    f'    room_views: {{{prefix}board.html: View {suffix.upper()}}}\n---\n'
+                ),
+                f'h{suffix}.py': 'print(1)\n',
+            }
+            PlatformSkill.objects.create(
+                name=name, revision=1, description='x', identifier=f'platform:{name}',
+                source='platform', trust_level='platform', scan_verdict='safe',
+                files=files, digest=bundle_digest(files), state=PlatformSkill.State.PUBLISHED,
+                created_by=self.finance.user,
+            )
+        with _SKILL_SOURCE_CACHE_LOCK:
+            _SKILL_SOURCE_CACHE.clear()
+        with mock.patch('tenancy.rooms._SKILL_SOURCE_CACHE_LIMIT', 1):
+            first = skill_sources(self.sales)
+        self.assertEqual([item['value'] for item in first], ['skill:helper-a', 'skill:helper-b'])
+        first[0]['views'].append({'file': 'extra.html', 'title': 'Mutated'})
+        second = skill_sources(self.sales)
+        self.assertEqual([len(item['views']) for item in second], [1, 1])
