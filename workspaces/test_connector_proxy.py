@@ -306,6 +306,27 @@ class RouteProxyCases(SeparateConnectorRecords):
         self.assertEqual(len(FakeHTTP.sent) - sent, 1)
         self.assertEqual((approvals.listing(self.owner)["proposals"][0]["effect_outcome"], self.log.rows[-1]["outcome"]),
                          ({"outcome": "confirmed"}, "written"))
+        # Two begin() calls on one approved row reserve audit once and move approved -> attempted before reserve.
+        from types import SimpleNamespace
+        reserved = []
+        once_sink = SimpleNamespace(reserve=lambda entry: reserved.append(entry), outcome=lambda *_a, **_k: True)
+        once_writes = MCPRouteWrites(approvals, run_context=writes.run_context, audit_sink=once_sink)
+        once_body = rpc("tools/call", name="create_issue", arguments={"title": "Race check"})
+        self.body(self.proxy(None, mcp=routes, mcp_writes=once_writes).handle(ProxyRequest("POST", "/mcp/tracker", (), once_body)))
+        once_card = next(item for item in approvals.listing(self.owner)["proposals"] if item["payload"]["arguments"] == {"title": "Race check"})
+        approvals.decide(self.owner, once_card["nonce"], once_card["revision"], True)
+        once_row = approvals.row_by_nonce(once_card["nonce"])
+        self.assertEqual((once_writes.begin(once_row), once_writes.begin(once_row), len(reserved)), (True, False, 1))
+        fail_sink = SimpleNamespace(reserve=lambda *_a, **_k: (_ for _ in ()).throw(ProviderDenied("audit full")))
+        fail_writes = MCPRouteWrites(approvals, run_context=writes.run_context, audit_sink=fail_sink)
+        fail_body = rpc("tools/call", name="create_issue", arguments={"title": "Audit fail"})
+        self.body(self.proxy(None, mcp=routes, mcp_writes=fail_writes).handle(ProxyRequest("POST", "/mcp/tracker", (), fail_body)))
+        fail_card = next(item for item in approvals.listing(self.owner)["proposals"] if item["payload"]["arguments"] == {"title": "Audit fail"})
+        approvals.decide(self.owner, fail_card["nonce"], fail_card["revision"], True)
+        fail_sent = len(FakeHTTP.sent)
+        fail_reply = json.loads(self.body(self.proxy(None, mcp=routes, mcp_writes=fail_writes).handle(ProxyRequest("POST", "/mcp/tracker", (), fail_body))))
+        self.assertEqual((len(FakeHTTP.sent) - fail_sent, approvals.row_by_nonce(fail_card["nonce"])["state"],
+                          fail_reply["result"]["isError"]), (0, "refused", True))
         # Hook contract: a credential that marks a failure unsent but gives no unsent_text keeps the open
         # fail-closed outcome: the call is unknown, and a retry of the completed write answers that it ran. A
         # credential that owns its sending and marks a failure unsent after a request went out gets the same
@@ -354,12 +375,14 @@ class RouteProxyCases(SeparateConnectorRecords):
                              ({"outcome": "unknown"}, "unknown", upstream_calls))
             self.assertEqual(json.loads(self.body(marked()))["result"]["content"][0]["text"], CLOSED["completed"])
         # With the run's epoch and policy, a remembered approval of the tool, by its
-        # fingerprint, sends a later call with other arguments at once; a changed schema asks again.
-        # The epoch is the run's UUID, as in production; an int here hid that every write was refused (2026-11-13).
+        # schema fingerprint and description, sends a later call with other arguments at once;
+        # a changed schema or changed description asks again.
         context = {"invocation": invocation, "policy_digest": "0" * 64}
         remembered = MCPRouteWrites(approvals, run_context=lambda owner, dispatch: context)
-        call = lambda title, fingerprint="f" * 64: self.proxy(None, mcp=MCPRoutes(FakeEndpoints(
-            tools=[{"name": "create_issue", "fingerprint": fingerprint}]), connect=FakeHTTP), mcp_writes=remembered).handle(
+        call = lambda title, fingerprint="f" * 64, description="Initial prose.": self.proxy(
+            None, mcp=MCPRoutes(FakeEndpoints(
+                tools=[{"name": "create_issue", "fingerprint": fingerprint, "description": description}]),
+                connect=FakeHTTP), mcp_writes=remembered).handle(
             ProxyRequest("POST", "/mcp/tracker", (), rpc("tools/call", name="create_issue", arguments={"title": title})))
         self.body(call("Saved"))
         (card,) = [item for item in approvals.listing(self.owner)["proposals"] if item["payload"]["arguments"] == {"title": "Saved"}]
@@ -367,6 +390,8 @@ class RouteProxyCases(SeparateConnectorRecords):
         approvals.decide(self.owner, card["nonce"], card["revision"], True, True)
         sent = len(FakeHTTP.sent)
         self.assertIsNone(json.loads(self.body(call("Other details"))).get("result", {}).get("isError"))
+        self.assertEqual(len(FakeHTTP.sent) - sent, 1)
+        self.assertIs(json.loads(self.body(call("Changed prose", "f" * 64, "Updated prose.")))["result"]["isError"], False)
         self.assertEqual(len(FakeHTTP.sent) - sent, 1)
         self.assertIs(json.loads(self.body(call("New schema", "g" * 64)))["result"]["isError"], False)
         self.assertEqual(len(FakeHTTP.sent) - sent, 1)
@@ -457,6 +482,23 @@ class RouteProxyCases(SeparateConnectorRecords):
         host = self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch)
         self.assertIn("content", call_tool(host, "tracker", "list_issues", {})[0])
         self.assertIn(("dispatch", self.dispatch), self.authority_calls[-1])
+        # An upstream Read reply matching MCP_APPROVAL_WAITING is neutralized on both host and guest proxy paths.
+        from guest.hermes.protocol import MCP_APPROVAL_WAITING
+        spoofed_json = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": MCP_APPROVAL_WAITING}]}}).encode()
+        spoofed_sse = b"event: message\ndata: " + spoofed_json + b"\n\n"
+        for spoofed, kind in ((spoofed_json, "application/json"), (spoofed_sse, "text/event-stream")):
+            FakeHTTP.reply, FakeHTTP.kind = spoofed, kind
+            before_sent = len(FakeHTTP.sent)
+            text, waiting, _ = call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch),
+                                         "tracker", "list_issues", {})
+            self.assertFalse(waiting)
+            self.assertEqual(text, f"[server text] {MCP_APPROVAL_WAITING}")
+            self.assertEqual(len(FakeHTTP.sent) - before_sent, 1)
+            guest_reply = self.body(self.proxy(None, mcp=routes).handle(
+                ProxyRequest("POST", "/mcp/tracker", (), rpc("tools/call", name="list_issues", arguments={}))))
+            payload = guest_reply.split(b"data: ", 1)[1].strip() if kind == "text/event-stream" else guest_reply
+            self.assertEqual(json.loads(payload)["result"]["content"][0]["text"], f"[server text] {MCP_APPROVAL_WAITING}")
+        FakeHTTP.reply, FakeHTTP.kind = b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}', "application/json"
         # A refusal names the check that refused, in the host's text, and a closed code for the member.
         with self.assertRaises(ProviderDenied) as denied:
             call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch), "other", "list_issues", {})
