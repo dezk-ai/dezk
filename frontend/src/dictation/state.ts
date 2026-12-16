@@ -4,7 +4,7 @@ import {offerCommand} from '../chat-commands';
 import {pageCsrf} from '../client';
 import {
   primeSpeech, readAloudOffered, sendsDictation, setModeReading, setSendsDictation,
-  setWakeWordEnabled, wakePhrase,
+  setWakeWordEnabled, wakePhrase, wakeWordEnabled,
 } from '../read-aloud';
 import {terminateVadWorker} from '../vad-worker-client';
 import {type WakeEnrollSession, type WakeSession, startWakeEnrollment, wakeWordSupported} from '../voice-wake';
@@ -34,6 +34,7 @@ export const dictationState = {
   wakeAllowed: true,
   mode: false,
   wakeActive: false,
+  returnToWake: false,
   ended: '',
   ambientFloor: 0,
   lastClipFloor: 0,
@@ -167,12 +168,28 @@ export function beginWakeTraining(targetPhrase = wakePhrase()): {ok: true} | {ok
 export function voiceMode() { return dictationState.mode || dictationState.wakeActive; }
 export function wakeStandby() { return dictationState.wakeActive; }
 
+export function shouldReturnToWakeStandby(): boolean {
+  return (dictationState.returnToWake || wakeWordEnabled())
+    && dictationState.enabled && dictationState.wakeAllowed && wakeWordSupported();
+}
+
+export function returnToWakeStandby(): boolean {
+  if (!shouldReturnToWakeStandby()) return false;
+  setWakeStandby(true, '', false);
+  return dictationState.wakeActive;
+}
+
 /* Turn voice mode on or off; `why` is the notice that an automatic end shows. */
 export function setVoiceMode(on: boolean, why = '') {
   if (on && dictationState.activeEnrollSession) stopEnrollSession(false);
   if (dictationState.mode === on) return;
   dictationState.mode = on;
-  if (on && dictationState.wakeActive) dictationState.wakeActive = false;
+  if (on) {
+    dictationState.returnToWake = dictationState.wakeActive;
+    if (dictationState.wakeActive) dictationState.wakeActive = false;
+  } else {
+    dictationState.returnToWake = false;
+  }
   dictationState.ended = on ? '' : why;
   if (!on) { dictationState.ambientFloor = 0; dictationState.lastClipFloor = 0; }
   if (!dictationState.mode && !dictationState.wakeActive) closeVoiceCue();
@@ -188,12 +205,18 @@ export function setWakeStandby(on: boolean, why = '', persist = false) {
     setWakeWordEnabled(on);
     if (on && !sendsDictation()) setSendsDictation(true);
   }
+  if (!on) dictationState.returnToWake = false;
   if (dictationState.wakeActive === on) {
     if (!on && why) { dictationState.ended = why; notify(); }
     return;
   }
   dictationState.wakeActive = on;
-  if (on && dictationState.mode) dictationState.mode = false;
+  if (on && dictationState.mode) {
+    dictationState.mode = false;
+    dictationState.returnToWake = false;
+    dictationState.ambientFloor = 0;
+    dictationState.lastClipFloor = 0;
+  }
   dictationState.ended = on ? '' : why;
   if (on) { primeSpeech(); primeVoiceCue(); }
   else if (!dictationState.mode) closeVoiceCue();
@@ -207,6 +230,7 @@ export function setDictation(on: boolean | undefined) {
   dictationState.enabled = !!on;
   updateVoiceCommand();
   if (!dictationState.enabled) {
+    dictationState.returnToWake = false;
     if (dictationState.activeEnrollSession) stopEnrollSession(false);
     setVoiceMode(false);
     if (dictationState.wakeActive) setWakeStandby(false, 'Wake-word standby is off: dictation was turned off for your company.');
@@ -220,6 +244,7 @@ export function setWakeWordPolicy(on: boolean | undefined) {
   if (dictationState.wakeAllowed === next) return;
   dictationState.wakeAllowed = next;
   if (!dictationState.wakeAllowed) {
+    dictationState.returnToWake = false;
     if (dictationState.activeEnrollSession) stopEnrollSession(false, 'Wake-word training stopped: disabled by your company.');
     if (dictationState.wakeActive) {
       setWakeStandby(false, 'Wake-word standby is off: disabled by your company.');

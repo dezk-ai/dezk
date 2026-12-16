@@ -20,7 +20,7 @@ export type WorkerOut =
   | {type: 'ready'; neural: boolean}
   | {type: 'prob'; p: number; rms: number; neural: boolean; sessionId?: number; seq?: number}
   | {type: 'wav'; buffer: ArrayBuffer; seconds: number; sessionId?: number}
-  | {type: 'wake-ready'; ok: boolean; owwReady?: boolean; heyDezkReady?: boolean; asrReady?: boolean}
+  | {type: 'wake-ready'; sessionId?: number; ok: boolean; owwReady?: boolean; heyDezkReady?: boolean; asrReady?: boolean}
   | {type: 'wake-spot'; sessionId?: number; seq: number; score: number; source: 'hey_dezk' | 'custom'}
   | {type: 'wake-enroll-result'; sessionId?: number; requestId?: number; ok: boolean; template?: number[]; reason?: string}
   | {type: 'wake-result'; sessionId?: number; requestId?: number; text: string; startSeq?: number; checkedEndSeq?: number; aborted?: boolean; error?: string}
@@ -161,6 +161,7 @@ export function ensureWakeModelLoaded(): Promise<boolean> {
       wakeLoadTimer = window.setTimeout(() => settleWakeLoad(false), WAKE_MODEL_LOAD_TIMEOUT_MS);
       handle.worker.postMessage({
         type: 'wake-init',
+        sessionId: 0,
         baseUrl: vadDirUrl(),
         fileHashes: vadFileHashes(),
         needOww: false,
@@ -250,10 +251,11 @@ export function ensureVadWorker(preload?: WakePreloadSpec): WorkerHandle | null 
         return;
       }
       if (msg.type === 'wake-ready') {
-        handle.wakeReady = msg.ok;
         handle.owwReady = msg.owwReady === true;
         handle.heyDezkReady = msg.heyDezkReady === true;
         handle.asrReady = msg.asrReady ?? msg.ok;
+        if (msg.sessionId !== 0) handle.wakeReady = msg.ok;
+        else if (msg.ok) handle.wakeReady = true;
         if (sharedWorker === handle && resolveWakeLoad && (handle.asrReady || !msg.ok)) {
           settleWakeLoad(handle.asrReady);
         }

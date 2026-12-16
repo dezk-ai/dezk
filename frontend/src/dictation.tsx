@@ -15,7 +15,7 @@ import {useEffect, useRef, useState} from 'react';
 import {
   autoRead, holdReading, onReplyRead, readAloudOffered, replayLastReply, sendDelaySeconds, sendsDictation,
   setAutoRead, setModeReading, speakWakeGreeting, stopReading, useInterruptsReading, useSendsDictation,
-  useVoiceReadState, useWakePhrase, wakePhrase, wakeWordEnabled,
+  useVoiceReadState, useWakePhrase, useWakeWordEnabled, wakePhrase,
 } from './read-aloud';
 import {teardownAecOutput} from './voice-aec';
 import {terminateVadWorker} from './vad-worker-client';
@@ -26,7 +26,8 @@ import {useBargeMonitor, useDictationShortcuts, useMicRefs, useWakeMonitor} from
 import {startRecordingSession} from './dictation/recording';
 import {
   MAX_NOISE_FLOOR, MAX_SECONDS, commandShaped, dictationState, dictationSupported,
-  notify, setVoiceMode, setWakeStandby, transcribe, useDictationStore, voiceModeSupported,
+  notify, returnToWakeStandby, setVoiceMode, setWakeStandby, shouldReturnToWakeStandby,
+  transcribe, useDictationStore, voiceModeSupported,
 } from './dictation/state';
 import {DictationStatusBar} from './dictation/status';
 import {isAmbientNoiseTranscript, isVoiceBackchannel, matchVoiceCommand} from './dictation/voice-commands';
@@ -67,8 +68,10 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   const refs = useMicRefs(draft, text, {onSend, disabled, turnRunning, onInterrupt, onWarmup});
 
   const sends = useSendsDictation(), interrupt = useInterruptsReading();
-  const voiceRead = useVoiceReadState(), activePhrase = useWakePhrase();
+  const voiceRead = useVoiceReadState(), activePhrase = useWakePhrase(), wakeEnabled = useWakeWordEnabled();
   const available = dictationState.enabled && dictationSupported();
+  const wakeOffered = available && dictationState.wakeAllowed && wakeWordSupported();
+  const wakeOn = dictationState.wakeActive || (dictationState.mode && (dictationState.returnToWake || wakeEnabled));
   const cancelWakeRef = useRef<(terminate?: boolean) => void>(() => {});
   const prevActiveRef = useRef(false);
   useEffect(() => {
@@ -128,15 +131,13 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     const command = matchVoiceCommand(transcript, {
       turnRunning: refs.latest.current.turnRunning,
       wakePhrase: wakePhrase(),
-      canReturnStandby: dictationState.mode && !refs.latest.current.turnRunning && wakeWordEnabled()
-        && dictationState.wakeAllowed && wakeWordSupported(),
+      canReturnStandby: dictationState.mode && !refs.latest.current.turnRunning && shouldReturnToWakeStandby(),
     });
     if (!command) return false;
     stopWaiting();
     if (command === 'return-standby') {
       stopReading(false);
-      setVoiceMode(false);
-      setWakeStandby(true, '', false);
+      returnToWakeStandby();
       setState({phase: 'idle'});
       return true;
     }
@@ -298,7 +299,8 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   useEffect(() => () => clearInterval(refs.waiting.current), []);
   useEffect(() => {
     if (refs.listening.current || refs.barge.current?.isCapturing() || refs.wake.current?.isCapturing()) refs.drop.current = true;
-    stop(); stopWaiting(); stopReading(); setVoiceMode(false);
+    stop(); stopWaiting(); stopReading();
+    if (!(dictationState.mode && returnToWakeStandby())) setVoiceMode(false);
     setState(current => current.phase === 'notice' ? {phase: 'idle'} : current);
   }, [draft]);
   useEffect(() => () => {
@@ -326,14 +328,35 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
   if (!available && !voiceRead.speaking) return null;
   const recording = state.phase === 'recording', handsFree = dictationState.mode || dictationState.wakeActive;
   return <>
-    {available && <button type="button" id="dictate" className={'icon promptbar-btn composer-mic' + (recording ? ' recording' : '') + (handsFree ? ' voice-on' : '')}
-      aria-pressed={recording} aria-label={recording ? 'Recording. Click to stop' : 'Start dictation'}
-      title={recording ? 'Click to stop dictating.' : 'Click to dictate, or hold Space. The text goes into the message box for you to check.'}
-      disabled={disabled || state.phase === 'sending'}
-      onClick={() => { if (recording || refs.held.current) stop(); else void start(); }}>
-      {recording
-        ? <span className="promptbar-eq" aria-hidden="true"><span/><span/><span/></span>
-        : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>}</button>}
+    {available && <span className="composer-voice-controls">
+      {wakeOffered && <button type="button" id="wake-toggle"
+        className={'icon promptbar-btn composer-wake' + (wakeOn ? ' wake-on' : '')}
+        aria-pressed={wakeOn}
+        aria-label="Wake word"
+        title={wakeOn ? `Wake word "${activePhrase}" is on. Click to turn off.` : `Turn on wake word ("${activePhrase}").`}
+        disabled={disabled || state.phase === 'sending' || Boolean(dictationState.activeEnrollSession)}
+        onClick={() => {
+          if (wakeOn) {
+            if (dictationState.mode) setVoiceMode(false);
+            setWakeStandby(false, '', true);
+          } else {
+            setWakeStandby(true, '', true);
+          }
+        }}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+          <circle cx="12" cy="12" r="2"/>
+          <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/>
+        </svg>
+      </button>}
+      <button type="button" id="dictate" className={'icon promptbar-btn composer-mic' + (recording ? ' recording' : '') + (handsFree ? ' voice-on' : '')}
+        aria-pressed={recording} aria-label={recording ? 'Recording. Click to stop' : 'Start dictation'}
+        title={recording ? 'Click to stop dictating.' : 'Click to dictate, or hold Space. The text goes into the message box for you to check.'}
+        disabled={disabled || state.phase === 'sending'}
+        onClick={() => { if (recording || refs.held.current) stop(); else void start(); }}>
+        {recording
+          ? <span className="promptbar-eq" aria-hidden="true"><span/><span/><span/></span>
+          : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>}</button>
+    </span>}
     <DictationStatusBar state={state} listening={refs.listening.current} handsFree={handsFree}
       voiceRead={voiceRead} interrupt={interrupt} turnRunning={turnRunning}
       wakeLoading={wakeLoading} wakeStage={wakeStage} wakeProgress={wakeProgress} wakeSuspended={wakeSuspended} activePhrase={activePhrase}

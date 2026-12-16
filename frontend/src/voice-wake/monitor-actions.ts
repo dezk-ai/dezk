@@ -120,7 +120,7 @@ function syncWakeConfigFor(
       state.wakeReady = false;
       armWakeLoad(state.activeWorker, 'Wake-word standby timed out loading local speech recognition.', true);
       state.activeWorker.worker.postMessage({
-        type: 'wake-init', baseUrl: vadDirUrl(), fileHashes: vadFileHashes(), activate: true,
+        type: 'wake-init', sessionId: state.sessionId, baseUrl: vadDirUrl(), fileHashes: vadFileHashes(), activate: true,
         needOww: false, needHeyDezk: false, needAsr: true,
       });
       return false;

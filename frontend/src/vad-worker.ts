@@ -50,7 +50,9 @@ async function initWakeModels(
   activate = false,
   optsIn: {needOww?: boolean; needHeyDezk?: boolean; needAsr?: boolean} = {},
   fileHashes?: Record<string, string>,
+  sessionId?: number,
 ): Promise<void> {
+  const sessionTag = sessionId !== undefined ? {sessionId} : {};
   const wantOww = optsIn.needOww !== false;
   const wantHeyDezk = wantOww && optsIn.needHeyDezk !== false;
   const wantAsr = optsIn.needAsr !== false;
@@ -59,7 +61,7 @@ async function initWakeModels(
   const hasHeyDezk = Boolean(hasOww && oww.heyDezk);
   if ((!wantOww || hasOww) && (!wantHeyDezk || hasHeyDezk) && (!wantAsr || hasAsr)) {
     if (activate) buffers.wakeStandby = true;
-    self.postMessage({type: 'wake-ready', ok: true, owwReady: hasOww, heyDezkReady: hasHeyDezk, asrReady: hasAsr});
+    self.postMessage({type: 'wake-ready', ...sessionTag, ok: true, owwReady: hasOww, heyDezkReady: hasHeyDezk, asrReady: hasAsr});
     return;
   }
   const controller = new AbortController();
@@ -89,9 +91,12 @@ async function initWakeModels(
     const asrReady = isMoonshineReady(moonshine);
     const ok = (wantOww && owwReady) || (wantAsr && asrReady);
     if (ok && activate) buffers.wakeStandby = true;
-    self.postMessage({type: 'wake-ready', ok, owwReady, heyDezkReady, asrReady});
+    self.postMessage({type: 'wake-ready', ...sessionTag, ok, owwReady, heyDezkReady, asrReady});
   } catch {
-    self.postMessage({type: 'wake-ready', ok: false, owwReady: false, heyDezkReady: false, asrReady: false});
+    const owwReady = Boolean(oww.mel && oww.emb);
+    const heyDezkReady = Boolean(owwReady && oww.heyDezk);
+    const asrReady = isMoonshineReady(moonshine);
+    self.postMessage({type: 'wake-ready', ...sessionTag, ok: false, owwReady, heyDezkReady, asrReady});
   } finally {
     assetLoader.resetProgress();
   }
@@ -294,7 +299,7 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
     case 'wake-init': {
       const activate = message.activate === true;
       const initOpts = {needOww: message.needOww, needHeyDezk: message.needHeyDezk, needAsr: message.needAsr};
-      queue = queue.then(() => initWakeModels(message.baseUrl, activate, initOpts, message.fileHashes));
+      queue = queue.then(() => initWakeModels(message.baseUrl, activate, initOpts, message.fileHashes, message.sessionId));
       return;
     }
     case 'wake-mode':

@@ -205,6 +205,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
     state.asrFallbackRequested = needAsr;
     workerHandle.worker.postMessage({
       type: 'wake-init',
+      sessionId: state.sessionId,
       baseUrl: vadDirUrl(),
       fileHashes: vadFileHashes(),
       activate: true,
