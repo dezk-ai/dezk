@@ -26,7 +26,30 @@
 /scripts/upgrade_steps.py @dezk-ai/maintainers
 /scripts/release_bundle.py @dezk-ai/maintainers
 /guest/ @dezk-ai/maintainers
-# ADR 0311 section 4: decision records, tenancy and migrations keep a maintainer review.
+# ADR 0311 section 4 (narrowed 2026-12-10, aligned with .gitlab/CODEOWNERS):
+# decision records, the tenancy authorization core and migrations keep a maintainer review.
 /docs/adr/ @dezk-ai/maintainers
-/tenancy/ @dezk-ai/maintainers
+/tenancy/roles.py @dezk-ai/maintainers
+/tenancy/role_authoring.py @dezk-ai/maintainers
+/tenancy/models/ @dezk-ai/maintainers
+/tenancy/authority_write_hooks.py @dezk-ai/maintainers
+/tenancy/policy.py @dezk-ai/maintainers
+/tenancy/policy_sources.py @dezk-ai/maintainers
+/tenancy/managed_policy.py @dezk-ai/maintainers
+/tenancy/sign_in*.py @dezk-ai/maintainers
+/tenancy/password_*.py @dezk-ai/maintainers
+/tenancy/session_*.py @dezk-ai/maintainers
+/tenancy/recent_sign_in.py @dezk-ai/maintainers
+/tenancy/csrf_views.py @dezk-ai/maintainers
+/tenancy/invitations.py @dezk-ai/maintainers
+/tenancy/enrollment.py @dezk-ai/maintainers
+/tenancy/first_administrator.py @dezk-ai/maintainers
+/tenancy/admin_command_service.py @dezk-ai/maintainers
+/tenancy/admin_commands.py @dezk-ai/maintainers
+/tenancy/audit_sink.py @dezk-ai/maintainers
+/tenancy/operator_actions.py @dezk-ai/maintainers
+/tenancy/connector_grants.py @dezk-ai/maintainers
+/tenancy/model_provider_keys.py @dezk-ai/maintainers
+/tenancy/member_deletion.py @dezk-ai/maintainers
+/tenancy/record_purges.py @dezk-ai/maintainers
 **/migrations/ @dezk-ai/maintainers
