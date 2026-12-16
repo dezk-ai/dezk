@@ -246,7 +246,8 @@ TOOLS = [
             'models': {'type': 'array', 'minItems': 1, 'maxItems': 50, 'items': {
                 'type': 'object', 'additionalProperties': False,
                 'required': ['endpoint', 'expected_revision'], 'properties': {
-                    'endpoint': {'type': 'string'}, 'expected_revision': _REVISION,
+                    'endpoint': {'type': 'string'},
+                    'expected_revision': {'type': 'integer', 'description': 'From model_endpoints read.'},
                     'context_tokens': {'type': 'integer'}, 'max_output_tokens': {'type': 'integer'}}}}}}}},
     {'type': 'function', 'function': {
         'name': 'propose_model_status',

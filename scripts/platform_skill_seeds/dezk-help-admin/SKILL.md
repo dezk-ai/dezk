@@ -92,7 +92,7 @@ The Admin assistant can read settings and prepare changes only within the person
 Use its reads for current values; this guide is not live company data.
 A proposal changes nothing until its card is confirmed.
 It can prepare adding a remote MCP server and discovering its tools.
-It can propose a new model with its token limits, or change `context_tokens` and `max_output_tokens` on registered models through `propose_model_limits` (Confirm only).
+It can propose a new model with its token limits, which stays off until tested in Admin › Models, or change `context_tokens` and `max_output_tokens` on registered models through `propose_model_limits` (Confirm only).
 It compares registered limits with `known_max_context_tokens`, `known_max_output_tokens`, and `platform_limits`, and cites web sources for provider limits instead of guessing self-hosted limits.
 It checks `tuning_state`, runs `tune_model` (max $1.00) on untuned models, and uses `propose_model_tuning`.
 If `propose_model_price` is offered, it can propose a company price (Confirm only).

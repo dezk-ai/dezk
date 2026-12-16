@@ -522,6 +522,9 @@ class AdminCommandServiceTests(ServiceFixture):
                                                   changes={'strict_tool_rules': False})),
                       Failure.INVALID_ARGUMENTS)
         # #1548: set_model_limits checks known provider caps, cross-tenant hiding, self-hosted warnings, and batch confirm.
+        from .model_access import save as save_model_access
+        from .model_endpoints import record_test
+        from .model_selection import current_model_selection, select_model
         claude_ep = register_model_endpoint(
             Membership.objects.get(pk=self.admin.pk), label='haiku-3', kind='openai',
             base_url='https://off.example.test', model='claude-3-haiku-20240307',
@@ -529,7 +532,12 @@ class AdminCommandServiceTests(ServiceFixture):
         ollama_ep = register_model_endpoint(
             Membership.objects.get(pk=self.admin.pk), label='local-ollama', kind='ollama',
             base_url='http://10.0.0.5:11434', model='custom-model',
-            context_tokens=32_768, max_output_tokens=4_096, enabled=False)
+            context_tokens=32_768, max_output_tokens=4_096, enabled=True)
+        record_test(Membership.objects.get(pk=self.admin.pk), ollama_ep, {
+            'outcome': 'reachable', 'server_version': '0.6.0', 'model_digest': 'sha256:ollama-1', 'model_path': '',
+        })
+        select_model(Membership.objects.get(pk=self.admin.pk),
+                     transport=ModelSelection.Transport.ENDPOINT, endpoint=ollama_ep.pk)
         self.assertIs(self.refused(admin, propose('set_model_limits', changes={'models': [
             {'endpoint': str(claude_ep.pk), 'expected_revision': claude_ep.revision, 'max_output_tokens': 8192}]})),
             Failure.INVALID_ARGUMENTS)
@@ -565,6 +573,17 @@ class AdminCommandServiceTests(ServiceFixture):
         updated_ollama = ModelEndpoint.objects.get(pk=receipt['outcome']['endpoints'][1]['endpoint'])
         self.assertEqual((updated_claude.context_tokens, updated_claude.max_output_tokens), (200_000, 4_096))
         self.assertEqual((updated_ollama.context_tokens, updated_ollama.max_output_tokens), (131_072, 16_384))
+        self.assertTrue(updated_ollama.tests.filter(outcome='reachable').exists())
+        self.assertEqual(current_model_selection(Organization.objects.get(pk=self.company.pk)).endpoint_id,
+                         updated_ollama.pk)
+        restricted = execute(admin, propose('set_model_limits', changes={'models': [
+            {'endpoint': str(updated_claude.pk), 'expected_revision': updated_claude.revision,
+             'max_output_tokens': 2_048}]}))
+        security = self.member('limits-security', Membership.Role.SECURITY_ADMIN)
+        save_model_access(Membership.objects.get(pk=security.pk), expected_revision=None,
+                          allowed_models=[], allowed_origins=None)
+        refused_receipt, _ = confirm(admin, restricted['proposal'])
+        self.assertEqual((refused_receipt['state'], refused_receipt['outcome']['failure']), ('refused', 'not_permitted'))
 
 
     def test_proposals_are_rate_limited(self):

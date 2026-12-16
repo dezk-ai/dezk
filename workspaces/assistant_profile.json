@@ -391,7 +391,7 @@
            "type": "string"
           },
           "expected_revision": {
-           "description": "From read; 0 if none.",
+           "description": "From model_endpoints read.",
            "type": "integer"
           },
           "max_output_tokens": {

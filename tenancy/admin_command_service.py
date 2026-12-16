@@ -1475,6 +1475,7 @@ def _apply(member, proposal, now, login=None):
         revised = apply_tuned_settings(member, record, revision=arguments['expected_revision'], changes=changes)
         return {'saved_revision': revised.revision, 'endpoint': str(revised.pk), 'publication': 'next_turn'}, []
     if action is Action.SET_MODEL_LIMITS:
+        from .model_access import allowed
         from .model_endpoints import carry_selections, is_current, record_test, revise_model_endpoint
         from .models import ModelEndpoint
         updated = []
@@ -1484,6 +1485,8 @@ def _apply(member, proposal, now, login=None):
             ).first()
             if record is None or not is_current(record) or record.revision != item['expected_revision']:
                 raise ValidationError('This model changed before confirmation.')
+            if not allowed(member.organization, f'endpoint:{record.pk}', endpoint=record):
+                raise ValidationError('Company security restrictions do not permit editing this model.')
             new_context = item.get('context_tokens', record.context_tokens)
             new_output = item.get('max_output_tokens', record.max_output_tokens)
             if new_context == record.context_tokens and new_output == record.max_output_tokens:
