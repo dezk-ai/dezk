@@ -3584,14 +3584,12 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(status).toContainText('Wake-word standby is off: Dezk went to the background.');
   await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
   expect(await page.evaluate(() => (window as any).opened - (window as any).tracksStopped)).toBe(0);
-  await page.evaluate(() => { (window as any).hiddenPage = false; });
+  await page.evaluate(() => { (window as any).hiddenPage = false; document.dispatchEvent(new Event('visibilitychange')); });
+  await expect(status).toContainText('Listening for "Hey Dezk"');
   // 4b) With wake word enabled, hitting the /voice idle timeout or switching chats returns to wake-word standby,
   // and the composer wake button toggles wake-word standby on and off cleanly.
   const wakeBtn = page.locator('#wake-toggle');
   await expect(wakeBtn).toBeVisible();
-  await expect(wakeBtn).toHaveAttribute('aria-pressed', 'false');
-  await wakeBtn.click();
-  await expect(status).toContainText('Listening for "Hey Dezk"');
   await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
   await wakeBtn.click();
   await expect(wakeBtn).toHaveAttribute('aria-pressed', 'false');
@@ -3639,6 +3637,25 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
   await expect(status).toContainText('Listening · pause when you are done');
   await page.evaluate(() => { (window as any).composer.showDraft(''); });
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
+  // Returning from a hidden tab after wake-invoked voice mode stops mic/worker while hidden and resumes wake standby on return.
+  const spokenBeforeHide = await page.evaluate(() => (window as any).spoken.length);
+  await page.evaluate(() => {
+    (window as any).vadWorker.onmessage({data: {type: 'wake-spot', seq: 70, score: 0.99, source: 'hey_dezk'}});
+  });
+  await page.clock.runFor(1600);
+  await expect.poll(() => page.evaluate(before => {
+    const w = window as any;
+    return w.spoken.length > before ? w.spoken.at(-1) : null;
+  }, spokenBeforeHide)).toBe('How can I help you today?');
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await expect(status).toContainText('Listening · pause when you are done');
+  await page.evaluate(() => { (window as any).vadMessages = []; (window as any).hiddenPage = true; document.dispatchEvent(new Event('visibilitychange')); });
+  await expect(status).toContainText('Voice mode is off: Dezk went to the background.');
+  await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
+  expect(await page.evaluate(() => (window as any).opened - (window as any).tracksStopped)).toBe(0);
+  await page.evaluate(() => { (window as any).hiddenPage = false; document.dispatchEvent(new Event('visibilitychange')); });
   await expect(status).toContainText('Listening for "Hey Dezk"');
   await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
   // 5) Company wake-word policy off refuses activation and stops active standby immediately.
