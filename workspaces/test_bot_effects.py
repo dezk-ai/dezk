@@ -3423,6 +3423,10 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         steered_tail = self.model.agent_round(grant, 2)
         self.assertEqual(steered_tail['steering'],
                          [{'sequence': 0, 'text': 'Focus on PostgreSQL.', 'spoken': True}])
+        live_page = self.user('history_page', conversation=self.context['conversation'], before=None, limit=10)
+        self.assertEqual(live_page['turns'][0]['outcome'], 'incomplete')
+        self.assertEqual(live_page['turns'][0]['steering'],
+                         [{'sequence': 0, 'text': 'Focus on PostgreSQL.', 'spoken': True}])
 
         for request in (
             {'action': 'agent.round', 'run': self.claim['slot']},

@@ -672,11 +672,13 @@ class HistoryAndSearchMixin:
         marks = {row[0] for row in self.records.execute(
             Op.HISTORY_TURN_READ_SELECT,
             (subject, conversation, message))} if prior else set()
+        # Mid-turn steering notes belong to running (incomplete), canceled, and round-limit turns too,
+        # so read them before `_apply_turn_marks` clears finished-answer marks.
+        if 'steer' in marks:
+            turn['steering'] = self.steering_notes(subject, conversation, message, cipher=cipher)
         chunks, marks = _apply_turn_marks(
             self, cipher, subject, conversation, message, turn, chunks, stored, marks,
             include_details=include_details)
-        if 'steer' in marks:
-            turn['steering'] = self.steering_notes(subject, conversation, message, cipher=cipher)
         if include_details:
             _populate_turn_details(
                 self, cipher, subject, conversation, message, turn, chunks, marks,
