@@ -32,9 +32,11 @@ def _bot(value):
     return value
 
 
-def _endpoint_models(organization, keys):
+def _endpoint_models(organization, keys, records_by_key=None):
     """The model each `endpoint:` key names, in one query; a key
     that names no endpoint of this company is left out."""
+    if records_by_key is not None:
+        return {key: records_by_key[key].model for key in keys if key in records_by_key}
     ids = {}
     for key in keys:
         if key.startswith('endpoint:'):
@@ -55,12 +57,15 @@ def estimated_rates(own, model):
     return estimated(own, model)
 
 
-def company_tiers(organization, own):
+def company_tiers(organization, own, enabled_records=None):
     """{model name: cost tier} across the company's enabled registered
     models, each at the rate the company pays with its own prices `own`."""
     from workspaces.model_prices import cost_tiers
-    from .revisions import newest
-    names = set(newest(organization.model_endpoints, 'label').filter(removed=False, enabled=True).values_list('model', flat=True))
+    if enabled_records is None:
+        from .revisions import newest
+        names = set(newest(organization.model_endpoints, 'label').filter(removed=False, enabled=True).values_list('model', flat=True))
+    else:
+        names = {record.model for record in enabled_records}
     return cost_tiers({name: estimated_rates(own, name) for name in names})
 
 
@@ -70,6 +75,7 @@ def snapshot(member, bot):
     # docs/editions.md: an extension adds the entries of its own model features at their places
     # (tenancy.bootstrap_view.extended); the open edition has none.
     from .bootstrap_view import extended
+    from .revisions import newest
     empty = {'bot': bot, 'choices': [], 'current': '', 'current_label': '', 'current_model': '',
              'default': '', 'choice': '', 'choice_dropped': False,
              'effort': '', 'efforts': [], 'effort_default': '', 'effort_dropped': False}
@@ -84,15 +90,29 @@ def snapshot(member, bot):
     names = {choice['key']: choice.get('name', choice['label']) for choice in available}
     from .company_prices import prices
     own = prices(member.organization)
-    tiers = company_tiers(member.organization, own)
-    picked = bot_model(member, bot, effective)
+    # Single read of (model_key, effort) and shared enabled ModelEndpoint rows across tiers, efforts, and models.
+    saved = BotModelChoice.objects.filter(membership=member, bot=bot).values_list('model_key', 'effort').first()
+    picked = bot_model(member, bot, effective, stored=(saved[0] if saved else None))
     current = picked['key'] or ''
-    models = _endpoint_models(member.organization, [*effective['choosable'], current])
+    enabled_records = list(newest(member.organization.model_endpoints, 'label').filter(removed=False, enabled=True))
+    by_key = {f'endpoint:{record.pk}': record for record in enabled_records}
+    missing_ids = []
+    for key in [*effective['choosable'], current]:
+        if key.startswith('endpoint:') and key not in by_key:
+            try:
+                missing_ids.append(UUID(key.removeprefix('endpoint:')))
+            except ValueError:
+                continue
+    if missing_ids:
+        for record in ModelEndpoint.objects.filter(pk__in=missing_ids, organization=member.organization):
+            by_key[f'endpoint:{record.pk}'] = record
+    tiers = company_tiers(member.organization, own, enabled_records)
+    models = _endpoint_models(member.organization, [*effective['choosable'], current], by_key)
     def model_id(key):
         return models.get(key, '')
 
     # Whether a member can choose an effort on each model, so the list shows it before a trial.
-    efforts = _effort_counts(member.organization, effective['choosable'])
+    efforts = _effort_counts(member.organization, effective['choosable'], by_key)
     choices = []
     for key in effective['choosable']:
         rates = estimated_rates(own, models.get(key, ''))
@@ -105,11 +125,15 @@ def snapshot(member, bot):
     label = names.get(current) or models.get(current) or current
     # ADR 0200: with no company model, the composer says so in plain words.
     from .model_selection import no_model_text
+    current_record = by_key.get(current)
+    if current_record is not None and not current_record.enabled:
+        current_record = None
     payload = {
         'bot': bot, 'choices': choices, 'current': picked['key'] or '', 'current_label': label,
         'current_model': model_id(current), 'current_tier': tiers.get(models.get(current, ''), ''),
         'default': effective['key'] or '', 'no_model': '' if current else no_model_text(),
-        'choice': picked['choice'], 'choice_dropped': picked['choice_dropped'], **_effort(member, bot, current)}
+        'choice': picked['choice'], 'choice_dropped': picked['choice_dropped'],
+        **_effort(member, bot, current, record=current_record, stored_effort=(saved[1] if saved else '') or '')}
     return extended('bot_model', payload, {'organization': member.organization, 'payload': payload})
 
 
@@ -122,9 +146,12 @@ def _record(organization, key):
     return ModelEndpoint.objects.filter(pk=pk, organization=organization, enabled=True).first() if pk else None
 
 
-def _effort_counts(organization, keys):
+def _effort_counts(organization, keys, records_by_key=None):
     """The number of effort levels of each `endpoint:` key, from one read of the endpoints."""
     from .model_endpoints import effort_choices
+    if records_by_key is not None:
+        return {key: len(effort_choices(records_by_key[key]))
+                for key in keys if key in records_by_key and records_by_key[key].enabled}
     ids = {}
     for key in keys:
         try:
@@ -135,15 +162,18 @@ def _effort_counts(organization, keys):
     return {ids[record.pk]: len(effort_choices(record)) for record in records}
 
 
-def _effort(member, bot, key):
+_EFFORT_UNSET = object()
+
+
+def _effort(member, bot, key, *, record=_EFFORT_UNSET, stored_effort=_EFFORT_UNSET):
     """The bot's own effort, the levels its current model accepts, and the
     model's own setting. A saved level the model does not accept is reported as dropped."""
     from .model_endpoints import default_effort, effort_choices
-    record = _record(member.organization, key)
-    levels = list(effort_choices(record)) if record is not None else []
-    stored = BotModelChoice.objects.filter(membership=member, bot=bot).values_list('effort', flat=True).first() or ''
+    resolved = _record(member.organization, key) if record is _EFFORT_UNSET else record
+    levels = list(effort_choices(resolved)) if resolved is not None else []
+    stored = (BotModelChoice.objects.filter(membership=member, bot=bot).values_list('effort', flat=True).first() or '') if stored_effort is _EFFORT_UNSET else stored_effort
     return {'effort': stored if stored in levels else '', 'efforts': levels,
-            'effort_default': default_effort(record) if record is not None else '',
+            'effort_default': default_effort(resolved) if resolved is not None else '',
             'effort_dropped': bool(stored) and stored not in levels}
 
 

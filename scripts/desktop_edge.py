@@ -349,6 +349,8 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
             raise web.HTTPNotFound()
         body = await bounded_body(request, routes.upload_limits)
         allowed = ('Content-Type', 'Cookie', 'Origin', 'Referer', 'X-CSRFToken', 'Accept')
+        if request.method in ('GET', 'HEAD'):
+            allowed += ('If-None-Match', 'If-Modified-Since')
         # A route of the part may read more request headers; no other path gets them.
         allowed += routes.headers.get(request.path, ())
         if request.path == ANNOUNCEMENT_FEED_PATH:
@@ -393,7 +395,8 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
             request[HANDLED] = upstream.headers.get('X-Dezk-Error-Handler') == '1'
             outgoing = CIMultiDict()
             for key, value in upstream.headers.items():
-                if key.lower() in ('content-type', 'set-cookie', 'location', 'cache-control', 'retry-after', 'vary', 'x-frame-options',
+                if key.lower() in ('content-type', 'set-cookie', 'location', 'cache-control', 'retry-after', 'vary',
+                                   'etag', 'last-modified', 'x-frame-options',
                                    'content-security-policy', 'permissions-policy', 'cross-origin-opener-policy',
                                    'cross-origin-resource-policy', 'clear-site-data'):
                     # CASA 6.6.1: Clear-Site-Data of the sign-out and session-end answers (tenancy.sign_in.cleared).

@@ -1614,8 +1614,7 @@ class _ChatStreamHandler:
             lifetime = asyncio.timeout(seconds)
             try:
                 async with lifetime:
-                    for poller in pollers.values():
-                        await poller.open()
+                    await asyncio.gather(*(poller.open() for poller in pollers.values()))
                     response = web.StreamResponse(headers={**headers, 'Content-Type': 'text/event-stream'})
                     await response.prepare(request)
                     return await self.run_stream(request, pollers, response, keyed=action == 'window_stream',

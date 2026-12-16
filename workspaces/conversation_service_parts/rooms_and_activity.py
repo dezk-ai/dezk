@@ -19,7 +19,12 @@ class RoomAndActivityMixin:
         self.consumer.check(content)
         tenant, subject = owner['tenant'], owner['subject']
         if action == 'rooms':
-            return [self.named_bots(tenant, room) for room in self.rooms.visible(tenant, subject)]
+            visible = self.rooms.visible(tenant, subject)
+            labels = None
+            if self.bots is not None and visible:
+                bot_ids = sorted({bot['bot'] for room in visible for bot in room['bots'] if bot.get('bot')})
+                labels = self.bots.activity_labels(tenant, bot_ids) if bot_ids else {}
+            return [self.named_bots(tenant, room, labels=labels) for room in visible]
         if action == 'room_reviews':
             # ADR 0178: one queue of the owner's answers awaiting review, across rooms.
             return self.rooms.reviews(tenant, subject)
@@ -275,14 +280,15 @@ class RoomAndActivityMixin:
                 'session_digest': turn['authority_digest'],
                 'permission_revision': content['payload']['permission_revision'], 'bot_version': bot_version}
 
-    def named_bots(self, tenant, room):
+    def named_bots(self, tenant, room, *, labels=None):
         """The room's bots with their names, the content service's record, and (ADR 0178)
         each bot's model, icon and its owner's room turns of the last day against the bound."""
         from ..room_store import TURNS_PER_ROOM_PER_DAY
         used = self.rooms.turns_used(room['id'], self.wall()) if self.rooms is not None else {}
-        labels = (self.bots.activity_labels(tenant, sorted({bot['bot'] for bot in room['bots'] if bot.get('bot')}))
-                  if self.bots is not None else {})
-        room['bots'] = [{**bot, **({'name': self.bots.name_of(tenant, bot['bot']) or f"{bot['owner_name']}'s agent"}
+        if labels is None:
+            bot_ids = sorted({bot['bot'] for bot in room['bots'] if bot.get('bot')})
+            labels = self.bots.activity_labels(tenant, bot_ids) if (self.bots is not None and bot_ids) else {}
+        room['bots'] = [{**bot, **({'name': (labels.get(bot.get('bot')) or {}).get('name') or f"{bot['owner_name']}'s agent"}
                                    if self.bots is not None else {}),
                          'model': (labels.get(bot.get('bot')) or {}).get('model'),
                          'icon': (labels.get(bot.get('bot')) or {}).get('icon') or '',

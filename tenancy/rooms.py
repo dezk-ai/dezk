@@ -359,26 +359,65 @@ def available_sources(member):
     return notes + provided + mcp_sources(member) + skill_sources(member)
 
 
+_SKILL_SOURCE_CACHE_LIMIT = 1024
+# Skill revisions are content-addressed by (scope, pk, digest), so extracted helper metadata is immutable.
+_SKILL_SOURCE_CACHE: dict[tuple[str, str, str], tuple[str, list] | None] = {}
+
+
 def skill_sources(member):
     """ADR 0292: each published platform skill, and each published company skill shared with the
     whole company, whose newest revision pins helpers that a room turn may run, as `skill:<name>`. A room
     turn reads only these skills (ADR 0133 amendment of 2026-11-16), so a team skill is not offered."""
+    from django.db import connection
     from workspaces.skill_frontmatter import room_helpers_of, room_views_of
     from .models import Connector, PlatformSkill, TenantSkillRevision
-    newest, seen = {}, set()
-    for record in (*PlatformSkill.objects.filter(state=PlatformSkill.State.PUBLISHED).order_by('name', '-revision'),
-                   *TenantSkillRevision.objects.filter(organization=member.organization,
-                                                       state=TenantSkillRevision.State.PUBLISHED)
-                   .order_by('name', '-revision')):
-        if record.name in seen:
+    pg = connection.vendor == 'postgresql'
+    platform_qs = PlatformSkill.objects.filter(state=PlatformSkill.State.PUBLISHED).order_by('name', '-revision')
+    if pg:
+        platform_qs = platform_qs.distinct('name')
+    tenant_qs = TenantSkillRevision.objects.filter(
+        organization=member.organization, state=TenantSkillRevision.State.PUBLISHED,
+    ).order_by('name', '-revision')
+    if pg:
+        tenant_qs = tenant_qs.distinct('name')
+
+    candidates, seen = [], set()
+    for pk, name, _rev, digest in platform_qs.values_list('pk', 'name', 'revision', 'digest'):
+        if name in seen:
             continue
-        seen.add(record.name)
-        if isinstance(record, TenantSkillRevision) and record.audience != Connector.EVERYONE:
+        seen.add(name)
+        candidates.append(('platform', pk, name, digest))
+    for pk, name, _rev, digest, audience in tenant_qs.values_list('pk', 'name', 'revision', 'digest', 'audience'):
+        if name in seen:
             continue
-        text = (record.files or {}).get('SKILL.md')
-        pins = room_helpers_of(text) if isinstance(text, str) else None
-        if pins:
-            newest[record.name] = (pins[1], room_views_of(text))
+        seen.add(name)
+        if audience != Connector.EVERYONE:
+            continue
+        candidates.append(('company', pk, name, digest))
+
+    misses = {'platform': [], 'company': []}
+    for tag, pk, _name, digest in candidates:
+        if (tag, str(pk), digest) not in _SKILL_SOURCE_CACHE:
+            misses[tag].append((pk, digest))
+    for tag, model in (('platform', PlatformSkill), ('company', TenantSkillRevision)):
+        if not misses[tag]:
+            continue
+        pks = [pk for pk, _ in misses[tag]]
+        files_by_pk = dict(model.objects.filter(pk__in=pks).values_list('pk', 'files'))
+        for pk, digest in misses[tag]:
+            key = (tag, str(pk), digest)
+            text = (files_by_pk.get(pk) or {}).get('SKILL.md')
+            pins = room_helpers_of(text) if isinstance(text, str) else None
+            entry = (pins[1], room_views_of(text)) if pins else None
+            if len(_SKILL_SOURCE_CACHE) >= _SKILL_SOURCE_CACHE_LIMIT and key not in _SKILL_SOURCE_CACHE:
+                _SKILL_SOURCE_CACHE.pop(next(iter(_SKILL_SOURCE_CACHE)))
+            _SKILL_SOURCE_CACHE[key] = entry
+
+    newest = {}
+    for tag, pk, name, digest in candidates:
+        entry = _SKILL_SOURCE_CACHE.get((tag, str(pk), digest))
+        if entry is not None:
+            newest[name] = entry
     # ADR 0292 amendment 2026-11-17: the room panel folds the files under the prefix and shows the views.
     return [{'value': f'skill:{name}', 'label': f'{name} (skill helpers)', 'files': prefix, 'views': views}
             for name, (prefix, views) in sorted(newest.items())]

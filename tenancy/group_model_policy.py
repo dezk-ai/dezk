@@ -210,14 +210,18 @@ def effective_group_model(member, *, now=None, sources=None):
             "default": selected, "choosable": sources.choosable(allowed), "revision": revision}
 
 
-def bot_model(member, bot, effective=None):
+_UNSET = object()
+
+
+def bot_model(member, bot, effective=None, *, stored=_UNSET):
     """One bot's model for its owner (ADR 0083 amendment 2026-10-11, per bot):
     the bot's pick when the member's groups still allow it, else the default.
     Returns the effective key, the source, and whether a stored pick was dropped."""
     effective = effective if effective is not None else effective_group_model(member)
     if not effective["available"]:
         return {"key": None, "source": "unavailable", "choice": "", "choice_dropped": False}
-    stored = BotModelChoice.objects.filter(membership=member, bot=bot).values_list("model_key", flat=True).first()
+    if stored is _UNSET:
+        stored = BotModelChoice.objects.filter(membership=member, bot=bot).values_list("model_key", flat=True).first()
     if stored and stored in effective["choosable"]:
         return {"key": stored, "source": "bot-choice", "choice": stored, "choice_dropped": False}
     return {"key": effective["key"], "source": effective["source"], "choice": "", "choice_dropped": bool(stored)}

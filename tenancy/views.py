@@ -318,7 +318,8 @@ def home(request):
     # only the standalone shell. Installed desktop apps open `/?client=standalone`,
     # so a `client` query is accepted and ignored. Every request the shell makes
     # is authorized as before.
-    if selected(request) is None:
+    member = selected(request)
+    if member is None:
         # An extension may have a membership that resolves no workspace and whose page is Security (the named part
         # ``security_page``).
         from .security_setup import security_part
@@ -333,7 +334,7 @@ def home(request):
         if method_of(request) == 'password' and admin_sign_in_required(request.user):
             end_session(request)
             return cleared(redirect(reverse('login') + '?reason=admin'))
-    return render(request, 'tenancy/app_shell.html', {'selected': selected(request)})
+    return render(request, 'tenancy/app_shell.html', {'selected': member})
 
 
 # Settings panels `settings_panel_data` answers (chat UI performance review,
@@ -449,10 +450,10 @@ def home_context(request):
         'company_tab': settings_tab,
         'models_task': request.session.pop('models_task', 'choose'),
         'model_endpoint_draft': request.session.pop('model_endpoint_draft', None),
-        'model_key': current_key(member.organization) if member else None,
-        'openai_model_key': current_key(member.organization, 'openai') if member else None,
-        'openai_api_model_key': current_key(member.organization, 'openai-api') if member else None,
-        'bedrock_model_key': current_key(member.organization, 'aws-bedrock') if member else None,
+        'model_key': current_key(member.organization) if member and 'models' in company_tabs else None,
+        'openai_model_key': current_key(member.organization, 'openai') if member and 'models' in company_tabs else None,
+        'openai_api_model_key': current_key(member.organization, 'openai-api') if member and 'models' in company_tabs else None,
+        'bedrock_model_key': current_key(member.organization, 'aws-bedrock') if member and 'models' in company_tabs else None,
         'settings_notice': settings_notice,
         'room_notice': room_notice,
         'connector_result': connector_result,
@@ -781,7 +782,6 @@ def _people(member):
     row carries what the editor needs, and says whether it is the viewer's own
     membership or the last active security administrator, which the editor
     leaves alone."""
-    from .member_deletion import computer_freed
     now = timezone.now()
     rows = []
     # The values that an extension reads once for every row of the page (the part ``people_row``).
@@ -801,7 +801,15 @@ def _people(member):
             now, subject__organization_id=member.organization_id,
             team__organization_id=member.organization_id).values_list('subject_id', 'team__name'):
         teams_of.setdefault(subject_id, set()).add(name)
-    for row in Membership.objects.filter(organization_id=member.organization_id).select_related('user').prefetch_related('role_assignments').order_by('created_at')[:4096]:
+    from .models import Workspace
+    members = list(Membership.objects.filter(organization_id=member.organization_id)
+                   .select_related('user').prefetch_related('role_assignments').order_by('created_at')[:4096])
+    deleted_ids = [row.pk for row in members if row.status == Membership.Status.DELETED]
+    unfreed_deleted = (set(Workspace.objects.filter(subject_id__in=deleted_ids)
+                           .exclude(observed_state=Workspace.State.DELETED)
+                           .values_list('subject_id', flat=True))
+                       if deleted_ids else set())
+    for row in members:
         teams = sorted(teams_of.get(row.pk, ()))
         row_roles=set(row.assigned_roles)
         last_administrator = (bool(row_roles&{Membership.Role.SECURITY_ADMIN,Membership.Role.COMPANY_OWNER}) and row.user.is_active
@@ -819,7 +827,7 @@ def _people(member):
                      'ownership_editable':owner_editor,'last_owner':owner and row.status==Membership.Status.ACTIVE and owners==1,
                      'role_editable': role_editor and row.pk != member.pk and (not owner or owner_editor) and not last_administrator and row.status != Membership.Status.DELETED,
                      'status': row.get_status_display(), 'status_value': row.status, 'teams': teams,
-                     'computer_freed': row.status != Membership.Status.DELETED or computer_freed(row),
+                     'computer_freed': row.status != Membership.Status.DELETED or row.pk not in unfreed_deleted,
                      # ADR 0150: a deleted member has no controls; nothing about them changes again.
                      'editable': (row.pk != member.pk and not last_administrator and (not owner or owner_editor)
                                   and (role_editor or not row_roles-{'member'})

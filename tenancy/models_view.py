@@ -175,7 +175,8 @@ def _named_keys(context):
     from .models import ModelKey, ModelProviderKey
     endpoints = [row['record'] for row in context['model_endpoints']]
     result = []
-    for named in ModelKey.objects.filter(organization_id=context['selected'].organization_id).order_by('name'):
+    for named in (ModelKey.objects.filter(organization_id=context['selected'].organization_id)
+                  .prefetch_related('versions__registered_by__user').order_by('name')):
         versions = sorted(named.versions.all(), key=lambda record: -record.key_version)
         current = next((record for record in versions if record.state == ModelProviderKey.State.ACTIVE), None)
         bound = [record for record in endpoints if record.key is not None and record.key.named_key_id == named.pk]
