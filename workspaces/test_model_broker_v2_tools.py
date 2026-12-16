@@ -363,6 +363,55 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         self.assertEqual(self.ledger_db.execute(
             'SELECT count(*) FROM round_tool_reviews').fetchone()[0], 1 + MAX_PROGRAMMATIC_READS)
 
+        # Host-run Read MCP tools (ADR 0263) can be read from execute_code too; Write MCP tools cannot.
+        fixture = self.subject_fixture()
+        mcp_parent = str(uuid4())
+        mcp_calls = []
+        mcp_transport = BatchTransport([
+            completed(tool_event(mcp_parent, 'execute_code', {'code': 'host_read(...)'})),
+            completed(text_event('done')),
+        ])
+        mcp_broker = fixture.broker(mcp_transport)
+        mcp_broker.host_mcp_labels = frozenset({'docs'})
+        mcp_broker.host_mcp_call = lambda grant, tool, arguments, check: (
+            mcp_calls.append((tool['tool'], arguments)) or '{"items": [1, 2]}')
+        mcp_broker.native_mcp_tools = {
+            'mcp__docs__search': {
+                'label': 'docs', 'tool': 'search', 'read': True,
+                'host_name': 'connector.docs.search',
+                'declaration': fixture.declaration('mcp__docs__search'),
+            },
+            'mcp__docs__create': {
+                'label': 'docs', 'tool': 'create', 'read': False,
+                'host_name': 'connector.docs.create',
+                'declaration': fixture.declaration('mcp__docs__create'),
+            },
+        }
+        mcp_broker.turn('trusted')
+        described = mcp_broker._catalog.describe(
+            mcp_broker._catalog_owner, {'names': ['mcp__docs__search', 'mcp__docs__create']})['tools']
+        self.assertEqual({item['declaration']['function']['name']: item['programmatic_read'] for item in described},
+                         {'mcp__docs__search': True, 'mcp__docs__create': False})
+        self.assertEqual(mcp_broker.programmatic_read_tools(['connector.docs.search']), ['mcp__docs__search'])
+        self.assertEqual(mcp_broker.programmatic_read_tools(['connector.docs.create']), [])
+        mcp_first = fixture.request(tools=[fixture.declaration('execute_code')])
+        mcp_terminal = await mcp_broker.respond_v2('trusted', mcp_first, deliver=fixture.deliver)
+        self.assertEqual(mcp_terminal['outcome'], 'tool_results_required')
+        mcp_read = mcp_broker.call_programmatic_read('trusted', {
+            'operation': 'tool.read', 'schema': 1, 'request': mcp_first['request'], 'round': 1,
+            'parent_call_id': mcp_parent, 'call_id': str(uuid4()),
+            'name': 'mcp__docs__search', 'arguments': {'query': 'open'},
+        })
+        self.assertEqual(mcp_read['content'], '{"items": [1, 2]}')
+        self.assertEqual(mcp_calls, [('search', {'query': 'open'})])
+        mcp_write_refused = mcp_broker.call_programmatic_read('trusted', {
+            'operation': 'tool.read', 'schema': 1, 'request': mcp_first['request'], 'round': 1,
+            'parent_call_id': mcp_parent, 'call_id': str(uuid4()),
+            'name': 'mcp__docs__create', 'arguments': {'title': 'nope'},
+        })
+        self.assertEqual(json.loads(mcp_write_refused['content'])['refused'], 'not-a-programmatic-read')
+        self.assertEqual(len(mcp_calls), 1)
+
     def check_no_extension_fields(self):
         """docs/editions.md: without extension tool kinds, a turn names no extension field and the channel refuses
         unknown guest requests."""
@@ -738,7 +787,9 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         }
         broker._host_mcp_tools('trusted')
         self.assertTrue(broker.is_concurrent_read_host_tool('mcp__docs__get'))
+        self.assertIs(broker.host_tools['mcp__docs__get'].get('programmatic_read'), True)
         self.assertFalse(broker.is_concurrent_read_host_tool('mcp__docs__put'))
+        self.assertIs(broker.host_tools['mcp__docs__put'].get('programmatic_read', False), False)
         req2 = self.request(round_number=2, segment=[], tools=request['tools'])
         term2 = await broker.respond_v2('trusted', req2, deliver=self.deliver)
         self.assertEqual(term2['outcome'], 'tool_results_required')

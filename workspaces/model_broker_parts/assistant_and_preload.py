@@ -313,11 +313,13 @@ class AssistantAndPreloadMixin:
         tools = {}
         for name, tool in self.native_mcp_tools.items():
             if tool['label'] in self.host_mcp_labels and name not in (self.host_tools or {}):
+                is_read = tool.get('read') is True
                 tools[name] = {'declaration': mb.deepcopy(tool['declaration']), 'execute': execute(tool),
                                'action_class': 'connector', 'observation_class': 'host-read',
                                'execution': 'guest-called', 'review': 'broker',
-                               **({'concurrent_read': True} if tool.get('read') is True else {})}
-        self._add_host_tools(tools)
+                               **({'programmatic_read': True, 'concurrent_read': True} if is_read else {})}
+        if tools:
+            self._add_host_tools(tools)
 
     def _add_host_tools(self, tools):
         """Add tools to the turn's table. With a view of `_turn_host_tools`, the whole table gains them too."""
@@ -454,7 +456,7 @@ class AssistantAndPreloadMixin:
             self._note_tool = NoteTool(load, lambda target, text: self.note_session.note_write(grant, target, text))
         return self._note_tool.call(arguments)
 
-    def _prepare_turn_host_tools(self, grant, context):
+    def _prepare_turn_host_tools(self, channel, grant, context):
         """Reset turn host tools, configure room/read-only flags, and return ``(bot, connected)``."""
         # A turn adds the provider tools for its own scope, so none carries over from an earlier turn.
         # This runs once for a turn: `_turn_host_tools` runs for each round.
@@ -477,6 +479,9 @@ class AssistantAndPreloadMixin:
         # call, so it offers none.
         from ..connector_manifest import add_turn_host_tools
         add_turn_host_tools(self, context['bot'] if self._room_turn else None, connected is True)
+        # ADR 0263: register host-run remote MCP tools before building the catalog and read-only
+        # bot allowlist so Read tools are advertised as programmatic reads.
+        self._host_mcp_tools(channel)
         return self._bot_record(context), connected
 
     def _prepare_turn_catalog_and_skills(self, grant, context, bot, connected, message_content):
@@ -495,7 +500,10 @@ class AssistantAndPreloadMixin:
                               if isinstance(first_user, str) and first_user.startswith(summary_prefix)
                               else first_user)
         bot_tools = mb._bot_tools(bot)
-        host_definitions = self.guest_called_tools(bot_tools)
+        # ADR 0263: `_proxy_mcp_catalog` adds native MCP tools once; keep them out of `host_definitions`
+        # so CatalogView never rejects duplicate declarations.
+        host_definitions = [item for item in self.guest_called_tools(bot_tools)
+                            if item['function']['name'] not in self.native_mcp_tools]
         self._hub_install = context.get('guest_hub_skills') is True
         # The computer's deferred tools that this agent offers, and the public hub
         # tools only where the company turned them on. A room or read-only turn has none.
@@ -516,7 +524,7 @@ class AssistantAndPreloadMixin:
         issues = context.get('preload_hint_issues', 0)
         if type(issues) is not int or not 0 <= issues <= MAX_HINT_ISSUES:
             raise ValueError
-        eligible = {entry['function']['name'] for entry in self.guest_called_tools(mb._bot_tools(bot))}
+        eligible = {entry['function']['name'] for entry in host_definitions}
         self._catalog_hints = [name for name in hints if name in eligible]
         # The skills this turn may read, rendered as metadata in the instructions.
         self._skill_index = context.get('skill_index') or []
@@ -551,7 +559,6 @@ class AssistantAndPreloadMixin:
             self.runner_notes = self.runner_context = False
         read_only = self._read_only_turn
         self.host_delegation = bool(self.delegation) and not read_only
-        self._host_mcp_tools(channel)
         # A room turn reaches the notes only where its owner shares them with the room.
         self._room_notes = (bot.get('room_notes') if self._room_turn and isinstance(bot, dict)
                             and isinstance(bot.get('room_notes'), str) else None)
@@ -591,7 +598,7 @@ class AssistantAndPreloadMixin:
                 raise ValueError
             label = mb.hashlib.sha256(
                 mb.canonical_bytes({'run': grant['run'], 'message': grant['message']})).hexdigest()
-            bot, connected = self._prepare_turn_host_tools(grant, context)
+            bot, connected = self._prepare_turn_host_tools(channel, grant, context)
             # A room's text-only computer loads no plugin, so a room turn freezes none.
             plugins = self._freeze_plugins(grant, [] if self._room_turn else context.get('plugins') or [])
             self._prepare_turn_catalog_and_skills(grant, context, bot, connected, message['content'])
