@@ -912,28 +912,39 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
 .promptbar-model-btn .model-logo { width: 13px; height: 13px; flex: none; margin: 0; }
 .promptbar-model-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .promptbar-chevron { opacity: 0.7; flex: none; }
-.app .composer.promptbar.assistant-promptbar .promptbar-controls,
-.app .composer.promptbar.room-composer .promptbar-controls { grid-template-columns: minmax(0, 1fr) auto; }
-.app .composer.promptbar.assistant-promptbar .promptbar-field,
+.app .composer.promptbar.assistant-promptbar .promptbar-controls { grid-template-columns: minmax(0, 1fr) auto; }
+.app .composer.promptbar.assistant-promptbar .promptbar-field { grid-column: 1; grid-row: 1; padding-left: 6px; }
+.app .composer.promptbar.assistant-promptbar .promptbar-actions { grid-column: 2; grid-row: 1; }
+.app .composer.promptbar.assistant-promptbar.expanded .promptbar-controls { grid-template-columns: minmax(0, 1fr) auto; }
+.app .composer.promptbar.assistant-promptbar.expanded .promptbar-field { grid-column: 1 / -1; grid-row: 1; padding-left: 6px; }
+.app .composer.promptbar.assistant-promptbar.expanded .promptbar-actions { grid-column: 2; grid-row: 2; justify-self: end; }
+.app .composer.promptbar.room-composer .promptbar-controls { grid-template-columns: minmax(0, 1fr) auto auto auto; }
 .app .composer.promptbar.room-composer .promptbar-field { grid-column: 1; grid-row: 1; padding-left: 6px; }
-.app .composer.promptbar.assistant-promptbar .promptbar-actions,
-.app .composer.promptbar.room-composer .promptbar-actions { grid-column: 2; grid-row: 1; }
-.app .composer.promptbar.assistant-promptbar.expanded .promptbar-controls,
-.app .composer.promptbar.room-composer.expanded .promptbar-controls { grid-template-columns: minmax(0, 1fr) auto; }
-.app .composer.promptbar.assistant-promptbar.expanded .promptbar-field,
+.app .composer.promptbar.room-composer .promptbar-model-wrap { grid-column: 2; grid-row: 1; }
+.app .composer.promptbar.room-composer .composer-voice-controls,
+.app .composer.promptbar.room-composer .composer-mic { grid-column: 3; grid-row: 1; }
+.app .composer.promptbar.room-composer .promptbar-actions { grid-column: 4; grid-row: 1; }
+.app .composer.promptbar.room-composer.expanded .promptbar-controls { grid-template-columns: auto minmax(0, 1fr) auto auto; }
 .app .composer.promptbar.room-composer.expanded .promptbar-field { grid-column: 1 / -1; grid-row: 1; padding-left: 6px; }
-.app .composer.promptbar.assistant-promptbar.expanded .promptbar-actions,
-.app .composer.promptbar.room-composer.expanded .promptbar-actions { grid-column: 2; grid-row: 2; justify-self: end; }
+.app .composer.promptbar.room-composer.expanded .promptbar-model-wrap { grid-column: 1; grid-row: 2; justify-self: start; }
+.app .composer.promptbar.room-composer.expanded .composer-voice-controls,
+.app .composer.promptbar.room-composer.expanded .composer-mic { grid-column: 3; grid-row: 2; }
+.app .composer.promptbar.room-composer.expanded .promptbar-actions { grid-column: 4; grid-row: 2; justify-self: end; }
 .app .composer.promptbar.room-composer textarea { min-width: 0; }
-.app .composer.promptbar.room-composer.asking { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
-.app .composer.promptbar.room-composer .room-chips {
-  margin-bottom: 0; padding: 0 2px 6px; border-bottom: 1px solid var(--line-soft);
-}
-.app .composer.promptbar.room-composer .room-chip { border-radius: 999px; }
+.app .composer.promptbar.room-composer.asking { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.app .composer.promptbar.room-composer .room-ask-toggle { display: inline-flex; }
+@media (max-width: 700px) { .app .composer.promptbar.room-composer .room-ask-toggle { min-height: 44px; height: auto; } }
+.app .composer.promptbar.room-composer .room-ask-toggle.on { color: var(--text); }
+.app .composer.promptbar.room-composer .room-ask-toggle .room-tile { width: 16px; height: 16px; font-size: 0.62rem; }
+.room-promptbar-host .room-agent-menu { display: block; width: min(300px, calc(100vw - 24px)); }
+.room-promptbar-host .room-agent-menu .room-ask-option { min-height: 44px; }
+.room-promptbar-host .room-agent-menu .room-tile { width: 20px; height: 20px; font-size: 0.68rem; flex: none; }
 .app .composer.promptbar.room-composer .room-quote-draft {
-  margin: 0; border-radius: 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin: 0; padding: 3px 6px 5px; border-bottom: 1px solid var(--line-soft);
+  color: var(--muted);
 }
-.app .composer.promptbar.room-composer .room-mentions.promptbar-menu {
+.room-promptbar-host .room-mentions.promptbar-menu {
   position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 25;
   margin: 0; padding: 4px; list-style: none;
   border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
@@ -941,7 +952,9 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
   animation: promptbar-pop-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
   transform-origin: bottom center;
 }
-.app .composer.promptbar.room-composer .room-ask-hint,
+.room-promptbar-host .room-mentions.promptbar-menu button {
+  display: inline-flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+}
 .app .composer.promptbar.room-composer .room-composer-error {
   margin: 0; padding: 4px 6px 0; border-top: 1px solid var(--line-soft);
 }
