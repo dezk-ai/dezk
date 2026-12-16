@@ -69,6 +69,7 @@ export type ChatCache = {
   getBotConversation: (bot: string) => string | null;
   getBotConversationRev: (bot: string) => number;
   setBotConversation: (bot: string, conversation: string) => void;
+  seedBotConversation: (bot: string, conversation: string) => void;
   deleteBotConversation: (bot: string) => void;
   getPrefetch: (conversation: string) => Promise<Page> | undefined;
   setPrefetch: (conversation: string, promise: Promise<Page>) => void;
@@ -109,7 +110,13 @@ export function createChatCache(): ChatCache {
     deleteBotSkills: bot => { botSkills.delete(bot); },
     getBotConversation: bot => lruGet(botConversation, bot) ?? null,
     getBotConversationRev: bot => botConversationRev.get(bot) ?? 0,
-    setBotConversation: (bot, conversation) => { bumpBotRev(bot); lruSet(botConversation, bot, conversation, MAX_BOT_CONVERSATIONS); },
+    setBotConversation: (bot, conversation) => {
+      if (botConversation.get(bot) !== conversation) bumpBotRev(bot);
+      lruSet(botConversation, bot, conversation, MAX_BOT_CONVERSATIONS);
+    },
+    seedBotConversation: (bot, conversation) => {
+      lruSet(botConversation, bot, conversation, MAX_BOT_CONVERSATIONS);
+    },
     deleteBotConversation: bot => { bumpBotRev(bot); botConversation.delete(bot); },
     getPrefetch: conversation => prefetchInFlight.get(conversation),
     setPrefetch: (conversation, promise) => { prefetchInFlight.set(conversation, promise); },

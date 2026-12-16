@@ -147,6 +147,7 @@ export function useRoomStream({
         try {
           const response = await fetch('/chat/api/room_stream', {method: 'POST', credentials: 'same-origin', signal: controller.current.signal,
             headers: {'Content-Type': 'application/json', 'X-CSRFToken': token, 'X-Client-Version': clientVersion}, body: JSON.stringify({room: roomId})});
+          if (stopped) return;
           if (response.status === 503) { latest.current.setStatus('Waiting for a free connection…'); await sleep(3000); continue; }
           if (response.status === 403) { latest.current.onResetToken(); return; }
           // A room just created or joined reaches the chat service a moment later.
@@ -169,7 +170,7 @@ export function useRoomStream({
           const reader = response.body!.getReader(), decoder = new TextDecoder(); let buffer = '';
           while (!stopped) {
             const {done, value} = await reader.read();
-            if (done) break;
+            if (stopped || done) break;
             failures = 0;
             buffer += decoder.decode(value, {stream: true});
             let at;

@@ -147,6 +147,25 @@ async function refreshPersonalSelections(
   publishSkillCommands(local, {personal: list});
 }
 
+function seedSkillsView(ctx: ChatContext, local: SkillsLocal, owner: string | null, bot: string, attached: Skill[] | null): void {
+  const {state} = ctx;
+  const botOwned = !!bot && state.knownBots.some(item => item.id === bot && !item.shared);
+  const cachedBot = botOwned ? ctx.cache.getBotSkills(bot) : undefined;
+  local.skillsView?.bot(bot, botOwned, botOwned ? (cachedBot?.selected ?? null) : null);
+  window.dispatchEvent(new CustomEvent('platform:skill-updates', {detail: {bot, count: 0}}));
+  local.skillsView?.assistant(state.knownBots.some(item => item.id === bot && !!item.kind));
+  if (local.commandScope !== `${bot} ${owner || ''} ${botOwned}`) {
+    local.commandScope = `${bot} ${owner || ''} ${botOwned}`;
+    publishSkillCommands(local, {
+      attached: attached ?? [],
+      personal: botOwned ? (cachedBot?.personal ?? []) : [],
+      selected: botOwned ? (cachedBot?.selected ?? []) : [],
+      owned: botOwned && !!owner,
+    });
+  }
+  if (owner) local.skillsView?.update(owner, attached);
+}
+
 async function refreshSkills(ctx: ChatContext, local: SkillsLocal, attempt: number): Promise<void> {
   const {state} = ctx;
   const owner = state.conversation;
@@ -155,22 +174,7 @@ async function refreshSkills(ctx: ChatContext, local: SkillsLocal, attempt: numb
   const botOwned = !!bot && state.knownBots.some(item => item.id === bot && !item.shared);
   ++local.selectedSkillRead;
   const cachedConv = owner ? ctx.cache.getConversation(owner) : undefined;
-  const cachedBot = botOwned ? ctx.cache.getBotSkills(bot) : undefined;
-  local.skillsView?.bot(bot, botOwned, botOwned ? (cachedBot?.selected ?? null) : null);
-  window.dispatchEvent(new CustomEvent('platform:skill-updates', {detail: {bot, count: 0}}));
-  local.skillsView?.assistant(state.knownBots.some(item => item.id === bot && !!item.kind));
-  // Another bot or conversation drops the old skill commands before its own reads return,
-  // seeding from this session's cache when already known.
-  if (local.commandScope !== `${bot} ${owner || ''} ${botOwned}`) {
-    local.commandScope = `${bot} ${owner || ''} ${botOwned}`;
-    publishSkillCommands(local, {
-      attached: cachedConv?.attachedSkills ?? [],
-      personal: botOwned ? (cachedBot?.personal ?? []) : [],
-      selected: botOwned ? (cachedBot?.selected ?? []) : [],
-      owned: botOwned && !!owner,
-    });
-  }
-  if (owner && cachedConv?.attachedSkills) local.skillsView?.update(owner, cachedConv.attachedSkills);
+  seedSkillsView(ctx, local, owner, bot, cachedConv?.attachedSkills ?? null);
   if (botOwned) void refreshSelectedSkills(ctx, local, attempt, bot, serial, true);
   if (botOwned) void refreshPersonalSelections(ctx, local, attempt, bot, serial);
   local.skillsView?.company([]);
@@ -350,6 +354,8 @@ export function createSkillsController(ctx: ChatContext) {
 
   return {
     skillsView: local.skillsView,
+    seedSkillsFromCache: (owner: string, botId: string | null, attached: Skill[] | null) =>
+      seedSkillsView(ctx, local, owner, botId || '', attached),
     refreshSkills: (attempt: number) => refreshSkills(ctx, local, attempt),
     refreshSelectedSkills: (attempt: number, bot: string, serial?: number, showFailure?: boolean) =>
       refreshSelectedSkills(ctx, local, attempt, bot, serial, showFailure),

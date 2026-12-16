@@ -80,7 +80,7 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
       composer.setAvailability({disabled: true});
     }
     ctx.views.routinesView?.update(id, cached.schedules);
-    ctx.views.skillsView?.update(id, cached.attachedSkills);
+    ctx.ops.seedSkillsFromCache(id, cached.botMeta?.bot ?? null, cached.attachedSkills);
     ctx.ops.render(cached.turns);
     state.scheduleSignature = outcomes(cached.turns);
   } else {
@@ -119,7 +119,17 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     // mistake this unread conversation for one.
     state.conversation = null;
     state.conversationBotAvailable = false;
+    state.conversationBotMissing = false;
+    state.currentBot = null;
+    state.computerOnDemand = false;
+    state.pages = null;
     state.lastTurns = [];
+    state.resumeToken = '';
+    state.header = {name: null, caption: 'Cloud computer'};
+    ctx.drawHeader();
+    ctx.ops.renderRail();
+    ctx.views.routinesView?.update(id, null);
+    ctx.views.skillsView?.update(id, null);
     composer.setAvailability({disabled: true});
     ctx.views.view.clear();
     ctx.ops.showTitle();

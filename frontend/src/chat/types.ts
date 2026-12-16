@@ -6,7 +6,7 @@ import type {mountComposer} from '../composer';
 import type {Page, PageHistory, Turn} from '../history';
 import type {mountRoutines} from '../routines';
 import {parseRoute} from '../route';
-import type {mountSkills} from '../skills';
+import type {mountSkills, Skill} from '../skills';
 import {useSlot} from '../slots';
 import type {typingStart} from '../typing-start';
 import type {BotLookup, ChatCache} from './cache';
@@ -355,6 +355,7 @@ export type ChatOps = {
   rememberedBot: () => Bot | undefined;
   openingContext: () => string | null;
   refreshSchedules: (attempt: number) => Promise<void>;
+  seedSkillsFromCache: (owner: string, botId: string | null, attached: Skill[] | null) => void;
   refreshSkills: (attempt: number) => Promise<void>;
   refreshSelectedSkills: (attempt: number, bot: string, serial?: number, showFailure?: boolean) => Promise<void>;
   catalogSkills: (query: string, browse?: boolean) => Promise<CatalogSkill[]>;

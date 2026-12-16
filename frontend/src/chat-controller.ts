@@ -125,6 +125,7 @@ export function startChat(page: ChatPage) {
     rememberedBot: bots.rememberedBot,
     openingContext: bots.openingContext,
     refreshSchedules: panels.refreshSchedules,
+    seedSkillsFromCache: skills.seedSkillsFromCache,
     refreshSkills: skills.refreshSkills,
     refreshSelectedSkills: skills.refreshSelectedSkills,
     catalogSkills: skills.catalogSkills,

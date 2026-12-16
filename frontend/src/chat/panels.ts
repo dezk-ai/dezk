@@ -152,7 +152,7 @@ export function mountChatPanels(ctx: ChatContext) {
   }
 
   async function acceptPage(data: Page, active = state.pages, attempt = state.epoch) {
-    if (!active) return null;
+    if (!active || state.stopped || attempt !== state.epoch || active !== state.pages) return null;
     const owner = state.conversation;
     await active.snapshot(data);
     if (state.stopped || attempt !== state.epoch || active !== state.pages) return null;
