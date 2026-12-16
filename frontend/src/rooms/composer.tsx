@@ -1,8 +1,13 @@
 /* Room composer: target agent chips, phone checklist, @-mention picker, quote draft, and submit form. */
+import {forwardRef, memo, useEffect, useImperativeHandle, useState} from 'react';
 import {useAccents} from '../bot-accents';
 import {BotIcon} from '../bot-icon';
 import {slotText} from '../slots';
 import {ASKED_PER_POST, headerParts, type Post, type Room, type ThreadBot} from './types';
+
+export type RoomComposerHandle = {
+  setDraft: (value: string) => void;
+};
 
 export type RoomComposerProps = {
   room: Room;
@@ -11,24 +16,25 @@ export type RoomComposerProps = {
   bots: ThreadBot[];
   targets: string[];
   limit: number;
-  text: string;
   busy: boolean;
   error: string;
   quote: Post | null;
   checklist: boolean;
   remembered: boolean;
-  onSetText: (text: string) => void;
   onSetQuote: (quote: Post | null) => void;
   onSetChecklist: (open: boolean) => void;
   onChoose: (id: string) => void;
   onToggle: (id: string) => void;
-  onSend: () => void;
+  onSend: (text: string) => Promise<boolean>;
 };
 
-export function RoomComposer({
-  room, token, state, bots, targets, limit, text, busy, error, quote, checklist, remembered,
-  onSetText, onSetQuote, onSetChecklist, onChoose, onToggle, onSend,
-}: RoomComposerProps) {
+export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProps>(function RoomComposer({
+  room, token, state, bots, targets, limit, busy, error, quote, checklist, remembered,
+  onSetQuote, onSetChecklist, onChoose, onToggle, onSend,
+}, ref) {
+  const [text, setText] = useState('');
+  useEffect(() => { setText(''); }, [room.id]);
+  useImperativeHandle(ref, () => ({setDraft: setText}), []);
   const accent = useAccents();
   const owned = (bot: ThreadBot) => room.bots.some(item => item.id === bot.id && item.mine);
   const chip = (bot: ThreadBot) => owned(bot) ? (bot.name ? `${bot.name} (yours)` : 'Your agent')
@@ -41,11 +47,18 @@ export function RoomComposer({
   // `@` only selects a bot chip: the name typed after it picks from the room's bots.
   const mention = /(^|\s)@([^\s@]*)$/.exec(text);
   const matches = mention ? bots.filter(bot => (bot.name || bot.owner_name).toLowerCase().startsWith(mention[2].toLowerCase())).slice(0, 6) : [];
-  const pick = (bot: ThreadBot) => { if (!targets.includes(bot.id)) onToggle(bot.id); onSetText(text.slice(0, mention!.index + mention![1].length)); };
+  const pick = (bot: ThreadBot) => { if (!targets.includes(bot.id)) onToggle(bot.id); setText(text.slice(0, mention!.index + mention![1].length)); };
   // A plain post that reads as a question gets no answer, so say so before it is sent.
   const unanswered = !targets.length && bots.length > 0 && text.trim().endsWith('?');
+  const submitDraft = () => {
+    const sentText = text;
+    if (!sentText.trim() || busy || !token || (!!quote && !targets.length)) return;
+    void onSend(sentText).then(ok => {
+      if (ok) setText(current => current === sentText ? '' : current);
+    });
+  };
 
-  return <form id="room-composer" className={'composer room-composer' + (targets.length ? ' asking' : '')} onSubmit={e => { e.preventDefault(); onSend(); }}
+  return <form id="room-composer" className={'composer room-composer' + (targets.length ? ' asking' : '')} onSubmit={e => { e.preventDefault(); submitDraft(); }}
     onMouseDown={e => { if (document.activeElement?.id === 'room-text' && (e.target as Element).closest('button, .room-ask-option')) e.preventDefault(); }}>
     {quote && <div className="room-quote-draft small" role="status"><span>Asking about {quote.author_name}'s answer: choose one agent.</span>
       <button type="button" className="quiet small-button" onClick={() => onSetQuote(null)}>Remove</button></div>}
@@ -71,9 +84,9 @@ export function RoomComposer({
     {matches.length > 0 && <ul className="room-mentions" role="listbox" aria-label="Agents">{matches.map(bot =>
       <li key={bot.id} role="option" aria-selected={false}><button type="button" className="quiet" onClick={() => pick(bot)}>{chip(bot)}</button></li>)}</ul>}
     <label htmlFor="room-text" className="visually-hidden">Message to {room.name}</label>
-    <textarea id="room-text" rows={1} maxLength={8000} value={text} onChange={e => onSetText(e.target.value)}
+    <textarea id="room-text" rows={1} maxLength={8000} value={text} onChange={e => setText(e.target.value)}
       placeholder={targets.length > 1 ? `Ask ${targets.length} agents…` : targets.length ? 'Ask the agent…' : bots.length ? `Message ${room.name} · type @ to pick agents by name` : `Message ${room.name}`}
-      disabled={!token} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onSend(); } }}/>
+      disabled={!token} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submitDraft(); } }}/>
     {(Composer => Composer && <Composer state={state} targets={targets}/>)(headerParts().Composer)}
     <button type="submit" disabled={busy || !text.trim() || !token || (!!quote && !targets.length)}>{targets.length || quote ? `Send · ask ${Math.max(targets.length, 1)}` : 'Post'}</button>
     {unanswered && <p className="room-ask-hint small" role="status">This posts to the room only; no agent will answer it.
@@ -82,4 +95,4 @@ export function RoomComposer({
         : <> Choose the agents to ask above.</>}</p>}
     {error && <p className="error" role="alert">{error}</p>}
   </form>;
-}
+}));

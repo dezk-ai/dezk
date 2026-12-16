@@ -3,8 +3,20 @@ import {useSyncExternalStore} from 'react';
  * one the member's browser reported (Account → Preferences), else the browser's own; the server
  * renders its times in the same zone (tenancy/member_timezone.py). */
 let zone: string | undefined;
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+function getFormatter(kind: string, options: Intl.DateTimeFormatOptions, timeZone = zone): Intl.DateTimeFormat {
+  const key = `${kind}\0${timeZone || ''}`;
+  let formatter = formatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(undefined, {...options, timeZone});
+    formatters.set(key, formatter);
+  }
+  return formatter;
+}
 
 export function setTimeZone(name: string | null | undefined) {
+  formatters.clear();
   if (!name) { zone = undefined; return; }
   try {
     new Intl.DateTimeFormat(undefined, {timeZone: name});
@@ -16,29 +28,33 @@ export function setTimeZone(name: string | null | undefined) {
 
 export function stamp(value: Date | number | string): string {
   const date = value instanceof Date ? value : new Date(value);
-  return date.toLocaleString(undefined, {year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-    timeZone: zone, timeZoneName: 'short'});
+  if (Number.isNaN(date.getTime())) return 'Invalid Date';
+  return getFormatter('stamp', {year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    timeZoneName: 'short'}).format(date);
 }
 
 /** A saved time in the member's zone without the year, such as "Oct 15, 06:20 EDT" (ADR 0178, 2026-10-21). */
 export function savedStamp(value: Date | number | string): string {
   const date = value instanceof Date ? value : new Date(value);
-  return date.toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-    timeZone: zone, timeZoneName: 'short'});
+  if (Number.isNaN(date.getTime())) return 'Invalid Date';
+  return getFormatter('saved', {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    timeZoneName: 'short'}).format(date);
 }
 
 /** A time of day in the member's zone, or in UTC with the Z suffix (ADR 0178). */
 export function timeOfDay(value: Date | number, {seconds = false, utc = false} = {}): string {
   const date = value instanceof Date ? value : new Date(value);
-  const text = date.toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-    ...(seconds ? {second: '2-digit'} : {}), timeZone: utc ? 'UTC' : zone});
+  if (Number.isNaN(date.getTime())) return 'Invalid Date';
+  const text = getFormatter(seconds ? 'time:s' : 'time', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    ...(seconds ? {second: '2-digit'} : {})}, utc ? 'UTC' : zone).format(date);
   return utc ? text + 'Z' : text;
 }
 
 /** The day of a time in the member's zone, such as "Thu, Jan 15, 2027" (room day dividers). */
 export function dayLabel(value: Date | number): string {
   const date = value instanceof Date ? value : new Date(value);
-  return date.toLocaleDateString(undefined, {weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', timeZone: zone});
+  if (Number.isNaN(date.getTime())) return 'Invalid Date';
+  return getFormatter('day', {weekday: 'short', year: 'numeric', month: 'short', day: 'numeric'}).format(date);
 }
 
 /* ADR 0178: one UTC switch for the page. The top bar clock and the pages follow it,

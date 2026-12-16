@@ -98,7 +98,7 @@ let version = 0;
 const listeners = new Set<() => void>();
 export const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 export const notify = () => { version++; listeners.forEach(listener => listener()); };
-export function useDictationStore() { useSyncExternalStore(subscribe, () => version); }
+export function useDictationStore() { return useSyncExternalStore(subscribe, () => version); }
 
 export function formatDuration(seconds: number): string {
   if (seconds >= 60 && seconds % 60 === 0) {

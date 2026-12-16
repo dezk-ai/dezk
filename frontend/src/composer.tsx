@@ -1,4 +1,4 @@
-import {createRef, forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
+import {createRef, forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {ConfirmButton} from './confirm';
 import {ATTACHMENT_ACCEPT} from './client';
 import {sizeLabel} from './file-preview';
@@ -124,8 +124,12 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     field.addEventListener('beforeinput', before);
     return () => field.removeEventListener('beforeinput', before);
   }, []);
-  const draft = useRef(''), pending = useRef(false), newPending = useRef(false), input = useRef<HTMLTextAreaElement>(null);
+  const draft = useRef(''), draftListeners = useRef(new Set<() => void>()), pending = useRef(false), newPending = useRef(false), input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const subscribeDraft = useCallback((listener: () => void) => {
+    draftListeners.current.add(listener);
+    return () => { draftListeners.current.delete(listener); };
+  }, []);
   // The sent message shown by Up, and the draft that Down past the newest one gives back.
   const recall = useRef<{at: number; draft: string} | null>(null);
   function recallSent(step: -1 | 1) {
@@ -211,16 +215,44 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       document.removeEventListener('dragleave', leave); document.removeEventListener('drop', drop);
     };
   }, [accepting]);
+  const sizesRef = useRef({controls: 0, model: 0});
+  useEffect(() => {
+    const controls = controlsRef.current;
+    if (!controls || typeof ResizeObserver !== 'function') return;
+    const syncSizes = () => {
+      sizesRef.current.controls = controls.clientWidth;
+      sizesRef.current.model = modelBtnRef.current ? modelBtnRef.current.offsetWidth + 4 : 0;
+    };
+    syncSizes();
+    const observer = new ResizeObserver(syncSizes);
+    observer.observe(controls);
+    if (modelBtnRef.current) observer.observe(modelBtnRef.current);
+    return () => observer.disconnect();
+  }, [modelPicker?.current]);
   useLayoutEffect(() => {
     const field = input.current;
     if (!field) return;
+    let needsFullWidth = expanded;
+    let canSkipMeasure = !text;
     const controls = controlsRef.current, measure = measureRef.current;
     if (controls && measure) {
-      const modelWidth = modelBtnRef.current ? modelBtnRef.current.offsetWidth + 4 : 0;
-      const fixedControlsWidth = 28 * 3 + modelWidth + 24;
-      const inlineInputWidth = controls.clientWidth - fixedControlsWidth;
-      const needsFullWidth = text.includes('\n') || (inlineInputWidth > 0 && measure.offsetWidth + 12 > inlineInputWidth);
+      if (!text) {
+        needsFullWidth = false;
+        canSkipMeasure = true;
+      } else {
+        const controlsWidth = sizesRef.current.controls || controls.clientWidth;
+        const modelWidth = modelBtnRef.current ? (sizesRef.current.model || modelBtnRef.current.offsetWidth + 4) : 0;
+        const fixedControlsWidth = 28 * 3 + modelWidth + 24;
+        const inlineInputWidth = controlsWidth - fixedControlsWidth;
+        needsFullWidth = text.includes('\n') || (inlineInputWidth > 0 && measure.offsetWidth + 12 > inlineInputWidth);
+        canSkipMeasure = inlineInputWidth > 0 && !needsFullWidth;
+      }
       if (needsFullWidth !== expanded) setExpanded(needsFullWidth);
+    }
+    if (canSkipMeasure) {
+      field.style.height = '28px';
+      field.style.overflowY = 'hidden';
+      return;
     }
     field.style.height = '0px';
     const contentHeight = field.scrollHeight;
@@ -228,10 +260,10 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     field.style.overflowY = contentHeight > 140 ? 'auto' : 'hidden';
   }, [text, expanded, modelPicker?.current]);
   const modelChoices = modelPicker?.choices ?? [];
-  const anyModelLogo = modelChoices.some(c => hasModelLogo({model: c.model}));
+  const anyModelLogo = useMemo(() => modelOpen && modelChoices.some(c => hasModelLogo({model: c.model})), [modelOpen, modelChoices]);
   const mq = modelQuery.trim().toLowerCase();
-  const rankedModels = rankModelChoices(modelChoices, modelQuery);
-  const modelIndex = modelPicker ? rankedModels.findIndex(entry => entry.item.key === modelPicker.current) : -1;
+  const rankedModels = useMemo(() => modelOpen ? rankModelChoices(modelChoices, modelQuery) : [], [modelOpen, modelChoices, modelQuery]);
+  const modelIndex = useMemo(() => modelOpen && modelPicker ? rankedModels.findIndex(entry => entry.item.key === modelPicker.current) : -1, [modelOpen, modelPicker, rankedModels]);
   useLayoutEffect(() => {
     if (!modelOpen || !rankedModels.length) { setModelBox(null); return; }
     const idx = modelHovered !== null && modelHovered < rankedModels.length ? modelHovered : (mq ? 0 : modelIndex);
@@ -275,7 +307,13 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
   }, [modelOpen]);
   // Each change tells the page, which keeps the unsent text of each conversation; `show` restores one quietly.
-  function change(value: string, quiet = false) { draft.current = value; if (!value) dictated.current = false; setText(value); if (!quiet) actions.typed?.(value, dictated.current); }
+  function change(value: string, quiet = false) {
+    draft.current = value;
+    if (!value) dictated.current = false;
+    setText(value);
+    if (draftListeners.current.size) draftListeners.current.forEach(listener => listener());
+    if (!quiet) actions.typed?.(value, dictated.current);
+  }
   // Whether the text was sent, so a Retry that could not send comes back.
   // `typed` is the field text that the sent text came from: a // escape sends one slash less.
   async function submit(value = draft.current, typed = value, spoken = false, overrideFiles?: File[]): Promise<boolean> {
@@ -294,8 +332,26 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     catch { return false; }
     finally { pending.current = false; setBusy(false); }
   }
+  const micHandlersRef = useRef({stopTurn, actions, change, submit, rememberSent});
+  micHandlersRef.current = {stopTurn, actions, change, submit, rememberSent};
   const submitRef = useRef(submit);
   submitRef.current = submit;
+  const onMicInterrupt = useCallback(() => { void micHandlersRef.current.stopTurn(); }, []);
+  const onMicWarmup = useCallback(() => { if (acceptingRef.current) micHandlersRef.current.actions.warmup?.(); }, []);
+  const onMicText = useCallback((spoken: string) => {
+    const before = draft.current.trimEnd();
+    dictated.current = true;
+    micHandlersRef.current.change(before ? before + ' ' + spoken : spoken);
+    input.current?.focus();
+  }, []);
+  const onMicSend = useCallback(() => {
+    const value = draft.current;
+    if (commandRunning.current || !value.trim()) return;
+    primeSpeech(); setNotice(null); recall.current = null;
+    void micHandlersRef.current.submit(value, value, dictated.current).then(sent => { if (sent) micHandlersRef.current.rememberSent(value); });
+  }, []);
+  const acceptingRef = useRef(false);
+  acceptingRef.current = !disabled && !busy && !offline;
   // The composer's own commands: /help and /attach act on this component.
   useEffect(() => {
     setCommandHandler('help', () => { setHelp(true); return 'The command list is shown above the message field.'; });
@@ -533,19 +589,11 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         </span>}
         {/* ADR 0305: the transcript joins the draft for review. With the member's send on release it is sent after a
             wait. A transcript that reads as a command waits for Send (ADR 0202). */}
-        <MicButton disabled={disabled || busy || offline} draft={shown} text={text} attached={files}
+        <MicButton disabled={disabled || busy || offline} draft={shown} draftRef={draft} subscribeDraft={subscribeDraft} attached={files}
           turnRunning={Boolean((running === 'queued' || running === 'admitted') && actions.stop)}
-          onInterrupt={() => { void stopTurn(); }}
-          onWarmup={() => { if (accepting) actions.warmup?.(); }}
-          onText={spoken => {
-            const before = draft.current.trimEnd();
-            dictated.current = true; change(before ? before + ' ' + spoken : spoken); input.current?.focus();
-          }} onSend={() => {
-            const value = draft.current;
-            if (commandRunning.current || !value.trim()) return;
-            primeSpeech(); setNotice(null); recall.current = null;
-            void submit(value, value, dictated.current).then(sent => { if (sent) rememberSent(value); });
-          }}/>
+          onInterrupt={onMicInterrupt}
+          onWarmup={onMicWarmup}
+          onText={onMicText} onSend={onMicSend}/>
         {/* While a turn runs, Stop morphs in place of Send. If the user types a follow-up,
             Stop stays beside Send; Enter never stops a turn. */}
         <span className="promptbar-actions">
@@ -596,7 +644,7 @@ export function mountComposer(container: HTMLElement, actions: Actions) {
       if (Object.entries(next).every(([key, value]) => availability[key as keyof typeof availability] === value)) return;
       availability = {...availability, ...next};
       if ('canCreate' in next) setNewChatState({canCreate: availability.canCreate});
-      flushSync(render);
+      render();
     },
     setDraft(text: string) {ref.current!.draft(text);},
     showDraft(text: string, spoken = false) {ref.current!.show(text, spoken);},

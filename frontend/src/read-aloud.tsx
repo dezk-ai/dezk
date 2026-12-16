@@ -14,6 +14,7 @@
  * from the stored reply with the company's key, one part after another (platformSpeechRead, /chat/speech), under the
  * same stop and tap rules; the browser voices are not used. The host, not this page, decides the text it speaks. */
 import {createRoot} from 'react-dom/client';
+import {memo, useMemo} from 'react';
 import {setAutoRead, setReadRate, speak, stopReading} from './read-aloud/engine';
 import {
   chosenVoice,
@@ -129,9 +130,10 @@ export {
 } from './read-aloud/engine';
 
 /* "Listen" on an agent reply; while that reply is spoken it is "Stop reading". It makes no request. */
-export function ListenButton({text, message, conversation = ''}: {text: string; message: string; conversation?: string}) {
+export const ListenButton = memo(function ListenButton({text, message, conversation = ''}: {text: string; message: string; conversation?: string}) {
   const {offered, speaking: current, problem: failed} = useReadAloud();
-  if (!offered || !speechText(text)) return null;
+  const hasSpeech = useMemo(() => Boolean(speechText(text)), [text]);
+  if (!offered || !hasSpeech) return null;
   const mine = current === message, online = !readAloudState.provider && chosenVoice()?.localService === false;
   return <><button type="button" className="quiet small-button chat-listen" aria-pressed={mine}
     aria-label={online && !mine ? 'Listen with an online voice' : undefined}
@@ -140,7 +142,7 @@ export function ListenButton({text, message, conversation = ''}: {text: string; 
     {/* An online voice sends the text to the browser vendor; the member sees that at the control that starts it. */}
     {online && <small className="muted chat-listen-online" title="Your browser sends the reply text to the company that makes the browser. Account › Read aloud offers other voices.">
       online voice</small>}</>;
-}
+});
 
 /* The Account page on its own, for the browser tests of its layout. */
 export function mountReadAloudSettings(root: HTMLElement) {

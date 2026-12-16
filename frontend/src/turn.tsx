@@ -1,4 +1,4 @@
-import {Fragment, useEffect, useRef, useState} from 'react';
+import {Fragment, memo, useEffect, useMemo, useRef, useState} from 'react';
 import {useSimpleMode} from './interface-mode';
 import {ListenButton, isSilentIgnoreReply, replyText} from './read-aloud';
 import {CitationWarnings, SourceRecord, sourceId, sourceLabel, sourceNames, webHost, type CitationDetails} from './citation-evidence';
@@ -274,9 +274,9 @@ function rememberPages(turn: ChatTurn, conversation: string) {
 }
 
 /* The paths of the page.publish requests that this turn's agent made. */
-function pagePublishRequests(turn: ChatTurn): string[] {
+function pagePublishRequests(actions: ChatTurn['actions']): string[] {
   const found: string[] = [];
-  for (const action of turn.actions || []) {
+  for (const action of actions || []) {
     if (action.name !== 'page.publish' || action.type === 'tool_call' || action.truncated) continue;
     try {
       const value = JSON.parse(action.text);
@@ -298,9 +298,9 @@ function PagePublishRequestCard({conversation, path}: {conversation: string; pat
 }
 
 const runRequests = new Set<string>();
-function publishRequests(turn: ChatTurn): string[] {
+function publishRequests(actions: ChatTurn['actions']): string[] {
   const found: string[] = [];
-  for (const action of turn.actions || []) {
+  for (const action of actions || []) {
     if ((action.name !== 'app.publish' && action.name !== 'app.run') || action.type === 'tool_call' || action.truncated) continue;
     try {
       const value = JSON.parse(action.text);
@@ -313,9 +313,9 @@ function publishRequests(turn: ChatTurn): string[] {
 // ADR 0052 amendment 2026-10-08: each instruction proposal this turn's bot made.
 // ADR 0133, 2026-10-11: each routine this turn's bot set up to post to a room.
 // ADR 0230 slice 8: cronjob_manage answers with job_id; earlier turns' schedule.propose with id.
-function roomRoutines(turn: ChatTurn): string[] {
+function roomRoutines(actions: ChatTurn['actions']): string[] {
   const found: string[] = [];
-  for (const action of turn.actions || []) {
+  for (const action of actions || []) {
     if (!['schedule.propose', 'cronjob_manage'].includes(action.name) || action.type === 'tool_call') continue;
     // The step's text can be cut before its room; the host's routine id is not.
     if (action.routine && uuid(action.routine)) { if (!found.includes(action.routine)) found.push(action.routine); continue; }
@@ -329,9 +329,9 @@ function roomRoutines(turn: ChatTurn): string[] {
   return found;
 }
 // ADR 0202 /learn: each personal skill draft this turn's bot made.
-function skillDrafts(turn: ChatTurn): string[] {
+function skillDrafts(actions: ChatTurn['actions']): string[] {
   const found: string[] = [];
-  for (const action of turn.actions || []) {
+  for (const action of actions || []) {
     if (action.name !== 'personal_skills.draft' || action.type === 'tool_call' || action.truncated) continue;
     try {
       const value = JSON.parse(action.text);
@@ -340,9 +340,9 @@ function skillDrafts(turn: ChatTurn): string[] {
   }
   return found;
 }
-function instructionProposals(turn: ChatTurn): string[] {
+function instructionProposals(actions: ChatTurn['actions']): string[] {
   const found: string[] = [];
-  for (const action of turn.actions || []) {
+  for (const action of actions || []) {
     if (action.name !== 'bot.propose_instructions' || action.type === 'tool_call' || action.truncated) continue;
     try {
       const value = JSON.parse(action.text);
@@ -468,7 +468,7 @@ function ShownFileCard({file, conversation, message, slides}: {file: ShownFile; 
     beside={() => openBeside(file.path ? {kind: 'file', path: file.path} : {kind: 'version', message, file: file.id})}/>;
 }
 
-export function TurnView({turn, conversation, actions, offline = false, approvals, botName, isLast = false}: {turn: ChatTurn; conversation: string; actions: TurnActions; offline?: boolean; approvals?: {done: ReactNode; waiting: ReactNode}; botName?: string | null; isLast?: boolean}) {
+export const TurnView = memo(function TurnView({turn, conversation, actions, offline = false, approvals, botName, isLast = false}: {turn: ChatTurn; conversation: string; actions: TurnActions; offline?: boolean; approvals?: {done: ReactNode; waiting: ReactNode}; botName?: string | null; isLast?: boolean}) {
   const simple = useSimpleMode();
   const a = turn.alignment;
   const showAlignment = a && !(a.mode === 'advisory' && a.decision === 'unavailable' && UNCONFIGURED.includes(a.reason || ''));
@@ -495,15 +495,26 @@ export function TurnView({turn, conversation, actions, offline = false, approval
   const spoken = uuid(turn.message) && !ignoredChatter ? replyText(turn) : '';
   const actionRows = turn.actions && <StepTable steps={turn.actions} current={active ? turn.actions.length - 1 : -1}
     foot={uuid(turn.message) && <button type="button" className="quiet small-button chat-action-beside" onClick={() => openBeside({kind: 'steps', message: turn.message})}>Open the steps beside</button>}/>;
-  const fromPlatform = turn.actions ? platformLoaded(turn.actions) : () => false;
-  const botSteps = turn.actions ? turn.actions.filter(action => !fromPlatform(action)) : [];
-  const platformSteps = turn.actions ? turn.actions.filter(fromPlatform) : [];
+  const {botSteps, platformSteps, calls, nowIndex} = useMemo(() => {
+    type ActionItem = NonNullable<ChatTurn['actions']>[number];
+    const actionsList = turn.actions;
+    if (!actionsList?.length) return {botSteps: [] as ActionItem[], platformSteps: [] as ActionItem[], calls: 0, nowIndex: -1};
+    const fromPlatform = platformLoaded(actionsList);
+    const botList: ActionItem[] = [], platformList: ActionItem[] = [];
+    let toolCalls = 0, latestIndex = -1;
+    actionsList.forEach((action, index) => {
+      if (fromPlatform(action)) { platformList.push(action); return; }
+      botList.push(action);
+      if (active && action.type === 'tool_call') { toolCalls += 1; latestIndex = index; }
+    });
+    return {botSteps: botList, platformSteps: platformList, calls: toolCalls, nowIndex: latestIndex};
+  }, [turn.actions, active]);
+  const publishedIds = useMemo(() => publishRequests(turn.actions), [turn.actions]);
+  const publishedPages = useMemo(() => pagePublishRequests(turn.actions), [turn.actions]);
+  const createdRoutines = useMemo(() => roomRoutines(turn.actions), [turn.actions]);
+  const proposalsList = useMemo(() => instructionProposals(turn.actions), [turn.actions]);
+  const draftsList = useMemo(() => skillDrafts(turn.actions), [turn.actions]);
   const botActions = botSteps.length;
-  // The bot's latest call is the step it is on; its index restarts the fade-in.
-  // The agent's own tool calls, one tick each on the running bar.
-  const calls = active ? turn.actions?.filter(action => action.type === 'tool_call' && !fromPlatform(action)).length ?? 0 : 0;
-  let nowIndex = -1;
-  if (active) turn.actions?.forEach((action, index) => { if (action.type === 'tool_call' && !fromPlatform(action)) nowIndex = index; });
   const plan = active && turn.actions ? planProgress(turn.actions) : null;
   const loadedOnly = !!turn.actions?.length && !botActions && !turn.actions_omitted;
   // Steps held back from the page are still steps, so the count includes them.
@@ -519,7 +530,7 @@ export function TurnView({turn, conversation, actions, offline = false, approval
   const asked = saidTime(turn.started_at), answered = saidTime(turn.finished_at);
   /* A turn that set up a routine posting to a room has its own card; Share there read as part of it. */
   const share = ['completed', 'unverified'].includes(turn.outcome || '') && uuid(turn.message) && actions.room && turn.chunks.length > 0
-    && !roomRoutines(turn).length && !ignoredChatter ? <ShareToRoom conversation={conversation} message={turn.message} request={actions.room} offline={offline}/> : null;
+    && !createdRoutines.length && !ignoredChatter ? <ShareToRoom conversation={conversation} message={turn.message} request={actions.room} offline={offline}/> : null;
   // Web search results are not read from an account; name where the sources came from.
   const webCount = (turn.sources || []).filter(source => webHost(source)).length;
   const sourceOrigin = !webCount ? 'from your connected accounts' : webCount === turn.sources?.length ? 'from the web'
@@ -595,14 +606,14 @@ export function TurnView({turn, conversation, actions, offline = false, approval
     {/* A deck's rendered slides open in its pane, not as a card of their own. */}
     {uuid(turn.message) && turn.shown?.filter(file => !file.of).map(file => <ShownFileCard key={file.id} file={file} conversation={conversation} message={turn.message}
       slides={turn.shown?.find(item => item.of === file.id)?.id}/>)}
-    {publishRequests(turn).map(id => <AppApprovalCard key={id} request={id} run={runRequests.has(id)}/>)}
-    {pagePublishRequests(turn).map(path => <PagePublishRequestCard key={path} conversation={conversation} path={path}/>)}
+    {publishedIds.map(id => <AppApprovalCard key={id} request={id} run={runRequests.has(id)}/>)}
+    {publishedPages.map(path => <PagePublishRequestCard key={path} conversation={conversation} path={path}/>)}
     {turnCards({turn, running: running(turn), place: 'request'})}
-    {actions.room && roomRoutines(turn).map(id => <RoutineRoomCard key={id} conversation={conversation} schedule={id} request={actions.room!}/>)}
+    {actions.room && createdRoutines.map(id => <RoutineRoomCard key={id} conversation={conversation} schedule={id} request={actions.room!}/>)}
     {turnCards({turn, running: running(turn), place: 'record'})}
-    {actions.proposal && actions.decideProposal && instructionProposals(turn).map(id =>
+    {actions.proposal && actions.decideProposal && proposalsList.map(id =>
       <InstructionProposalCard key={id} id={id} actions={actions as ProposalActions}/>)}
-    {actions.skillDraft && actions.closeSkillDraft && skillDrafts(turn).map(id =>
+    {actions.skillDraft && actions.closeSkillDraft && draftsList.map(id =>
       <SkillDraftCard key={id} id={id} conversation={conversation} actions={actions as SkillDraftActions}/>)}
     {/* A finished turn keeps its status, rating, sharing and recorded details on one wrapping row;
       * each expands to its own full-width line only when opened. */}
@@ -671,4 +682,4 @@ export function TurnView({turn, conversation, actions, offline = false, approval
     {approvals?.waiting}
     </div></div>
   </article>;
-}
+});

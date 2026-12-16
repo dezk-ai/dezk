@@ -1,5 +1,5 @@
 /* Room conversation timeline: day dividers, posts, answer cards, pending indicators, and action cards. */
-import type {ReactNode, RefObject} from 'react';
+import {memo, useMemo, type ReactNode, type RefObject} from 'react';
 import {assistantPanel} from '../assistant-about';
 import {useAccents} from '../bot-accents';
 import {BotIcon} from '../bot-icon';
@@ -35,19 +35,38 @@ export type RoomTimelineProps = {
   onError: OnError;
 };
 
-export function RoomTimeline({
+export const RoomTimeline = memo(function RoomTimeline({
   room, data, csrf, token, chatToken, thread, state, bots, invitations, me, more, handoff,
   endRef, onSetMore, onSetHandoff, onAskAgain, onHandoff, onSetStatus, onDone, onError,
 }: RoomTimelineProps) {
   const accent = useAccents();
-  const owned = (bot: ThreadBot) => room.bots.some(item => item.id === bot.id && item.mine);
-  const ownerOf = (post: Post) => bots.find(bot => bot.id === post.author)?.owner_name;
-  const pendingFor = (post: string) => (thread?.pending || []).filter(item => item.post === post);
+  const roomBotById = useMemo(() => new Map(room.bots.map(item => [item.id, item])), [room.bots]);
+  const botsById = useMemo(() => new Map(bots.map(bot => [bot.id, bot])), [bots]);
+  const sourceLabelByValue = useMemo(() => new Map(data.sources.map(source => [source.value, source.label])), [data.sources]);
+  const postsById = useMemo(() => new Map((thread?.posts || []).map(item => [item.id, item])), [thread?.posts]);
+  const pendingByPost = useMemo(() => {
+    const byPost = new Map<string, Pending[]>();
+    for (const item of thread?.pending || []) {
+      const list = byPost.get(item.post);
+      if (list) list.push(item);
+      else byPost.set(item.post, [item]);
+    }
+    return byPost;
+  }, [thread?.pending]);
+  const orphanPending = useMemo(
+    () => (thread?.pending || []).filter(item => !postsById.has(item.post)),
+    [thread?.pending, postsById],
+  );
+  const groupedPosts = useMemo(() => thread ? grouped(thread.posts) : [], [thread?.posts]);
+  const skillsForRoom = useMemo(() => roomSkills(room, data.sources), [room, data.sources]);
+  const owned = (bot: ThreadBot) => !!roomBotById.get(bot.id)?.mine;
+  const ownerOf = (post: Post) => botsById.get(post.author)?.owner_name;
+  const pendingFor = (post: string) => pendingByPost.get(post) || [];
   /* An answer reads as a message from a recognisable agent: its tile, name, whose agent and time, then the
    * text. One line keeps what it read in view; the owner, model, state and run facts of an internal change open from that line. */
-  const sourceNames = (families: string[]) => families.map(family => data.sources.find(source => source.value === family)?.label || family).join(', ');
+  const sourceNames = (families: string[]) => families.map(family => sourceLabelByValue.get(family) || family).join(', ');
   const ownerName = (bot: ThreadBot) => owned(bot) ? 'you' : bot.owner_name;
-  const reachOf = (bot: ThreadBot) => room.bots.find(item => item.id === bot.id)?.profile || [];
+  const reachOf = (bot: ThreadBot) => roomBotById.get(bot.id)?.profile || [];
   const tile = (bot: ThreadBot | undefined, name: string) => <span className="avatar small room-tile" aria-hidden="true"
     data-accent={bot ? accent(bot.bot) : undefined}><BotIcon icon={bot?.icon} name={name}/></span>;
   /* An internal issue, second pass (owner, 2026-11-05): an answer shows nothing for the usual case, a room-only answer to the
@@ -61,7 +80,7 @@ export function RoomTimeline({
     title={stamp(created * 1000)}>{when(created)}</time>;
   const quoteOf = (item: Post) => item.quoted && (quoted => quoted && <blockquote className="room-quote small">
     <span className="muted">{quoted.author_name}:</span> {quoted.text.length > 280 ? quoted.text.slice(0, 280) + '…' : quoted.text}</blockquote>)(
-    thread?.posts.find(other => other.id === item.quoted));
+    postsById.get(item.quoted));
   // The owner (2026-10-23): a person's post is tinted with an accent bar and names its writer, "You" for the
   // viewer's own; each post is an article named by its writer and time.
   const writer = (item: Post) => item.author_kind === 'routine' ? 'Routine'
@@ -83,7 +102,7 @@ export function RoomTimeline({
   };
 
   const card = (item: Post, question: Post) => {
-    const bot = bots.find(other => other.id === item.author);
+    const bot = botsById.get(item.author);
     const answer = {turn: item.turn, asker: question.author_kind === 'member' ? (question.author === me ? 'you' : question.author_name) : null};
     const model = roomPart('model', state, answer);
     const others = bots.filter(other => other.id !== item.author);
@@ -99,7 +118,7 @@ export function RoomTimeline({
             onClick={() => { onSetMore(more === item.id ? null : item.id); onSetHandoff(null); }}><span aria-hidden="true">⋯</span></button></span></p>
       {quoteOf(item)}
       <Answer text={item.text} unverified={false}/>
-      {!!item.files?.length && <FileChips post={item} room={room.id} token={token} folder={thread?.folder?.files} skills={roomSkills(room, data.sources)}/>}
+      {!!item.files?.length && <FileChips post={item} room={room.id} token={token} folder={thread?.folder?.files} skills={skillsForRoom}/>}
       {more === item.id && <div id={'room-more-' + item.id} className="room-card-more">
         <dl className="room-card-facts small num">{([['Owner', bot ? ownerName(bot) : 'a former member'],
           ...(model || bot?.model ? [['Model', model || bot!.model!]] : []),
@@ -157,7 +176,7 @@ export function RoomTimeline({
       <button type="button" className="secondary" onClick={() => assistantPanel({show: true})}>Add agents or people</button>
     </div> : thread && !thread.posts.length && !thread.pending.length && <div className="room-empty"><Intro/>
       {!bots.length && <p className="muted small">No agents here yet. Invite one from the room panel to ask it questions.</p>}</div>}
-    {thread && grouped(thread.posts).map(({post: item, replies}) => { const answered = replies.filter(reply => reply.author_kind === 'bot');
+    {groupedPosts.map(({post: item, replies}) => { const answered = replies.filter(reply => reply.author_kind === 'bot');
       const notices = replies.filter(reply => reply.author_kind === 'notice');
       const asked = answered.length + pendingFor(item.id).length + notices.length;
       // Another member who asked the question, and the extension's part of the line of its answers.
@@ -175,7 +194,7 @@ export function RoomTimeline({
             {(asker && line || answered.length < asked && asked > 1) && <p className="room-answers-head muted small num">{line}
               {answered.length < asked && asked > 1 && <span>{answered.length} of {asked} answered</span>}</p>}</div></div>}
         {notices.map(reply => <p key={reply.id} className="room-notice muted small">{reply.text}</p>)}</div>]; })}
-    {thread?.pending.filter(item => !thread.posts.some(post => post.id === item.post)).map(pendingNote)}
+    {orphanPending.map(pendingNote)}
     {/* Cards that need the member are at the end of the conversation, where they are seen. */}
     {thread?.routines?.filter(item => item.mine && (item.state === 'approval' || item.state === 'paused'))
       .map(item => <RoutineApproval key={item.id} room={room} item={item} token={token} sources={data.sources}
@@ -183,4 +202,4 @@ export function RoomTimeline({
     {invitations.map(bot => <InvitationCard key={bot.id} room={room} bot={bot} data={data} csrf={csrf} token={chatToken} onDone={onDone} onError={onError}/>)}
     <div ref={endRef}/>
   </section>;
-}
+});
