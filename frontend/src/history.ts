@@ -36,16 +36,18 @@ export class PageHistory {
     return this.enqueue(async () => {
       const known = new Set(this.turns.map(turn => turn.message));
       const pages = [page];
-      let cursor = page.next_before;
+      const normalize = (value: number | null | undefined) => (typeof value === 'number' ? value : null);
+      let cursor = normalize(page.next_before);
       // A reconnect can jump farther than one page. Retain old history and fill
       // the gap before publishing a contiguous list to the viewport.
       while (this.initialized && known.size && cursor !== null &&
              !pages.at(-1)!.turns.some(turn => known.has(turn.message))) {
         const older = await this.read(cursor);
-        if (older.next_before !== null && older.next_before >= cursor) throw new Error('History cursor did not advance.');
-        pages.push(older); cursor = older.next_before;
+        const olderCursor = normalize(older.next_before);
+        if (olderCursor !== null && olderCursor >= cursor) throw new Error('History cursor did not advance.');
+        pages.push(older); cursor = olderCursor;
       }
-      if (!this.initialized || !known.size) this.before = page.next_before;
+      if (!this.initialized || !known.size) this.before = normalize(page.next_before);
       else if (pages.length > 1 && cursor === null) this.before = null;
       for (const item of pages.reverse()) this.merge(item.turns);
       this.initialized = true;
@@ -57,8 +59,9 @@ export class PageHistory {
     this.olderPending = this.enqueue(async () => {
       if (this.before === null) return;
       const page = await this.read(this.before);
-      if (page.next_before !== null && page.next_before >= this.before) throw new Error('History cursor did not advance.');
-      this.merge(page.turns, false); this.before = page.next_before;
+      const nextBefore = typeof page.next_before === 'number' ? page.next_before : null;
+      if (nextBefore !== null && nextBefore >= this.before) throw new Error('History cursor did not advance.');
+      this.merge(page.turns, false); this.before = nextBefore;
     }).finally(() => { this.olderPending = null; });
     return this.olderPending;
   }

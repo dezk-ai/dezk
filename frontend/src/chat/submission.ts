@@ -85,7 +85,7 @@ export function createSubmissionController(ctx: ChatContext) {
           .catch(exc => { closing.delete(run); failure(exc.message); });
       }
     }
-    ctx.views.view.update(state.conversation!, turns, state.pages?.before !== null, botNamesOf(state.knownBots), state.header.name);
+    ctx.views.view.update(state.conversation!, turns, typeof state.pages?.before === 'number', botNamesOf(state.knownBots), state.header.name);
     const last = turns[turns.length - 1];
     // The header's run strip names the latest run.
     const latest = last as ChatTurn | undefined;

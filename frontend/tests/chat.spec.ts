@@ -1605,6 +1605,7 @@ test('older-page button retries a failure and preserves the reader when prependi
     w.view.update('one', w.turns, true);
   });
   const button = page.getByRole('button', {name: 'Load older messages'});
+  await expect(button).toBeVisible();
   await button.click();
   await expect(page.getByRole('alert')).toHaveText('Older messages could not be loaded. Try again.');
   await page.locator('.history-scroll').hover();
@@ -1619,6 +1620,9 @@ test('older-page button retries a failure and preserves the reader when prependi
   await expect.poll(() => page.locator(`[data-run="${anchor.run}"]`).evaluate(el => el.getBoundingClientRect().top - el.closest('.history-scroll')!.getBoundingClientRect().top)).toBeCloseTo(anchor.y, 0);
   expect(await page.evaluate(() => (window as any).olderCalls)).toBe(2);
   expect(await page.evaluate(() => (window as any).frame === document.querySelector('#desktop-frame'))).toBe(true);
+  // When no older page exists, the button stays hidden.
+  await page.evaluate(() => { const w = window as any; w.view.update('one', w.turns, false); });
+  await expect(button).toHaveCount(0);
 });
 
 test('typing warm-up sends no draft, is bounded, and a failed hint does not block Send', async ({page}) => {
