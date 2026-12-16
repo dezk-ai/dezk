@@ -290,7 +290,7 @@ def declaration(label, record, effect_class="read", *, proxy=False):
         parameters = reduce_input_schema(record["input_schema"])
     except SchemaUnreducible:
         return None
-    raw_description = " ".join(str(record["description"]).split())
+    raw_description = " ".join(str(record.get("description") or "").split())
     if raw_description:
         prefix = UNTRUSTED_MCP_PREFIX + _untrusted_prose(raw_description, DECLARED_DESCRIPTION - len(UNTRUSTED_MCP_PREFIX))
     else:

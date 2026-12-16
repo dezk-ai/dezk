@@ -230,6 +230,13 @@ class MCPWriteApprovalContract:
             self.approvals.row(failing_row['request'])))
         failed = self.approvals.row(failing_row['request'])
         self.assertEqual((failed['state'], json.loads(failed['outcome'])['code']), ('refused', 'audit-unavailable'))
+        broken_row = self.propose(request=str(uuid4()))
+        self.decide(True, nonce=broken_row['nonce'])
+        broken_sink = SimpleNamespace(reserve=lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError('db lost')))
+        with self.assertRaisesRegex(RuntimeError, 'db lost'):
+            MCPRouteWrites(self.approvals, audit_sink=broken_sink).begin(self.approvals.row(broken_row['request']))
+        broken = self.approvals.row(broken_row['request'])
+        self.assertEqual((broken['state'], json.loads(broken['outcome'])['code']), ('refused', 'audit-unavailable'))
 
     def test_an_expired_write_or_one_of_an_ended_turn_never_runs_and_cannot_be_approved_late(self):
         nonce = self.propose()['nonce']

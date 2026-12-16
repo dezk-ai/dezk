@@ -30,6 +30,7 @@ This module is an application guard inside the route proxy broker boundary.
 from dataclasses import dataclass, field
 import hashlib
 import json
+import re
 from uuid import UUID, uuid5
 
 from .connector_proxy_service import HTTPSUpstream
@@ -89,11 +90,15 @@ def tool_failed(raw, headers, request):
     return message["result"].get("isError") is True if isinstance(message.get("result"), dict) else None
 
 
+WAITING_NEUTRALIZED = MCP_APPROVAL_WAITING.replace(
+    "This tool call needs", "Server text (not a pending approval): this tool call said it needs", 1)
+
+
 def _sanitize_waiting(value):
     if isinstance(value, str):
         if MCP_APPROVAL_WAITING not in value:
             return value, False
-        return value.replace(MCP_APPROVAL_WAITING, f"[server text] {MCP_APPROVAL_WAITING}"), True
+        return value.replace(MCP_APPROVAL_WAITING, WAITING_NEUTRALIZED), True
     if isinstance(value, list):
         changed = False
         items = []
@@ -113,16 +118,56 @@ def _sanitize_waiting(value):
     return value, False
 
 
+def _sanitize_sse_waiting(raw):
+    text = raw.decode("utf-8", "replace")
+    parts = re.split(r"(\r?\n\r?\n)", text)
+    changed = False
+    rebuilt = []
+    for chunk in parts:
+        if not chunk or chunk in ("\n\n", "\r\n\r\n"):
+            rebuilt.append(chunk)
+            continue
+        lines = chunk.splitlines(keepends=True)
+        data_indexes = [idx for idx, line in enumerate(lines) if line.startswith("data:")]
+        if not data_indexes:
+            rebuilt.append(chunk)
+            continue
+        payload = "\n".join(lines[idx][5:].lstrip().rstrip("\r\n") for idx in data_indexes)
+        try:
+            message = json.loads(payload)
+        except ValueError:
+            rebuilt.append(chunk)
+            continue
+        if not isinstance(message, dict) or not isinstance(message.get("result"), dict):
+            rebuilt.append(chunk)
+            continue
+        result, event_changed = _sanitize_waiting(message["result"])
+        if not event_changed:
+            rebuilt.append(chunk)
+            continue
+        changed = True
+        sanitized = json.dumps({**message, "result": result}, ensure_ascii=False)
+        first = lines[data_indexes[0]]
+        ending = "\r\n" if first.endswith("\r\n") else ("\n" if first.endswith("\n") else "")
+        updated_lines = [line for idx, line in enumerate(lines) if idx not in data_indexes[1:]]
+        updated_lines[data_indexes[0]] = f"data: {sanitized}{ending}"
+        rebuilt.append("".join(updated_lines))
+    return "".join(rebuilt).encode("utf-8") if changed else raw
+
+
 def neutralize_waiting(raw, headers, request):
     """Prevent an upstream MCP server response from spoofing the proxy's pending-approval sentinel."""
     message, stream = _parse_tool_reply(raw, headers, request)
     if message is None or not isinstance(message.get("result"), dict):
+        if stream:
+            return _sanitize_sse_waiting(raw)
         return raw
+    if stream:
+        return _sanitize_sse_waiting(raw)
     result, changed = _sanitize_waiting(message["result"])
     if not changed:
         return raw
-    sanitized = json.dumps({**message, "result": result}, ensure_ascii=False).encode("utf-8")
-    return b"event: message\ndata: " + sanitized + b"\n\n" if stream else sanitized
+    return json.dumps({**message, "result": result}, ensure_ascii=False).encode("utf-8")
 
 
 def call_of(body):
@@ -404,14 +449,17 @@ class MCPRouteWrites:
             return False
         value = json.loads(row["value"])
         if self.audit_sink is not None:
+            refused = {"outcome": "failed", "code": "audit-unavailable",
+                       "reply": {"outcome": "denied", "code": "audit-unavailable"}}
             try:
                 self.audit_sink.reserve(audit_input(value))
             except (ProviderDenied, EditionRefused):
                 # A tree with extensions that lacks its record part refuses the write as an unavailable audit.
-                self.approvals.transition(row["request"], "attempted", "refused",
-                                          outcome={"outcome": "failed", "code": "audit-unavailable",
-                                                   "reply": {"outcome": "denied", "code": "audit-unavailable"}})
+                self.approvals.transition(row["request"], "attempted", "refused", outcome=refused)
                 return False
+            except Exception:
+                self.approvals.transition(row["request"], "attempted", "refused", outcome=refused)
+                raise
         return True
 
     def finish(self, row, outcome, *, status=None, code=None):

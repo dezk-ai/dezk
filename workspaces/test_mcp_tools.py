@@ -114,9 +114,12 @@ class DeclarationSizeTests(TestCase):
                           declared["parameters"]["properties"]["limit"]["enum"]), ("string", ["query"], [5, 10]))
         self.assertEqual(record["description"], long_text)  # the page keeps the whole text
         v2_schema(declared["parameters"])
-        plain = declaration("docs", tool_record({"name": "ping", "description": "", "inputSchema": {"type": "object", "properties": {}}}) )["function"]
-        self.assertTrue(plain["description"].startswith("The ping tool of the docs connector."))
-        self.assertNotIn("<untrusted_mcp_text>", plain["description"])
+        for empty_desc in ("", None):
+            plain = declaration("docs", {**tool_record({"name": "ping", "description": "",
+                                                      "inputSchema": {"type": "object", "properties": {}}}),
+                                         "description": empty_desc})["function"]
+            self.assertTrue(plain["description"].startswith("The ping tool of the docs connector."))
+            self.assertNotIn("<untrusted_mcp_text>", plain["description"])
         self.assertEqual(tool_checked(dict(record)), record)
 
 
