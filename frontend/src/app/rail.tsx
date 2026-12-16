@@ -108,18 +108,24 @@ function RailActiveIndicator({view}: {view: RailView}) {
     viewReset1 = requestAnimationFrame(() => {
       viewReset2 = requestAnimationFrame(() => { el.style.transition = ''; });
     });
-    const mo = new MutationObserver(schedule);
-    mo.observe(document.body, {attributes: true, attributeFilter: ['class']});
-    const botList = rail.querySelector('#bot-list');
-    const roomList = rail.querySelector('#room-list');
-    const assistantRails = [...rail.querySelectorAll('.assistant-rail')];
-    for (const target of [botList, roomList, ...assistantRails]) {
-      if (target) mo.observe(target, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-current', 'class', 'data-accent']});
-    }
     const ro = new ResizeObserver(schedule);
-    ro.observe(rail);
-    if (botList) ro.observe(botList);
-    if (roomList) ro.observe(roomList);
+    const observed = new WeakSet<Element>();
+    const syncObserved = () => {
+      for (const target of [rail, rail.querySelector('#bot-list'), rail.querySelector('#room-list')]) {
+        if (target && !observed.has(target)) {
+          observed.add(target);
+          ro.observe(target);
+        }
+      }
+    };
+    syncObserved();
+    const mo = new MutationObserver(records => {
+      if (records.every(record => record.target === el)) return;
+      if (records.some(record => record.type === 'childList')) syncObserved();
+      schedule();
+    });
+    mo.observe(document.body, {attributes: true, attributeFilter: ['class']});
+    mo.observe(rail, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-current', 'class', 'data-accent']});
     const onScroll = () => {
       el.style.transition = 'none';
       schedule();
@@ -129,8 +135,7 @@ function RailActiveIndicator({view}: {view: RailView}) {
         scrollReset2 = requestAnimationFrame(() => { el.style.transition = ''; });
       });
     };
-    botList?.addEventListener('scroll', onScroll, {passive: true});
-    roomList?.addEventListener('scroll', onScroll, {passive: true});
+    rail.addEventListener('scroll', onScroll, {passive: true, capture: true});
     return () => {
       cancelAnimationFrame(frame);
       cancelAnimationFrame(scrollReset1);
@@ -143,8 +148,7 @@ function RailActiveIndicator({view}: {view: RailView}) {
       el.style.transition = '';
       mo.disconnect();
       ro.disconnect();
-      botList?.removeEventListener('scroll', onScroll);
-      roomList?.removeEventListener('scroll', onScroll);
+      rail.removeEventListener('scroll', onScroll, true);
     };
   }, [view]);
   return <div ref={ref} className="bot-rail-indicator" aria-hidden="true" style={{height: 0, opacity: 0}}/>;

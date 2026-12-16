@@ -10,6 +10,7 @@ const NO_FILES: File[] = [];
 
 export type RoomComposerHandle = {
   setDraft: (value: string) => void;
+  restoreDraft: (value: string) => void;
 };
 
 export type RoomComposerProps = {
@@ -64,7 +65,10 @@ export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProp
     setText('');
     setDraftEpoch(n => n + 1);
   }, [room.id]);
-  useImperativeHandle(ref, () => ({setDraft: change}), [change]);
+  useImperativeHandle(ref, () => ({
+    setDraft: change,
+    restoreDraft: value => change(current => current === '' ? value : current),
+  }), [change]);
 
   const [expanded, setExpanded] = useState(false);
   const [menuPos, setMenuPos] = useState<{left: number; bottom: number} | null>(null);

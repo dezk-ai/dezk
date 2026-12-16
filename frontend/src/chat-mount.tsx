@@ -190,8 +190,8 @@ export function mount(container: HTMLElement, options: Options) {
         onCommitted={() => { delete container.dataset.loading; }}/>);
       // ADR 0178: the panes beside the chat follow the same turns.
       publishTurns(conversation, turns);
-      // ADR 0305: Auto-read follows every turn of the open conversation, mounted or not; skip stale frame-0 SWR snapshots.
-      if (!fromCache) followTurns(conversation, turns as ChatTurn[]);
+      // ADR 0305: Auto-read follows every admitted turn of the open conversation, skipping stale SWR snapshots and client-only optimistic placeholders.
+      if (!fromCache) followTurns(conversation, (turns as ChatTurn[]).filter(turn => !turn.optimistic));
     },
     loading() {
       container.dataset.loading = 'true';

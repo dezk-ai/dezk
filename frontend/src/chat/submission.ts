@@ -34,12 +34,15 @@ async function uploadAttachments(
         status(`Uploading ${file.name}…`);
         // A restart of the host ends the page's chat token; ordinary
         // requests renew it and retry, so an upload does too (2026-10-10).
+        const usedToken = state.token;
         let uploaded: {id: string};
-        try { uploaded = await upload<{id: string}>('/chat/attachments', state.token, file); }
+        try { uploaded = await upload<{id: string}>('/chat/attachments', usedToken, file); }
         catch (exc) {
           if (failed || (exc as ClientError).status !== 403) { failed = true; throw exc; }
-          try { await ensureToken(); }
-          catch (tokenExc) { failed = true; throw tokenExc; }
+          if (state.token === usedToken) {
+            try { await ensureToken(); }
+            catch (tokenExc) { failed = true; throw tokenExc; }
+          }
           if (failed) return;
           try { uploaded = await upload<{id: string}>('/chat/attachments', state.token, file); }
           catch (retryExc) { failed = true; throw retryExc; }
@@ -234,6 +237,7 @@ export function createSubmissionController(ctx: ChatContext) {
           state: 'queued',
           outcome: 'incomplete',
           sending: true,
+          optimistic: true,
         };
         optimisticApplied = true;
         render([...currentTurns, optimisticTurn]);

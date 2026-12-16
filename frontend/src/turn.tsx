@@ -68,6 +68,8 @@ export type ChatTurn = Turn & {
   set_aside?: number;
   // The set-aside chunks are an answer that a broken reply stream interrupted.
   answer_restarted?: boolean;
+  /** Client-only optimistic placeholder turn before admission completes. */
+  optimistic?: boolean;
   failure?: {message: string; code: string}; feedback?: {rating: string; comment: string};
   actions?: {type: string; round: number; name: string; origin: string; text: string; truncated?: boolean; omitted_after?: number; preload?: boolean; call_id?: string; routine?: string;
     // A view that an extension's `tools.action_views` part adds to its own steps; its card reads it.

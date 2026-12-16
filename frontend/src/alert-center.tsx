@@ -96,6 +96,7 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
   const [bots,setBots] = useState<Record<string,BotContext>>({});
   const seen = useRef<Set<string>|null>(null);
   const deleted = useRef(new Set<string>());
+  const markingRead = useRef(new Set<string>());
   const loadedOlder = useRef(false);
   const deleteAllTrigger = useRef<HTMLButtonElement>(null);
   const historyGeneration = useRef(0);
@@ -191,6 +192,8 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
     return ()=>{poller.stop();unsubscribe();worker?.removeEventListener('message',pushed);};
   },[]);
   async function markRead(event:string) {
+    if (markingRead.current.has(event) || deleted.current.has(event)) return;
+    markingRead.current.add(event);
     const existing = events.find(row => row.event === event);
     const changedUnread = existing ? !existing.read : (popup?.event === event && !popup.read);
     if (existing) {
@@ -200,6 +203,8 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
     setPopup(current => current?.event === event ? {...current, read: true} : current);
     try {
       await post('/api/alerts/read',csrf,{body:{event}});
+      setEvents(rows => rows.map(row => row.event === event ? {...row, read: true} : row));
+      setPopup(current => current?.event === event ? {...current, read: true} : current);
     } catch {
       if (changedUnread) {
         setEvents(rows => rows.map(row => row.event === event ? {...row, read: false} : row));
@@ -207,9 +212,12 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
         setPopup(current => current?.event === event ? {...current, read: false} : current);
       }
       setProblem('The alert could not be marked read.');
+    } finally {
+      markingRead.current.delete(event);
     }
   }
   async function deleteAlert(item:Event) {
+    if (deleted.current.has(item.event)) return;
     const removedIndex = events.findIndex(row => row.event === item.event);
     const removedPopup = popup?.event === item.event;
     deleted.current.add(item.event);
