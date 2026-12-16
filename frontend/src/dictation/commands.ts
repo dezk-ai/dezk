@@ -11,12 +11,13 @@ import {
 import {wakeWordSupported} from '../voice-wake';
 import {WAKE_PHRASE, isValidWakePhrase} from '../wake-match';
 import {REQUIRED_ENROLL_SAMPLES, clearWakeTemplates, hasWakeTemplates, wakeTemplateCount} from '../wake-templates';
+import {voiceNoiseDiagnostics, wakeSessionDiagnostics} from './controller';
 import {primeVoiceCue} from './cues';
 import {formatMicProcessing, getMicAudioSnapshot} from './mic-level';
 import {
-  beginWakeTraining, cancelWakeTraining, dictationState, formatDuration,
+  beginWakeTraining, cancelWakeTraining, clearReturnToWake, formatDuration, getVoiceSnapshot,
   setVoiceMode, setWakeStandby, updateVoiceCommand, voiceGateOpenThreshold, voiceModeSupported,
-} from './state';
+} from './store';
 
 function noiseFilterLabel(level: NoiseFilterLevel): string {
   if (level === 'quiet') return 'Quiet room (more sensitive)';
@@ -54,14 +55,15 @@ function parseToggle(raw: string | undefined, current: boolean, usage: string): 
 }
 
 function requireDictationEnabled() {
-  if (!dictationState.enabled) {
+  if (!getVoiceSnapshot().enabled) {
     throw new CommandRefused('Dictation is off for your company. An administrator turns it on in Admin › Voice.');
   }
 }
 
 function handleWakeCommand(rawParts: string[], parts: string[]) {
+  const snap = getVoiceSnapshot();
   requireDictationEnabled();
-  if (!dictationState.wakeAllowed) throw new CommandRefused('Wake-word standby is off for your company. An administrator can allow it in Admin › Voice.');
+  if (!snap.wakeAllowed) throw new CommandRefused('Wake-word standby is off for your company. An administrator can allow it in Admin › Voice.');
   if (!wakeWordSupported()) throw new CommandRefused('This browser cannot run local wake-word standby. Hold Talk to dictate instead.');
   if (parts[1] === 'phrase' || parts[1] === 'word') {
     const phraseArg = rawParts.slice(2).join(' ').trim();
@@ -81,7 +83,7 @@ function handleWakeCommand(rawParts: string[], parts: string[]) {
   if (parts[1] === 'train' || parts[1] === 'enroll') {
     const action = parts[2] || '';
     if (action === 'cancel' || action === 'stop') {
-      if (!dictationState.activeEnrollSession) return 'Wake-phrase training is not running.';
+      if (snap.mode !== 'enrolling') return 'Wake-phrase training is not running.';
       cancelWakeTraining();
       return done('Wake-phrase training cancelled.');
     }
@@ -97,7 +99,7 @@ function handleWakeCommand(rawParts: string[], parts: string[]) {
     return `Say "${phraseNow}" ${REQUIRED_ENROLL_SAMPLES} times to train local wake detection. Type /voice wake train cancel to stop.`;
   }
   if (parts.length > 2) throw new CommandRefused('Use /voice wake on, /voice wake off, /voice wake phrase <words>, or /voice wake train.');
-  const next = parseToggle(parts[1], dictationState.wakeActive, 'Use /voice wake on, /voice wake off, /voice wake phrase <words>, or /voice wake train.');
+  const next = parseToggle(parts[1], snap.mode === 'standby', 'Use /voice wake on, /voice wake off, /voice wake phrase <words>, or /voice wake train.');
   const autoSendEnabled = next && !sendsDictation();
   setWakeStandby(next, '', true);
   return done(next
@@ -129,8 +131,9 @@ function handleStyleCommand(parts: string[]) {
 }
 
 function handleStatusCommand() {
+  const snap = getVoiceSnapshot();
   const items: string[] = [];
-  if (dictationState.enabled) items.push(`Voice mode: ${dictationState.mode ? 'on' : 'off'}`);
+  if (snap.enabled) items.push(`Voice mode: ${snap.mode === 'handsfree' ? 'on' : 'off'}`);
   if (readAloudOffered()) {
     const rate = readRate();
     const activeStyle = chosenProviderVoice();
@@ -139,19 +142,20 @@ function handleStatusCommand() {
   } else {
     items.push('Read-back: unavailable');
   }
-  if (dictationState.enabled) {
+  if (snap.enabled) {
     const phraseNow = wakePhrase();
     const trained = hasWakeTemplates(phraseNow);
-    let wakeSummary = dictationState.wakeAllowed ? (dictationState.wakeActive ? `on ("${phraseNow}")` : `off ("${phraseNow}")`) : 'disabled by company';
-    if (dictationState.wakeActive && dictationState.activeWakeSession) {
-      const d = dictationState.activeWakeSession.diagnostics();
+    const wakeOn = snap.mode === 'standby';
+    let wakeSummary = snap.wakeAllowed ? (wakeOn ? `on ("${phraseNow}")` : `off ("${phraseNow}")`) : 'disabled by company';
+    const d = wakeOn ? wakeSessionDiagnostics() : null;
+    if (wakeOn && d) {
       const engineLabel = d.engine === 'hey_dezk' ? 'neural' : d.engine === 'custom' ? `trained (${wakeTemplateCount(phraseNow)} samples)` : 'local ASR';
       const detail = [engineLabel, `audio ${d.audioState}`, `${d.frames} frames`, `VAD ${d.maxProb.toFixed(2)}`];
       if (d.lastScore > 0) detail.push(`score ${d.lastScore.toFixed(2)}`);
       if (d.lastHeard) detail.push(`last heard "${d.lastHeard}"`);
       if (d.lastError) detail.push(`error: ${d.lastError}`);
       wakeSummary = `on ("${phraseNow}", ${detail.join(', ')})`;
-    } else if (dictationState.wakeAllowed && trained) {
+    } else if (snap.wakeAllowed && trained) {
       wakeSummary = `off ("${phraseNow}", trained ${wakeTemplateCount(phraseNow)} samples)`;
     }
     items.push(`Wake word: ${wakeSummary}`);
@@ -159,15 +163,16 @@ function handleStatusCommand() {
     items.push(`Auto-send: ${sendsDictation() ? `on (${sendDelaySeconds() === 0 ? 'immediately' : `${sendDelaySeconds()} s`})` : 'off'}`);
     items.push(`Pause: ${pauseSeconds()} s · Idle timeout: ${formatDuration(noSpeechSeconds())}`);
     const filterLevel = noiseFilterLevel();
-    if (dictationState.mode || dictationState.ambientFloor > 0) {
-      const floor = dictationState.ambientFloor;
+    const {ambientFloor, micProcessing} = voiceNoiseDiagnostics();
+    if (snap.mode === 'handsfree' || ambientFloor > 0) {
+      const floor = ambientFloor;
       const trigger = voiceGateOpenThreshold(floor, filterLevel);
-      const proc = formatMicProcessing(dictationState.micProcessing);
+      const proc = formatMicProcessing(micProcessing);
       const noiseParts = [filterLevel, floor > 0 ? `floor ${floor.toFixed(3)}` : 'calibrating', `trigger ${trigger.toFixed(3)}`, getMicAudioSnapshot().state];
       if (proc) noiseParts.push(proc);
       items.push(`Noise gate: ${noiseParts.join(', ')}`);
-    } else if (dictationState.wakeActive && dictationState.activeWakeSession) {
-      const proc = formatMicProcessing(dictationState.activeWakeSession.diagnostics().micSettings);
+    } else if (wakeOn && d) {
+      const proc = formatMicProcessing(d.micSettings);
       const noiseParts = [filterLevel, ...(proc ? [proc] : []), getMicAudioSnapshot().state];
       items.push(`Noise: ${noiseParts.join(', ')}`);
     } else if (filterLevel !== 'normal') {
@@ -196,32 +201,33 @@ function handleSpeedCommand(parts: string[]) {
 }
 
 function handleVoiceCommand(argument = '') {
+  const snap = getVoiceSnapshot();
   const rawParts = argument.trim().split(/\s+/).filter(Boolean);
   const parts = rawParts.map(item => item.toLowerCase());
   const sub = parts[0] || '';
   if (!sub) {
-    if (dictationState.mode) { setVoiceMode(false); return 'Voice mode is off.'; }
+    if (snap.mode === 'handsfree') { setVoiceMode(false); return done(''); }
     requireDictationEnabled();
     if (!voiceModeSupported()) throw new CommandRefused('This browser cannot listen for a pause. Hold Talk to dictate instead.');
     setVoiceMode(true);
     // A phone speaks only after a tap; the command's Enter is one.
     primeSpeech(); primeVoiceCue();
-    return 'Voice mode is on. Speak, then pause: your words go into the message box. Type /voice to turn it off.';
+    return done('');
   }
   if (sub === 'on') {
-    if (dictationState.mode) return 'Voice mode is already on.';
+    if (snap.mode === 'handsfree') return done('');
     requireDictationEnabled();
     if (!voiceModeSupported()) throw new CommandRefused('This browser cannot listen for a pause. Hold Talk to dictate instead.');
     setVoiceMode(true);
     primeSpeech(); primeVoiceCue();
-    return done('Voice mode is on. Speak, then pause: your words go into the message box. Type /voice off to turn it off.');
+    return done('');
   }
   if (sub === 'off') {
-    if (!dictationState.mode && !dictationState.wakeActive) return 'Voice mode is already off.';
-    dictationState.returnToWake = false;
-    if (dictationState.mode) setVoiceMode(false);
-    if (dictationState.wakeActive) setWakeStandby(false, '', true);
-    return done('Voice mode is off.');
+    if (snap.mode !== 'handsfree' && snap.mode !== 'standby') return done('');
+    clearReturnToWake();
+    if (snap.mode === 'handsfree') setVoiceMode(false);
+    if (getVoiceSnapshot().mode === 'standby') setWakeStandby(false, '', true);
+    return done('');
   }
   if (sub === 'wake' || sub === 'wake-word' || sub === 'standby') return handleWakeCommand(rawParts, parts);
   if (sub === 'read' || sub === 'readback' || sub === 'read-back' || sub === 'auto') {
@@ -229,7 +235,7 @@ function handleVoiceCommand(argument = '') {
     if (parts.length > 2) throw new CommandRefused('Use /voice read on or /voice read off.');
     const next = parseToggle(parts[1], autoRead(), 'Use /voice read on or /voice read off.');
     setAutoRead(next);
-    if (next && (dictationState.mode || dictationState.wakeActive)) setModeReading(true);
+    if (next && (snap.mode === 'handsfree' || snap.mode === 'standby')) setModeReading(true);
     return done(next ? 'Read-back is on. Replies will be read aloud.' : 'Read-back is off. Replies will not be read aloud.');
   }
   if (sub === 'interrupt' || sub === 'barge' || sub === 'barge-in') {

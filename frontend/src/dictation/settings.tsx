@@ -1,4 +1,4 @@
-/* Account page settings UI for dictation, wake-word standby, training, and voice-mode timings. */
+/* Account page UI choices for dictation, auto-send, interruption, and wake-word training. */
 import {useEffect, useState, useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
@@ -11,13 +11,13 @@ import {wakeWordSupported} from '../voice-wake';
 import {MAX_WAKE_PHRASE_CHARS, WAKE_PHRASE, isValidWakePhrase} from '../wake-match';
 import {REQUIRED_ENROLL_SAMPLES, clearWakeTemplates, subscribeWakeTemplates, wakeTemplateCount} from '../wake-templates';
 import {
-  beginWakeTraining, cancelWakeTraining, dictationState, formatDuration,
-  notify, setWakeStandby, useDictationStore,
-} from './state';
+  beginWakeTraining, cancelWakeTraining, formatDuration,
+  setEnrollStatus, setWakeStandby, useVoiceSnapshot,
+} from './store';
 
 /* The Account page choices for dictation and voice mode, for a member whose company has dictation on. */
 export function DictationSettings() {
-  useDictationStore();
+  const snapshot = useVoiceSnapshot();
   const send = useSendsDictation();
   const interrupt = useInterruptsReading();
   const sendDelay = useSendDelaySeconds();
@@ -28,7 +28,7 @@ export function DictationSettings() {
   const trainedCount = useSyncExternalStore(subscribeWakeTemplates, () => wakeTemplateCount(phrase));
   const isDefaultPhrase = phrase.toLowerCase() === WAKE_PHRASE.toLowerCase();
   const isTrained = trainedCount >= REQUIRED_ENROLL_SAMPLES;
-  const enrolling = dictationState.activeEnrollSession !== null;
+  const enrolling = snapshot.mode === 'enrolling';
   const [phraseDraft, setPhraseDraft] = useState(phrase);
   useEffect(() => { setPhraseDraft(phrase); }, [phrase]);
   const commitPhrase = () => {
@@ -37,10 +37,10 @@ export function DictationSettings() {
     if (!isValidWakePhrase(trimmed)) { setPhraseDraft(phrase); return; }
     setPhraseDraft(setWakePhrase(trimmed));
   };
-  const wakeChecked = dictationState.wakeActive || (dictationState.mode && wakeWordEnabled());
+  const wakeChecked = snapshot.mode === 'standby' || (snapshot.mode === 'handsfree' && wakeWordEnabled());
   return <section className="account-section dictation-settings" aria-labelledby="dictation-settings-title">
     <h4 id="dictation-settings-title">Dictation</h4>
-    {dictationState.enabled && dictationState.wakeAllowed && wakeWordSupported() && <>
+    {snapshot.enabled && snapshot.wakeAllowed && wakeWordSupported() && <>
       <label className="check"><input type="checkbox" id="voice-wake-word" checked={wakeChecked}
         onChange={event => setWakeStandby(event.target.checked, '', true)}/>
         <span>Always-on wake word (&ldquo;{phrase}&rdquo;)<small className="muted"> · listens locally in your browser with no audio sent until you say &ldquo;{phrase}&rdquo;</small></span></label>
@@ -58,7 +58,7 @@ export function DictationSettings() {
         <span style={{display: 'inline-flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap'}}>
           {enrolling
             ? <>
-                <span id="voice-wake-train-status" className="muted small">{dictationState.enrollStatus}</span>
+                <span id="voice-wake-train-status" className="muted small">{snapshot.enrollStatus}</span>
                 <button type="button" className="secondary small-button" id="voice-wake-train-cancel"
                   onClick={cancelWakeTraining}>Cancel</button>
               </>
@@ -72,7 +72,7 @@ export function DictationSettings() {
                     onClick={() => {
                       commitPhrase();
                       const res = beginWakeTraining(wakePhrase());
-                      if (!res.ok) { dictationState.enrollStatus = res.reason; notify(); }
+                      if (!res.ok) setEnrollStatus(res.reason);
                     }}>
                     {isTrained ? 'Retrain' : `Train (${REQUIRED_ENROLL_SAMPLES} samples)`}
                   </button>
@@ -80,7 +80,7 @@ export function DictationSettings() {
                     onClick={() => clearWakeTemplates(phrase)}>Clear</button>}
                 </>}
         </span></div>
-      {!enrolling && dictationState.enrollStatus && <p className="muted small" role="status">{dictationState.enrollStatus}</p>}
+      {!enrolling && snapshot.enrollStatus && <p className="muted small" role="status">{snapshot.enrollStatus}</p>}
     </>}
     <label className="check"><input type="checkbox" id="voice-interrupt" checked={interrupt}
       onChange={event => setInterruptsReading(event.target.checked)}/>

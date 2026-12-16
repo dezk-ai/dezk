@@ -1,57 +1,57 @@
-/* Shared UI state, ref container, and callback types for the dictation composer controller. */
-import type {Dispatch, MutableRefObject, SetStateAction} from 'react';
+/* Canonical voice-mode & dictation state machine types, snapshot shape, and capture runtime interfaces. */
 import type {SpeechStreamSession} from '../speech-stream';
 import type {WorkerHandle} from '../vad-worker-client';
-import type {BargeSession} from '../voice-barge';
-import type {WakeSession, WakeStripMode} from '../voice-wake';
+import type {WakeLoadStage, WakeStripMode} from '../voice-wake';
+import type {MicProcessingSettings} from './mic-level';
 
-export type DictationUiState =
+export type VoiceModeKind = 'off' | 'standby' | 'handsfree' | 'enrolling';
+export type CaptureSource = 'none' | 'ptt' | 'auto' | 'wake' | 'barge';
+
+export type VoiceUiPhase =
   | {phase: 'idle'}
-  | {phase: 'recording'; seconds: number; preview?: string; live?: boolean}
+  | {phase: 'opening'; source: 'ptt' | 'auto'}
+  | {phase: 'recording'; source: Exclude<CaptureSource, 'none'>; seconds: number; preview?: string; live?: boolean; heard: boolean}
   | {phase: 'sending'}
-  | {phase: 'notice'; text: string; error: boolean}
-  | {phase: 'pending'; text: string; seconds: number};
+  | {phase: 'pending'; text: string; seconds: number}
+  | {phase: 'notice'; text: string; error: boolean};
 
-export type MeterHandle = {context: AudioContext; poll: number; cleanup?: () => void};
+export type WakeLoadState = {
+  loading: boolean;
+  stage: WakeLoadStage;
+  progress: number | null;
+  suspended: boolean;
+};
 
-export type MicLatestCallbacks = {
-  onSend: () => void;
+export type VoiceSnapshot = {
+  enabled: boolean;
+  wakeAllowed: boolean;
+  mode: VoiceModeKind;
+  returnToWake: boolean;
+  ui: VoiceUiPhase;
+  wake: WakeLoadState;
+  enrollStatus: string;
+  ended: string;
+};
+
+export type VoiceHostContext = {
+  draft: number;
+  text?: string;
+  draftRef?: {current: string};
+  subscribeDraft?: (listener: () => void) => () => void;
+  attached: unknown;
   disabled: boolean;
   turnRunning: boolean;
+  voiceSpeaking: boolean;
+  interrupt: boolean;
+  sends: boolean;
+  onText: (text: string) => void;
+  onSend: () => void;
   onInterrupt?: () => void;
   onWarmup?: () => void;
 };
 
-export type MicRefs = {
-  recorder: MutableRefObject<MediaRecorder | null>;
-  started: MutableRefObject<number>;
-  timer: MutableRefObject<number>;
-  held: MutableRefObject<boolean>;
-  armed: MutableRefObject<boolean>;
-  skipInitialArm: MutableRefObject<boolean>;
-  meter: MutableRefObject<MeterHandle | null>;
-  barge: MutableRefObject<BargeSession | null>;
-  wake: MutableRefObject<WakeSession | null>;
-  listening: MutableRefObject<boolean>;
-  drop: MutableRefObject<boolean>;
-  shown: MutableRefObject<number>;
-  origin: MutableRefObject<number>;
-  press: MutableRefObject<number>;
-  waiting: MutableRefObject<number>;
-  box: MutableRefObject<string>;
-  latest: MutableRefObject<MicLatestCallbacks>;
-};
-
-export type RecordingActions = {
-  setState: Dispatch<SetStateAction<DictationUiState>>;
-  cancelBarge: () => void;
-  cancelWake: (terminate?: boolean) => void;
-  stopWaiting: () => void;
-  closeMeter: () => void;
-  stop: () => void;
-  deliverTranscript: (raw: string, auto: boolean, stripWake?: boolean | WakeStripMode, fromWake?: boolean, fromBarge?: boolean) => void;
-  submitClip: (blob: Blob, seconds: number, auto: boolean, stripWake?: boolean | WakeStripMode, fromWake?: boolean, fromBarge?: boolean) => void;
-};
+export type RecorderHandle = {media: MediaRecorder; discard: (resume?: boolean) => void};
+export type MeterHandle = {context: AudioContext; poll: number; cleanup?: () => void};
 
 export type CaptureSession = {
   heard: boolean;
@@ -64,4 +64,29 @@ export type CaptureSession = {
   streamPreRoll: Float32Array[];
   streamClosed: boolean;
   context: AudioContext | null;
+};
+
+export type RecordingRuntime = {
+  isCurrentPress: (mine: number) => boolean;
+  currentMedia: () => MediaRecorder | null;
+  setRecorder: (next: RecorderHandle | null) => void;
+  hasActiveMonitor: () => boolean;
+  setMeter: (next: MeterHandle | null) => void;
+  closeMeter: () => void;
+  startedAt: () => number;
+  setStartedAt: (ts: number) => void;
+  setHeld: (held: boolean) => void;
+  draftMatchesOrigin: () => boolean;
+  isDropped: () => boolean;
+  clearDrop: () => void;
+  ambientFloor: () => number;
+  setAmbientFloor: (floor: number) => void;
+  setNoiseGateThreshold?: (threshold: number) => void;
+  setLastClipFloor: (floor: number) => void;
+  setMicProcessing?: (settings: MicProcessingSettings | null) => void;
+  onWarmup: () => void;
+  setUi: (updater: VoiceUiPhase | ((current: VoiceUiPhase) => VoiceUiPhase)) => void;
+  stop: (discard?: boolean, resume?: boolean) => void;
+  deliverTranscript: (raw: string, auto: boolean, stripWake?: boolean | WakeStripMode, fromWake?: boolean, fromBarge?: boolean) => void;
+  submitClip: (blob: Blob, seconds: number, auto: boolean, stripWake?: boolean | WakeStripMode, fromWake?: boolean, fromBarge?: boolean) => void;
 };

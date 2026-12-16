@@ -27,6 +27,7 @@ export const readAloudState = {
   owner: '',
   generation: 0,
   speaking: null as string | null,
+  loading: null as string | null,
   startedAt: 0,
   // Slice 2: the company's provider voice reads replies in place of a browser voice.
   provider: false,
@@ -44,8 +45,10 @@ export const readAloudState = {
    * turns read-back off in it. `voiceOn` is whether voice mode is on; `modeReads` is whether it reads the replies. */
   voiceOn: false,
   modeReads: false,
-  /* While the microphone records, no reply is spoken, so none is recorded into a dictation; the queue waits. */
+  /* While the user is actively speaking/capturing, automatic replies wait in the queue.
+   * `manualBlocked` is true only during push-to-talk recording; hands-free listening yields to manual Listen. */
   held: false,
+  manualBlocked: false,
   /* The replies seen running in the open conversation. */
   running: new Set<string>(),
   suppressedRuns: new Set<string>(),
@@ -83,6 +86,12 @@ export function subscribeReadAloud(listener: () => void) { return subscribe(list
 const readListeners = new Set<() => void>();
 export function onReplyRead(listener: () => void) { readListeners.add(listener); return () => { readListeners.delete(listener); }; }
 export function replyRead() { readListeners.forEach(listener => listener()); }
+
+/* Hook registered by the mic controller so playback (manual Listen, /voice replay, or Auto-read) can cleanly yield
+ * an idle hands-free listener (or active hands-free capture on explicit manual Listen) without circular imports. */
+let yieldListeningHook: ((includeCapturing: boolean) => void) | null = null;
+export function registerYieldListening(hook: ((includeCapturing: boolean) => void) | null) { yieldListeningHook = hook; }
+export function yieldHandsFreeListener(includeCapturing = false) { yieldListeningHook?.(includeCapturing); }
 
 function storageKey() { return 'dezk.read-aloud.' + (readAloudState.owner || 'member'); }
 export function preferences(): Preferences {
@@ -233,13 +242,17 @@ export function readAloudSupported() { return synth !== null || readAloudState.p
  * least one allowed voice exists. */
 export function readAloudOffered() { return readAloudState.provider || offeredVoices().length > 0; }
 export function providerVoice() { return readAloudState.provider; }
-export function autoRead() { return readAloudOffered() && (readAloudState.modeReads || preferences().auto === true); }
+export function autoRead() {
+  if (!readAloudOffered()) return false;
+  return readAloudState.voiceOn ? readAloudState.modeReads : preferences().auto === true;
+}
 
 export function useReadAloud() {
   useSyncExternalStore(subscribe, () => version);
   return {
     offered: readAloudOffered(),
     speaking: readAloudState.speaking,
+    loading: readAloudState.loading,
     auto: readAloudOffered() && preferences().auto === true,
     problem: readAloudState.problem,
   };
