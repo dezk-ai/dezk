@@ -162,7 +162,8 @@ function scheduleEndedClear() {
 
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && snapshot.ended) scheduleEndedClear();
+    if (document.hidden) clearEndedTimer();
+    else if (snapshot.ended) scheduleEndedClear();
   });
 }
 

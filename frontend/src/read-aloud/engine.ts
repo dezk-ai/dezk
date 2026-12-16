@@ -32,7 +32,7 @@ const RUNNING_STATES = ['queued', 'admitted', 'canceling'];
 export const WAKE_GREETING_TEXT = 'How can I help you today?';
 
 function afterAutomatic(auto: boolean) {
-  if (auto && readAloudState.speaking === null && !readAloudState.queue.length && !readAloudState.held) replyRead();
+  if ((auto || readAloudState.voiceOn) && readAloudState.speaking === null && !readAloudState.queue.length && !readAloudState.held) replyRead();
 }
 
 function afterPlayback(auto: boolean) {
@@ -80,7 +80,7 @@ function playStream(entry: StreamReply) {
 function play(reply: Reply, auto: boolean) {
   cancelSpeech();
   if (readAloudState.problem) { readAloudState.problem = null; changed(); }
-  if (!speechText(reply.text)) { if (auto) afterPlayback(auto); return; }
+  if (!speechText(reply.text)) { if (auto || readAloudState.voiceOn) afterPlayback(auto); return; }
   if (readAloudState.provider) {
     const mine = readAloudState.generation;
     readAloudState.speaking = reply.key; readAloudState.loading = reply.key; readAloudState.automatic = auto ? reply : null; changed();
@@ -182,9 +182,9 @@ export function stopReading(byMember = false, suppressRunning = false) {
 
 /* The member's Listen: this reply now, in place of any automatic reading. */
 export function speak(markdown: string, key: string, conversation = '') {
+  if (readAloudState.manualBlocked) return;
   readAloudState.queue = [];
   yieldHandsFreeListener(true);
-  if (readAloudState.manualBlocked) return;
   play({text: markdown, key, conversation}, false);
 }
 

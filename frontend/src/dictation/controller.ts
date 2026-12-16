@@ -599,7 +599,7 @@ class VoiceController {
     const active = this.recorder;
     if (active) {
       if (shouldDrop) active.discard(resume);
-      this.recorder = null;
+      if (shouldDrop || active.media.state !== 'recording') this.recorder = null;
       if (active.media.state === 'recording') active.media.stop();
     } else {
       const ui = getVoiceSnapshot().ui;
@@ -628,7 +628,7 @@ class VoiceController {
   async start(auto = false) {
     const disabled = Boolean(this.host?.disabled);
     const snap = getVoiceSnapshot();
-    if (this.recorder || this.barge?.isCapturing() || this.wake?.isCapturing() || disabled || snap.ui.phase === 'sending') return;
+    if (this.recorder || this.barge?.isCapturing() || this.wake?.isCapturing() || disabled || snap.ui.phase === 'sending' || snap.ui.phase === 'opening') return;
     this.cancelBarge();
     this.cancelWake(false);
     this.stopWaiting();

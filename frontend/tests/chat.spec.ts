@@ -2161,6 +2161,13 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.getByRole('button', {name: 'Stop reading'}).click();
   await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(before + 1);
   await expect(status).toContainText('Listening');
+  // Clicking Listen and letting playback finish naturally also resumes hands-free listening.
+  await page.getByRole('button', {name: 'Listen'}).click();
+  await expect(page.getByRole('button', {name: 'Stop reading'})).toBeVisible();
+  before = await page.evaluate(() => (window as any).opened);
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(before + 1);
+  await expect(status).toContainText('Listening');
   // A page in the background ends voice mode and drops its recording; a reply that completes there opens no microphone.
   await page.evaluate(() => { (window as any).level = 0.2; (window as any).hiddenPage = true; document.dispatchEvent(new Event('visibilitychange')); });
   await expect(status).toBeHidden();

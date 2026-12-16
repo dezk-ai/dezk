@@ -169,46 +169,56 @@ export async function startRecordingSession(params: {
     cap.speechStream = null;
     cleanupStream();
     stream.getTracks().forEach(track => track.stop());
-    runtime.closeMeter();
-    resetMicLevel();
-    if (!auto || getVoiceSnapshot().mode !== 'handsfree') runtime.setMicProcessing?.(null);
     const seconds = (Date.now() - runtime.startedAt()) / 1000;
-    if (runtime.currentMedia() === media) runtime.setRecorder(null);
-    const stale = !runtime.isCurrentPress(mine) || !!runtime.currentMedia() || runtime.hasActiveMonitor();
+    const isCurrentRecorder = runtime.currentMedia() === media;
+    const stale = !runtime.isCurrentPress(mine)
+      || (Boolean(runtime.currentMedia()) && !isCurrentRecorder)
+      || runtime.hasActiveMonitor();
+    if (isCurrentRecorder) runtime.setRecorder(null);
+    if (!stale) {
+      runtime.closeMeter();
+      resetMicLevel();
+      if (!auto || getVoiceSnapshot().mode !== 'handsfree') runtime.setMicProcessing?.(null);
+    }
     // The member moved to another draft while recording, or turned voice mode off: nothing is sent.
     if (!runtime.draftMatchesOrigin() || dropped || runtime.isDropped()) {
       activeStream?.close();
       if (!stale) {
         runtime.clearDrop();
         runtime.setUi(current => current.phase === 'recording' || current.phase === 'opening' ? {phase: 'idle'} : current);
+        holdReading(false, false, resumeOnDrop);
       }
-      if (runtime.isCurrentPress(mine)) holdReading(false, false, resumeOnDrop);
+      return;
+    }
+    if (stale) {
+      activeStream?.close();
       return;
     }
     // Voice mode sends no recording without speech; the configured idle timeout ends voice mode.
     if (!cap.heard) {
       activeStream?.close();
-      if (!stale) runtime.setUi({phase: 'idle'});
+      runtime.setUi({phase: 'idle'});
       const timeoutSeconds = noSpeechSeconds();
       if (getVoiceSnapshot().mode === 'handsfree' && seconds * 1000 >= timeoutSeconds * 1000 - 250) {
         if (!returnToWakeStandby()) {
           setVoiceMode(false, `Voice mode is off: no speech for ${formatDuration(timeoutSeconds)}.`);
         }
       }
-      if (runtime.isCurrentPress(mine)) holdReading(false);
+      holdReading(false);
       return;
     }
     if (seconds < MIN_SECONDS) {
       activeStream?.close();
-      if (!stale) runtime.setUi({phase: 'notice', error: false, text: 'Recording was too short. Click the microphone, speak, and click again to stop.'});
-      if (runtime.isCurrentPress(mine)) holdReading(false);
+      runtime.setUi({phase: 'notice', error: false, text: 'Recording was too short. Click the microphone, speak, and click again to stop.'});
+      holdReading(false);
       return;
     }
     const blob = new Blob(parts, {type: media.mimeType || type});
     if (activeStream && activeStream.isHealthy()) {
       runtime.setUi({phase: 'sending'});
-      if (runtime.isCurrentPress(mine)) holdReading(false);
+      holdReading(false);
       void activeStream.commit().then(streamText => {
+        if (!runtime.isCurrentPress(mine)) return;
         if (!runtime.draftMatchesOrigin()) { runtime.setUi({phase: 'idle'}); return; }
         if (streamText && streamText.trim()) runtime.deliverTranscript(streamText, auto);
         else runtime.submitClip(blob, seconds, auto);
@@ -217,7 +227,7 @@ export async function startRecordingSession(params: {
     }
     activeStream?.close();
     runtime.submitClip(blob, seconds, auto);
-    if (runtime.isCurrentPress(mine)) holdReading(false);
+    holdReading(false);
   };
 
   try { media.start(); }
