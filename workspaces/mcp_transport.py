@@ -182,7 +182,7 @@ class MCPTransport:
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
             raise TransportFailed("json") from None
-        for event in text.replace("\r\n", "\n").split("\n\n"):
+        for event in text.replace("\r\n", "\n").replace("\r", "\n").split("\n\n"):
             data = "\n".join(line[5:].lstrip() for line in event.split("\n") if line.startswith("data:"))
             if not data:
                 continue

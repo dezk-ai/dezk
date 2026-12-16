@@ -65,7 +65,9 @@ def classify(body):
     return method, tool
 
 
-_SSE_EVENT_BOUNDARY = re.compile(rb"\r?\n\r?\n")
+# WHATWG SSE allows LF, CRLF, or CR line endings; (?!\n) avoids splitting inside a single CRLF pair.
+_SSE_EVENT_BOUNDARY = re.compile(rb"(?:\r\n|\n|\r(?!\n))(?:\r\n|\n|\r(?!\n))")
+_SSE_EVENT_BOUNDARY_TEXT = re.compile(r"((?:\r\n|\n|\r(?!\n))(?:\r\n|\n|\r(?!\n)))")
 
 
 def is_sse_reply(headers):
@@ -137,11 +139,11 @@ def _sanitize_waiting(value):
 
 def _sanitize_sse_waiting(raw):
     text = raw.decode("utf-8", "replace")
-    parts = re.split(r"(\r?\n\r?\n)", text)
+    parts = _SSE_EVENT_BOUNDARY_TEXT.split(text)
     changed = False
     rebuilt = []
     for chunk in parts:
-        if not chunk or chunk in ("\n\n", "\r\n\r\n"):
+        if not chunk or _SSE_EVENT_BOUNDARY_TEXT.fullmatch(chunk):
             rebuilt.append(chunk)
             continue
         lines = chunk.splitlines(keepends=True)
@@ -165,7 +167,7 @@ def _sanitize_sse_waiting(raw):
         changed = True
         sanitized = json.dumps({**message, "result": result}, ensure_ascii=False)
         first = lines[data_indexes[0]]
-        ending = "\r\n" if first.endswith("\r\n") else ("\n" if first.endswith("\n") else "")
+        ending = "\r\n" if first.endswith("\r\n") else ("\n" if first.endswith("\n") else ("\r" if first.endswith("\r") else ""))
         updated_lines = [line for idx, line in enumerate(lines) if idx not in data_indexes[1:]]
         updated_lines[data_indexes[0]] = f"data: {sanitized}{ending}"
         rebuilt.append("".join(updated_lines))
