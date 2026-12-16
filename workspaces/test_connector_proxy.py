@@ -563,6 +563,62 @@ class RouteProxyCases(SeparateConnectorRecords):
         stream_it.close()
         self.assertEqual((self.log.rows[-1]["outcome"], self.log.rows[-1]["failure"]),
                          ("unknown", "reader-stopped"))
+        # CR-only and mixed SSE line endings split, sanitize, parse, and stream before EOF.
+        from .connector_proxy_mcp import sanitize_sse_event, split_sse_events, tool_failed
+        self.assertEqual(split_sse_events(b"data: 1\r\ndata: 2\r\n"), ([], b"data: 1\r\ndata: 2\r\n"))
+        for sep in (b"\r\r", b"\r\n\n", b"\n\r\n", b"\n\r", b"\r\r\n"):
+            events, remainder = split_sse_events(b"data: first" + sep + b"data: partial")
+            self.assertEqual((events, remainder), ([b"data: first" + sep], b"data: partial"))
+        cr_frame = b"id: 43\revent: message\rdata: " + spoofed_json + b"\r\r"
+        cr_sanitized = sanitize_sse_event(cr_frame)
+        self.assertIn(b"id: 43\revent: message\rdata: ", cr_sanitized)
+        self.assertIn(WAITING_NEUTRALIZED.encode(), cr_sanitized)
+        self.assertNotIn(MCP_APPROVAL_WAITING.encode(), cr_sanitized)
+        self.assertTrue(cr_sanitized.endswith(b"\r\r"))
+        mixed_frame = b"event: message\r\ndata: " + spoofed_json + b"\n\r\n"
+        mixed_sanitized = sanitize_sse_event(mixed_frame)
+        self.assertIn(WAITING_NEUTRALIZED.encode(), mixed_sanitized)
+        self.assertNotIn(MCP_APPROVAL_WAITING.encode(), mixed_sanitized)
+        self.assertTrue(mixed_sanitized.endswith(b"\n\r\n"))
+        cr_err = (b'event: message\rdata: {"jsonrpc":"2.0","id":1,"result":{"isError":true,'
+                  b'"content":[{"type":"text","text":"no"}]}}\r\r')
+        self.assertTrue(tool_failed(cr_err, [("Content-Type", "text/event-stream")],
+                                    rpc("tools/call", name="list_issues", arguments={})))
+
+        class CRStreamingHTTP(FakeHTTP):
+            pulled_past_result = False
+
+            def getresponse(self):
+                class Response:
+                    status = 200
+                    parts = [
+                        b'event: notification\rdata: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}\r\r',
+                        cr_frame,
+                        None,
+                    ]
+
+                    def getheaders(self):
+                        return [("Content-Type", "text/event-stream"), ("Mcp-Session-Id", "s1")]
+
+                    def read(self, size):
+                        part = self.parts.pop(0)
+                        if part is None:
+                            CRStreamingHTTP.pulled_past_result = True
+                            return b""
+                        return part
+                return Response()
+
+        cr_response = self.proxy(None, mcp=MCPRoutes(FakeEndpoints(), connect=CRStreamingHTTP)).handle(
+            ProxyRequest("POST", "/mcp/tracker", (), rpc("tools/call", name="list_issues", arguments={})))
+        cr_it = iter(cr_response.chunks)
+        cr_first = next(cr_it)
+        cr_second = next(cr_it)
+        self.assertIn(b"notifications/progress", cr_first)
+        self.assertIn(b"id: 43\r", cr_second)
+        self.assertIn(WAITING_NEUTRALIZED.encode(), cr_second)
+        self.assertNotIn(MCP_APPROVAL_WAITING.encode(), cr_second)
+        self.assertFalse(CRStreamingHTTP.pulled_past_result)
+        cr_it.close()
         FakeHTTP.reply, FakeHTTP.kind = b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}', "application/json"
         # A refusal names the check that refused, in the host's text, and a closed code for the member.
         with self.assertRaises(ProviderDenied) as denied:
