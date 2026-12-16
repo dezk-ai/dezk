@@ -265,12 +265,12 @@ function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, p
   const toggle = (row: typeof rows[number]) => void control.run('switch:' + row.name, async () => {
     if (row.on) {
       await actions.removeFromBot(bot, row.name, row.source);
-      if (row.source === 'personal' && suppliedPersonal === null && !suppliedPersonalFailed) readPersonal();
+      if (row.source === 'personal' && suppliedPersonal === undefined && !suppliedPersonalFailed) readPersonal();
       return `${row.name} is off for this agent.`;
     }
     if (row.source === 'personal') {
       const result = await actions.personal?.select(bot, row.name, row.description);
-      if (suppliedPersonal === null && !suppliedPersonalFailed) readPersonal();
+      if (suppliedPersonal === undefined && !suppliedPersonalFailed) readPersonal();
       return result?.refused || `${row.name} is on for this agent.`;
     }
     const result = await actions.addToBot?.(bot, row.name);

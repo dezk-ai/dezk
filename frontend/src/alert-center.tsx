@@ -100,6 +100,7 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
   const loadedOlder = useRef(false);
   const deleteAllTrigger = useRef<HTMLButtonElement>(null);
   const historyGeneration = useRef(0);
+  const sessionGen = useRef(0);
   const chatToken = useRef('');
   const authorization = useRef<Promise<string>|null>(null);
   const resolving = useRef(new Set<string>());
@@ -110,6 +111,7 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
   useEffect(()=>onUnreadChange(unread),[unread,onUnreadChange]);
   useEffect(() => {
     const onSignOut = () => {
+      sessionGen.current++;
       chatToken.current = '';
       authorization.current = null;
       resolving.current.clear();
@@ -123,12 +125,17 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
 
   async function chatCsrf() {
     if (chatToken.current) return chatToken.current;
-    if (!authorization.current) authorization.current = post<{csrf:string}>('/chat/authorize',csrf,
-      {authorization:true,body:{}}).then(value => {
-        if (typeof value.csrf !== 'string' || !value.csrf) throw new Error('Chat unavailable.');
-        chatToken.current = value.csrf;
-        return value.csrf;
-      }).finally(() => {authorization.current = null;});
+    if (!authorization.current) {
+      const gen = sessionGen.current;
+      const pending = post<{csrf:string}>('/chat/authorize',csrf,
+        {authorization:true,body:{}}).then(value => {
+          if (gen !== sessionGen.current) throw new Error('Signed out.');
+          if (typeof value.csrf !== 'string' || !value.csrf) throw new Error('Chat unavailable.');
+          chatToken.current = value.csrf;
+          return value.csrf;
+        }).finally(() => { if (authorization.current === pending) authorization.current = null; });
+      authorization.current = pending;
+    }
     return authorization.current;
   }
   useEffect(() => {
@@ -137,21 +144,24 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
       typeof id === 'string' && UUID.test(id)))) {
       if (bots[conversation] || resolving.current.has(conversation)) continue;
       resolving.current.add(conversation);
+      const gen = sessionGen.current;
       void (async () => {
         try {
           let token = await chatCsrf();
+          if (gen !== sessionGen.current) return;
           let value: BotContext;
           try {value = await post<BotContext>('/chat/api/conversation_bot',token,{body:{conversation}});}
           catch (error) {
-            if ((error as ClientError).status !== 403) throw error;
+            if ((error as ClientError).status !== 403 || gen !== sessionGen.current) throw error;
             chatToken.current = '';
             token = await chatCsrf();
+            if (gen !== sessionGen.current) return;
             value = await post<BotContext>('/chat/api/conversation_bot',token,{body:{conversation}});
           }
-          if (mounted.current && UUID.test(value.bot) && typeof value.name === 'string' && value.name.trim())
+          if (mounted.current && gen === sessionGen.current && UUID.test(value.bot) && typeof value.name === 'string' && value.name.trim())
             setBots(current => ({...current,[conversation]:{bot:value.bot,name:value.name}}));
         } catch { /* The owner-scoped conversation link remains available. */ }
-        finally {resolving.current.delete(conversation);}
+        finally { if (gen === sessionGen.current) resolving.current.delete(conversation); }
       })();
     }
   }, [open,popup,events,bots,csrf]);

@@ -157,7 +157,8 @@ export function SharedGallery({csrf, open, onOpen = openBeside}: {csrf: string; 
     const s = appsStore.snapshot as Snapshot | null;
     if (s === null) { setData(null); return; }
     if (Array.isArray(s.pending)) setData(s);
-  }, [appsStore.snapshot]);
+    else if (open) setMessage({text: 'Your apps could not be loaded.', error: true});
+  }, [appsStore.snapshot, open]);
 
   useEffect(() => {
     if (!open) return;

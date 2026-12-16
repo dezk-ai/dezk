@@ -107,8 +107,10 @@ type PageShown = {title: string; page: Kept; version?: string; check?: string} |
 type CachedPageEntry = {reach: string; shown: PageShown};
 const MAX_PAGE_CACHE = 8;
 const pagePaneCache = new Map<string, CachedPageEntry>();
+let pagePaneCacheGen = 0;
 
 function clearPagePaneCache() {
+  pagePaneCacheGen++;
   pagePaneCache.clear();
   followed = null;
   followedLoad = null;
@@ -417,10 +419,11 @@ export function PagePane({id, file, bare = false}: {id: string; file?: (value: S
       setShown('loading');
     }
     setClosed(false);
+    const gen = pagePaneCacheGen;
     fetch(`/pages/company/${id}`, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
       .then(response => response.status === 404 ? null : response.ok ? response.json() : Promise.reject(response.status))
       .then(value => {
-        if (!live) return;
+        if (!live || gen !== pagePaneCacheGen) return;
         const nextReach = value?.visibility === 'public' ? 'public' : 'company';
         setReach(nextReach);
         const page = value && value.page && validateKept(value.page);
@@ -454,7 +457,7 @@ export function PagePane({id, file, bare = false}: {id: string; file?: (value: S
         } else if (!cached) setShown('error');
       })
       .catch(err => {
-        if (!live) return;
+        if (!live || gen !== pagePaneCacheGen) return;
         if (err === 401 || err === 403) {
           pagePaneCache.delete(id);
           setShown('missing');

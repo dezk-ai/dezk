@@ -172,6 +172,7 @@ export function NotesView({bot}: {bot: string}) {
       try {
         read = await readNote(which, bot);
       } catch (err) {
+        if (mine !== epoch.current) return;
         if (!forceStatus && err instanceof NotesError && err.reason === 'off') {
           return refresh(which, true);
         }

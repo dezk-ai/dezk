@@ -96,7 +96,7 @@ async function skillUpdates(items: Skill[], fresh = false): Promise<Map<string, 
         updates.set(skill.name, skill);
       }
     }
-    if (gen === updateCacheGen && response.ok && value !== null) {
+    if (gen === updateCacheGen && response.ok && Array.isArray(value?.skills)) {
       if (updateCache.has(cacheKey)) updateCache.delete(cacheKey);
       updateCache.set(cacheKey, {updates: new Map(updates), at: Date.now()});
       while (updateCache.size > MAX_UPDATE_CACHE) {
