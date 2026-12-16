@@ -841,6 +841,7 @@ test('controller uses bounded APIs and submits once', async ({page}) => {
   const runningTurn: Turn = {...turn(2), state: 'admitted', outcome: 'incomplete', chunks: ['Working…']};
   let turns: Turn[] = [turn(1)];
   const conversation = '20000000-0000-4000-8000-000000000001';
+  let failNextHistory = false;
   await page.route('https://chat.test/chat/**', async route => {
     const action = route.request().url().split('/').at(-1);
     const body = route.request().postDataJSON();
@@ -849,7 +850,10 @@ test('controller uses bounded APIs and submits once', async ({page}) => {
     if (action === 'authorize') result = {csrf: 'csrf'};
     if (action === 'create') result = conversation;
     if (action === 'conversation_bot') result = {bot: null, bot_version: null, name: null};
-    if (action === 'history_page') { expect(body.limit).toBe(50); result = {turns, next_before: null}; }
+    if (action === 'history_page') {
+      if (failNextHistory) { failNextHistory = false; return route.fulfill({status: 500}); }
+      expect(body.limit).toBe(50); result = {turns, next_before: null};
+    }
     if (action === 'submit') {
       submissions++;
       if (submissions === 1) turns = [turn(1), runningTurn];
@@ -858,7 +862,10 @@ test('controller uses bounded APIs and submits once', async ({page}) => {
     }
     if (action === 'steer') {
       steers.push(body);
-      if (steerResult.steered) turns = [turn(1), {...runningTurn, steering: [{sequence: 0, text: body.text}]}];
+      if (steerResult.steered) {
+        failNextHistory = true;
+        turns = [turn(1), {...runningTurn, steering: [{sequence: 0, text: body.text}]}];
+      }
       result = steerResult;
     }
     if (action === 'stream_page') return route.fulfill({status: 503});
@@ -872,19 +879,23 @@ test('controller uses bounded APIs and submits once', async ({page}) => {
   await page.evaluate(() => { const f = document.querySelector('#chat-form') as HTMLFormElement; f.requestSubmit(); f.requestSubmit(); });
   await expect.poll(() => submissions).toBe(1);
   await expect(page.locator('#chat-text')).toHaveValue('');
-  // Sending while a turn is admitted steers that turn and renders the note; if it just finished, falls back to submit.
+  // Sending while a turn is admitted steers that turn and renders the note optimistically near the bottom; when finished, moves to the top bubble; if it just finished, falls back to submit.
   await expect(page.locator('#stop-chat')).toBeVisible();
   await page.locator('#chat-text').fill('Focus on staging');
   await expect(page.locator('#send-chat')).toHaveAttribute('title', 'Steer the running turn');
   await page.locator('#chat-text').press('Enter');
   await expect.poll(() => steers.length).toBe(1);
   expect(steers[0].text).toBe('Focus on staging');
-  await expect(page.locator('.chat-turn-steering')).toContainText('Focus on staging');
+  await expect(page.locator('.log-row.bot.said .chat-turn-steering')).toContainText('Focus on staging');
+  await expect(page.locator('.log-row.you.said .chat-turn-steering')).toHaveCount(0);
   steerResult = {steered: false, message: '', sequence: 0};
+  turns = [turn(1), {...runningTurn, state: 'completed', outcome: 'completed', steering: [{sequence: 0, text: 'Focus on staging'}]}, turn(3)];
   await page.locator('#chat-text').fill('Follow up after finish');
   await page.locator('#chat-text').press('Enter');
   await expect.poll(() => steers.length).toBe(2);
   await expect.poll(() => submissions).toBe(2);
+  await expect(page.locator('.log-row.you.said .chat-turn-steering')).toContainText('Focus on staging');
+  await expect(page.locator('.log-row.bot.said .chat-turn-steering')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

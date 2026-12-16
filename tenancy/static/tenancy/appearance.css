@@ -2384,6 +2384,13 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
   display: flex; flex-direction: column; gap: 4px; font-size: 0.9em; color: var(--on-accent); }
 .chat-turn-steering-item { margin: 0; }
 .chat-turn-steering-label { font-weight: 600; opacity: .82; margin-right: 6px; }
+/* While a turn is running, render steering notes near the bottom above the progress bar so long turns stay visible. */
+#chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-turn-steering {
+  justify-self: end; width: fit-content; max-width: min(78%, 680px); margin-top: 6px;
+  padding: 8px 14px; border-radius: 18px; background: var(--accent); color: var(--on-accent);
+  display: flex; flex-direction: column; gap: 4px; font-size: 0.9em;
+}
+#chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-turn-steering a { color: var(--on-accent); }
 #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-answer > :first-child { margin-top: 0; }
 #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-answer > :last-child { margin-bottom: 0; }
 #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-answer { justify-self: start; width: fit-content; max-width: min(85%, 760px);
@@ -2393,6 +2400,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .chat-time-divider { margin: 4px 0 10px; text-align: center; font-size: 0.75rem; color: var(--muted); }
 @media (max-width: 700px) {
   #chat-history .chat-turn > .log-row.you.said { max-width: 88%; margin-right: 8px; }
+  #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-turn-steering { max-width: 88%; }
   #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-answer { max-width: 92%; }
 }
 

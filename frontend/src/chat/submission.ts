@@ -165,6 +165,18 @@ export function createSubmissionController(ctx: ChatContext) {
         if (steered.steered) {
           state.pending = null;
           resumeSteeredReply(submission.conversation, steered.message, state.lastTurns as ChatTurn[], steered.sequence);
+          const targetId = steered.message;
+          const seq = typeof steered.sequence === 'number' ? steered.sequence : undefined;
+          const optimistic = state.lastTurns.map(turn => {
+            const match = targetId ? turn.message === targetId : (turn.state === 'admitted' && turn.outcome === 'incomplete');
+            if (!match) return turn;
+            const prev = Array.isArray((turn as ChatTurn).steering) ? (turn as ChatTurn).steering! : [];
+            const nextSeq = seq ?? prev.length;
+            if (prev.some(item => item.sequence === nextSeq)) return turn;
+            const entry = {sequence: nextSeq, text: submission.text, ...(spoken ? {spoken: true} : {})};
+            return {...turn, steering: [...prev, entry]};
+          });
+          render(optimistic);
           void ctx.ops.readHistory(submission.conversation).then(turns => {
             if (attempt === state.epoch && !state.stopped) render(turns);
           }).catch(() => {});

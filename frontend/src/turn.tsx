@@ -560,6 +560,13 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     {!!turn.sources?.length && active
       && <div className="chat-sources"><p className="chat-activity-heading">{sourceCount}</p>{turn.sources.map((source, index) => <p key={index} className="muted chat-source">{source} · read</p>)}</div>}
   </>;
+  const steeringNotes = turn.steering && turn.steering.length > 0 && (
+    <div className="chat-turn-steering" role="note" aria-label="Steering notes">
+      {turn.steering.map(item => <p key={item.sequence} className="chat-turn-steering-item">
+        <span className="chat-turn-steering-label">Steered</span>{messageText(item.text)}
+      </p>)}
+    </div>
+  );
   // Console v2: the conversation reads as a log. The owner (2026-10-23): a line above each part names
   // who wrote it and the time, in the member's reported zone (ADR 0178 test 28); the member's part is tinted.
   const who = botName || 'Agent';
@@ -571,11 +578,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     {/* The owner (2026-11-17): no time on the prompt line; the answer's arrow shows it. */}
     {saidHead(asker, null, 'log-who')}<div className="log-body said-body">
     <p className="chat-user">{turn.origin === 'schedule' && <span className="chat-origin muted">From a routine · {turn.routine ? <><span className="chat-origin-name">{turn.routine}</span> · </> : null}</span>}{delivered && <span className="chat-origin muted">{delivered} <span className="chat-origin-name">{asker}</span> · </span>}{messageText(turn.text)}</p>
-    {turn.steering && turn.steering.length > 0 && <div className="chat-turn-steering" role="note" aria-label="Steering notes">
-      {turn.steering.map(item => <p key={item.sequence} className="chat-turn-steering-item">
-        <span className="chat-turn-steering-label">Steered</span>{messageText(item.text)}
-      </p>)}
-    </div>}
+    {!active && steeringNotes}
     {turn.attachments && turn.attachments.length > 0 && <Attachments items={turn.attachments} message={turn.message}/>}
     </div></div>
     {/* Owner 2026-11-18: no cursor blinks in the answer; the moving bar shows the agent is working. */}
@@ -661,6 +664,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     </details>}
     {!active && simple && !!turn.plugins?.length && diagnostics}
     {simple && checks}
+    {active && steeringNotes}
     {/* The owner (2026-11-17): less clutter, more movement. A running turn is one arrow and a moving bar; the
       * arrow opens the live steps. No box, no Working text, no clock; Stop is only in the composer. */}
     {active ? <div className="run-box"><details className="chat-activity">
