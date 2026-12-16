@@ -801,7 +801,7 @@ def _people(member):
             now, subject__organization_id=member.organization_id,
             team__organization_id=member.organization_id).values_list('subject_id', 'team__name'):
         teams_of.setdefault(subject_id, set()).add(name)
-    from .models import Workspace
+    from workspaces.models import Workspace
     members = list(Membership.objects.filter(organization_id=member.organization_id)
                    .select_related('user').prefetch_related('role_assignments').order_by('created_at')[:4096])
     deleted_ids = [row.pk for row in members if row.status == Membership.Status.DELETED]
