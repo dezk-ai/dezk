@@ -851,7 +851,7 @@ test('controller uses bounded APIs and submits once', async ({page}) => {
     if (action === 'create') result = conversation;
     if (action === 'conversation_bot') result = {bot: null, bot_version: null, name: null};
     if (action === 'history_page') {
-      if (failNextHistory) { failNextHistory = false; return route.fulfill({status: 500}); }
+      if (failNextHistory) return route.fulfill({status: 500});
       expect(body.limit).toBe(50); result = {turns, next_before: null};
     }
     if (action === 'submit') {
@@ -862,10 +862,7 @@ test('controller uses bounded APIs and submits once', async ({page}) => {
     }
     if (action === 'steer') {
       steers.push(body);
-      if (steerResult.steered) {
-        failNextHistory = true;
-        turns = [turn(1), {...runningTurn, steering: [{sequence: 0, text: body.text}]}];
-      }
+      if (steerResult.steered) failNextHistory = true;
       result = steerResult;
     }
     if (action === 'stream_page') return route.fulfill({status: 503});
@@ -888,6 +885,7 @@ test('controller uses bounded APIs and submits once', async ({page}) => {
   expect(steers[0].text).toBe('Focus on staging');
   await expect(page.locator('.log-row.bot.said .chat-turn-steering')).toContainText('Focus on staging');
   await expect(page.locator('.log-row.you.said .chat-turn-steering')).toHaveCount(0);
+  failNextHistory = false;
   steerResult = {steered: false, message: '', sequence: 0};
   turns = [turn(1), {...runningTurn, state: 'completed', outcome: 'completed', steering: [{sequence: 0, text: 'Focus on staging'}]}, turn(3)];
   await page.locator('#chat-text').fill('Follow up after finish');
