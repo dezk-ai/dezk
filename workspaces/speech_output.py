@@ -183,11 +183,21 @@ def _speech_text_with_trailing_space(markdown):
     text = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', text)
     text = re.sub(r'`([^`\n]+)`', _inline_code, text)
     text = re.sub(r'\b(?:https?|ftp|file)://\S+|\bwww\.\S+', ' ', text, flags=a | re.IGNORECASE)
+    text = re.sub(
+        r'\b(?:(?:[a-z0-9-]+\.)+(?:com|org|net|io|ai|dev|app|gov|edu|co|digital|cloud|xyz|me|gg|tv|info|biz|us|uk|ca|de|fr|au|jp)|[a-z0-9-]+(?:\.[a-z0-9-]+){2,})(?::\d+)?/(?:[^\s.,!?;:)\]]|[.,!?;:](?=\S))*',
+        ' ', text, flags=a | re.IGNORECASE)
     text = re.sub(r'(?:^|\s)(?:~|\.{1,2})?/[\w.-]+(?:/[\w.-]+)+', ' ', text, flags=a)
     text = re.sub(r'\b[\w-]+(?:/[\w.-]+)+\.\w{1,5}\b', ' ', text, flags=a)
-    text = re.sub(r'\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b', ' ', text, flags=a | re.IGNORECASE)
+    text = re.sub(r'\barn:aws[a-z-]*:[^\s.,;)]+', ' ', text, flags=a | re.IGNORECASE)
     text = re.sub(r'\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b', ' ', text,
                   flags=a | re.IGNORECASE)
+    text = re.sub(r'\b(?:sha(?:1|256|384|512)|md5):[0-9a-f]{6,}\b', ' ', text, flags=a | re.IGNORECASE)
+    text = re.sub(r'\b0x[0-9a-f]{4,}\b', ' ', text, flags=a | re.IGNORECASE)
+    text = re.sub(r'\b[a-z]{1,6}-(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}\b', ' ', text,
+                  flags=a | re.IGNORECASE)
+    text = re.sub(r'\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b', ' ', text, flags=a | re.IGNORECASE)
+    text = re.sub(r'\b(?=[a-z0-9_]*[a-z])(?=[a-z0-9_]*\d)[a-z0-9_]{16,}\b', ' ', text, flags=a | re.IGNORECASE)
+    text = re.sub(r'\b\d{9,}\b', ' ', text, flags=a)
     text = _EMOJI.sub(' ', text)
     text = re.sub(r'<[^>\n]+>', ' ', text)
     text = re.sub(r':[ \t]*$', '.', text, flags=m)

@@ -36,7 +36,9 @@ SPOKEN_NOTE = ('\n\n[The member spoke this message and is listening hands-free w
                'feedback while waiting (for example, "Working on that." or "Checking your calendar."), then '
                'continue with your answer; skip that preamble when you can answer directly without tools. '
                'Answer in short spoken sentences, without tables, code blocks or long lists, unless the member '
-               'asks for them.]')
+               'asks for them. Never read out raw URLs, long hex strings, commit hashes, UUIDs, or long numeric '
+               'identifiers; refer to them by a short human name (and use short markdown link text when a link '
+               'is helpful on screen).]')
 
 
 # Prefix-anchored so older stored SPOKEN_NOTE wording is also stripped cleanly by member_request.

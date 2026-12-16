@@ -2921,6 +2921,8 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         self.assertIn('cannot see tool calls on screen', SPOKEN_NOTE)
         self.assertIn('wake phrase', SPOKEN_NOTE)
         self.assertIn('NO_RESPONSE', SPOKEN_NOTE)
+        self.assertIn('raw URLs', SPOKEN_NOTE)
+        self.assertIn('long hex strings', SPOKEN_NOTE)
         self.assertEqual([m['content'] for m in context['messages'] if m['role'] == 'user'][2:],
                          ['Review my merge requests (completed)' + SPOKEN_NOTE, 'First question'])
         self.assertEqual(member_request('Review my merge requests (completed)' + SPOKEN_NOTE),

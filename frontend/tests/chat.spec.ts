@@ -101,6 +101,29 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   await expect(page.locator('.chat-listen-online')).toHaveCount(0);
   await listen.click();
   await expect(listen).toHaveText('Listen');
+  // 0x hex numbers, bare domain/path URLs, full UUIDs, and long numeric IDs stay silent while markdown link labels read aloud.
+  await page.evaluate(turns => {
+    const w = window as any;
+    w.spoken = [];
+    w.view.update('one', turns, false);
+  }, [{
+    ...turn(4),
+    chunks: [
+      'Open [the login page](https://app.example.com/accounts/login/), not app.example.com/accounts/login/. '
+      + 'Address 0xdeadbeef12345678 on stack 863bc74a-b752-4e0a-8392-e5891494f82b account 005846036557 is ready.',
+    ],
+  }]);
+  await listen.click();
+  await expect(listen).toHaveText('Stop reading');
+  const sanitizedSpoken = ((await page.evaluate(() => (window as any).spoken)) as string[])
+    .filter((part: string) => part.startsWith('local:'))
+    .join(' ');
+  expect(sanitizedSpoken).toContain('Open the login page, not. Address on stack account is ready.');
+  for (const hidden of ['app.example.com', '0xdeadbeef12345678', '863bc74a', 'b752', '005846036557']) {
+    expect(sanitizedSpoken).not.toContain(hidden);
+  }
+  await listen.click();
+  await expect(listen).toHaveText('Listen');
   // With Auto-read on, each reply that completes in the open conversation is spoken in order, also when the list
   // has not mounted its row; a hidden page cuts a reply and keeps it; the policy limits the voices.
   await page.evaluate(() => {
