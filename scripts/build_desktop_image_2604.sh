@@ -23,14 +23,14 @@ kernel_sha256=58c32295819cb0e1525762917741c34d345559ab23905e5f26096293fe700ae9
 kernel_version=6.18.65
 # Dezk Community Edition ships Chromium, which may be redistributed, and not Chrome. Ubuntu 26.04
 # has Chromium only as a snap, which a squashfs guest cannot run, so these are the Debian 13 security packages
-# (snapshot.debian.org, debian-security 20261204T015000Z) and the libjpeg62-turbo library that they need (debian
+# (snapshot.debian.org, debian-security 20261211T002819Z) and the libjpeg62-turbo library that they need (debian
 # 20261127T000000Z). Each digest is the SHA-256 from Debian's package index. The build checks only these digests, not
 # the signature of the index; docs/desktop-image-derivations.md records the one signature check of the pins.
-chromium_version=156.0.8078.129
+chromium_version=156.0.8078.149
 chromium_debs=(
- "chromium_156.0.8078.129-1~deb13u1_amd64.deb 768bbed221cd6ae24879eb1cae3a131be216e14f66413db97bb15bf77e73adc5"
- "chromium-common_156.0.8078.129-1~deb13u1_amd64.deb e6f04d70c96c6ed5c7addf57322cb336b4051ca917137658d3f0c27257cabc3c"
- "chromium-sandbox_156.0.8078.129-1~deb13u1_amd64.deb 3ff2564e8ed17ae7650dad7ac6cb5305280bf12969c5f5ded061654584010961"
+ "chromium_156.0.8078.149-1~deb13u1_amd64.deb 1d901a16f457fd451e817d84a806f67e74575c13b59a9ada23fe9040fac32399"
+ "chromium-common_156.0.8078.149-1~deb13u1_amd64.deb e2fc6da8ca5ca6687f22335ab1033a345b8ca5e9035c51f35b7ba5c4e97110e3"
+ "chromium-sandbox_156.0.8078.149-1~deb13u1_amd64.deb cdbbd326bdeff49d28fccd29eb6eab6d8356ad514159948ffc4f63b69b37f4bb"
  "libjpeg62-turbo_2.1.5-4_amd64.deb 5504299ad0e3c0a9ca9f962a68a650a040db52f9f416a109e74df48d55601d3f"
 )
 uv_archive=uv-x86_64-unknown-linux-gnu.tar.gz
