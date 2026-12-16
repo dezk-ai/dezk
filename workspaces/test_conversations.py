@@ -1693,7 +1693,12 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
                 self.store.append_steering(self.subject, self.conversation, message, str(uuid4()), 'Use the drive link.')
                 with self.assertRaisesRegex(ProviderDenied, 'Steering pending'):
                     self.store.finish(self.subject, self.conversation, message, 'completed', steering_seen=0)
-                self.assertEqual(self.store.history(self.subject, self.conversation)[-1]['outcome'], 'incomplete')
+                incomplete = self.store.history(self.subject, self.conversation)[-1]
+                self.assertEqual(incomplete['outcome'], 'incomplete')
+                self.assertEqual(incomplete['steering'], [{'sequence': 0, 'text': 'Use the drive link.'}])
+                paged = self.store.history_page(self.subject, self.conversation, before=None, limit=10)['turns'][-1]
+                self.assertEqual(paged['outcome'], 'incomplete')
+                self.assertEqual(paged['steering'], [{'sequence': 0, 'text': 'Use the drive link.'}])
                 self.store.finish(self.subject, self.conversation, message, 'completed', steering_seen=1)
             else:
                 self.store.finish(self.subject, self.conversation, message, 'completed')
