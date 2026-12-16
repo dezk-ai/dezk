@@ -51,8 +51,9 @@ function RailActiveIndicator({view}: {view: RailView}) {
   useLayoutEffect(() => {
     const el = ref.current, rail = el?.parentElement;
     if (!rail || !el) return;
-    let frame = 0, scrollReset1 = 0, scrollReset2 = 0, viewReset1 = 0, viewReset2 = 0, ready = false;
+    let frame = 0, scrollReset1 = 0, scrollReset2 = 0, viewReset1 = 0, viewReset2 = 0, ready = false, positioned = false;
     const hide = () => {
+      positioned = false;
       ready = false;
       el.classList.remove('is-ready');
       el.style.height = '0px';
@@ -87,7 +88,7 @@ function RailActiveIndicator({view}: {view: RailView}) {
       const left = rowRect.left - railRect.left;
       const top = visTop - railRect.top;
       const accent = row.dataset.accent || '';
-      if (!ready && height > 0) {
+      if (positioned && !ready && height > 0) {
         ready = true;
         el.classList.add('is-ready');
       }
@@ -96,6 +97,7 @@ function RailActiveIndicator({view}: {view: RailView}) {
       el.style.height = `${height}px`;
       el.style.transform = `translate3d(${left}px, ${top}px, 0)`;
       el.style.opacity = height > 0 ? '1' : '0';
+      positioned = height > 0;
     };
     const schedule = () => {
       cancelAnimationFrame(frame);
@@ -136,6 +138,7 @@ function RailActiveIndicator({view}: {view: RailView}) {
       cancelAnimationFrame(viewReset1);
       cancelAnimationFrame(viewReset2);
       ready = false;
+      positioned = false;
       el.classList.remove('is-ready');
       el.style.transition = '';
       mo.disconnect();

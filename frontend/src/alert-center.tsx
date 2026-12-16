@@ -232,7 +232,7 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
         });
       }
       if (!item.read) setUnread(count => count + 1);
-      if (removedPopup) setPopup(item);
+      if (removedPopup) setPopup(current => current ?? item);
       setProblem('The alert could not be deleted.');
     }
   }

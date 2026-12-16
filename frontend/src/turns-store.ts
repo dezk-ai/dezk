@@ -1,6 +1,6 @@
 /* The conversation the chat shows, as its last render had it; the panes beside the chat and the
  * context pill follow the same turns. A module of its own, so a pill does not load the panes. */
-import {useEffect, useState} from 'react';
+import {useEffect, useState, useSyncExternalStore} from 'react';
 import type {Turn} from './history';
 
 let latest: {conversation: string; turns: Turn[]} = {conversation: '', turns: []};
@@ -20,16 +20,13 @@ export function useTurns() {
   }, []);
   return value;
 }
+const subscribeTurns = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+const noopSubscribe = () => () => {};
 export function useTurnsWhen(enabled: boolean): Turn[] {
-  const [value, setValue] = useState<Turn[]>(() => (enabled ? latest.turns : EMPTY_TURNS));
-  useEffect(() => {
-    if (!enabled) { setValue(EMPTY_TURNS); return; }
-    const listener = () => setValue(latest.turns);
-    listeners.add(listener);
-    listener();
-    return () => { listeners.delete(listener); };
-  }, [enabled]);
-  return enabled ? value : EMPTY_TURNS;
+  return useSyncExternalStore(
+    enabled ? subscribeTurns : noopSubscribe,
+    () => (enabled ? latest.turns : EMPTY_TURNS),
+  );
 }
 export function useConversationId() {
   const [conversation, setConversation] = useState(latest.conversation);

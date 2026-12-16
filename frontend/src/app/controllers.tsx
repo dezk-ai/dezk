@@ -73,6 +73,7 @@ export function useMountControllers({
   data, options, canOpenDesktop, drawers, rails, drawer, tab, onSetTab, onOpen, onSetExpanded,
 }: MountControllersParams) {
   const started = useRef(false);
+  const clearedRef = useRef(false);
   const mounted = useRef(new Set<string>());
   const viewsRef = useRef<{clear?: () => void}[]>([]);
   const paramsRef = useRef({data, options, drawers, onSetTab, onOpen});
@@ -143,17 +144,18 @@ export function useMountControllers({
       views.push(item.mount({rail: byId(`${item.id}-rail`)!, main: byId(`${item.id}-main`)!}));
     if (snapshots.rooms && byId('room-rail') && byId('room-main') && byId('room-panel'))
       views.push(mountRoomShell({rail: byId('room-rail')!, main: byId('room-main')!, panel: byId('room-panel')!}, snapshots.rooms as Parameters<typeof mountRoomShell>[1], csrf));
-    let cleared = false;
     window.addEventListener('platform-signed-out', () => {
-      if (cleared) return;
-      cleared = true;
+      if (clearedRef.current) return;
+      clearedRef.current = true;
       for (const view of viewsRef.current) view.clear?.();
+      paramsRef.current.data.snapshots = {};
       for (const input of document.querySelectorAll<HTMLInputElement>('#settings input[type=password]')) input.value = '';
     });
     wireMobileNavigation();
   }, []);
 
   useLayoutEffect(() => {
+    if (clearedRef.current) return;
     const {data: d, options: opts, drawers: resolvedDrawers} = paramsRef.current;
     const {shell, member, snapshots} = d;
     const csrf = opts.csrf;

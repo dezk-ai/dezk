@@ -215,7 +215,7 @@ export function ActivityView({read, stream}: {read: Read; stream: Stream}) {
   const shown = show === 'all' ? lanes
     : lanes.map(row => ({...row, bots: row.bots.filter(keep)})).filter(row => row.bots.length);
   const running = (bots?.bots || []).filter(lane => lane.state === 'running').length;
-  const delay = bots ? (Date.now() / 1000 - bots.at) : null;
+  const delay = bots && received.current ? (received.current / 1000 - bots.at) : null;
   const attention = (bots?.bots || []).filter(lane => (lane.state === 'failed' && !lane.acknowledged) || lane.state === 'lost');
   const [acking, setAcking] = useState('');
   async function acknowledge(lane: BotLane) {

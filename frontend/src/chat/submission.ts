@@ -38,7 +38,8 @@ async function uploadAttachments(
         try { uploaded = await upload<{id: string}>('/chat/attachments', state.token, file); }
         catch (exc) {
           if (failed || (exc as ClientError).status !== 403) { failed = true; throw exc; }
-          await ensureToken();
+          try { await ensureToken(); }
+          catch (tokenExc) { failed = true; throw tokenExc; }
           if (failed) return;
           try { uploaded = await upload<{id: string}>('/chat/attachments', state.token, file); }
           catch (retryExc) { failed = true; throw retryExc; }
