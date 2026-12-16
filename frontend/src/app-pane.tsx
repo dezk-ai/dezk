@@ -36,25 +36,49 @@ export const APP_FRAME_SANDBOX = 'allow-scripts allow-forms allow-popups allow-p
 
 let apps: Apps | null = null;
 let failed = false;
-let loading: Promise<void> | null = null;
+let loading: Promise<boolean> | null = null;
 const listeners = new Set<() => void>();
+
+function clearAppsStore() {
+  apps = null;
+  failed = false;
+  loading = null;
+  listeners.forEach(listener => listener());
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('platform-signed-out', clearAppsStore);
+  window.addEventListener('pagehide', clearAppsStore);
+}
 
 function read(url: string) {
   return fetch(url, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
     .then(response => response.ok ? response.json() : Promise.reject(response.status));
 }
 
-function load() {
+function load(): Promise<boolean> {
   loading ??= read(API)
     .then(value => {
       if (!value || !Array.isArray(value.active) || !Array.isArray(value.stopped)) throw new Error('shape');
       apps = {allowed: value.allowed === true, shareAllowed: value.share_allowed === true, snapshot: value, active: value.active, paused: Array.isArray(value.paused) ? value.paused : [], stopped: value.stopped,
         company: Array.isArray(value.company) ? value.company : [], groups: Array.isArray(value.groups) ? value.groups : []};
       failed = false;
+      return true;
     })
-    .catch(() => { failed = true; })
+    .catch(() => { failed = true; return false; })
     .finally(() => { loading = null; listeners.forEach(listener => listener()); });
   return loading;
+}
+
+/** Shared raw `/account/apps/api/` snapshot and single-flight loader, deduplicating card & gallery reads. */
+export function useAppsSnapshot(active = true) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const listener = () => setTick(value => value + 1);
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }, [active]);
+  return {snapshot: apps?.snapshot ?? null, failed, refresh: load};
 }
 
 /** The member's apps while `enabled`, refreshed while the page is visible. */
@@ -68,7 +92,7 @@ export function useApps(enabled: boolean) {
     const poller = poll(load, {intervalMs: REFRESH_MS, firstMs: apps || loading ? REFRESH_MS : undefined, wakeOnFocus: false});
     return () => { listeners.delete(listener); poller.stop(); };
   }, [enabled]);
-  return {apps, failed, reload: load};
+  return {apps, failed, reload: () => load().then(() => undefined)};
 }
 
 /** Another reader's fresh copy of the same list, such as the status pills' read, so a list

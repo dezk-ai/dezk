@@ -108,7 +108,18 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
   const kinds = useSlot('alert.kind');
   for (const entry of kinds) entry.hook?.({events, bots} satisfies AlertHistory);
   useEffect(()=>onUnreadChange(unread),[unread,onUnreadChange]);
-  useEffect(() => () => {mounted.current = false;}, []);
+  useEffect(() => {
+    const onSignOut = () => {
+      chatToken.current = '';
+      authorization.current = null;
+      resolving.current.clear();
+      setBots({});
+      setEvents([]);
+      setPopup(null);
+    };
+    window.addEventListener('platform-signed-out', onSignOut);
+    return () => { mounted.current = false; window.removeEventListener('platform-signed-out', onSignOut); };
+  }, []);
 
   async function chatCsrf() {
     if (chatToken.current) return chatToken.current;
@@ -121,7 +132,8 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
     return authorization.current;
   }
   useEffect(() => {
-    for (const conversation of new Set(events.map(item => item.conversation).filter((id): id is string =>
+    const visibleTargets = open ? events : popup ? [popup] : [];
+    for (const conversation of new Set(visibleTargets.map(item => item.conversation).filter((id): id is string =>
       typeof id === 'string' && UUID.test(id)))) {
       if (bots[conversation] || resolving.current.has(conversation)) continue;
       resolving.current.add(conversation);
@@ -142,7 +154,7 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
         finally {resolving.current.delete(conversation);}
       })();
     }
-  }, [events,bots,csrf]);
+  }, [open,popup,events,bots,csrf]);
 
   async function page(before?:number) {
     const url = new URL('/api/alerts/history',location.href);

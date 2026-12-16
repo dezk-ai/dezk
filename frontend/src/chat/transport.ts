@@ -142,8 +142,11 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
   }
 
   async function activeTarget(id: string): Promise<string> {
-    const context = await request('conversation_bot', {conversation: id}) as {bot: string | null};
-    const active = (await activeContexts()).find(row => row.bot === context.bot);
+    const [context, contexts] = await Promise.all([
+      request<{bot: string | null}>('conversation_bot', {conversation: id}),
+      activeContexts(),
+    ]);
+    const active = contexts.find(row => row.bot === context.bot);
     return active?.conversation || id;
   }
 

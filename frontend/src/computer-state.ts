@@ -78,6 +78,10 @@ export const useComputer = () => useSyncExternalStore(subscribeComputer, compute
 let token: Promise<string> | null = null;
 export function filesToken(fresh = false): Promise<string> {
   if (fresh) token = null;
+  else {
+    const own = session?.csrf() || '';
+    if (own && !session!.paused()) return Promise.resolve(own);
+  }
   token ??= post<{csrf: string}>('/desktop/authorize', pageCsrf()).then(value => {
     if (typeof value.csrf !== 'string' || !value.csrf || value.csrf.length > 256) throw new Error();
     return value.csrf;

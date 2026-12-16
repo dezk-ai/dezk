@@ -44,10 +44,24 @@ function publishSkillCommands(local: SkillsLocal, change: Partial<CommandSkills>
   ]);
 }
 
+type UpdateCacheEntry = {updates: Map<string, CatalogSkill>; at: number};
+const UPDATE_CACHE_TTL_MS = 30_000;
+const MAX_UPDATE_CACHE = 32;
+const updateCache = new Map<string, UpdateCacheEntry>();
+
+function clearUpdateCache() {
+  updateCache.clear();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('platform-signed-out', clearUpdateCache);
+  window.addEventListener('pagehide', clearUpdateCache);
+}
+
 /* Owner decision: an agent keeps its selected revision until its owner chooses a newer one, so a
  * catalog change never alters an agent by itself. The target stays in the selected skill's own scope. The
  * content service checks the selection. A failed read shows no button. */
-async function skillUpdates(items: Skill[]): Promise<Map<string, CatalogSkill>> {
+async function skillUpdates(items: Skill[], fresh = false): Promise<Map<string, CatalogSkill>> {
   const pinned = new Map(items.flatMap(item => {
     const revision = /@(\d+)$/.exec(item.identifier)?.[1];
     return revision && (item.source === 'platform' || item.source === 'company')
@@ -55,6 +69,18 @@ async function skillUpdates(items: Skill[]): Promise<Map<string, CatalogSkill>> 
   }));
   const updates = new Map<string, CatalogSkill>();
   if (!pinned.size) return updates;
+  const cacheKey = [...pinned.entries()]
+    .map(([name, info]) => `${info.scope}:${name}@${info.revision}`)
+    .sort()
+    .join('|');
+  if (!fresh) {
+    const hit = updateCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < UPDATE_CACHE_TTL_MS) {
+      updateCache.delete(cacheKey);
+      updateCache.set(cacheKey, hit);
+      return new Map(hit.updates);
+    }
+  }
   try {
     const response = await fetch(
       '/skills/catalog.json?names=' + encodeURIComponent([...pinned.keys()].join(',')),
@@ -65,6 +91,15 @@ async function skillUpdates(items: Skill[]): Promise<Map<string, CatalogSkill>> 
       const selected = pinned.get(skill.name);
       if (selected && selected.scope === skill.scope && skill.revision > selected.revision) {
         updates.set(skill.name, skill);
+      }
+    }
+    if (response.ok && value !== null) {
+      if (updateCache.has(cacheKey)) updateCache.delete(cacheKey);
+      updateCache.set(cacheKey, {updates: new Map(updates), at: Date.now()});
+      while (updateCache.size > MAX_UPDATE_CACHE) {
+        const oldest = updateCache.keys().next().value;
+        if (oldest === undefined) break;
+        updateCache.delete(oldest);
       }
     }
   } catch { /* The next read tries again. */ }
@@ -99,6 +134,7 @@ async function refreshSelectedSkills(
   bot: string,
   serial = local.skillRead,
   showFailure = false,
+  fresh = false,
 ): Promise<void> {
   const {state} = ctx;
   const selection = ++local.selectedSkillRead;
@@ -110,9 +146,9 @@ async function refreshSelectedSkills(
       ctx.cache.patchBotSkills(bot, {selected: list, updatedAt: Date.now()});
       local.skillsView?.bot(bot, true, list);
       publishSkillCommands(local, {selected: list});
-      if (await repairSelections(local, bot, list)) void refreshSelectedSkills(ctx, local, attempt, bot, serial, showFailure);
+      if (await repairSelections(local, bot, list)) void refreshSelectedSkills(ctx, local, attempt, bot, serial, showFailure, true);
       else {
-        const updates = await skillUpdates(list);
+        const updates = await skillUpdates(list, fresh);
         if (attempt === state.epoch && !state.stopped && selection === local.selectedSkillRead && bot === state.currentBot) {
           local.skillUpdateTargets = updates;
           local.skillsView?.updates([...updates.keys()]);
@@ -140,10 +176,12 @@ async function refreshPersonalSelections(
 ): Promise<void> {
   const {state} = ctx;
   let items: unknown = null;
-  try { items = await ctx.transport.request('bot_personal_skills', {bot}); } catch { items = null; }
+  let failed = false;
+  try { items = await ctx.transport.request('bot_personal_skills', {bot}); } catch { items = null; failed = true; }
   if (attempt !== state.epoch || state.stopped || serial !== local.skillRead || bot !== state.currentBot) return;
   const list = Array.isArray(items) ? items as PersonalSelection[] : [];
   if (Array.isArray(items)) ctx.cache.patchBotSkills(bot, {personal: list, updatedAt: Date.now()});
+  local.skillsView?.personal(bot, failed ? null : list, failed);
   publishSkillCommands(local, {personal: list});
 }
 
@@ -152,6 +190,7 @@ function seedSkillsView(ctx: ChatContext, local: SkillsLocal, owner: string | nu
   const botOwned = !!bot && state.knownBots.some(item => item.id === bot && !item.shared);
   const cachedBot = botOwned ? ctx.cache.getBotSkills(bot) : undefined;
   local.skillsView?.bot(bot, botOwned, botOwned ? (cachedBot?.selected ?? null) : null);
+  local.skillsView?.personal(bot, botOwned ? (cachedBot?.personal ?? null) : null, false);
   window.dispatchEvent(new CustomEvent('platform:skill-updates', {detail: {bot, count: 0}}));
   local.skillsView?.assistant(state.knownBots.some(item => item.id === bot && !!item.kind));
   if (local.commandScope !== `${bot} ${owner || ''} ${botOwned}`) {
@@ -210,7 +249,7 @@ async function updateAllSkills(ctx: ChatContext, local: SkillsLocal, bot: string
       refused.push(name);
     }
   }
-  void refreshSelectedSkills(ctx, local, state.epoch, bot, local.skillRead, true);
+  void refreshSelectedSkills(ctx, local, state.epoch, bot, local.skillRead, true, true);
   return refused;
 }
 
@@ -283,7 +322,7 @@ function mountSkillsPanel(ctx: ChatContext, local: SkillsLocal): SkillsViewHandl
     updateSkill: async (bot: string, name: string) => {
       const refused = await updateOneSkill(local, bot, name);
       if (refused) throw new Error(refused);
-      void refreshSelectedSkills(ctx, local, state.epoch, bot, local.skillRead, true);
+      void refreshSelectedSkills(ctx, local, state.epoch, bot, local.skillRead, true, true);
     },
     updateAllSkills: (bot: string) => updateAllSkills(ctx, local, bot),
     catalogSkillsOf: (bot: string) => state.knownBots.find(item => item.id === bot)?.catalog_skills === true,
@@ -357,8 +396,8 @@ export function createSkillsController(ctx: ChatContext) {
     seedSkillsFromCache: (owner: string, botId: string | null, attached: Skill[] | null) =>
       seedSkillsView(ctx, local, owner, botId || '', attached),
     refreshSkills: (attempt: number) => refreshSkills(ctx, local, attempt),
-    refreshSelectedSkills: (attempt: number, bot: string, serial?: number, showFailure?: boolean) =>
-      refreshSelectedSkills(ctx, local, attempt, bot, serial, showFailure),
+    refreshSelectedSkills: (attempt: number, bot: string, serial?: number, showFailure?: boolean, fresh?: boolean) =>
+      refreshSelectedSkills(ctx, local, attempt, bot, serial, showFailure, fresh),
     catalogSkills: catalog.catalogSkills,
     selectCatalogSkill: catalog.selectCatalogSkill,
     templateSkillsReady: catalog.templateSkillsReady,

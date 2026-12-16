@@ -62,9 +62,14 @@ export function Announcements({config, csrf}: {config: AnnouncementConfig; csrf:
     }, {intervalMs: () => delay, wakeOnFocus: false});
     refresh.current = () => {++epoch; poller.wake();};
     const off = onAccountChange('announcements', () => refresh.current());
-    const clock = setInterval(() => setTick(value => value + 1), 500);
-    return () => {poller.stop(); off(); clearInterval(clock);};
+    return () => {poller.stop(); off();};
   }, [config.feed_url, config.context]);
+  const activeCount = snapshot?.feed.announcements.length ?? 0;
+  useEffect(() => {
+    if (!activeCount) return;
+    const clock = setInterval(() => setTick(value => value + 1), 500);
+    return () => clearInterval(clock);
+  }, [activeCount]);
   useEffect(() => {
     if (typeof matchMedia !== 'function') return;
     const query = matchMedia(PHONE), change = () => setPhone(query.matches);

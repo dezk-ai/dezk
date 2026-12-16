@@ -13,13 +13,39 @@ import {readPersonalSkill, skillErrorText} from './personal-skills-api';
 export type SkillScope = 'platform' | 'company' | 'personal';
 const SCOPE_LABELS: Record<SkillScope, string> = {platform: 'Platform skill', company: 'Company skill', personal: 'Your skill'};
 
+const MAX_SKILL_TEXT_CACHE = 32;
+const skillTextCache = new Map<string, string>();
+
+function clearSkillTextCache() {
+  skillTextCache.clear();
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('platform-signed-out', clearSkillTextCache);
+  window.addEventListener('pagehide', clearSkillTextCache);
+}
+
 /** The text of a Platform or Company skill of this install. */
 export async function readCatalogSkillText(scope: string, name: string) {
+  const key = `${scope}:${name}`;
+  const cached = skillTextCache.get(key);
+  if (cached !== undefined) {
+    skillTextCache.delete(key);
+    skillTextCache.set(key, cached);
+    return cached;
+  }
   const query = new URLSearchParams({scope, name});
   const response = await fetch('/skills/text.json?' + query, {credentials: 'same-origin'});
   const value = response.ok ? await response.json().catch(() => null) : null;
   if (typeof value?.text !== 'string') throw new Error('Skill text is unavailable.');
-  return value.text as string;
+  const text = value.text as string;
+  if (skillTextCache.has(key)) skillTextCache.delete(key);
+  skillTextCache.set(key, text);
+  while (skillTextCache.size > MAX_SKILL_TEXT_CACHE) {
+    const oldest = skillTextCache.keys().next().value;
+    if (oldest === undefined) break;
+    skillTextCache.delete(oldest);
+  }
+  return text;
 }
 
 /** Whether a skill opens beside the chat. It needs room for the chat, the pane, and the Skills panel together

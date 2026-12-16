@@ -78,7 +78,20 @@ export function useApprovals(conversation: string, botNames: Record<string, stri
     // A starting turn wakes the poll, and the read after it schedules the quick cadence again.
     const unsubscribe = subscribeTurnActive(running => { if (running) poller.wake(); });
     const unchange = onAccountChange('approvals', () => poller.wake(), 1000);
-    return () => {active.current = false; poller.stop(); unsubscribe(); unchange();};
+    const onSignOut = () => {
+      active.current = false;
+      poller.stop();
+      last.current = '';
+      setProposals([]); setRules([]); setMcpRules([]);
+    };
+    window.addEventListener('platform-signed-out', onSignOut);
+    return () => {
+      active.current = false;
+      poller.stop();
+      unsubscribe();
+      unchange();
+      window.removeEventListener('platform-signed-out', onSignOut);
+    };
   }, []);
   async function post(url: string, value: unknown, success: string, failure: string, changed?: string) {
     if (locked.current || offline) return;

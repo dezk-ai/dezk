@@ -95,12 +95,33 @@ function rememberFollowed(follow: Follow | undefined, share: ExistingShare) {
   listeners.forEach(listener => listener());
 }
 
+function validateKept(value: unknown): Kept | null {
+  if (!value || typeof value !== 'object') return null;
+  const candidate = value as Record<string, unknown>;
+  return candidate.page === 1 && typeof candidate.source === 'string'
+    && typeof candidate.module === 'string' && candidate.data && typeof candidate.data === 'object' && !Array.isArray(candidate.data)
+    ? candidate as unknown as Kept : null;
+}
+
+type PageShown = {title: string; page: Kept; version?: string; check?: string} | {title: string; file: SharedFileData};
+type CachedPageEntry = {reach: string; shown: PageShown};
+const MAX_PAGE_CACHE = 8;
+const pagePaneCache = new Map<string, CachedPageEntry>();
+
+function clearPagePaneCache() {
+  pagePaneCache.clear();
+  followed = null;
+  followedLoad = null;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('platform-signed-out', clearPagePaneCache);
+  window.addEventListener('pagehide', clearPagePaneCache);
+}
+
 function parse(text: string): Kept | null {
   try {
-    const value = JSON.parse(text);
-    return value && typeof value === 'object' && value.page === 1 && typeof value.source === 'string'
-      && typeof value.module === 'string' && value.data && typeof value.data === 'object' && !Array.isArray(value.data)
-      ? value as Kept : null;
+    return validateKept(JSON.parse(text));
   } catch { return null; }
 }
 
@@ -378,30 +399,61 @@ export function useShareVersion(check?: string, initial = '') {
 }
 // bare: a Shared page card's preview, with no notices; reach: who the share is for, from the server.
 export function PagePane({id, file, bare = false}: {id: string; file?: (value: SharedFileData) => ReactNode; bare?: boolean}) {
-  const [shown, setShown] = useState<{title: string; page: Kept; version?: string; check?: string} | {title: string; file: SharedFileData} | 'loading' | 'missing' | 'error'>('loading');
-  const [reach, setReach] = useState('company');
+  const initialCached = pagePaneCache.get(id);
+  const [shown, setShown] = useState<PageShown | 'loading' | 'missing' | 'error'>(() => initialCached ? initialCached.shown : 'loading');
+  const [reach, setReach] = useState(() => initialCached ? initialCached.reach : 'company');
   const init = useMemo(() => pageInit(typeof shown === 'object' && 'page' in shown ? shown.page : null), [shown]);
   const [attempt, setAttempt] = useState(0);
   const [closed, setClosed] = useState(false);
   useEffect(() => {
     let live = true;
-    setShown('loading'); setClosed(false);
+    const cached = attempt === 0 ? pagePaneCache.get(id) : undefined;
+    if (cached) {
+      pagePaneCache.delete(id);
+      pagePaneCache.set(id, cached);
+      setReach(cached.reach);
+      setShown(cached.shown);
+    } else {
+      setShown('loading');
+    }
+    setClosed(false);
     fetch(`/pages/company/${id}`, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
       .then(response => response.status === 404 ? null : response.ok ? response.json() : Promise.reject(response.status))
       .then(value => {
         if (!live) return;
-        setReach(value?.visibility === 'public' ? 'public' : 'company');
-        const page = value && value.page && parse(JSON.stringify(value.page));
-        if (value === null) setShown('missing');
-        // ADR 0280: a shared file opens with the chat's renderers.
-        else if (value.file && typeof value.title === 'string') { setPageTitle(id, value.title); setShown({title: value.title, file: {...value.file, title: value.title}}); }
-        else if (page && typeof value.title === 'string') {
-          setPageTitle(id, value.title);
-          setShown({title: value.title, page, ...typeof value.check === 'string' && typeof value.version === 'string' && {version: value.version, check: value.check}});
+        const nextReach = value?.visibility === 'public' ? 'public' : 'company';
+        setReach(nextReach);
+        const page = value && value.page && validateKept(value.page);
+        if (value === null) {
+          pagePaneCache.delete(id);
+          setShown('missing');
         }
-        else setShown('error');
+        // ADR 0280: a shared file opens with the chat's renderers.
+        else if (value.file && typeof value.title === 'string') {
+          setPageTitle(id, value.title);
+          const entry: PageShown = {title: value.title, file: {...value.file, title: value.title}};
+          if (pagePaneCache.has(id)) pagePaneCache.delete(id);
+          pagePaneCache.set(id, {reach: nextReach, shown: entry});
+          while (pagePaneCache.size > MAX_PAGE_CACHE) {
+            const oldest = pagePaneCache.keys().next().value;
+            if (oldest === undefined) break;
+            pagePaneCache.delete(oldest);
+          }
+          setShown(entry);
+        } else if (page && typeof value.title === 'string') {
+          setPageTitle(id, value.title);
+          const entry: PageShown = {title: value.title, page, ...typeof value.check === 'string' && typeof value.version === 'string' && {version: value.version, check: value.check}};
+          if (pagePaneCache.has(id)) pagePaneCache.delete(id);
+          pagePaneCache.set(id, {reach: nextReach, shown: entry});
+          while (pagePaneCache.size > MAX_PAGE_CACHE) {
+            const oldest = pagePaneCache.keys().next().value;
+            if (oldest === undefined) break;
+            pagePaneCache.delete(oldest);
+          }
+          setShown(entry);
+        } else if (!cached) setShown('error');
       })
-      .catch(() => { if (live) setShown('error'); });
+      .catch(() => { if (live && !cached) setShown('error'); });
     return () => { live = false; };
   }, [id, attempt]);
   if (bare && typeof shown !== 'object') return null;

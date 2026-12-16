@@ -12,20 +12,61 @@ const TEMPLATE_WAIT_MS = 10 * 60 * 1000;
 const TEMPLATE_SEND_WAIT_MS = 60_000;
 const TEMPLATE_RETRY_SOON_MS = 5_000;
 const TEMPLATE_RETRY_MS = 30_000;
+const BROWSE_CACHE_TTL_MS = 30_000;
+const MAX_BROWSE_CACHE = 32;
+
+const browseCache = new Map<string, {skills: CatalogSkill[]; at: number}>();
+const browseInFlight = new Map<string, Promise<CatalogSkill[]>>();
+
+function clearBrowseCache() {
+  browseCache.clear();
+  browseInFlight.clear();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('platform-signed-out', clearBrowseCache);
+  window.addEventListener('pagehide', clearBrowseCache);
+}
 
 export function createCatalogSkills(ctx: ChatContext) {
   const {page, state, status} = ctx;
 
   // An internal issue, as Hermes `/skills search|install|uninstall`: the Skills Hub list for search and names,
   // the owner-checked chat actions for the change. A personal or hub skill stays in the Skills tab.
-  async function catalogSkills(query: string, browse = false): Promise<CatalogSkill[]> {
-    const response = await fetch(
-      '/skills/catalog.json?q=' + encodeURIComponent(query) + (browse ? '&browse=1' : ''),
-      {credentials: 'same-origin'},
-    );
-    const value = response.ok ? await response.json().catch(() => null) : null;
-    if (!Array.isArray(value?.skills)) throw new CommandRefused('Skills Hub is unavailable. Try again later.');
-    return value.skills as CatalogSkill[];
+  async function catalogSkills(query: string, browse = false, fresh = false): Promise<CatalogSkill[]> {
+    if (browse && !fresh) {
+      const hit = browseCache.get(query);
+      if (hit && Date.now() - hit.at < BROWSE_CACHE_TTL_MS) {
+        browseCache.delete(query);
+        browseCache.set(query, hit);
+        return hit.skills;
+      }
+      const existing = browseInFlight.get(query);
+      if (existing) return existing;
+    }
+    const flight = (async () => {
+      const response = await fetch(
+        '/skills/catalog.json?q=' + encodeURIComponent(query) + (browse ? '&browse=1' : ''),
+        {credentials: 'same-origin'},
+      );
+      const value = response.ok ? await response.json().catch(() => null) : null;
+      if (!Array.isArray(value?.skills)) throw new CommandRefused('Skills Hub is unavailable. Try again later.');
+      const skills = value.skills as CatalogSkill[];
+      if (browse) {
+        if (browseCache.has(query)) browseCache.delete(query);
+        browseCache.set(query, {skills, at: Date.now()});
+        while (browseCache.size > MAX_BROWSE_CACHE) {
+          const oldest = browseCache.keys().next().value;
+          if (oldest === undefined) break;
+          browseCache.delete(oldest);
+        }
+      }
+      return skills;
+    })().finally(() => {
+      if (browse && browseInFlight.get(query) === flight) browseInFlight.delete(query);
+    });
+    if (browse && !fresh) browseInFlight.set(query, flight);
+    return flight;
   }
 
   /* One skill from the Skills Hub list for this agent, through the owner-checked chat action that /skills add uses.
@@ -100,8 +141,21 @@ export function createCatalogSkills(ctx: ChatContext) {
         // A selected skill and a lasting refusal (the agent is full) count as done; so does a skill still missing
         // after the wait, because a company may never offer it.
         let waiting = false;
-        for (const name of templateSkills(template)) {
-          const {skill, refused} = await selectCatalogSkill(bot.id, name);
+        const names = templateSkills(template);
+        let batch: CatalogSkill[] | undefined;
+        if (names.length > 1) {
+          try {
+            const response = await fetch(
+              '/skills/catalog.json?names=' + encodeURIComponent(names.join(',')),
+              {credentials: 'same-origin'},
+            );
+            const value = response.ok ? await response.json().catch(() => null) : null;
+            if (Array.isArray(value?.skills)) batch = value.skills as CatalogSkill[];
+          } catch { /* fall back per skill below */ }
+        }
+        for (const name of names) {
+          const matched = batch?.filter(skill => skill.name === name);
+          const {skill, refused} = await selectCatalogSkill(bot.id, name, matched?.length ? matched : undefined);
           if (!skill || (refused && !/already selected|at most/.test(refused))) waiting = true;
         }
         const first = templateFirst.get(bot.id) ?? Date.now();

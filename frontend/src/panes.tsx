@@ -212,8 +212,7 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
     .map(file => ({...file, message: turn.message}))), [turns, path, pane]);
   // The conversation's whole list, older turns included, merged with the live one.
   useEffect(() => {
-    setServer([]);
-    if (!path || !conversation) return;
+    if (!path || !conversation) { setServer([]); return; }
     const reader = pageReader();
     let stop = false;
     reader?.('shown_versions', {conversation, path}).then((value: unknown) => {

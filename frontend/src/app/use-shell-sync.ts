@@ -164,8 +164,13 @@ export function useDrawerNavigation({
   }
 
   // The setup list and its badges read once at start and again when the Overview opens.
+  const setupInitialized = useRef(false);
   useEffect(() => {
-    if (shell.company_tabs.includes('overview') && (drawer === null || drawer === 'settings' && tab === 'overview')) void loadSetup();
+    if (!shell.company_tabs.includes('overview')) return;
+    if (!setupInitialized.current || (drawer === 'settings' && tab === 'overview')) {
+      setupInitialized.current = true;
+      void loadSetup();
+    }
   }, [drawer, tab]);
   useEffect(() => { if (initial.drawer === 'account') followMoved(initial.section); }, []);
   // ADR 0201: an app opened in a pane from Computers is shown at once, not under the drawer.

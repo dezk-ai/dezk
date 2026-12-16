@@ -302,12 +302,13 @@ export function Preview({loaded, title, truncated, marked, sourceWhileMarked = f
 }
 
 /** One file with its preview and a download control; a preview that fails falls back to download. */
-export function FileCard({source, name, title, type, size, autoOpen = false, compact = false, version = '', shareable = false, shared = false, follow, beside, pane = 0, reader, note, publishRequested = false, slides, runs = false, bare = false}: {source: FileSource; name: string; title?: string; type?: string; size: number; autoOpen?: boolean; compact?: boolean; version?: string; shareable?: boolean; shared?: boolean; follow?: Follow; beside?: () => void; pane?: number; reader?: Reader; note?: string; publishRequested?: boolean;
+export function FileCard({source, name, title, type, size, autoOpen = false, compact = false, version = '', shareable = false, shared = false, follow, beside, pane = 0, reader, note, publishRequested = false, slides, runs = false, bare = false, initial}: {source: FileSource; name: string; title?: string; type?: string; size: number; autoOpen?: boolean; compact?: boolean; version?: string; shareable?: boolean; shared?: boolean; follow?: Follow; beside?: () => void; pane?: number; reader?: Reader; note?: string; publishRequested?: boolean;
   slides?: FileSource; runs?: boolean;
   /** Owner 2026-11-16: a file that fills a pane, whose head already names it. One tools row holds the view
    * switch, the type and size, and Download; there is no card frame, file name, Hide or Open beside. */
-  bare?: boolean}) {
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  bare?: boolean;
+  initial?: Loaded}) {
+  const [loaded, setLoaded] = useState<Loaded | null>(initial ?? null);
   const [viewSlot, setViewSlot] = useState<HTMLElement | null>(null);
   // A PDF opens only when asked: a long document is a large transfer.
   // ADR 0280: an artifact card stays compact; its pane shows it.

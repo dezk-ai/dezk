@@ -89,14 +89,15 @@ function timeDivider(rows: Row[], index: number): {text: string; iso: string} | 
   return {text: `${dayLabel(at * 1000)} · ${timeOfDay(at * 1000)}`, iso: new Date(at * 1000).toISOString()};
 }
 
-function Conversation({state: live, options, onCommitted}: {state: State; options: Options; onCommitted?: () => void}) {
+type ApprovalsHandle = ReturnType<typeof useApprovals>;
+
+function Conversation({state: live, options, approvals, offline, onCommitted}: {
+    state: State; options: Options; approvals: ApprovalsHandle; offline: boolean; onCommitted?: () => void}) {
   // ADR 0178: at a moment in the past the chat shows what existed then.
   const moment = useMoment();
   const past = turnsAt(live.turns, moment);
   useLayoutEffect(() => { onCommitted?.(); }, [live.turns.length, onCommitted]);
   const state = moment === null ? live : {...live, turns: past.turns};
-  const offline = useServiceUnavailable();
-  const approvals = useApprovals(state.conversation, state.botNames, offline);
   const scroll = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -170,6 +171,12 @@ function Conversation({state: live, options, onCommitted}: {state: State; option
   </>;
 }
 
+function ChatShell({state, options, onCommitted}: {state: State; options: Options; onCommitted?: () => void}) {
+  const offline = useServiceUnavailable();
+  const approvals = useApprovals(state.conversation, state.botNames, offline);
+  return <Conversation key={state.conversation} state={state} options={options} approvals={approvals} offline={offline} onCommitted={onCommitted}/>;
+}
+
 export function mount(container: HTMLElement, options: Options) {
   const root = createRoot(container);
   document.getElementById('write-approvals')?.replaceChildren();
@@ -184,10 +191,10 @@ export function mount(container: HTMLElement, options: Options) {
     root.toggleAttribute('data-short-chat-viewport', viewport.height <= 500);
   };
   viewport?.addEventListener('resize', resize); resize();
+  const clearLoading = () => { delete container.dataset.loading; };
   return {
     update(conversation: string, turns: Turn[], hasOlder: boolean, botNames: Record<string, string> = {}, botName: string | null = null, fromCache = false) {
-      root.render(<Conversation key={conversation} state={{conversation, turns, hasOlder, botNames, botName}} options={options}
-        onCommitted={() => { delete container.dataset.loading; }}/>);
+      root.render(<ChatShell state={{conversation, turns, hasOlder, botNames, botName}} options={options} onCommitted={clearLoading}/>);
       // ADR 0178: the panes beside the chat follow the same turns.
       publishTurns(conversation, turns);
       // ADR 0305: Auto-read follows every admitted turn of the open conversation, skipping stale SWR snapshots and client-only optimistic placeholders.
