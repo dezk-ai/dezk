@@ -22,6 +22,7 @@ import {terminateVadWorker} from './vad-worker-client';
 import {wakeWordSupported} from './voice-wake';
 import {stripWakeByMode, type WakeStripMode} from './wake-match';
 import {registerVoiceCommand} from './dictation/commands';
+import {registerMicLevelTarget, registerWakePulseTarget, resetMicLevel} from './dictation/mic-level';
 import {useBargeMonitor, useDictationShortcuts, useMicRefs, useWakeMonitor} from './dictation/monitors';
 import {startRecordingSession} from './dictation/recording';
 import {
@@ -95,6 +96,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     const wasCapturing = refs.barge.current.isCapturing();
     refs.barge.current.cancel();
     refs.barge.current = null;
+    resetMicLevel();
     if (!wasCapturing) return;
     refs.listening.current = false; refs.drop.current = false;
     holdReading(false);
@@ -325,11 +327,17 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
     void start(true);
   });
 
-  if (!available && !voiceRead.speaking) return null;
+  const wakeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const micEqRef = useRef<HTMLSpanElement | null>(null);
   const recording = state.phase === 'recording', handsFree = dictationState.mode || dictationState.wakeActive;
+  const liveMicEq = available && recording && (handsFree || refs.listening.current);
+  useEffect(() => wakeOffered ? registerWakePulseTarget(wakeBtnRef.current) : undefined, [wakeOffered]);
+  useEffect(() => liveMicEq ? registerMicLevelTarget(micEqRef.current) : undefined, [liveMicEq]);
+
+  if (!available && !voiceRead.speaking) return null;
   return <>
     {available && <span className="composer-voice-controls">
-      {wakeOffered && <button type="button" id="wake-toggle"
+      {wakeOffered && <button ref={wakeBtnRef} type="button" id="wake-toggle"
         className={'icon promptbar-btn composer-wake' + (wakeOn ? ' wake-on' : '')}
         aria-pressed={wakeOn}
         aria-label="Wake word"
@@ -354,7 +362,7 @@ export function MicButton({disabled, draft, onText, text, attached, onSend, turn
         disabled={disabled || state.phase === 'sending'}
         onClick={() => { if (recording || refs.held.current) stop(); else void start(); }}>
         {recording
-          ? <span className="promptbar-eq" aria-hidden="true"><span/><span/><span/></span>
+          ? <span ref={liveMicEq ? micEqRef : null} className="promptbar-eq" aria-hidden="true"><span/><span/><span/></span>
           : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>}</button>
     </span>}
     <DictationStatusBar state={state} listening={refs.listening.current} handsFree={handsFree}

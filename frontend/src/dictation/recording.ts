@@ -4,6 +4,7 @@ import {EARLY_PAUSE_MS, looksCompleteUtterance} from '../speech-endpoint';
 import {startSpeechStream, streamingDictationEnabled} from '../speech-stream';
 import {bargeInSupported} from '../vad-worker-client';
 import {attachCaptureWorklet, attachVoiceMeter} from './audio-meter';
+import {readMicProcessingSettings, resetMicLevel} from './mic-level';
 import {
   MAX_SECONDS, MIN_SECONDS, TYPES,
   dictationState, formatDuration, returnToWakeStandby, setVoiceMode,
@@ -45,6 +46,7 @@ export async function startRecordingSession(
     if (refs.press.current === mine && !refs.recorder.current) holdReading(false);
     return;
   }
+  dictationState.micProcessing = readMicProcessingSettings(stream);
   // Voice mode measures the level before it records; without a meter it closes the microphone and ends.
   // Manual dictation only opens an AudioContext when streaming dictation is offered by the company.
   let context: AudioContext | null = null, analyser: AnalyserNode | null = null, mediaSource: MediaStreamAudioSourceNode | null = null;
@@ -74,6 +76,8 @@ export async function startRecordingSession(
   }
   // A recorder that cannot be made or started closes the microphone and its meter, and says so.
   const failed = () => {
+    resetMicLevel();
+    if (!auto) dictationState.micProcessing = null;
     stream.getTracks().forEach(track => track.stop());
     void context?.close().catch(() => {});
     refs.recorder.current = null; refs.held.current = false; refs.listening.current = false;
@@ -142,6 +146,8 @@ export async function startRecordingSession(
     cleanupStream();
     stream.getTracks().forEach(track => track.stop());
     actions.closeMeter();
+    resetMicLevel();
+    if (!auto || !dictationState.mode) dictationState.micProcessing = null;
     if (refs.press.current === mine) holdReading(false);
     const seconds = (Date.now() - refs.started.current) / 1000;
     refs.recorder.current = null;

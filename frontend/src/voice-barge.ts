@@ -3,7 +3,7 @@
  * sustained speech (~224 ms), stops read-aloud, and captures a 16 kHz mono WAV clip including a
  * 640 ms pre-roll ring buffer so the first syllable is never clipped. */
 
-import {pauseSeconds, readingStartedAt} from './read-aloud';
+import {noiseFilterLevel, pauseSeconds, readingStartedAt, type NoiseFilterLevel} from './read-aloud';
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, looksCompleteUtterance} from './speech-endpoint';
 import {type SpeechStreamSession, startSpeechStream, streamingDictationEnabled} from './speech-stream';
 import {
@@ -27,6 +27,52 @@ const FALLBACK_CONFIRM_FRAMES = 9; // ~288 ms
 const FALLBACK_RMS = 0.05;
 const FALLBACK_CAPTURE_RMS = 0.03;
 
+const BARGE_VAD_TUNING: Record<NoiseFilterLevel, {
+  duckProb: number;
+  holdProb: number;
+  dropProb: number;
+  captureSpeechProb: number;
+  neuralConfirmFrames: number;
+  fallbackConfirmFrames: number;
+  fallbackRms: number;
+  fallbackCaptureRms: number;
+}> = {
+  quiet: {
+    duckProb: 0.55,
+    holdProb: 0.45,
+    dropProb: 0.32,
+    captureSpeechProb: 0.35,
+    neuralConfirmFrames: 6,
+    fallbackConfirmFrames: 7,
+    fallbackRms: 0.035,
+    fallbackCaptureRms: 0.022,
+  },
+  normal: {
+    duckProb: DUCK_PROB,
+    holdProb: HOLD_PROB,
+    dropProb: DROP_PROB,
+    captureSpeechProb: CAPTURE_SPEECH_PROB,
+    neuralConfirmFrames: NEURAL_CONFIRM_FRAMES,
+    fallbackConfirmFrames: FALLBACK_CONFIRM_FRAMES,
+    fallbackRms: FALLBACK_RMS,
+    fallbackCaptureRms: FALLBACK_CAPTURE_RMS,
+  },
+  noisy: {
+    duckProb: 0.78,
+    holdProb: 0.68,
+    dropProb: 0.50,
+    captureSpeechProb: 0.58,
+    neuralConfirmFrames: 9,
+    fallbackConfirmFrames: 11,
+    fallbackRms: 0.07,
+    fallbackCaptureRms: 0.045,
+  },
+};
+
+function bargeVadTuning(level: NoiseFilterLevel = noiseFilterLevel()) {
+  return BARGE_VAD_TUNING[level];
+}
+
 export type BargeSession = {
   /** Whether the user has already interrupted and we are actively capturing their speech. */
   isCapturing(): boolean;
@@ -38,6 +84,8 @@ export type BargeSession = {
 
 export type BargeOptions = {
   maxSeconds: number;
+  /** Called with live RMS and speech/noise classification during barge monitoring or capture. */
+  onLevel?: (rms: number, state: 'quiet' | 'noise' | 'speech') => void;
   /** Called the instant barge-in confirms: stop read-aloud and switch UI to Listening. */
   onInterrupt: () => void;
   /** Called periodically while capturing with elapsed seconds. */
@@ -259,10 +307,11 @@ function handleStandbyProb(state: BargeState, msg: Extract<WorkerOut, {type: 'pr
   // Ignore playback-start acoustic transients during the startup grace window.
   const startedAt = readingStartedAt();
   if (startedAt > 0 && now - startedAt < GRACE_MS) return;
-  const isSpeech = msg.neural ? msg.p >= DUCK_PROB : msg.rms >= FALLBACK_RMS;
-  const isHold = msg.neural ? msg.p >= HOLD_PROB : msg.rms >= FALLBACK_RMS;
-  const isDrop = msg.neural ? msg.p < DROP_PROB : msg.rms < FALLBACK_CAPTURE_RMS;
-  const needed = msg.neural ? NEURAL_CONFIRM_FRAMES : FALLBACK_CONFIRM_FRAMES;
+  const t = bargeVadTuning();
+  const isSpeech = msg.neural ? msg.p >= t.duckProb : msg.rms >= t.fallbackRms;
+  const isHold = msg.neural ? msg.p >= t.holdProb : msg.rms >= t.fallbackRms;
+  const isDrop = msg.neural ? msg.p < t.dropProb : msg.rms < t.fallbackCaptureRms;
+  const needed = msg.neural ? t.neuralConfirmFrames : t.fallbackConfirmFrames;
   if (isSpeech || (state.streak > 0 && isHold)) {
     state.streak++;
     if (!state.ducked) { state.ducked = true; setReadingDucked(true); }
@@ -274,7 +323,8 @@ function handleStandbyProb(state: BargeState, msg: Extract<WorkerOut, {type: 'pr
 }
 
 function handleCaptureProb(state: BargeState, msg: Extract<WorkerOut, {type: 'prob'}>, now: number) {
-  const stillSpeaking = msg.neural ? msg.p >= CAPTURE_SPEECH_PROB : msg.rms >= FALLBACK_CAPTURE_RMS;
+  const t = bargeVadTuning();
+  const stillSpeaking = msg.neural ? msg.p >= t.captureSpeechProb : msg.rms >= t.fallbackCaptureRms;
   if (stillSpeaking) {
     state.lastSpeechAt = now;
     if (!(state.streamHasText && state.speechStream?.isHealthy())
@@ -326,6 +376,11 @@ function handleBargeWorkerMessage(state: BargeState, msg: WorkerOut) {
   }
   if (msg.type !== 'prob') return;
   if (msg.sessionId !== undefined && msg.sessionId !== state.sessionId) return;
+  const t = bargeVadTuning();
+  const isSpeech = state.capturing
+    ? (msg.neural ? msg.p >= t.captureSpeechProb : msg.rms >= t.fallbackCaptureRms)
+    : (msg.neural ? msg.p >= t.duckProb : msg.rms >= t.fallbackRms);
+  state.options.onLevel?.(msg.rms, isSpeech ? 'speech' : msg.rms >= 0.008 ? 'noise' : 'quiet');
   const now = Date.now();
   if (!state.capturing) { handleStandbyProb(state, msg, now); return; }
   if (!state.finishing) handleCaptureProb(state, msg, now);

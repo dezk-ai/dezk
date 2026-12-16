@@ -3,14 +3,15 @@ import {useSyncExternalStore} from 'react';
 import {offerCommand} from '../chat-commands';
 import {pageCsrf} from '../client';
 import {
-  primeSpeech, readAloudOffered, sendsDictation, setModeReading, setSendsDictation,
-  setWakeWordEnabled, wakePhrase, wakeWordEnabled,
+  noiseFilterLevel, primeSpeech, readAloudOffered, sendsDictation, setModeReading, setSendsDictation,
+  setWakeWordEnabled, wakePhrase, wakeWordEnabled, type NoiseFilterLevel,
 } from '../read-aloud';
 import {terminateVadWorker} from '../vad-worker-client';
 import {type WakeEnrollSession, type WakeSession, startWakeEnrollment, wakeWordSupported} from '../voice-wake';
 import {WAKE_PHRASE} from '../wake-match';
 import {REQUIRED_ENROLL_SAMPLES} from '../wake-templates';
 import {closeVoiceCue, primeVoiceCue} from './cues';
+import type {MicProcessingSettings} from './mic-level';
 
 export const MAX_SECONDS = 120;
 export const MIN_SECONDS = 0.4;
@@ -29,6 +30,53 @@ export const SUSTAIN_SNR_MARGIN = 0.008;
 export const MAX_NOISE_FLOOR = 0.12;
 export const MIN_VOICED_POLLS = 2;
 
+export const VOICE_GATE_TUNING: Record<NoiseFilterLevel, {
+  speechLevel: number;
+  nearFieldSpeechLevel: number;
+  speechSnrRatio: number;
+  speechSnrMargin: number;
+  sustainSnrRatio: number;
+  sustainSnrMargin: number;
+  minVoicedPolls: number;
+}> = {
+  quiet: {
+    speechLevel: 0.015,
+    nearFieldSpeechLevel: 0.024,
+    speechSnrRatio: 2.1,
+    speechSnrMargin: 0.01,
+    sustainSnrRatio: 1.4,
+    sustainSnrMargin: 0.006,
+    minVoicedPolls: 2,
+  },
+  normal: {
+    speechLevel: SPEECH_LEVEL,
+    nearFieldSpeechLevel: NEAR_FIELD_SPEECH_LEVEL,
+    speechSnrRatio: SPEECH_SNR_RATIO,
+    speechSnrMargin: SPEECH_SNR_MARGIN,
+    sustainSnrRatio: SUSTAIN_SNR_RATIO,
+    sustainSnrMargin: SUSTAIN_SNR_MARGIN,
+    minVoicedPolls: MIN_VOICED_POLLS,
+  },
+  noisy: {
+    speechLevel: 0.028,
+    nearFieldSpeechLevel: 0.05,
+    speechSnrRatio: 3.2,
+    speechSnrMargin: 0.022,
+    sustainSnrRatio: 1.9,
+    sustainSnrMargin: 0.012,
+    minVoicedPolls: 3,
+  },
+};
+
+export function voiceGateTuning(level: NoiseFilterLevel = noiseFilterLevel()) {
+  return VOICE_GATE_TUNING[level];
+}
+
+export function voiceGateOpenThreshold(floor: number, level: NoiseFilterLevel = noiseFilterLevel()): number {
+  const t = voiceGateTuning(level);
+  return Math.max(t.nearFieldSpeechLevel, floor * t.speechSnrRatio + t.speechSnrMargin);
+}
+
 export const dictationState = {
   enabled: false,
   wakeAllowed: true,
@@ -37,7 +85,9 @@ export const dictationState = {
   returnToWake: false,
   ended: '',
   ambientFloor: 0,
+  noiseGateThreshold: 0,
   lastClipFloor: 0,
+  micProcessing: null as MicProcessingSettings | null,
   activeWakeSession: null as WakeSession | null,
   activeEnrollSession: null as WakeEnrollSession | null,
   enrollStatus: '',
@@ -191,7 +241,12 @@ export function setVoiceMode(on: boolean, why = '') {
     dictationState.returnToWake = false;
   }
   dictationState.ended = on ? '' : why;
-  if (!on) { dictationState.ambientFloor = 0; dictationState.lastClipFloor = 0; }
+  if (!on) {
+    dictationState.ambientFloor = 0;
+    dictationState.noiseGateThreshold = 0;
+    dictationState.lastClipFloor = 0;
+    dictationState.micProcessing = null;
+  }
   if (!dictationState.mode && !dictationState.wakeActive) closeVoiceCue();
   setModeReading(dictationState.mode || dictationState.wakeActive);
   notify();
@@ -215,6 +270,7 @@ export function setWakeStandby(on: boolean, why = '', persist = false) {
     dictationState.mode = false;
     dictationState.returnToWake = false;
     dictationState.ambientFloor = 0;
+    dictationState.noiseGateThreshold = 0;
     dictationState.lastClipFloor = 0;
   }
   dictationState.ended = on ? '' : why;

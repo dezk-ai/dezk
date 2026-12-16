@@ -54,9 +54,11 @@ export {
 } from './read-aloud/text';
 
 export {
+  DEFAULT_NOISE_FILTER,
   DEFAULT_NO_SPEECH,
   DEFAULT_PAUSE,
   DEFAULT_SEND_DELAY,
+  NOISE_FILTER_LEVELS,
   NO_SPEECH_SECONDS,
   PAUSE_SECONDS,
   RATES,
@@ -69,6 +71,7 @@ export {
   interruptsReading,
   listedVoices,
   noSpeechSeconds,
+  noiseFilterLevel,
   offeredVoices,
   onReplyRead,
   pauseSeconds,
@@ -83,6 +86,7 @@ export {
   sendsDictation,
   setInterruptsReading,
   setNoSpeechSeconds,
+  setNoiseFilterLevel,
   setPauseSeconds,
   setProviderVoiceChoice,
   setSendDelaySeconds,
@@ -92,6 +96,7 @@ export {
   subscribeReadAloud,
   useInterruptsReading,
   useNoSpeechSeconds,
+  useNoiseFilterLevel,
   usePauseSeconds,
   useSendDelaySeconds,
   useSendsDictation,
@@ -101,6 +106,7 @@ export {
   wakePhrase,
   wakeWordEnabled,
   type BrowserVoices,
+  type NoiseFilterLevel,
 } from './read-aloud/store';
 
 export {

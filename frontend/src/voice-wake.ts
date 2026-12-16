@@ -230,7 +230,7 @@ export function startWakeMonitor(options: WakeOptions): WakeSession {
   return {
     isCapturing: () => state.capturing,
     finishCapture: ctx.finishCapture,
-    diagnostics: () => buildWakeDiagnostics(state, audio.audioState()),
+    diagnostics: () => buildWakeDiagnostics(state, audio.audioState(), audio.micSettings()),
     cancel,
   };
 }

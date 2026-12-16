@@ -28,10 +28,17 @@ export const ENROLL_TIMEOUT_MS = 60000;
 
 export type WakeEngineKind = 'hey_dezk' | 'custom' | 'asr';
 export type WakeLoadStage = '' | 'mic' | 'models';
+export type WakeAudioState = 'quiet' | 'noise' | 'speech';
+export type WakeMicSettings = {
+  noiseSuppression?: boolean;
+  echoCancellation?: boolean;
+  autoGainControl?: boolean;
+};
 export type {WakeStripMode};
 
 export type WakeDiagnostics = {
   audioState: string;
+  micSettings?: WakeMicSettings | null;
   ready: boolean;
   neural: boolean | null;
   engine: WakeEngineKind;
@@ -63,6 +70,8 @@ export type WakeOptions = {
   onLoadProgress?: (stage: WakeLoadStage, percent: number | null) => void;
   /** Called when the AudioContext enters or leaves the suspended state. */
   onAudioState?: (suspended: boolean) => void;
+  /** Called with live RMS and speech/noise classification during standby or capture. */
+  onLevel?: (rms: number, state: WakeAudioState) => void;
   /** Called the instant the wake phrase confirms: play wake cue, cut read-aloud, switch UI to Listening. */
   onWake: () => void;
   /** Called periodically while capturing the post-wake command. */

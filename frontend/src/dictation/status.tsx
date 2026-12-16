@@ -1,8 +1,10 @@
 /* Dictation status line and inline voice-mode controls beside the composer. */
+import {useEffect, useRef} from 'react';
 import {setAutoRead, setModeReading, stopReading} from '../read-aloud';
 import {formatLivePreview} from '../speech-endpoint';
 import {bargeInSupported} from '../vad-worker-client';
 import type {WakeLoadStage} from '../voice-wake';
+import {registerMicLevelTarget} from './mic-level';
 import {MAX_SECONDS, cancelWakeTraining, dictationState, setVoiceMode, setWakeStandby} from './state';
 import type {DictationUiState} from './types';
 
@@ -62,12 +64,20 @@ export function DictationStatusBar({state, listening, handsFree, voiceRead, inte
   onStopWaiting: () => void;
 }) {
   const enrolling = Boolean(dictationState.activeEnrollSession);
+  const showLiveMeter = !enrolling && (state.phase === 'recording'
+    || (handsFree && state.phase === 'idle' && (
+      (dictationState.wakeActive && !wakeLoading && !wakeSuspended)
+      || (voiceRead.speaking && interrupt && bargeInSupported())
+      || (turnRunning && interrupt && bargeInSupported())
+    )));
+  const meterRef = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => showLiveMeter ? registerMicLevelTarget(meterRef.current) : undefined, [showLiveMeter]);
   const status = statusText({
     state, listening, handsFree, voiceRead, interrupt, turnRunning, wakeLoading, wakeStage, wakeProgress, wakeSuspended, activePhrase,
   });
   return <p id="dictation-status" className={'chat-command-notice composer-dictation' + (state.phase === 'notice' && state.error ? ' refused' : '')}
     role="status" aria-live="polite" hidden={!status}>
-    {status}{enrolling && <> <button type="button" id="voice-wake-train-cancel-bar" className="secondary small-button"
+    {showLiveMeter && <span ref={meterRef} className="voice-live-meter" data-audio="quiet" aria-hidden="true"><span/><span/><span/><span/></span>}{status}{enrolling && <> <button type="button" id="voice-wake-train-cancel-bar" className="secondary small-button"
       onClick={cancelWakeTraining}>Cancel</button></>}
     {!enrolling && state.phase === 'pending' && <> <button type="button" id="dictation-edit" className="secondary small-button"
       onClick={onStopWaiting}>Edit</button></>}

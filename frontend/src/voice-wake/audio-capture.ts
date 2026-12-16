@@ -1,4 +1,5 @@
 import {attachAudioResume, vadWorkletUrl} from '../vad-worker-client';
+import type {WakeMicSettings} from './types';
 
 const WORKLET_LOAD_TIMEOUT_MS = 15000;
 
@@ -12,6 +13,7 @@ export type WakeAudioPipeline = {
   }): Promise<WakeAudioOpenResult>;
   setFrameHandler(onFrame: (frame: Float32Array) => void): void;
   audioState(): string;
+  micSettings(): WakeMicSettings | null;
   release(): void;
 };
 
@@ -129,10 +131,31 @@ export function createWakeAudioPipeline(): WakeAudioPipeline {
     };
   };
 
+  const micSettings = (): WakeMicSettings | null => {
+    try {
+      const track = stream?.getAudioTracks?.()?.[0];
+      if (!track || typeof track.getSettings !== 'function') return null;
+      const raw = track.getSettings() as Record<string, unknown>;
+      if (!raw || typeof raw !== 'object') return null;
+      const out: WakeMicSettings = {};
+      let found = false;
+      for (const key of ['noiseSuppression', 'echoCancellation', 'autoGainControl'] as const) {
+        if (typeof raw[key] === 'boolean') {
+          out[key] = raw[key] as boolean;
+          found = true;
+        }
+      }
+      return found ? out : null;
+    } catch {
+      return null;
+    }
+  };
+
   return {
     open,
     setFrameHandler,
     audioState: () => context?.state || 'none',
+    micSettings,
     release,
   };
 }

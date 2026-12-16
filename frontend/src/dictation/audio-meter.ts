@@ -5,10 +5,8 @@ import {streamingDictationEnabled} from '../speech-stream';
 import {
   type WorkerOut, bargeInSupported, ensureVadWorker, ensureWakeModelLoaded, nextVadSessionId, vadWorkletUrl,
 } from '../vad-worker-client';
-import {
-  MAX_NOISE_FLOOR, MIN_VOICED_POLLS, NEAR_FIELD_SPEECH_LEVEL, SPEECH_LEVEL,
-  SPEECH_SNR_MARGIN, SPEECH_SNR_RATIO, SUSTAIN_SNR_MARGIN, SUSTAIN_SNR_RATIO, dictationState,
-} from './state';
+import {reportMicLevel, resetMicLevel} from './mic-level';
+import {MAX_NOISE_FLOOR, NEAR_FIELD_SPEECH_LEVEL, dictationState, voiceGateTuning} from './state';
 import type {CaptureSession, MicRefs, RecordingActions} from './types';
 
 export function attachCaptureWorklet(
@@ -66,22 +64,27 @@ export function createVoiceGate(initialFloor = 0) {
   let voicedPolls = 0;
   return {
     floor(): number { return initialized ? noiseFloor : 0; },
+    threshold(): number {
+      const t = voiceGateTuning();
+      return Math.max(t.nearFieldSpeechLevel, noiseFloor * t.speechSnrRatio + t.speechSnrMargin);
+    },
     step(rms: number, heard: boolean): boolean {
+      const t = voiceGateTuning();
       if (heard) {
         voicedPolls = 0;
         ambientPolls = 0;
         ambientSum = 0;
-        const sustainThreshold = Math.max(SPEECH_LEVEL, noiseFloor * SUSTAIN_SNR_RATIO + SUSTAIN_SNR_MARGIN);
+        const sustainThreshold = Math.max(t.speechLevel, noiseFloor * t.sustainSnrRatio + t.sustainSnrMargin);
         // Never raise the floor during an active utterance; only decay gently if the room quiets.
         if (initialized && rms < noiseFloor) noiseFloor += 0.1 * (rms - noiseFloor);
         return rms >= sustainThreshold;
       }
-      const openThreshold = Math.max(NEAR_FIELD_SPEECH_LEVEL, noiseFloor * SPEECH_SNR_RATIO + SPEECH_SNR_MARGIN);
+      const openThreshold = Math.max(t.nearFieldSpeechLevel, noiseFloor * t.speechSnrRatio + t.speechSnrMargin);
       if (rms >= openThreshold) {
         ambientPolls = 0;
         ambientSum = 0;
         voicedPolls += 1;
-        return voicedPolls >= MIN_VOICED_POLLS;
+        return voicedPolls >= t.minVoicedPolls;
       }
       voicedPolls = 0;
       if (!initialized) {
@@ -139,6 +142,7 @@ export function attachVoiceMeter(
   let previewInFlight = false, previewForPause = false, previewPauseCheckedAt = 0, previewRequestSpeechAt = 0, lastPreviewAt = 0;
   let previewClosed = false;
   const cleanupPreview = () => {
+    resetMicLevel();
     if (previewClosed) return;
     previewClosed = true;
     if (cap.previewWorker) {
@@ -202,7 +206,10 @@ export function attachVoiceMeter(
       const now = Date.now();
       const rms = readRms();
       const active = gate.step(rms, cap.heard);
-      dictationState.ambientFloor = gate.floor();
+      const floor = gate.floor();
+      dictationState.ambientFloor = floor;
+      dictationState.noiseGateThreshold = gate.threshold();
+      reportMicLevel(rms, active ? 'speech' : rms >= 0.006 ? 'noise' : 'quiet');
       if (active) {
         if (rms > clipMaxRms) clipMaxRms = rms;
         if (rms > 0 && rms < clipMinRms) clipMinRms = rms;

@@ -1,4 +1,4 @@
-import {pauseSeconds, wakePhrase} from '../read-aloud';
+import {noiseFilterLevel, pauseSeconds, wakePhrase, type NoiseFilterLevel} from '../read-aloud';
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, looksCompleteUtterance} from '../speech-endpoint';
 import {type WorkerOut, vadDirUrl, vadFileHashes} from '../vad-worker-client';
 import {matchWakePhrase, stripWakeByMode} from '../wake-match';
@@ -18,6 +18,21 @@ import {
   WAKE_GREETING_DELAY_MS,
   type WakeMonitorContext,
 } from './types';
+
+const WAKE_VAD_TUNING: Record<NoiseFilterLevel, {
+  speechProb: number;
+  captureSpeechProb: number;
+  fallbackRms: number;
+  fallbackCaptureRms: number;
+}> = {
+  quiet: {speechProb: 0.28, captureSpeechProb: 0.35, fallbackRms: 0.018, fallbackCaptureRms: 0.018},
+  normal: {speechProb: SPEECH_PROB, captureSpeechProb: CAPTURE_SPEECH_PROB, fallbackRms: FALLBACK_RMS, fallbackCaptureRms: FALLBACK_CAPTURE_RMS},
+  noisy: {speechProb: 0.50, captureSpeechProb: 0.58, fallbackRms: 0.04, fallbackCaptureRms: 0.035},
+};
+
+function wakeVadTuning(level: NoiseFilterLevel = noiseFilterLevel()) {
+  return WAKE_VAD_TUNING[level];
+}
 
 function startCaptureTickTimer(ctx: WakeMonitorContext): void {
   const {state, options} = ctx;
@@ -241,7 +256,8 @@ function handleStandbyProb(
 ): void {
   const {state} = ctx;
   if (!state.wakeReady || state.diagEngine !== 'asr') return;
-  const isSpeech = msg.neural ? msg.p >= SPEECH_PROB : msg.rms >= FALLBACK_RMS;
+  const t = wakeVadTuning();
+  const isSpeech = msg.neural ? msg.p >= t.speechProb : msg.rms >= t.fallbackRms;
   if (isSpeech) {
     if (state.checking) {
       state.postCheckSpeech.push({seq: msg.seq, at: now});
@@ -271,7 +287,8 @@ function handleCaptureProb(
 ): void {
   const {state, options} = ctx;
   if (state.finishing) return;
-  const stillSpeaking = msg.neural ? msg.p >= CAPTURE_SPEECH_PROB : msg.rms >= FALLBACK_CAPTURE_RMS;
+  const t = wakeVadTuning();
+  const stillSpeaking = msg.neural ? msg.p >= t.captureSpeechProb : msg.rms >= t.fallbackCaptureRms;
   if (stillSpeaking) {
     if (!state.commandHeard) {
       state.commandSpeechFrames += 1;
@@ -332,6 +349,11 @@ export function handleWakeWorkerMessage(ctx: WakeMonitorContext, msg: WorkerOut)
   state.diagNeural = msg.neural;
   if (msg.rms > state.diagMaxRms) state.diagMaxRms = msg.rms;
   if (msg.p > state.diagMaxProb) state.diagMaxProb = msg.p;
+  const t = wakeVadTuning();
+  const speechProbThreshold = state.capturing ? t.captureSpeechProb : t.speechProb;
+  const fallbackRmsThreshold = state.capturing ? t.fallbackCaptureRms : t.fallbackRms;
+  const isSpeech = msg.neural ? msg.p >= speechProbThreshold : msg.rms >= fallbackRmsThreshold;
+  ctx.options.onLevel?.(msg.rms, isSpeech ? 'speech' : msg.rms >= 0.008 ? 'noise' : 'quiet');
   const now = Date.now();
   if (!state.capturing) {
     handleStandbyProb(ctx, msg, now);
