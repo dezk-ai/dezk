@@ -72,9 +72,10 @@ export function mountChatPanels(ctx: ChatContext) {
     loadOlder: async () => {
       const owner = state.conversation;
       const active = state.pages;
+      const attempt = state.epoch;
       if (!active) return;
       await active.older();
-      if (!state.stopped && owner === state.conversation && active === state.pages) {
+      if (!state.stopped && attempt === state.epoch && owner === state.conversation && active === state.pages) {
         if (owner) ctx.cache.patchConversation(owner, {pages: active, turns: active.turns, updatedAt: Date.now()});
         ctx.ops.render(active.turns);
       }
@@ -150,11 +151,11 @@ export function mountChatPanels(ctx: ChatContext) {
     }
   }
 
-  async function acceptPage(data: Page, active = state.pages) {
+  async function acceptPage(data: Page, active = state.pages, attempt = state.epoch) {
     if (!active) return null;
     const owner = state.conversation;
     await active.snapshot(data);
-    if (state.stopped || active !== state.pages) return null;
+    if (state.stopped || attempt !== state.epoch || active !== state.pages) return null;
     state.lastHistoryAt = Date.now();
     if (owner && owner === state.conversation) {
       const existing = ctx.cache.getConversation(owner);
@@ -178,10 +179,11 @@ export function mountChatPanels(ctx: ChatContext) {
   async function readHistory(owner: string | null) {
     if (owner !== state.conversation || state.stopped) return null;
     const active = state.pages;
+    const attempt = state.epoch;
     const prefetched = owner ? ctx.cache.getPrefetch(owner) : undefined;
     if (prefetched && owner) ctx.cache.deletePrefetch(owner);
     const data = await (prefetched ?? ctx.transport.request<Page>('history_page', {conversation: owner, before: null, limit: 50}));
-    return acceptPage(data, active);
+    return acceptPage(data, active, attempt);
   }
 
   return {view, routinesView, refreshSchedules, acceptPage, readHistory};

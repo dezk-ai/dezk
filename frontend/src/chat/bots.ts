@@ -94,13 +94,14 @@ function refreshBotConversations(ctx: ChatContext, local: BotsLocal, bot: string
   const existing = local.botListInFlight.get(bot);
   if (existing) return existing;
   const {state} = ctx;
+  const rev = ctx.cache.getBotConversationRev(bot);
   const flight = (async () => {
     const items = await ctx.transport.request('conversations', {bot});
     if (state.stopped || !Array.isArray(items)) return null;
     const valid = (items as Recent[]).filter(item => uuid(item?.conversation) && item.bot === bot);
     state.recent = [...(state.recent || []).filter(item => item.bot !== bot), ...valid];
     const latest = valid[0]?.conversation || null;
-    if (latest) ctx.cache.setBotConversation(bot, latest);
+    if (latest && ctx.cache.getBotConversationRev(bot) === rev) ctx.cache.setBotConversation(bot, latest);
     local.botListFreshAt.set(bot, Date.now());
     showTitle(ctx);
     renderRail(ctx, local);
@@ -270,15 +271,23 @@ async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promis
       if (state.stopped || attempt !== state.choice) return;
       if (uuid(latest) && latest !== known) {
         const retryResult = await openWithRetry(ctx, latest, () => attempt === state.choice);
-        if (typeof retryResult === 'object') failure(retryResult.message);
-        return;
+        if (state.stopped || attempt !== state.choice) return;
+        if (retryResult === 'missing') {
+          storage.forget('missing.' + latest);
+          ctx.cache.deleteConversation(latest);
+          ctx.cache.deleteBotConversation(id);
+        } else {
+          if (typeof retryResult === 'object') failure(retryResult.message);
+          return;
+        }
       }
       failure('The remembered conversation with this agent is no longer available; a new one was started.');
       try {
         const created = await ctx.transport.request<string>('create', {bot: id});
+        if (state.stopped || attempt !== state.choice) return;
         if (uuid(created)) ctx.cache.setBotConversation(id, created);
         await ctx.ops.open(created);
-      } catch (again) { failure((again as Error).message); }
+      } catch (again) { if (state.stopped || attempt === state.choice) failure((again as Error).message); }
       return;
     }
     if (typeof result === 'object') { failure(result.message); return; }
@@ -351,21 +360,28 @@ function prefetchBot(ctx: ChatContext, id: string): void {
   }
   const activeBotPromise = botPromise;
   void pagePromise.then(async data => {
-    if (state.stopped || state.conversation === conv) return;
+    if (state.stopped || state.conversation === conv || ctx.cache.getPrefetch(conv) !== pagePromise) return;
     const pages = new PageHistory(before => {
       if (state.stopped || state.conversation !== conv) throw new DOMException('Conversation changed.', 'AbortError');
       return ctx.transport.request('history_page', {conversation: conv, before, limit: 50});
     });
     await pages.snapshot(data);
-    if (state.stopped || state.conversation === conv) return;
-    const looked = await activeBotPromise.catch(() => null);
-    if (state.stopped || state.conversation === conv) return;
+    if (state.stopped || state.conversation === conv || ctx.cache.getPrefetch(conv) !== pagePromise) return;
+    let looked: BotLookup | null;
+    try {
+      looked = await activeBotPromise;
+    } catch (err) {
+      if ((err as ClientError)?.status === 404) ctx.cache.deleteConversation(conv);
+      return;
+    }
+    if (state.stopped || state.conversation === conv || ctx.cache.getPrefetch(conv) !== pagePromise) return;
+    if (!looked) return;
     const current = ctx.cache.getConversation(conv);
-    const botMeta = looked ? {
+    const botMeta = {
       bot: looked.bot || looked.id || null,
       name: looked.name,
       computerOnDemand: looked.computer_on_demand === true,
-    } : (current?.botMeta ?? null);
+    };
     ctx.cache.setConversation(conv, {
       pages,
       turns: pages.turns,
@@ -485,6 +501,8 @@ export function createBotsController(ctx: ChatContext) {
       // A deleted agent's model pick would keep one of the member's places for its own model.
       if (action === 'bot_delete' && typeof payload.bot === 'string') {
         void forgetBotModel(payload.bot);
+        const conv = ctx.cache.getBotConversation(payload.bot);
+        if (conv) ctx.cache.deleteConversation(conv);
         ctx.cache.deleteBotConversation(payload.bot);
         ctx.cache.deleteBotSkills(payload.bot);
       }

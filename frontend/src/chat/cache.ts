@@ -67,6 +67,7 @@ export type ChatCache = {
   patchBotSkills: (bot: string, patch: Partial<CachedBotSkills>) => void;
   deleteBotSkills: (bot: string) => void;
   getBotConversation: (bot: string) => string | null;
+  getBotConversationRev: (bot: string) => number;
   setBotConversation: (bot: string, conversation: string) => void;
   deleteBotConversation: (bot: string) => void;
   getPrefetch: (conversation: string) => Promise<Page> | undefined;
@@ -82,6 +83,8 @@ export function createChatCache(): ChatCache {
   const conversations = new Map<string, CachedConversation>();
   const botSkills = new Map<string, CachedBotSkills>();
   const botConversation = new Map<string, string>();
+  const botConversationRev = new Map<string, number>();
+  const bumpBotRev = (bot: string) => { botConversationRev.set(bot, (botConversationRev.get(bot) ?? 0) + 1); };
   const prefetchInFlight = new Map<string, Promise<Page>>();
   const botMetaPrefetch = new Map<string, Promise<BotLookup | null>>();
 
@@ -105,8 +108,9 @@ export function createChatCache(): ChatCache {
     },
     deleteBotSkills: bot => { botSkills.delete(bot); },
     getBotConversation: bot => lruGet(botConversation, bot) ?? null,
-    setBotConversation: (bot, conversation) => lruSet(botConversation, bot, conversation, MAX_BOT_CONVERSATIONS),
-    deleteBotConversation: bot => { botConversation.delete(bot); },
+    getBotConversationRev: bot => botConversationRev.get(bot) ?? 0,
+    setBotConversation: (bot, conversation) => { bumpBotRev(bot); lruSet(botConversation, bot, conversation, MAX_BOT_CONVERSATIONS); },
+    deleteBotConversation: bot => { bumpBotRev(bot); botConversation.delete(bot); },
     getPrefetch: conversation => prefetchInFlight.get(conversation),
     setPrefetch: (conversation, promise) => { prefetchInFlight.set(conversation, promise); },
     deletePrefetch: conversation => { prefetchInFlight.delete(conversation); },
@@ -117,6 +121,7 @@ export function createChatCache(): ChatCache {
       conversations.clear();
       botSkills.clear();
       botConversation.clear();
+      botConversationRev.clear();
       prefetchInFlight.clear();
       botMetaPrefetch.clear();
     },

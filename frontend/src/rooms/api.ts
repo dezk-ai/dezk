@@ -23,8 +23,9 @@ export function useChatToken(csrf: string, wanted: boolean) {
     let live = true;
     post<{csrf: string}>('/chat/authorize', csrf, {authorization: true, body: {}})
       .then(result => {
+        if (!live) return;
         setSharedChatToken(result.csrf);
-        if (live) setToken(result.csrf);
+        setToken(result.csrf);
       })
       .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
@@ -40,6 +41,7 @@ export function prefetchRoom(roomId: string): void {
     .then(value => {
       const candidate = value as Partial<Thread> | null;
       if (candidate && candidate.room?.id === roomId && Array.isArray(candidate.posts) && Array.isArray(candidate.pending)) {
+        if (getRoomPrefetch(roomId) !== flight || getSharedChatToken() !== token) return null;
         const valid = candidate as Thread;
         setCachedRoomThread(roomId, valid);
         return valid;
@@ -156,7 +158,10 @@ export function useRoomStream({
           }
           if (response.status === 404 && latest.current.roomJoined && ++missing <= 20) { latest.current.setStatus('Opening…'); await sleep(1500); continue; }
           if (!response.ok) {
-            if (response.status === 404) deleteCachedRoomThread(roomId);
+            if (response.status === 404) {
+              deleteCachedRoomThread(roomId);
+              setState({roomId, thread: null});
+            }
             latest.current.setStatus(response.status === 404 ? 'This room is not available to you.' : 'Unable to open the room.');
             return;
           }

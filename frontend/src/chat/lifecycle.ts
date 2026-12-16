@@ -72,6 +72,11 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     } else {
       state.conversationBotAvailable = false;
       state.conversationBotMissing = false;
+      state.currentBot = null;
+      state.computerOnDemand = false;
+      state.header = {name: null, caption: 'Cloud computer'};
+      ctx.drawHeader();
+      ctx.ops.renderRail();
       composer.setAvailability({disabled: true});
     }
     ctx.views.routinesView?.update(id, cached.schedules);
@@ -113,6 +118,10 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     // Nothing is open: a later check for "something else opened" must not
     // mistake this unread conversation for one.
     state.conversation = null;
+    state.conversationBotAvailable = false;
+    state.lastTurns = [];
+    composer.setAvailability({disabled: true});
+    ctx.views.view.clear();
     ctx.ops.showTitle();
     throw exc;
   }

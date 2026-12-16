@@ -28,6 +28,7 @@ export function isRoomCacheFresh(roomId: string, now = Date.now()): boolean {
 }
 
 export function setCachedRoomThread(roomId: string, thread: Thread): void {
+  roomPrefetchInFlight.delete(roomId);
   if (roomThreads.has(roomId)) roomThreads.delete(roomId);
   roomThreads.set(roomId, {thread, updatedAt: Date.now()});
   while (roomThreads.size > MAX_ROOMS) {
