@@ -272,6 +272,16 @@ class RoomTests(TestCase):
         self.assertEqual(available_sources(self.finance)[-1], {'value': 'skill:crm-room', 'label': 'crm-room (skill helpers)',
                                                                'files': 'crm-', 'views': [{'file': 'crm-board.html', 'title': 'Pipeline'}]})
         self.assertNotIn('skill:dropped', [item['value'] for item in available_sources(self.finance)])
+        # Skill source cache preserves entries across in-call eviction and isolates caller mutations from cached copies.
+        from unittest import mock
+        from .rooms import _SKILL_SOURCE_CACHE, _SKILL_SOURCE_CACHE_LOCK, skill_sources
+        with _SKILL_SOURCE_CACHE_LOCK:
+            _SKILL_SOURCE_CACHE.clear()
+        with mock.patch('tenancy.rooms._SKILL_SOURCE_CACHE_LIMIT', 1):
+            evicted_first = skill_sources(self.finance)
+        self.assertEqual([item['value'] for item in evicted_first], ['skill:crm-room'])
+        evicted_first[0]['views'].append({'file': 'extra.html', 'title': 'Mutated'})
+        self.assertEqual([len(item['views']) for item in skill_sources(self.finance)], [1])
         notice = self.notice(self.post('bot-profile', room=str(room.pk), participant=str(participant.pk), sources='memory'))
         self.assertIn('your other chats see', notice)
         self.assertNotIn('waits for your review', notice)

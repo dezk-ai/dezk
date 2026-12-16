@@ -74,7 +74,8 @@ def current_model_endpoints(organization):
     if not isinstance(organization, Organization):
         raise ValidationError('A tenant is required.')
     from .revisions import newest
-    return sorted(newest(organization.model_endpoints, 'label').filter(removed=False).select_related('key', 'created_by__user'),
+    return sorted(newest(organization.model_endpoints, 'label').filter(removed=False)
+                  .select_related('key', 'key__named_key', 'created_by__user'),
                   key=lambda record: record.name.lower())
 
 

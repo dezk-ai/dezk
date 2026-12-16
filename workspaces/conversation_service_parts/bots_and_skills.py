@@ -2,11 +2,13 @@
 
 from . import _cs
 
+_KIND_UNSET = object()
+
 
 class BotAndSkillMixin:
     """Bot management, run bot selection, assistant calls, and skill attachments."""
 
-    def catalog_for(self, owner, bot):
+    def catalog_for(self, owner, bot, *, kind=_KIND_UNSET, selections=None):
         """Bind locally published revisions to this owner's current selections."""
         cs = _cs()
         from ..skill_catalog_snapshot import SkillCatalogSnapshot
@@ -16,9 +18,15 @@ class BotAndSkillMixin:
         if not isinstance(catalog, SkillCatalogSnapshot):
             raise cs.ProviderDenied('Skill catalog unavailable.')
         catalog = self.fresh_selections.merged(catalog)
-        kind = self.bots.kind_of(owner, bot) if self.bots is not None else None
-        return catalog.with_selections(catalog.assistant_selections(bot, kind) if kind is not None
-                                       else self.skills.bot_catalog_refs(owner, bot))
+        if kind is _KIND_UNSET:
+            kind = self.bots.kind_of(owner, bot) if self.bots is not None else None
+        if kind is not None:
+            chosen = catalog.assistant_selections(bot, kind)
+        elif selections is not None:
+            chosen = selections
+        else:
+            chosen = self.skills.bot_catalog_refs(owner, bot)
+        return catalog.with_selections(chosen)
 
     def _assistant_bot_skills(self, owner, bot):
         """The Skills tab of an assistant bot: what its member chose, for reading. The identifier
@@ -322,8 +330,12 @@ class BotAndSkillMixin:
         if not catalog_rows:
             return result
         try:
+            from ..skill_catalog_contract import BotSkillSelection
             from ..tool_catalog import RunOwner
-            catalog = self.catalog_for(owner, bot)
+            selections = [BotSkillSelection(bot=bot, scope=row['scope'], catalog_id=row['catalog_id'],
+                                            revision=row['revision'], digest=row['digest'])
+                          for row in catalog_rows]
+            catalog = self.catalog_for(owner, bot, kind=None, selections=selections)
             effective = catalog.effective_skills(
                 RunOwner(owner['tenant'], owner['subject'], str(cs.uuid4())), bot,
                 None, self.skill_runtime_profile)
@@ -332,7 +344,6 @@ class BotAndSkillMixin:
             unread = False
             # A platform selection shows the newest revision it follows, so the page
             # offers no Update for it.
-            from ..skill_catalog_contract import BotSkillSelection
 
             def shown(row):
                 stored = (row['scope'], row['catalog_id'], row['revision'], row['digest'])

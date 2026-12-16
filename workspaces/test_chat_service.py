@@ -2963,3 +2963,53 @@ class RoomFileAuditInputTests(TestCase):
                              {'room': room, 'request': str(uuid4()), 'text': 'Hi', **extra}, call)
         client.reserve.assert_not_called()
         call.assert_not_called()
+
+        # Verify handle_stream_action cancels and awaits sibling poller.open() tasks on failure.
+        from .chat_service import _ChatEdgeContext, _ChatStreamHandler
+
+        async def _verify_open_cancel():
+            started = asyncio.Event()
+            cancelled = asyncio.Event()
+
+            class FailingPoller:
+                owner = None
+                key = None
+
+                async def open(self):
+                    await started.wait()
+                    raise ValueError('bad stream target')
+
+            class SlowPoller:
+                owner = None
+                key = None
+
+                async def open(self):
+                    started.set()
+                    try:
+                        await asyncio.sleep(10)
+                    except asyncio.CancelledError:
+                        cancelled.set()
+                        raise
+
+            edge = _ChatEdgeContext(
+                Mock(), 'https://app.example.com',
+                cookie_name='sessionid', max_streams=4, idle_poll_seconds=1.0,
+                read_bound_seconds=5.0, in_flight_read_seconds=0.5, manual_handoff=None,
+                attachments=Mock(), max_member_streams=4, typing_warmup=None,
+                hub=Mock(), speech=None, speech_stream=None,
+            )
+            edge.reserve_stream = lambda *_a, **_kw: 'reserved-slot'
+            edge.release_stream = Mock()
+            streams = _ChatStreamHandler(edge)
+
+            async def fake_build_pollers(*_args, **_kwargs):
+                return {'slow': SlowPoller(), 'fail': FailingPoller()}
+
+            streams.build_pollers = fake_build_pollers
+            source = {'owner': {'tenant': str(uuid4()), 'subject': str(uuid4()), 'workspace': str(uuid4())}}
+            with self.assertRaisesRegex(ValueError, 'bad stream target'):
+                await streams.handle_stream_action(Mock(), 'window_stream', 'cookie', source, {}, {})
+            self.assertTrue(cancelled.is_set())
+            edge.release_stream.assert_called_once_with('reserved-slot')
+
+        asyncio.run(_verify_open_cancel())

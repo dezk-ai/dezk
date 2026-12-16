@@ -76,21 +76,19 @@ def bounded_history_response(history, *, response_limit=RPC_RESPONSE_LIMIT):
     # Preserve current activity before optional previews from older turns.
     # The returned conversation and per-turn action ordering stay unchanged.
     for turn, actions in zip(reversed(result), reversed(candidates), strict=True):
-        before = len(cs.canonical(turn).encode('utf-8'))
         for action in actions:
             omitted = turn['actions_omitted']
+            action_bytes = len(cs.canonical(action).encode('utf-8')) + (1 if turn['actions'] else 0)
+            omitted_delta = -20 if omitted == 1 else len(str(omitted - 1)) - len(str(omitted))
+            delta = action_bytes + omitted_delta
+            if size + delta > response_limit:
+                break
             turn['actions'].append(action)
             if omitted == 1:
                 del turn['actions_omitted']
             else:
                 turn['actions_omitted'] = omitted - 1
-            after = len(cs.canonical(turn).encode('utf-8'))
-            if size + after - before > response_limit:
-                turn['actions'].pop()
-                turn['actions_omitted'] = omitted
-                break
-            size += after - before
-            before = after
+            size += delta
     return result
 
 

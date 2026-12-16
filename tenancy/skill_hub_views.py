@@ -11,6 +11,7 @@ from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
+from django.db import connection
 from django.db.models import Q
 from django.http import Http404, HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import redirect, render
@@ -194,8 +195,11 @@ def catalog_json(request):
     # page's list shows it, with the row fields of the part. The open edition has no such state.
     part = read_only_skills() if browse else None
     states = (PlatformSkill.State.PUBLISHED, *(part.STATES if part is not None else ()))
-    platform = PlatformSkill.objects.filter(state__in=states).exclude(
-        name__in=ASSISTANT_ONLY_SKILLS).order_by('name', '-revision')
+    platform_qs = PlatformSkill.objects.filter(state__in=states).exclude(name__in=ASSISTANT_ONLY_SKILLS)
+    if names:
+        platform_qs = platform_qs.filter(name__in=names)
+    platform_qs = platform_qs.defer('files').order_by('name', '-revision')
+    platform = platform_qs.distinct('name') if connection.vendor == 'postgresql' else platform_qs
     for scope, found in (('company', published_for_subject(member, files=False)), ('platform', platform)):
         for row in found:
             if (scope, row.name) in seen or names and row.name not in names or query \
