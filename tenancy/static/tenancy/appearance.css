@@ -2124,6 +2124,8 @@ html[data-theme="sage"] { --code-bg: #f8faf7; --code-text: #1e2924; --code-faint
   .new-chat-float > .new-chat-button { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 999px !important; background: transparent; color: var(--muted); flex: none; }
   .new-chat-float > .new-chat-button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
   body:not(.room-open, .assistant-open, .extension-assistant-open) .app:not(.split-top-bar) > .chat .history-scroll { padding-top: 52px; box-sizing: border-box; }
+  body:not(.room-open, .assistant-open, .extension-assistant-open) .app:not(.split-top-bar) > .chat .history-older { margin-top: 52px; }
+  body:not(.room-open, .assistant-open, .extension-assistant-open) .app:not(.split-top-bar) > .chat .react-history:has(.history-older) .history-scroll { padding-top: 0; }
   .agent-pill .avatar { flex: none; border-radius: 999px !important; }
   .agent-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
