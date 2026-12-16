@@ -110,7 +110,7 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
     ...turn(4),
     chunks: [
       'Open [the login page](https://app.example.com/accounts/login/), not app.example.com/accounts/login/. '
-      + 'Address 0xdeadbeef12345678 on stack 863bc74a-b752-4e0a-8392-e5891494f82b account 005846036557 is ready.',
+      + 'Address 0xdeadbeef12345678 on stack a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d account 123456789012 is ready.',
     ],
   }]);
   await listen.click();
@@ -119,7 +119,7 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
     .filter((part: string) => part.startsWith('local:'))
     .join(' ');
   expect(sanitizedSpoken).toContain('Open the login page, not. Address on stack account is ready.');
-  for (const hidden of ['app.example.com', '0xdeadbeef12345678', '863bc74a', 'b752', '005846036557']) {
+  for (const hidden of ['app.example.com', '0xdeadbeef12345678', 'a1b2c3d4', 'e5f6', '123456789012']) {
     expect(sanitizedSpoken).not.toContain(hidden);
   }
   await listen.click();

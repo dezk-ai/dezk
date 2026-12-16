@@ -1166,13 +1166,13 @@ class RegistryTestActionTests(TestCase):
         no_ids = speech_text(
             'Check git.example.com/org/repo/-/merge_requests/42 and app.example.com/accounts/login/. '
             'The address 0xdeadbeef12345678 and zero 0x0000000000000000 finished. '
-            'The stack 863bc74a-b752-4e0a-8392-e5891494f82b digested sha256:4f89c82ed59a70b49afb. '
-            'Instance i-0d6d87af6bff3e79b with role arn:aws:iam::005846036557:role/support and token '
-            'ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ123456 on account 005846036557. '
+            'The stack a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d digested sha256:4f89c82ed59a70b49afb. '
+            'Instance i-0a1b2c3d4e5f67890 with role arn:aws:iam::123456789012:role/support and token '
+            'ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ123456 on account 123456789012. '
             'Keep config.yaml, $12.50, (v1.5), 1,250,000, 2026, and [the staging page](https://example.com/deploy/123).'
         )
-        for hidden in ('example.com', '0xdeadbeef12345678', '0x0000000000000000', '863bc74a', '-b752-', 'sha256:',
-                       '4f89c82ed59a70b49afb', 'i-0d6d87af6bff3e79b', 'arn:aws:', 'ghp_', '005846036557'):
+        for hidden in ('example.com', '0xdeadbeef12345678', '0x0000000000000000', 'a1b2c3d4', '-e5f6-', 'sha256:',
+                       '4f89c82ed59a70b49afb', 'i-0a1b2c3d4e5f67890', 'arn:aws:', 'ghp_', '123456789012'):
             self.assertNotIn(hidden, no_ids)
         for kept in ('config.yaml', '$12.50', '(v1.5)', '1,250,000', '2026', 'the staging page'):
             self.assertIn(kept, no_ids)
