@@ -25,7 +25,7 @@ import {changedLines, comparisonLines, formatPane, MARK_SECONDS, paneRoom, parse
 import {stepsAt, turnsAt, turnTimes, useMoment} from './moment';
 import {timeOfDay} from './time';
 export {formatPane, parsePane, type PaneSpec} from './pane-spec';
-import {useTurns, useConversationId} from './turns-store';
+import {useConversationId, useTurnsWhen} from './turns-store';
 import {RoomFilePane} from './room-file-pane';
 import {SkillPane, skillPaneTitle} from './skill-pane';
 import {pageReader} from './page-reader';
@@ -516,7 +516,7 @@ function title(pane: PaneSpec, turns: Turn[], choices?: PaneChoices) {
 /* Console v2: a splitter on the left edge of a pane column moves the edge between that
  * column and the one before it, the chat column for the first pane. Arrow keys move it too. */
 const SPLIT_MIN = 240, SPLIT_STEP = 32;
-function Splitter({state, column, label}: {state: ReturnType<typeof usePanes>; column: number; label: string}) {
+function Splitter({state, column, visibleCount, label}: {state: ReturnType<typeof usePanes>; column: number; visibleCount: number; label: string}) {
   const own = useRef<HTMLDivElement>(null);
   const sides = () => {
     const pane = own.current?.closest('.pane') as HTMLElement | null;
@@ -535,7 +535,7 @@ function Splitter({state, column, label}: {state: ReturnType<typeof usePanes>; c
   const applyPreview = (next: number[]) => {
     const app = document.getElementById('app');
     const panesEl = own.current?.closest('#panes') as HTMLElement | null;
-    const tracks = next.slice(1);
+    const tracks = Array.from({length: visibleCount}, (_, i) => next[i + 1] ?? 1);
     const total = tracks.reduce((sum, value) => sum + value, 0);
     if (app && next[0] > 0) app.style.setProperty('--pane-columns', `minmax(0, ${total / next[0]}fr)`);
     if (panesEl && total > 0) panesEl.style.gridTemplateColumns = tracks.map(value => `minmax(0, ${value / total * tracks.length}fr)`).join(' ');
@@ -554,18 +554,19 @@ function Splitter({state, column, label}: {state: ReturnType<typeof usePanes>; c
       if (!widths || event.button !== 0) return;
       event.preventDefault();
       const start = [...state.weights], x = event.clientX, target = event.currentTarget;
-      let latest = start, frame = 0;
+      let latest = start, frame = 0, moved = false;
       target.setPointerCapture(event.pointerId);
       const flush = () => { frame = 0; applyPreview(latest); };
-      const drag = (moved: PointerEvent) => {
-        const next = compute(start, widths, moved.clientX - x);
+      const drag = (movedEvent: PointerEvent) => {
+        const next = compute(start, widths, movedEvent.clientX - x);
         if (!next) return;
+        moved = true;
         latest = next;
         if (!frame) frame = requestAnimationFrame(flush);
       };
       const stop = () => {
-        if (frame) { cancelAnimationFrame(frame); frame = 0; }
-        state.resize(latest);
+        if (frame) { cancelAnimationFrame(frame); frame = 0; if (moved) applyPreview(latest); }
+        if (moved) state.resize(latest);
         target.removeEventListener('pointermove', drag); target.removeEventListener('pointerup', stop); target.removeEventListener('pointercancel', stop);
       };
       target.addEventListener('pointermove', drag); target.addEventListener('pointerup', stop); target.addEventListener('pointercancel', stop);
@@ -604,7 +605,6 @@ export function printPane(pane: HTMLElement) {
 
 /* The owner (2026-11-17): each conversation keeps its own documents and apps. Switching agents hides them,
  * and switching back shows them again; Files, rooms, activity, the computer and notes stay in view. */
-const EMPTY_TURNS: Turn[] = [];
 const TURN_PANES = new Set<PaneSpec['kind']>(['file', 'version', 'attachment', 'steps', 'sources']);
 const OWNED: PaneSpec['kind'][] = ['file', 'version', 'attachment', 'steps', 'sources', 'app', 'page'];
 const parked = new Map<string, PaneSpec[]>();
@@ -673,11 +673,9 @@ export function Panes({state, csrf, choices = {rooms: [], activity: false}}: {st
       : pane.kind === 'version' ? [{number: numbers[i], message: pane.message, file: pane.file}]
       : pane.kind === 'attachment' ? [{number: numbers[i], message: pane.message, file: pane.attachment}] : []));
   }, [state.panes, state.popout]);
+  const turns = useTurnsWhen(visible.some(pane => TURN_PANES.has(pane.kind)));
   if (!visible.length) return null;
-  const props = {state, csrf, choices, conversation, visible, overlay, container, numbers};
-  return visible.some(pane => TURN_PANES.has(pane.kind))
-    ? <PanesWithTurns {...props}/>
-    : <PanesGrid {...props} turns={EMPTY_TURNS}/>;
+  return <PanesGrid state={state} csrf={csrf} choices={choices} conversation={conversation} visible={visible} overlay={overlay} container={container} numbers={numbers} turns={turns}/>;
 }
 
 type PanesGridProps = {
@@ -691,11 +689,6 @@ type PanesGridProps = {
   numbers: number[];
   turns: Turn[];
 };
-
-function PanesWithTurns(props: Omit<PanesGridProps, 'turns'>) {
-  const {turns} = useTurns();
-  return <PanesGrid {...props} turns={turns}/>;
-}
 
 function PanesGrid({state, csrf, choices, conversation, visible, overlay, container, numbers, turns}: PanesGridProps) {
   const split = state.room > 0 && !state.popout;
@@ -717,7 +710,7 @@ function PanesGrid({state, csrf, choices, conversation, visible, overlay, contai
     {visible.map((pane, column) => { const index = state.panes.indexOf(pane); const name = title(pane, turns, choices);
       return <article key={index} className={'pane pane-' + pane.kind} aria-label={`Pane: ${name}`}
       onPointerDown={() => state.look(index)} onFocusCapture={() => state.look(index)}>
-      {split && <Splitter state={state} column={column + 1} label={`Resize ${column ? title(visible[column - 1], turns, choices) : 'the chat'} and ${name}`}/>}
+      {split && <Splitter state={state} column={column + 1} visibleCount={visible.length} label={`Resize ${column ? title(visible[column - 1], turns, choices) : 'the chat'} and ${name}`}/>}
       <header className="pane-head">
         {!state.room && !state.popout && <button type="button" className="secondary small-button" onClick={() => state.close(index)}>← Back to the chat</button>}
         {numbers[index] > 0 && !state.popout && <span className="pane-number num" aria-label={`File pane ${numbers[index]}`}>{numbers[index]}</span>}

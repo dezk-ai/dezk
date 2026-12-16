@@ -26,8 +26,9 @@ async function uploadAttachments(
     };
     const CONCURRENCY = 3;
     let nextIndex = 0;
+    let failed = false;
     const worker = async () => {
-      while (nextIndex < files.length) {
+      while (!failed && nextIndex < files.length) {
         const idx = nextIndex++;
         const file = files[idx];
         status(`Uploading ${file.name}…`);
@@ -36,9 +37,11 @@ async function uploadAttachments(
         let uploaded: {id: string};
         try { uploaded = await upload<{id: string}>('/chat/attachments', state.token, file); }
         catch (exc) {
-          if ((exc as ClientError).status !== 403) throw exc;
+          if (failed || (exc as ClientError).status !== 403) { failed = true; throw exc; }
           await ensureToken();
-          uploaded = await upload<{id: string}>('/chat/attachments', state.token, file);
+          if (failed) return;
+          try { uploaded = await upload<{id: string}>('/chat/attachments', state.token, file); }
+          catch (retryExc) { failed = true; throw retryExc; }
         }
         uploadedIds[idx] = uploaded.id;
       }
@@ -162,11 +165,10 @@ export function createSubmissionController(ctx: ChatContext) {
     const submission = state.pending;
     const attempt = state.epoch;
     let optimisticApplied = false;
-    const prevTurns = state.lastTurns;
     const rollbackOptimistic = () => {
       if (!optimisticApplied || attempt !== state.epoch || state.stopped) return;
       optimisticApplied = false;
-      render(prevTurns);
+      render(state.lastTurns.filter(turn => !(turn.request === submission.request && turn.sending)));
     };
     try {
       // Queue cancellation can precede closure of encrypted history.
@@ -219,7 +221,8 @@ export function createSubmissionController(ctx: ChatContext) {
         }
       }
       if (!files.length && !attachments?.length) {
-        const lastCursor = prevTurns.reduce((max, t) => Math.max(max, Number(t.cursor) || 0), 0);
+        const currentTurns = state.lastTurns;
+        const lastCursor = currentTurns.reduce((max, t) => Math.max(max, Number(t.cursor) || 0), 0);
         const optimisticTurn: ChatTurn = {
           message: submission.request,
           request: submission.request,
@@ -232,9 +235,10 @@ export function createSubmissionController(ctx: ChatContext) {
           sending: true,
         };
         optimisticApplied = true;
-        render([...prevTurns, optimisticTurn]);
+        render([...currentTurns, optimisticTurn]);
       }
       if (!await ctx.transport.submit(submission, attempt)) { rollbackOptimistic(); return false; }
+      optimisticApplied = false;
       if (attempt !== state.epoch || state.stopped) return false;
       state.pending = null;
       // An extension's page reads that had stopped after failures try once more.

@@ -191,12 +191,11 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
     return ()=>{poller.stop();unsubscribe();worker?.removeEventListener('message',pushed);};
   },[]);
   async function markRead(event:string) {
-    let changedUnread = false;
-    setEvents(rows => rows.map(row => {
-      if (row.event !== event) return row;
-      if (!row.read) changedUnread = true;
-      return {...row, read: true};
-    }));
+    const existing = events.find(row => row.event === event);
+    const changedUnread = existing ? !existing.read : (popup?.event === event && !popup.read);
+    if (existing) {
+      setEvents(rows => rows.map(row => row.event === event ? {...row, read: true} : row));
+    }
     if (changedUnread) setUnread(count => Math.max(0, count - 1));
     setPopup(current => current?.event === event ? {...current, read: true} : current);
     try {
@@ -211,19 +210,14 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
     }
   }
   async function deleteAlert(item:Event) {
-    let removedIndex = -1;
+    const removedIndex = events.findIndex(row => row.event === item.event);
+    const removedPopup = popup?.event === item.event;
     deleted.current.add(item.event);
-    setEvents(rows => {
-      removedIndex = rows.findIndex(row => row.event === item.event);
-      return removedIndex >= 0 ? rows.filter(row => row.event !== item.event) : rows;
-    });
+    if (removedIndex >= 0) {
+      setEvents(rows => rows.filter(row => row.event !== item.event));
+    }
     if (!item.read) setUnread(count => Math.max(0, count - 1));
-    let removedPopup = false;
-    setPopup(current => {
-      if (current?.event !== item.event) return current;
-      removedPopup = true;
-      return null;
-    });
+    if (removedPopup) setPopup(null);
     setProblem('');
     try {
       await post('/api/alerts/delete',csrf,{body:{event:item.event}});

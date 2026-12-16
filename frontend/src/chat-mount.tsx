@@ -89,10 +89,11 @@ function timeDivider(rows: Row[], index: number): {text: string; iso: string} | 
   return {text: `${dayLabel(at * 1000)} · ${timeOfDay(at * 1000)}`, iso: new Date(at * 1000).toISOString()};
 }
 
-function Conversation({state: live, options}: {state: State; options: Options}) {
+function Conversation({state: live, options, onCommitted}: {state: State; options: Options; onCommitted?: () => void}) {
   // ADR 0178: at a moment in the past the chat shows what existed then.
   const moment = useMoment();
   const past = turnsAt(live.turns, moment);
+  useLayoutEffect(() => { onCommitted?.(); }, [live.turns.length, onCommitted]);
   const state = moment === null ? live : {...live, turns: past.turns};
   const offline = useServiceUnavailable();
   const approvals = useApprovals(state.conversation, state.botNames, offline);
@@ -185,8 +186,8 @@ export function mount(container: HTMLElement, options: Options) {
   viewport?.addEventListener('resize', resize); resize();
   return {
     update(conversation: string, turns: Turn[], hasOlder: boolean, botNames: Record<string, string> = {}, botName: string | null = null, fromCache = false) {
-      delete container.dataset.loading;
-      root.render(<Conversation key={conversation} state={{conversation, turns, hasOlder, botNames, botName}} options={options}/>);
+      root.render(<Conversation key={conversation} state={{conversation, turns, hasOlder, botNames, botName}} options={options}
+        onCommitted={() => { delete container.dataset.loading; }}/>);
       // ADR 0178: the panes beside the chat follow the same turns.
       publishTurns(conversation, turns);
       // ADR 0305: Auto-read follows every turn of the open conversation, mounted or not; skip stale frame-0 SWR snapshots.

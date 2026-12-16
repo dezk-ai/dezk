@@ -51,8 +51,10 @@ function RailActiveIndicator({view}: {view: RailView}) {
   useLayoutEffect(() => {
     const el = ref.current, rail = el?.parentElement;
     if (!rail || !el) return;
-    let frame = 0, scrollReset = 0, viewReset1 = 0, viewReset2 = 0, ready = false;
+    let frame = 0, scrollReset1 = 0, scrollReset2 = 0, viewReset1 = 0, viewReset2 = 0, ready = false;
     const hide = () => {
+      ready = false;
+      el.classList.remove('is-ready');
       el.style.height = '0px';
       el.style.opacity = '0';
     };
@@ -119,16 +121,22 @@ function RailActiveIndicator({view}: {view: RailView}) {
     const onScroll = () => {
       el.style.transition = 'none';
       schedule();
-      cancelAnimationFrame(scrollReset);
-      scrollReset = requestAnimationFrame(() => { el.style.transition = ''; });
+      cancelAnimationFrame(scrollReset1);
+      cancelAnimationFrame(scrollReset2);
+      scrollReset1 = requestAnimationFrame(() => {
+        scrollReset2 = requestAnimationFrame(() => { el.style.transition = ''; });
+      });
     };
     botList?.addEventListener('scroll', onScroll, {passive: true});
     roomList?.addEventListener('scroll', onScroll, {passive: true});
     return () => {
       cancelAnimationFrame(frame);
-      cancelAnimationFrame(scrollReset);
+      cancelAnimationFrame(scrollReset1);
+      cancelAnimationFrame(scrollReset2);
       cancelAnimationFrame(viewReset1);
       cancelAnimationFrame(viewReset2);
+      ready = false;
+      el.classList.remove('is-ready');
       el.style.transition = '';
       mo.disconnect();
       ro.disconnect();
