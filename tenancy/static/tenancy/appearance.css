@@ -930,6 +930,16 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
 .app .composer.promptbar.room-composer.expanded .composer-voice-controls,
 .app .composer.promptbar.room-composer.expanded .composer-mic { grid-column: 3; grid-row: 2; }
 .app .composer.promptbar.room-composer.expanded .promptbar-actions { grid-column: 4; grid-row: 2; justify-self: end; }
+.app .composer.promptbar.room-composer:has(.composer-dictation:not([hidden])) .promptbar-field,
+.app .composer.promptbar.room-composer:has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
+.app .composer.promptbar.room-composer:has(.composer-dictation:not([hidden])) .composer-voice-controls,
+.app .composer.promptbar.room-composer:has(.composer-dictation:not([hidden])) .composer-mic,
+.app .composer.promptbar.room-composer:has(.composer-dictation:not([hidden])) .promptbar-actions { grid-row: 2; }
+.app .composer.promptbar.room-composer.expanded:has(.composer-dictation:not([hidden])) .promptbar-field { grid-row: 2; }
+.app .composer.promptbar.room-composer.expanded:has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
+.app .composer.promptbar.room-composer.expanded:has(.composer-dictation:not([hidden])) .composer-voice-controls,
+.app .composer.promptbar.room-composer.expanded:has(.composer-dictation:not([hidden])) .composer-mic,
+.app .composer.promptbar.room-composer.expanded:has(.composer-dictation:not([hidden])) .promptbar-actions { grid-row: 3; }
 .app .composer.promptbar.room-composer textarea { min-width: 0; }
 .app .composer.promptbar.room-composer.asking { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .app .composer.promptbar.room-composer .room-ask-toggle { display: inline-flex; }
@@ -1457,12 +1467,12 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
   #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer) .composer-voice-controls,
   #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer) .composer-mic { grid-column: 4; grid-row: 2; }
   #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer) .promptbar-actions { grid-column: 5; grid-row: 2; }
-  #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-field { grid-row: 2; }
-  #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-attach,
-  #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
-  #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .composer-voice-controls,
-  #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .composer-mic,
-  #app.files-view.split:not(.popout) .promptbar:has(.composer-dictation:not([hidden])) .promptbar-actions { grid-row: 3; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer):has(.composer-dictation:not([hidden])) .promptbar-field { grid-row: 2; }
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer):has(.composer-dictation:not([hidden])) .promptbar-attach,
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer):has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer):has(.composer-dictation:not([hidden])) .composer-voice-controls,
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer):has(.composer-dictation:not([hidden])) .composer-mic,
+  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer):has(.composer-dictation:not([hidden])) .promptbar-actions { grid-row: 3; }
 }
 .rail-files { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .workspace-files { min-width: 0; }
