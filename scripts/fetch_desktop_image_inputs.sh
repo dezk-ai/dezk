@@ -26,15 +26,15 @@ while read -r name url digest; do
  fetch "$name" "$url" "$digest"
 done <<< "$overlay_inputs"
 # The Chromium of Dezk Community Edition, from the Debian snapshot archive.
-debian_security=https://snapshot.debian.org/archive/debian-security/20261204T015000Z/pool/updates/main/c/chromium
-fetch chromium_156.0.8078.129-1~deb13u1_amd64.deb "$debian_security/chromium_156.0.8078.129-1~deb13u1_amd64.deb" \
- 768bbed221cd6ae24879eb1cae3a131be216e14f66413db97bb15bf77e73adc5
-fetch chromium-common_156.0.8078.129-1~deb13u1_amd64.deb \
- "$debian_security/chromium-common_156.0.8078.129-1~deb13u1_amd64.deb" \
- e6f04d70c96c6ed5c7addf57322cb336b4051ca917137658d3f0c27257cabc3c
-fetch chromium-sandbox_156.0.8078.129-1~deb13u1_amd64.deb \
- "$debian_security/chromium-sandbox_156.0.8078.129-1~deb13u1_amd64.deb" \
- 3ff2564e8ed17ae7650dad7ac6cb5305280bf12969c5f5ded061654584010961
+debian_security=https://snapshot.debian.org/archive/debian-security/20261211T002819Z/pool/updates/main/c/chromium
+fetch chromium_156.0.8078.149-1~deb13u1_amd64.deb "$debian_security/chromium_156.0.8078.149-1~deb13u1_amd64.deb" \
+ 1d901a16f457fd451e817d84a806f67e74575c13b59a9ada23fe9040fac32399
+fetch chromium-common_156.0.8078.149-1~deb13u1_amd64.deb \
+ "$debian_security/chromium-common_156.0.8078.149-1~deb13u1_amd64.deb" \
+ e2fc6da8ca5ca6687f22335ab1033a345b8ca5e9035c51f35b7ba5c4e97110e3
+fetch chromium-sandbox_156.0.8078.149-1~deb13u1_amd64.deb \
+ "$debian_security/chromium-sandbox_156.0.8078.149-1~deb13u1_amd64.deb" \
+ cdbbd326bdeff49d28fccd29eb6eab6d8356ad514159948ffc4f63b69b37f4bb
 fetch libjpeg62-turbo_2.1.5-4_amd64.deb \
  https://snapshot.debian.org/archive/debian/20261127T000000Z/pool/main/libj/libjpeg-turbo/libjpeg62-turbo_2.1.5-4_amd64.deb \
  5504299ad0e3c0a9ca9f962a68a650a040db52f9f416a109e74df48d55601d3f
