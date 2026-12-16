@@ -303,7 +303,7 @@ export const MicButton = memo(function MicButton({disabled, draft, onText, text,
     };
     check();
     return subscribeDraft ? subscribeDraft(check) : undefined;
-  }, [state.phase, state.phase === 'pending' ? state.text : '', ...(subscribeDraft ? [] : [text])]);
+  }, [state.phase, state.phase === 'pending' ? state.text : '', subscribeDraft ? '' : text, draftRef, subscribeDraft]);
   useEffect(() => { stopWaiting(); }, [attached]);
   useEffect(() => { if (disabled || !sends || !available) stopWaiting(); }, [disabled, sends, available]);
   useEffect(() => () => clearInterval(refs.waiting.current), []);

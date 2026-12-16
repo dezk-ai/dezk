@@ -233,20 +233,23 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     const field = input.current;
     if (!field) return;
     let needsFullWidth = expanded;
+    let canSkipMeasure = !text;
     const controls = controlsRef.current, measure = measureRef.current;
     if (controls && measure) {
       if (!text) {
         needsFullWidth = false;
+        canSkipMeasure = true;
       } else {
         const controlsWidth = sizesRef.current.controls || controls.clientWidth;
         const modelWidth = modelBtnRef.current ? (sizesRef.current.model || modelBtnRef.current.offsetWidth + 4) : 0;
         const fixedControlsWidth = 28 * 3 + modelWidth + 24;
         const inlineInputWidth = controlsWidth - fixedControlsWidth;
         needsFullWidth = text.includes('\n') || (inlineInputWidth > 0 && measure.offsetWidth + 12 > inlineInputWidth);
+        canSkipMeasure = inlineInputWidth > 0 && !needsFullWidth;
       }
       if (needsFullWidth !== expanded) setExpanded(needsFullWidth);
     }
-    if (!needsFullWidth) {
+    if (canSkipMeasure) {
       field.style.height = '28px';
       field.style.overflowY = 'hidden';
       return;

@@ -57,11 +57,10 @@ export const ToolChipRow = memo(function ToolChipRow({item}: {item: PairedToolSt
         className={`toolchips-row${rowOpen ? ' is-open' : ''}`}
         aria-expanded={rowOpen}
         aria-controls={`${baseId}-detail`}
-        onClick={() => setRowOpen(v => {
-          const next = !v;
-          if (next) setHasOpened(true);
-          return next;
-        })}
+        onClick={() => {
+          if (!rowOpen) setHasOpened(true);
+          setRowOpen(v => !v);
+        }}
       >
         <span className={`toolchips-icon-slot is-${item.status}`}>
           <span className="toolchips-icon-glyph">

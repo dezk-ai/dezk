@@ -274,9 +274,9 @@ function rememberPages(turn: ChatTurn, conversation: string) {
 }
 
 /* The paths of the page.publish requests that this turn's agent made. */
-function pagePublishRequests(turn: ChatTurn): string[] {
+function pagePublishRequests(actions: ChatTurn['actions']): string[] {
   const found: string[] = [];
-  for (const action of turn.actions || []) {
+  for (const action of actions || []) {
     if (action.name !== 'page.publish' || action.type === 'tool_call' || action.truncated) continue;
     try {
       const value = JSON.parse(action.text);
@@ -298,9 +298,9 @@ function PagePublishRequestCard({conversation, path}: {conversation: string; pat
 }
 
 const runRequests = new Set<string>();
-function publishRequests(turn: ChatTurn): string[] {
+function publishRequests(actions: ChatTurn['actions']): string[] {
   const found: string[] = [];
-  for (const action of turn.actions || []) {
+  for (const action of actions || []) {
     if ((action.name !== 'app.publish' && action.name !== 'app.run') || action.type === 'tool_call' || action.truncated) continue;
     try {
       const value = JSON.parse(action.text);
@@ -313,9 +313,9 @@ function publishRequests(turn: ChatTurn): string[] {
 // ADR 0052 amendment 2026-10-08: each instruction proposal this turn's bot made.
 // ADR 0133, 2026-10-11: each routine this turn's bot set up to post to a room.
 // ADR 0230 slice 8: cronjob_manage answers with job_id; earlier turns' schedule.propose with id.
-function roomRoutines(turn: ChatTurn): string[] {
+function roomRoutines(actions: ChatTurn['actions']): string[] {
   const found: string[] = [];
-  for (const action of turn.actions || []) {
+  for (const action of actions || []) {
     if (!['schedule.propose', 'cronjob_manage'].includes(action.name) || action.type === 'tool_call') continue;
     // The step's text can be cut before its room; the host's routine id is not.
     if (action.routine && uuid(action.routine)) { if (!found.includes(action.routine)) found.push(action.routine); continue; }
@@ -329,9 +329,9 @@ function roomRoutines(turn: ChatTurn): string[] {
   return found;
 }
 // ADR 0202 /learn: each personal skill draft this turn's bot made.
-function skillDrafts(turn: ChatTurn): string[] {
+function skillDrafts(actions: ChatTurn['actions']): string[] {
   const found: string[] = [];
-  for (const action of turn.actions || []) {
+  for (const action of actions || []) {
     if (action.name !== 'personal_skills.draft' || action.type === 'tool_call' || action.truncated) continue;
     try {
       const value = JSON.parse(action.text);
@@ -340,9 +340,9 @@ function skillDrafts(turn: ChatTurn): string[] {
   }
   return found;
 }
-function instructionProposals(turn: ChatTurn): string[] {
+function instructionProposals(actions: ChatTurn['actions']): string[] {
   const found: string[] = [];
-  for (const action of turn.actions || []) {
+  for (const action of actions || []) {
     if (action.name !== 'bot.propose_instructions' || action.type === 'tool_call' || action.truncated) continue;
     try {
       const value = JSON.parse(action.text);
@@ -509,11 +509,11 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     });
     return {botSteps: botList, platformSteps: platformList, calls: toolCalls, nowIndex: latestIndex};
   }, [turn.actions, active]);
-  const publishedIds = useMemo(() => publishRequests(turn), [turn.actions]);
-  const publishedPages = useMemo(() => pagePublishRequests(turn), [turn.actions]);
-  const createdRoutines = useMemo(() => roomRoutines(turn), [turn.actions]);
-  const proposalsList = useMemo(() => instructionProposals(turn), [turn.actions]);
-  const draftsList = useMemo(() => skillDrafts(turn), [turn.actions]);
+  const publishedIds = useMemo(() => publishRequests(turn.actions), [turn.actions]);
+  const publishedPages = useMemo(() => pagePublishRequests(turn.actions), [turn.actions]);
+  const createdRoutines = useMemo(() => roomRoutines(turn.actions), [turn.actions]);
+  const proposalsList = useMemo(() => instructionProposals(turn.actions), [turn.actions]);
+  const draftsList = useMemo(() => skillDrafts(turn.actions), [turn.actions]);
   const botActions = botSteps.length;
   const plan = active && turn.actions ? planProgress(turn.actions) : null;
   const loadedOnly = !!turn.actions?.length && !botActions && !turn.actions_omitted;

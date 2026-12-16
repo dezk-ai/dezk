@@ -28,6 +28,7 @@ export function setTimeZone(name: string | null | undefined) {
 
 export function stamp(value: Date | number | string): string {
   const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Invalid Date';
   return getFormatter('stamp', {year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
     timeZoneName: 'short'}).format(date);
 }
@@ -35,6 +36,7 @@ export function stamp(value: Date | number | string): string {
 /** A saved time in the member's zone without the year, such as "Oct 15, 06:20 EDT" (ADR 0178, 2026-10-21). */
 export function savedStamp(value: Date | number | string): string {
   const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Invalid Date';
   return getFormatter('saved', {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
     timeZoneName: 'short'}).format(date);
 }
@@ -42,6 +44,7 @@ export function savedStamp(value: Date | number | string): string {
 /** A time of day in the member's zone, or in UTC with the Z suffix (ADR 0178). */
 export function timeOfDay(value: Date | number, {seconds = false, utc = false} = {}): string {
   const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Invalid Date';
   const text = getFormatter(seconds ? 'time:s' : 'time', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
     ...(seconds ? {second: '2-digit'} : {})}, utc ? 'UTC' : zone).format(date);
   return utc ? text + 'Z' : text;
@@ -50,6 +53,7 @@ export function timeOfDay(value: Date | number, {seconds = false, utc = false} =
 /** The day of a time in the member's zone, such as "Thu, Jan 15, 2027" (room day dividers). */
 export function dayLabel(value: Date | number): string {
   const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Invalid Date';
   return getFormatter('day', {weekday: 'short', year: 'numeric', month: 'short', day: 'numeric'}).format(date);
 }
 

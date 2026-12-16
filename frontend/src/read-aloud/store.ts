@@ -152,6 +152,7 @@ export function offeredVoices(): SpeechSynthesisVoice[] {
   if (!synth || readAloudState.policy === 'off') return [];
   if (cachedOfferedVoices !== null && cachedOfferedPolicy === readAloudState.policy) return cachedOfferedVoices;
   const all = synth.getVoices();
+  if (!all.length) return [];
   cachedOfferedPolicy = readAloudState.policy;
   cachedOfferedVoices = readAloudState.policy === 'local_only' ? all.filter(voice => voice.localService) : all;
   return cachedOfferedVoices;

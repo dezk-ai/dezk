@@ -24,7 +24,6 @@ const TEXT_TOOL_CALL = /(?:^|\n)[ \t]*<tool_call>\s*(?:<function|\{)[\s\S]*$/;
  * earlier blocks keep their DOM nodes while only the trailing block re-parses. */
 function splitSettledBlocks(raw: string): [string, string] {
   let fenceMark = '';
-  let inTable = false;
   let hasContent = false;
   let lastBreak = 0;
   let pos = 0;
@@ -39,15 +38,12 @@ function splitSettledBlocks(raw: string): [string, string] {
       const open = FENCE_OPEN.exec(line);
       if (open) {
         fenceMark = open[2];
-        inTable = false;
         hasContent = true;
       } else {
         const trimmed = line.trim();
         if (!trimmed) {
-          inTable = false;
           if (hasContent && nl >= 0) lastBreak = lineEnd;
         } else {
-          inTable = trimmed.startsWith('|') && trimmed.includes('|', 1);
           hasContent = true;
         }
       }
@@ -96,7 +92,7 @@ export const Answer = memo(function Answer({text, unverified, live = false, evid
           const tailRich = tail ? markdown(tail) : null;
           if (settled !== cachedSettled) {
             const parsedSettled = markdown(settled);
-            settledRich = !!parsedSettled;
+            settledRich = !!parsedSettled || !!tailRich;
             const settledNode = parsedSettled || (tailRich ? plainParagraphNodes(settled) : document.createTextNode(settled.replace(/^\s*\n|\n\s*$/g, '')));
             container.replaceChildren(settledNode);
             settledCount = container.childNodes.length;
@@ -114,7 +110,8 @@ export const Answer = memo(function Answer({text, unverified, live = false, evid
           const anyRich = settledRich || !!tailRich;
           container.classList.toggle('md', anyRich);
           if (tail) {
-            container.append(tailRich || (anyRich ? plainParagraphNodes(tail) : document.createTextNode(tail.replace(/\n\s*$/g, ''))));
+            const sep = anyRich ? '' : (settled.match(/\n\s*$/)?.[0] ?? '');
+            container.append(tailRich || (anyRich ? plainParagraphNodes(tail) : document.createTextNode(sep + tail.replace(/\n\s*$/g, ''))));
           }
           shown.current = value;
           undraw.current();
