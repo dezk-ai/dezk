@@ -732,14 +732,17 @@ def _record_discovery(member, record, tools, revision, info, *, enable_defaults=
         raise ValidationError('The connector changed while its tools were being discovered; nothing was recorded. '
                               'Discover again.') from None
     before = {tool['name']: tool for tool in current.tools}
+    discovered = {tool['name']: tool for tool in tools}
     fingerprints = {tool['name']: tool['fingerprint'] for tool in tools}
     kept, suspended = [], [op for op in current.suspended if op in fingerprints]
     for op in current.operations:
         if op not in fingerprints:
             continue  # the server no longer declares it
-        if fingerprints[op] != before.get(op, {}).get('fingerprint'):
-            suspended.append(op)  # its schema changed: not offered until re-enabled
-        elif tool_name(current.label, op) and next(t for t in tools if t['name'] == op)['offerable']:
+        previous = before.get(op, {})
+        if (fingerprints[op] != previous.get('fingerprint')
+                or discovered[op].get('description', '') != previous.get('description', '')):
+            suspended.append(op)  # its schema or description changed: not offered until re-enabled
+        elif tool_name(current.label, op) and discovered[op]['offerable']:
             kept.append(op)
     # Owner, 2026-10-31: every offerable tool is turned on by default,
     # with its default class, when it is new, or when nothing is enabled yet. A tool

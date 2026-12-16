@@ -11,6 +11,7 @@ verified.
 """
 import hashlib
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 
 from unittest.mock import patch
@@ -213,6 +214,29 @@ class MCPWriteApprovalContract:
         refused = self.approvals.row(approved['request'])
         self.assertEqual((refused['state'], json.loads(refused['outcome'])['code']), ('refused', 'audit-unavailable'))
         self.assertEqual((self.audit.records, self.tool_calls()), ([(record, 'reserved'), (record, 'refused')], []))
+        # Concurrent begin() calls transition approved -> attempted first so only one reserves audit;
+        # when audit reservation fails after transition, the row moves to refused/audit-unavailable cleanly.
+        race_row = self.propose(request=str(uuid4()))
+        self.decide(True, nonce=race_row['nonce'])
+        winner_writes = MCPRouteWrites(self.approvals, audit_sink=self.audit)
+        self.assertTrue(winner_writes.begin(self.approvals.row(race_row['request'])))
+        self.assertFalse(winner_writes.begin(self.approvals.row(race_row['request'])))
+        race_record = audit_input({'owner': self.owner, 'operation': 'docs.read_page', 'request': race_row['request']})
+        self.assertEqual(self.audit.records.count((race_record, 'reserved')), 1)
+        failing_row = self.propose(request=str(uuid4()))
+        self.decide(True, nonce=failing_row['nonce'])
+        failing_sink = SimpleNamespace(reserve=lambda *_a, **_k: (_ for _ in ()).throw(ProviderDenied('audit full')))
+        self.assertFalse(MCPRouteWrites(self.approvals, audit_sink=failing_sink).begin(
+            self.approvals.row(failing_row['request'])))
+        failed = self.approvals.row(failing_row['request'])
+        self.assertEqual((failed['state'], json.loads(failed['outcome'])['code']), ('refused', 'audit-unavailable'))
+        broken_row = self.propose(request=str(uuid4()))
+        self.decide(True, nonce=broken_row['nonce'])
+        broken_sink = SimpleNamespace(reserve=lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError('db lost')))
+        with self.assertRaisesRegex(RuntimeError, 'db lost'):
+            MCPRouteWrites(self.approvals, audit_sink=broken_sink).begin(self.approvals.row(broken_row['request']))
+        broken = self.approvals.row(broken_row['request'])
+        self.assertEqual((broken['state'], json.loads(broken['outcome'])['code']), ('refused', 'audit-unavailable'))
 
     def test_an_expired_write_or_one_of_an_ended_turn_never_runs_and_cannot_be_approved_late(self):
         nonce = self.propose()['nonce']

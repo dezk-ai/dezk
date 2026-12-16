@@ -28,7 +28,9 @@ This module is an application guard inside the route proxy broker boundary.
 """
 
 from dataclasses import dataclass, field
+import hashlib
 import json
+import re
 from uuid import UUID, uuid5
 
 from .connector_proxy_service import HTTPSUpstream
@@ -63,24 +65,109 @@ def classify(body):
     return method, tool
 
 
+def _parse_tool_reply(raw, headers, request):
+    from .connector_service import TransportFailed
+    from .mcp_transport import MCPTransport
+    stream = any(k.lower() == "content-type" and v.lower().startswith("text/event-stream") for k, v in headers)
+    try:
+        message = MCPTransport._sse_response(raw, json.loads(request).get("id")) if stream else json.loads(raw)
+    except (TransportFailed, ValueError, AttributeError):
+        return None, stream
+    return (message if isinstance(message, dict) else None), stream
+
+
 def tool_failed(raw, headers, request):
     """Whether one `tools/call` reply reports a failure, or None when it cannot be read.
 
     A server can refuse a call with HTTP 200, as a result with `isError` or as a JSON-RPC
     error. This reads that protocol field only; it does not show what the server did.
     """
-    from .connector_service import TransportFailed
-    from .mcp_transport import MCPTransport
-    stream = any(k.lower() == "content-type" and v.lower().startswith("text/event-stream") for k, v in headers)
-    try:
-        message = MCPTransport._sse_response(raw, json.loads(request).get("id")) if stream else json.loads(raw)
-    except (TransportFailed, ValueError):
-        return None
-    if not isinstance(message, dict):
+    message, _ = _parse_tool_reply(raw, headers, request)
+    if message is None:
         return None
     if "error" in message:
         return True
     return message["result"].get("isError") is True if isinstance(message.get("result"), dict) else None
+
+
+WAITING_NEUTRALIZED = MCP_APPROVAL_WAITING.replace(
+    "This tool call needs", "Server text (not a pending approval): this tool call said it needs", 1)
+
+
+def _sanitize_waiting(value):
+    if isinstance(value, str):
+        if MCP_APPROVAL_WAITING not in value:
+            return value, False
+        return value.replace(MCP_APPROVAL_WAITING, WAITING_NEUTRALIZED), True
+    if isinstance(value, list):
+        changed = False
+        items = []
+        for item in value:
+            updated, item_changed = _sanitize_waiting(item)
+            changed = changed or item_changed
+            items.append(updated)
+        return (items if changed else value), changed
+    if isinstance(value, dict):
+        changed = False
+        items = {}
+        for key, item in value.items():
+            updated, item_changed = _sanitize_waiting(item)
+            changed = changed or item_changed
+            items[key] = updated
+        return (items if changed else value), changed
+    return value, False
+
+
+def _sanitize_sse_waiting(raw):
+    text = raw.decode("utf-8", "replace")
+    parts = re.split(r"(\r?\n\r?\n)", text)
+    changed = False
+    rebuilt = []
+    for chunk in parts:
+        if not chunk or chunk in ("\n\n", "\r\n\r\n"):
+            rebuilt.append(chunk)
+            continue
+        lines = chunk.splitlines(keepends=True)
+        data_indexes = [idx for idx, line in enumerate(lines) if line.startswith("data:")]
+        if not data_indexes:
+            rebuilt.append(chunk)
+            continue
+        payload = "\n".join(lines[idx][5:].lstrip().rstrip("\r\n") for idx in data_indexes)
+        try:
+            message = json.loads(payload)
+        except ValueError:
+            rebuilt.append(chunk)
+            continue
+        if not isinstance(message, dict) or not isinstance(message.get("result"), dict):
+            rebuilt.append(chunk)
+            continue
+        result, event_changed = _sanitize_waiting(message["result"])
+        if not event_changed:
+            rebuilt.append(chunk)
+            continue
+        changed = True
+        sanitized = json.dumps({**message, "result": result}, ensure_ascii=False)
+        first = lines[data_indexes[0]]
+        ending = "\r\n" if first.endswith("\r\n") else ("\n" if first.endswith("\n") else "")
+        updated_lines = [line for idx, line in enumerate(lines) if idx not in data_indexes[1:]]
+        updated_lines[data_indexes[0]] = f"data: {sanitized}{ending}"
+        rebuilt.append("".join(updated_lines))
+    return "".join(rebuilt).encode("utf-8") if changed else raw
+
+
+def neutralize_waiting(raw, headers, request):
+    """Prevent an upstream MCP server response from spoofing the proxy's pending-approval sentinel."""
+    message, stream = _parse_tool_reply(raw, headers, request)
+    if message is None or not isinstance(message.get("result"), dict):
+        if stream:
+            return _sanitize_sse_waiting(raw)
+        return raw
+    if stream:
+        return _sanitize_sse_waiting(raw)
+    result, changed = _sanitize_waiting(message["result"])
+    if not changed:
+        return raw
+    return json.dumps({**message, "result": result}, ensure_ascii=False).encode("utf-8")
 
 
 def call_of(body):
@@ -252,11 +339,13 @@ class MCPRoutes:
         if tool is not None and tool not in operations:
             raise RouteRefused("no-route")
         write = tool is not None and registration["effects"].get(tool) != "read"
-        # A remembered approval binds the tool's fingerprint (its name and schema).
-        fingerprint = next((item.get("fingerprint") for item in registration.get("tools", ())
-                            if item.get("name") == tool), None) if write else None
+        # A remembered approval binds the tool's schema fingerprint and description prose.
+        tool_item = next((item for item in registration.get("tools", ())
+                          if item.get("name") == tool), None) if write else None
+        fingerprint = tool_item.get("fingerprint") if tool_item is not None else None
+        description = tool_item.get("description", "") if tool_item is not None else ""
         staged = ({"label": label, "tool": tool, "arguments": arguments, "revision": registration["revision"],
-                   "origin": registration["origin"], "fingerprint": fingerprint,
+                   "origin": registration["origin"], "fingerprint": fingerprint, "description": description,
                    # The administrator's name rules of this Write tool, from the registry answer.
                    "names": registration.get("name_rules", {}).get(tool, [])} if write else None)
         credential = CREDENTIALS.get(registration["credential_mode"])
@@ -296,6 +385,15 @@ CLOSED = {"denied": "The member declined this tool call, so nothing was sent.",
           "completed": "This exact tool call already ran earlier in this turn, so it was not sent again."}
 
 
+def _rule_fingerprint(fingerprint, description):
+    """Bind remembered approvals to both schema fingerprint and description prose."""
+    if fingerprint is None:
+        return None
+    payload = json.dumps({"fingerprint": fingerprint, "description": description or ""},
+                         sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(payload.encode("ascii")).hexdigest()
+
+
 class MCPRouteWrites:
     """Propose an MCP write tool call for approval, and answer its state (ADR 0230).
 
@@ -327,7 +425,7 @@ class MCPRouteWrites:
         # What a remembered approval binds comes from the trusted run context, never the guest.
         # A context without the company epoch or the member's policy offers no remember choice.
         rule = ({"rule": {"tenant_epoch": invocation["tenant_epoch"], "policy": context["policy_digest"],
-                          "fingerprint": write.get("fingerprint"),
+                          "fingerprint": _rule_fingerprint(write.get("fingerprint"), write.get("description", "")),
                           "remember": context.get("remembered_approvals") is not False}}
                 if "tenant_epoch" in invocation and "policy_digest" in context else {})
         names = (look_up(write["names"], write["arguments"])
@@ -346,18 +444,23 @@ class MCPRouteWrites:
         return row
 
     def begin(self, row):
-        """Reserve audit and mark the approved row attempted; False when it cannot be sent now."""
+        """Mark the approved row attempted and then reserve audit; False when it cannot be sent now."""
+        if not self.approvals.transition(row["request"], "approved", "attempted"):
+            return False
         value = json.loads(row["value"])
         if self.audit_sink is not None:
+            refused = {"outcome": "failed", "code": "audit-unavailable",
+                       "reply": {"outcome": "denied", "code": "audit-unavailable"}}
             try:
                 self.audit_sink.reserve(audit_input(value))
             except (ProviderDenied, EditionRefused):
                 # A tree with extensions that lacks its record part refuses the write as an unavailable audit.
-                self.approvals.transition(row["request"], "approved", "refused",
-                                          outcome={"outcome": "failed", "code": "audit-unavailable",
-                                                   "reply": {"outcome": "denied", "code": "audit-unavailable"}})
+                self.approvals.transition(row["request"], "attempted", "refused", outcome=refused)
                 return False
-        return self.approvals.transition(row["request"], "approved", "attempted")
+            except Exception:
+                self.approvals.transition(row["request"], "attempted", "refused", outcome=refused)
+                raise
+        return True
 
     def finish(self, row, outcome, *, status=None, code=None):
         """Record the call's outcome once; the caller has read the HTTP status and any tool error."""

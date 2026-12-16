@@ -539,7 +539,7 @@ class RouteProxy:
 
     def _relay(self, match, granted, call, event, status, chunks, tool_reply=None):
         digest, size, outcome, failure = hashlib.sha256(), 0, "unknown", "relay-interrupted"
-        # An MCP tool reply is kept for its own result.
+        # An MCP tool reply is buffered so its protocol outcome and approval-wait sentinel can be checked.
         kept = [] if tool_reply is not None else None
         try:
             for chunk in chunks:
@@ -550,14 +550,20 @@ class RouteProxy:
                 digest.update(chunk)
                 if kept is not None:
                     kept.append(chunk)
-                yield chunk
+                else:
+                    yield chunk
+            raw = b"".join(kept) if kept is not None else None
+            if tool_reply is not None:
+                from .connector_proxy_mcp import neutralize_waiting, tool_failed
+                out = neutralize_waiting(raw, tool_reply[0], call.body)
+                if out:
+                    yield out
             success = "written" if match.route.effect_class != "read" else "read"
             outcome, failure = ((success, None) if status < 400
                                 else ("unknown" if self._uncertain(match, status) else "provider-failed",
                                       f"api-{status}"))
             if tool_reply is not None:
-                from .connector_proxy_mcp import tool_failed
-                refused = tool_failed(b"".join(kept), tool_reply[0], call.body)
+                refused = tool_failed(raw, tool_reply[0], call.body)
                 if refused:
                     outcome, failure = "provider-failed", "mcp-tool-error"
                 elif refused is None and match.route.effect_class != "read":
