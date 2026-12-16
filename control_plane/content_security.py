@@ -91,15 +91,18 @@ def asset_name(path):
 
 
 def asset_sharing(status, content_type, name):
-    """The cross-origin headers of a public asset answer. A 200 module script of an opaque-origin frame gets CORS;
-    a 200 stylesheet or classic script of such a frame gets a cross-origin resource policy. Every other answer
-    (another script, another type, an error or a directory listing) is this site's only."""
+    """The cross-origin headers of a public asset answer. A 200 or 304 module script of an opaque-origin frame gets
+    CORS; a 200 or 304 stylesheet or classic script of such a frame gets a cross-origin resource policy. Every other
+    answer (another script, another type, an error or a directory listing) is this site's only."""
     media = (content_type or '').split(';')[0].strip().lower()
     name = name or ''
-    if status == 200 and media in SCRIPT_TYPES and (name in FRAME_MODULES or name.startswith(FRAME_MODULE_FOLDERS)):
+    if status not in (200, 304):
+        return {'Cross-Origin-Resource-Policy': 'same-origin'}
+    script = media in SCRIPT_TYPES or (status == 304 and not media and name.endswith(('.js', '.mjs')))
+    style = media in STYLE_TYPES or (status == 304 and not media and name.endswith('.css'))
+    if script and (name in FRAME_MODULES or name.startswith(FRAME_MODULE_FOLDERS)):
         return {'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin'}
-    if status == 200 and (name in FRAME_NO_CORS
-                          or (media in STYLE_TYPES and name.startswith(FRAME_MODULE_FOLDERS))):
+    if name in FRAME_NO_CORS or (style and name.startswith(FRAME_MODULE_FOLDERS)):
         return {'Cross-Origin-Resource-Policy': 'cross-origin'}
     return {'Cross-Origin-Resource-Policy': 'same-origin'}
 

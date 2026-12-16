@@ -348,8 +348,12 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                 or request.path in (SPEAK_PATH, STREAM_SESSION_PATH, STREAM_FINISH_PATH)):
             raise web.HTTPNotFound()
         body = await bounded_body(request, routes.upload_limits)
+        public_asset_path = request.path.startswith(('/static/', '/web-assets/'))
+        vad_match = _VAD_ASSET_PATH.match(request.path)
+        is_vad_asset = bool(vad_match and vad_match.group(1) in VAD_ASSET_RESPONSE_LIMITS)
+        hashed_vad_request = is_vad_asset and 'm' in request.query
         allowed = ('Content-Type', 'Cookie', 'Origin', 'Referer', 'X-CSRFToken', 'Accept')
-        if request.method in ('GET', 'HEAD'):
+        if public_asset_path and not hashed_vad_request and request.method in ('GET', 'HEAD'):
             allowed += ('If-None-Match', 'If-Modified-Since')
         # A route of the part may read more request headers; no other path gets them.
         allowed += routes.headers.get(request.path, ())
@@ -394,11 +398,15 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
             # The mark of Django's error handler (control_plane.availability.HANDLER_HEADER); it is not passed on.
             request[HANDLED] = upstream.headers.get('X-Dezk-Error-Handler') == '1'
             outgoing = CIMultiDict()
+            upstream_headers = (
+                'content-type', 'set-cookie', 'location', 'cache-control', 'retry-after', 'vary',
+                'x-frame-options', 'content-security-policy', 'permissions-policy',
+                'cross-origin-opener-policy', 'cross-origin-resource-policy', 'clear-site-data',
+            )
+            if public_asset_path and not hashed_vad_request:
+                upstream_headers += ('etag', 'last-modified')
             for key, value in upstream.headers.items():
-                if key.lower() in ('content-type', 'set-cookie', 'location', 'cache-control', 'retry-after', 'vary',
-                                   'etag', 'last-modified', 'x-frame-options',
-                                   'content-security-policy', 'permissions-policy', 'cross-origin-opener-policy',
-                                   'cross-origin-resource-policy', 'clear-site-data'):
+                if key.lower() in upstream_headers:
                     # CASA 6.6.1: Clear-Site-Data of the sign-out and session-end answers (tenancy.sign_in.cleared).
                     outgoing.add(key, value)
                 elif key.lower() == 'referrer-policy' and value in ('same-origin', 'no-referrer'):
@@ -449,15 +457,14 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                 content.extend(chunk)
                 if len(content) > response_limit:
                     raise web.HTTPBadGateway()
-            if upstream.status == 200 and request.path.startswith('/static/tenancy/chat-assets/'):
-                vad_match = _VAD_ASSET_PATH.match(request.path)
+            if upstream.status in (200, 304) and request.path.startswith('/static/tenancy/chat-assets/'):
                 if _HASHED_STATIC_CHAT_ASSET.match(request.path):
                     outgoing['Cache-Control'] = RELEASE_ASSET_CACHE
-                elif vad_match and vad_match.group(1) in VAD_ASSET_RESPONSE_LIMITS:
+                elif is_vad_asset:
                     if 'm' in request.query:
                         versions = request.query.getall('m', [])
-                        if (request.method == 'GET' and len(request.query) == 1 and len(versions) == 1
-                                and _VAD_MODEL_VERSION.match(versions[0])
+                        if (upstream.status == 200 and request.method == 'GET' and len(request.query) == 1
+                                and len(versions) == 1 and _VAD_MODEL_VERSION.match(versions[0])
                                 and hmac.compare_digest(versions[0], hashlib.sha256(content).hexdigest()[:16])):
                             outgoing['Cache-Control'] = RELEASE_ASSET_CACHE
                         else:
@@ -467,7 +474,7 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
                     else:
                         outgoing['Cache-Control'] = STATIC_MODEL_CACHE
             public_cacheable = (
-                upstream.status == 200
+                upstream.status in (200, 304)
                 and 'Set-Cookie' not in outgoing
                 and (
                     (request.path.startswith('/web-assets/') and outgoing.get('Cache-Control') == RELEASE_ASSET_CACHE)

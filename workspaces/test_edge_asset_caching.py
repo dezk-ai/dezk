@@ -31,16 +31,25 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         self.part, routes = edge_route_part()
         self.enterContext(routes)
         self.key_route = next(iter(self.part.REQUEST_HEADERS))
+        self.seen_conditional = []
+
         async def asset(request):
+            if request.headers.get('If-None-Match') or request.headers.get('If-Modified-Since'):
+                return web.Response(status=304, headers={'Cache-Control': RELEASE_ASSET_CACHE, 'Vary': 'Cookie',
+                                                         'ETag': '"asset-1"'})
             return web.Response(body=BUNDLE, content_type='text/javascript',
-                                headers={'Cache-Control': RELEASE_ASSET_CACHE, 'Vary': 'Cookie'})
+                                headers={'Cache-Control': RELEASE_ASSET_CACHE, 'Vary': 'Cookie',
+                                         'ETag': '"asset-1"'})
 
         async def missing(request):
             return web.Response(status=404, headers={'Cache-Control': RELEASE_ASSET_CACHE})
 
         async def page(request):
+            if 'If-None-Match' in request.headers or 'If-Modified-Since' in request.headers:
+                self.seen_conditional.append((request.path, dict(request.headers)))
             return web.Response(text='private page', content_type='text/html',
                                 headers={'Cache-Control': RELEASE_ASSET_CACHE, 'Vary': 'Cookie',
+                                         'ETag': '"priv-1"', 'Last-Modified': 'Wed, 16 Dec 2026 00:00:00 GMT',
                                          'Permissions-Policy': 'camera=()',
                                          'Cross-Origin-Opener-Policy': 'same-origin',
                                          'Cross-Origin-Resource-Policy': 'same-origin',
@@ -53,6 +62,8 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
                                                                        'Cross-Origin-Resource-Policy': 'cross-origin'})
 
         async def named(request):
+            if request.headers.get('If-None-Match'):
+                return web.Response(status=304, headers={'Cache-Control': RELEASE_ASSET_CACHE})
             kind = 'text/css' if request.path.endswith('.css') else 'text/javascript'
             return web.Response(body=b'x', content_type=kind)
 
@@ -61,7 +72,13 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
                                 headers={'Cache-Control': RELEASE_ASSET_CACHE})
 
         async def uncached_static_asset(request):
-            return web.Response(body=BUNDLE, content_type='application/octet-stream', headers={'Vary': 'Cookie'})
+            if 'If-None-Match' in request.headers or 'If-Modified-Since' in request.headers:
+                self.seen_conditional.append((request.path_qs, dict(request.headers)))
+                return web.Response(status=304, headers={'Vary': 'Cookie', 'ETag': '"static-1"',
+                                                         'Last-Modified': 'Wed, 16 Dec 2026 00:00:00 GMT'})
+            return web.Response(body=BUNDLE, content_type='application/octet-stream',
+                                headers={'Vary': 'Cookie', 'ETag': '"static-1"',
+                                         'Last-Modified': 'Wed, 16 Dec 2026 00:00:00 GMT'})
 
         async def echo(request):
             return web.json_response({'authorization': request.headers.get('Authorization')})
@@ -205,6 +222,44 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         self.assertEqual((unhashed_chat.status, unhashed_chat.headers['Cache-Control'],
                           unhashed_chat.headers.get('Content-Encoding')),
                          (200, UNCACHED, 'gzip'))
+        cond = {'If-None-Match': '"v1"', 'If-Modified-Since': 'Wed, 16 Dec 2026 00:00:00 GMT'}
+        mod_304 = await self.client.get('/web-assets/release-1/tenancy/desktop.js', headers=cond)
+        self.assertEqual((mod_304.status, mod_304.headers.get('Access-Control-Allow-Origin'),
+                          mod_304.headers.get('Cross-Origin-Resource-Policy'), mod_304.headers.get('Cache-Control')),
+                         (304, '*', 'cross-origin', RELEASE_ASSET_CACHE))
+        css_304 = await self.client.get('/web-assets/release-1/tenancy/chat-assets/page/main.css', headers=cond)
+        self.assertEqual((css_304.status, css_304.headers.get('Access-Control-Allow-Origin'),
+                          css_304.headers.get('Cross-Origin-Resource-Policy')),
+                         (304, None, 'cross-origin'))
+        nocors_304 = await self.client.get('/web-assets/release-1/tenancy/desktop.css', headers=cond)
+        self.assertEqual((nocors_304.status, nocors_304.headers.get('Cross-Origin-Resource-Policy')),
+                         (304, 'cross-origin'))
+        static_bundle_304 = await self.client.get('/static/tenancy/chat-assets/chat-DNRZmPLR.js', headers=cond)
+        self.assertEqual((static_bundle_304.status, static_bundle_304.headers['Cache-Control'],
+                          static_bundle_304.headers.get('ETag'),
+                          'cookie' in (static_bundle_304.headers.get('Vary') or '').lower()),
+                         (304, RELEASE_ASSET_CACHE, '"static-1"', False))
+        vad_304 = await self.client.get('/static/tenancy/chat-assets/vad/silero_vad_v5.onnx', headers=cond)
+        self.assertEqual((vad_304.status, vad_304.headers['Cache-Control'],
+                          vad_304.headers.get('Last-Modified'),
+                          'cookie' in (vad_304.headers.get('Vary') or '').lower()),
+                         (304, STATIC_MODEL_CACHE, 'Wed, 16 Dec 2026 00:00:00 GMT', False))
+        other_static_304 = await self.client.get('/static/tenancy/other.js', headers=cond)
+        self.assertEqual((other_static_304.status, other_static_304.headers['Cache-Control'],
+                          other_static_304.headers.get('Cross-Origin-Resource-Policy')),
+                         (304, UNCACHED, 'same-origin'))
+        private_req = await self.client.get('/', headers=cond)
+        self.assertEqual((private_req.status, private_req.headers.get('ETag'),
+                          private_req.headers.get('Last-Modified')),
+                         (200, None, None))
+        model_digest = hashlib.sha256(BUNDLE).hexdigest()[:16]
+        vad_hashed = await self.client.get(f'/static/tenancy/chat-assets/vad/silero_vad_v5.onnx?m={model_digest}',
+                                           headers=cond)
+        self.assertEqual((vad_hashed.status, vad_hashed.headers['Cache-Control'],
+                          vad_hashed.headers.get('ETag'), vad_hashed.headers.get('Last-Modified')),
+                         (200, RELEASE_ASSET_CACHE, None, None))
+        self.assertFalse(any(path in ('/', f'/static/tenancy/chat-assets/vad/silero_vad_v5.onnx?m={model_digest}')
+                             for path, _ in self.seen_conditional))
 
     async def test_only_the_mcp_endpoint_receives_a_bearer_key(self):
         headers = {'Authorization': 'Bearer apak_example', 'Content-Type': 'application/json'}
