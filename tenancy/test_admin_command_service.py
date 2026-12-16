@@ -507,7 +507,8 @@ class AdminCommandServiceTests(ServiceFixture):
         self.assertEqual(proposed['preview']['after'],
                          {'strict_tool_rules': False, 'check_ending': True, 'skill_list': 'matches'})
         receipt, _ = confirm(admin, proposed['proposal'])
-        self.assertEqual((receipt['state'], receipt['outcome']['publication']), ('applied', 'next_turn'))
+        self.assertEqual(receipt['state'], 'applied', receipt)
+        self.assertEqual(receipt['outcome']['publication'], 'next_turn')
         self.assertGreater(receipt['outcome']['saved_revision'], record.revision)
         updated = ModelEndpoint.objects.get(pk=receipt['outcome']['endpoint'])
         self.assertEqual((updated.strict_tool_rules, updated.check_ending, updated.skill_list),
@@ -523,7 +524,7 @@ class AdminCommandServiceTests(ServiceFixture):
                       Failure.INVALID_ARGUMENTS)
         # #1548: set_model_limits checks known provider caps, cross-tenant hiding, self-hosted warnings, and batch confirm.
         from .model_access import save as save_model_access
-        from .model_endpoints import record_test
+        from .model_endpoints import record_test, revise_model_endpoint
         from .model_selection import current_model_selection, select_model
         claude_ep = register_model_endpoint(
             Membership.objects.get(pk=self.admin.pk), label='haiku-3', kind='openai',
@@ -558,24 +559,45 @@ class AdminCommandServiceTests(ServiceFixture):
         self.assertIs(self.refused(admin, propose('set_model_limits', changes={'models': [
             {'endpoint': str(claude_ep.pk), 'expected_revision': 999, 'context_tokens': 200_000}]})),
             Failure.STALE_REVISION)
+        llama_ep = register_model_endpoint(
+            Membership.objects.get(pk=self.admin.pk), label='local-llama', kind='llama-server',
+            base_url='http://10.0.0.6:8080', model='llama-custom',
+            context_tokens=32_768, max_output_tokens=4_096, enabled=True)
+        record_test(Membership.objects.get(pk=self.admin.pk), llama_ep, {
+            'outcome': 'reachable', 'server_version': 'b5000', 'model_digest': '', 'model_path': '',
+        })
+        select_model(Membership.objects.get(pk=self.admin.pk),
+                     transport=ModelSelection.Transport.ENDPOINT, endpoint=llama_ep.pk)
         batch = execute(admin, propose('set_model_limits', changes={'models': [
             {'endpoint': str(claude_ep.pk), 'expected_revision': claude_ep.revision,
              'context_tokens': 200_000, 'max_output_tokens': 4_096},
             {'endpoint': str(ollama_ep.pk), 'expected_revision': ollama_ep.revision,
              'context_tokens': 131_072, 'max_output_tokens': 16_384},
+            {'endpoint': str(llama_ep.pk), 'expected_revision': llama_ep.revision,
+             'context_tokens': 65_536, 'max_output_tokens': 8_192},
+            {'endpoint': str(disabled_ep.pk), 'expected_revision': disabled_ep.revision,
+             'context_tokens': disabled_ep.context_tokens},
         ]}))
         self.assertIn('server’s configured maximum', batch['preview']['warning'])
-        self.assertEqual(len(batch['preview']['after']['models']), 2)
+        self.assertEqual(len(batch['preview']['after']['models']), 3)
+        revise_model_endpoint(Membership.objects.get(pk=self.admin.pk), disabled_ep, kind=disabled_ep.kind,
+                              base_url=disabled_ep.base_url, model=disabled_ep.model,
+                              context_tokens=disabled_ep.context_tokens, max_output_tokens=disabled_ep.max_output_tokens,
+                              use_key=False, enabled=False)
         receipt, _ = confirm(admin, batch['proposal'])
-        self.assertEqual((receipt['state'], receipt['outcome']['publication']), ('applied', 'next_turn'))
-        self.assertEqual(len(receipt['outcome']['endpoints']), 2)
+        self.assertEqual(receipt['state'], 'applied', receipt)
+        self.assertEqual(receipt['outcome']['publication'], 'next_turn')
+        self.assertEqual(len(receipt['outcome']['endpoints']), 3)
         updated_claude = ModelEndpoint.objects.get(pk=receipt['outcome']['endpoints'][0]['endpoint'])
         updated_ollama = ModelEndpoint.objects.get(pk=receipt['outcome']['endpoints'][1]['endpoint'])
+        updated_llama = ModelEndpoint.objects.get(pk=receipt['outcome']['endpoints'][2]['endpoint'])
         self.assertEqual((updated_claude.context_tokens, updated_claude.max_output_tokens), (200_000, 4_096))
         self.assertEqual((updated_ollama.context_tokens, updated_ollama.max_output_tokens), (131_072, 16_384))
+        self.assertEqual((updated_llama.context_tokens, updated_llama.max_output_tokens), (65_536, 8_192))
         self.assertTrue(updated_ollama.tests.filter(outcome='reachable').exists())
+        self.assertTrue(updated_llama.tests.filter(outcome='reachable').exists())
         self.assertEqual(current_model_selection(Organization.objects.get(pk=self.company.pk)).endpoint_id,
-                         updated_ollama.pk)
+                         updated_llama.pk)
         restricted = execute(admin, propose('set_model_limits', changes={'models': [
             {'endpoint': str(updated_claude.pk), 'expected_revision': updated_claude.revision,
              'max_output_tokens': 2_048}]}))

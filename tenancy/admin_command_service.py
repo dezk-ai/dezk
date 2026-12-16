@@ -981,6 +981,13 @@ def _bind_model_limits(member, call, now):
         ).first()
         if record is None:
             raise AdminCommandError(Failure.NOT_FOUND)
+        new_context = item.get('context_tokens', record.context_tokens)
+        new_output = item.get('max_output_tokens', record.max_output_tokens)
+        changed = {field: value for field, value in (
+            ('context_tokens', new_context), ('max_output_tokens', new_output))
+            if field in item and value != getattr(record, field)}
+        if not changed:
+            continue
         if not is_current(record) or record.revision != item['expected_revision']:
             raise AdminCommandError(Failure.STALE_REVISION)
         if not allowed(organization, f'endpoint:{record.pk}', endpoint=record):
@@ -1005,16 +1012,9 @@ def _bind_model_limits(member, call, now):
                     f'{cap:,} tokens.')
             if record.kind in ('ollama', 'llama-server') or cap is None:
                 needs_self_hosted_warning = True
-        new_context = item.get('context_tokens', record.context_tokens)
-        new_output = item.get('max_output_tokens', record.max_output_tokens)
         if new_output >= new_context:
             raise AdminCommandError(Failure.INVALID_ARGUMENTS,
                                     'The maximum reply length must be smaller than the context size.')
-        changed = {field: value for field, value in (
-            ('context_tokens', new_context), ('max_output_tokens', new_output))
-            if field in item and value != getattr(record, field)}
-        if not changed:
-            continue
         records.append(record)
         before_models.append({'endpoint': str(record.pk), 'name': record.name, 'model': record.model,
                               **{field: getattr(record, field) for field in changed}})
@@ -1483,19 +1483,21 @@ def _apply(member, proposal, now, login=None):
             record = ModelEndpoint.objects.select_related('key').filter(
                 pk=item['endpoint'], organization=member.organization, removed=False,
             ).first()
-            if record is None or not is_current(record) or record.revision != item['expected_revision']:
+            if record is None:
                 raise ValidationError('This model changed before confirmation.')
-            if not allowed(member.organization, f'endpoint:{record.pk}', endpoint=record):
-                raise ValidationError('Company security restrictions do not permit editing this model.')
             new_context = item.get('context_tokens', record.context_tokens)
             new_output = item.get('max_output_tokens', record.max_output_tokens)
             if new_context == record.context_tokens and new_output == record.max_output_tokens:
                 continue
+            if not is_current(record) or record.revision != item['expected_revision']:
+                raise ValidationError('This model changed before confirmation.')
+            if not allowed(member.organization, f'endpoint:{record.pk}', endpoint=record):
+                raise ValidationError('Company security restrictions do not permit editing this model.')
             revised = revise_model_endpoint(
                 member, record, kind=record.kind, base_url=record.base_url, model=record.model,
                 context_tokens=new_context, max_output_tokens=new_output,
                 use_key=record.key is not None, enabled=record.enabled, probed=False)
-            if record.kind == 'ollama' and record.enabled:
+            if record.kind in ('ollama', 'llama-server') and record.enabled:
                 prev_test = record.tests.filter(outcome='reachable').order_by('-tested_at', '-pk').first()
                 if prev_test is not None:
                     record_test(member, revised, {
@@ -1503,7 +1505,7 @@ def _apply(member, proposal, now, login=None):
                         'model_digest': prev_test.model_digest, 'model_path': prev_test.model_path,
                         'thinking': prev_test.thinking, 'efforts': prev_test.efforts,
                     })
-                    carry_selections(member, record, revised)
+                carry_selections(member, record, revised)
             updated.append({'endpoint': str(revised.pk), 'saved_revision': revised.revision})
         if not updated:
             raise ValidationError('Nothing would change.')
