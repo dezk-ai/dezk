@@ -48,8 +48,10 @@ type UpdateCacheEntry = {updates: Map<string, CatalogSkill>; at: number};
 const UPDATE_CACHE_TTL_MS = 30_000;
 const MAX_UPDATE_CACHE = 32;
 const updateCache = new Map<string, UpdateCacheEntry>();
+let updateCacheGen = 0;
 
 function clearUpdateCache() {
+  updateCacheGen++;
   updateCache.clear();
 }
 
@@ -81,6 +83,7 @@ async function skillUpdates(items: Skill[], fresh = false): Promise<Map<string, 
       return new Map(hit.updates);
     }
   }
+  const gen = updateCacheGen;
   try {
     const response = await fetch(
       '/skills/catalog.json?names=' + encodeURIComponent([...pinned.keys()].join(',')),
@@ -93,7 +96,7 @@ async function skillUpdates(items: Skill[], fresh = false): Promise<Map<string, 
         updates.set(skill.name, skill);
       }
     }
-    if (response.ok && value !== null) {
+    if (gen === updateCacheGen && response.ok && value !== null) {
       if (updateCache.has(cacheKey)) updateCache.delete(cacheKey);
       updateCache.set(cacheKey, {updates: new Map(updates), at: Date.now()});
       while (updateCache.size > MAX_UPDATE_CACHE) {

@@ -86,8 +86,7 @@ export function PersonalSkills({bot, botOwned, actions, knownSelection}: {
     if (!bot || !botOwned) { setSelected([]); return; }
     if (knownSelection && knownSelection.bot === bot) {
       if (knownSelection.items !== null) { setSelected(knownSelection.items); return; }
-      setSelected(null);
-      return;
+      if (!knownSelection.failed) { setSelected(null); return; }
     }
     setSelected(null);
     void refreshSelection();

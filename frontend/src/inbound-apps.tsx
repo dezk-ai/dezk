@@ -343,12 +343,14 @@ export function AppApprovalCard({request, run = false}: {request: string; run?: 
   useEffect(() => {
     const s = appsStore.snapshot as Snapshot | null;
     if (s === null) { setData(null); return; }
-    if (Array.isArray(s.pending)) { setData(s); setError(''); }
+    if (Array.isArray(s.pending)) { setData(s); }
   }, [appsStore.snapshot]);
   useEffect(() => {
     let live = true;
     const load = () => appsStore.refresh().then(ok => {
-      if (live && !ok && !hasDataRef.current) setError('The app request could not be loaded.');
+      if (!live) return;
+      if (ok) setError(prev => prev === 'The app request could not be loaded.' ? '' : prev);
+      else if (!hasDataRef.current) setError('The app request could not be loaded.');
     });
     void load();
     // A request shared, declined, or stopped elsewhere is reflected when the page is seen again.

@@ -44,7 +44,7 @@ function useBusy() {
     catch { setNote('That could not be confirmed. Refresh before trying again.'); }
     finally { locked.current = false; setBusy(''); }
   }
-  return {busy, note, run};
+  return {busy, note, clearNote: () => setNote(''), run};
 }
 
 function Row({skill, attached, selected, company, conversation, bot, botOwned, actions, control}: {skill: Skill; attached: boolean; selected?: boolean; company?: boolean; conversation: string; bot?: string; botOwned?: boolean; actions: SkillActions;
@@ -80,13 +80,14 @@ function Row({skill, attached, selected, company, conversation, bot, botOwned, a
 
 function Skills({state, actions}: {state: State; actions: SkillActions}) {
   const control = useBusy();
+  useEffect(() => { control.clearNote(); }, [state.conversation, state.bot]);
   const owned = state.botOwned && !!state.bot && !!actions.catalog && !state.assistant;
   if (!state.bot) return <div className="skills"><p className="muted small">Select an agent to see its skills.</p></div>;
   if (state.assistant) return <div className="skills"><p className="muted small">Choose this assistant's skills in its own Skills view, at the top of Agents.</p></div>;
   return <div className="skills">
     {state.error && <p role="status">{state.error}</p>}
     {owned && <AgentSkills conversation={state.conversation} bot={state.bot} selected={state.selected}
-      personal={state.personalBot === state.bot ? state.personal : null}
+      personal={state.personalBot === state.bot ? state.personal : undefined}
       personalFailed={state.personalBot === state.bot && state.personalFailed}
       updates={state.updates} actions={actions} control={control}/>}
     {/* ADR 0269: an owned agent offers no new attachment, and a stored one stays until its conversation ends. */}
@@ -180,14 +181,14 @@ function PublicSkills({bot, query, actions}: {bot: string; query: string; action
  * skill is in this agent's list. Off leaves a Company or Platform skill for the agent to look up. The list
  * reads selections and the catalog only, so it does not depend on how a turn reads a skill. */
 function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, personalFailed: suppliedPersonalFailed, updates, actions, control}: {
-    conversation: string; bot: string; selected: Skill[] | null; personal: PersonalSelection[] | null; personalFailed: boolean;
+    conversation: string; bot: string; selected: Skill[] | null; personal?: PersonalSelection[] | null; personalFailed: boolean;
     updates: string[]; actions: SkillActions; control: ReturnType<typeof useBusy>}) {
   const [fallbackPersonal, setFallbackPersonal] = useState<PersonalSelection[] | null>(null);
   const [fallbackPersonalFailed, setFallbackPersonalFailed] = useState(false);
   // The Your skills section's last list: empty with the computer off, and this list reads no computer itself.
   const mine = useSyncExternalStore(subscribePersonalSkills, knownPersonalSkills) || [];
   const personal = suppliedPersonal ?? fallbackPersonal ?? [];
-  const personalFailed = suppliedPersonalFailed || (suppliedPersonal === null && fallbackPersonalFailed);
+  const personalFailed = suppliedPersonalFailed || (suppliedPersonal === undefined && fallbackPersonalFailed);
   const botRef = useRef(bot);
   botRef.current = bot;
   const readPersonal = () => {
@@ -207,10 +208,8 @@ function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, p
     setFallbackPersonalFailed(false);
   }, [bot]);
   useEffect(() => {
-    if (!actions.personal || suppliedPersonal !== null || suppliedPersonalFailed) return;
-    // Defer fallback only when skills-controller isn't supplying personal selections (e.g. direct tests).
-    const timer = setTimeout(() => { readPersonal(); }, 250);
-    return () => clearTimeout(timer);
+    if (!actions.personal || suppliedPersonal !== undefined || suppliedPersonalFailed) return;
+    readPersonal();
   }, [actions, bot, suppliedPersonal, suppliedPersonalFailed]);
   const [query, setQuery] = useState(''), [view, setView] = useState<View>('on');
   const onOnly = view === 'on';

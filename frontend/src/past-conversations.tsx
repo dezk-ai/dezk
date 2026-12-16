@@ -10,8 +10,10 @@ let reopener: ((bot: string, conversation: string) => Promise<void>) | null = nu
 let pastRenamer: ((conversation: string, title: string) => Promise<{title: string; renamed: boolean}>) | null = null;
 const MAX_PAST_CACHE = 16;
 const pastCache = new Map<string, PastPage>();
+let pastCacheGen = 0;
 
 function clearPastCache() {
+  pastCacheGen++;
   pastCache.clear();
 }
 if (typeof window !== 'undefined') {
@@ -21,7 +23,11 @@ if (typeof window !== 'undefined') {
 
 export function setPastLister(next: typeof lister) { lister = next; }
 export function setReopener(next: typeof reopener) {
-  reopener = next ? async (bot, conversation) => { pastCache.delete(bot); return next(bot, conversation); } : null;
+  reopener = next ? async (bot, conversation) => {
+    pastCacheGen++;
+    pastCache.delete(bot);
+    return next(bot, conversation);
+  } : null;
 }
 export function setPastRenamer(next: typeof pastRenamer) { pastRenamer = next; }
 export const PAST_EVENT = 'platform:past-conversations';
@@ -47,6 +53,7 @@ export function PastConversations() {
   async function load(bot: string, before: number | null) {
     if (!lister) return;
     const mine = loadEpoch.current;
+    const gen = pastCacheGen;
     if (before !== null) paginated.current = true;
     const cached = before === null ? pastCache.get(bot) : undefined;
     if (cached) {
@@ -60,6 +67,7 @@ export function PastConversations() {
     }
     try {
       const page = await lister(bot, before);
+      if (mine !== loadEpoch.current || gen !== pastCacheGen) return;
       if (before === null) {
         if (pastCache.has(bot)) pastCache.delete(bot);
         pastCache.set(bot, page);
@@ -69,11 +77,10 @@ export function PastConversations() {
           pastCache.delete(oldest);
         }
       }
-      if (mine !== loadEpoch.current) return;
       if (before === null && paginated.current) return;
       setItems(old => before === null ? page.conversations : [...old, ...page.conversations]);
       setNext(page.next_before); setState('idle');
-    } catch { if (mine === loadEpoch.current && !cached) setState('failed'); }
+    } catch { if (mine === loadEpoch.current && gen === pastCacheGen && !cached) setState('failed'); }
   }
   useEffect(() => {
     const show = (event: Event) => {
@@ -113,6 +120,8 @@ export function PastConversations() {
     setBusy(item.conversation); setRenameError('');
     try {
       const saved = await pastRenamer(item.conversation, checked.title);
+      loadEpoch.current++;
+      pastCacheGen++;
       if (agent) pastCache.delete(agent.bot);
       setItems(old => old.map(row => row.conversation === item.conversation
         ? {...row, title: saved.title, renamed: saved.renamed} : row));

@@ -17,8 +17,10 @@ const MAX_BROWSE_CACHE = 32;
 
 const browseCache = new Map<string, {skills: CatalogSkill[]; at: number}>();
 const browseInFlight = new Map<string, Promise<CatalogSkill[]>>();
+let browseCacheGen = 0;
 
 function clearBrowseCache() {
+  browseCacheGen++;
   browseCache.clear();
   browseInFlight.clear();
 }
@@ -44,6 +46,7 @@ export function createCatalogSkills(ctx: ChatContext) {
       const existing = browseInFlight.get(query);
       if (existing) return existing;
     }
+    const gen = browseCacheGen;
     const flight = (async () => {
       const response = await fetch(
         '/skills/catalog.json?q=' + encodeURIComponent(query) + (browse ? '&browse=1' : ''),
@@ -52,7 +55,7 @@ export function createCatalogSkills(ctx: ChatContext) {
       const value = response.ok ? await response.json().catch(() => null) : null;
       if (!Array.isArray(value?.skills)) throw new CommandRefused('Skills Hub is unavailable. Try again later.');
       const skills = value.skills as CatalogSkill[];
-      if (browse) {
+      if (browse && gen === browseCacheGen) {
         if (browseCache.has(query)) browseCache.delete(query);
         browseCache.set(query, {skills, at: Date.now()});
         while (browseCache.size > MAX_BROWSE_CACHE) {

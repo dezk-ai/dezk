@@ -20,8 +20,10 @@ let conversationFiles: ConversationFiles = {key: '', conversation: '', files: []
 const conversationListeners = new Set<() => void>();
 const MAX_CONV_FILES_CACHE = 16;
 const convFilesCache = new Map<string, ConversationFile[]>();
+let convFilesCacheGen = 0;
 
 function clearConvFilesCache() {
+  convFilesCacheGen++;
   convFilesCache.clear();
 }
 if (typeof window !== 'undefined') {
@@ -63,7 +65,9 @@ export function useConversationSource() {
       : {key, conversation, files: cached ?? [], note: null, opening: ''});
     const read = pageReader();
     if (!conversation || !read) return;
+    const gen = convFilesCacheGen;
     read('conversation_files', {conversation}).then(value => {
+      if (gen !== convFilesCacheGen || conversationFiles.key !== key) return;
       const files = checkedFiles(value);
       if (convFilesCache.has(conversation)) convFilesCache.delete(conversation);
       convFilesCache.set(conversation, files);
@@ -72,8 +76,8 @@ export function useConversationSource() {
         if (oldest === undefined) break;
         convFilesCache.delete(oldest);
       }
-      if (conversationFiles.key === key) setConversation({files});
-    }, () => {if (!cached && conversationFiles.key === key) setConversation({files: []});});
+      setConversation({files});
+    }, () => {if (gen === convFilesCacheGen && !cached && conversationFiles.key === key) setConversation({files: []});});
   }, [conversation, finished]);
 }
 

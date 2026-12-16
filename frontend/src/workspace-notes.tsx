@@ -11,9 +11,13 @@ import {computerState, ComputerRequestError, filesToken, readComputer, requestCo
 
 const MAX_NOTES_CACHE = 16;
 const notesCache = new Map<string, Note>();
+let notesCacheGen = 0;
+let notesClearGen = 0;
 const noteKey = (scope: NotesScope, bot: string) => `${scope}:${scope === 'bot' ? bot : ''}`;
 
 function clearNotesCache() {
+  notesCacheGen++;
+  notesClearGen++;
   notesCache.clear();
 }
 if (typeof window !== 'undefined') {
@@ -108,14 +112,18 @@ export function localDay(now = new Date()) {
 }
 /** /remember: one dated line at the end of the note, under the guest tool's lock. */
 export async function appendNote(scope: Exclude<NotesScope, 'profile'>, bot: string, text: string) {
-  notesCache.delete(noteKey(scope, bot));
-  return call<{scope: NotesScope; version: string; size: number; limit: number}>('/workspace/notes/append',
+  const result = await call<{scope: NotesScope; version: string; size: number; limit: number}>('/workspace/notes/append',
     {...target(scope, bot), text, date: localDay()}, scope);
+  notesCacheGen++;
+  notesCache.delete(noteKey(scope, bot));
+  return result;
 }
 export async function saveNote(scope: NotesScope, bot: string, text: string, version: string) {
-  notesCache.delete(noteKey(scope, bot));
-  return call<{scope: NotesScope; version: string; size: number; limit: number}>('/workspace/notes/save',
+  const result = await call<{scope: NotesScope; version: string; size: number; limit: number}>('/workspace/notes/save',
     {...target(scope, bot), text, version}, scope);
+  notesCacheGen++;
+  notesCache.delete(noteKey(scope, bot));
+  return result;
 }
 
 const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 102.4) / 10} KiB`;
@@ -135,6 +143,7 @@ export function NotesView({bot}: {bot: string}) {
 
   async function refresh(which = scope, forceStatus = false) {
     const mine = ++epoch.current;
+    const gen = notesCacheGen;
     const key = noteKey(which, bot);
     const cached = notesCache.get(key);
     if (cached) {
@@ -145,6 +154,7 @@ export function NotesView({bot}: {bot: string}) {
     } else {
       setNote(null);
     }
+    let statusResolved = false;
     try {
       const knownStatus = computerState().status;
       let value: Status;
@@ -157,6 +167,7 @@ export function NotesView({bot}: {bot: string}) {
       }
       setStatus(value);
       if (value.state !== 'awake' || !value.notes) return;
+      statusResolved = true;
       let read: Note;
       try {
         read = await readNote(which, bot);
@@ -167,19 +178,23 @@ export function NotesView({bot}: {bot: string}) {
         throw err;
       }
       if (mine !== epoch.current) return;
-      if (notesCache.has(key)) notesCache.delete(key);
-      notesCache.set(key, read);
-      while (notesCache.size > MAX_NOTES_CACHE) {
-        const oldest = notesCache.keys().next().value;
-        if (oldest === undefined) break;
-        notesCache.delete(oldest);
+      if (gen === notesCacheGen) {
+        if (notesCache.has(key)) notesCache.delete(key);
+        notesCache.set(key, read);
+        while (notesCache.size > MAX_NOTES_CACHE) {
+          const oldest = notesCache.keys().next().value;
+          if (oldest === undefined) break;
+          notesCache.delete(oldest);
+        }
       }
       setNote(read);
       setDraft(current => (!cached || forceStatus || current === cached.text ? read.text : current));
     } catch (error) {
       if (mine !== epoch.current) return;
       if (error instanceof NotesError && error.reason === 'off') setStatus({state: 'asleep'});
-      else if (!cached || forceStatus) setMessage({text: error instanceof NotesError ? error.message : MESSAGES.unreachable, error: true});
+      else if (!cached || forceStatus || !statusResolved) {
+        setMessage({text: error instanceof NotesError ? error.message : MESSAGES.unreachable, error: true});
+      }
     }
   }
   useEffect(() => {setMessage(null); void refresh(scope);}, [scope, bot]);
@@ -211,9 +226,11 @@ export function NotesView({bot}: {bot: string}) {
   const save = () => run('save', async () => {
     if (!note) return '';
     if (bytes(draft) > NOTES_LIMIT) throw new NotesError('The notes can be at most 16 KiB. Make them shorter.', 'refused');
+    ++epoch.current;
+    const clearGen = notesClearGen;
     const saved = await saveNote(scope, bot, draft, note.version);
     const updated = {...note, exists: !!draft, version: saved.version, text: draft, size: saved.size};
-    notesCache.set(noteKey(scope, bot), updated);
+    if (clearGen === notesClearGen) notesCache.set(noteKey(scope, bot), updated);
     setNote(updated);
     return draft ? 'Saved the notes.' : 'Cleared the notes.';
   });
