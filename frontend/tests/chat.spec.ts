@@ -6907,8 +6907,15 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
     (window as any).postReply={notice:'AWS Bedrock key AKIA…MPLE saved as Bedrock team, version 1.',saved_key:'key-bedrock-new'};
   });
   await page.getByRole('button',{name:'Add key',exact:true}).click();
-  await expect(keys.getByLabel('Secret Access Key',{exact:true})).toHaveValue('');
-  await expect(keys.getByLabel('Session Token (optional)',{exact:true})).toHaveValue('');
+  const bedrockCard=page.locator('#model-key-key-bedrock-new');
+  await expect(bedrockCard).toBeVisible();
+  await expect(bedrockCard.locator('> details')).toHaveAttribute('open','');
+  await expect(page.locator('#model-key-add-section > details')).not.toHaveAttribute('open','');
+  await expect(page.locator('#model-key-add-type')).toHaveValue('openai');
+  await expect(page.locator('#model-key-add-secret')).toHaveValue('');
+  const addKeySection=page.locator('#model-key-add-section');
+  await expect(addKeySection.getByLabel('Secret Access Key',{exact:true})).toHaveCount(0);
+  await expect(addKeySection.getByLabel('Session Token (optional)',{exact:true})).toHaveCount(0);
   const bedrockKeySubmitted=await page.evaluate(()=>(window as any).submitted);
   expect(bedrockKeySubmitted.action).toBe('/keys/register');
   expect(bedrockKeySubmitted.body.provider).toBe('aws-bedrock');
@@ -6917,11 +6924,7 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
     mode:'access_key',access_key_id:'AKIAIOSFODNN7EXAMPLE',secret_access_key:'bedrockSecretExample',
     session_token:'sessionTokenExample',role_arn:'arn:aws:iam::123456789012:role/BedrockRole',external_id:'ext-123',
   });
-  await expect(page.locator('#model-key-key-bedrock-new')).toBeVisible();
-  await expect(page.locator('#model-key-add-section > details')).not.toHaveAttribute('open','');
   // Rotating an AWS Bedrock key serializes the new credentials and clears secrets on submit.
-  const bedrockCard=page.locator('#model-key-key-bedrock-new');
-  await expect(bedrockCard.locator('> details')).toHaveAttribute('open','');
   await bedrockCard.getByRole('button',{name:'Rotate key'}).click();
   await bedrockCard.getByLabel('Access Key ID',{exact:true}).fill('TESTBEDROCKKEY000002');
   await bedrockCard.getByLabel('Secret Access Key',{exact:true}).fill('rotated-synthetic-bedrock-secret');
