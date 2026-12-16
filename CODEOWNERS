@@ -1,9 +1,34 @@
 # The maintainers team must be visible and have write access to this repository.
-# ADR 0311 (owner, 2026-12-16): aligned with .gitlab/CODEOWNERS so only the tenancy
-# authorization core, migrations, install/release scripts, CI and CODEOWNERS require
-# maintainer approval; other Community changes merge on cross-agent review and CI.
 /CODEOWNERS @dezk-ai/maintainers
 /.github/ @dezk-ai/maintainers
+/scripts/github_check_range.sh @dezk-ai/maintainers
+/.gitleaks.toml @dezk-ai/maintainers
+/pyproject.toml @dezk-ai/maintainers
+/frontend/package*.json @dezk-ai/maintainers
+/scripts/check_*.py @dezk-ai/maintainers
+/scripts/ci_*.py @dezk-ai/maintainers
+/scripts/licence_check.py @dezk-ai/maintainers
+/scripts/licence_approved.json @dezk-ai/maintainers
+/scripts/open_content.json @dezk-ai/maintainers
+/scripts/open_content/ @dezk-ai/maintainers
+/scripts/*_requirements.txt @dezk-ai/maintainers
+/scripts/dezk_community_install.sh @dezk-ai/maintainers
+/scripts/dezk_community_bundle.py @dezk-ai/maintainers
+/scripts/dezk_open*.py @dezk-ai/maintainers
+/scripts/dezk-manage @dezk-ai/maintainers
+/scripts/chat_demo.py @dezk-ai/maintainers
+/scripts/demo_root_operator.py @dezk-ai/maintainers
+/scripts/demo_root_service_schemas.py @dezk-ai/maintainers
+/scripts/install_desktop_client.py @dezk-ai/maintainers
+/scripts/install_firecracker.sh @dezk-ai/maintainers
+/scripts/run_firecracker_smoke.sh @dezk-ai/maintainers
+/scripts/seed_scan.py @dezk-ai/maintainers
+/scripts/upgrade_steps.py @dezk-ai/maintainers
+/scripts/release_bundle.py @dezk-ai/maintainers
+/guest/ @dezk-ai/maintainers
+# ADR 0311 section 4 (narrowed 2026-12-10, aligned with .gitlab/CODEOWNERS):
+# decision records, the tenancy authorization core and migrations keep a maintainer review.
+/docs/adr/ @dezk-ai/maintainers
 /tenancy/roles.py @dezk-ai/maintainers
 /tenancy/role_authoring.py @dezk-ai/maintainers
 /tenancy/models/ @dezk-ai/maintainers
@@ -28,10 +53,3 @@
 /tenancy/member_deletion.py @dezk-ai/maintainers
 /tenancy/record_purges.py @dezk-ai/maintainers
 **/migrations/ @dezk-ai/maintainers
-/scripts/install_* @dezk-ai/maintainers
-/scripts/release_* @dezk-ai/maintainers
-/scripts/dezk_community_install.sh @dezk-ai/maintainers
-/scripts/dezk_community_bundle.py @dezk-ai/maintainers
-/scripts/dezk_open_upgrade.py @dezk-ai/maintainers
-/scripts/upgrade_steps.py @dezk-ai/maintainers
-/scripts/dezk-manage @dezk-ai/maintainers
