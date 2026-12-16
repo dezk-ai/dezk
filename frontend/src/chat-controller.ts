@@ -8,6 +8,7 @@
 import {mountComposer} from './composer';
 import {typingStart} from './typing-start';
 import {createBotsController} from './chat/bots';
+import {createChatCache} from './chat/cache';
 import {registerChatCommands} from './chat/commands';
 import {createLifecycleController} from './chat/lifecycle';
 import {mountChatPanels} from './chat/panels';
@@ -34,6 +35,7 @@ export type {ChatPage};
 export function startChat(page: ChatPage) {
   const state = createChatState();
   const storage = createChatStorage(state);
+  const cache = createChatCache();
   const status = (text: string) => page.status(text);
   const failure = (message: string) => page.failure(message);
 
@@ -70,6 +72,7 @@ export function startChat(page: ChatPage) {
     page,
     state,
     storage,
+    cache,
     composer,
     computerStart,
     status,
@@ -109,6 +112,8 @@ export function startChat(page: ChatPage) {
     newConversation: lifecycle.newConversation,
     resetBotContext: lifecycle.resetBotContext,
     selectBot: bots.selectBot,
+    prefetchBot: bots.prefetchBot,
+    fetchConversationBot: bots.fetchConversationBot,
     showBot: bots.showBot,
     refreshBots: bots.refreshBots,
     renderRail: bots.renderRail,

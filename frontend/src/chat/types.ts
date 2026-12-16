@@ -9,6 +9,7 @@ import {parseRoute} from '../route';
 import type {mountSkills} from '../skills';
 import {useSlot} from '../slots';
 import type {typingStart} from '../typing-start';
+import type {BotLookup, ChatCache} from './cache';
 
 /** The chat edge reads that the page's reader offers in every edition (ADR 0178, 0228). `run_usage` gives the open
  * per-turn token and cost line. docs/editions.md (amendment of 2026-11-26): an extension's `page.read` entries add their own
@@ -341,7 +342,9 @@ export type ChatOps = {
   newConversation: () => Promise<void>;
   resetBotContext: (botId: string) => Promise<void>;
   selectBot: (id: string) => Promise<void>;
-  showBot: (tries?: number) => Promise<void>;
+  prefetchBot: (id: string) => void;
+  fetchConversationBot: (owner: string) => Promise<BotLookup | null>;
+  showBot: (tries?: number, prefetched?: Promise<BotLookup | null>) => Promise<void>;
   refreshBots: () => Promise<void>;
   renderRail: () => void;
   refreshConversations: () => Promise<void>;
@@ -367,6 +370,7 @@ export type ChatContext = {
   page: ChatPage;
   state: ChatState;
   storage: ChatStorage;
+  cache: ChatCache;
   composer: ComposerHandle;
   computerStart: ComputerStartHandle;
   status: (text: string) => void;

@@ -39,7 +39,7 @@ const railOrder = (bots: Bot[], order: readonly string[]) => orderBots(bots.filt
 // A row's place in the member's order, and its drag and drop handlers.
 type Reorder = {index: number; count: number; by: (delta: number) => void; row: LiHTMLAttributes<HTMLLIElement> & {[key: `data-${string}`]: string | undefined}};
 type Mutation = 'bot_create' | 'bot_delete' | 'bot_update' | 'bot_catalog_skills' | 'bot_own_browser' | 'bot_share' | 'bot_unshare';
-export type BotActions = {computerSetup?: {size: string; setup_url: string | null}; choose: (id: string) => void; reset: (id: string) => Promise<void>; mutate: (action: Mutation, payload: Record<string, string | string[] | boolean>) => Promise<unknown>};
+export type BotActions = {computerSetup?: {size: string; setup_url: string | null}; choose: (id: string) => void; prefetch?: (id: string) => void; reset: (id: string) => Promise<void>; mutate: (action: Mutation, payload: Record<string, string | string[] | boolean>) => Promise<unknown>};
 // `running` names the bots with a turn in flight, for the rail's state dot.
 type State = {bots: Bot[]; current: string | null; previews: Record<string, string>; disabled: boolean; running?: string[]};
 function Avatar({bot}: {bot: Pick<Bot, 'id' | 'name' | 'icon' | 'kind'>}) {
@@ -265,6 +265,9 @@ function BotRailRow({bot, preview, current, mark, running = false, actions, disa
   const simple = useSimpleMode();
   const [menu, setMenu] = useState<{left: number; top: number} | null>(null);
   const trigger = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null), focusLast = useRef(false);
+  const hoverPrefetch = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelPrefetch = () => { clearTimeout(hoverPrefetch.current); hoverPrefetch.current = undefined; };
+  useEffect(() => cancelPrefetch, []);
   const close = (focus = false) => {setMenu(null); if (focus) trigger.current?.focus();};
   const state = bot.suspended ? 'Suspended' : mark ? mark.state : running ? 'Running' : 'Idle';
   const sharedBy = bot.shared ? 'Shared by ' + colleagueName(colleagues, bot.owner) : '';
@@ -307,7 +310,14 @@ function BotRailRow({bot, preview, current, mark, running = false, actions, disa
   };
   return <li className="bot-rail-row" data-current={current} data-accent={accentOf(bot.id)} {...reorder?.row}>
     <button type="button" className={'bot-item' + (current ? ' active' : '')} data-bot={bot.id} data-rail-tooltip={bot.name + (mark ? ' · ' + mark.note : '') + (apps.length ? ` · ${apps.length} app${apps.length === 1 ? '' : 's'}` : '')}
-      disabled={disabled || !!bot.suspended} aria-label={bot.name + (mark ? ' · ' + mark.note : '')} aria-describedby={`bot-state-${bot.id}`} aria-pressed={current} onClick={() => actions.choose(bot.id)}>
+      disabled={disabled || !!bot.suspended} aria-label={bot.name + (mark ? ' · ' + mark.note : '')} aria-describedby={`bot-state-${bot.id}`} aria-pressed={current}
+      onPointerEnter={event => {
+        if (event.pointerType !== 'mouse' || current || disabled || bot.suspended || !actions.prefetch) return;
+        cancelPrefetch();
+        hoverPrefetch.current = setTimeout(() => { hoverPrefetch.current = undefined; actions.prefetch?.(bot.id); }, 180);
+      }}
+      onPointerLeave={cancelPrefetch}
+      onClick={() => { cancelPrefetch(); actions.choose(bot.id); }}>
       <span className="bot-avatar-shell" aria-hidden="true"><Avatar bot={bot}/><span className={'bot-state-dot ' + (attention ? 'attention' : running ? 'running' : 'idle')}/>{attention && <span className="bot-attention-dot">!</span>}</span>
       <span className="bot-text"><span className="bot-name"><span className="bot-title">{bot.name}</span>{bot.kind ? <span className="bot-tag">{assistant(bot.kind, 'tag')}</span>
         : (bot.shared || bot.suspended || bot.default) && <span className={'bot-tag' + (bot.default ? ' bot-default-tag' : '')}

@@ -1,20 +1,56 @@
 /* Control-plane actions, chat token authorization, own-bot loading, and SSE thread streaming for rooms. */
-import {useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {clearSharedChatToken, getSharedChatToken, setSharedChatToken} from '../chat-token';
 import {clientVersion, post, sleep} from '../client';
+import {
+  deleteCachedRoomThread,
+  deleteRoomPrefetch,
+  getCachedRoomThread,
+  getRoomPrefetch,
+  isRoomCacheFresh,
+  setCachedRoomThread,
+  setRoomPrefetch,
+} from './cache';
 import type {OwnBot, RoomsSnapshot, Thread} from './types';
 
 export function useChatToken(csrf: string, wanted: boolean) {
-  const [token, setToken] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(() => (wanted ? getSharedChatToken() || null : null));
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!wanted || token) return;
+    const shared = getSharedChatToken();
+    if (shared) { setToken(shared); return; }
     let live = true;
     post<{csrf: string}>('/chat/authorize', csrf, {authorization: true, body: {}})
-      .then(result => { if (live) setToken(result.csrf); })
+      .then(result => {
+        setSharedChatToken(result.csrf);
+        if (live) setToken(result.csrf);
+      })
       .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
   }, [csrf, wanted, token]);
-  return {token, failed, reset: () => setToken(null)};
+  return {token, failed, reset: () => { clearSharedChatToken(); setToken(null); }};
+}
+
+/** Read-only intent prefetch for a joined room; strictly validates response shape before caching. */
+export function prefetchRoom(roomId: string): void {
+  const token = getSharedChatToken();
+  if (!token || isRoomCacheFresh(roomId) || getRoomPrefetch(roomId)) return;
+  const flight = post<unknown>('/chat/api/room_history', token, {body: {room: roomId}})
+    .then(value => {
+      const candidate = value as Partial<Thread> | null;
+      if (candidate && candidate.room?.id === roomId && Array.isArray(candidate.posts) && Array.isArray(candidate.pending)) {
+        const valid = candidate as Thread;
+        setCachedRoomThread(roomId, valid);
+        return valid;
+      }
+      return null;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (getRoomPrefetch(roomId) === flight) deleteRoomPrefetch(roomId);
+    });
+  setRoomPrefetch(roomId, flight);
 }
 
 /** A control-plane room action: the form fields, answered with the notice and the fresh snapshot. */
@@ -62,9 +98,39 @@ export function useRoomStream({
   onResetToken: () => void;
   setStatus: (text: string) => void;
 }) {
-  const [thread, setThread] = useState<Thread | null>(null);
+  const [state, setState] = useState<{roomId: string; thread: Thread | null}>(() => ({
+    roomId,
+    thread: getCachedRoomThread(roomId),
+  }));
   const latest = useRef({roomJoined, onResetToken, setStatus});
   latest.current = {roomJoined, onResetToken, setStatus};
+
+  // Derive synchronously when switching rooms so frame 0 paints cached data (or empty) without flashing the prior room.
+  const thread = state.roomId === roomId ? state.thread : getCachedRoomThread(roomId);
+
+  const setThread = useCallback((next: Thread | null | ((current: Thread | null) => Thread | null)) => {
+    setState(previous => {
+      const base = previous.roomId === roomId ? previous.thread : getCachedRoomThread(roomId);
+      const resolved = typeof next === 'function' ? next(base) : next;
+      if (resolved && resolved.room.id === roomId) setCachedRoomThread(roomId, resolved);
+      return {roomId, thread: resolved};
+    });
+  }, [roomId]);
+
+  useEffect(() => {
+    const cached = getCachedRoomThread(roomId);
+    setState({roomId, thread: cached});
+    let live = true;
+    const inFlight = getRoomPrefetch(roomId);
+    if (!cached && inFlight) {
+      void inFlight.then(prefetched => {
+        if (live && prefetched) {
+          setState(previous => previous.roomId === roomId && !previous.thread ? {roomId, thread: prefetched} : previous);
+        }
+      });
+    }
+    return () => { live = false; };
+  }, [roomId]);
 
   useEffect(() => {
     if (!chatEnabled) { latest.current.setStatus('Chat unavailable'); return; }
@@ -82,9 +148,18 @@ export function useRoomStream({
           if (response.status === 503) { latest.current.setStatus('Waiting for a free connection…'); await sleep(3000); continue; }
           if (response.status === 403) { latest.current.onResetToken(); return; }
           // A room just created or joined reaches the chat service a moment later.
-          if (response.status === 404 && streamed) { setThread(null); latest.current.setStatus('You are no longer in this room.'); return; }
+          if (response.status === 404 && streamed) {
+            deleteCachedRoomThread(roomId);
+            setState({roomId, thread: null});
+            latest.current.setStatus('You are no longer in this room.');
+            return;
+          }
           if (response.status === 404 && latest.current.roomJoined && ++missing <= 20) { latest.current.setStatus('Opening…'); await sleep(1500); continue; }
-          if (!response.ok) { latest.current.setStatus(response.status === 404 ? 'This room is not available to you.' : 'Unable to open the room.'); return; }
+          if (!response.ok) {
+            if (response.status === 404) deleteCachedRoomThread(roomId);
+            latest.current.setStatus(response.status === 404 ? 'This room is not available to you.' : 'Unable to open the room.');
+            return;
+          }
           streamed = true;
           const reader = response.body!.getReader(), decoder = new TextDecoder(); let buffer = '';
           while (!stopped) {
@@ -95,7 +170,12 @@ export function useRoomStream({
             let at;
             while ((at = buffer.indexOf('\n\n')) >= 0) {
               const event = buffer.slice(0, at); buffer = buffer.slice(at + 2);
-              if (event.startsWith('data: ')) { setThread(JSON.parse(event.slice(6))); latest.current.setStatus('Live'); }
+              if (event.startsWith('data: ')) {
+                const parsed = JSON.parse(event.slice(6)) as Thread;
+                setCachedRoomThread(roomId, parsed);
+                setState({roomId, thread: parsed});
+                latest.current.setStatus('Live');
+              }
             }
           }
         } catch (exc) {

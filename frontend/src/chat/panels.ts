@@ -3,6 +3,7 @@ import type {Proposal} from '../bot-proposals';
 import {mount} from '../chat-mount';
 import type {Page} from '../history';
 import type {RoutineEditResult} from '../routine-edit';
+import type {Routine} from '../routine-types';
 import {mountRoutines} from '../routines';
 import type {SkillDraft} from '../skill-draft';
 import type {ChatTurn} from '../turn';
@@ -73,7 +74,10 @@ export function mountChatPanels(ctx: ChatContext) {
       const active = state.pages;
       if (!active) return;
       await active.older();
-      if (!state.stopped && owner === state.conversation && active === state.pages) ctx.ops.render(active.turns);
+      if (!state.stopped && owner === state.conversation && active === state.pages) {
+        if (owner) ctx.cache.patchConversation(owner, {pages: active, turns: active.turns, updatedAt: Date.now()});
+        ctx.ops.render(active.turns);
+      }
     },
   });
 
@@ -136,7 +140,9 @@ export function mountChatPanels(ctx: ChatContext) {
     try {
       const items = await ctx.transport.request('schedules', {conversation: owner});
       if (attempt !== state.epoch || state.stopped || serial !== scheduleRead || !Array.isArray(items)) return;
-      routinesView?.update(owner!, items);
+      const list = items as Routine[];
+      if (owner) ctx.cache.patchConversation(owner, {schedules: list});
+      routinesView?.update(owner!, list);
     } catch {
       if (attempt === state.epoch && !state.stopped && serial === scheduleRead) {
         routinesView?.update(owner!, null, 'Routines are temporarily unavailable. Reconnecting…');
@@ -146,16 +152,35 @@ export function mountChatPanels(ctx: ChatContext) {
 
   async function acceptPage(data: Page, active = state.pages) {
     if (!active) return null;
+    const owner = state.conversation;
     await active.snapshot(data);
     if (state.stopped || active !== state.pages) return null;
     state.lastHistoryAt = Date.now();
+    if (owner && owner === state.conversation) {
+      const existing = ctx.cache.getConversation(owner);
+      if (existing) {
+        ctx.cache.patchConversation(owner, {pages: active, turns: active.turns, resumeToken: state.resumeToken, updatedAt: Date.now()});
+      } else {
+        ctx.cache.setConversation(owner, {
+          pages: active,
+          turns: active.turns,
+          resumeToken: state.resumeToken,
+          botMeta: null,
+          schedules: null,
+          attachedSkills: null,
+          updatedAt: Date.now(),
+        });
+      }
+    }
     return active.turns;
   }
 
   async function readHistory(owner: string | null) {
     if (owner !== state.conversation || state.stopped) return null;
     const active = state.pages;
-    const data = await ctx.transport.request<Page>('history_page', {conversation: owner, before: null, limit: 50});
+    const prefetched = owner ? ctx.cache.getPrefetch(owner) : undefined;
+    if (prefetched && owner) ctx.cache.deletePrefetch(owner);
+    const data = await (prefetched ?? ctx.transport.request<Page>('history_page', {conversation: owner, before: null, limit: 50}));
     return acceptPage(data, active);
   }
 

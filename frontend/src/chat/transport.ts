@@ -1,4 +1,5 @@
 /* Chat edge authorization, authenticated RPC requests, idempotent turn admission, and warmup hints. */
+import {setSharedChatToken} from '../chat-token';
 import {post, retry, singleFlight, type ClientError} from '../client';
 import {readWithTimeout} from '../read-timeout';
 import {requestServiceProbe} from '../service-health';
@@ -40,6 +41,7 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
       );
       if (!state.stopped) {
         state.token = result.csrf;
+        setSharedChatToken(result.csrf);
         storage.adoptScope(result.scope);
       }
     } catch (exc) {

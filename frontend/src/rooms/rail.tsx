@@ -1,5 +1,5 @@
 /* Room list rail, new room creation form, and browse/join list. */
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {railToggleTip, useRailSection} from '../rail-sections';
 import {plural} from '../text';
 import {act} from './api';
@@ -16,8 +16,11 @@ function useRailFilter() {
   return query;
 }
 
-export function Rail({data, open, onOpen}: {data: RoomsSnapshot; open: Open; onOpen: (next: Open) => void}) {
+export function Rail({data, open, onOpen, onPrefetch}: {data: RoomsSnapshot; open: Open; onOpen: (next: Open) => void; onPrefetch?: (roomId: string) => void}) {
   const query = useRailFilter();
+  const hoverPrefetch = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelPrefetch = () => { clearTimeout(hoverPrefetch.current); hoverPrefetch.current = undefined; };
+  useEffect(() => cancelPrefetch, []);
   const mine = data.rooms.filter(room => room.joined && (!query || room.name.toLowerCase().includes(query)));
   const joinable = data.rooms.filter(room => !room.joined);
   const attention = (room: Room) => room.bots.some(bot => bot.mine && bot.state === 'invited');
@@ -42,7 +45,14 @@ export function Rail({data, open, onOpen}: {data: RoomsSnapshot; open: Open; onO
     <ul id="room-list" className="bot-list room-list" aria-label="Your rooms" hidden={empty}>
       {mine.map(room => <li key={room.id} className="bot-rail-row">
         <button className={'bot-item' + (open?.kind === 'room' && open.id === room.id ? ' active' : '')} type="button" data-room={room.id}
-          aria-pressed={open?.kind === 'room' && open.id === room.id} onClick={() => onOpen({kind: 'room', id: room.id})}
+          aria-pressed={open?.kind === 'room' && open.id === room.id}
+          onPointerEnter={event => {
+            if (event.pointerType !== 'mouse' || (open?.kind === 'room' && open.id === room.id) || !onPrefetch) return;
+            cancelPrefetch();
+            hoverPrefetch.current = setTimeout(() => { hoverPrefetch.current = undefined; onPrefetch(room.id); }, 180);
+          }}
+          onPointerLeave={cancelPrefetch}
+          onClick={() => { cancelPrefetch(); onOpen({kind: 'room', id: room.id}); }}
           aria-label={`Room ${room.name}${attention(room) ? ' · an agent request needs you' : ''}`} data-rail-tooltip={room.name}>
           <span className="bot-avatar-shell"><span className="avatar small room-avatar" aria-hidden="true">{roomInitials(room.name)}</span>{attention(room) && <span className="bot-attention-dot" aria-hidden="true">!</span>}</span>
           <span className="bot-text"><span className="bot-name"><span className="bot-title">{room.name}</span></span>

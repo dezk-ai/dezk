@@ -1,4 +1,6 @@
 /* Conversation lifecycle: opening, resetting, sign-out cleanup, fallback opening, and window event recovery. */
+import {clearSharedChatToken} from '../chat-token';
+import type {ClientError} from '../client';
 import {PageHistory} from '../history';
 import {forgetRunningReplies, stopReading} from '../read-aloud';
 import {formatRoute, parseRoute} from '../route';
@@ -20,6 +22,8 @@ function signedOut(ctx: ChatContext): void {
   state.stopped = true;
   ++state.epoch;
   state.stream?.abort();
+  clearSharedChatToken();
+  ctx.cache.clear();
   window.dispatchEvent(new Event('platform-signed-out'));
   state.pages = null;
   state.lastTurns = [];
@@ -42,25 +46,52 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
   if (state.conversation !== id) { stopReading(); forgetRunningReplies(); }
   // A file stays with the conversation it was attached in, also when the member moves to another agent.
   if (state.conversation && state.conversation !== id) composer.clearFiles();
-  state.conversationBotAvailable = false;
-  state.conversationBotMissing = false;
+  const cached = ctx.cache.getConversation(id);
   state.conversation = id;
-  state.resumeToken = '';
   composer.showDraft(state.drafts.get(id)?.text || '', state.drafts.get(id)?.spoken);
   computerStart.reset();
   ctx.ops.showTitle();
   state.lastStreamByteAt = Date.now();
   state.lastHistoryAt = Date.now();
-  ctx.views.routinesView?.update(id, null);
-  ctx.views.skillsView?.update(id, null);
   page.history.dataset.conversation = id;
-  composer.setAvailability({disabled: true});
-  ctx.views.view.clear();
-  state.pages = new PageHistory(before => {
-    if (state.stopped || state.conversation !== id) throw new DOMException('Conversation changed.', 'AbortError');
-    return ctx.transport.request('history_page', {conversation: id, before, limit: 50});
-  });
-  state.lastTurns = [];
+  if (cached) {
+    // Stale-while-revalidate: paint cached history and metadata immediately while
+    // revalidating history and bot availability in parallel below.
+    state.pages = cached.pages;
+    state.lastTurns = cached.turns;
+    state.resumeToken = cached.resumeToken;
+    if (cached.botMeta) {
+      state.conversationBotAvailable = true;
+      state.conversationBotMissing = false;
+      state.computerOnDemand = cached.botMeta.computerOnDemand;
+      state.currentBot = cached.botMeta.bot;
+      state.header = {name: cached.botMeta.name, caption: 'Cloud computer'};
+      ctx.drawHeader();
+      ctx.ops.renderRail();
+      composer.setAvailability({disabled: false});
+    } else {
+      state.conversationBotAvailable = false;
+      state.conversationBotMissing = false;
+      composer.setAvailability({disabled: true});
+    }
+    ctx.views.routinesView?.update(id, cached.schedules);
+    ctx.views.skillsView?.update(id, cached.attachedSkills);
+    ctx.ops.render(cached.turns);
+    state.scheduleSignature = outcomes(cached.turns);
+  } else {
+    state.conversationBotAvailable = false;
+    state.conversationBotMissing = false;
+    state.resumeToken = '';
+    ctx.views.routinesView?.update(id, null);
+    ctx.views.skillsView?.update(id, null);
+    composer.setAvailability({disabled: true});
+    ctx.views.view.clear();
+    state.pages = new PageHistory(before => {
+      if (state.stopped || state.conversation !== id) throw new DOMException('Conversation changed.', 'AbortError');
+      return ctx.transport.request('history_page', {conversation: id, before, limit: 50});
+    });
+    state.lastTurns = [];
+  }
   // The drawer and tab parts of the route stay (ADR 0084 standalone entry).
   state.routed = id;
   storage.noteTab('opened', id);
@@ -68,12 +99,17 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
   const route = parseRoute(location.hash);
   location.hash = formatRoute({...route, conversation: id, at: route.conversation === id ? route.at : null});
   page.conversationLink(id);
+  // Fetch latest history and conversation bot metadata in parallel; apply bot
+  // metadata after history succeeds so error and preview-attribution semantics stay intact.
+  const botFetch = ctx.ops.fetchConversationBot(id);
+  botFetch.catch(() => {});
   let turns;
   try { turns = await ctx.ops.readHistory(state.conversation); }
   catch (exc) {
     // A read superseded by a later open reports nothing: its failure
     // would land on the page after the conversation had opened.
     if (attempt !== state.epoch || state.stopped) return;
+    if ((exc as ClientError).status === 404) ctx.cache.deleteConversation(id);
     // Nothing is open: a later check for "something else opened" must not
     // mistake this unread conversation for one.
     state.conversation = null;
@@ -88,7 +124,7 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
   // The bot first, so the rail's preview of these turns is filed under
   // the conversation's bot, not the one chosen before (both showed the
   // same line, 2026-09-21).
-  await ctx.ops.showBot();
+  await ctx.ops.showBot(0, botFetch);
   if (attempt !== state.epoch || state.stopped) return;
   ctx.ops.render(turns);
   state.scheduleSignature = outcomes(turns);
@@ -113,7 +149,9 @@ async function resetBotContext(ctx: ChatContext, botId: string): Promise<void> {
       : await ctx.ops.refreshBotConversations(botId).catch(() => null);
     if (botId) state.selectedBot = botId;
     const body = {...(botId ? {bot: botId} : {}), ...(previous && uuid(previous) ? {previous} : {})};
-    await openConversation(ctx, await ctx.transport.request<string>('create', body));
+    const created = await ctx.transport.request<string>('create', body);
+    if (botId && uuid(created)) ctx.cache.setBotConversation(botId, created);
+    await openConversation(ctx, created);
     composer.focus();
     if (state.currentBot) storage.remember('preview.' + state.currentBot, '');
     ctx.ops.renderRail();
@@ -287,6 +325,8 @@ function bindLifecycleEvents(ctx: ChatContext): void {
     state.stopped = true;
     ++state.epoch;
     state.stream?.abort();
+    clearSharedChatToken();
+    ctx.cache.clear();
     clearInterval(recoveryTimer);
   });
 }

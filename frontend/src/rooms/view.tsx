@@ -31,13 +31,12 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
   const composerRef = useRef<RoomComposerHandle>(null);
 
   useEffect(() => {
-    setThread(null);
     const last = rememberedAsks(room.id);
     setAsks(last); setRemembered(last.length > 0);
     setQuote(null); setHandoff(null); setMore(null); setError('');
   }, [room.id]);
 
-  useEffect(() => { end.current?.scrollIntoView({block: 'end'}); }, [thread?.posts.length, thread?.pending.length]);
+  useEffect(() => { end.current?.scrollIntoView({block: 'end'}); }, [room.id, thread?.posts.length, thread?.pending.length]);
   // The extension's state reads again when an answer arrives or a turn ends.
   const settled = thread ? `${thread.posts.filter(item => item.author_kind !== 'member').length}:${thread.pending.length}` : '';
   const header = roomHeader();

@@ -55,6 +55,7 @@ function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): v
   setReopener(async (bot, target) => {
     if (state.stopped) return;
     await ctx.transport.request('reopen_conversation', {conversation: target});
+    if (uuid(target)) ctx.cache.setBotConversation(bot, target);
     if (bot === state.currentBot) { await ctx.ops.openWithRetry(target, () => !state.stopped); ctx.ops.renderRail(); }
     else await ctx.ops.selectBot(bot);
   });

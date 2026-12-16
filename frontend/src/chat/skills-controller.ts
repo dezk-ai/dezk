@@ -107,6 +107,7 @@ async function refreshSelectedSkills(
     if (attempt === state.epoch && !state.stopped && serial === local.skillRead && selection === local.selectedSkillRead
         && bot === state.currentBot) {
       const list = Array.isArray(items) ? items as Skill[] : [];
+      ctx.cache.patchBotSkills(bot, {selected: list, updatedAt: Date.now()});
       local.skillsView?.bot(bot, true, list);
       publishSkillCommands(local, {selected: list});
       if (await repairSelections(local, bot, list)) void refreshSelectedSkills(ctx, local, attempt, bot, serial, showFailure);
@@ -141,7 +142,9 @@ async function refreshPersonalSelections(
   let items: unknown = null;
   try { items = await ctx.transport.request('bot_personal_skills', {bot}); } catch { items = null; }
   if (attempt !== state.epoch || state.stopped || serial !== local.skillRead || bot !== state.currentBot) return;
-  publishSkillCommands(local, {personal: Array.isArray(items) ? items as PersonalSelection[] : []});
+  const list = Array.isArray(items) ? items as PersonalSelection[] : [];
+  if (Array.isArray(items)) ctx.cache.patchBotSkills(bot, {personal: list, updatedAt: Date.now()});
+  publishSkillCommands(local, {personal: list});
 }
 
 async function refreshSkills(ctx: ChatContext, local: SkillsLocal, attempt: number): Promise<void> {
@@ -151,20 +154,30 @@ async function refreshSkills(ctx: ChatContext, local: SkillsLocal, attempt: numb
   const bot = state.currentBot || '';
   const botOwned = !!bot && state.knownBots.some(item => item.id === bot && !item.shared);
   ++local.selectedSkillRead;
-  local.skillsView?.bot(bot, botOwned, null);
+  const cachedConv = owner ? ctx.cache.getConversation(owner) : undefined;
+  const cachedBot = botOwned ? ctx.cache.getBotSkills(bot) : undefined;
+  local.skillsView?.bot(bot, botOwned, botOwned ? (cachedBot?.selected ?? null) : null);
   window.dispatchEvent(new CustomEvent('platform:skill-updates', {detail: {bot, count: 0}}));
   local.skillsView?.assistant(state.knownBots.some(item => item.id === bot && !!item.kind));
-  // Another bot or conversation drops the old skill commands before its own reads return.
+  // Another bot or conversation drops the old skill commands before its own reads return,
+  // seeding from this session's cache when already known.
   if (local.commandScope !== `${bot} ${owner || ''} ${botOwned}`) {
     local.commandScope = `${bot} ${owner || ''} ${botOwned}`;
-    publishSkillCommands(local, {attached: [], personal: [], selected: [], owned: botOwned && !!owner});
+    publishSkillCommands(local, {
+      attached: cachedConv?.attachedSkills ?? [],
+      personal: botOwned ? (cachedBot?.personal ?? []) : [],
+      selected: botOwned ? (cachedBot?.selected ?? []) : [],
+      owned: botOwned && !!owner,
+    });
   }
+  if (owner && cachedConv?.attachedSkills) local.skillsView?.update(owner, cachedConv.attachedSkills);
   if (botOwned) void refreshSelectedSkills(ctx, local, attempt, bot, serial, true);
   if (botOwned) void refreshPersonalSelections(ctx, local, attempt, bot, serial);
   local.skillsView?.company([]);
   try {
     const items = await ctx.transport.request('skills', {conversation: owner});
     if (attempt !== state.epoch || state.stopped || serial !== local.skillRead || !Array.isArray(items)) return;
+    if (owner) ctx.cache.patchConversation(owner, {attachedSkills: items as Skill[]});
     local.skillsView?.update(owner!, items as Skill[]);
     publishSkillCommands(local, {attached: items as Skill[]});
   } catch {
