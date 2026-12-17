@@ -171,6 +171,20 @@ class ConnectorAuthorityTests(TestCase):
         with self.assertRaises(ProviderDenied):
             core.handle(proxy, 101)
 
+        from unittest.mock import patch
+        from .connector_host import _wrap_web_search_transports
+        from .edition import EditionRefused
+        base_transports = {'brave': object(), 'tavily': object()}
+        with as_open_edition():
+            self.assertIs(_wrap_web_search_transports(base_transports), base_transports)
+        wrapped_marker = {'brave': object(), 'tavily': object()}
+        extension_part = type('Part', (), {'wrap_web_search_transports': staticmethod(lambda table: wrapped_marker)})()
+        with patch('workspaces.extensions.provided', return_value=extension_part):
+            self.assertIs(_wrap_web_search_transports(base_transports), wrapped_marker)
+        with patch('workspaces.extensions.provided', return_value=object()):
+            with self.assertRaises(EditionRefused):
+                _wrap_web_search_transports(base_transports)
+
 
 @skipUnless(POSTGRESQL, 'Requires verified-TLS PostgreSQL.')
 class ConnectorHostCallLogTests(ConnectorRecordsFixture, _ConnectorHostFixture, TestCase):
