@@ -522,7 +522,7 @@ class AdminCommandServiceTests(ServiceFixture):
                                                   expected_revision=updated.revision,
                                                   changes={'strict_tool_rules': False})),
                       Failure.INVALID_ARGUMENTS)
-        # #1548: set_model_limits checks known provider caps, cross-tenant hiding, self-hosted warnings, and batch confirm.
+        # #1548: set_model_limits checks platform bounds, cross-tenant hiding, self-hosted warnings, and batch confirm.
         from .model_access import save as save_model_access
         from .model_endpoints import record_test, revise_model_endpoint
         from .model_selection import current_model_selection, select_model
@@ -539,12 +539,6 @@ class AdminCommandServiceTests(ServiceFixture):
         })
         select_model(Membership.objects.get(pk=self.admin.pk),
                      transport=ModelSelection.Transport.ENDPOINT, endpoint=ollama_ep.pk)
-        self.assertIs(self.refused(admin, propose('set_model_limits', changes={'models': [
-            {'endpoint': str(claude_ep.pk), 'expected_revision': claude_ep.revision, 'max_output_tokens': 8192}]})),
-            Failure.INVALID_ARGUMENTS)
-        self.assertIs(self.refused(admin, propose('set_model_limits', changes={'models': [
-            {'endpoint': str(claude_ep.pk), 'expected_revision': claude_ep.revision, 'context_tokens': 500_000}]})),
-            Failure.INVALID_ARGUMENTS)
         self.assertIs(self.refused(admin, propose('set_model_limits', changes={'models': [
             {'endpoint': str(claude_ep.pk), 'expected_revision': claude_ep.revision, 'max_output_tokens': 65_536}]})),
             Failure.INVALID_ARGUMENTS)
@@ -570,7 +564,7 @@ class AdminCommandServiceTests(ServiceFixture):
                      transport=ModelSelection.Transport.ENDPOINT, endpoint=llama_ep.pk)
         batch = execute(admin, propose('set_model_limits', changes={'models': [
             {'endpoint': str(claude_ep.pk), 'expected_revision': claude_ep.revision,
-             'context_tokens': 200_000, 'max_output_tokens': 4_096},
+             'context_tokens': 500_000, 'max_output_tokens': 8_192},
             {'endpoint': str(ollama_ep.pk), 'expected_revision': ollama_ep.revision,
              'context_tokens': 131_072, 'max_output_tokens': 16_384},
             {'endpoint': str(llama_ep.pk), 'expected_revision': llama_ep.revision,
@@ -591,7 +585,7 @@ class AdminCommandServiceTests(ServiceFixture):
         updated_claude = ModelEndpoint.objects.get(pk=receipt['outcome']['endpoints'][0]['endpoint'])
         updated_ollama = ModelEndpoint.objects.get(pk=receipt['outcome']['endpoints'][1]['endpoint'])
         updated_llama = ModelEndpoint.objects.get(pk=receipt['outcome']['endpoints'][2]['endpoint'])
-        self.assertEqual((updated_claude.context_tokens, updated_claude.max_output_tokens), (200_000, 4_096))
+        self.assertEqual((updated_claude.context_tokens, updated_claude.max_output_tokens), (500_000, 8_192))
         self.assertEqual((updated_ollama.context_tokens, updated_ollama.max_output_tokens), (131_072, 16_384))
         self.assertEqual((updated_llama.context_tokens, updated_llama.max_output_tokens), (65_536, 8_192))
         self.assertTrue(updated_ollama.tests.filter(outcome='reachable').exists())
