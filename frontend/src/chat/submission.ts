@@ -109,7 +109,7 @@ export function createSubmissionController(ctx: ChatContext) {
         ? turnActivity((last as {actions?: {name?: unknown; type?: unknown; origin?: unknown}[]}).actions) : [],
     }));
     if (last && state.currentBot) {
-      const line = ((last.chunks as string[]).join('').trim() || (last.text as string) || '')
+      const line = (last.silent ? 'Nothing to report' : (last.chunks as string[]).join('').trim() || (last.text as string) || '')
         .replace(/\*\*|^#+ |\n#+ /g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
       if (line) { storage.remember('preview.' + state.currentBot, line); ctx.ops.renderRail(); }
     }

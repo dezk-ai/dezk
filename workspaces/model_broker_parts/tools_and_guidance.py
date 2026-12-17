@@ -160,6 +160,7 @@ class ToolsAndGuidanceMixin:
             # A room that shares the agent's own note adds to it with the memory tool.
             bot = {**bot, 'tools': mb.room_profile_tools(self.host_tools, bot['families'], getattr(self, 'native_mcp_tools', None))
                    + (['memory'] if isinstance(bot.get('room_notes'), str) else [])}
+        self._scheduled_turn = isinstance(context, dict) and context.get('scheduled_turn') is True
         self._read_only_turn = isinstance(bot, dict) and bot.get('read_only') is True
         self._agent_reply_turn = isinstance(bot, dict) and bot.get('agent_reply') is True  # An internal issue
         # ADR 0260 amendment 2026-11-12: a reply turn that the host gave a roster can send one more message.

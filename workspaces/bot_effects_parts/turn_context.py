@@ -553,6 +553,8 @@ class TurnContextMixin:
                 text += '\n\n' + '\n\n'.join(
                     '[Member steering note during this turn: ' + item['text'] + ']'
                     for item in turn['steering'])
+            if turn.get('origin') == 'schedule':
+                text += be.SILENT_RUN_NOTE  # On each scheduled turn of the history, so the cached prefix holds.
             if turn.get('spoken'):
                 text += be.SPOKEN_NOTE
             note = be.proposal_outcome_note(outcomes.get(turn['message'], ()))

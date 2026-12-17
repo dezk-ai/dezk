@@ -53,7 +53,46 @@ The structured tool call (including any optional `tool` name and `summary`) and 
 `ModelEndpoint.check_ending` remains off by default and is intended only for models that empirically stop early between steps.
 Administrators configuring required `ActionReviewer` checks should target high-stakes effect classes (`connector`, `automation`, `computer-use`) rather than general `shell` or read-only tool loops on frontier models.
 
+### 5. A run can end with nothing to report (amendment of 2026-12-17)
+
+A routine that finds nothing new wrote a message at each run, such as "No new mail".
+The host now tells each scheduled turn that it can answer with exactly `[SILENT]` when there is genuinely nothing new to report.
+This is the rule and the marker of pinned Hermes (`cron/scheduler_prompt.py`, `gateway/response_filters.py`).
+The instruction is in the wake message, so the cached system text of the conversation does not change.
+It applies to each routine, with no setting.
+A routine whose task asks for a message at each run still gets one, because the instruction says so.
+
+`silent_run` (`workspaces/connector_completion.py`) reads the marker.
+The marker alone, on its own first or last line, or before a note counts.
+The other text can have at most 200 characters.
+A longer answer is a report, and the host delivers it as written; pinned Hermes drops it.
+The marker in the middle of a sentence is content.
+The host reads it only for a completed turn whose origin is `schedule`.
+In any other turn the text shows as the agent wrote it.
+
+For such a run:
+
+- The room post of the routine is not made.
+- The chat shows "Nothing to report." in place of the answer, with the steps of the run.
+- The Routines list says that the last run completed with nothing to report.
+- The finish of the turn records one content-free activity row (`operation='routine.quiet'`), because the list has no conversation key.
+- No alert is sent. A completed run sent none before, and an alert that the agent asks for with its alert tool is still sent.
+
+An empty answer stays a failure (`model-answer-empty`).
+
+A run with a failed step does not end silently.
+The `silent_after_failure` row of the completion policy applies when the run called `routine.report_problem`, or when the latest result of one of its tools failed.
+A later success of the same tool settles an earlier failure.
+The agent is asked once for its report.
+When it is silent again, or no round or correction remains, the turn fails and the member sees the failure.
+The host knows a failed result by its shape: an error field, an exit code that is not zero, a closed connector outcome, or an MCP error.
+It does not see a failure that a tool describes only in free text.
+
+A skill cannot do this, because a skill cannot stop the delivery of an answer.
+
 ## Control classification
+
+- The marker, its reading, and the `silent_after_failure` row are application guards. They do not prove that the run checked what its task asked.
 
 - Gating `routine.report_problem` by `scheduled_turn`, verifying `origin == 'schedule'` in `BotEffectsService`, and capping reports per turn are application guards.
 - Running `routine.report_problem` inside the host model broker and content service under the turn's admitted grant is a broker boundary.
@@ -83,3 +122,6 @@ Administrators configuring required `ActionReviewer` checks should target high-s
 - Calls past `MAX_REPORTS_PER_TURN` (5) return `limit-reached`, including after clearing transient service state, while replaying an existing `call_id` with the same category returns its original count idempotently.
 - Operator stderr logs record only closed `category` and `count` fields and never include `summary` or model-supplied `tool` text.
 - Delegated children never receive `routine.report_problem`.
+- A completed scheduled run that answers with the marker posts nothing to its room, and the chat and the routine list say that it had nothing to report.
+- A silent answer after a failed step is corrected once, and a second one fails the turn.
+- The marker in a member's turn, or in the middle of a sentence, shows as text.

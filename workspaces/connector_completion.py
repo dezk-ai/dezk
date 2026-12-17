@@ -46,6 +46,35 @@ SPOKEN_NOTE = ('\n\n[The member spoke this message and is listening hands-free w
 # Prefix-anchored so older stored SPOKEN_NOTE wording is also stripped cleanly by member_request.
 SPOKEN_NOTE_RE = re.compile(r'\n\n\[The member spoke this message[^\]]*\]\Z')
 
+# ADR 0313 amendment 2026-12-17: a routine's run can end with nothing to report. The marker and its matcher follow
+# pinned Hermes (cron/scheduler_prompt.py and gateway/response_filters.py, MIT, Nous Research). The note sits
+# beside the wake message, not in the system text, so a scheduled turn keeps the conversation's cached prefix.
+SILENT_RUN = '[SILENT]'
+SILENT_RUN_NOTE = ('\n\n[Host note for this scheduled run: nobody is waiting for an answer. If there is genuinely nothing '
+                   'new to report, answer with exactly "[SILENT]" and nothing else, and no message is shown or posted. '
+                   'Never translate it or add text to it. Give a normal answer when there is a result, when the task '
+                   'asks for a message each time, or when a step failed or you could not check something: then say '
+                   'what went wrong.]')
+SILENT_RUN_NOTE_RE = re.compile(r'\n\n\[Host note for this scheduled run: .*?what went wrong\.\]\Z', re.S)
+# Pinned Hermes drops any answer that opens or closes with the marker. A longer answer is a report that the model
+# marked by mistake, so it is delivered.
+SILENT_NOTE_CHARS = 200
+_SILENT_LINE = re.compile(r'[\s*_`"\'.]*\[\s*silent\s*\][\s*_`"\'.!]*', re.IGNORECASE)
+_SILENT_WORD = re.compile(r'[\s*_`"\'.]*(?:silent|no[_ ]reply)[\s*_`"\'.!]*', re.IGNORECASE)
+
+
+def silent_run(answer):
+    """Whether a scheduled run's answer says that it has nothing to report: the marker alone, on its own first or
+    last line, or before a note, with at most SILENT_NOTE_CHARS of other text. The marker in the middle of a
+    sentence is content. An empty answer is a failure (``completion_policy``), never silence."""
+    lines = [line for line in (answer or '').splitlines() if line.strip()]
+    if not lines or len(answer.strip()) > SILENT_NOTE_CHARS + len(SILENT_RUN):
+        return False
+    return (lines[0].strip().upper().startswith(SILENT_RUN)
+            or any(_SILENT_LINE.fullmatch(line) for line in (lines[0], lines[-1]))
+            or len(lines) == 1 and _SILENT_WORD.fullmatch(lines[0]) is not None)
+
+
 # ADR 0052 amendment 2026-10-08: the fixed sentences that come before the owner's next message
 # after the owner decided a proposal from its card.
 PROPOSAL_OUTCOME_NOTES = {
@@ -57,11 +86,11 @@ PROPOSAL_OUTCOME_NOTES = {
 
 
 def member_request(text):
-    """The member's own text of a user message, without the host's proposal, spoken and attachment notes:
+    """The member's own text of a user message, without the host's proposal, scheduled run, spoken and attachment notes:
     a command such as /compact and the skill keywords are read from it."""
     text = text or ''
     head, gap, rest = text.partition('\n\n')
     if gap and all(line in PROPOSAL_OUTCOME_NOTES.values() for line in head.split('\n')):
         text = rest
-    text = SPOKEN_NOTE_RE.sub('', text)
+    text = SILENT_RUN_NOTE_RE.sub('', SPOKEN_NOTE_RE.sub('', text))
     return ATTACHMENT_NOTE.sub('', text)

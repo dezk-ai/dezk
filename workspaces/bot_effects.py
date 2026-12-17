@@ -19,7 +19,8 @@ from .activity_state import tool_name as tool_name
 from .conversation_service import PUBLISHER_ACTIONS, ConversationService, publisher_request, request_part
 from .conversation_custody import ConversationKeys
 from .agent_message_tools import message_prompt as message_prompt
-from .connector_completion import PROPOSAL_OUTCOME_NOTES as PROPOSAL_OUTCOME_NOTES, SPOKEN_NOTE as SPOKEN_NOTE
+from .connector_completion import (PROPOSAL_OUTCOME_NOTES as PROPOSAL_OUTCOME_NOTES,
+                                   SILENT_RUN_NOTE as SILENT_RUN_NOTE, SPOKEN_NOTE as SPOKEN_NOTE)
 from .conversations import (
     AGENT_RECORD_LIMIT as AGENT_RECORD_LIMIT,
     CONTEXT_PERCENT_LIMIT as CONTEXT_PERCENT_LIMIT,

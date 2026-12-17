@@ -176,6 +176,7 @@ function RoutineRow({item, cancel, room, pause, edit, others = []}: {item: Routi
       new Date(item.stopped.at).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})
     } because your computer did not start. It waits longer before each new try, up to an hour. If this continues, open Manage computer and reset the computer.</p>}
     {item.problem && item.problem.count > 0 && <p className="routine-problem" role="status">{problemText(item.problem)}</p>}
+    {item.nothing_to_report && !item.problem && <p className="routine-quiet muted" role="status">The last run completed with nothing to report.</p>}
     {item.paused && <p className="routine-paused" role="status">You paused it on {shortTime(item.paused)}. It does not run until you resume it; times it missed are skipped.</p>}</>}
     // Pausing is undone by Resume, so it asks nothing; missed times are skipped, not run later.
     pause={item.every_seconds ? paused => pause(item.id, paused) : undefined}

@@ -357,7 +357,7 @@ class ConversationStore(
     # of the conversation. A row of another operation is not a turn's own event: the expiry keeps it and the pages
     # do not read it.
     TURN_OPERATIONS = ('turn.submitted', 'turn.started', 'turn.finished', 'turn.clarification', 'turn.paused',
-                       'bot.alert', 'routine.problem')
+                       'bot.alert', 'routine.problem', 'routine.quiet')
 
     @contextmanager
     def _prefetched(self, subject, conversation, messages, kinds=None, start=0):

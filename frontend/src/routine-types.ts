@@ -10,6 +10,8 @@ export type Routine = {id: string; prompt: string; due: string; every_seconds?: 
   stopped?: {reason: string; at: string};
   // ADR 0313: closed problem categories reported by the routine's latest scheduled run.
   problem?: {count: number; categories: string[]; at: string};
+  // ADR 0313 amendment: the latest run completed and had nothing to report.
+  nothing_to_report?: boolean;
   // ADR 0042, 2026-10-12: when the owner paused this repeating routine.
   paused?: string;
   // The owner's edit count, and when a repeating routine ends.

@@ -51,6 +51,8 @@ export type ChatTurn = Turn & {
   text: string; chunks: string[]; run?: string; request?: string; state?: string; outcome?: string; origin?: string;
   /** The name of the routine that woke this turn; untrusted text. */
   routine?: string;
+  /** ADR 0313 amendment: this routine run completed and its answer says that it has nothing to report. */
+  silent?: boolean;
   /** ADR 0290: this turn summarized the conversation's earlier messages. */
   compacted?: boolean;
   /** The history this turn sent, in percent of its model's compaction threshold. */
@@ -369,6 +371,8 @@ function platformLoaded(actions: TurnAction[]) {
 export function StepTable({steps, current = -1, foot}: {steps: StepRecord[]; current?: number; foot?: ReactNode}) {
   return <ToolResultList steps={steps} active={current >= 0} foot={foot}/>;
 }
+/* A running routine's answer without the marker for nothing to report, or the start of one at its end. */
+const withoutSilentMarker = (text: string) => text.replace(/\[SILENT\]/gi, '').replace(/\[(?:S(?:I(?:L(?:E(?:NT?)?)?)?)?)?$/i, '');
 export function running(turn: ChatTurn) {
   return ['queued', 'admitted'].includes(turn.state || '') && turn.outcome === 'incomplete';
 }
@@ -491,8 +495,12 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const showClarificationCard = isLast && !active && turn.outcome === 'completed' && hasClarificationCard(turn.clarification);
   const answerText = showClarificationCard ? clarificationProse(rawAnswer, turn.clarification!) : rawAnswer;
   const ignoredChatter = isSilentIgnoreReply(rawAnswer);
+  // ADR 0313 amendment: the host marks a run that had nothing to report. Until then its marker can stream in, also
+  // after working text, and a run that failed for its silence keeps it, so neither shows it.
+  const silentRun = !!turn.silent;
+  const shownAnswer = turn.origin === 'schedule' && turn.outcome !== 'completed' ? withoutSilentMarker(answerText) : answerText;
   // ADR 0305: the reply's text for Listen; the chat view follows completions for Auto-read (followTurns).
-  const spoken = uuid(turn.message) && !ignoredChatter ? replyText(turn) : '';
+  const spoken = uuid(turn.message) && !ignoredChatter && !silentRun ? replyText(turn) : '';
   const actionRows = turn.actions && <StepTable steps={turn.actions} current={active ? turn.actions.length - 1 : -1}
     foot={uuid(turn.message) && <button type="button" className="quiet small-button chat-action-beside" onClick={() => openBeside({kind: 'steps', message: turn.message})}>Open the steps beside</button>}/>;
   const {botSteps, platformSteps, calls, nowIndex} = useMemo(() => {
@@ -530,7 +538,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const asked = saidTime(turn.started_at), answered = saidTime(turn.finished_at);
   /* A turn that set up a routine posting to a room has its own card; Share there read as part of it. */
   const share = ['completed', 'unverified'].includes(turn.outcome || '') && uuid(turn.message) && actions.room && turn.chunks.length > 0
-    && !createdRoutines.length && !ignoredChatter ? <ShareToRoom conversation={conversation} message={turn.message} request={actions.room} offline={offline}/> : null;
+    && !createdRoutines.length && !ignoredChatter && !silentRun ? <ShareToRoom conversation={conversation} message={turn.message} request={actions.room} offline={offline}/> : null;
   // Web search results are not read from an account; name where the sources came from.
   const webCount = (turn.sources || []).filter(source => webHost(source)).length;
   const sourceOrigin = !webCount ? 'from your connected accounts' : webCount === turn.sources?.length ? 'from the web'
@@ -594,9 +602,10 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     {banner && <p className="chat-ungrounded" role="note">Not based on your connected data · The agent answered without reading the source this request needed. Nothing below was checked against your data.</p>}
     {(botSteps.length > 0 || hidden > 0) && <ToolResultList steps={botSteps} active={active} outcome={turn.outcome} omitted={hidden}
       foot={uuid(turn.message) ? <button type="button" className="quiet small-button chat-action-beside" onClick={() => openBeside({kind: 'steps', message: turn.message})}>Open tool calls beside</button> : undefined}/>}
-    {ignoredChatter
+    {silentRun ? <p className="muted chat-silent-run" role="note">Nothing to report.</p>
+      : ignoredChatter
       ? (!active && <p className="muted chat-ignored-chatter" role="note">Ignored background speech.</p>)
-      : (!showClarificationCard || answerText) && <Answer text={answerText} unverified={turn.outcome === 'unverified' || ungrounded}
+      : (!showClarificationCard || answerText) && <Answer text={shownAnswer} unverified={turn.outcome === 'unverified' || ungrounded}
           evidence={turn.citation_details} sources={turn.sources} message={turn.message} offset={turn.chunks.slice(0, setAside).join('').length}
           live={['queued', 'admitted'].includes(turn.state || '') && turn.outcome === 'incomplete'}/>}
     {showClarificationCard && <ClarificationCard key={turn.message} questions={turn.clarification!} disabled={offline} onSend={reply => actions.retry(reply)}/>}

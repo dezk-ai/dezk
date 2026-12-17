@@ -468,6 +468,7 @@ class AssistantAndPreloadMixin:
         # the unread-connector check would take the room's question for a
         # request for those sources; the owner reviews a sourced answer.
         self._room_turn = isinstance(context.get('bot'), dict) and 'families' in context['bot']
+        self._scheduled_turn = context.get('scheduled_turn') is True
         self._read_only_turn = isinstance(context.get('bot'), dict) and context['bot'].get('read_only') is True
         self._agent_reply_turn = isinstance(context.get('bot'), dict) and context['bot'].get('agent_reply') is True
         # ADR 0266: before the catalog, which is how a model finds this tool, and before

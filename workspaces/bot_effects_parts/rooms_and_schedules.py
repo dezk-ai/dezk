@@ -173,7 +173,8 @@ class RoomsAndSchedulesMixin:
         """ADR 0133, 2026-10-11: a finished run of a private routine that posts
         to a room: its completed answer is the owner's post there, shared from
         the bot, while the owner's approval of the room's members stands. A
-        failed, stopped or unverified run posts nothing. An answer written in
+        failed, stopped or unverified run posts nothing, and neither does a run
+        with nothing to report (ADR 0313 amendment). An answer written in
         the run's final round starts with a line that says it may be incomplete
         (owner decision 2026-10-25)."""
         be = _be()
@@ -189,7 +190,7 @@ class RoomsAndSchedulesMixin:
         try:
             record = be.stored_turn(store, owner, conversation, message)
             text = be.published_answer(record) if record else ''
-            if not text or record['outcome'] != 'completed':
+            if not text or record['outcome'] != 'completed' or record.get('silent'):
                 return
             if record.get('final_round') is True:
                 text = f'{be.RELAY_PARTIAL_MARK}\n\n{text}'

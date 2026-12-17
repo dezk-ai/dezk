@@ -436,10 +436,13 @@ class ScheduleAndMessageMixin:
         fired = self.schedules.latest_messages(owner, conversation)
         if fired:
             problems = store.routine_problems(owner['subject'], conversation, list(fired.values()))
+            quiet = store.quiet_routine_runs(owner['subject'], conversation, list(fired.values()))
             for item in result:
                 message = fired.get(item['id'])
                 if message is not None and message in problems:
                     item['problem'] = problems[message]
+                if message is not None and message in quiet:
+                    item['nothing_to_report'] = True  # ADR 0313 amendment
         if self.rooms is not None:
             # ADR 0133, 2026-10-11: where a routine posts, and whether its owner approved it.
             for item in result:
