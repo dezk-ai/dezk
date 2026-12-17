@@ -340,6 +340,7 @@ code{font-family:var(--mono);font-size:0.75rem;background:var(--surface);padding
 
 .chat-schedule summary{cursor:pointer;line-height:1.4}.chat-schedule summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.routine-instructions{margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);font-size:0.75rem}.routine-paused-note{margin:6px 0 0;color:var(--muted);font-size:0.75rem}
 .routine-stopped{grid-column:1/-1;margin:6px 0 0;color:var(--muted);font-size:0.75rem}
+.routine-quiet{grid-column:1/-1;margin:6px 0 0;color:var(--muted);font-size:0.75rem}
 .routine-problem{grid-column:1/-1;margin:6px 0 0;color:var(--alert-warning);font-size:0.75rem}
 .routine-paused{grid-column:1/-1;margin:6px 0 0;color:var(--muted);font-size:0.75rem}
 /* The owner's routine edit form spans the row; its buttons are not the row's. */
