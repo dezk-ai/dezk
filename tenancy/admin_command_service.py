@@ -964,6 +964,81 @@ def _bind_model_tuning(member, call, now):
         'consequence': 'Agents using this model follow the updated settings from their next turn.'}
 
 
+def _bind_model_limits(member, call, now):
+    from workspaces.model_endpoint import known_context_limit, known_output_limit
+    from .model_access import allowed
+    from .model_endpoints import is_current
+    from .models import ModelEndpoint
+    organization = member.organization
+    items = call.arguments['changes']['models']
+    records = []
+    before_models = []
+    after_models = []
+    needs_self_hosted_warning = False
+    for item in items:
+        record = ModelEndpoint.objects.filter(
+            pk=item['endpoint'], organization_id=organization.pk, removed=False,
+        ).first()
+        if record is None:
+            raise AdminCommandError(Failure.NOT_FOUND)
+        new_context = item.get('context_tokens', record.context_tokens)
+        new_output = item.get('max_output_tokens', record.max_output_tokens)
+        changed = {field: value for field, value in (
+            ('context_tokens', new_context), ('max_output_tokens', new_output))
+            if field in item and value != getattr(record, field)}
+        if not changed:
+            continue
+        if not is_current(record) or record.revision != item['expected_revision']:
+            raise AdminCommandError(Failure.STALE_REVISION)
+        if not allowed(organization, f'endpoint:{record.pk}', endpoint=record):
+            raise AdminCommandError(Failure.NOT_PERMITTED,
+                                    'Company security restrictions do not permit editing this model.',
+                                    reason=Reason.OPERATION_RULE)
+        if 'context_tokens' in item:
+            cap = known_context_limit(record.model)
+            if cap is not None and item['context_tokens'] > cap:
+                raise AdminCommandError(
+                    Failure.INVALID_ARGUMENTS,
+                    f'{record.name}: context window {item["context_tokens"]:,} exceeds known provider maximum of '
+                    f'{cap:,} tokens.')
+            if record.kind in ('ollama', 'llama-server') or cap is None:
+                needs_self_hosted_warning = True
+        if 'max_output_tokens' in item:
+            cap = known_output_limit(record.model)
+            if cap is not None and item['max_output_tokens'] > cap:
+                raise AdminCommandError(
+                    Failure.INVALID_ARGUMENTS,
+                    f'{record.name}: maximum response {item["max_output_tokens"]:,} exceeds known provider maximum of '
+                    f'{cap:,} tokens.')
+            if record.kind in ('ollama', 'llama-server') or cap is None:
+                needs_self_hosted_warning = True
+        if new_output >= new_context:
+            raise AdminCommandError(Failure.INVALID_ARGUMENTS,
+                                    'The maximum reply length must be smaller than the context size.')
+        records.append(record)
+        before_models.append({'endpoint': str(record.pk), 'name': record.name, 'model': record.model,
+                              **{field: getattr(record, field) for field in changed}})
+        after_models.append({'endpoint': str(record.pk), 'name': record.name, 'model': record.model, **changed})
+    if not records:
+        raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'Nothing would change.')
+    target = ({'endpoint': str(records[0].pk), 'name': records[0].name, 'model': records[0].model}
+              if len(records) == 1 else {'name': f'{len(records)} models'})
+    state = digest({'models': sorted([{'endpoint': str(r.pk), 'revision': r.revision} for r in records],
+                                     key=lambda item: item['endpoint'])})
+    preview = {
+        'target': target,
+        'before': {'models': before_models},
+        'after': {'models': after_models},
+        'consequence': ('Agents using this model follow the updated limits from their next turn.'
+                        if len(records) == 1 else
+                        'Agents using these models follow the updated limits from their next turn.'),
+    }
+    if needs_self_hosted_warning:
+        preview['warning'] = (
+            'For a self-hosted or unlisted model, confirm each limit matches the server’s configured maximum.')
+    return state, preview
+
+
 _BIND_HANDLERS = {
     Action.INVITE_MEMBERS: _bind_invite_members,
     **{action: _bind_announcement for action in ANNOUNCEMENT_ACTIONS},
@@ -984,6 +1059,7 @@ _BIND_HANDLERS = {
     Action.SET_MODEL_RATE: _bind_model_rate,
     Action.ADD_MODEL: _bind_add_model,
     Action.APPLY_MODEL_TUNING: _bind_model_tuning,
+    Action.SET_MODEL_LIMITS: _bind_model_limits,
     Action.SET_MODEL_STATUS: _bind_model_status,
 }
 
@@ -1398,6 +1474,43 @@ def _apply(member, proposal, now, login=None):
             raise ValidationError('This model is no longer available.')
         revised = apply_tuned_settings(member, record, revision=arguments['expected_revision'], changes=changes)
         return {'saved_revision': revised.revision, 'endpoint': str(revised.pk), 'publication': 'next_turn'}, []
+    if action is Action.SET_MODEL_LIMITS:
+        from .model_access import allowed
+        from .model_endpoints import carry_selections, is_current, record_test, revise_model_endpoint
+        from .models import ModelEndpoint
+        updated = []
+        for item in changes['models']:
+            record = ModelEndpoint.objects.select_related('key').filter(
+                pk=item['endpoint'], organization=member.organization, removed=False,
+            ).first()
+            if record is None:
+                raise ValidationError('This model changed before confirmation.')
+            new_context = item.get('context_tokens', record.context_tokens)
+            new_output = item.get('max_output_tokens', record.max_output_tokens)
+            if new_context == record.context_tokens and new_output == record.max_output_tokens:
+                continue
+            if not is_current(record) or record.revision != item['expected_revision']:
+                raise ValidationError('This model changed before confirmation.')
+            if not allowed(member.organization, f'endpoint:{record.pk}', endpoint=record):
+                raise ValidationError('Company security restrictions do not permit editing this model.')
+            revised = revise_model_endpoint(
+                member, record, kind=record.kind, base_url=record.base_url, model=record.model,
+                context_tokens=new_context, max_output_tokens=new_output,
+                use_key=record.key is not None, enabled=record.enabled, probed=False)
+            if record.kind in ('ollama', 'llama-server') and record.enabled:
+                prev_test = record.tests.filter(outcome='reachable').order_by('-tested_at', '-pk').first()
+                if prev_test is not None:
+                    record_test(member, revised, {
+                        'outcome': prev_test.outcome, 'server_version': prev_test.server_version,
+                        'model_digest': prev_test.model_digest, 'model_path': prev_test.model_path,
+                        'thinking': prev_test.thinking, 'efforts': prev_test.efforts,
+                    })
+                carry_selections(member, record, revised)
+            updated.append({'endpoint': str(revised.pk), 'saved_revision': revised.revision})
+        if not updated:
+            raise ValidationError('Nothing would change.')
+        return {'endpoints': updated, 'saved_revision': updated[0]['saved_revision'],
+                'endpoint': updated[0]['endpoint'], 'publication': 'next_turn'}, []
     if action is Action.SET_MODEL_STATUS:
         from .model_endpoints import record_test, set_enabled
         from .models import ModelEndpoint

@@ -204,6 +204,28 @@ class ContractTests(SimpleTestCase):
         ):
             with self.subTest(bad=bad):
                 self.assertIs(failure(bad), Failure.INVALID_ARGUMENTS)
+        # set_model_limits checks batch bounds, duplicate endpoints, and context/output invariants.
+        other_ep = '7b2e1e69-4d9f-4f47-ab56-9a4c0c2d3f21'
+        limits_call = checked_call(call('admin.propose', action='set_model_limits', changes={'models': [
+            {'endpoint': endpoint, 'expected_revision': 2, 'context_tokens': 1_000_000, 'max_output_tokens': 32_768},
+            {'endpoint': other_ep, 'expected_revision': 1, 'max_output_tokens': 16_384},
+        ]}))
+        self.assertEqual(limits_call.arguments['action'], 'set_model_limits')
+        self.assertEqual(len(limits_call.arguments['changes']['models']), 2)
+        for bad_limits in (
+            call('admin.propose', action='set_model_limits', changes={'models': []}),
+            call('admin.propose', action='set_model_limits', changes={'models': [
+                {'endpoint': endpoint, 'expected_revision': 2}]}),
+            call('admin.propose', action='set_model_limits', changes={'models': [
+                {'endpoint': endpoint, 'expected_revision': 2, 'context_tokens': 1024}]}),
+            call('admin.propose', action='set_model_limits', changes={'models': [
+                {'endpoint': endpoint, 'expected_revision': 2, 'context_tokens': 8192, 'max_output_tokens': 8192}]}),
+            call('admin.propose', action='set_model_limits', changes={'models': [
+                {'endpoint': endpoint, 'expected_revision': 2, 'context_tokens': 262144},
+                {'endpoint': endpoint, 'expected_revision': 2, 'max_output_tokens': 16384}]}),
+        ):
+            with self.subTest(bad_limits=bad_limits):
+                self.assertIs(failure(bad_limits), Failure.INVALID_ARGUMENTS)
 
 
     def test_model_round_fake(self):

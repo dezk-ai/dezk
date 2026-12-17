@@ -375,6 +375,50 @@
    },
    {
     "function": {
+     "description": "Change context_tokens or max_output_tokens of one or more models in one card.",
+     "name": "propose_model_limits",
+     "parameters": {
+      "additionalProperties": false,
+      "properties": {
+       "models": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "context_tokens": {
+           "type": "integer"
+          },
+          "endpoint": {
+           "type": "string"
+          },
+          "expected_revision": {
+           "description": "From model_endpoints read.",
+           "type": "integer"
+          },
+          "max_output_tokens": {
+           "type": "integer"
+          }
+         },
+         "required": [
+          "endpoint",
+          "expected_revision"
+         ],
+         "type": "object"
+        },
+        "maxItems": 50,
+        "minItems": 1,
+        "type": "array"
+       }
+      },
+      "required": [
+       "models"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
      "description": "Enable or disable a model (enabling tests connection on confirm).",
      "name": "propose_model_status",
      "parameters": {

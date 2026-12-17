@@ -310,13 +310,14 @@ class HistoryToolsTests(AccessFixture):
                 self.assertLessEqual(tools, names)
                 self.assertIn('propose_invitations', tools)
                 self.assertIn('propose_model_tuning', tools)
+                self.assertIn('propose_model_limits', tools)
                 self.assertIn('members', offered_reads)
                 self.assertIn('model_tuning', offered_reads)
                 self.assertEqual((admin_assistant.edition_lines(), admin_assistant.edition_lines(routine=True)), ('', ''))
         # tune_model and propose_model_tuning require models permission; routines never get tune_model.
         from .admin_commands import Adapter
         full_names = {tool['function']['name'] for tool in admin_assistant.tools_for(summary)}
-        self.assertTrue({'tune_model', 'propose_model_tuning', 'propose_model_status'} <= full_names)
+        self.assertTrue({'tune_model', 'propose_model_tuning', 'propose_model_limits', 'propose_model_status'} <= full_names)
         inspect_tool = next(tool for tool in admin_assistant.tools_for(summary)
                             if tool['function']['name'] == 'inspect_record')
         self.assertNotIn('model_tuning', inspect_tool['function']['parameters']['properties']['kind']['enum'])
@@ -325,7 +326,7 @@ class HistoryToolsTests(AccessFixture):
         viewer, _ = self.member('access-viewer', ['activity_viewer'])
         viewer_names = {tool['function']['name']
                         for tool in admin_assistant.tools_for(admin_assistant.access_summary(MembershipPrincipal(viewer)))}
-        self.assertFalse({'tune_model', 'propose_model_tuning', 'propose_model_status'} & viewer_names)
+        self.assertFalse({'tune_model', 'propose_model_tuning', 'propose_model_limits', 'propose_model_status'} & viewer_names)
 
     def test_a_role_reduction_mid_conversation_keeps_it_valid_and_still_refuses(self):
         owner, _ = self.member('access-reduced', ['company_owner'])
