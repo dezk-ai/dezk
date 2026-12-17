@@ -17,22 +17,29 @@ import {
   type ChatContext,
 } from './types';
 
-function signedOut(ctx: ChatContext): void {
-  const {state, composer, status, failure} = ctx;
+function clearChatOnSignOut(ctx: ChatContext): void {
+  const {state, composer} = ctx;
   state.stopped = true;
   ++state.epoch;
   state.stream?.abort();
   clearSharedChatToken();
   ctx.cache.clear();
-  window.dispatchEvent(new Event('platform-signed-out'));
   state.pages = null;
   state.lastTurns = [];
   ctx.views.view.clear();
   composer.setDraft('');
   state.drafts.clear();
   ctx.views.routinesView?.update('', null);
+  ctx.views.skillsView?.update('', null);
   ctx.ops.renderRail();
   composer.setAvailability({disabled: true, canCreate: false, running: null});
+}
+
+function signedOut(ctx: ChatContext): void {
+  const {state, status, failure} = ctx;
+  if (state.stopped) return;
+  clearChatOnSignOut(ctx);
+  window.dispatchEvent(new Event('platform-signed-out'));
   status('Signed out');
   failure('Your sign-in has ended. Reload this page and sign in again.');
 }
@@ -81,7 +88,7 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     }
     ctx.views.routinesView?.update(id, cached.schedules);
     ctx.ops.seedSkillsFromCache(id, cached.botMeta?.bot ?? null, cached.attachedSkills);
-    ctx.ops.render(cached.turns);
+    ctx.ops.render(cached.turns, true);
     state.scheduleSignature = outcomes(cached.turns);
   } else {
     state.conversationBotAvailable = false;
@@ -339,6 +346,10 @@ function bindLifecycleEvents(ctx: ChatContext): void {
   });
 
   const recoveryTimer = bindVisibilityAndRecovery(ctx);
+
+  window.addEventListener('platform-signed-out', () => {
+    clearChatOnSignOut(ctx);
+  });
 
   window.addEventListener('pagehide', () => {
     state.stopped = true;

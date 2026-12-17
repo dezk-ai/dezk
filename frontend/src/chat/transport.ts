@@ -1,5 +1,5 @@
 /* Chat edge authorization, authenticated RPC requests, idempotent turn admission, and warmup hints. */
-import {setSharedChatToken} from '../chat-token';
+import {clearSharedChatToken, setSharedChatToken} from '../chat-token';
 import {post, retry, singleFlight, type ClientError} from '../client';
 import {readWithTimeout} from '../read-timeout';
 import {requestServiceProbe} from '../service-health';
@@ -42,6 +42,7 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
       if (!state.stopped) {
         state.token = result.csrf;
         setSharedChatToken(result.csrf);
+        if (state.scope && typeof result.scope === 'string' && result.scope !== state.scope) ctx.cache.clear();
         storage.adoptScope(result.scope);
       }
     } catch (exc) {
@@ -78,6 +79,8 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
       if (activityRead && ['AbortError', 'TimeoutError'].includes(error.name)) throw error;
       if (error.signedOut) { ops.signedOut(); throw error; }
       if (error.status === 403 && refresh) {
+        clearSharedChatToken();
+        state.token = '';
         if (activityRead) await waitForActivityAuthorization(signal);
         else await authorize();
         return request<T>(action, body, false, signal);

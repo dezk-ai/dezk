@@ -287,7 +287,7 @@ export function createChatStorage(state: ChatState): ChatStorage {
   const tabNote = (key: string) => { try { return sessionStorage.getItem(storageKey(key)); } catch { return null; } };
 
   function adoptScope(value: unknown) {
-    if (state.scope || typeof value !== 'string' || !SCOPE.test(value)) return;
+    if (typeof value !== 'string' || !SCOPE.test(value) || value === state.scope) return;
     state.scope = value;
     // Previews from before scoping belong to whoever used this browser last
     // and hold message text, so they are dropped. Conversation pointers are no
@@ -333,7 +333,7 @@ export type ChatOps = {
   signedOut: () => void;
   acceptPage: (data: Page, active?: PageHistory | null) => Promise<Turn[] | null>;
   readHistory: (owner: string | null) => Promise<Turn[] | null>;
-  render: (read: Turn[] | null) => void;
+  render: (read: Turn[] | null, fromCache?: boolean) => void;
   stopRunning: () => Promise<void>;
   submitText: (text: string, files?: File[], spoken?: boolean) => Promise<boolean>;
   open: (id: string) => Promise<void>;

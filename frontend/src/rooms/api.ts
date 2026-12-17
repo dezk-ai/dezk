@@ -1,7 +1,7 @@
 /* Control-plane actions, chat token authorization, own-bot loading, and SSE thread streaming for rooms. */
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {clearSharedChatToken, getSharedChatToken, setSharedChatToken} from '../chat-token';
-import {clientVersion, post, sleep} from '../client';
+import {clientVersion, post, sleep, type ClientError} from '../client';
 import {
   deleteCachedRoomThread,
   deleteRoomPrefetch,
@@ -27,7 +27,13 @@ export function useChatToken(csrf: string, wanted: boolean) {
         setSharedChatToken(result.csrf);
         setToken(result.csrf);
       })
-      .catch(() => { if (live) setFailed(true); });
+      .catch(err => {
+        if ((err as ClientError)?.signedOut) {
+          clearSharedChatToken();
+          window.dispatchEvent(new Event('platform-signed-out'));
+        }
+        if (live) setFailed(true);
+      });
     return () => { live = false; };
   }, [csrf, wanted, token]);
   return {token, failed, reset: () => { clearSharedChatToken(); setToken(null); }};
@@ -48,7 +54,13 @@ export function prefetchRoom(roomId: string): void {
       }
       return null;
     })
-    .catch(() => null)
+    .catch(err => {
+      if ((err as ClientError)?.signedOut) {
+        clearSharedChatToken();
+        window.dispatchEvent(new Event('platform-signed-out'));
+      }
+      return null;
+    })
     .finally(() => {
       if (getRoomPrefetch(roomId) === flight) deleteRoomPrefetch(roomId);
     });
@@ -83,7 +95,13 @@ export function useOwnBots(token: string | null) {
     setFailed(false);
     post<OwnBot[]>('/chat/api/bots', token)
       .then(list => { if (live) setMine(list.filter(item => !item.shared)); })
-      .catch(() => { if (live) { setMine(null); setFailed(true); } });
+      .catch(err => {
+        if ((err as ClientError)?.signedOut) {
+          clearSharedChatToken();
+          window.dispatchEvent(new Event('platform-signed-out'));
+        }
+        if (live) { setMine(null); setFailed(true); }
+      });
     return () => { live = false; };
   }, [token, attempt]);
   return {list: mine, failed, retry: () => setAttempt(n => n + 1)};
@@ -149,6 +167,11 @@ export function useRoomStream({
             headers: {'Content-Type': 'application/json', 'X-CSRFToken': token, 'X-Client-Version': clientVersion}, body: JSON.stringify({room: roomId})});
           if (stopped) return;
           if (response.status === 503) { latest.current.setStatus('Waiting for a free connection…'); await sleep(3000); continue; }
+          if (response.status === 401 || response.redirected) {
+            clearSharedChatToken();
+            window.dispatchEvent(new Event('platform-signed-out'));
+            return;
+          }
           if (response.status === 403) { latest.current.onResetToken(); return; }
           // A room just created or joined reaches the chat service a moment later.
           if (response.status === 404 && streamed) {
