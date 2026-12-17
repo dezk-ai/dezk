@@ -6,6 +6,7 @@ import {ModelPicker, type Snapshot as ModelsSnapshot} from './models';
 import {Badge, badgeText, EFFORT_NAMES as effortNames} from './model-pill';
 import {MODEL_PROVIDERS, providerOf} from './model-templates';
 import {slotText} from './slots';
+import {consumeDeferredEvent} from './deferred-events';
 
 type TuningProbe = {id:string; label:string; status:'passed'|'failed'|'skipped'; elapsed_ms:number; detail:string};
 type TuningRecommendation = {field:string; label:string; current:string|boolean|number; recommended:string|boolean|number; changed:boolean; reason:string};
@@ -849,7 +850,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
   useEffect(()=>{
     const follow=()=>requestAnimationFrame(()=>document.getElementById('model-keys-section')?.scrollIntoView({block:'start'}));
     window.addEventListener('platform:model-keys',follow);
-    if(setup?.task==='keys'&&!reopen)follow();
+    if((setup?.task==='keys'&&!reopen)||consumeDeferredEvent('platform:model-keys').fired)follow();
     return()=>window.removeEventListener('platform:model-keys',follow);
   },[]);
   // Owner, 2026-11-12: a model or key form posts in place. The server keeps its notice, its draft

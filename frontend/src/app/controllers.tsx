@@ -15,6 +15,7 @@ import {startComputerAfterSignIn} from '../computer-state';
 import {mountConnections} from '../connections';
 import {mountConnectorCatalog} from '../connector-catalog';
 import {checkQuery, searchConversations, SearchRefused} from '../conversation-search';
+import {bufferDeferredEvent, clearDeferredEvents} from '../deferred-events';
 import {startDesktop} from '../desktop-controller';
 import {mountGroups} from '../groups';
 import {rememberSignIn} from '../last-sign-in';
@@ -74,6 +75,7 @@ export function useMountControllers({
 }: MountControllersParams) {
   const started = useRef(false);
   const clearedRef = useRef(false);
+  const prevDrawerRef = useRef<Drawer | null>(null);
   const mounted = useRef(new Set<string>());
   const viewsRef = useRef<{clear?: () => void}[]>([]);
   const paramsRef = useRef({data, options, drawers, onSetTab, onOpen});
@@ -144,18 +146,37 @@ export function useMountControllers({
       views.push(item.mount({rail: byId(`${item.id}-rail`)!, main: byId(`${item.id}-main`)!}));
     if (snapshots.rooms && byId('room-rail') && byId('room-main') && byId('room-panel'))
       views.push(mountRoomShell({rail: byId('room-rail')!, main: byId('room-main')!, panel: byId('room-panel')!}, snapshots.rooms as Parameters<typeof mountRoomShell>[1], csrf));
-    window.addEventListener('platform-signed-out', () => {
+    const onSecurityOpenCard = (event: Event) => {
+      if (!mounted.current.has('security')) bufferDeferredEvent('security-open-card', (event as CustomEvent).detail);
+    };
+    const onModelKeys = () => { if (!mounted.current.has('models')) bufferDeferredEvent('platform:model-keys'); };
+    const onPolicyChanged = () => { if (!mounted.current.has('groups')) bufferDeferredEvent('company-policy-changed'); };
+    const onConnectorChanged = () => { if (!mounted.current.has('connector_catalog')) bufferDeferredEvent('platform:connector-changed'); };
+    window.addEventListener('security-open-card', onSecurityOpenCard);
+    window.addEventListener('platform:model-keys', onModelKeys);
+    window.addEventListener('company-policy-changed', onPolicyChanged);
+    window.addEventListener('platform:connector-changed', onConnectorChanged);
+    const onSignedOut = () => {
       if (clearedRef.current) return;
       clearedRef.current = true;
+      clearDeferredEvents();
       for (const view of viewsRef.current) view.clear?.();
       paramsRef.current.data.snapshots = {};
       for (const input of document.querySelectorAll<HTMLInputElement>('#settings input[type=password]')) input.value = '';
-    });
+    };
+    window.addEventListener('platform-signed-out', onSignedOut);
     wireMobileNavigation();
+    return () => {
+      window.removeEventListener('security-open-card', onSecurityOpenCard);
+      window.removeEventListener('platform:model-keys', onModelKeys);
+      window.removeEventListener('company-policy-changed', onPolicyChanged);
+      window.removeEventListener('platform:connector-changed', onConnectorChanged);
+      window.removeEventListener('platform-signed-out', onSignedOut);
+    };
   }, []);
 
   useLayoutEffect(() => {
-    if (clearedRef.current) return;
+    if (clearedRef.current) { prevDrawerRef.current = drawer; return; }
     const {data: d, options: opts, drawers: resolvedDrawers} = paramsRef.current;
     const {shell, member, snapshots} = d;
     const csrf = opts.csrf;
@@ -181,8 +202,11 @@ export function useMountControllers({
       viewsRef.current.push({clear: () => { observer.disconnect(); view.clear(); }});
     }
     for (const item of resolvedDrawers) {
-      if (drawer === item.id && byId(`${item.id}-view`) && once(`drawer:${item.id}`)) {
-        viewsRef.current.push(item.mount(byId(`${item.id}-view`)!, shell));
+      if (drawer === item.id) {
+        if (byId(`${item.id}-view`) && once(`drawer:${item.id}`)) {
+          viewsRef.current.push(item.mount(byId(`${item.id}-view`)!, shell));
+        }
+        if (prevDrawerRef.current !== item.id) item.onOpen?.();
       }
     }
     if (drawer === 'settings') {
@@ -211,6 +235,7 @@ export function useMountControllers({
       if (tab === 'activity') mountIsland('activity', 'activity', 'activity-settings-view', mountActivitySettings);
       if (tab === 'voice') mountIsland('voice', 'voice', 'voice-settings-view', mountVoiceSettings);
     }
+    prevDrawerRef.current = drawer;
   }, [drawer, tab]);
 }
 

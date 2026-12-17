@@ -4,6 +4,7 @@ import {DeltaPanel, fetchPreview, type Preview} from './network_delta';
 // docs/editions.md (amendment of 2026-11-26): an extension adds settings to the group editor and lines to the Groups tab
 // (`groups.section`), and the text of the review and removal notes (`text`).
 import {Slot, slotText, useSlot} from './slots';
+import {consumeDeferredEvent} from './deferred-events';
 
 type Person = {id: string; name: string; email: string};
 type ModelChoice = {key: string; label: string; unavailable?: string};
@@ -259,6 +260,7 @@ function Groups({data,csrf}: {data:GroupsSnapshot;csrf:string}) {
   // A Security switch changes which group settings exist; this tab's data is from page load.
   const [stale,setStale]=useState(false);
   useEffect(()=>{const changed=()=>setStale(true);window.addEventListener('company-policy-changed',changed);
+    if(consumeDeferredEvent('company-policy-changed').fired)changed();
     return ()=>window.removeEventListener('company-policy-changed',changed);},[]);
   return <div className="groups-view">{stale&&<p className="notice" role="status">Security settings changed. <button type="button" className="secondary" onClick={()=>window.location.reload()}>Reload groups</button></p>}<p className="muted">Groups set shared model, network and review settings for their members. Personal credentials remain personal.</p>
     <Slot name="groups.section" props={{data}}/>
