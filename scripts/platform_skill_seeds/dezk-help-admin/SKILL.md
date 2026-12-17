@@ -3,7 +3,7 @@ name: dezk-help-admin
 description: Setup and administration for Dezk, covering agent model rules, computer sizes, company models, the Admin assistant and skills. Use for setup and admin questions. For everyday member tasks, use dezk-help.
 license: MIT
 metadata:
-  version: "1.7.9"
+  version: "1.7.10"
   author: Dezk
   dezk:
     edition: open
@@ -93,7 +93,7 @@ Use its reads for current values; this guide is not live company data.
 A proposal changes nothing until its card is confirmed.
 It can prepare adding a remote MCP server and discovering its tools.
 It can propose a new model with its token limits, which stays off until tested in Admin > Models, or change `context_tokens` and `max_output_tokens` on registered models through `propose_model_limits` (Confirm only).
-It compares registered limits with `known_max_context_tokens`, `known_max_output_tokens`, and `platform_limits`, and cites web sources for provider limits instead of guessing self-hosted limits.
+It compares registered limits with `platform_limits` and cites web sources for provider limits instead of guessing self-hosted limits.
 It checks `tuning_state`, runs `tune_model` (max $1.00) on untuned models, and uses `propose_model_tuning`.
 If `propose_model_price` is offered, it can propose a company price (Confirm only).
 After discovery, enabled tools reach its access group: Read tools run without asking; Write tools ask to approve each use.

@@ -965,7 +965,6 @@ def _bind_model_tuning(member, call, now):
 
 
 def _bind_model_limits(member, call, now):
-    from workspaces.model_endpoint import known_context_limit, known_output_limit
     from .model_access import allowed
     from .model_endpoints import is_current
     from .models import ModelEndpoint
@@ -994,24 +993,8 @@ def _bind_model_limits(member, call, now):
             raise AdminCommandError(Failure.NOT_PERMITTED,
                                     'Company security restrictions do not permit editing this model.',
                                     reason=Reason.OPERATION_RULE)
-        if 'context_tokens' in item:
-            cap = known_context_limit(record.model)
-            if cap is not None and item['context_tokens'] > cap:
-                raise AdminCommandError(
-                    Failure.INVALID_ARGUMENTS,
-                    f'{record.name}: context window {item["context_tokens"]:,} exceeds known provider maximum of '
-                    f'{cap:,} tokens.')
-            if record.kind in ('ollama', 'llama-server') or cap is None:
-                needs_self_hosted_warning = True
-        if 'max_output_tokens' in item:
-            cap = known_output_limit(record.model)
-            if cap is not None and item['max_output_tokens'] > cap:
-                raise AdminCommandError(
-                    Failure.INVALID_ARGUMENTS,
-                    f'{record.name}: maximum response {item["max_output_tokens"]:,} exceeds known provider maximum of '
-                    f'{cap:,} tokens.')
-            if record.kind in ('ollama', 'llama-server') or cap is None:
-                needs_self_hosted_warning = True
+        if record.kind in ('ollama', 'llama-server'):
+            needs_self_hosted_warning = True
         if new_output >= new_context:
             raise AdminCommandError(Failure.INVALID_ARGUMENTS,
                                     'The maximum reply length must be smaller than the context size.')
@@ -1035,7 +1018,7 @@ def _bind_model_limits(member, call, now):
     }
     if needs_self_hosted_warning:
         preview['warning'] = (
-            'For a self-hosted or unlisted model, confirm each limit matches the server’s configured maximum.')
+            'For a self-hosted model, confirm each limit matches the server’s configured maximum.')
     return state, preview
 
 

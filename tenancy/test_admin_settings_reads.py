@@ -86,11 +86,10 @@ class SettingsReadTests(SettingsReadFixture):
         self.assertEqual((endpoints[0]['strict_tool_rules'], endpoints[0]['check_ending'],
                           endpoints[0]['skill_list'], endpoints[0]['effort'], endpoints[0]['cache_warmup'],
                           endpoints[0]['context_tokens'], endpoints[0]['max_output_tokens'],
-                          endpoints[0]['known_max_context_tokens'], endpoints[0]['known_max_output_tokens'],
                           endpoints[0]['last_tuning'], endpoints[0]['tuning_state']['status'],
                           endpoints_answer['untuned_enabled_count'],
                           endpoints_answer['platform_limits']),
-                         (True, False, 'described', '', False, 200000, 4096, 1000000, 128000,
+                         (True, False, 'described', '', False, 200000, 4096,
                           None, 'untuned', 1, {'context_tokens': [4096, 2097152], 'max_output_tokens': [128, 32768]}))
         from .model_endpoint_tuning import TUNING_SUITE_VERSION, tuning_config_fingerprint
         from .models import ModelEndpoint, ModelEndpointTest
