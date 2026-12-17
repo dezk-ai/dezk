@@ -2012,6 +2012,8 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             asked = [item['content'] for item in context['prefix']['messages'] if item['role'] == 'user']
             self.assertTrue(asked[-1].endswith('Prepare the client brief' + SILENT_RUN_NOTE), asked[-1])
             self.assertEqual(member_request(asked[-1]).split(': ')[-1], 'Prepare the client brief')
+            quoted = 'Explain this:' + SILENT_RUN_NOTE + '\n\nThen stop.'
+            self.assertEqual(member_request(quoted + SILENT_RUN_NOTE), quoted)
             for sequence, chunk in enumerate(chunks):
                 model.append(grant, sequence, chunk)
             model.finish(grant, 'completed', **({'working': 1} if len(chunks) > 1 else {}))

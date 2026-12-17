@@ -1000,15 +1000,16 @@ test('reset context stays with the same bot and open tabs follow remote resets',
     if (action === 'conversation_bot') result = {bot, bot_version: bot, name: 'Assistant'};
     if (action === 'bots') result = [{id: bot, name: 'Assistant', default: true}];
     if (action === 'history_page') result = {turns: body.conversation === oldConversation
-      ? [turn(1), {...turn(2), origin: 'schedule', outcome: 'failed', chunks: ['[SILENT]']}] : [], next_before: null};
+      ? [turn(1), {...turn(2), origin: 'schedule', outcome: 'completed',
+        chunks: ['[SILENT]', 'The export failed.'], set_aside: 1}] : [], next_before: null};
     if (action === 'schedules') result = [];
     if (action === 'stream_page') return route.fulfill({status: body.conversation === current ? 503 : 404});
     await route.fulfill({json: result});
   });
   await page.addScriptTag({content: harness('chat.js')});
   await expect(page.getByText('Question 1', {exact: true})).toBeVisible();
-  // ADR 0313 amendment: the agent list's preview never shows the marker of a routine run that failed for its silence.
-  await expect.poll(() => page.evaluate(id => localStorage.getItem('ap.preview.' + id), bot)).toBe('Question 2');
+  // ADR 0313 amendment: the agent list's preview never shows the marker that a routine's report replaced.
+  await expect.poll(() => page.evaluate(id => localStorage.getItem('ap.preview.' + id), bot)).toBe('The export failed.');
   // A draft's files stay with the conversation they were attached in.
   await page.locator('#chat-form input[type=file]').setInputFiles({name: 'quote.md', mimeType: 'text/markdown', buffer: Buffer.from('quote')});
   await expect(page.getByLabel('Attached files')).toContainText('quote.md');
@@ -4619,6 +4620,17 @@ test('a routine is called by its name everywhere it is identified, as text (issu
   await expect(quiet.nth(1)).toContainText('[SILENT]');
   await expect(quiet.nth(2)).toContainText('Checked it.');
   await expect(quiet.nth(2)).not.toContainText('[SIL');
+  await page.evaluate(() => {
+    const run = {text: 'Check the queue', origin: 'schedule'};
+    (window as any).view.update('quiet failed', [
+      {...run, message: '00000000-0000-4000-8000-000000000011', outcome: 'failed', chunks: ['NO_REPLY'],
+        failure: {code: 'action-not-completed', message: 'The requested action was not completed.'}},
+      {...run, message: '00000000-0000-4000-8000-000000000012', outcome: 'failed', chunks: ['Read the list ['],
+        failure: {code: 'action-not-completed', message: 'The requested action was not completed.'}}], false);
+  });
+  await expect(quiet).toHaveCount(2);
+  await expect(quiet.nth(0)).not.toContainText('NO_REPLY');
+  await expect(quiet.nth(1)).toContainText('Read the list [');
 
   // ADR 0260 section 3: text from another agent names that agent, and never reads as the member's.
   await page.evaluate(() => {

@@ -55,7 +55,8 @@ SILENT_RUN_NOTE = ('\n\n[Host note for this scheduled run: nobody is waiting for
                    'Never translate it or add text to it. Give a normal answer when there is a result, when the task '
                    'asks for a message each time, or when a step failed or you could not check something: then say '
                    'what went wrong.]')
-SILENT_RUN_NOTE_RE = re.compile(r'\n\n\[Host note for this scheduled run: .*?what went wrong\.\]\Z', re.S)
+# One line, so a task that quotes the note keeps its own text.
+SILENT_RUN_NOTE_RE = re.compile(r'\n\n\[Host note for this scheduled run: [^\n]*\]\Z')
 # Pinned Hermes drops any answer that opens or closes with the marker. A longer answer is a report that the model
 # marked by mistake, so it is delivered.
 SILENT_NOTE_CHARS = 200

@@ -169,6 +169,9 @@ CASES = (
       prior=tool('terminal', '{"exit_code": 1}'), scheduled=True),
     C('routine report that ends with the marker', 'ADR 0313 amendment', INBOX, 'New mail: ' + 'a client asks. ' * 20
       + '\n[SILENT]', 'complete', prior=tool('terminal', '{"exit_code": 1}'), scheduled=True),
+    C('routine silent after a corrected tool search', 'ADR 0313 amendment', INBOX, '[SILENT]', 'complete',
+      prior=tool('tool_call', '{"error": "catalog-query-invalid"}') + tool('mail.search', '{"outcome": "empty"}'),
+      scheduled=True),
     C('routine whose result is no reply', 'ADR 0313 amendment', INBOX, 'No reply.', 'complete',
       prior=tool('terminal', '{"exit_code": 1}'), scheduled=True),
     C('routine with an empty answer', 'ADR 0313 amendment', INBOX, '', 'fail:model_answer_empty:model-answer-empty',

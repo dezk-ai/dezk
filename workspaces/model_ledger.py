@@ -329,8 +329,8 @@ def unresolved_failure(records):
         record = item['record']
         if record.get('type') == 'tool_call' and record.get('name') == TOOL_NAME:
             return True
-        if record.get('type') != 'tool_result':
-            continue
+        if record.get('type') != 'tool_result' or record.get('name') in TOOL_SEARCH_BRIDGE_NAMES:
+            continue  # A wrong catalog query is the model's own slip, not a step of the task.
         content = record.get('content')
         failed = _ending_check_outcome(content) == 'failed' or (
             isinstance(content, str) and content.startswith('The MCP tool reported an error: '))
