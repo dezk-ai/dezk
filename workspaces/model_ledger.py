@@ -318,12 +318,13 @@ def _ending_check_outcome(content):
     return 'ok'
 
 
-def failed_step(records):
+def failed_step(records, asked=0):
     """What a scheduled run that answers with the marker for nothing to report leaves untold (ADR 0313 amendment).
 
     ``open``: it reported a problem, or the latest result of one of its tools failed. ``retried``: a later call of
     the same tool worked, but with other arguments, so the host cannot tell a corrected retry from unrelated work.
-    Empty: no step failed, or the same call worked later. It reads host-known result shapes only, so a failure
+    Empty: no step failed, or the same call worked later. ``asked`` is the round that last asked the model about a
+    retried step; its second silent answer settles the failures up to that round and no later one. It reads host-known result shapes only, so a failure
     that a tool describes in free text is not seen."""
     from .conversation_validators import connector_health_outcomes
     from .routine_problem_tools import TOOL_NAME
@@ -348,7 +349,8 @@ def failed_step(records):
             outcome = value.get('outcome') if isinstance(value, dict) else None
             failed = isinstance(outcome, str) and outcome in refused
         name = record.get('name')
-        latest[name] = calls[name, arguments.get(record.get('tool_call_id'))] = failed
+        latest[name] = failed
+        calls[name, arguments.get(record.get('tool_call_id'))] = failed and item['round'] > asked
     return 'open' if any(latest.values()) else 'retried' if any(calls.values()) else ''
 
 

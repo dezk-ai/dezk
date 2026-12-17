@@ -65,6 +65,8 @@ class Case:
     agent_reply: bool = False
     # A schedule woke the turn (ADR 0313 amendment).
     scheduled: bool = False
+    # The round that asked a scheduled run about a retried step.
+    asked: int = 0
 
 
 def wrap(record, origin='host-observed', round_number=1):
@@ -168,8 +170,13 @@ CASES = (
     C('routine silent after another command worked', 'ADR 0313 amendment', INBOX, '[SILENT]',
       'correct:silent_after_retry', prior=EXPORT_FAILED + LISTED, scheduled=True),
     C('routine confirms that the retry was enough', 'ADR 0313 amendment', INBOX, '[SILENT]', 'complete',
-      prior=EXPORT_FAILED + LISTED, scheduled=True, corrected=frozenset({'silent_after_retry'}),
+      prior=EXPORT_FAILED + LISTED, scheduled=True, corrected=frozenset({'silent_after_retry'}), asked=2,
       correction_available=False),
+    C('routine silent over a failure after the question', 'ADR 0313 amendment', INBOX, '[SILENT]',
+      'fail:silent_after_retry:action-not-completed', scheduled=True, corrected=frozenset({'silent_after_retry'}),
+      prior=tuple({**item, 'round': 3} for item in EXPORT_FAILED + LISTED), asked=2),
+    C('routine that cannot be asked about its retry', 'ADR 0313 amendment', INBOX, '[SILENT]',
+      'fail:silent_after_retry:action-not-completed', prior=EXPORT_FAILED + LISTED, scheduled=True, final_round=True),
     C('routine silent when the last command failed', 'ADR 0313 amendment', INBOX, '[SILENT]',
       'correct:silent_after_failure', prior=LISTED + EXPORT_FAILED, scheduled=True),
     C('routine silent again after the correction', 'ADR 0313 amendment', INBOX, '[SILENT]',
@@ -257,7 +264,7 @@ def case_facts(case):
         correction_available=case.correction_available, final_round=case.final_round, paced=case.paced,
         early=case.early, check_ending=case.check_ending, corrected=case.corrected, repeats_spent=case.repeats_spent,
         tools_closed=case.tools_closed, agent_reply=case.agent_reply, scheduled=case.scheduled,
-        failed_step=failed_step(without_context_preload(list(case.prior))))
+        failed_step=failed_step(without_context_preload(list(case.prior)), case.asked))
 
 
 def case_decision(case):

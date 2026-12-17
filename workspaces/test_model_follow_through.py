@@ -178,7 +178,7 @@ class FollowThroughTests(ModelBrokerV2Fixture):
         transport = BatchTransport([completed(tool_event(call_id)), completed(text_event('[SILENT]')),
                                     completed(tool_event(other_id, arguments={'command': 'ls'})),
                                     completed(text_event('[SILENT]')),
-                                    completed(text_event('The export failed, so nothing was checked.'))])
+                                    completed(text_event('[SILENT]'))])
         broker = self.broker(transport)
         await broker.respond_v2('trusted', self.request(tools=tools))
         silent = await broker.respond_v2('trusted', self.request(2, tools=tools, segment=[{
@@ -192,8 +192,9 @@ class FollowThroughTests(ModelBrokerV2Fixture):
             'role': 'tool', 'tool_call_id': other_id, 'name': 'terminal', 'content': '{"exit_code": 0, "output": ""}'}]))
         self.assertEqual(silent['outcome'], 'continuation_required')
         self.assertEqual(broker.follow_through_corrections[-1]['kind'], 'silent_after_retry')
-        report = await broker.respond_v2('trusted', self.request(5, tools=tools))
-        self.assertEqual(report['outcome'], 'completed')
+        # Its second silent answer confirms that the step is done, so the run ends quietly.
+        confirmed = await broker.respond_v2('trusted', self.request(5, tools=tools))
+        self.assertEqual(confirmed['outcome'], 'completed')
         self.assertIn(json.dumps(SILENT_RETRY_CORRECTION)[1:-1], json.dumps(transport.calls[4][0]))
         self.assertIn(json.dumps(SILENT_FAILURE_CORRECTION)[1:-1], json.dumps(transport.calls[2][0]))
         self.assertEqual((self.content_outcomes, self.content_flags[-1]['set_aside']), (['completed'], 2))

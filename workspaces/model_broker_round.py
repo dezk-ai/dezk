@@ -1492,7 +1492,9 @@ class _RespondV2Round:
             # ADR 0260: a read-only turn has its tools closed by the host in the same way.
             agent_reply=getattr(broker, '_agent_reply_turn', False),
             scheduled=getattr(broker, '_scheduled_turn', False),
-            failed_step=mb.failed_step(model_records) if getattr(broker, '_scheduled_turn', False) else '',
+            failed_step=(mb.failed_step(model_records, max(
+                (item['round'] for item in broker.follow_through_corrections if item['kind'] == 'silent_after_retry'),
+                default=0)) if getattr(broker, '_scheduled_turn', False) else ''),
             tools_closed=bool(getattr(broker, '_read_only_turn', False) or (
                 broker.assistant is not None and (broker._assistant_state or {}).get('closed'))))
         decision = mb.decide(facts)

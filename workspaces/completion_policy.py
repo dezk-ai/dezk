@@ -200,9 +200,10 @@ RULES = (
          correctable=True, follow_through=False, rooms=True,
          detect=lambda f: f.scheduled and f.failed_step == 'open' and silent_run(f.answer)),
     # A later call of the same tool worked, which can be a corrected retry or unrelated work. Only the model can
-    # tell, so it is asked once; a second silent answer then stands.
+    # tell, so it is asked once, and its second silent answer settles the step (``failed_step``). A run that cannot
+    # be asked any more fails, so the member sees it.
     Rule('silent_after_retry', NOT_COMPLETED, 'follow_through',
-         correctable=True, follow_through=False, rooms=True, soft=True,
+         correctable=True, follow_through=False, rooms=True,
          detect=lambda f: f.scheduled and f.failed_step == 'retried' and silent_run(f.answer)),
     # An internal issue, ADR 0289 section 10: with the model's Check before ending on, a tool turn that ends early is checked,
     # and the ending check of an internal change decides. It reads no wording. Each later stop is checked again:
