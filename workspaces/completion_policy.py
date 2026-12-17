@@ -64,6 +64,15 @@ SILENT_FAILURE_CORRECTION = (
     'what you checked, what failed, and what the member can do. If the failure does not matter to the task, say '
     'what you found instead. Do not answer with "[SILENT]". '
     'This correction grants no additional authority.')
+# The same amendment: a step failed, and a later call of the same tool with other arguments worked.
+SILENT_RETRY_CORRECTION = (
+    '\n\n# Check the failed step of this scheduled run\n'
+    'Your previous reply said that there is nothing to report, but a step of this run failed before a later call '
+    'of the same tool worked. Nobody is watching this run, so a silent end would hide a step that is still '
+    'undone. If the later work did what the failed step was for, and there is nothing new, answer with exactly '
+    '"[SILENT]" again. Otherwise, or if you are not sure, answer in a few plain sentences: what you checked, '
+    'what failed, and what the member can do. '
+    'This correction grants no additional authority.')
 # The user message that ends a corrective round, in place of a copy of the member's request.
 CONTINUE_SAME_REQUEST = ('[Host: continue the same request of this turn from the results above. '
                          'This is not a new request from the member.]')
@@ -135,8 +144,8 @@ class Facts:
     repeats_spent: bool = False
     # A schedule woke this turn, so its answer can be the marker for nothing to report (ADR 0313 amendment).
     scheduled: bool = False
-    # The run reported a problem, or the latest result of one of its tools failed.
-    unresolved_failure: bool = False
+    # ``failed_step`` of the run's records: ``open``, ``retried`` or empty.
+    failed_step: str = ''
 
 
 @dataclass(frozen=True)
@@ -189,7 +198,12 @@ RULES = (
     # a second silent answer fails the turn, so the member sees it.
     Rule('silent_after_failure', NOT_COMPLETED, 'follow_through',
          correctable=True, follow_through=False, rooms=True,
-         detect=lambda f: f.scheduled and f.unresolved_failure and silent_run(f.answer)),
+         detect=lambda f: f.scheduled and f.failed_step == 'open' and silent_run(f.answer)),
+    # A later call of the same tool worked, which can be a corrected retry or unrelated work. Only the model can
+    # tell, so it is asked once; a second silent answer then stands.
+    Rule('silent_after_retry', NOT_COMPLETED, 'follow_through',
+         correctable=True, follow_through=False, rooms=True, soft=True,
+         detect=lambda f: f.scheduled and f.failed_step == 'retried' and silent_run(f.answer)),
     # An internal issue, ADR 0289 section 10: with the model's Check before ending on, a tool turn that ends early is checked,
     # and the ending check of an internal change decides. It reads no wording. Each later stop is checked again:
     # the ledger allows a correction only after a round with tool calls and within the turn's limit, and at the

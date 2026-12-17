@@ -6,7 +6,8 @@ from uuid import uuid4
 
 from testing.model_broker_v2_fixture import (
     ModelBrokerV2Fixture, BatchTransport, completed, text_event, tool_event)
-from .completion_policy import CONTINUE_SAME_REQUEST, ENDING_CHECK_OPEN, SILENT_FAILURE_CORRECTION
+from .completion_policy import (
+    CONTINUE_SAME_REQUEST, ENDING_CHECK_OPEN, SILENT_FAILURE_CORRECTION, SILENT_RETRY_CORRECTION)
 
 # ADR 0250: a tool call written as text is the one answer shape that still takes a correction.
 TOOL_TEXT = '<tool_call>\n<function=fetch>\n</function>\n</tool_call>'
@@ -172,9 +173,11 @@ class FollowThroughTests(ModelBrokerV2Fixture):
 
     async def test_a_scheduled_run_with_a_failed_step_is_asked_for_its_report_before_it_ends(self):
         # ADR 0313 amendment: the marker for nothing to report never hides a failed step of an unattended run.
-        call_id, tools = str(uuid4()), [self.declaration()]
+        call_id, other_id, tools = str(uuid4()), str(uuid4()), [self.declaration()]
         self.scheduled_turn = True
         transport = BatchTransport([completed(tool_event(call_id)), completed(text_event('[SILENT]')),
+                                    completed(tool_event(other_id, arguments={'command': 'ls'})),
+                                    completed(text_event('[SILENT]')),
                                     completed(text_event('The export failed, so nothing was checked.'))])
         broker = self.broker(transport)
         await broker.respond_v2('trusted', self.request(tools=tools))
@@ -182,10 +185,18 @@ class FollowThroughTests(ModelBrokerV2Fixture):
             'role': 'tool', 'tool_call_id': call_id, 'name': 'terminal', 'content': '{"exit_code": 1, "output": ""}'}]))
         self.assertEqual(silent['outcome'], 'continuation_required')
         self.assertEqual([item['kind'] for item in broker.follow_through_corrections], ['silent_after_failure'])
-        report = await broker.respond_v2('trusted', self.request(3, tools=tools))
+        listed = await broker.respond_v2('trusted', self.request(3, tools=tools))
+        self.assertEqual(listed['outcome'], 'tool_results_required')
+        # Other work of the same tool does not settle the failed step: the model is asked about it once.
+        silent = await broker.respond_v2('trusted', self.request(4, tools=tools, segment=[{
+            'role': 'tool', 'tool_call_id': other_id, 'name': 'terminal', 'content': '{"exit_code": 0, "output": ""}'}]))
+        self.assertEqual(silent['outcome'], 'continuation_required')
+        self.assertEqual(broker.follow_through_corrections[-1]['kind'], 'silent_after_retry')
+        report = await broker.respond_v2('trusted', self.request(5, tools=tools))
         self.assertEqual(report['outcome'], 'completed')
+        self.assertIn(json.dumps(SILENT_RETRY_CORRECTION)[1:-1], json.dumps(transport.calls[4][0]))
         self.assertIn(json.dumps(SILENT_FAILURE_CORRECTION)[1:-1], json.dumps(transport.calls[2][0]))
-        self.assertEqual((self.content_outcomes, self.content_flags[-1]['set_aside']), (['completed'], 1))
+        self.assertEqual((self.content_outcomes, self.content_flags[-1]['set_aside']), (['completed'], 2))
 
     async def test_a_repeated_tool_call_as_text_fails_without_third_attempt(self):
         transport = BatchTransport([completed(text_event(TOOL_TEXT)), completed(text_event(TOOL_TEXT))])

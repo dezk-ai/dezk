@@ -318,17 +318,23 @@ def _ending_check_outcome(content):
     return 'ok'
 
 
-def unresolved_failure(records):
-    """Whether a scheduled run has something to tell: it reported a problem (ADR 0313), or the latest result of
-    one of its tools failed. A later success of the same tool settles an earlier failure. It reads host-known
-    result shapes only, so a failure that a tool describes in free text is not seen."""
+def failed_step(records):
+    """What a scheduled run that answers with the marker for nothing to report leaves untold (ADR 0313 amendment).
+
+    ``open``: it reported a problem, or the latest result of one of its tools failed. ``retried``: a later call of
+    the same tool worked, but with other arguments, so the host cannot tell a corrected retry from unrelated work.
+    Empty: no step failed, or the same call worked later. It reads host-known result shapes only, so a failure
+    that a tool describes in free text is not seen."""
     from .conversation_validators import connector_health_outcomes
     from .routine_problem_tools import TOOL_NAME
-    refused, latest = connector_health_outcomes() - {'read', 'empty'}, {}
+    refused = connector_health_outcomes() - {'read', 'empty'}
+    arguments, calls, latest = {}, {}, {}
     for item in records:
         record = item['record']
-        if record.get('type') == 'tool_call' and record.get('name') == TOOL_NAME:
-            return True
+        if record.get('type') == 'tool_call':
+            if record.get('name') == TOOL_NAME:
+                return 'open'
+            arguments[record.get('id')] = json.dumps(record.get('arguments'), sort_keys=True)
         if record.get('type') != 'tool_result' or record.get('name') in TOOL_SEARCH_BRIDGE_NAMES:
             continue  # A wrong catalog query is the model's own slip, not a step of the task.
         content = record.get('content')
@@ -341,8 +347,9 @@ def unresolved_failure(records):
                 value = None
             outcome = value.get('outcome') if isinstance(value, dict) else None
             failed = isinstance(outcome, str) and outcome in refused
-        latest[record.get('name')] = failed
-    return any(latest.values())
+        name = record.get('name')
+        latest[name] = calls[name, arguments.get(record.get('tool_call_id'))] = failed
+    return 'open' if any(latest.values()) else 'retried' if any(calls.values()) else ''
 
 
 def _ending_check_tool_summary(records):

@@ -83,9 +83,15 @@ An empty answer stays a failure (`model-answer-empty`).
 
 A run with a failed step does not end silently.
 The `silent_after_failure` row of the completion policy applies when the run called `routine.report_problem`, or when the latest result of one of its tools failed.
-A later success of the same tool settles an earlier failure.
 The agent is asked once for its report.
 When it is silent again, or no round or correction remains, the turn fails and the member sees the failure.
+
+A later success of the same call, with the same arguments, settles a failure.
+A later success of the same tool with other arguments can be a corrected retry or unrelated work, and the host cannot tell them apart.
+The `silent_after_retry` row then asks the agent once whether the later work did what the failed step was for.
+The agent confirms the silence or writes its report, and a second silent answer stands.
+The silent answer also stands when no round or correction remains.
+
 The host knows a failed result by its shape: an error field, an exit code that is not zero, a closed connector outcome, or an MCP error.
 It does not see a failure that a tool describes only in free text.
 
@@ -93,7 +99,7 @@ A skill cannot do this, because a skill cannot stop the delivery of an answer.
 
 ## Control classification
 
-- The marker, its reading, and the `silent_after_failure` row are application guards. They do not prove that the run checked what its task asked.
+- The marker, its reading, and the `silent_after_failure` and `silent_after_retry` rows are application guards. They do not prove that the run checked what its task asked, and the second row relies on the answer of the model.
 
 - Gating `routine.report_problem` by `scheduled_turn`, verifying `origin == 'schedule'` in `BotEffectsService`, and capping reports per turn are application guards.
 - Running `routine.report_problem` inside the host model broker and content service under the turn's admitted grant is a broker boundary.
@@ -125,4 +131,5 @@ A skill cannot do this, because a skill cannot stop the delivery of an answer.
 - Delegated children never receive `routine.report_problem`.
 - A completed scheduled run that answers with the marker posts nothing to its room, and the chat and the routine list say that it had nothing to report.
 - A silent answer after a failed step is corrected once, and a second one fails the turn.
+- A silent answer after a failed step and other successful work of the same tool is questioned once, and a second one stands.
 - The marker in a member's turn, or in the middle of a sentence, shows as text.
