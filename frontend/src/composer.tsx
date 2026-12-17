@@ -94,6 +94,15 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   const [modelHovered, setModelHovered] = useState<number | null>(null);
   const [modelBox, setModelBox] = useState<{top: number; height: number} | null>(null);
   const [modelPos, setModelPos] = useState<{left: number; bottom: number}>({left: 0, bottom: 48});
+  const [roomOpen, setRoomOpen] = useState(() => typeof document !== 'undefined' && document.body.classList.contains('room-open'));
+  useEffect(() => {
+    const body = document.body;
+    const sync = () => setRoomOpen(body.classList.contains('room-open'));
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(body, {attributes: true, attributeFilter: ['class']});
+    return () => observer.disconnect();
+  }, []);
   const anchorRef = useRef<HTMLDivElement>(null), controlsRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLSpanElement>(null), modelBtnRef = useRef<HTMLButtonElement>(null);
   const modelSearchRef = useRef<HTMLInputElement>(null);
@@ -589,11 +598,11 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         </span>}
         {/* ADR 0305: the transcript joins the draft for review. With the member's send on release it is sent after a
             wait. A transcript that reads as a command waits for Send (ADR 0202). */}
-        <MicButton disabled={disabled || busy || offline} draft={shown} draftRef={draft} subscribeDraft={subscribeDraft} attached={files}
+        {!roomOpen && <MicButton disabled={disabled || busy || offline} draft={shown} draftRef={draft} subscribeDraft={subscribeDraft} attached={files}
           turnRunning={Boolean((running === 'queued' || running === 'admitted') && actions.stop)}
           onInterrupt={onMicInterrupt}
           onWarmup={onMicWarmup}
-          onText={onMicText} onSend={onMicSend}/>
+          onText={onMicText} onSend={onMicSend}/>}
         {/* While a turn runs, Stop morphs in place of Send. If the user types a follow-up,
             Stop stays beside Send; Enter never stops a turn. */}
         <span className="promptbar-actions">

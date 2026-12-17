@@ -4308,8 +4308,9 @@ test('two bots with one name are told apart by their owners in the bot chips and
   await page.route('https://app.test/chat/api/room_stream', route => route.fulfill({contentType: 'text/event-stream',
     body: `data: ${JSON.stringify(both)}\n\n`}));
   await openRoom(page);
-  await expect(page.getByRole('group', {name: 'Ask agents'}).locator('.room-chip')).toHaveText(
-    ['AAssistant (yours)', "AAssistant (Bob Builder's)"]);
+  await page.locator('#room-composer').getByRole('button', {name: 'Ask agents (0)'}).click();
+  await expect(page.locator('#room-ask-list .room-ask-option')).toHaveText(
+    ['AAssistantyours', "AAssistantBob Builder's"]);
   await expect(page.locator('.room-post.bot .bot-tag')).toHaveText("Bob Builder's agent");
 });
 
@@ -4331,12 +4332,12 @@ test('a room answer shows its sources and facts, and the chips count the agents'
   const posted = page.locator('.room-card.posted');
   await expect(posted.locator('.room-author .bot-tag')).toHaveCount(0);
   await expect(posted.locator('.room-author .room-reach.sourced')).toHaveText('◆ Example mail, reviewed');
-  const chips = page.getByRole('group', {name: 'Ask agents'});
   const composer = page.locator('#room-composer');
   await posted.getByRole('button', {name: 'Details'}).click();
   await expect(posted.locator('.room-card-facts dt')).toHaveText(['Owner', 'Sources', 'Posted']);
-  await chips.getByRole('button', {name: 'Assistant (yours)'}).click();
-  await expect(composer.locator('.room-chip-count')).toHaveText('1 of 4 agents · each answers separately');
+  await composer.getByRole('button', {name: 'Ask agents (0)'}).click();
+  await page.locator('#room-ask-list').getByRole('checkbox', {name: 'Assistant (yours)'}).click();
+  await expect(composer.getByRole('button', {name: 'Ask agents (1)'})).toContainText('Assistant');
 });
 
 // Room-Console: a question's answers are cards side by side under one head, a running or reviewed turn
@@ -4400,7 +4401,9 @@ test('room answers are cards with their facts, a head, and Ask again', async ({p
   const tile = await asked.getAttribute('data-accent');
   expect(tile).toBeTruthy();
   await expect(asked).toHaveText('A');
-  await expect(page.locator('#room-composer .room-chip', {hasText: 'Assistant'}).locator('.room-tile')).toHaveAttribute('data-accent', tile!);
+  await page.locator('#room-composer').getByRole('button', {name: 'Ask agents (0)'}).click();
+  await expect(page.locator('#room-ask-list .room-ask-option', {hasText: 'Assistant'}).locator('.room-tile')).toHaveAttribute('data-accent', tile!);
+  await page.keyboard.press('Escape');
   await expect(page.locator('.room-bot-card', {hasText: 'Assistant'}).locator('.room-tile')).toHaveAttribute('data-accent', tile!);
   await expect(answers.locator('.room-card.review')).toContainText("awaits its owner's review");
   await expect(answers.locator('.room-card.review')).toContainText("Only Bob Builder sees the text until it is posted to the room.");
@@ -4412,8 +4415,7 @@ test('room answers are cards with their facts, a head, and Ask again', async ({p
   await ledger.getByRole('button', {name: 'Ask again'}).click();
   const composer = page.locator('#room-composer');
   await expect(composer.getByLabel('Message to TEST')).toHaveValue('Compare the caps.');
-  await expect(composer.getByRole('group', {name: 'Ask agents'}).locator('.room-chip.on')).toHaveText(["LLedger (Bob Builder's)"]);
-  await expect(composer.locator('.room-chip-count')).toHaveText(`1 of 4 agents · each answers separately`);
+  await expect(composer.getByRole('button', {name: 'Ask agents (1)'})).toContainText('Ledger');
   await expect(composer.getByRole('button', {name: 'Send · ask 1'})).toBeEnabled();
 });
 
@@ -4467,22 +4469,19 @@ test('a plain question in a room is flagged before it is posted, and the chosen 
     body: `data: ${JSON.stringify(thread([]))}\n\n`}));
   await openRoom(page);
   const composer = page.locator('#room-composer');
-  const chip = composer.getByRole('button', {name: 'Assistant (yours)', exact: true});
-  await expect(chip).toHaveAttribute('aria-pressed', 'false');
-  await composer.getByLabel('Message to TEST').fill('Lunch at noon.');
-  await expect(composer.getByRole('status')).toHaveCount(0);
+  await expect(composer.getByRole('button', {name: 'Ask agents (0)'})).toContainText('Room only');
   await composer.getByLabel('Message to TEST').fill('What is open in GitLab?');
-  await expect(composer.getByRole('status')).toContainText('This posts to the room only; no agent will answer it.');
-  await composer.getByRole('button', {name: 'Ask Assistant (yours) instead'}).click();
-  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await composer.getByRole('button', {name: 'Ask agents (0)'}).click();
+  await page.locator('#room-ask-list').getByRole('checkbox', {name: 'Assistant (yours)'}).click();
   await expect(composer).toHaveClass(/asking/);
-  await expect(composer.getByRole('status')).toHaveCount(0);
+  await expect(composer.getByRole('button', {name: 'Ask agents (1)'})).toContainText('Assistant');
   await composer.getByRole('button', {name: 'Send · ask 1'}).click();
   await expect.poll(() => posts[0]).toMatchObject({text: 'What is open in GitLab?', asks: ['rb1']});
-  // The choice is kept in this browser for the room; turning every chip off forgets it.
+  // The choice is kept in this browser for the room; turning every agent off forgets it.
   const room = thread([]).room.id;
   expect(await page.evaluate(key => localStorage.getItem(key), 'room-ask:' + room)).toBe('["rb1"]');
-  await chip.click();
+  await composer.getByRole('button', {name: 'Ask agents (1)'}).click();
+  await page.locator('#room-ask-list').getByRole('checkbox', {name: 'Assistant (yours)'}).click();
   expect(await page.evaluate(key => localStorage.getItem(key), 'room-ask:' + room)).toBeNull();
 });
 
@@ -4495,15 +4494,13 @@ test('a room opens on the bot the member last asked there, unless that bot has l
   await page.evaluate(key => localStorage.setItem(key, 'rb1'), 'room-ask:' + room);
   await openRoom(page);
   // A value an older page kept, one bot id, is read as that bot.
-  await expect(composer.getByRole('button', {name: 'Assistant (yours)', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  await expect(composer.getByRole('button', {name: 'Ask agents (1)'})).toContainText('Assistant');
   await expect(composer.getByRole('button', {name: 'Send · ask 1'})).toBeVisible();
-  // The chips say the choice is the one remembered, until the member changes it.
-  await expect(composer.locator('.room-chip-count')).toHaveText(`1 of 4 agents · each answers separately · your last choice`);
   await page.evaluate(key => localStorage.setItem(key, 'rb-gone'), 'room-ask:' + room);
   await showBots(page);
   await page.locator('#bot-list button').first().click();
   await openRoom(page);
-  await expect(composer.getByRole('button', {name: 'Assistant (yours)', exact: true})).toHaveAttribute('aria-pressed', 'false');
+  await expect(composer.getByRole('button', {name: 'Ask agents (0)'})).toContainText('Room only');
   await expect(composer.getByRole('button', {name: 'Post', exact: true})).toBeVisible();
 });
 
@@ -7417,16 +7414,19 @@ test('ADR 0178 #162: a post asks up to four bots, answers stand side by side, an
   const order = await page.locator('#room-history .room-post').evaluateAll(items => items.map(item => item.textContent || ''));
   expect(order.findIndex(text => text.includes('Birch caps')) < order.findIndex(text => text.includes('Thanks.'))).toBe(true);
   const composer = page.locator('#room-composer');
-  const chips = composer.getByRole('group', {name: 'Ask agents'});
+  const host = page.locator('.room-promptbar-host');
+  await composer.getByRole('button', {name: 'Ask agents (0)'}).click();
+  const picker = host.locator('#room-ask-list');
   for (const name of ['Ledger', 'Research', 'Drafting', 'Docket'])
-    await chips.getByRole('button', {name: `${name} (Bob Builder's)`}).click();
-  await expect(chips.getByRole('button', {name: "Tracker (Bob Builder's)"})).toBeDisabled();
-  await expect(chips).toContainText('4 of 4');
-  await chips.getByRole('button', {name: "Docket (Bob Builder's)"}).click();
-  await chips.getByRole('button', {name: "Drafting (Bob Builder's)"}).click();
-  // `@` only picks a bot chip; the typed name leaves the message.
+    await picker.getByRole('checkbox', {name: `${name} (Bob Builder's)`}).click();
+  await expect(picker.getByRole('checkbox', {name: "Tracker (Bob Builder's)"})).toBeDisabled();
+  await expect(picker).toContainText('Up to 4 agents a post.');
+  await picker.getByRole('checkbox', {name: "Docket (Bob Builder's)"}).click();
+  await picker.getByRole('checkbox', {name: "Drafting (Bob Builder's)"}).click();
+  await page.keyboard.press('Escape');
+  // `@` picks an agent from the floating mention menu; the typed name leaves the message.
   await composer.getByLabel('Message to TEST').fill('Which is lower? @Tra');
-  await composer.getByRole('listbox', {name: 'Agents'}).getByRole('button', {name: "Tracker (Bob Builder's)"}).click();
+  await host.getByRole('listbox', {name: 'Agents'}).getByRole('button', {name: "Tracker (Bob Builder's)"}).click();
   await expect(composer.getByLabel('Message to TEST')).toHaveValue('Which is lower? ');
   await composer.getByRole('button', {name: 'Send · ask 3'}).click();
   await expect.poll(() => posts[0]).toMatchObject({text: 'Which is lower?', asks: ['rb2', 'rb3', 'rb6']});
@@ -7442,12 +7442,14 @@ test('ADR 0178 #162: a post asks up to four bots, answers stand side by side, an
   await menu.getByRole('menuitem', {name: /^Drafting/}).click();
   await expect(menu).toHaveCount(0);
   await expect(composer).toContainText("Asking about Ledger's answer");
-  await expect(chips.getByRole('button', {name: "Drafting (Bob Builder's)"})).toHaveAttribute('aria-pressed', 'true');
-  await chips.getByRole('button', {name: "Drafting (Bob Builder's)"}).click();
+  await expect(composer.getByRole('button', {name: 'Ask agents (1)'})).toContainText('Drafting');
+  await composer.getByRole('button', {name: 'Ask agents (1)'}).click();
+  await picker.getByRole('checkbox', {name: "Drafting (Bob Builder's)"}).click();
   await expect(composer.getByRole('button', {name: 'Send · ask 1'})).toBeDisabled();
-  await chips.getByRole('button', {name: "Docket (Bob Builder's)"}).click();
-  await chips.getByRole('button', {name: "Drafting (Bob Builder's)"}).click();
-  await chips.getByRole('button', {name: "Docket (Bob Builder's)"}).click();
+  await picker.getByRole('checkbox', {name: "Docket (Bob Builder's)"}).click();
+  await picker.getByRole('checkbox', {name: "Drafting (Bob Builder's)"}).click();
+  await picker.getByRole('checkbox', {name: "Docket (Bob Builder's)"}).click();
+  await page.keyboard.press('Escape');
   await composer.getByLabel('Message to TEST').fill('Is that right?');
   await composer.getByRole('button', {name: 'Send · ask 1'}).click();
   await expect.poll(() => posts[1]).toMatchObject({text: 'Is that right?', asks: ['rb5'], quote: 'a1'});
@@ -8447,18 +8449,17 @@ test('ADR 0178 test 12 on a phone: Ask bots (n) opens a checklist of four, and a
   expect(Math.abs(one!.x - two!.x)).toBeLessThan(1);
   expect(two!.y).toBeGreaterThanOrEqual(one!.y + one!.height);
   const composer = page.locator('#room-composer');
-  await expect(composer.locator('.room-chip').first()).toBeHidden();
   const toggle = composer.getByRole('button', {name: 'Ask agents (0)'});
   await tall(toggle);
   await toggle.click();
-  const list = composer.getByRole('group', {name: 'Ask agents · up to 4'});
+  const list = page.locator('#room-ask-list');
   for (const name of ['Ledger', 'Research', 'Drafting', 'Docket'])
-    await list.getByRole('checkbox', {name: `${name} (Bob Builder's)`}).check();
+    await list.getByRole('checkbox', {name: `${name} (Bob Builder's)`}).click();
   await expect(list.getByRole('checkbox', {name: "Tracker (Bob Builder's)"})).toBeDisabled();
   await expect(list).toContainText('Up to 4 agents a post. Clear one to choose another.');
   await tall(list.locator('.room-ask-option'));
   await noSidewaysScroll(page);
-  await list.getByRole('button', {name: 'Done'}).click();
+  await page.keyboard.press('Escape');
   await expect(composer.getByRole('button', {name: 'Ask agents (4)'})).toBeVisible();
   await composer.getByLabel('Message to TEST').fill('Which is lower?');
   await composer.getByRole('button', {name: 'Send · ask 4'}).click();
