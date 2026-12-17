@@ -64,7 +64,7 @@ export function RoomFilePane({room, name}: {room: string; name: string}) {
     if (currentFile !== undefined) return;
     let live = true;
     read({room, name}).then(value => {
-      if (!live) { URL.revokeObjectURL(value.url); return; }
+      if (!live || known.has(room)) { URL.revokeObjectURL(value.url); return; }
       setLoaded({key: targetKey, file: {name, type: value.type, size: value.blob.size, updated: 0}, preloaded: value});
     }, () => { if (live) setLoaded(prev => prev.key === targetKey ? {...prev, file: null} : {key: targetKey, file: null}); });
     return () => { live = false; };

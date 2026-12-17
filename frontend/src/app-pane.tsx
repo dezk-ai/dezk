@@ -114,6 +114,8 @@ export function shareApps(value: unknown) {
   if (!value || typeof value !== 'object') return;
   const record = value as Record<string, unknown>;
   if (!Array.isArray(record.active)) return;
+  generation++;
+  loading = null;
   apps = {allowed: record.allowed === true, shareAllowed: record.share_allowed === true, snapshot: value, active: record.active as Live[], paused: Array.isArray(record.paused) ? record.paused as Paused[] : [], stopped: Array.isArray(record.stopped) ? record.stopped as Stopped[] : [],
     company: Array.isArray(record.company) ? record.company as Shared[] : [], groups: Array.isArray(record.groups) ? record.groups as Group[] : []};
   failed = false;

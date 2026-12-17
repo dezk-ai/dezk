@@ -111,7 +111,8 @@ function watchPicker(bot: string) {
     const entry = {users: 0, stop: () => {}};
     polls.set(bot, entry);
     // An empty picker may gain choices. Keep discovery active while the document is visible.
-    const age = Date.now() - (loadedAt.get(bot) ?? 0);
+    const last = loadedAt.get(bot);
+    const age = last === undefined ? Infinity : Date.now() - last;
     const firstMs = age >= 0 && age < PICKER_FRESH_MS ? Math.max(1000, PICKER_FRESH_MS - age) : undefined;
     entry.stop = pollVisible(() => load(bot, () => polls.get(bot) === entry), {
       selector: null,

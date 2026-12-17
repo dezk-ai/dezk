@@ -196,13 +196,13 @@ export function NotesView({bot}: {bot: string}) {
         setNote(read);
         setDraft(read.text);
         draftRef.current = read.text;
+      } else if (read.version !== cached.version) {
+        setMessage({text: 'This note changed elsewhere while you were editing.', error: false});
       }
     } catch (error) {
       if (mine !== epoch.current) return;
       if (error instanceof NotesError && error.reason === 'off') setStatus({state: 'asleep'});
-      else if (!cached || forceStatus || !statusResolved) {
-        setMessage({text: error instanceof NotesError ? error.message : MESSAGES.unreachable, error: true});
-      }
+      else setMessage({text: error instanceof NotesError ? error.message : MESSAGES.unreachable, error: true});
     }
   }
   useEffect(() => {setMessage(null); void refresh(scope);}, [scope, bot]);
