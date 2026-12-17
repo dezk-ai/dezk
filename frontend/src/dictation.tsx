@@ -131,16 +131,18 @@ export const MicButton = memo(function MicButton({disabled, draft, onText, text,
       refs.latest.current.onSend();
     }, 100);
   };
-  const runLocalVoiceCommand = (transcript: string): boolean => {
+  const runLocalVoiceCommand = (transcript: string, fromBarge = false): boolean => {
     const command = matchVoiceCommand(transcript, {
       turnRunning: refs.latest.current.turnRunning,
+      reading: fromBarge || voiceRead.speaking,
+      inVoiceMode: dictationState.mode,
       wakePhrase: wakePhrase(),
       canReturnStandby: dictationState.mode && !refs.latest.current.turnRunning && shouldReturnToWakeStandby(),
     });
     if (!command) return false;
     stopWaiting();
     if (command === 'return-standby') {
-      stopReading(false);
+      stopReading(false, true);
       returnToWakeStandby();
       setState({phase: 'idle'});
       return true;
@@ -174,6 +176,7 @@ export const MicButton = memo(function MicButton({disabled, draft, onText, text,
       return true;
     }
     if (command === 'cancel-turn') {
+      stopReading(false, true);
       if (refs.latest.current.turnRunning) {
         refs.latest.current.onInterrupt?.();
         setState({phase: 'notice', error: false, text: 'Stopped the running turn.'});
@@ -235,7 +238,7 @@ export const MicButton = memo(function MicButton({disabled, draft, onText, text,
         return;
       }
       dictationState.lastClipFloor = 0;
-      if (handsFreeCapture && runLocalVoiceCommand(transcript)) return;
+      if (handsFreeCapture && runLocalVoiceCommand(transcript, fromBarge)) return;
       if (fromBarge && isVoiceBackchannel(transcript)) {
         if (auto && dictationState.mode && !refs.latest.current.turnRunning) refs.armed.current = true;
         setState({phase: 'idle'});

@@ -2717,6 +2717,52 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(status).toContainText('Voice mode is off.');
   await input.fill('/voice on'); await input.press('Enter');
   await expect(status).toContainText('Listening');
+  // Idle "Stop." and "Dezk, stop listening to me." leave voice mode locally without filling the composer.
+  answers.push({status: 200, body: {text: 'Stop.'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(page.locator('#voice-mode-off')).toHaveCount(0);
+  await expect(input).toHaveValue('');
+  await expect(status).toHaveText('Voice mode is off. Type /voice to start it again.');
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening');
+  answers.push({status: 200, body: {text: 'Dezk, stop listening to me.'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(page.locator('#voice-mode-off')).toHaveCount(0);
+  await expect(input).toHaveValue('');
+  await expect(status).toHaveText('Voice mode is off. Type /voice to start it again.');
+  // Saying "Stop." while read-aloud is speaking stops playback locally and keeps the composer empty.
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening');
+  answers.push({status: 200, body: {text: 'read something aloud'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(input).toHaveValue('read something aloud');
+  await input.fill('');
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(18), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(18), state: 'completed', outcome: 'completed', chunks: ['Reply 18 to stop reading by voice.']}]);
+  await expect(status).toContainText('Reading · speak to interrupt');
+  await page.clock.runFor(400);
+  await page.evaluate(() => {
+    const worker = (window as any).vadWorker;
+    for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
+  });
+  await expect(status).toContainText('Listening · pause when you are done');
+  const cancelsBeforeStopRead = await page.evaluate(() => (window as any).cancels);
+  answers.push({status: 200, body: {text: 'Stop.'}});
+  await page.clock.runFor(2200);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('');
+  await expect.poll(() => page.evaluate(() => (window as any).cancels)).toBeGreaterThan(cancelsBeforeStopRead);
+  await expect(status).toContainText('Listening');
+  await expect(page.locator('#voice-mode-off')).toHaveCount(1);
   answers.push({status: 200, body: {text: 'continue testing'}});
   await page.evaluate(() => { (window as any).level = 0.2; });
   await page.clock.runFor(600);

@@ -38,7 +38,9 @@ SPOKEN_NOTE = ('\n\n[The member spoke this message and is listening hands-free w
                'Answer in short spoken sentences, without tables, code blocks or long lists, unless the member '
                'asks for them. Never read out raw URLs, long hex strings, commit hashes, UUIDs, or long numeric '
                'identifiers; refer to them by a short human name (and use short markdown link text when a link '
-               'is helpful on screen).]')
+               'is helpful on screen). If the member asks how to turn off voice mode or stop listening, tell them '
+               'they can say "Stop listening" or "Turn off voice mode", select Turn off below the message box, '
+               'or type /voice off — never tell them to close the browser tab or block microphone access.]')
 
 
 # Prefix-anchored so older stored SPOKEN_NOTE wording is also stripped cleanly by member_request.

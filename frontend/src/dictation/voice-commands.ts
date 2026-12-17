@@ -40,6 +40,9 @@ const VOICE_OFF = new Set([
   'back to text',
   'switch back to text',
   'switch to text',
+  'exit voice',
+  'leave voice',
+  'end voice',
 ]);
 
 const WAKE_OFF = new Set([
@@ -49,10 +52,25 @@ const WAKE_OFF = new Set([
   'disable wake word',
   'stop wake word',
   'stop listening',
+  'stop listening to me',
+  'quit listening',
+  'quit listening to me',
+  'stop voice',
+  'stop recording',
   'go to sleep',
   'turn off voice',
   'turn voice off',
   'disable voice',
+  'turn off microphone',
+  'turn microphone off',
+  'turn off mic',
+  'turn mic off',
+  'shut off microphone',
+  'shut off mic',
+  'disable microphone',
+  'disable mic',
+  'mute microphone',
+  'mute mic',
 ]);
 
 const STOP_READING = new Set([
@@ -60,9 +78,31 @@ const STOP_READING = new Set([
   'stop talking',
   'stop speaking',
   'stop audio',
+  'stop playback',
+  'pause reading',
+  'shut up',
   'be quiet',
   'mute voice',
   'mute audio',
+]);
+
+const READING_ONLY_STOP = new Set([
+  'quiet',
+  'silence',
+  'hush',
+  'shh',
+  'shhh',
+]);
+
+const BARE_STOP = new Set([
+  'stop',
+  'stop that',
+  'cancel',
+  'cancel that',
+  'abort',
+  'enough',
+  'never mind',
+  'nevermind',
 ]);
 
 const READ_BACK_OFF = new Set([
@@ -129,7 +169,40 @@ const BACKCHANNELS = new Set([
   'makes sense',
 ]);
 
-// Closing phrases spoken while idle in follow-up voice mode return immediately to wake-word standby
+// Idle exit phrases spoken when no turn or reading is active leave active voice mode (returning to
+// wake-word standby if enabled, or turning voice mode off).
+const IDLE_EXIT_PHRASES = new Set([
+  'stop',
+  'stop that',
+  'cancel',
+  'cancel that',
+  'abort',
+  'enough',
+  'never mind',
+  'nevermind',
+  'goodbye',
+  'good bye',
+  'bye',
+  'bye bye',
+  'see you later',
+  'all done',
+  "i'm done",
+  'im done',
+  "we're done",
+  'were done',
+  "that's all",
+  'thats all',
+  'that is all',
+  "that'll be all",
+  'thatll be all',
+  "that's it",
+  'thats it',
+  'nothing else',
+  'stand by',
+  'standby',
+]);
+
+// Polite closing phrases spoken while idle in follow-up voice mode return immediately to wake-word standby
 // instead of waiting out the idle timeout. Negative answers ("no thanks", "no thank you") are excluded
 // so replying to a question never drops out of voice mode.
 const CLOSING_PHRASES = new Set([
@@ -139,28 +212,11 @@ const CLOSING_PHRASES = new Set([
   'thank you very much',
   'thanks so much',
   'many thanks',
-  "that's all",
-  'thats all',
-  'that is all',
-  "that'll be all",
-  'thatll be all',
-  "that's it",
-  'thats it',
-  'all done',
   'all set',
   "i'm good",
   'im good',
   "i'm all set",
   'im all set',
-  "i'm done",
-  'im done',
-  "we're done",
-  'were done',
-  'nothing else',
-  'never mind',
-  'nevermind',
-  'stand by',
-  'standby',
 ]);
 
 const AMBIENT_NOISE_PHRASES = new Set([
@@ -192,7 +248,7 @@ const NON_COMMAND_LEAD =
   /^(?:how|why|what|when|where|who|which|do|does|did|is|are|was|were|should|don't|dont|do not|never(?!\s+mind\b)|explain|tell me|show me|help me)\b/;
 
 const LEADING_FILLER = [
-  /^(?:ok|okay|alright|all right|hey|hi|well|so|um|uh|now|actually|please)\s+/,
+  /^(?:ok|okay|alright|all right|hey|hi|dezk|desk|well|so|um|uh|now|actually|please)\s+/,
   /^(?:can|could|would|will)\s+you(?:\s+please)?\s+/,
   /^(?:i\s+want\s+you\s+to|i\s+need\s+you\s+to|i(?:'d|d|\s+would)\s+like\s+you\s+to)\s+/,
   /^(?:i\s+want\s+to|i\s+need\s+to|i(?:'d|d|\s+would)\s+like\s+to)\s+/,
@@ -221,13 +277,19 @@ function stripConversationalWrapper(normalized: string): string {
     text = next;
   }
   return text
-    .replace(/\b(?:the|my)\s+(voice mode|wake word|read back|read aloud|voice|audio|turn)\b/g, '$1')
+    .replace(/\b(?:the|my)\s+(voice mode|wake word|read back|read aloud|voice|audio|turn|microphone|mic)\b/g, '$1')
     .trim();
 }
 
 export function matchVoiceCommand(
   raw: string,
-  options: {turnRunning: boolean; wakePhrase?: string; canReturnStandby?: boolean},
+  options: {
+    turnRunning: boolean;
+    reading?: boolean;
+    inVoiceMode?: boolean;
+    wakePhrase?: string;
+    canReturnStandby?: boolean;
+  },
 ): VoiceCommand | null {
   const withoutWake = options.wakePhrase ? stripWakePrefix(raw, options.wakePhrase) : raw;
   const base = normalizeSpoken(withoutWake);
@@ -239,9 +301,19 @@ export function matchVoiceCommand(
     if (READ_BACK_OFF.has(text)) return 'read-back-off';
     if (READ_BACK_ON.has(text)) return 'read-back-on';
     if (STOP_READING.has(text)) return 'stop-reading';
+    if (options.reading && READING_ONLY_STOP.has(text)) return 'stop-reading';
     if (REPLAY.has(text)) return 'replay';
     if (options.turnRunning && CANCEL_TURN.has(text)) return 'cancel-turn';
-    if (options.canReturnStandby && !options.turnRunning && CLOSING_PHRASES.has(text)) return 'return-standby';
+    if (!options.turnRunning && options.reading && BARE_STOP.has(text)) {
+      return options.canReturnStandby ? 'return-standby' : 'stop-reading';
+    }
+    if (!options.turnRunning && !options.reading) {
+      if (IDLE_EXIT_PHRASES.has(text)) {
+        if (options.canReturnStandby || !options.inVoiceMode) return 'return-standby';
+        return 'voice-off';
+      }
+      if (options.canReturnStandby && CLOSING_PHRASES.has(text)) return 'return-standby';
+    }
   }
   return null;
 }
