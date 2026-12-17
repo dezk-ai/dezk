@@ -89,7 +89,8 @@ When it is silent again, or no round or correction remains, the turn fails and t
 A later success of the same call, with the same arguments, settles a failure.
 A later success of the same tool with other arguments can be a corrected retry or unrelated work, and the host cannot tell them apart.
 The `silent_after_retry` row then asks the agent once whether the later work did what the failed step was for.
-The agent confirms the silence or writes its report, and a second silent answer stands.
+The agent confirms the silence or writes its report.
+A second silent answer settles the failures before the question, and no later one.
 When no round or correction remains to ask the agent, the turn fails and the member sees the failure.
 
 The host knows a failed result by its shape: an error field, an exit code that is not zero, a closed connector outcome, or an MCP error.
@@ -131,5 +132,5 @@ A skill cannot do this, because a skill cannot stop the delivery of an answer.
 - Delegated children never receive `routine.report_problem`.
 - A completed scheduled run that answers with the marker posts nothing to its room, and the chat and the routine list say that it had nothing to report.
 - A silent answer after a failed step is corrected once, and a second one fails the turn.
-- A silent answer after a failed step and other successful work of the same tool is questioned once, and a second one stands.
+- A silent answer after a failed step and other successful work of the same tool is questioned once, and a second one stands; without a round for the question, or after a later failure of this kind, the turn fails.
 - The marker in a member's turn, or in the middle of a sentence, shows as text.
