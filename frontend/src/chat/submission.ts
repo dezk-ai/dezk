@@ -56,11 +56,16 @@ export function createSubmissionController(ctx: ChatContext) {
     if (!state.stopped && owner === state.conversation) render(turns);
   }
 
-  function render(read: Turn[] | null) {
+  function render(read: Turn[] | null, fromCache = false) {
     if (!read) return;
     // A stored turn whose admission is still in flight is on its way, so it does not offer Send now.
     const turns = read.map(turn => state.admitting.has(turn.request as string) ? {...turn, sending: true} : turn);
     state.lastTurns = turns;
+    if (fromCache) {
+      page.history.dataset.conversation = state.conversation || '';
+      ctx.views.view.update(state.conversation!, turns, typeof state.pages?.before === 'number', botNamesOf(state.knownBots), state.header.name, true);
+      return;
+    }
     // The rail's state dot follows whether this conversation has a turn in flight.
     const runningNow = turns.some(turn => ['queued', 'admitted', 'canceling'].includes(turn.state as string));
     if (runningNow !== state.railRunning) { state.railRunning = runningNow; ctx.ops.renderRail(); }

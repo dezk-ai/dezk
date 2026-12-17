@@ -3821,16 +3821,44 @@ test('a member sees why a routine paused and cannot approve or cancel another me
 // 2026-10-11: the room's name stayed in the header after a bot was chosen,
 // so a click on the bot already open looked as if it did nothing.
 test('choosing a bot after a room hands the header back to the bot', async ({page}) => {
-  const {data} = roomsFixture();
-  await start(page, {data});
+  const {data, thread} = roomsFixture();
+  const cachedPost = {id: 'p-cached', sequence: 0, author_kind: 'member', author: 's-alice', author_name: 'Alice Admin', text: 'Cached room hello', created: 1_800_000_000};
+  const freshPost = {id: 'p-fresh', sequence: 1, author_kind: 'member', author: 's-alice', author_name: 'Alice Admin', text: 'Fresh room update', created: 1_800_000_060};
+  const initialThread: any = thread([]);
+  initialThread.posts = [cachedPost];
+  const updatedThread: any = thread([]);
+  updatedThread.posts = [cachedPost, freshPost];
+  let authorizes = 0, roomOpens = 0;
+  let releaseRoomStream: (() => void) | null = null;
+  await start(page, {data, chat: action => {
+    if (action === 'authorize') { authorizes++; return {json: {csrf: 'shared-csrf'}}; }
+    return undefined;
+  }});
+  await page.route('https://app.test/chat/api/room_stream', async route => {
+    roomOpens++;
+    if (roomOpens === 1) {
+      return route.fulfill({contentType: 'text/event-stream', body: `data: ${JSON.stringify(initialThread)}\n\n`});
+    }
+    await new Promise<void>(resolve => { releaseRoomStream = resolve; });
+    return route.fulfill({contentType: 'text/event-stream', body: `data: ${JSON.stringify(updatedThread)}\n\n`});
+  });
   const line = page.locator('#chat-bot-line');
   await expect(line).toHaveText('Assistant');
   await openRoom(page);
   await expect(line).toHaveText('TEST');
+  await expect(page.getByText('Cached room hello', {exact: true})).toBeVisible();
   await showBots(page);
   await page.locator('#bot-list [data-bot]').first().click();
   await expect(page.locator('#bots')).toBeVisible();
   await expect(line).toHaveText('Assistant');
+  // Returning to the room reuses the shared chat token (0 extra /chat/authorize calls) and paints the
+  // cached thread immediately while the live room_stream reconnects in the background.
+  await openRoom(page);
+  await expect(page.getByText('Cached room hello', {exact: true})).toBeVisible();
+  expect(authorizes).toBe(1);
+  await expect.poll(() => releaseRoomStream !== null).toBe(true);
+  releaseRoomStream!();
+  await expect(page.getByText('Fresh room update', {exact: true})).toBeVisible();
 });
 
 // 2026-10-11: a reload kept the address of a conversation whose bot was gone

@@ -9,9 +9,12 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {createPortal, flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {VIEW_OPENED} from './assistant-about';
+import {clearSharedChatToken} from './chat-token';
 import {accountInterval, onAccountChange} from './feed';
 import {poll} from './polling';
 import {formatRoute, parseRoute} from './route';
+import {prefetchRoom} from './rooms/api';
+import {clearRoomCache, pruneRoomCache} from './rooms/cache';
 import {Panel, RoomFacts} from './rooms/panel';
 import {Browse, NewRoom, Rail} from './rooms/rail';
 import {BOT_MAIN, BOT_PANEL, SNAPSHOT_URL, type Done, type Open, type RoomsSnapshot, type Shared, type Targets, type Thread} from './rooms/types';
@@ -42,6 +45,15 @@ function RoomShell({initial, csrf, targets}: {initial: RoomsSnapshot; csrf: stri
   const head = document.querySelector<HTMLElement>('#overview .chat-head-sub');
   const [problem, setProblem] = useState<{text: string} | null>(null);
   const room = open?.kind === 'room' ? data.rooms.find(item => item.id === open.id && item.joined) || null : null;
+  useEffect(() => {
+    pruneRoomCache(new Set(data.rooms.filter(item => item.joined).map(item => item.id)));
+  }, [data]);
+  useEffect(() => {
+    const clear = () => { clearRoomCache(); clearSharedChatToken(); };
+    window.addEventListener('platform-signed-out', clear);
+    window.addEventListener('pagehide', clear);
+    return () => { window.removeEventListener('platform-signed-out', clear); window.removeEventListener('pagehide', clear); };
+  }, []);
   const refresh = useCallback(async () => {
     try {
       const response = await fetch(SNAPSHOT_URL, {credentials: 'same-origin', headers: {'Accept': 'application/json'}});
@@ -125,7 +137,8 @@ function RoomShell({initial, csrf, targets}: {initial: RoomsSnapshot; csrf: stri
   const fail = (text: string) => setProblem({text});
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 8000); return () => clearTimeout(timer); }, [notice]);
   return <>
-    {createPortal(<Rail data={data} open={open} onOpen={next => { setNotice(''); setProblem(null); setOpen(next); }}/>, targets.rail)}
+    {createPortal(<Rail data={data} open={open} onOpen={next => { setNotice(''); setProblem(null); setOpen(next); }}
+      onPrefetch={data.chat ? prefetchRoom : undefined}/>, targets.rail)}
     {problem && createPortal(<div className="room-problem" role="alert">
       <span>{problem.text}</span>
       <button type="button" className="ghost small" aria-label="Dismiss" onClick={() => setProblem(null)}>×</button>
@@ -149,5 +162,5 @@ export function mountRoomShell(targets: Targets, snapshot: RoomsSnapshot, csrf: 
   document.body.appendChild(host);
   const root = createRoot(host);
   root.render(<RoomShell initial={snapshot} csrf={csrf} targets={targets}/>);
-  return {clear() { root.render(null); host.remove(); }};
+  return {clear() { clearRoomCache(); clearSharedChatToken(); root.render(null); host.remove(); }};
 }

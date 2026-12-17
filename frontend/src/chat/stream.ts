@@ -125,6 +125,7 @@ async function readStreamResponse(
         const parts = event.slice(8).split(' ');
         if (windowed ? parts.length === 2 && parts[0] === 'conversation:' + state.conversation : parts.length === 1) {
           state.resumeToken = parts[parts.length - 1];
+          if (state.conversation) ctx.cache.patchConversation(state.conversation, {resumeToken: state.resumeToken});
         }
       } else if (event.startsWith('data: ')) {
         if (attempt !== state.epoch || state.stopped) return 'stop';

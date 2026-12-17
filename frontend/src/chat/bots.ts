@@ -4,8 +4,10 @@ import {GETTING_STARTED} from '../bot-presets';
 import {mountBots, type Bot} from '../bots';
 import {retry, sleep, type ClientError} from '../client';
 import {setConversationTitle} from '../conversation-title';
+import {PageHistory, type Page} from '../history';
 import {forgetBotModel} from '../model-pill';
 import {rememberConversationAgent} from '../share-agent';
+import {PREFETCH_FRESH_MS, type BotLookup} from './cache';
 import {
   botNamesOf,
   noteMove,
@@ -25,7 +27,11 @@ type BotsLocal = {
   activeRead: boolean;
   gettingStartedRun: boolean;
   botRetry: ReturnType<typeof setTimeout> | undefined;
+  botListInFlight: Map<string, {rev: number; promise: Promise<string | null>}>;
+  botListFreshAt: Map<string, number>;
 };
+
+const BOT_LIST_FRESH_MS = 5_000;
 
 // ADR 0202 amendment of 2026-10-21: the open conversation's title, from the server's list.
 function showTitle(ctx: ChatContext): void {
@@ -76,18 +82,37 @@ async function refreshConversations(ctx: ChatContext, local: BotsLocal): Promise
   try { items = await ctx.transport.request('conversations', {}); } catch { return; }
   if (state.stopped || serial !== local.listRead || !Array.isArray(items)) return;
   state.recent = (items as Recent[]).filter(item => uuid(item?.conversation));
+  for (const item of state.recent) {
+    if (uuid(item.bot) && !ctx.cache.getBotConversation(item.bot)) {
+      ctx.cache.seedBotConversation(item.bot, item.conversation);
+    }
+  }
   showTitle(ctx);
 }
 
-async function refreshBotConversations(ctx: ChatContext, local: BotsLocal, bot: string): Promise<string | null> {
+function refreshBotConversations(ctx: ChatContext, local: BotsLocal, bot: string): Promise<string | null> {
   const {state} = ctx;
-  const items = await ctx.transport.request('conversations', {bot});
-  if (state.stopped || !Array.isArray(items)) return null;
-  const valid = (items as Recent[]).filter(item => uuid(item?.conversation) && item.bot === bot);
-  state.recent = [...(state.recent || []).filter(item => item.bot !== bot), ...valid];
-  showTitle(ctx);
-  renderRail(ctx, local);
-  return valid[0]?.conversation || null;
+  const rev = ctx.cache.getBotConversationRev(bot);
+  const existing = local.botListInFlight.get(bot);
+  if (existing && existing.rev === rev) return existing.promise;
+  let entry!: {rev: number; promise: Promise<string | null>};
+  const promise = (async () => {
+    const items = await ctx.transport.request('conversations', {bot});
+    if (state.stopped || !Array.isArray(items) || ctx.cache.getBotConversationRev(bot) !== rev) return null;
+    const valid = (items as Recent[]).filter(item => uuid(item?.conversation) && item.bot === bot);
+    state.recent = [...(state.recent || []).filter(item => item.bot !== bot), ...valid];
+    const latest = valid[0]?.conversation || null;
+    if (latest) ctx.cache.seedBotConversation(bot, latest);
+    local.botListFreshAt.set(bot, Date.now());
+    showTitle(ctx);
+    renderRail(ctx, local);
+    return latest;
+  })().finally(() => {
+    if (local.botListInFlight.get(bot) === entry) local.botListInFlight.delete(bot);
+  });
+  entry = {rev, promise};
+  local.botListInFlight.set(bot, entry);
+  return promise;
 }
 
 async function reconcileActive(ctx: ChatContext, local: BotsLocal): Promise<void> {
@@ -229,12 +254,65 @@ async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promis
   page.clearFailure();
   state.pending = null;
   state.selectedBot = id;
-  let latest: string | null;
-  // A moment of 503 (the host renews its node authority after an agent's model is set, for example)
-  // is tried again while this choice stands, instead of ending on "Chat is unavailable".
   const busy = (error: ClientError, tries: number) =>
     error.status === 503 && tries < 5 ? Math.min(2000, 500 * 2 ** tries) : null;
   const going = () => !state.stopped && attempt === state.choice;
+  // Fast path: when we already know this agent's active conversation from this session,
+  // open it immediately (instant cache hit if warm, 1 parallel RTT if cold) while
+  // confirming the server's latest conversation for this agent in the background.
+  const known = ctx.cache.getBotConversation(id) || newestWith(ctx, id);
+  if (uuid(known)) {
+    const bgRefresh = retry(() => refreshBotConversations(ctx, local, id), {delay: busy, active: going}).catch(() => null);
+    const result = await openWithRetry(ctx, known, () => attempt === state.choice);
+    if (state.stopped || attempt !== state.choice) return;
+    if (result === 'missing') {
+      storage.forget('missing.' + known);
+      ctx.cache.deleteConversation(known);
+      const latest = await bgRefresh;
+      if (state.stopped || attempt !== state.choice) return;
+      if (uuid(latest) && latest !== known) {
+        const retryResult = await openWithRetry(ctx, latest, () => attempt === state.choice);
+        if (state.stopped || attempt !== state.choice) return;
+        if (retryResult === 'missing') {
+          storage.forget('missing.' + latest);
+          ctx.cache.deleteConversation(latest);
+          ctx.cache.deleteBotConversation(id);
+        } else {
+          if (typeof retryResult === 'object') failure(retryResult.message);
+          return;
+        }
+      } else if (ctx.cache.getBotConversation(id) === known) {
+        ctx.cache.deleteBotConversation(id);
+      }
+      failure('The remembered conversation with this agent is no longer available; a new one was started.');
+      try {
+        const created = await ctx.transport.request<string>('create', {bot: id});
+        if (state.stopped || attempt !== state.choice) return;
+        if (uuid(created)) ctx.cache.setBotConversation(id, created);
+        await ctx.ops.open(created);
+      } catch (again) { if (going()) failure((again as Error).message); }
+      return;
+    }
+    if (typeof result === 'object') { failure(result.message); return; }
+    void bgRefresh.then(async latest => {
+      if (!uuid(latest) || latest === known || !going()
+          || state.selectedBot !== id || state.conversation !== known
+          || state.pending || composer.hasDraft()) return;
+      const switched = await openWithRetry(ctx, latest, going).catch(err => ({
+        message: (err as Error).message || 'Unable to open this conversation.',
+      }));
+      if (!going() || state.selectedBot !== id) return;
+      if (switched === 'missing') {
+        storage.forget('missing.' + latest);
+        ctx.cache.deleteConversation(latest);
+        ctx.cache.deleteBotConversation(id);
+      } else if (typeof switched === 'object') {
+        failure(switched.message);
+      }
+    });
+    return;
+  }
+  let latest: string | null;
   try { latest = await retry(() => refreshBotConversations(ctx, local, id), {delay: busy, active: going}); }
   catch (exc) { if (going()) failure((exc as Error).message); return; }
   if (state.stopped || attempt !== state.choice) return;
@@ -243,6 +321,7 @@ async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promis
     try {
       const created = await retry(() => ctx.transport.request<string>('ensure', {bot: id}), {delay: busy, active: going});
       if (state.stopped || attempt !== state.choice) return;
+      if (uuid(created)) ctx.cache.setBotConversation(id, created);
       await ctx.ops.open(created);
       composer.focus();
     } catch (exc) {
@@ -258,12 +337,86 @@ async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promis
   const result = await openWithRetry(ctx, saved, () => attempt === state.choice);
   if (result === 'missing') {
     storage.forget('missing.' + saved);
+    ctx.cache.deleteConversation(saved);
+    ctx.cache.deleteBotConversation(id);
     failure('The remembered conversation with this agent is no longer available; a new one was started.');
-    try { await ctx.ops.open(await ctx.transport.request<string>('create', {bot: id})); }
-    catch (again) { failure((again as Error).message); }
+    try {
+      const created = await ctx.transport.request<string>('create', {bot: id});
+      if (uuid(created)) ctx.cache.setBotConversation(id, created);
+      await ctx.ops.open(created);
+    } catch (again) { failure((again as Error).message); }
   } else if (typeof result === 'object') {
     failure(result.message);
   }
+}
+
+function prefetchBot(ctx: ChatContext, id: string): void {
+  const {state} = ctx;
+  if (state.stopped || !state.token || id === state.currentBot || state.selectingBot === id) return;
+  const bot = state.knownBots.find(item => item.id === id);
+  if (!bot || bot.suspended) return;
+  const conv = ctx.cache.getBotConversation(id) || newestWith(ctx, id);
+  if (!uuid(conv)) return;
+  const existing = ctx.cache.getConversation(conv);
+  if (existing && Date.now() - existing.updatedAt < PREFETCH_FRESH_MS) return;
+  if (ctx.cache.getPrefetch(conv)) return;
+  const pagePromise = ctx.transport.request<Page>('history_page', {conversation: conv, before: null, limit: 50});
+  ctx.cache.setPrefetch(conv, pagePromise);
+  let botPromise = ctx.cache.getBotMetaPrefetch(conv);
+  if (!botPromise) {
+    botPromise = ctx.transport.request<BotLookup | null>('conversation_bot', {conversation: conv});
+    ctx.cache.setBotMetaPrefetch(conv, botPromise);
+    const trackedBot = botPromise;
+    void trackedBot.catch(() => {
+      if (ctx.cache.getBotMetaPrefetch(conv) === trackedBot) ctx.cache.deleteBotMetaPrefetch(conv);
+    });
+  }
+  const activeBotPromise = botPromise;
+  void pagePromise.then(async data => {
+    if (state.stopped || state.conversation === conv || ctx.cache.getPrefetch(conv) !== pagePromise) return;
+    const pages = new PageHistory(before => {
+      if (state.stopped || state.conversation !== conv) throw new DOMException('Conversation changed.', 'AbortError');
+      return ctx.transport.request('history_page', {conversation: conv, before, limit: 50});
+    });
+    await pages.snapshot(data);
+    if (state.stopped || state.conversation === conv || ctx.cache.getPrefetch(conv) !== pagePromise) return;
+    let looked: BotLookup | null;
+    try {
+      looked = await activeBotPromise;
+    } catch (err) {
+      if ((err as ClientError)?.status === 404) ctx.cache.deleteConversation(conv);
+      return;
+    }
+    if (state.stopped || state.conversation === conv || ctx.cache.getPrefetch(conv) !== pagePromise) return;
+    if (!looked) return;
+    const current = ctx.cache.getConversation(conv);
+    const botMeta = {
+      bot: looked.bot || looked.id || null,
+      name: looked.name,
+      computerOnDemand: looked.computer_on_demand === true,
+    };
+    ctx.cache.setConversation(conv, {
+      pages,
+      turns: pages.turns,
+      resumeToken: current?.resumeToken ?? '',
+      botMeta,
+      schedules: current?.schedules ?? null,
+      attachedSkills: current?.attachedSkills ?? null,
+      updatedAt: Date.now(),
+    });
+  }).catch(() => {}).finally(() => {
+    if (ctx.cache.getPrefetch(conv) === pagePromise) ctx.cache.deletePrefetch(conv);
+    if (ctx.cache.getBotMetaPrefetch(conv) === activeBotPromise) ctx.cache.deleteBotMetaPrefetch(conv);
+  });
+}
+
+function fetchConversationBot(ctx: ChatContext, owner: string): Promise<BotLookup | null> {
+  const prefetched = ctx.cache.getBotMetaPrefetch(owner);
+  if (prefetched) {
+    ctx.cache.deleteBotMetaPrefetch(owner);
+    return prefetched;
+  }
+  return ctx.transport.request<BotLookup | null>('conversation_bot', {conversation: owner});
 }
 
 async function selectBot(ctx: ChatContext, local: BotsLocal, id: string): Promise<void> {
@@ -274,16 +427,18 @@ async function selectBot(ctx: ChatContext, local: BotsLocal, id: string): Promis
   finally { if (state.selectingBot === id) state.selectingBot = null; }
 }
 
-async function showBot(ctx: ChatContext, local: BotsLocal, tries = 0): Promise<void> {
+async function showBot(
+  ctx: ChatContext,
+  local: BotsLocal,
+  tries = 0,
+  prefetched?: Promise<BotLookup | null>,
+): Promise<void> {
   const {page, state, storage, composer, failure, drawHeader} = ctx;
   const owner = state.conversation;
   const attempt = state.epoch;
   clearTimeout(local.botRetry);
   try {
-    const bot = await ctx.transport.request<{bot?: string | null; id?: string | null; name: string; computer_on_demand?: boolean} | null>(
-      'conversation_bot',
-      {conversation: owner},
-    );
+    const bot = await (prefetched ?? (owner ? fetchConversationBot(ctx, owner) : Promise.resolve(null)));
     if (state.stopped || attempt !== state.epoch || !bot) return;
     // The reply names the bot as ``bot`` (its version as ``bot_version``).
     const id = bot.bot || bot.id || null;
@@ -292,11 +447,26 @@ async function showBot(ctx: ChatContext, local: BotsLocal, tries = 0): Promise<v
     state.conversationBotMissing = false;
     state.computerOnDemand = bot.computer_on_demand === true;
     state.currentBot = id;
-    if (owner && uuid(id)) rememberConversationAgent(owner, id); // A share from it names its agent.
+    if (owner) {
+      ctx.cache.patchConversation(owner, {
+        botMeta: {bot: id, name: bot.name, computerOnDemand: bot.computer_on_demand === true},
+        updatedAt: Date.now(),
+      });
+    }
+    if (owner && uuid(id)) {
+      rememberConversationAgent(owner, id); // A share from it names its agent.
+      ctx.cache.seedBotConversation(id, owner);
+    }
     if (state.scope && uuid(id)) storage.remember('bot', id);
     state.header = {name: bot.name, caption: 'Cloud computer'};
     drawHeader();
-    if (id) { state.selectedBot = id; void refreshBotConversations(ctx, local, id).catch(() => {}); }
+    if (id) {
+      state.selectedBot = id;
+      const freshAt = local.botListFreshAt.get(id) ?? 0;
+      if (!local.botListInFlight.has(id) && Date.now() - freshAt >= BOT_LIST_FRESH_MS) {
+        void refreshBotConversations(ctx, local, id).catch(() => {});
+      }
+    }
     renderRail(ctx, local);
   } catch (exc) {
     if (attempt !== state.epoch || state.stopped) return;
@@ -304,6 +474,7 @@ async function showBot(ctx: ChatContext, local: BotsLocal, tries = 0): Promise<v
     state.currentBot = null;
     state.computerOnDemand = false;
     state.conversationBotMissing = (exc as ClientError).status === 404;
+    if (state.conversationBotMissing && owner) ctx.cache.deleteConversation(owner);
     state.header = {name: null, caption: 'Cloud computer'};
     drawHeader();
     composer.setAvailability({disabled: true});
@@ -327,11 +498,14 @@ export function createBotsController(ctx: ChatContext) {
     activeRead: false,
     gettingStartedRun: false,
     botRetry: undefined,
+    botListInFlight: new Map(),
+    botListFreshAt: new Map(),
   };
 
   const botsView = mountBots({
     computerSetup: page.computerSetup,
     choose: (id: string) => selectBot(ctx, local, id),
+    prefetch: (id: string) => prefetchBot(ctx, id),
     reset: (botId: string) => ctx.ops.resetBotContext(botId),
     mutate: async (action, payload) => {
       if (state.stopped) throw new Error('Signed out.');
@@ -339,7 +513,13 @@ export function createBotsController(ctx: ChatContext) {
         && (payload.bot === state.currentBot || payload.bot === state.selectedBot);
       const result = await ctx.transport.request(action, payload);
       // A deleted agent's model pick would keep one of the member's places for its own model.
-      if (action === 'bot_delete' && typeof payload.bot === 'string') void forgetBotModel(payload.bot);
+      if (action === 'bot_delete' && typeof payload.bot === 'string') {
+        void forgetBotModel(payload.bot);
+        const conv = ctx.cache.getBotConversation(payload.bot);
+        if (conv) ctx.cache.deleteConversation(conv);
+        ctx.cache.deleteBotConversation(payload.bot);
+        ctx.cache.deleteBotSkills(payload.bot);
+      }
       await refreshBots(ctx, local);
       if (deletingOpen) {
         const fallback = state.knownBots.find(bot => bot.default)?.id || state.knownBots[0]?.id;
@@ -369,7 +549,9 @@ export function createBotsController(ctx: ChatContext) {
     refreshBots: () => refreshBots(ctx, local),
     renderRail: () => renderRail(ctx, local),
     selectBot: (id: string) => selectBot(ctx, local, id),
+    prefetchBot: (id: string) => prefetchBot(ctx, id),
+    fetchConversationBot: (owner: string) => fetchConversationBot(ctx, owner),
     openWithRetry: (target: string, current: () => boolean) => openWithRetry(ctx, target, current),
-    showBot: (tries = 0) => showBot(ctx, local, tries),
+    showBot: (tries = 0, prefetched?: Promise<BotLookup | null>) => showBot(ctx, local, tries, prefetched),
   };
 }

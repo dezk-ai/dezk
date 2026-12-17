@@ -6,9 +6,10 @@ import type {mountComposer} from '../composer';
 import type {Page, PageHistory, Turn} from '../history';
 import type {mountRoutines} from '../routines';
 import {parseRoute} from '../route';
-import type {mountSkills} from '../skills';
+import type {mountSkills, Skill} from '../skills';
 import {useSlot} from '../slots';
 import type {typingStart} from '../typing-start';
+import type {BotLookup, ChatCache} from './cache';
 
 /** The chat edge reads that the page's reader offers in every edition (ADR 0178, 0228). `run_usage` gives the open
  * per-turn token and cost line. docs/editions.md (amendment of 2026-11-26): an extension's `page.read` entries add their own
@@ -286,7 +287,7 @@ export function createChatStorage(state: ChatState): ChatStorage {
   const tabNote = (key: string) => { try { return sessionStorage.getItem(storageKey(key)); } catch { return null; } };
 
   function adoptScope(value: unknown) {
-    if (state.scope || typeof value !== 'string' || !SCOPE.test(value)) return;
+    if (typeof value !== 'string' || !SCOPE.test(value) || value === state.scope) return;
     state.scope = value;
     // Previews from before scoping belong to whoever used this browser last
     // and hold message text, so they are dropped. Conversation pointers are no
@@ -332,7 +333,7 @@ export type ChatOps = {
   signedOut: () => void;
   acceptPage: (data: Page, active?: PageHistory | null) => Promise<Turn[] | null>;
   readHistory: (owner: string | null) => Promise<Turn[] | null>;
-  render: (read: Turn[] | null) => void;
+  render: (read: Turn[] | null, fromCache?: boolean) => void;
   stopRunning: () => Promise<void>;
   submitText: (text: string, files?: File[], spoken?: boolean) => Promise<boolean>;
   open: (id: string) => Promise<void>;
@@ -341,7 +342,9 @@ export type ChatOps = {
   newConversation: () => Promise<void>;
   resetBotContext: (botId: string) => Promise<void>;
   selectBot: (id: string) => Promise<void>;
-  showBot: (tries?: number) => Promise<void>;
+  prefetchBot: (id: string) => void;
+  fetchConversationBot: (owner: string) => Promise<BotLookup | null>;
+  showBot: (tries?: number, prefetched?: Promise<BotLookup | null>) => Promise<void>;
   refreshBots: () => Promise<void>;
   renderRail: () => void;
   refreshConversations: () => Promise<void>;
@@ -352,6 +355,7 @@ export type ChatOps = {
   rememberedBot: () => Bot | undefined;
   openingContext: () => string | null;
   refreshSchedules: (attempt: number) => Promise<void>;
+  seedSkillsFromCache: (owner: string, botId: string | null, attached: Skill[] | null) => void;
   refreshSkills: (attempt: number) => Promise<void>;
   refreshSelectedSkills: (attempt: number, bot: string, serial?: number, showFailure?: boolean) => Promise<void>;
   catalogSkills: (query: string, browse?: boolean) => Promise<CatalogSkill[]>;
@@ -367,6 +371,7 @@ export type ChatContext = {
   page: ChatPage;
   state: ChatState;
   storage: ChatStorage;
+  cache: ChatCache;
   composer: ComposerHandle;
   computerStart: ComputerStartHandle;
   status: (text: string) => void;

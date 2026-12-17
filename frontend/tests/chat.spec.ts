@@ -1281,6 +1281,35 @@ test('phone bot switching reopens both saved conversations without creating repl
   await page.locator(`#bot-list [data-bot="${botA}"]`).click();
   await expect(page.getByText('Question 1', {exact: true})).toBeVisible();
   await expect(page.getByText('Question 2', {exact: true})).toHaveCount(0);
+  // Stale-while-revalidate: revisiting a cached agent paints its messages and enables the composer immediately
+  // even while the background revalidation requests are still in flight, then merges fresh turns when they land.
+  const pendingBeta: (() => void)[] = [];
+  const waitBeta = () => new Promise<void>(resolve => pendingBeta.push(resolve));
+  await page.unroute('https://chat.test/chat/**');
+  await page.route('https://chat.test/chat/**', async route => {
+    const action = route.request().url().split('/').at(-1);
+    const data = route.request().postDataJSON();
+    if (action === 'conversations') return route.fulfill({json: [
+      {conversation: a, bot: botA, turns: 1, updated: null, title: ''},
+      {conversation: b, bot: botB, turns: 2, updated: null, title: ''}]});
+    if (action === 'conversation_bot' && data.conversation === b) {
+      await waitBeta();
+      return route.fulfill({json: {bot: botB, name: 'Beta'}});
+    }
+    if (action === 'history_page' && data.conversation === b) {
+      await waitBeta();
+      return route.fulfill({json: {turns: [turn(2), turn(3)], next_before: null}});
+    }
+    if (action === 'stream_page') return route.fulfill({status: 503});
+    return route.fulfill({json: []});
+  });
+  await page.getByRole('button', {name: 'Open navigation'}).click();
+  await page.locator(`#bot-list [data-bot="${botB}"]`).click();
+  await expect(page.getByText('Question 2', {exact: true})).toBeVisible();
+  await expect(page.locator('#chat-text')).toBeEnabled();
+  await expect.poll(() => pendingBeta.length).toBe(2);
+  while (pendingBeta.length) pendingBeta.shift()!();
+  await expect(page.getByText('Question 3', {exact: true})).toBeVisible();
   expect(creates).toBe(0); expect(errors).toEqual([]);
   expect(await page.evaluate(() => (window as any).originalFrame === document.querySelector('#desktop-frame'))).toBe(true);
 });
