@@ -61,8 +61,16 @@ function renderRail(ctx: ChatContext, local: BotsLocal): void {
     current: state.currentBot,
     running,
   };
+  const prev = window.__platformBots;
+  const same = !!prev && prev.current === detail.current
+    && prev.running?.length === detail.running.length && prev.running.every((id, idx) => id === detail.running[idx])
+    && prev.bots.length === detail.bots.length
+    && prev.bots.every((bot, idx) => {
+      const other = detail.bots[idx];
+      return bot.id === other.id && bot.name === other.name && bot.icon === other.icon && bot.kind === other.kind;
+    });
   window.__platformBots = detail;
-  window.dispatchEvent(new CustomEvent('platform-bots', {detail}));
+  if (!same) window.dispatchEvent(new CustomEvent('platform-bots', {detail}));
   // A title the member chose names the bot's conversation in the list in place of its last line.
   const named = (bot: string) =>
     state.recent?.find(item => item.bot === bot && item.renamed === true && typeof item.title === 'string')?.title;

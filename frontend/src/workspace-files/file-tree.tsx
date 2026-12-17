@@ -1,5 +1,5 @@
 /* WAI-ARIA file tree with inline creation/rename, multi-select, drag-and-drop, and row menu. */
-import {useContext, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode} from 'react';
+import {memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode} from 'react';
 import {sizeLabel} from '../file-preview';
 import {useUtc} from '../time';
 import {Mark, useConversationFiles} from './conversation';
@@ -86,15 +86,18 @@ type ItemRow = Extract<Row, {type: 'item'}>;
 
 type TreeItemRowProps = {
   row: ItemRow;
-  view: string;
   utc: boolean;
   manageable: boolean;
-  renaming: string | null;
-  focus: string | null | undefined;
-  drop: string | null;
-  open: Set<string>;
-  marks: Map<string, 'read' | 'write'>;
-  guides: ReactNode;
+  editing: boolean;
+  focused: boolean;
+  isSelected: boolean;
+  isPicked: boolean;
+  hasPicked: boolean;
+  isOpen: boolean;
+  isDropTarget: boolean;
+  isMenuOpen: boolean;
+  busy: boolean;
+  mark: 'read' | 'write' | undefined;
   setDrop: (folder: string | null) => void;
   menuAt: (path: string, element: Element | null, x?: number, y?: number) => void;
   pick: (path: string, range?: boolean) => void;
@@ -102,16 +105,15 @@ type TreeItemRowProps = {
   endEdit: (path: string | null) => void;
 };
 
-function TreeItemRow({
-  row, view, utc, manageable, renaming, focus, drop, open, marks, guides, setDrop, menuAt, pick, activate, endEdit,
+const TreeItemRow = memo(function TreeItemRow({
+  row, utc, manageable, editing, focused, isSelected, isPicked, hasPicked, isOpen, isDropTarget, isMenuOpen, busy, mark, setDrop, menuAt, pick, activate, endEdit,
 }: TreeItemRowProps) {
-  const s = useFiles();
   const {entry, path} = row, directory = entry.kind === 'directory', large = !directory && entry.size > LIMIT && !streams(path, entry.size);
-  const editing = renaming === path;
   return <li role="treeitem" aria-label={manageable ? entry.name : undefined} data-path={path} aria-level={row.level} aria-expanded={directory ? row.expanded : undefined}
-    aria-haspopup={manageable ? 'menu' : undefined} draggable={manageable && !s.manage.busy && !s.upload.busy && !editing || undefined}
+    aria-haspopup={manageable ? 'menu' : undefined} draggable={manageable && !busy && !editing || undefined}
     onDragStart={manageable ? event => {
-      const dragged = effectivePaths(s.picked.includes(path) ? s.picked : [path]);
+      const picked = getState().picked;
+      const dragged = effectivePaths(picked.includes(path) ? picked : [path]);
       setDragging(dragged);
       event.dataTransfer.setData(INTERNAL, JSON.stringify(dragged));
       event.dataTransfer.effectAllowed = 'move';
@@ -119,8 +121,8 @@ function TreeItemRow({
     onDragEnd={() => {setDragging(null); setDrop(null);}}
     onFocus={event => {if (event.target === event.currentTarget && getState().selected !== path) set({selected: path});}}
     onContextMenu={manageable ? event => {event.preventDefault(); menuAt(path, event.currentTarget, event.clientX, event.clientY);} : undefined}
-    aria-selected={manageable ? s.picked.includes(path) : path === s.selected} aria-disabled={!manageable && large || undefined} tabIndex={path === focus ? 0 : -1}
-    className={'files-row ' + (directory ? 'folder' : 'file') + ((s.picked.length ? s.picked.includes(path) : path === s.selected) ? ' selected' : '') + (open.has(path) ? ' open-tab' : '') + (directory && drop === path ? ' drop-target' : '')}
+    aria-selected={manageable ? isPicked : isSelected} aria-disabled={!manageable && large || undefined} tabIndex={focused ? 0 : -1}
+    className={'files-row ' + (directory ? 'folder' : 'file') + ((hasPicked ? isPicked : isSelected) ? ' selected' : '') + (isOpen ? ' open-tab' : '') + (isDropTarget ? ' drop-target' : '')}
     title={`~/${path}${directory ? '' : ` · ${sizeLabel(entry.size)}`} · changed ${modified(entry, utc)}${large ? ' · over 20 MiB, too large to read here' : ''}`}
     onClick={event => {
       if (editing) return;
@@ -128,10 +130,11 @@ function TreeItemRow({
       else activate(row);
     }}>
     {manageable && !editing && <label className="files-pick" onClick={event => event.stopPropagation()}>
-      <input type="checkbox" tabIndex={-1} aria-label={`Select ${path}`} checked={s.picked.includes(path)}
-        disabled={s.manage.busy || s.upload.busy} onChange={event => pick(path, (event.nativeEvent as MouseEvent).shiftKey)}/>
+      <input type="checkbox" tabIndex={-1} aria-label={`Select ${path}`} checked={isPicked}
+        disabled={busy} onChange={event => pick(path, (event.nativeEvent as MouseEvent).shiftKey)}/>
     </label>}
-    {guides}<span className="files-chevron" aria-hidden="true">{directory ? row.expanded ? '▾' : '▸' : ''}</span>
+    {Array.from({length: row.level - 1}, (_, i) => <span key={i} className="files-guide" aria-hidden="true"/>)}
+    <span className="files-chevron" aria-hidden="true">{directory ? row.expanded ? '▾' : '▸' : ''}</span>
     <Icon path={directory ? row.expanded ? ICON.open : ICON.folder : ICON.file} filled={directory}/>
     {/* The owner (2026-10-19): a folder and a file must look different at a glance. */}
     {editing ? <NameInput initial={entry.name} label={`New name for ${entry.name}`} onDone={name => {
@@ -139,11 +142,11 @@ function TreeItemRow({
       if (name !== null && name !== entry.name) void movePath(path, join(parentOf(path), name), true);
     }}/> : <><span className="files-name">{entry.name}</span>{directory && <span className="files-slash" aria-hidden="true">/</span>}
     {large ? <span className="files-large muted">over 20 MiB</span> : !directory && <span className="files-size num muted" aria-hidden="true">{sizeLabel(entry.size)}</span>}
-    {!directory && marks.has(path) && <Mark op={marks.get(path)!}/>}
+    {!directory && mark !== undefined && <Mark op={mark}/>}
     {manageable && <button type="button" className="quiet files-row-actions" tabIndex={-1} aria-label={`Actions for ${entry.name}`}
-      aria-haspopup="menu" aria-expanded={s.menu?.view === view && s.menu.path === path}
-      disabled={s.manage.busy || s.upload.busy} onClick={event => {event.stopPropagation(); menuAt(path, event.currentTarget);}}>⋯</button>}</>}</li>;
-}
+      aria-haspopup="menu" aria-expanded={isMenuOpen}
+      disabled={busy} onClick={event => {event.stopPropagation(); menuAt(path, event.currentTarget);}}>⋯</button>}</>}</li>;
+});
 
 /* A WAI-ARIA tree with one tab stop: arrows move, Right opens or enters a folder,
  * Left closes it or goes to its parent, Enter and Space open, Home and End jump. */
@@ -154,8 +157,13 @@ export function FileTree({onOpen}: {onOpen: (path: string) => void}) {
   const create = s.editing?.view === view && s.editing.kind === 'create' ? s.editing.path : null;
   const renaming = s.editing?.view === view && s.editing.kind === 'rename' ? s.editing.path : null;
   const manageable = canManage();
-  const rows = useMemo(() => treeRows(s.folders, s.expanded, s.filter, s.sort, create), [s.folders, s.expanded, s.filter, s.sort, create]);
-  const items = rows.filter((row): row is ItemRow => row.type === 'item');
+  const deferredFilter = useDeferredValue(s.filter);
+  const rows = useMemo(() => treeRows(s.folders, s.expanded, deferredFilter, s.sort, create), [s.folders, s.expanded, deferredFilter, s.sort, create]);
+  const items = useMemo(() => rows.filter((row): row is ItemRow => row.type === 'item'), [rows]);
+  const pickedSet = useMemo(() => new Set(s.picked), [s.picked]);
+  const hasPicked = s.picked.length > 0;
+  const rowBusy = s.manage.busy || s.upload.busy;
+  const openMenuPath = s.menu?.view === view ? s.menu.path : null;
   const tree = useRef<HTMLUListElement>(null);
   // The folder that files dragged from the device would go to; null when none is over the tree.
   const [drop, setDrop] = useState<string | null>(null);
@@ -191,36 +199,38 @@ export function FileTree({onOpen}: {onOpen: (path: string) => void}) {
       } else void uploadFiles(Array.from(event.dataTransfer.files), folder);
     },
   };
-  const focusRow = (path: string) => requestAnimationFrame(() => tree.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.focus());
-  const menuAt = (path: string, element: Element | null, x?: number, y?: number) => {
+  const focusRow = useCallback((path: string) => requestAnimationFrame(() => tree.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.focus()), []);
+  const menuAt = useCallback((path: string, element: Element | null, x?: number, y?: number) => {
     const state = getState();
     if (!canManage() || state.manage.busy || state.upload.busy) return;
     const box = element?.getBoundingClientRect();
     set({picked: state.picked.includes(path) ? state.picked : [], selected: path, menu: {view, path, x: x ?? (box ? box.left + 24 : 0), y: y ?? (box ? box.bottom : 0)}});
-  };
+  }, [view]);
   const focus = items.some(item => item.path === s.selected) ? s.selected : items[0]?.path;
   const go = (path: string | undefined) => {
     if (!path) return;
     set({selected: path});
     requestAnimationFrame(() => tree.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.focus());
   };
-  const pick = (path: string, range = false) => {
+  const pick = useCallback((path: string, range = false) => {
     const state = getState();
     if (!manageable || state.manage.busy || state.upload.busy) return;
-    const visible = items.map(item => item.path), anchor = state.anchor ?? path;
+    const currentRows = treeRows(state.folders, state.expanded, state.filter, state.sort, null);
+    const visible = currentRows.filter((row): row is ItemRow => row.type === 'item').map(item => item.path);
+    const anchor = state.anchor ?? path;
     const a = visible.indexOf(anchor), b = visible.indexOf(path);
     const paths = range && a >= 0 && b >= 0 ? visible.slice(Math.min(a, b), Math.max(a, b) + 1)
       : state.picked.includes(path) ? state.picked.filter(item => item !== path) : [...state.picked, path];
     set({picked: paths.slice(0, PICK_LIMIT), selected: path, anchor: range ? anchor : path,
       ...(paths.length > PICK_LIMIT ? {manage: {...manageIdle(), message: 'Select up to 100 items at a time.', error: true}} : {})});
-  };
-  const activate = (item: ItemRow) => {
+  }, [manageable]);
+  const activate = useCallback((item: ItemRow) => {
     if (getState().manage.busy) return;
     set({picked: [], anchor: null});
     if (item.entry.kind === 'directory') toggle(item.path);
     else if (item.entry.size <= LIMIT || streams(item.path, item.entry.size)) onOpen(item.path);
     else set({selected: item.path});
-  };
+  }, [onOpen]);
   const key = (event: KeyboardEvent<HTMLUListElement>) => {
     if ((event.target as Element).closest('button, input:not([type=checkbox])')) return;
     const index = items.findIndex(item => item.path === focus), item = items[index];
@@ -253,32 +263,36 @@ export function FileTree({onOpen}: {onOpen: (path: string) => void}) {
     else return;
     event.preventDefault();
   };
-  const open = new Set(s.tabs.map(tab => tab.path));
+  const open = useMemo(() => new Set(s.tabs.map(tab => tab.path)), [s.tabs]);
   const {files} = useConversationFiles();
   const marks = useMemo(() => new Map(files.map(file => [file.path, file.op])), [files]);
-  const endEdit = (path: string | null) => {
+  const endEdit = useCallback((path: string | null) => {
     set({editing: null});
     if (path) focusRow(path);
-  };
+  }, [focusRow]);
   return <><ul ref={tree} role="tree" aria-label="Home folder" aria-multiselectable={manageable || undefined}
     aria-busy={Object.values(s.folders).some(node => node.loading) || undefined} className={'files-tree' + (drop === '' ? ' drop-target' : '')} onKeyDown={key} {...drag}>
     {rows.map(row => {
-      const guides = Array.from({length: row.level - 1}, (_, i) => <span key={i} className="files-guide" aria-hidden="true"/>);
-      if (row.type === 'create') return <li key={row.path + '/create'} role="none" className="files-row files-row-edit">{guides}
-        <span className="files-chevron" aria-hidden="true"/><Icon path={ICON.folder} filled/>
-        <NameInput initial="" label={`New folder name in ${place(row.path)}`} onDone={name => {
-          endEdit(row.path || null);
-          if (name !== null) void createFolder(row.path, name);
-        }}/></li>;
-      if (row.type === 'more') return <li key={row.path + '/more'} role="none" className="files-row files-row-more">{guides}
-        <button type="button" className="quiet small-button" disabled={s.folders[row.path]?.loading} onClick={() => void list(row.path, true)}>Load more</button></li>;
-      if (row.type === 'note') return <li key={row.key} role="none" className={'files-row files-row-note' + (row.error ? ' error-text' : '')}>{guides}
-        <span role={row.error ? 'alert' : 'status'}>{row.text}</span>
-        {row.retry !== undefined && <button type="button" className="quiet small-button" disabled={s.folders[row.retry]?.loading}
-          aria-label={`Retry listing ${place(row.retry)}`} onClick={() => void list(row.retry!, false, false, true)}>Retry</button>}</li>;
-      return <TreeItemRow key={row.path} row={row} view={view} utc={utc} manageable={manageable} renaming={renaming}
-        focus={focus} drop={drop} open={open} marks={marks} guides={guides} setDrop={setDrop}
-        menuAt={menuAt} pick={pick} activate={activate} endEdit={endEdit}/>;
+      if (row.type !== 'item') {
+        const guides = Array.from({length: row.level - 1}, (_, i) => <span key={i} className="files-guide" aria-hidden="true"/>);
+        if (row.type === 'create') return <li key={row.path + '/create'} role="none" className="files-row files-row-edit">{guides}
+          <span className="files-chevron" aria-hidden="true"/><Icon path={ICON.folder} filled/>
+          <NameInput initial="" label={`New folder name in ${place(row.path)}`} onDone={name => {
+            endEdit(row.path || null);
+            if (name !== null) void createFolder(row.path, name);
+          }}/></li>;
+        if (row.type === 'more') return <li key={row.path + '/more'} role="none" className="files-row files-row-more">{guides}
+          <button type="button" className="quiet small-button" disabled={s.folders[row.path]?.loading} onClick={() => void list(row.path, true)}>Load more</button></li>;
+        return <li key={row.key} role="none" className={'files-row files-row-note' + (row.error ? ' error-text' : '')}>{guides}
+          <span role={row.error ? 'alert' : 'status'}>{row.text}</span>
+          {row.retry !== undefined && <button type="button" className="quiet small-button" disabled={s.folders[row.retry]?.loading}
+            aria-label={`Retry listing ${place(row.retry)}`} onClick={() => void list(row.retry!, false, false, true)}>Retry</button>}</li>;
+      }
+      return <TreeItemRow key={row.path} row={row} utc={utc} manageable={manageable} editing={renaming === row.path}
+        focused={row.path === focus} isSelected={row.path === s.selected} isPicked={pickedSet.has(row.path)}
+        hasPicked={hasPicked} isOpen={open.has(row.path)} isDropTarget={row.entry.kind === 'directory' && drop === row.path}
+        isMenuOpen={openMenuPath === row.path} busy={rowBusy} mark={marks.get(row.path)}
+        setDrop={setDrop} menuAt={menuAt} pick={pick} activate={activate} endEdit={endEdit}/>;
     })}
   </ul>
   <RowMenu onClose={focusRow}/></>;

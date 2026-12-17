@@ -48,14 +48,20 @@ function RailStrip({view, rooms, files, filesCurrent, mainActive, onOpenFiles, s
 
 function RailActiveIndicator({view}: {view: RailView}) {
   const ref = useRef<HTMLDivElement>(null);
-  const [box, setBox] = useState<{left: number; top: number; height: number; accent: string; ready: boolean}>({left: 0, top: 0, height: 0, accent: '', ready: false});
   useLayoutEffect(() => {
     const el = ref.current, rail = el?.parentElement;
     if (!rail || !el) return;
-    let frame = 0, scrollReset = 0, viewReset1 = 0, viewReset2 = 0;
+    let frame = 0, scrollReset1 = 0, scrollReset2 = 0, viewReset1 = 0, viewReset2 = 0, ready = false, positioned = false;
+    const hide = () => {
+      positioned = false;
+      ready = false;
+      el.classList.remove('is-ready');
+      el.style.height = '0px';
+      el.style.opacity = '0';
+    };
     const measure = () => {
       if ((view !== 'bots' && view !== 'rooms') || !rail.offsetHeight) {
-        setBox(b => (b.height || b.ready ? {...b, height: 0, ready: false} : b));
+        hide();
         return;
       }
       const inRoom = document.body.classList.contains('room-open');
@@ -66,7 +72,7 @@ function RailActiveIndicator({view}: {view: RailView}) {
         : (inRoom ? null : ((activeAssistant ? (activeAssistant.closest<HTMLElement>('.bot-rail-row') ?? activeAssistant) : null)
           ?? rail.querySelector<HTMLElement>('#bot-list li.bot-rail-row[data-current="true"]')));
       if (!row || !row.offsetHeight) {
-        setBox(b => (b.height || b.ready ? {...b, height: 0, ready: false} : b));
+        hide();
         return;
       }
       const railRect = rail.getBoundingClientRect();
@@ -82,9 +88,16 @@ function RailActiveIndicator({view}: {view: RailView}) {
       const left = rowRect.left - railRect.left;
       const top = visTop - railRect.top;
       const accent = row.dataset.accent || '';
-      setBox(prev => (prev.left === left && prev.top === top && prev.height === height && prev.accent === accent
-        ? prev
-        : {left, top, height, accent, ready: prev.height > 0 || prev.ready}));
+      if (positioned && !ready && height > 0) {
+        ready = true;
+        el.classList.add('is-ready');
+      }
+      if (accent) el.dataset.accent = accent;
+      else delete el.dataset.accent;
+      el.style.height = `${height}px`;
+      el.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+      el.style.opacity = height > 0 ? '1' : '0';
+      positioned = height > 0;
     };
     const schedule = () => {
       cancelAnimationFrame(frame);
@@ -95,40 +108,50 @@ function RailActiveIndicator({view}: {view: RailView}) {
     viewReset1 = requestAnimationFrame(() => {
       viewReset2 = requestAnimationFrame(() => { el.style.transition = ''; });
     });
+    const ro = new ResizeObserver(schedule);
+    const observed = new WeakSet<Element>();
+    const syncObserved = () => {
+      for (const target of [rail, rail.querySelector('#bot-list'), rail.querySelector('#room-list')]) {
+        if (target && !observed.has(target)) {
+          observed.add(target);
+          ro.observe(target);
+        }
+      }
+    };
+    syncObserved();
     const mo = new MutationObserver(records => {
-      if (records.every(r => r.target === el)) return;
+      if (records.every(record => record.target === el)) return;
+      if (records.some(record => record.type === 'childList')) syncObserved();
       schedule();
     });
     mo.observe(document.body, {attributes: true, attributeFilter: ['class']});
     mo.observe(rail, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-current', 'class', 'data-accent']});
-    const ro = new ResizeObserver(schedule);
-    ro.observe(rail);
-    const botList = rail.querySelector('#bot-list');
-    const roomList = rail.querySelector('#room-list');
-    if (botList) ro.observe(botList);
-    if (roomList) ro.observe(roomList);
     const onScroll = () => {
       el.style.transition = 'none';
-      measure();
-      cancelAnimationFrame(scrollReset);
-      scrollReset = requestAnimationFrame(() => { el.style.transition = ''; });
+      schedule();
+      cancelAnimationFrame(scrollReset1);
+      cancelAnimationFrame(scrollReset2);
+      scrollReset1 = requestAnimationFrame(() => {
+        scrollReset2 = requestAnimationFrame(() => { el.style.transition = ''; });
+      });
     };
-    botList?.addEventListener('scroll', onScroll, {passive: true});
-    roomList?.addEventListener('scroll', onScroll, {passive: true});
+    rail.addEventListener('scroll', onScroll, {passive: true, capture: true});
     return () => {
       cancelAnimationFrame(frame);
-      cancelAnimationFrame(scrollReset);
+      cancelAnimationFrame(scrollReset1);
+      cancelAnimationFrame(scrollReset2);
       cancelAnimationFrame(viewReset1);
       cancelAnimationFrame(viewReset2);
+      ready = false;
+      positioned = false;
+      el.classList.remove('is-ready');
       el.style.transition = '';
       mo.disconnect();
       ro.disconnect();
-      botList?.removeEventListener('scroll', onScroll);
-      roomList?.removeEventListener('scroll', onScroll);
+      rail.removeEventListener('scroll', onScroll, true);
     };
   }, [view]);
-  return <div ref={ref} className={'bot-rail-indicator' + (box.ready ? ' is-ready' : '')} data-accent={box.accent || undefined} aria-hidden="true"
-    style={{height: box.height, transform: `translate3d(${box.left}px, ${box.top}px, 0)`, opacity: box.height > 0 ? 1 : 0}}/>;
+  return <div ref={ref} className="bot-rail-indicator" aria-hidden="true" style={{height: 0, opacity: 0}}/>;
 }
 
 export type NavigationRailProps = {
@@ -209,7 +232,7 @@ export function NavigationRail({
     ...(shell.activity ? [{id: 'activity', label: 'Activity', glyph: 'activity' as NavIconName, current: drawer === 'activity', onOpen: () => onOpen('activity')}] : []),
     ...(peopleTabs.length > 0 ? [{id: 'people', label: 'People', glyph: 'people' as NavIconName, current: drawer === 'settings' && peoplePage, onOpen: () => { if (!peoplePage) onSetTab(peopleTabs[0]); onOpen('settings'); }}] : []),
     ...railTabs.map(item => ({id: item.id, label: item.title, glyph: item.glyph, current: drawer === 'settings' && tab === item.id, onOpen: () => { onSetTab(item.id); onOpen('settings'); }})),
-    ...drawers.map(item => ({id: item.id, label: item.title, glyph: item.glyph, current: drawer === item.id, onOpen: () => { onOpen(item.id); item.onOpen?.(); }})),
+    ...drawers.map(item => ({id: item.id, label: item.title, glyph: item.glyph, current: drawer === item.id, onOpen: () => { onOpen(item.id); }})),
   ] : [];
 
   return <aside className="rail" id="navigation-rail" aria-label="Agents" data-view={railView}>
@@ -259,7 +282,7 @@ export function NavigationRail({
       {shell.activity && <button id="activity-button" className="rail-link" type="button" aria-current={drawer === 'activity' ? 'page' : undefined} aria-label="Activity" data-rail-tooltip="Activity" onClick={() => onToggleDrawer('activity')}><NavGlyph name="activity"/><span className="rail-label">Activity</span></button>}
       {shell.settings && peopleTabs.length > 0 && <button id="people-button" className="rail-link" type="button" aria-current={drawer === 'settings' && peoplePage ? 'page' : undefined} aria-label="People" data-rail-tooltip="People" onClick={() => { if (drawer === 'settings' && peoplePage) { onClose(true); return; } if (!peoplePage) onSetTab(peopleTabs[0]); onOpen('settings'); }}><NavGlyph name="people"/><span className="rail-label">People</span></button>}
       {shell.settings && railTabs.map(item => <button key={item.id} id={`${item.id}-button`} className="rail-link" type="button" aria-current={drawer === 'settings' && tab === item.id ? 'page' : undefined} aria-label={item.title} data-rail-tooltip={item.title} onClick={() => { if (drawer === 'settings' && tab === item.id) { onClose(true); return; } onSetTab(item.id); onOpen('settings'); }}><NavGlyph name={item.glyph}/><span className="rail-label">{item.title}</span></button>)}
-      {drawers.map(item => <button key={item.id} id={`${item.id}-button`} className="rail-link" type="button" aria-current={drawer === item.id ? 'page' : undefined} aria-label={item.title} data-rail-tooltip={item.title} onClick={() => { if (drawer === item.id) { onClose(true); return; } onOpen(item.id); item.onOpen?.(); }}><NavGlyph name={item.glyph}/><span className="rail-label">{item.title}</span></button>)}
+      {drawers.map(item => <button key={item.id} id={`${item.id}-button`} className="rail-link" type="button" aria-current={drawer === item.id ? 'page' : undefined} aria-label={item.title} data-rail-tooltip={item.title} onClick={() => { if (drawer === item.id) { onClose(true); return; } onOpen(item.id); }}><NavGlyph name={item.glyph}/><span className="rail-label">{item.title}</span></button>)}
       {shell.settings && <button id="settings-button" className="rail-link" type="button" aria-current={drawer === 'settings' && !peoplePage && !railTabs.some(item => item.id === tab) ? 'page' : undefined} aria-label="Admin" data-rail-tooltip="Admin" onClick={() => { if (drawer === 'settings' && !peoplePage && !railTabs.some(item => item.id === tab)) { onClose(true); return; } if (peoplePage) onSetTab(shownAdminTab(companyTabs, companyTab) as Tab); onOpen('settings'); }}><NavGlyph name="admin"/><span className="rail-label">Admin</span>{companyTabs.includes('overview') && <SetupBadge/>}</button>}
       {advancedItems.length > 0 && <button ref={advancedBtnRef} id="advanced-button" className="rail-link" type="button"
         aria-label="Advanced" data-rail-tooltip="Advanced" aria-haspopup="menu" aria-expanded={advancedOpen}

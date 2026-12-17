@@ -150,7 +150,7 @@ export function AppDrawers({
       <SharedGallery csrf={csrf} open={drawer === 'apps'} onOpen={pane => { onClose(); openBeside(pane); }}/>
     </DrawerFrame>}
     {shell.alerts && member && <DrawerFrame id="alerts" title="Alerts" open={drawer === 'alerts'} onClose={() => onClose(true)}>
-      <AlertCenter csrf={csrf} onUnreadChange={onUnreadChange} onOpenConnections={() => onSetDrawer('connectors')}/>
+      <AlertCenter csrf={csrf} open={drawer === 'alerts'} onUnreadChange={onUnreadChange} onOpenConnections={() => onSetDrawer('connectors')}/>
     </DrawerFrame>}
     {shell.chat && <>
       <DrawerFrame id="chat-bots" title="Add an agent" label="Add an agent" open={drawer === 'chat-bots'} onClose={() => onClose(true)}>

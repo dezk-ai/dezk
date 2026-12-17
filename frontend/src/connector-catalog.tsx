@@ -5,6 +5,7 @@ import {ConnectorRow, type Status} from './connector-row';
 // docs/editions.md: an extension adds parts to a connector through the slot `catalog.section` (`data.place`).
 import {placed} from './connections';
 import {useSlot, extensionText, registeredEntries} from './slots';
+import {clearDeferredListenerReady, consumeDeferredEvent, markDeferredListenerReady} from './deferred-events';
 
 type Choice = {value: string; label: string; description: string; offered?: boolean};
 type Fields = {label: string; kind: string; origin: string; path: string; addresses: string; ca: string;
@@ -371,7 +372,12 @@ function Catalog({initial, csrf}: {initial: CatalogSnapshot; csrf: string}) {
       .then(response => response.ok ? response.json() : null).then(next => { if (next && Array.isArray(next.rows)) setData(next); })
       .catch(() => {});
     window.addEventListener('platform:connector-changed', reload);
-    return () => window.removeEventListener('platform:connector-changed', reload);
+    markDeferredListenerReady('platform:connector-changed');
+    if (consumeDeferredEvent('platform:connector-changed').fired) reload();
+    return () => {
+      window.removeEventListener('platform:connector-changed', reload);
+      clearDeferredListenerReady('platform:connector-changed');
+    };
   }, [data.refresh]);
   const [query, setQuery] = useState('');
   useEffect(()=>{

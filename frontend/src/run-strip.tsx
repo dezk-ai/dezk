@@ -106,7 +106,13 @@ export function RunStrip() {
   const [run, setRun] = useState<RunStripDetail>(() => latestRun);
   const [display, shown] = useOnScreen<HTMLSpanElement>();
   useEffect(() => {
-    const listener = (event: Event) => setRun(latestRun = (event as CustomEvent<RunStripDetail>).detail);
+    const listener = (event: Event) => {
+      const next = (event as CustomEvent<RunStripDetail>).detail;
+      latestRun = next;
+      setRun(prev => prev === next || (prev && next && prev.run === next.run && prev.state === next.state
+        && prev.calls === next.calls && prev.started_at === next.started_at && prev.finished_at === next.finished_at)
+        ? prev : next);
+    };
     document.addEventListener(RUN_STRIP_EVENT, listener);
     return () => document.removeEventListener(RUN_STRIP_EVENT, listener);
   }, []);
