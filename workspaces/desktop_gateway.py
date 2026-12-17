@@ -816,7 +816,7 @@ async def private_headers(request, handler):
     release_asset = request.path.startswith('/web-assets/') and cache_control == RELEASE_ASSET_CACHE
     static_chat_asset = (request.path.startswith('/static/tenancy/chat-assets/')
                          and cache_control in (RELEASE_ASSET_CACHE, STATIC_MODEL_CACHE))
-    if not (response.status == 200 and (release_asset or static_chat_asset)):
+    if not (response.status in (200, 304) and (release_asset or static_chat_asset)):
         response.headers['Cache-Control'] = UNCACHED
     response.headers['X-Content-Type-Options'] = 'nosniff'
     return response
