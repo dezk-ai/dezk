@@ -610,14 +610,33 @@ HOST_TOOL_DESCRIPTIONS = {
                   'undo file changes. A terminal command makes no checkpoint. This tool does not show, open or read '
                   'a file: to show a file to the member, call file.show; to read one, call read_file. Restore never '
                   'changes external effects or VM state.'),
+    'clarify': ('Ask the user one or more questions in an interactive card before continuing. '
+                'Call clarify whenever you ask the user to choose among options (including A/B or Yes/No '
+                'confirmations) or ask two or more structured questions, instead of writing options or '
+                'numbered questions in plain text. Put independent questions in one call; include '
+                'placeholder for a short input hint when choices is omitted. The current turn ends '
+                'after the questions are shown; the user\'s next chat message supplies the answer.'),
 }
 
 
 def _host_described(declaration):
-    text = HOST_TOOL_DESCRIPTIONS.get(declaration['function']['name'])
-    if text is None:
+    name = declaration['function']['name']
+    text = HOST_TOOL_DESCRIPTIONS.get(name)
+    if text is None and name != 'clarify':
         return declaration
-    return {**declaration, 'function': {**declaration['function'], 'description': text}}
+    fn = dict(declaration['function'])
+    if text is not None:
+        fn['description'] = text
+    if name == 'clarify':
+        params = json.loads(json.dumps(fn['parameters']))
+        item_props = params.get('properties', {}).get('questions', {}).get('items', {}).get('properties')
+        if isinstance(item_props, dict) and 'placeholder' not in item_props:
+            item_props['placeholder'] = {
+                'type': 'string',
+                'description': 'Optional short hint shown in the text box when choices is omitted.',
+            }
+        fn['parameters'] = params
+    return {**declaration, 'function': fn}
 
 
 

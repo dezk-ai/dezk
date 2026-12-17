@@ -111,15 +111,21 @@ def published_answer(turn):
 def clarification_alert_preview(answer):
     """Keep the end of a clarifying answer, where the question normally is.
 
-    A clarify call puts its choices and reply line after the question,
+    A clarify call puts its choices and reply line after each question,
     so they are dropped first; long choices otherwise filled the whole preview."""
     from .hermes_clarification import REPLY_MANY, REPLY_ONE
-    paragraphs = answer.strip().split('\n\n')
-    if paragraphs[-1].strip() in (REPLY_ONE, REPLY_MANY):
-        paragraphs.pop()
-        while paragraphs and paragraphs[-1].startswith('- '):
-            paragraphs.pop()
-        answer = '\n\n'.join(paragraphs) or answer
+    paragraphs = [part for part in answer.strip().split('\n\n') if part.strip()]
+    removed = set()
+    for i, paragraph in enumerate(paragraphs):
+        if paragraph.strip() in (REPLY_ONE, REPLY_MANY):
+            removed.add(i)
+            j = i - 1
+            while j >= 0 and paragraphs[j].startswith('- '):
+                removed.add(j)
+                j -= 1
+    if removed:
+        kept = [part for idx, part in enumerate(paragraphs) if idx not in removed]
+        answer = '\n\n'.join(kept) or answer
     plain = ' '.join(''.join(char if char.isprintable() else ' ' for char in answer).split())
     if not plain:
         return None

@@ -33,17 +33,26 @@ class ClarificationRenderingTests(ModelBrokerV2Fixture):
         self.assertNotIn('Docs', tidied)
         # normalize_clarification produces the closed list shape, and validate_clarification_questions enforces it.
         normalized = normalize_clarification({'questions': [
-            {'question': ' Which source? ', 'choices': [' Mail ', 'Mail', 'Slack'], 'multi_select': True},
-            {'question': ' Anything else? ', 'multi_select': True}]})
+            {'question': ' Which source? ', 'choices': [' Mail ', 'Mail', 'Slack'], 'multi_select': True,
+             'placeholder': 'ignored when choices exist'},
+            {'question': ' Anything else? ', 'multi_select': True, 'placeholder': ' e.g. Friday '},
+            {'question': ' Too long? ', 'placeholder': 'p' * 200},
+            {'question': ' Blank? ', 'placeholder': '   '}]})
         self.assertEqual(normalized, [
             {'question': 'Which source?', 'choices': ['Mail', 'Slack'], 'multi_select': True},
-            {'question': 'Anything else?', 'choices': [], 'multi_select': False}])
+            {'question': 'Anything else?', 'choices': [], 'multi_select': False, 'placeholder': 'e.g. Friday'},
+            {'question': 'Too long?', 'choices': [], 'multi_select': False},
+            {'question': 'Blank?', 'choices': [], 'multi_select': False}])
         self.assertEqual(validate_clarification_questions(normalized), normalized)
         self.assertEqual(render_clarification(normalized), render_clarification({'questions': normalized}))
         for bad in (None, [], [{}], [{'question': 'Q?', 'choices': [], 'multi_select': True}],
                     [{'question': 'Q?', 'choices': [' '], 'multi_select': False}],
                     [{'question': 'Q?', 'choices': ['A'], 'multi_select': 'yes'}],
                     [{'question': 'Q?', 'choices': [str(i) for i in range(7)], 'multi_select': False}],
+                    [{'question': 'Q?', 'choices': [], 'multi_select': False, 'placeholder': '  '}],
+                    [{'question': 'Q?', 'choices': [], 'multi_select': False, 'placeholder': 'p' * 129}],
+                    [{'question': 'Q?', 'choices': [], 'multi_select': False, 'placeholder': 7}],
+                    [{'question': 'Q?', 'choices': ['A'], 'multi_select': False, 'placeholder': 'hint'}],
                     [{'question': 'Q?', 'choices': [], 'multi_select': False, 'extra': 1}]):
             with self.subTest(bad=bad), self.assertRaisesRegex(
                     ProviderDenied, 'Invalid clarification request'):
@@ -81,7 +90,26 @@ class ClarificationRenderingTests(ModelBrokerV2Fixture):
         self.assertEqual([event['type'] for event in self.delivered], ['text'])
         self.assertIn('A clarify call ends this turn',
                       transport.calls[0][0]['context']['instructions'])
+        self.assertIn('choose among options', transport.calls[0][0]['context']['instructions'])
+        model_clarify = next(item for item in transport.calls[0][0]['context']['tools']
+                             if item['function']['name'] == 'clarify')
+        self.assertIn('placeholder',
+                      model_clarify['function']['parameters']['properties']['questions']['items']['properties'])
+        self.assertIn('interactive card', model_clarify['function']['description'])
+        self.assertNotIn('placeholder',
+                         declaration()['function']['parameters']['properties']['questions']['items']['properties'])
         self.assertEqual(self.shell_reviews, [])
+        # Free-text questions with a placeholder preserve placeholder in structured clarification_questions.
+        self.setUp()
+        placeholder_transport = BatchTransport([completed(tool_event(
+            str(uuid4()), 'clarify', {'questions': [{'question': 'When is it due?', 'placeholder': 'e.g. Friday'}]}))])
+        placeholder_terminal = await self.broker(placeholder_transport).respond_v2(None, self.request(tools=[declaration()]))
+        self.assertEqual(placeholder_terminal['outcome'], 'completed')
+        self.assertEqual(self.content_flags, [{
+            'clarification': True,
+            'clarification_questions': [{'question': 'When is it due?', 'choices': [],
+                                         'multi_select': False, 'placeholder': 'e.g. Friday'}],
+        }])
 
 
     async def test_clarification_cannot_be_combined_with_another_call(self):
