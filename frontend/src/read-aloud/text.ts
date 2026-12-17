@@ -18,7 +18,7 @@ export type StreamReply = {
 
 /* The fields of a turn that read-aloud uses. */
 export type SpokenTurn = {
-  message: string; state?: string; outcome?: string; chunks: string[]; set_aside?: number;
+  message: string; state?: string; outcome?: string; chunks: string[]; set_aside?: number; silent?: boolean;
   actions?: {type?: string; call_id?: string}[];
   steering?: {sequence: number; text: string; spoken?: boolean}[];
 };
@@ -352,7 +352,7 @@ export function hasRunningTool(turn: SpokenTurn): boolean {
 /* The text that Listen and Auto-read speak: the answer without a draft that the agent set aside, and only for a
  * completed or unverified reply. */
 export function replyText(turn: SpokenTurn) {
-  if (!['completed', 'unverified'].includes(turn.outcome || '')) return '';
+  if (turn.silent || !['completed', 'unverified'].includes(turn.outcome || '')) return '';
   const aside = turn.set_aside && turn.set_aside < turn.chunks.length ? turn.set_aside : 0;
   return turn.chunks.slice(aside).join('');
 }

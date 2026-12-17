@@ -418,6 +418,9 @@ class _RespondV2Round:
             correction = mb.STOPPED_EARLY_CORRECTION
             if still_open := broker._ending_open.get(latest.get('round')):
                 correction += mb.ENDING_CHECK_OPEN.format(step=still_open)
+        if latest.get('kind') == 'silent_after_failure':
+            # The final round too: the report is a text answer, so it needs no tool.
+            correction = mb.SILENT_FAILURE_CORRECTION
         if (self.round_number == self.last_round
                 and broker.ledger.previous_continuation_code(self.grant, self.round_number) == mb.FINAL_TOOL_CALL_RETRY):
             correction = mb.FINAL_TOOL_CALL_CORRECTION
@@ -1486,6 +1489,9 @@ class _RespondV2Round:
             check_ending=(getattr(broker.profile, 'endpoint', None) or {}).get('check_ending') is True,
             # ADR 0260: a read-only turn has its tools closed by the host in the same way.
             agent_reply=getattr(broker, '_agent_reply_turn', False),
+            scheduled=getattr(broker, '_scheduled_turn', False),
+            unresolved_failure=(getattr(broker, '_scheduled_turn', False)
+                                and mb.unresolved_failure(model_records)),
             tools_closed=bool(getattr(broker, '_read_only_turn', False) or (
                 broker.assistant is not None and (broker._assistant_state or {}).get('closed'))))
         decision = mb.decide(facts)

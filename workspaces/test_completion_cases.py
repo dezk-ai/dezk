@@ -13,6 +13,8 @@ from unittest import TestCase
 from .completion_policy import RULES, Facts, _holding, decide
 from .model_broker import without_context_preload
 from .model_follow_through import RepeatedProse
+from .model_ledger import unresolved_failure
+from .routine_problem_tools import TOOL_NAME as ROUTINE_PROBLEM
 
 # The fixed case set (formerly workspaces/completion_cases.py). Each case states the facts the
 # model broker has when a model round ends: the member's request, the round's answer text, the declared tools, the
@@ -29,6 +31,7 @@ STOCKS = 'update me on stocks'
 # A question from the live runs of 2026-11-05.
 MAYA = 'what did Maya say about the budget?'
 PROMISE = 'Let me pull live quotes rather than talk about it.'
+INBOX = 'Check the inbox and tell me about new client mail.'
 DOCX = 'Create a DOCX file with terminal and print DOCX_SKILL_OK only after verification.'
 
 
@@ -60,6 +63,8 @@ class Case:
     repeats_spent: bool = False
     tools_closed: bool = False
     agent_reply: bool = False
+    # A schedule woke the turn (ADR 0313 amendment).
+    scheduled: bool = False
 
 
 def wrap(record, origin='host-observed', round_number=1):
@@ -141,6 +146,39 @@ CASES = (
       tool_calls=1),
 
 
+    # ADR 0313 amendment: a scheduled run can end with nothing to report, but not over a failed step.
+    C('routine with nothing to report', 'ADR 0313 amendment', INBOX, 'Nothing new.\n\n[SILENT]', 'complete',
+      prior=tool('mail.search', '{"outcome": "empty"}'), scheduled=True, early=True, check_ending=True),
+    C('routine silent after a failed command', 'ADR 0313 amendment', INBOX, '[SILENT]', 'correct:silent_after_failure',
+      prior=tool('terminal', '{"exit_code": 1, "output": "boom"}'), scheduled=True),
+    C('routine silent after a lost connection', 'ADR 0313 amendment', INBOX, 'SILENT', 'correct:silent_after_failure',
+      prior=tool('mail.search', '{"outcome": "credential-expired"}') + tool('terminal', '{"exit_code": 0}'), scheduled=True),
+    C('routine silent after an MCP error', 'ADR 0313 amendment', INBOX, '[SILENT]', 'correct:silent_after_failure',
+      prior=tool('connector.crm.find', 'The MCP tool reported an error: no access'), scheduled=True),
+    C('routine silent after its problem report', 'ADR 0313 amendment', INBOX, '[SILENT] No change.',
+      'correct:silent_after_failure', prior=tool(ROUTINE_PROBLEM, '{"reported": true}'), scheduled=True),
+    C('routine silent after a retry that worked', 'ADR 0313 amendment', INBOX, '[SILENT]', 'complete',
+      prior=tool('terminal', '{"exit_code": 1}', call_id='a') + tool('terminal', '{"exit_code": 0}', call_id='b'), scheduled=True),
+    C('routine silent again after the correction', 'ADR 0313 amendment', INBOX, '[SILENT]',
+      'fail:silent_after_failure:action-not-completed', prior=tool('terminal', '{"exit_code": 1}'), scheduled=True,
+      corrected=frozenset({'silent_after_failure'})),
+    C('routine silent in the final round', 'ADR 0313 amendment', INBOX, '[SILENT]',
+      'fail:silent_after_failure:action-not-completed', prior=tool('terminal', '{"exit_code": 1}'), scheduled=True,
+      final_round=True),
+    C('routine reports after a failure', 'ADR 0313 amendment', INBOX, 'I could not read the inbox.', 'complete',
+      prior=tool('terminal', '{"exit_code": 1}'), scheduled=True),
+    C('routine report that ends with the marker', 'ADR 0313 amendment', INBOX, 'New mail: ' + 'a client asks. ' * 20
+      + '\n[SILENT]', 'complete', prior=tool('terminal', '{"exit_code": 1}'), scheduled=True),
+    C('routine silent after a corrected tool search', 'ADR 0313 amendment', INBOX, '[SILENT]', 'complete',
+      prior=tool('tool_call', '{"error": "catalog-query-invalid"}') + tool('mail.search', '{"outcome": "empty"}'),
+      scheduled=True),
+    C('routine whose result is no reply', 'ADR 0313 amendment', INBOX, 'No reply.', 'complete',
+      prior=tool('terminal', '{"exit_code": 1}'), scheduled=True),
+    C('routine with an empty answer', 'ADR 0313 amendment', INBOX, '', 'fail:model_answer_empty:model-answer-empty',
+      scheduled=True),
+    C('marker in a member turn', 'ADR 0313 amendment', INBOX, '[SILENT]', 'complete',
+      prior=tool('terminal', '{"exit_code": 1}')),
+
     # Terminal shapes that never take a correction.
     C('clarify call', 'ADR 0097 clarification', 'Book the meeting.', 'Which day works for you?', 'ask',
       tools=('clarify', *CONNECTOR), clarification=True),
@@ -179,15 +217,15 @@ STREAM_CASES = (
                'change the schedule to every 5 minutes', 'Next report at 5pm.\n' + 'Standing by.\n\n' * 20, 'stop'),
     StreamCase('runaway correction', 'test_runaway_correction_stops_without_replaying_or_confirming_action',
                'change the schedule to every 5 minutes', 'Standing by.\n' * 40, 'stop'),
-    StreamCase('requested repetition', 'test_legitimate_repetition_and_distinct_prose_are_not_stopped',
+    StreamCase('requested repetition', 'RepeatedProse legitimate repetition',
                'Repeat this sentence twenty times', 'Standing by.\n' * 20, 'continue'),
-    StreamCase('fenced code', 'test_legitimate_repetition_and_distinct_prose_are_not_stopped',
+    StreamCase('fenced code', 'RepeatedProse legitimate repetition',
                'Write a program', '```python\n' + 'print("hello")\n' * 20 + '```\n', 'continue'),
-    StreamCase('tilde fence', 'test_legitimate_repetition_and_distinct_prose_are_not_stopped',
+    StreamCase('tilde fence', 'RepeatedProse legitimate repetition',
                'Write a program', '~~~python\n' + 'print("hello")\n' * 20 + '~~~\n', 'continue'),
-    StreamCase('distinct lines', 'test_legitimate_repetition_and_distinct_prose_are_not_stopped',
+    StreamCase('distinct lines', 'RepeatedProse legitimate repetition',
                'Summarize', ''.join('Different line %s\n' % n for n in range(50)), 'continue'),
-    StreamCase('alternating lines', 'test_legitimate_repetition_and_distinct_prose_are_not_stopped',
+    StreamCase('alternating lines', 'RepeatedProse legitimate repetition',
                'Summarize', 'Standing by.\nSomething else.\n' * 20, 'continue'),
     StreamCase('fifteen repeats', 'RepeatedProse bound', 'Summarize', 'Standing by.\n' * 15, 'continue'),
     StreamCase('sixteen repeats', 'RepeatedProse bound', 'Summarize', 'Standing by.\n' * 16, 'stop'),
@@ -205,7 +243,8 @@ def case_facts(case):
         room=case.room, clarification=case.clarification,
         correction_available=case.correction_available, final_round=case.final_round, paced=case.paced,
         early=case.early, check_ending=case.check_ending, corrected=case.corrected, repeats_spent=case.repeats_spent,
-        tools_closed=case.tools_closed, agent_reply=case.agent_reply)
+        tools_closed=case.tools_closed, agent_reply=case.agent_reply, scheduled=case.scheduled,
+        unresolved_failure=unresolved_failure(without_context_preload(list(case.prior))))
 
 
 def case_decision(case):

@@ -6,6 +6,7 @@ import time
 from cryptography.exceptions import InvalidTag
 
 from ..citation_evidence import details_checked
+from ..connector_completion import silent_run
 from ..conversation_records import ConversationOperation as Op
 from ..conversation_validators import (
     CONTEXT_PERCENT_LIMIT,
@@ -15,6 +16,7 @@ from ..conversation_validators import (
     conversation_title_checked,
     cut_chunks,
     identifier,
+    published_answer,
     search_cursor_checked,
     search_snippet,
     source_details,
@@ -684,6 +686,8 @@ class HistoryAndSearchMixin:
                 self, cipher, subject, conversation, message, turn, chunks, marks,
                 prior=prior, include_feedback=include_feedback)
         _populate_user_metadata(turn, user, include_requests=include_requests)
+        if turn.get('origin') == 'schedule' and turn['outcome'] == 'completed' and silent_run(published_answer(turn)):
+            turn['silent'] = True  # ADR 0313 amendment: the page, the routine list and the room post read this mark.
         return turn
 
     def history_turn(self, subject, conversation, message, *, include_details=True, required=True,

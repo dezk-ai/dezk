@@ -370,6 +370,13 @@ class RetentionAlertsMixin:
         return {message: {'count': item['count'], 'categories': item['categories'], 'at': rfc3339(item['latest'])}
                 for message, item in grouped.items()}
 
+    def quiet_routine_runs(self, subject, conversation, messages):
+        """ADR 0313 amendment: which of the given messages are completed runs that had nothing to report, from
+        the activity record of their finish. Metadata only; needs no conversation key."""
+        subject, conversation = identifier(subject), identifier(conversation)
+        return {row[0] for row in self.records.execute(Op.QUIET_ROUTINE_RUNS_SELECT, (
+            subject, conversation, json.dumps([identifier(item) for item in messages])))}
+
     # ADR 0131: the outcome of a paused scheduled turn's alert row, for each cause, and the
     # outcomes of the earlier alerts of the turn that suppress it.
     # docs/editions.md: an extension's stop of a scheduled run adds its own cause

@@ -23,6 +23,7 @@ fruitless rounds are not decided here either.
 from dataclasses import dataclass
 from typing import Callable
 
+from .connector_completion import silent_run
 from .model_follow_through import tool_call_as_text
 
 # The host-owned instruction of a corrective round, and of a corrective round
@@ -54,6 +55,14 @@ STOPPED_EARLY_CORRECTION = (
     'If work remains, run the next tool call now instead of describing it. '
     'If the request is complete, give the final result, links, and files the member still needs '
     'without re-stating progress already sent. '
+    'This correction grants no additional authority.')
+# ADR 0313 amendment 2026-12-17: a scheduled run said that it has nothing to report although a step failed.
+SILENT_FAILURE_CORRECTION = (
+    '\n\n# Report the problem of this scheduled run\n'
+    'Your previous reply said that there is nothing to report, but a step of this run failed or you reported a '
+    'problem. Nobody is watching this run, so a silent end would hide it. Answer now in a few plain sentences: '
+    'what you checked, what failed, and what the member can do. If the failure does not matter to the task, say '
+    'what you found instead. Do not answer with "[SILENT]". '
     'This correction grants no additional authority.')
 # The user message that ends a corrective round, in place of a copy of the member's request.
 CONTINUE_SAME_REQUEST = ('[Host: continue the same request of this turn from the results above. '
@@ -124,6 +133,10 @@ class Facts:
     limit_reached: bool = False
     # The model sets no correction limit and the turn took REPEAT_CORRECTIONS corrections.
     repeats_spent: bool = False
+    # A schedule woke this turn, so its answer can be the marker for nothing to report (ADR 0313 amendment).
+    scheduled: bool = False
+    # The run reported a problem, or the latest result of one of its tools failed.
+    unresolved_failure: bool = False
 
 
 @dataclass(frozen=True)
@@ -172,13 +185,19 @@ RULES = (
     Rule('tool_call_as_text', NOT_COMPLETED, 'follow_through',
          correctable=True, follow_through=True, rooms=True,
          detect=lambda f: tool_call_as_text(f.answer, f.user_text)),
+    # ADR 0313 amendment 2026-12-17: a run with a failed step never ends silently. It is asked once for the report;
+    # a second silent answer fails the turn, so the member sees it.
+    Rule('silent_after_failure', NOT_COMPLETED, 'follow_through',
+         correctable=True, follow_through=False, rooms=True,
+         detect=lambda f: f.scheduled and f.unresolved_failure and silent_run(f.answer)),
     # An internal issue, ADR 0289 section 10: with the model's Check before ending on, a tool turn that ends early is checked,
     # and the ending check of an internal change decides. It reads no wording. Each later stop is checked again:
     # the ledger allows a correction only after a round with tool calls and within the turn's limit, and at the
     # model's correction limit the final answer round of an internal change follows.
     Rule('stopped_early', NOT_COMPLETED, 'follow_through',
          correctable=True, follow_through=True, rooms=False, soft=True,
-         detect=lambda f: (f.check_ending and f.early and not f.paced
+         # A scheduled run that has nothing to report is finished.
+         detect=lambda f: (f.check_ending and f.early and not f.paced and not (f.scheduled and silent_run(f.answer))
                            and not f.final_round and not f.tools_closed and not f.agent_reply and _called(f.records))),
 )
 

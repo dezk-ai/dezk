@@ -5,6 +5,7 @@ import hashlib
 import json
 
 from ..citation_evidence import citation_details, has_unread_citations
+from ..connector_completion import silent_run
 from ..conversation_records import ConversationOperation as Op
 from ..conversation_validators import (
     ACTION_HISTORY_LIMIT,
@@ -26,6 +27,7 @@ from ..conversation_validators import (
     identifier,
     plugin_loads_checked,
     plugins_checked,
+    published_answer,
     source_checked,
     turn_usage_checked,
     verification_checked,
@@ -515,6 +517,10 @@ class EvidenceFinishMixin:
                 self.write(cipher, subject, conversation, message, 'clarification', 0,
                            {'questions': clarification_questions})
             self.write(cipher, subject, conversation, message, 'terminal', 0, value)
+            if (outcome == 'completed' and user.get('origin') == 'schedule' and silent_run(published_answer(
+                    {'chunks': chunks, 'set_aside': set_aside or 0, 'working': working or 0}))):
+                # ADR 0313 amendment: a content-free record for the routine list, which holds no conversation key.
+                self.record_activity(subject, 'routine.quiet', 'nothing-to-report', conversation, message)
             preview = clarification_alert_preview(answer) if clarification else None
             if preview:
                 self.record_activity(subject, 'turn.clarification', 'asked', conversation, message)

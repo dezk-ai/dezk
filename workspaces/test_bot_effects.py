@@ -1984,6 +1984,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         # ADR 0133, amendment of 2026-10-25: the stored final-round mark of a real
         # turn reaches the room post through the bot-effects finish path.
         from .bot_effects import RELAY_PARTIAL_MARK
+        from .connector_completion import SILENT_RUN_NOTE, member_request
         content = self.services['content']
         proposed, woken = self.wake({'due': 600, 'every': 3600, 'prompt': 'Prepare the client brief'})
         room = self.room_relay(proposed, active=True)
@@ -1995,6 +1996,34 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         posts = content.content.rooms.history(self.owner['tenant'], self.owner['subject'], room)['posts']
         self.assertEqual([post['text'] for post in posts],
                          [RELAY_PARTIAL_MARK + '\n\nTwo of three sections are done.'])
+        # ADR 0313 amendment: the next run is told that it may end silently. Its marker after working text posts
+        # nothing and alerts nobody; the page and the routine list say that it had nothing to report.
+        conversation = self.context['conversation']
+        listed = lambda: self.user('schedules', conversation=conversation)[0]
+        self.assertNotIn('nothing_to_report', listed())
+        for step, (chunks, quiet) in enumerate(((('I will check the brief.', '[SILENT]'), True),
+                                                (('The brief says [SILENT] on page 2.',), False)), start=3):
+            self.now += 3600
+            self.authority_session(woken['session_digest'], revision=step)
+            later = content.handle({'action': 'schedule.wake', 'schedule': proposed['id'],
+                                    'request': str(uuid4())}, 300)
+            model, grant = self.woken_session(later)
+            context = model.agent_context(grant)
+            asked = [item['content'] for item in context['prefix']['messages'] if item['role'] == 'user']
+            self.assertTrue(asked[-1].endswith('Prepare the client brief' + SILENT_RUN_NOTE), asked[-1])
+            self.assertEqual(member_request(asked[-1]).split(': ')[-1], 'Prepare the client brief')
+            quoted = 'Explain this:' + SILENT_RUN_NOTE + '\n\nThen stop.'
+            self.assertEqual(member_request(quoted + SILENT_RUN_NOTE), quoted)
+            for sequence, chunk in enumerate(chunks):
+                model.append(grant, sequence, chunk)
+            model.finish(grant, 'completed', **({'working': 1} if len(chunks) > 1 else {}))
+            self.run.retire()
+            turn = self.user('history', conversation=conversation)[-1]
+            self.assertEqual((turn['outcome'], turn.get('silent', False)), ('completed', quiet))
+            self.assertEqual(listed().get('nothing_to_report', False), quiet)
+            posts = content.content.rooms.history(self.owner['tenant'], self.owner['subject'], room)['posts']
+            self.assertEqual(len(posts), 1 if quiet else 2)
+        self.assertEqual(self.paused_alerts(), [])
 
     def test_the_schedule_limits_action_is_gone(self):
         # ADR 0131, amendment: no continuation, so no limits to set.

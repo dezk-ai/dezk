@@ -999,13 +999,17 @@ test('reset context stays with the same bot and open tabs follow remote resets',
     if (action === 'create') {creates.push(body); current = newConversation; result = newConversation;}
     if (action === 'conversation_bot') result = {bot, bot_version: bot, name: 'Assistant'};
     if (action === 'bots') result = [{id: bot, name: 'Assistant', default: true}];
-    if (action === 'history_page') result = {turns: body.conversation === oldConversation ? [turn(1)] : [], next_before: null};
+    if (action === 'history_page') result = {turns: body.conversation === oldConversation
+      ? [turn(1), {...turn(2), origin: 'schedule', outcome: 'completed',
+        chunks: ['[SILENT]', 'The export failed.'], set_aside: 1}] : [], next_before: null};
     if (action === 'schedules') result = [];
     if (action === 'stream_page') return route.fulfill({status: body.conversation === current ? 503 : 404});
     await route.fulfill({json: result});
   });
   await page.addScriptTag({content: harness('chat.js')});
   await expect(page.getByText('Question 1', {exact: true})).toBeVisible();
+  // ADR 0313 amendment: the agent list's preview never shows the marker that a routine's report replaced.
+  await expect.poll(() => page.evaluate(id => localStorage.getItem('ap.preview.' + id), bot)).toBe('The export failed.');
   // A draft's files stay with the conversation they were attached in.
   await page.locator('#chat-form input[type=file]').setInputFiles({name: 'quote.md', mimeType: 'text/markdown', buffer: Buffer.from('quote')});
   await expect(page.getByLabel('Attached files')).toContainText('quote.md');
@@ -4392,7 +4396,9 @@ test('a routine says its runs have not started because its computer did not star
       {id: 'inbox', prompt: 'Check daily inbox', due: '2027-03-15T16:00:00Z', every_seconds: 3600,
        problem: {count: 2, categories: ['missing_input', 'tool_failure'], at: '2027-03-15T12:00:00Z'}},
       {id: 'unknown', prompt: 'Check unknown', due: '2027-03-15T17:00:00Z', every_seconds: 3600,
-       problem: {count: 1, categories: ['raw-untrusted-string'], at: '2027-03-15T12:05:00Z'}}]);
+       problem: {count: 1, categories: ['raw-untrusted-string'], at: '2027-03-15T12:05:00Z'}},
+      // ADR 0313 amendment: the latest run completed and had nothing to report.
+      {id: 'quiet', prompt: 'Watch the queue', due: '2027-03-15T18:00:00Z', every_seconds: 3600, nothing_to_report: true}]);
   });
   const notes = page.locator('.routine-stopped');
   await expect(notes).toHaveCount(1);
@@ -4404,6 +4410,7 @@ test('a routine says its runs have not started because its computer did not star
   await expect(problems.nth(0)).toContainText('Open the conversation for details.');
   await expect(problems.nth(1)).toContainText('Last run reported a problem (reported issue)');
   await expect(problems.nth(1)).not.toContainText('raw-untrusted-string');
+  await expect(page.locator('.routine-quiet')).toHaveText(['The last run completed with nothing to report.']);
   await expect(page.locator('#chat-schedule-list')).toContainText('Next run:');
 });
 
@@ -4589,6 +4596,41 @@ test('a routine is called by its name everywhere it is identified, as text (issu
   });
   await expect(page.locator('#chat-history .chat-origin')).toHaveText(['From a routine · <b>Brief</b> · ', 'From a routine · ']);
   await expect(page.locator('#chat-history .chat-origin b')).toHaveCount(0);
+
+  // ADR 0313 amendment: a run that had nothing to report says so in one line; its marker never shows, also not while
+  // it streams in. The same text in the member's own turn is shown as written.
+  await page.evaluate(() => {
+    const run = {text: 'Check the queue', origin: 'schedule'};
+    (window as any).view.update('quiet', [
+      {...run, message: '00000000-0000-4000-8000-000000000006', outcome: 'completed', chunks: ['I will check.', '[SILENT]'], working: 1, silent: true},
+      {message: '00000000-0000-4000-8000-000000000007', text: 'What ends a run quietly?', outcome: 'completed', chunks: ['[SILENT]']},
+      {...run, message: '00000000-0000-4000-8000-000000000008', state: 'admitted', outcome: 'incomplete', chunks: ['Checked it. ', '[SIL']},
+      {...run, message: '00000000-0000-4000-8000-000000000009', outcome: 'failed', chunks: ['[SILENT]'],
+        failure: {code: 'action-not-completed', message: 'The requested action was not completed.'}},
+      {...run, message: '00000000-0000-4000-8000-000000000010', outcome: 'unverified', chunks: ['The page explains [SILENT] here.']}], false);
+  });
+  const quiet = page.locator('article.chat-turn');
+  await expect(quiet).toHaveCount(5);
+  await expect(quiet.nth(4)).toContainText('The page explains [SILENT] here.');
+  await expect(quiet.nth(3)).toContainText('The requested action was not completed.');
+  await expect(quiet.nth(3)).not.toContainText('SILENT');
+  await expect(quiet.nth(0).locator('.chat-silent-run')).toHaveText('Nothing to report.');
+  await expect(quiet.nth(0)).not.toContainText('SILENT');
+  await expect(quiet.nth(0).locator('.chat-listen')).toHaveCount(0);
+  await expect(quiet.nth(1)).toContainText('[SILENT]');
+  await expect(quiet.nth(2)).toContainText('Checked it.');
+  await expect(quiet.nth(2)).not.toContainText('[SIL');
+  await page.evaluate(() => {
+    const run = {text: 'Check the queue', origin: 'schedule'};
+    (window as any).view.update('quiet failed', [
+      {...run, message: '00000000-0000-4000-8000-000000000011', outcome: 'failed', chunks: ['NO_REPLY'],
+        failure: {code: 'action-not-completed', message: 'The requested action was not completed.'}},
+      {...run, message: '00000000-0000-4000-8000-000000000012', outcome: 'failed', chunks: ['Read the list ['],
+        failure: {code: 'action-not-completed', message: 'The requested action was not completed.'}}], false);
+  });
+  await expect(quiet).toHaveCount(2);
+  await expect(quiet.nth(0)).not.toContainText('NO_REPLY');
+  await expect(quiet.nth(1)).toContainText('Read the list [');
 
   // ADR 0260 section 3: text from another agent names that agent, and never reads as the member's.
   await page.evaluate(() => {

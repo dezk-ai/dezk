@@ -318,6 +318,33 @@ def _ending_check_outcome(content):
     return 'ok'
 
 
+def unresolved_failure(records):
+    """Whether a scheduled run has something to tell: it reported a problem (ADR 0313), or the latest result of
+    one of its tools failed. A later success of the same tool settles an earlier failure. It reads host-known
+    result shapes only, so a failure that a tool describes in free text is not seen."""
+    from .conversation_validators import connector_health_outcomes
+    from .routine_problem_tools import TOOL_NAME
+    refused, latest = connector_health_outcomes() - {'read', 'empty'}, {}
+    for item in records:
+        record = item['record']
+        if record.get('type') == 'tool_call' and record.get('name') == TOOL_NAME:
+            return True
+        if record.get('type') != 'tool_result' or record.get('name') in TOOL_SEARCH_BRIDGE_NAMES:
+            continue  # A wrong catalog query is the model's own slip, not a step of the task.
+        content = record.get('content')
+        failed = _ending_check_outcome(content) == 'failed' or (
+            isinstance(content, str) and content.startswith('The MCP tool reported an error: '))
+        if not failed and isinstance(content, str) and '"outcome"' in content:
+            try:
+                value = json.loads(content)
+            except ValueError:
+                value = None
+            outcome = value.get('outcome') if isinstance(value, dict) else None
+            failed = isinstance(outcome, str) and outcome in refused
+        latest[record.get('name')] = failed
+    return any(latest.values())
+
+
 def _ending_check_tool_summary(records):
     """Summarize each called tool in call order with its compact outcome(s) for ENDING_CHECK."""
     results = {

@@ -3,7 +3,7 @@ name: dezk-help
 description: "Member help for Dezk: agents, models, chats, files, skills, routines, connections, shared computers and invitations. Use first for everyday Dezk questions."
 license: MIT
 metadata:
-  version: "1.8.12"
+  version: "1.8.13"
   author: Dezk
   dezk:
     edition: open
@@ -86,14 +86,15 @@ For more, read `dezk-help-skills`.
 
 ## Create and review routines
 
-Ask your agent in plain words, and it creates the routine.
+Ask your agent in plain words.
 One routine covers a window, such as hourly from 9 to 5 on weekdays.
 Or type `/routine` for a draft, review its task, schedule, time zone, destination, and readers, and select Save routine.
 A room-posting routine needs the agent owner's approval of its terms.
 Use Approve, Approve again, Decline, or Cancel routine as needed.
 A paused routine can require fresh approval.
 A paused routine must repeat; resume before changing to Once, or cancel it.
-Seeing another member's routine does not let you approve or cancel it.
+You cannot approve or cancel another member's routine.
+A run with nothing new posts nothing unless told to.
 Do not promise a scheduled run succeeded without its result.
 
 ## Connect personal accounts
