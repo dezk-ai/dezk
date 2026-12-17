@@ -3,6 +3,7 @@ import {forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayout
 import {useAccents} from '../bot-accents';
 import {BotIcon} from '../bot-icon';
 import {MicButton} from '../dictation';
+import {slotText} from '../slots';
 import {ASKED_PER_POST, headerParts, type Post, type Room, type ThreadBot} from './types';
 
 const NO_FILES: File[] = [];
@@ -31,7 +32,7 @@ export type RoomComposerProps = {
 };
 
 export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProps>(function RoomComposer({
-  room, token, state, bots, targets, limit, busy, error, quote, checklist,
+  room, token, state, bots, targets, limit, busy, error, quote, checklist, remembered,
   onSetQuote, onSetChecklist, onToggle, onSend,
 }, ref) {
   const accent = useAccents();
@@ -51,12 +52,10 @@ export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProp
     return () => { draftListeners.current.delete(listener); };
   }, []);
   const change = useCallback((value: string | ((prev: string) => string)) => {
-    setText(prev => {
-      const next = typeof value === 'function' ? value(prev) : value;
-      draftRef.current = next;
-      if (draftListeners.current.size) draftListeners.current.forEach(listener => listener());
-      return next;
-    });
+    const next = typeof value === 'function' ? value(draftRef.current) : value;
+    draftRef.current = next;
+    setText(next);
+    if (draftListeners.current.size) draftListeners.current.forEach(listener => listener());
   }, []);
 
   const [draftEpoch, setDraftEpoch] = useState(0);
@@ -190,7 +189,8 @@ export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProp
     inputRef.current?.focus();
   }, []);
 
-  return <div ref={anchorRef} className="promptbar-anchor room-promptbar-host">
+  return <div className="room-promptbar-host">
+    <div ref={anchorRef} className="promptbar-anchor">
     {matches.length > 0 && <ul className="room-mentions promptbar-menu" role="listbox" aria-label="Agents">{matches.map(bot =>
       <li key={bot.id} role="option" aria-selected={false}>
         <button type="button" className="quiet" onMouseDown={e => e.preventDefault()} onClick={() => pick(bot)}>
@@ -206,6 +206,7 @@ export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProp
         <span>Asking about {quote.author_name}'s answer</span>
         <button type="button" className="icon" aria-label="Remove quote" onClick={() => onSetQuote(null)}>×</button>
       </div>}
+      {(Composer => Composer && <Composer state={state} targets={targets}/>)(headerParts().Composer)}
       <div ref={controlsRef} className="promptbar-controls">
         <div className="composer-field promptbar-field">
           <label htmlFor="room-text" className="visually-hidden">Message to {room.name}</label>
@@ -228,7 +229,6 @@ export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProp
         <MicButton disabled={!token || busy} draft={draftEpoch} draftRef={draftRef} subscribeDraft={subscribeDraft} attached={NO_FILES}
           onText={onMicText} onSend={submitDraft}/>
         <span className="promptbar-actions">
-          {(Composer => Composer && <Composer state={state} targets={targets}/>)(headerParts().Composer)}
           <button type="submit" className={'promptbar-action-btn' + (canSend ? ' ready' : '')}
             title={busy ? 'Sending…' : sendLabel} aria-label={sendLabel} disabled={!canSend}>
             <svg className="action-send-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
@@ -264,7 +264,9 @@ export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProp
           </button>;
         })}
       </div>
+      {targets.length > 0 && <p className="promptbar-model-note room-chip-count">{slotText('rooms.chips-answer', '{count} of {limit} agents · each answers separately').replace('{count}', String(targets.length)).replace('{limit}', String(limit))}{remembered ? ' · your last choice' : ''}</p>}
       {targets.length >= limit && !quote && <p className="promptbar-model-note" role="status">Up to {ASKED_PER_POST} agents a post. Clear one to choose another.</p>}
     </div>}
+    </div>
   </div>;
 }));
