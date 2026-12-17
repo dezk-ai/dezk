@@ -7,7 +7,7 @@ import type {ControlsData, OverviewLink, ReadOnlyConnector, SecurityCards, Secur
 export type {ControlsCard, ControlsPartProps, ControlsParts, OverviewLink, SecurityCards, SecurityOverview,
   SecurityProps, SecuritySection} from './security-types';
 import {Card} from './security-card';
-import {consumeDeferredEvent} from './deferred-events';
+import {clearDeferredListenerReady, consumeDeferredEvent, markDeferredListenerReady} from './deferred-events';
 import {createRoot} from 'react-dom/client';
 import {Fragment, useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode} from 'react';
 import {Retention} from './retention';
@@ -295,10 +295,11 @@ function Security({api,csrf,initialNotice,initialError,onReady,embedded=false}: 
     };
     window.addEventListener('popstate',moved); window.addEventListener('hashchange',moved);
     window.addEventListener('security-open-card',named);
+    markDeferredListenerReady('security-open-card');
     const deferred=consumeDeferredEvent<string>('security-open-card');
     if (deferred.fired) named(new CustomEvent('security-open-card',{detail:deferred.detail}));
     return ()=>{window.removeEventListener('popstate',moved); window.removeEventListener('hashchange',moved);
-      window.removeEventListener('security-open-card',named);};
+      window.removeEventListener('security-open-card',named); clearDeferredListenerReady('security-open-card');};
   });
   useEffect(()=>{
     if (!dirty) return;

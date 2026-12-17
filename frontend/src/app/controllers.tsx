@@ -146,12 +146,14 @@ export function useMountControllers({
       views.push(item.mount({rail: byId(`${item.id}-rail`)!, main: byId(`${item.id}-main`)!}));
     if (snapshots.rooms && byId('room-rail') && byId('room-main') && byId('room-panel'))
       views.push(mountRoomShell({rail: byId('room-rail')!, main: byId('room-main')!, panel: byId('room-panel')!}, snapshots.rooms as Parameters<typeof mountRoomShell>[1], csrf));
-    const onSecurityOpenCard = (event: Event) => {
-      if (!mounted.current.has('security')) bufferDeferredEvent('security-open-card', (event as CustomEvent).detail);
-    };
-    const onModelKeys = () => { if (!mounted.current.has('models')) bufferDeferredEvent('platform:model-keys'); };
-    const onPolicyChanged = () => { if (!mounted.current.has('groups')) bufferDeferredEvent('company-policy-changed'); };
-    const onConnectorChanged = () => { if (!mounted.current.has('connector_catalog')) bufferDeferredEvent('platform:connector-changed'); };
+    wireMobileNavigation();
+  }, []);
+
+  useEffect(() => {
+    const onSecurityOpenCard = (event: Event) => bufferDeferredEvent('security-open-card', (event as CustomEvent).detail);
+    const onModelKeys = () => bufferDeferredEvent('platform:model-keys');
+    const onPolicyChanged = () => bufferDeferredEvent('company-policy-changed');
+    const onConnectorChanged = () => bufferDeferredEvent('platform:connector-changed');
     window.addEventListener('security-open-card', onSecurityOpenCard);
     window.addEventListener('platform:model-keys', onModelKeys);
     window.addEventListener('company-policy-changed', onPolicyChanged);
@@ -165,7 +167,6 @@ export function useMountControllers({
       for (const input of document.querySelectorAll<HTMLInputElement>('#settings input[type=password]')) input.value = '';
     };
     window.addEventListener('platform-signed-out', onSignedOut);
-    wireMobileNavigation();
     return () => {
       window.removeEventListener('security-open-card', onSecurityOpenCard);
       window.removeEventListener('platform:model-keys', onModelKeys);

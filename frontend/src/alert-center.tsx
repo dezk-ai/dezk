@@ -194,6 +194,7 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
   async function markRead(event:string) {
     if (markingRead.current.has(event) || deleted.current.has(event)) return;
     markingRead.current.add(event);
+    const generation = historyGeneration.current;
     const existing = events.find(row => row.event === event);
     const changedUnread = existing ? !existing.read : (popup?.event === event && !popup.read);
     if (existing) {
@@ -206,7 +207,7 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
       setEvents(rows => rows.map(row => row.event === event ? {...row, read: true} : row));
       setPopup(current => current?.event === event ? {...current, read: true} : current);
     } catch {
-      if (changedUnread) {
+      if (changedUnread && generation === historyGeneration.current && !deleted.current.has(event)) {
         setEvents(rows => rows.map(row => row.event === event ? {...row, read: false} : row));
         setUnread(count => count + 1);
         setPopup(current => current?.event === event ? {...current, read: false} : current);
@@ -218,6 +219,7 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
   }
   async function deleteAlert(item:Event) {
     if (deleted.current.has(item.event)) return;
+    const generation = historyGeneration.current;
     const removedIndex = events.findIndex(row => row.event === item.event);
     const removedPopup = popup?.event === item.event;
     deleted.current.add(item.event);
@@ -230,6 +232,7 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
     try {
       await post('/api/alerts/delete',csrf,{body:{event:item.event}});
     } catch {
+      if (generation !== historyGeneration.current) return;
       deleted.current.delete(item.event);
       if (removedIndex >= 0) {
         setEvents(rows => {

@@ -29,11 +29,13 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
   const [more, setMore] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const composerRef = useRef<RoomComposerHandle>(null);
+  const activeRoomRef = useRef(room.id);
+  activeRoomRef.current = room.id;
 
   useEffect(() => {
     const last = rememberedAsks(room.id);
     setAsks(last); setRemembered(last.length > 0);
-    setQuote(null); setHandoff(null); setMore(null); setError('');
+    setQuote(null); setHandoff(null); setMore(null); setBusy(false); setError('');
   }, [room.id]);
 
   useEffect(() => { end.current?.scrollIntoView({block: 'end'}); }, [room.id, thread?.posts.length, thread?.pending.length]);
@@ -79,6 +81,7 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
   const send = useCallback(async (rawText: string): Promise<boolean> => {
     const body = rawText.trim();
     if (!body || busy || !token) return false;
+    const sentRoomId = room.id;
     const prevQuote = quote;
     const requestId = crypto.randomUUID();
     const optimisticId = `optimistic:${requestId}`;
@@ -102,10 +105,11 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
       return {...current, posts: [...current.posts, optimisticPost]};
     });
     try {
-      const result = await post<Post>('/chat/api/room_post', token, {body: {room: room.id, request: requestId, text: body,
+      const result = await post<Post>('/chat/api/room_post', token, {body: {room: sentRoomId, request: requestId, text: body,
         ...(targets.length ? {asks: targets} : {}), ...(prevQuote && targets.length ? {quote: prevQuote.id} : {})}});
+      if (activeRoomRef.current !== sentRoomId) return true;
       setThread(current => {
-        if (!current) return current;
+        if (!current || current.room.id !== sentRoomId) return current;
         const withoutOptimistic = current.posts.filter(item => item.id !== optimisticId);
         return withoutOptimistic.some(item => item.id === result.id)
           ? {...current, posts: withoutOptimistic}
@@ -113,14 +117,18 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
       });
       return true;
     } catch (exc) {
-      setThread(current => current ? {...current, posts: current.posts.filter(item => item.id !== optimisticId)} : current);
+      if (activeRoomRef.current !== sentRoomId) return false;
+      setThread(current => current && current.room.id === sentRoomId
+        ? {...current, posts: current.posts.filter(item => item.id !== optimisticId)} : current);
       composerRef.current?.restoreDraft?.(rawText);
-      setQuote(prevQuote);
+      setQuote(current => current ?? prevQuote);
       setError((exc as ClientError).signedOut ? (exc as Error).message : (exc as ClientError).status === 404 && targets.length
         ? (targets.length > 1 ? 'Those agents cannot be asked right now; one may have reached its limit for today.'
           : 'That agent cannot be asked right now; it may have reached its limit for today.') : 'The post was not accepted. Try again.');
       return false;
-    } finally { setBusy(false); }
+    } finally {
+      if (activeRoomRef.current === sentRoomId) setBusy(false);
+    }
   }, [busy, token, room.id, targets, quote, me, data.viewer, viewerName, setThread]);
 
   return <>
