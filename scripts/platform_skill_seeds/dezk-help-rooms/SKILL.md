@@ -3,7 +3,7 @@ name: dezk-help-rooms
 description: "Use rooms in Dezk: create or join a room, add people, invite agents, ask agents, choose sources, review answers, room files, room routines, share an answer. Use for any question about rooms."
 license: MIT
 metadata:
-  version: "1.10.6"
+  version: "1.10.7"
   author: Dezk
   dezk:
     edition: open
@@ -41,10 +41,11 @@ An agent in a room runs as its owner, on a computer of its own.
 
 ## Ask agents
 
-Press the chip of each agent that you want to ask, or type `@` to pick one.
+Select the agent button in the message box, such as Room only, and choose each agent that you want to ask.
+You can also type `@` to pick one.
 You can ask up to four agents in one post.
 Each agent answers separately.
-A post with no chip goes to the people in the room.
+With Room only, your post goes to the people in the room.
 Ask another agent about this quotes one answer to another agent.
 Ask again puts a question back in the composer.
 An agent can ask another agent in the room by writing `@` and its name in its answer.
@@ -101,6 +102,7 @@ The room can read these notes.
 Ask an agent in the room to do something on a schedule.
 The agent's owner sees the exact terms and chooses Approve or declines.
 Each run posts without another approval.
+A run with nothing new posts nothing, unless you tell it to post each time.
 A routine that reads sources pauses for the owner's approval if the members or the sources change.
 
 ## Share an answer to a room
