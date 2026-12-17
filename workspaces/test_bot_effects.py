@@ -2923,6 +2923,8 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         self.assertIn('NO_RESPONSE', SPOKEN_NOTE)
         self.assertIn('raw URLs', SPOKEN_NOTE)
         self.assertIn('long hex strings', SPOKEN_NOTE)
+        self.assertIn('/voice off', SPOKEN_NOTE)
+        self.assertIn('Stop listening', SPOKEN_NOTE)
         self.assertEqual([m['content'] for m in context['messages'] if m['role'] == 'user'][2:],
                          ['Review my merge requests (completed)' + SPOKEN_NOTE, 'First question'])
         self.assertEqual(member_request('Review my merge requests (completed)' + SPOKEN_NOTE),
