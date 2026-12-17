@@ -167,39 +167,38 @@ class _AlertNotifierFixture(AlertPostgreSQLFixture):
 
 
 class AlertNotifierTests(_AlertNotifierFixture, TestCase):
-    def test_clarification_history_shows_question_without_exposing_it_to_push(self):
-        receiver, auth, _ = self.register()
+    def test_clarification_questions_raise_no_alert(self):
+        self.register()
         self.notifier.ingest()
-        conversation, elsewhere = str(uuid4()), str(uuid4())
-        for row_id, subject, context, question in (
-                (1, self.subject, conversation, 'Which Alex?'),
-                (2, self.subject, conversation, 'Which Alex?'),
-                (3, self.subject, elsewhere, 'Which Alex?'),
-                (4, self.subject, conversation, 'Which time?'),
-                (5, self.other, conversation, 'Which Alex?')):
-            self.rows.append({'id': row_id, 'tenant': self.tenant, 'subject': subject,
-                              'kind': 'clarification-required', 'conversation': context, 'text': question})
-        self.rows.append({'id': 6, 'tenant': self.tenant, 'subject': self.subject,
-                          'kind': 'clarification-required', 'conversation': conversation})
-        self.rows.append({'id': 7, 'tenant': self.tenant, 'subject': self.subject,
-                          'kind': 'clarification-required', 'conversation': conversation, 'text': 'Invalid\nquestion'})
-        self.assertEqual(self.notifier.ingest(), 4)
+        conversation = str(uuid4())
+        self.rows.extend([
+            {'id': 1, 'tenant': self.tenant, 'subject': self.subject,
+             'kind': 'clarification-required', 'conversation': conversation, 'text': 'Which Alex?'},
+            {'id': 2, 'tenant': self.tenant, 'subject': self.subject,
+             'kind': 'clarification-required', 'conversation': conversation},
+            {'id': 3, 'tenant': self.tenant, 'subject': self.subject,
+             'kind': 'clarification-required', 'conversation': conversation, 'text': 'Invalid\nquestion'},
+            {'id': 4, 'tenant': self.tenant, 'subject': self.other,
+             'kind': 'clarification-required', 'conversation': conversation, 'text': 'Which time?'},
+        ])
+        self.assertEqual(self.notifier.ingest(), 0)
+        self.assertEqual(self.query_row('SELECT position FROM cursors WHERE source=?', ('content:t',))[0], 4)
         history = self.call({'action': 'alerts.history', 'owner': self.owner, 'before': None})
-        self.assertEqual([row['text'] for row in history['events']],
-                         ['Which time?', 'Which Alex?', 'Which Alex?'])
-        self.assertEqual(history['unread'], 3)
-        self.assertEqual(len(self.call({'action': 'alerts.history', 'owner':
-                                       {'tenant': self.tenant, 'subject': self.other}, 'before': None})['events']), 1)
+        self.assertEqual(history['events'], [])
+        self.assertEqual(history['unread'], 0)
         self.notifier.deliver()
-        self.assertTrue(self.sent)
-        self.assertTrue(all('text' not in json.loads(decrypt(payload, receiver, auth))
-                            for _, _, payload in self.sent))
-        repeated = next(row for row in history['events'] if row['conversation'] == conversation
-                        and row['text'] == 'Which Alex?')
-        self.call({'action': 'alerts.read', 'owner': self.owner, 'event': repeated['event']})
-        self.rows.append({'id': 8, 'tenant': self.tenant, 'subject': self.subject,
-                          'kind': 'clarification-required', 'conversation': conversation, 'text': 'Which Alex?'})
-        self.assertEqual(self.notifier.ingest(), 1)
+        self.assertEqual(self.sent, [])
+        _, read = content_source(lambda request: {
+            'latest': 3,
+            'rows': [
+                {'id': 1, 'subject': self.subject, 'outcome': 'clarification', 'conversation': conversation, 'text': 'Which Alex?'},
+                {'id': 2, 'subject': self.subject, 'outcome': 'bot-requested', 'conversation': conversation, 'text': 'Check now'},
+                {'id': 3, 'subject': self.subject, 'outcome': 'paused', 'conversation': conversation, 'text': 'Paused'},
+            ],
+        }, self.tenant)
+        page = read(0)
+        self.assertEqual(page['latest'], 3)
+        self.assertEqual([row['kind'] for row in page['rows']], ['bot-requested', 'turn-paused'])
 
     def test_key_file_is_private_and_stable(self):
         path = self.root / 'vapid.pem'

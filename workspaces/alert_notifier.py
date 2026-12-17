@@ -32,13 +32,13 @@ HISTORY_PAGE = 50
 PUSH_TTL = 3600
 # Retry delays after each failed attempt; six attempts over about an hour.
 RETRY_DELAYS = (60, 120, 300, 600, 1200)
-# Only explicit requests for attention become alerts; turn outcomes stay in chat.
+# Only explicit requests for attention become alerts; turn outcomes and
+# clarification questions stay in chat.
 # ADR 0131: a scheduled turn that stopped at its limits is the one exception,
 # because no member is watching it.
-TURN_KINDS = {'clarification': 'clarification-required',
-              'bot-requested': 'bot-requested',
+TURN_KINDS = {'bot-requested': 'bot-requested',
               'paused': 'turn-paused'}
-# Recognize legacy kinds from earlier launches, but do not create new failed-turn alerts.
+# Recognize legacy kinds from earlier launches, but do not create new failed-turn or clarification alerts.
 # ADR 0133, 2026-10-11: a routine paused because its room changed; its owner
 # must approve it again. A later approval or end resolves the alert. A routine
 # that ended because its room was deleted tells its owner once.
@@ -53,8 +53,8 @@ def _added_kinds():
 
 ADDED_KINDS = _added_kinds()
 ASSISTANT_KINDS = frozenset({'admin-routine', 'sign-in-policy', *ADDED_KINDS})
-KINDS = frozenset(TURN_KINDS.values()) | {'turn-finished', 'turn-failed', 'reconnect-required',
-                                          'routine-paused', 'routine-ended'} | ASSISTANT_KINDS
+KINDS = frozenset(TURN_KINDS.values()) | {'turn-finished', 'turn-failed', 'clarification-required',
+                                          'reconnect-required', 'routine-paused', 'routine-ended'} | ASSISTANT_KINDS
 DEFAULT_SEVERITY = {'turn-finished': 'info', 'turn-failed': 'warning',
                     'reconnect-required': 'warning',
                     'clarification-required': 'info', 'bot-requested': 'info', 'turn-paused': 'warning',
@@ -63,7 +63,6 @@ DEFAULT_SEVERITY = {'turn-finished': 'info', 'turn-failed': 'warning',
 ASSISTANT_TEXT_LIMIT = 200
 # One reconnect alert a member and provider a day; each expired call is a row.
 RECONNECT_QUIET_SECONDS = 86400
-CLARIFICATION_QUIET_SECONDS = 3600
 
 
 def _identifier(value):
@@ -386,25 +385,19 @@ class AlertNotifier:
             # ADR 0097 amendment 2026-10-11: a later read under the same grant.
             self._resolve_grants(db, item['tenant'], item['subject'], [_identifier(item['grant'])])
             return 0
-        if kind not in KINDS and kind not in self.added_kinds or kind == 'turn-failed':
+        if kind not in KINDS and kind not in self.added_kinds or kind in ('turn-failed', 'clarification-required'):
             return 0
         grant = _identifier(item['grant']) if kind == 'reconnect-required' and item.get('grant') else None
         if kind == 'reconnect-required' and db.reconnect_exists(
                 name, item['subject'], kind, grant, self.clock() - RECONNECT_QUIET_SECONDS):
             return 0
-        alert_message = (item.get('text') if kind in ('bot-requested', 'clarification-required', 'turn-paused',
+        alert_message = (item.get('text') if kind in ('bot-requested', 'turn-paused',
                                                       'routine-paused', 'routine-ended') else None)
         if kind in ('routine-paused', 'routine-ended') and alert_message is None:
-            return 0
-        if kind == 'clarification-required' and alert_message is None:
             return 0
         if alert_message is not None:
             from .desktop_alert_tools import alert_text
             alert_message = alert_text(alert_message)
-        if kind == 'clarification-required' and db.clarification_exists(
-                item['tenant'], item['subject'], item.get('conversation'), kind, alert_message,
-                self.clock() - CLARIFICATION_QUIET_SECONDS):
-            return 0
         event = str(uuid4())
         alert_markdown = item.get('markdown') if kind == 'bot-requested' else None
         if alert_markdown is not None:
