@@ -218,7 +218,7 @@ async function refreshSkills(ctx: ChatContext, local: SkillsLocal, attempt: numb
   const cachedConv = owner ? ctx.cache.getConversation(owner) : undefined;
   seedSkillsView(ctx, local, owner, bot, cachedConv?.attachedSkills ?? null);
   if (botOwned) void refreshSelectedSkills(ctx, local, attempt, bot, serial, true);
-  if (botOwned) void refreshPersonalSelections(ctx, local, attempt, bot, serial);
+  const personalRead = botOwned ? refreshPersonalSelections(ctx, local, attempt, bot, serial) : null;
   local.skillsView?.company([]);
   try {
     const items = await ctx.transport.request('skills', {conversation: owner});
@@ -231,6 +231,7 @@ async function refreshSkills(ctx: ChatContext, local: SkillsLocal, attempt: numb
       local.skillsView?.update(owner!, null, 'Skills are temporarily unavailable. Reconnecting…');
     }
   }
+  if (personalRead) await personalRead;
 }
 
 async function updateOneSkill(local: SkillsLocal, bot: string, name: string): Promise<string> {
@@ -260,11 +261,12 @@ function mountSkillsPanel(ctx: ChatContext, local: SkillsLocal): SkillsViewHandl
   const {page, state} = ctx;
   if (!page.skills) return null;
 
-  // After a personal selection changes in the drawer, the compact tab reads it again.
+  // After a personal selection changes in the drawer, wait for the refreshed
+  // personal selection list before the toggle releases its busy state.
   const refreshAfter = async <T>(change: Promise<T>) => {
     const attempt = state.epoch;
     const value = await change;
-    if (!state.stopped && attempt === state.epoch) void refreshSkills(ctx, local, attempt);
+    if (!state.stopped && attempt === state.epoch) await refreshSkills(ctx, local, attempt);
     return value;
   };
 

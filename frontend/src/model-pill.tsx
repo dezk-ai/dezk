@@ -72,7 +72,7 @@ function clearPickers() {
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('platform-signed-out', clearPickers);
-  window.addEventListener('pagehide', clearPickers);
+  window.addEventListener('pagehide', event => { if (event.persisted) loadedAt.clear(); else clearPickers(); });
   onAccountChange('model', () => { loadedAt.clear(); });
 }
 /** The bot list says which bot the chat shows, so the pill names that bot's model. */

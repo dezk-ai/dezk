@@ -37,14 +37,27 @@ type State = {conversation: string; bot: string; botOwned: boolean; attached: Sk
 function useBusy() {
   const [busy, setBusy] = useState(''), [note, setNote] = useState('');
   const locked = useRef(false);
+  const gen = useRef(0);
   async function run(key: string, action: () => Promise<string | void>) {
     if (locked.current) return;
+    const runGen = gen.current;
     locked.current = true; setBusy(key); setNote('');
-    try { setNote((await action()) || ''); }
-    catch { setNote('That could not be confirmed. Refresh before trying again.'); }
-    finally { locked.current = false; setBusy(''); }
+    try {
+      const result = (await action()) || '';
+      if (runGen === gen.current) setNote(result);
+    } catch {
+      if (runGen === gen.current) setNote('That could not be confirmed. Refresh before trying again.');
+    } finally {
+      if (runGen === gen.current) { locked.current = false; setBusy(''); }
+    }
   }
-  return {busy, note, clearNote: () => setNote(''), run};
+  function reset() {
+    gen.current += 1;
+    locked.current = false;
+    setBusy('');
+    setNote('');
+  }
+  return {busy, note, reset, run};
 }
 
 function Row({skill, attached, selected, company, conversation, bot, botOwned, actions, control}: {skill: Skill; attached: boolean; selected?: boolean; company?: boolean; conversation: string; bot?: string; botOwned?: boolean; actions: SkillActions;
@@ -80,7 +93,7 @@ function Row({skill, attached, selected, company, conversation, bot, botOwned, a
 
 function Skills({state, actions}: {state: State; actions: SkillActions}) {
   const control = useBusy();
-  useEffect(() => { control.clearNote(); }, [state.conversation, state.bot]);
+  useEffect(() => { control.reset(); }, [state.conversation, state.bot]);
   const owned = state.botOwned && !!state.bot && !!actions.catalog && !state.assistant;
   if (!state.bot) return <div className="skills"><p className="muted small">Select an agent to see its skills.</p></div>;
   if (state.assistant) return <div className="skills"><p className="muted small">Choose this assistant's skills in its own Skills view, at the top of Agents.</p></div>;
