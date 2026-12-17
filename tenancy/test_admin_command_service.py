@@ -522,7 +522,7 @@ class AdminCommandServiceTests(ServiceFixture):
                                                   expected_revision=updated.revision,
                                                   changes={'strict_tool_rules': False})),
                       Failure.INVALID_ARGUMENTS)
-        # #1548: set_model_limits checks platform bounds, cross-tenant hiding, self-hosted warnings, and batch confirm.
+        # set_model_limits checks platform bounds, cross-tenant hiding, self-hosted warnings, and batch confirm.
         from .model_access import save as save_model_access
         from .model_endpoints import record_test, revise_model_endpoint
         from .model_selection import current_model_selection, select_model
