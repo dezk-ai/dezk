@@ -37,11 +37,13 @@ export const APP_FRAME_SANDBOX = 'allow-scripts allow-forms allow-popups allow-p
 let apps: Apps | null = null;
 let failed = false;
 let loading: Promise<boolean> | null = null;
-let generation = 0;
+let clearGen = 0;
+let version = 0;
 const listeners = new Set<() => void>();
 
 function clearAppsStore() {
-  generation++;
+  clearGen++;
+  version++;
   apps = null;
   failed = false;
   loading = null;
@@ -49,7 +51,7 @@ function clearAppsStore() {
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('platform-signed-out', clearAppsStore);
-  window.addEventListener('pagehide', clearAppsStore);
+  window.addEventListener('pagehide', event => { if (!event.persisted) clearAppsStore(); });
 }
 
 function read(url: string) {
@@ -59,17 +61,24 @@ function read(url: string) {
 
 function load(): Promise<boolean> {
   if (!loading) {
-    const gen = generation;
+    const clear = clearGen;
+    const ver = version;
     const inflight = read(API)
       .then(value => {
         if (!value || !Array.isArray(value.active) || !Array.isArray(value.stopped)) throw new Error('shape');
-        if (gen !== generation) return false;
+        if (clear !== clearGen) return false;
+        if (ver !== version) return true;
         apps = {allowed: value.allowed === true, shareAllowed: value.share_allowed === true, snapshot: value, active: value.active, paused: Array.isArray(value.paused) ? value.paused : [], stopped: value.stopped,
           company: Array.isArray(value.company) ? value.company : [], groups: Array.isArray(value.groups) ? value.groups : []};
         failed = false;
         return true;
       })
-      .catch(() => { if (gen === generation) failed = true; return false; })
+      .catch(() => {
+        if (clear !== clearGen) return false;
+        if (ver !== version) return true;
+        failed = true;
+        return false;
+      })
       .finally(() => { if (loading === inflight) loading = null; listeners.forEach(listener => listener()); });
     loading = inflight;
   }
@@ -114,7 +123,7 @@ export function shareApps(value: unknown) {
   if (!value || typeof value !== 'object') return;
   const record = value as Record<string, unknown>;
   if (!Array.isArray(record.active)) return;
-  generation++;
+  version++;
   loading = null;
   apps = {allowed: record.allowed === true, shareAllowed: record.share_allowed === true, snapshot: value, active: record.active as Live[], paused: Array.isArray(record.paused) ? record.paused as Paused[] : [], stopped: Array.isArray(record.stopped) ? record.stopped as Stopped[] : [],
     company: Array.isArray(record.company) ? record.company as Shared[] : [], groups: Array.isArray(record.groups) ? record.groups as Group[] : []};

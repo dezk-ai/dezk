@@ -63,11 +63,16 @@ export function RoomFilePane({room, name}: {room: string; name: string}) {
     // and passes the already-downloaded payload into FileCard so it is never fetched twice or leaked.
     if (currentFile !== undefined) return;
     let live = true;
+    let superseded = false;
+    const onFolder = (event: Event) => {
+      if ((event as CustomEvent).detail?.room === room) superseded = true;
+    };
+    window.addEventListener(FOLDER_EVENT, onFolder);
     read({room, name}).then(value => {
-      if (!live || known.has(room)) { URL.revokeObjectURL(value.url); return; }
+      if (!live || superseded) { URL.revokeObjectURL(value.url); return; }
       setLoaded({key: targetKey, file: {name, type: value.type, size: value.blob.size, updated: 0}, preloaded: value});
-    }, () => { if (live) setLoaded(prev => prev.key === targetKey ? {...prev, file: null} : {key: targetKey, file: null}); });
-    return () => { live = false; };
+    }, () => { if (live && !superseded) setLoaded(prev => prev.key === targetKey ? {...prev, file: null} : {key: targetKey, file: null}); });
+    return () => { live = false; window.removeEventListener(FOLDER_EVENT, onFolder); };
   }, [room, name, targetKey, currentFile]);
   if (currentFile === undefined) return <div className="pane-body"><p className="muted" role="status">Loading {name}…</p></div>;
   if (currentFile === null) return <div className="pane-body"><p className="muted" role="status">{name} is no longer in the room folder.</p></div>;

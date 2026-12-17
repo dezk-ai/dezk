@@ -157,7 +157,6 @@ export function NotesView({bot}: {bot: string}) {
     } else {
       setNote(null);
     }
-    let statusResolved = false;
     try {
       const knownStatus = computerState().status;
       let value: Status;
@@ -170,7 +169,6 @@ export function NotesView({bot}: {bot: string}) {
       }
       setStatus(value);
       if (value.state !== 'awake' || !value.notes) return;
-      statusResolved = true;
       let read: Note;
       try {
         read = await readNote(which, bot);
