@@ -169,40 +169,22 @@ const BACKCHANNELS = new Set([
   'makes sense',
 ]);
 
-// Idle exit phrases spoken when no turn or reading is active leave active voice mode (returning to
-// wake-word standby if enabled, or turning voice mode off).
+// Explicit stop/exit phrases spoken when no turn or reading is active leave active voice mode
+// (returning to wake-word standby if enabled, or turning plain voice mode off).
 const IDLE_EXIT_PHRASES = new Set([
   'stop',
   'stop that',
   'cancel',
   'cancel that',
   'abort',
-  'enough',
-  'never mind',
-  'nevermind',
   'goodbye',
   'good bye',
   'bye',
   'bye bye',
   'see you later',
-  'all done',
-  "i'm done",
-  'im done',
-  "we're done",
-  'were done',
-  "that's all",
-  'thats all',
-  'that is all',
-  "that'll be all",
-  'thatll be all',
-  "that's it",
-  'thats it',
-  'nothing else',
-  'stand by',
-  'standby',
 ]);
 
-// Polite closing phrases spoken while idle in follow-up voice mode return immediately to wake-word standby
+// Closing phrases spoken while idle in follow-up voice mode return immediately to wake-word standby
 // instead of waiting out the idle timeout. Negative answers ("no thanks", "no thank you") are excluded
 // so replying to a question never drops out of voice mode.
 const CLOSING_PHRASES = new Set([
@@ -212,11 +194,29 @@ const CLOSING_PHRASES = new Set([
   'thank you very much',
   'thanks so much',
   'many thanks',
+  "that's all",
+  'thats all',
+  'that is all',
+  "that'll be all",
+  'thatll be all',
+  "that's it",
+  'thats it',
+  'all done',
   'all set',
   "i'm good",
   'im good',
   "i'm all set",
   'im all set',
+  "i'm done",
+  'im done',
+  "we're done",
+  'were done',
+  'nothing else',
+  'enough',
+  'never mind',
+  'nevermind',
+  'stand by',
+  'standby',
 ]);
 
 const AMBIENT_NOISE_PHRASES = new Set([
