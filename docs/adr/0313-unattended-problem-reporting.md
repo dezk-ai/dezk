@@ -90,7 +90,7 @@ A later success of the same call, with the same arguments, settles a failure.
 A later success of the same tool with other arguments can be a corrected retry or unrelated work, and the host cannot tell them apart.
 The `silent_after_retry` row then asks the agent once whether the later work did what the failed step was for.
 The agent confirms the silence or writes its report, and a second silent answer stands.
-The silent answer also stands when no round or correction remains.
+When no round or correction remains to ask the agent, the turn fails and the member sees the failure.
 
 The host knows a failed result by its shape: an error field, an exit code that is not zero, a closed connector outcome, or an MCP error.
 It does not see a failure that a tool describes only in free text.
