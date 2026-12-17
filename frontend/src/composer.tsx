@@ -8,7 +8,7 @@ import {useServiceUnavailable} from './service-health';
 import type {StartNote} from './typing-start';
 import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
-import {MicButton, playVoiceSendCue, voiceMode} from './dictation';
+import {MicButton, clearDictationNotice, playVoiceSendCue, useVoiceMode, voiceMode} from './dictation';
 import {hasModelLogo} from './model-logo';
 import {Badge, badgeText, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, RateLine, rateText, useCurrentModelPicker} from './model-pill';
 import {extensionText} from './slots';
@@ -160,6 +160,8 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   // ADR 0202: the command list, its highlighted row, the /help note, and the command status line.
   const [active, setActive] = useState(0), [dismissed, setDismissed] = useState(false), [help, setHelp] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [dictationSlot, setDictationSlot] = useState<HTMLDivElement | null>(null);
+  const inVoiceMode = useVoiceMode();
   // A success line stays until the next send or for ten seconds; a refusal stays until the next send.
   useEffect(() => {
     if (notice?.tone !== 'success') return;
@@ -359,6 +361,11 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     primeSpeech(); setNotice(null); recall.current = null;
     void micHandlersRef.current.submit(value, value, dictated.current).then(sent => { if (sent) micHandlersRef.current.rememberSent(value); });
   }, []);
+  const onMicStatus = useCallback((status: string) => {
+    if (status && /^Voice mode is off\b/.test(status)) {
+      setNotice(prev => prev && /^Voice mode is (?:on|already on)\b/.test(prev.text) ? null : prev);
+    }
+  }, []);
   const acceptingRef = useRef(false);
   acceptingRef.current = !disabled && !busy && !offline;
   // The composer's own commands: /help and /attach act on this component.
@@ -528,6 +535,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         catch (error) { setNotice({text: error instanceof Error && error.message ? error.message : `${action.label} did not work.`, tone: 'refused'}); }
         finally { setBusy(false); }
       }}>{notice.action.label}</button>}
+    <div ref={setDictationSlot} className="composer-dictation-slot"/>
     <form id="chat-form" className={'composer promptbar' + (dropping ? ' dropping' : '') + (expanded ? ' expanded' : '')} onSubmit={event => {event.preventDefault(); void send();}}>
       <span ref={measureRef} aria-hidden="true" className="promptbar-measure">{text}</span>
       <input ref={picker} id="chat-attach" type="file" accept={ATTACHMENT_ACCEPT} multiple hidden onChange={e => attach(e.target.files)}/>
@@ -543,11 +551,11 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         <div className="composer-field promptbar-field">
           <p id="chat-command-status" className="visually-hidden" role="status" aria-live="polite">{(notice && !(notice.tone === 'success' && listOpen) ? notice.text : '') || (listOpen ? `${matches.length} ${matches.length === 1 ? 'command matches' : 'commands match'}. Use the arrow keys to choose.` : '')}</p>
           <label htmlFor="chat-text" className="visually-hidden">Message</label>
-          <textarea ref={input} id="chat-text" rows={1} maxLength={16384} placeholder={dropping ? 'Drop files to attach' : 'Message your agent'} disabled={disabled} value={text}
+          <textarea ref={input} id="chat-text" rows={1} maxLength={16384} placeholder={dropping ? 'Drop files to attach' : inVoiceMode ? 'listening...' : 'Message your agent'} disabled={disabled} value={text}
             // ADR 0202: a multi-line field keeps the textbox role; the list is announced through these and the status.
             aria-autocomplete="list" aria-controls={listOpen ? 'chat-commands' : undefined}
             aria-activedescendant={highlighted ? 'chat-command-' + highlighted.name : undefined} aria-describedby="chat-command-status"
-            onChange={e => {stopReading(); if (whole.current || replaced(draft.current, e.target.value)) dictated.current = false; whole.current = false; change(e.target.value); recall.current = null; setDismissed(false); setActive(0); if (notice && notice.tone !== 'success') setNotice(null);
+            onChange={e => {stopReading(); clearDictationNotice(); if (whole.current || replaced(draft.current, e.target.value)) dictated.current = false; whole.current = false; change(e.target.value); recall.current = null; setDismissed(false); setActive(0); if (notice && notice.tone !== 'success') setNotice(null);
               if (accepting && e.target.value.trim()) actions.warmup?.();}}
             onPaste={e => {
               // Files on the clipboard attach; any text on it still pastes as text.
@@ -600,6 +608,8 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
             wait. A transcript that reads as a command waits for Send (ADR 0202). */}
         {!roomOpen && <MicButton disabled={disabled || busy || offline} draft={shown} draftRef={draft} subscribeDraft={subscribeDraft} attached={files}
           turnRunning={Boolean((running === 'queued' || running === 'admitted') && actions.stop)}
+          statusSlot={dictationSlot}
+          onStatus={onMicStatus}
           onInterrupt={onMicInterrupt}
           onWarmup={onMicWarmup}
           onText={onMicText} onSend={onMicSend}/>}

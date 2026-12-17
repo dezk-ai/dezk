@@ -85,7 +85,7 @@ export function playBrowserReply(
       readAloudState.problem = {key: reply.key, text: NO_VOICE_ERROR};
       changed();
     }
-    if (auto) onDone(auto);
+    if (auto || readAloudState.voiceOn) onDone(auto);
     return;
   }
   const mine = ++readAloudState.generation, rate = preferences().rate || 1;

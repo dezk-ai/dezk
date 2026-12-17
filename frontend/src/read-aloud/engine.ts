@@ -23,6 +23,7 @@ import {
   replyRead,
   savePreferences,
   synth,
+  yieldHandsFreeListener,
   type BrowserVoices,
 } from './store';
 import {hasRunningTool, replyText, speechText, streamParts, type Reply, type SpokenTurn, type StreamReply} from './text';
@@ -31,7 +32,7 @@ const RUNNING_STATES = ['queued', 'admitted', 'canceling'];
 export const WAKE_GREETING_TEXT = 'How can I help you today?';
 
 function afterAutomatic(auto: boolean) {
-  if (auto && readAloudState.speaking === null && !readAloudState.queue.length && !readAloudState.held) replyRead();
+  if ((auto || readAloudState.voiceOn) && readAloudState.speaking === null && !readAloudState.queue.length && !readAloudState.held) replyRead();
 }
 
 function afterPlayback(auto: boolean) {
@@ -48,15 +49,20 @@ function cancelSpeech() {
   setReadingDucked(false, true);
   stopAudio();
   cancelBrowserSpeech();
-  if (readAloudState.speaking !== null) { readAloudState.speaking = null; changed(); }
+  if (readAloudState.speaking !== null || readAloudState.loading !== null) {
+    readAloudState.speaking = null;
+    readAloudState.loading = null;
+    changed();
+  }
 }
 
 function playStream(entry: StreamReply) {
+  yieldHandsFreeListener(false);
   cancelSpeech();
   if (readAloudState.problem) { readAloudState.problem = null; changed(); }
   if (readAloudState.provider) {
     const mine = readAloudState.generation;
-    readAloudState.speaking = entry.key; readAloudState.activeStream = entry; changed();
+    readAloudState.speaking = entry.key; readAloudState.loading = entry.key; readAloudState.activeStream = entry; changed();
     playProviderStream(entry, mine, afterPlayback);
     return;
   }
@@ -74,10 +80,10 @@ function playStream(entry: StreamReply) {
 function play(reply: Reply, auto: boolean) {
   cancelSpeech();
   if (readAloudState.problem) { readAloudState.problem = null; changed(); }
-  if (!speechText(reply.text)) { if (auto) afterPlayback(auto); return; }
+  if (!speechText(reply.text)) { if (auto || readAloudState.voiceOn) afterPlayback(auto); return; }
   if (readAloudState.provider) {
     const mine = readAloudState.generation;
-    readAloudState.speaking = reply.key; readAloudState.automatic = auto ? reply : null; changed();
+    readAloudState.speaking = reply.key; readAloudState.loading = reply.key; readAloudState.automatic = auto ? reply : null; changed();
     playProvider(reply, auto, mine, afterPlayback);
     return;
   }
@@ -90,7 +96,7 @@ function nextReply() {
   if (readAloudState.held || readAloudState.speaking !== null || (typeof document !== 'undefined' && document.hidden)) return;
   if (!autoRead()) { readAloudState.queue = []; return; }
   const reply = readAloudState.queue.shift();
-  if (reply) { play(reply, true); return; }
+  if (reply) { yieldHandsFreeListener(false); play(reply, true); return; }
   for (const entry of readAloudState.streams.values()) {
     if (entry.suppressed) continue;
     const ready = streamParts(entry).length;
@@ -156,8 +162,9 @@ export function setModeReading(on: boolean) {
 
 /* Stop: the reply that is spoken now and every automatic reply that waits. */
 export function stopReading(byMember = false, suppressRunning = false) {
-  if (!suppressRunning && !byMember && readAloudState.speaking === null && !readAloudState.queue.length
-      && !readAloudState.streams.size && readAloudState.activeStream === null && !readAloudState.held) {
+  if (!suppressRunning && !byMember && readAloudState.speaking === null && readAloudState.loading === null
+      && !readAloudState.queue.length && !readAloudState.streams.size && readAloudState.activeStream === null
+      && !readAloudState.held && !readAloudState.manualBlocked) {
     return;
   }
   if (suppressRunning) {
@@ -175,8 +182,9 @@ export function stopReading(byMember = false, suppressRunning = false) {
 
 /* The member's Listen: this reply now, in place of any automatic reading. */
 export function speak(markdown: string, key: string, conversation = '') {
+  if (readAloudState.manualBlocked) return;
   readAloudState.queue = [];
-  if (readAloudState.held) return;
+  yieldHandsFreeListener(true);
   play({text: markdown, key, conversation}, false);
 }
 
@@ -208,11 +216,20 @@ export function replayLastReply(): boolean {
   return true;
 }
 
-export function holdReading(on: boolean) {
-  if (readAloudState.held === on) return;
-  readAloudState.held = on;
-  if (on) { const cut = readAloudState.automatic; cancelSpeech(); if (cut) readAloudState.queue.unshift(cut); }
-  else nextReply();
+export function holdReading(on: boolean, manual = false, resume = true) {
+  if (on) {
+    if (manual) readAloudState.manualBlocked = true;
+    if (readAloudState.held) return;
+    readAloudState.held = true;
+    const cut = readAloudState.automatic;
+    cancelSpeech();
+    if (cut) readAloudState.queue.unshift(cut);
+    return;
+  }
+  const wasHeld = readAloudState.held || readAloudState.manualBlocked;
+  readAloudState.held = false;
+  readAloudState.manualBlocked = false;
+  if (wasHeld && resume) nextReply();
 }
 
 /* A phone speaks only after a tap on the page, also for a reply that arrives later: an empty utterance in the tap

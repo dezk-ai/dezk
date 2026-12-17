@@ -19,7 +19,20 @@ export function clearProviderGreetingCache() {
   greetingCache.clear();
 }
 // A short silent sound that a tap plays to unlock the audio element (iOS plays audio only after a tap).
-const SILENCE = 'data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA==';
+// Uses a blob: URL (not data:) so it complies with CSP media-src 'self' blob:.
+const SILENCE_B64 = 'UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA==';
+let silenceUrl: string | null = null;
+function silenceBlobUrl(): string {
+  if (!silenceUrl) {
+    const raw = atob(SILENCE_B64), bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    silenceUrl = URL.createObjectURL(new Blob([bytes], {type: 'audio/wav'}));
+  }
+  return silenceUrl;
+}
+function revokeBlobSrc(element: HTMLAudioElement) {
+  if (element.src.startsWith('blob:') && element.src !== silenceUrl) URL.revokeObjectURL(element.src);
+}
 
 export function audioElement() {
   if (!player && typeof Audio !== 'undefined') player = new Audio();
@@ -35,7 +48,7 @@ export function primeProviderAudio() {
   const element = audioElement();
   if (element && autoRead() && readAloudState.speaking === null) {
     if (readAloudState.voiceOn && interruptsReading()) void ensureAecOutput(element);
-    element.src = SILENCE;
+    element.src = silenceBlobUrl();
     element.play().catch(() => undefined);
   }
 }
@@ -45,7 +58,7 @@ export function stopAudio() {
   if (player) {
     player.onended = player.onerror = null;
     player.pause();
-    if (player.src.startsWith('blob:')) URL.revokeObjectURL(player.src);
+    revokeBlobSrc(player);
     player.removeAttribute('src');
   }
 }
@@ -84,16 +97,17 @@ export function playProvider(
   const finish = (failure?: string) => {
     if (readAloudState.generation !== mine) return;
     if (failure) readAloudState.problem = {key: reply.key, text: failure};
-    fetching = null; readAloudState.speaking = null; readAloudState.automatic = null; changed();
+    fetching = null; readAloudState.speaking = null; readAloudState.loading = null; readAloudState.automatic = null; changed();
     onDone(auto);
   };
   const playPart = (part: number, pending: ReturnType<typeof ask>) => {
     pending.then(({audio, parts}) => {
       if (readAloudState.generation !== mine || !element) return;
+      if (readAloudState.loading !== null) { readAloudState.loading = null; changed(); }
       const following = part + 1 < parts ? ask(part + 1) : null;
       // The next part is asked for now; a failure of it shows only when its turn comes.
       following?.catch(() => undefined);
-      if (element.src.startsWith('blob:')) URL.revokeObjectURL(element.src);
+      revokeBlobSrc(element);
       element.src = URL.createObjectURL(audio);
       element.playbackRate = preferences().rate || 1;
       element.onended = () => { if (readAloudState.generation === mine) { if (following) playPart(part + 1, following); else finish(); } };
@@ -124,13 +138,13 @@ export function playProviderGreeting(
       element.onerror = null;
     }
     if (failure) readAloudState.problem = {key: 'wake-greeting', text: failure};
-    fetching = null; readAloudState.speaking = null; readAloudState.automatic = null; changed();
+    fetching = null; readAloudState.speaking = null; readAloudState.loading = null; readAloudState.automatic = null; changed();
     onDone(true);
   };
   if (!element) { finish(); return; }
   const cached = greetingCache.get(cacheKey);
   if (cached) {
-    if (element.src.startsWith('blob:')) URL.revokeObjectURL(element.src);
+    revokeBlobSrc(element);
     element.src = URL.createObjectURL(cached);
     element.playbackRate = preferences().rate || 1;
     element.onended = () => finish();
@@ -146,7 +160,7 @@ export function playProviderGreeting(
     .then(({audio}) => {
       if (readAloudState.generation !== mine) return;
       greetingCache.set(cacheKey, audio);
-      if (element.src.startsWith('blob:')) URL.revokeObjectURL(element.src);
+      revokeBlobSrc(element);
       element.src = URL.createObjectURL(audio);
       element.playbackRate = preferences().rate || 1;
       element.onended = () => finish();
@@ -175,7 +189,7 @@ export function playProviderStream(
       ? {conversation: entry.conversation, message: entry.key, part, stream: true, voice: voiceOverride}
       : {conversation: entry.conversation, message: entry.key, part, stream: true}, controller.signal)
     : Promise.reject(new Error('Listen is unavailable. Reload this page.'));
-  let inFlight: {part: number; promise: ReturnType<typeof ask>; streaming: boolean} | null = null;
+  let inFlight: {part: number; promise: ReturnType<typeof ask>; streaming: boolean; settled: boolean} | null = null;
   let playing = false;
   let retriedFinalPart = -1;
   let serverKnownParts = 0;
@@ -190,11 +204,16 @@ export function playProviderStream(
     if (inFlight || availableCount() <= part) return;
     const streaming = !entry.final;
     const promise = ask(part);
+    const slot = {part, promise, streaming, settled: false};
     // Clear a transient streaming 404 so later updates can re-prefetch; other failures show when this part plays.
-    promise.catch((error: Error & {status?: number}) => {
-      if (inFlight?.promise === promise && streaming && error?.status === 404) inFlight = null;
-    });
-    inFlight = {part, promise, streaming};
+    promise.then(
+      () => { slot.settled = true; },
+      (error: Error & {status?: number}) => {
+        slot.settled = true;
+        if (inFlight?.promise === promise && streaming && error?.status === 404) inFlight = null;
+      },
+    );
+    inFlight = slot;
   };
   const finish = (failure?: string) => {
     if (readAloudState.generation !== mine) return;
@@ -206,7 +225,7 @@ export function playProviderStream(
     if (failure) readAloudState.problem = {key: entry.key, text: failure};
     if (entry.final) readAloudState.streams.delete(entry.key);
     else entry.suppressed = true;
-    fetching = null; readAloudState.speaking = null; readAloudState.activeStream = null; changed();
+    fetching = null; readAloudState.speaking = null; readAloudState.loading = null; readAloudState.activeStream = null; changed();
     onDone(true);
   };
   const advance = () => {
@@ -222,12 +241,17 @@ export function playProviderStream(
     if (reused) inFlight = null;
     const sentWhileStreaming = reused ? reused.streaming : !entry.final;
     const pending = reused ? reused.promise : ask(part);
+    if (!reused?.settled && readAloudState.loading !== entry.key) {
+      readAloudState.loading = entry.key;
+      changed();
+    }
     pending.then(({audio, parts, final}) => {
       if (readAloudState.generation !== mine || !element) return;
+      if (readAloudState.loading !== null) { readAloudState.loading = null; changed(); }
       if (parts > serverKnownParts) serverKnownParts = parts;
       if (final === true) serverFinalParts = parts;
       if (availableCount() > part + 1) prefetch(part + 1);
-      if (element.src.startsWith('blob:')) URL.revokeObjectURL(element.src);
+      revokeBlobSrc(element);
       element.src = URL.createObjectURL(audio);
       element.playbackRate = preferences().rate || 1;
       element.onended = () => {

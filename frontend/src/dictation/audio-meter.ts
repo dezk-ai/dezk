@@ -1,13 +1,13 @@
 /* 16 kHz capture worklet fan-out and voice-mode RMS level meter with local Moonshine live preview. */
-import {noSpeechSeconds, pauseSeconds} from '../read-aloud';
+import {holdReading, noSpeechSeconds, pauseSeconds} from '../read-aloud';
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, looksCompleteUtterance} from '../speech-endpoint';
 import {streamingDictationEnabled} from '../speech-stream';
 import {
   type WorkerOut, bargeInSupported, ensureVadWorker, ensureWakeModelLoaded, nextVadSessionId, vadWorkletUrl,
 } from '../vad-worker-client';
 import {reportMicLevel, resetMicLevel} from './mic-level';
-import {MAX_NOISE_FLOOR, NEAR_FIELD_SPEECH_LEVEL, dictationState, voiceGateTuning} from './state';
-import type {CaptureSession, MicRefs, RecordingActions} from './types';
+import {MAX_NOISE_FLOOR, NEAR_FIELD_SPEECH_LEVEL, getVoiceSnapshot, voiceGateTuning} from './store';
+import type {CaptureSession, RecordingRuntime} from './types';
 
 export function attachCaptureWorklet(
   ctx: AudioContext,
@@ -15,13 +15,13 @@ export function attachCaptureWorklet(
   media: MediaRecorder,
   auto: boolean,
   cap: CaptureSession,
-  refs: MicRefs,
+  runtime: RecordingRuntime,
   cleanupStream: () => void,
 ) {
   void (async () => {
     try {
       await ctx.audioWorklet.addModule(vadWorkletUrl());
-      if (cap.streamClosed || refs.recorder.current !== media) return;
+      if (cap.streamClosed || runtime.currentMedia() !== media) return;
       const node = new AudioWorkletNode(ctx, 'dezk-vad-capture', {numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1]});
       src.connect(node);
       if (typeof node.connect === 'function' && typeof ctx.createGain === 'function' && ctx.destination) {
@@ -33,7 +33,7 @@ export function attachCaptureWorklet(
       }
       cap.captureWorklet = node;
       node.port.onmessage = (event: MessageEvent<Float32Array>) => {
-        if (cap.streamClosed || refs.recorder.current !== media) return;
+        if (cap.streamClosed || runtime.currentMedia() !== media) return;
         const frame = event.data;
         if (!(frame instanceof Float32Array) || frame.length === 0) return;
         if (cap.speechStream && cap.speechStream.isHealthy()) {
@@ -97,9 +97,6 @@ export function createVoiceGate(initialFloor = 0) {
             noiseFloor = Math.min(ambientSum / ambientPolls, MAX_NOISE_FLOOR);
             initialized = true;
           }
-        } else {
-          ambientPolls = 0;
-          ambientSum = 0;
         }
         return false;
       }
@@ -118,8 +115,7 @@ export function attachVoiceMeter(
   mediaSource: MediaStreamAudioSourceNode | null,
   media: MediaRecorder,
   cap: CaptureSession,
-  refs: MicRefs,
-  actions: RecordingActions,
+  runtime: RecordingRuntime,
   openLiveStream: () => void,
 ) {
   // The recording ends after a pause that follows speech, or after the wait for speech.
@@ -135,8 +131,8 @@ export function attachVoiceMeter(
   let speechStartedAt = 0;
   let clipMinRms = Number.POSITIVE_INFINITY;
   let clipMaxRms = 0;
-  dictationState.lastClipFloor = 0;
-  const gate = createVoiceGate(dictationState.ambientFloor);
+  runtime.setLastClipFloor(0);
+  const gate = createVoiceGate(runtime.ambientFloor());
   let previewHandler: ((msg: WorkerOut) => void) | null = null;
   let previewSessionId = 0, previewSeq = 0, pendingPreviewId = 0;
   let previewInFlight = false, previewForPause = false, previewPauseCheckedAt = 0, previewRequestSpeechAt = 0, lastPreviewAt = 0;
@@ -164,11 +160,11 @@ export function attachVoiceMeter(
     pendingPreviewId = ++previewSeq;
     cap.previewWorker.worker.postMessage({type: 'capture-preview', sessionId: previewSessionId, requestId: pendingPreviewId, forPause});
   };
-  if (mediaSource && bargeInSupported() && dictationState.wakeAllowed && !streamingDictationEnabled()) {
+  if (mediaSource && bargeInSupported() && getVoiceSnapshot().wakeAllowed && !streamingDictationEnabled()) {
     void (async () => {
       try {
         const loaded = await ensureWakeModelLoaded();
-        if (!loaded || previewClosed || refs.recorder.current !== media || refs.barge.current || refs.wake.current) return;
+        if (!loaded || previewClosed || runtime.currentMedia() !== media || runtime.hasActiveMonitor()) return;
         const handle = ensureVadWorker();
         if (!handle || !handle.wakeReady || handle.onMessage) return;
         cap.previewWorker = handle;
@@ -176,7 +172,7 @@ export function attachVoiceMeter(
         handle.worker.postMessage({type: 'reset', sessionId: previewSessionId});
         handle.worker.postMessage({type: 'capture-start', includePreRoll: false});
         const onMsg = (msg: WorkerOut) => {
-          if (previewClosed || refs.recorder.current !== media || msg.type !== 'capture-preview-result') return;
+          if (previewClosed || runtime.currentMedia() !== media || msg.type !== 'capture-preview-result') return;
           if (msg.sessionId !== undefined && msg.sessionId !== previewSessionId) return;
           if (msg.requestId !== undefined && msg.requestId !== pendingPreviewId) return;
           const wasPauseCheck = previewForPause;
@@ -185,11 +181,11 @@ export function attachVoiceMeter(
           previewForPause = false;
           const preview = (msg.text || '').trim();
           if (preview && !(cap.streamHasText && cap.speechStream?.isHealthy())) {
-            actions.setState(current => current.phase === 'recording' ? {...current, preview} : current);
+            runtime.setUi(current => current.phase === 'recording' ? {...current, preview} : current);
           }
           if (wasPauseCheck && !msg.resumed && cap.heard && cap.loud === speechAtRequest
               && Date.now() - cap.loud >= EARLY_PAUSE_MS && looksCompleteUtterance(preview)) {
-            actions.stop();
+            runtime.stop();
           }
         };
         previewHandler = onMsg;
@@ -199,26 +195,27 @@ export function attachVoiceMeter(
       }
     })();
   }
-  refs.meter.current = {
+  runtime.setMeter({
     context,
     cleanup: cleanupPreview,
     poll: window.setInterval(() => {
       const now = Date.now();
       const rms = readRms();
       const active = gate.step(rms, cap.heard);
-      const floor = gate.floor();
-      dictationState.ambientFloor = floor;
-      dictationState.noiseGateThreshold = gate.threshold();
+      runtime.setAmbientFloor(gate.floor());
+      runtime.setNoiseGateThreshold?.(gate.threshold());
       reportMicLevel(rms, active ? 'speech' : rms >= 0.006 ? 'noise' : 'quiet');
       if (active) {
         if (rms > clipMaxRms) clipMaxRms = rms;
         if (rms > 0 && rms < clipMinRms) clipMinRms = rms;
-        dictationState.lastClipFloor = clipMaxRms <= MAX_NOISE_FLOOR && clipMinRms < Number.POSITIVE_INFINITY
-          ? clipMinRms : 0;
+        runtime.setLastClipFloor(clipMaxRms <= MAX_NOISE_FLOOR && clipMinRms < Number.POSITIVE_INFINITY
+          ? clipMinRms : 0);
         if (!cap.heard) {
           cap.heard = true;
           speechStartedAt = now;
-          refs.latest.current.onWarmup?.();
+          holdReading(true, false);
+          runtime.setUi(current => current.phase === 'recording' ? {...current, heard: true} : current);
+          runtime.onWarmup();
           openLiveStream();
         }
         cap.loud = now;
@@ -226,14 +223,14 @@ export function attachVoiceMeter(
       if (cap.speechStream && cap.speechStream.isHealthy() && cap.streamHasText) {
         if (cap.heard && now - cap.loud >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS
             && looksCompleteUtterance(cap.speechStream.currentText())) {
-          actions.stop();
+          runtime.stop();
         }
       } else if (cap.heard && now - cap.loud < EARLY_PAUSE_MS && now - lastPreviewAt >= PREVIEW_INTERVAL_MS && now - speechStartedAt >= 400) {
         requestPreview(false, now);
       } else if (cap.heard && now - cap.loud >= EARLY_PAUSE_MS && pauseSeconds() * 1000 > EARLY_PAUSE_MS && previewPauseCheckedAt !== cap.loud) {
         requestPreview(true, now);
       }
-      if (cap.heard ? now - cap.loud >= pauseSeconds() * 1000 : now - refs.started.current >= noSpeechSeconds() * 1000) actions.stop();
+      if (cap.heard ? now - cap.loud >= pauseSeconds() * 1000 : now - runtime.startedAt() >= noSpeechSeconds() * 1000) runtime.stop();
     }, 100),
-  };
+  });
 }

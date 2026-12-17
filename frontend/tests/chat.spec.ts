@@ -2071,7 +2071,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await input.fill('/voice');
   await expect(page.locator('#chat-commands')).toContainText('wake on|off');
   await input.press('Enter');
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await expect(page.locator('#voice-mode-off')).toBeVisible();
   const opened = await page.evaluate(() => (window as any).opened);
   answers.push({status: 200, body: {text: 'what is on my calendar'}});
@@ -2157,9 +2157,24 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.getByRole('button', {name: 'Stop reading'}).click();
   await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(before + 1);
   await expect(status).toContainText('Listening');
+  // Clicking Listen while hands-free listening is active yields the microphone and speaks the reply; Stop reading resumes listening.
+  await page.getByRole('button', {name: 'Listen'}).click();
+  await expect(page.getByRole('button', {name: 'Stop reading'})).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('Reply 4.');
+  before = await page.evaluate(() => (window as any).opened);
+  await page.getByRole('button', {name: 'Stop reading'}).click();
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(before + 1);
+  await expect(status).toContainText('Listening');
+  // Clicking Listen and letting playback finish naturally also resumes hands-free listening.
+  await page.getByRole('button', {name: 'Listen'}).click();
+  await expect(page.getByRole('button', {name: 'Stop reading'})).toBeVisible();
+  before = await page.evaluate(() => (window as any).opened);
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(before + 1);
+  await expect(status).toContainText('Listening');
   // A page in the background ends voice mode and drops its recording; a reply that completes there opens no microphone.
   await page.evaluate(() => { (window as any).level = 0.2; (window as any).hiddenPage = true; document.dispatchEvent(new Event('visibilitychange')); });
-  await expect(status).toHaveText('Voice mode is off: Dezk went to the background. Type /voice to start it again.');
+  await expect(status).toBeHidden();
   before = await page.evaluate(() => (window as any).opened);
   await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
     [{...turn(5), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(5), state: 'completed', outcome: 'completed', chunks: ['Reply 5.']}]);
@@ -2356,9 +2371,11 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await input.fill('/voice speed slower'); await input.press('Enter');
   await expect(cmdNotice).toContainText('1.25×');
   await input.fill('/voice replay'); await input.press('Enter');
-  await expect(page.locator('#voice-stop-reading')).toBeVisible();
-  await page.locator('#voice-stop-reading').click();
   await expect(page.locator('#voice-stop-reading')).toHaveCount(0);
+  const stopReply = page.getByRole('button', {name: 'Stop reading'});
+  await expect(stopReply).toBeVisible();
+  await stopReply.click();
+  await expect(stopReply).toHaveCount(0);
   await input.fill('/voice stop'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Stopped reading aloud');
   await input.fill('/voice read off'); await input.press('Enter');
@@ -2414,12 +2431,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => document.querySelector('#account')?.remove());
   await input.fill('/voice on'); await input.press('Enter');
   await expect(page.locator('#voice-read-toggle')).toHaveText('Read-back: On');
-  // Dictation status stays in-flow inside the promptbar so it never overlaps the command notice above it.
-  const noticeBox = await cmdNotice.boundingBox();
-  const statusBox = await status.boundingBox();
-  expect(noticeBox).not.toBeNull();
-  expect(statusBox).not.toBeNull();
-  expect(statusBox!.y).toBeGreaterThanOrEqual(noticeBox!.y + noticeBox!.height - 1);
+  // Turning voice mode on relies on #dictation-status instead of a redundant command notice.
+  await expect(cmdNotice).toHaveCount(0);
   await page.locator('#voice-read-toggle').click();
   await expect(page.locator('#voice-read-toggle')).toHaveText('Read-back: Off');
   // Speak one utterance so voice mode finishes recording and waits for the reply with read-back off.
@@ -2463,6 +2476,12 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(status).toContainText('Listening');
   await input.fill('/voice status'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Idle timeout: 15 seconds');
+  // Dictation status stays in-flow above the promptbar and never overlaps a command notice above it.
+  const noticeBox = await cmdNotice.boundingBox();
+  const statusBox = await status.boundingBox();
+  expect(noticeBox).not.toBeNull();
+  expect(statusBox).not.toBeNull();
+  expect(statusBox!.y).toBeGreaterThanOrEqual(noticeBox!.y + noticeBox!.height - 1);
   await page.clock.runFor(15_500);
   await expect(status).toHaveText('Voice mode is off: no speech for 15 seconds.');
   await input.fill('/voice bogus'); await input.press('Enter');
@@ -2556,7 +2575,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   });
   expect(await page.evaluate(() => (window as any).cancels)).toBeGreaterThan(cancelsBeforeBarge);
   expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeBarge);
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   // A conversational backchannel ("uh-huh.") during barge-in is ignored: does not fill the composer or cancel the turn.
   await input.fill('');
   answers.push({status: 200, body: {text: 'uh-huh.'}});
@@ -2573,7 +2592,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const worker = (window as any).vadWorker;
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   answers.push({status: 200, body: {text: 'Stop.'}});
   await page.clock.runFor(2200);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
@@ -2604,7 +2623,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
   expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeSilent);
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await input.fill('');
   answers.push({status: 200, body: {text: 'check staging instead'}});
   await page.clock.runFor(2200);
@@ -2616,7 +2635,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const worker = (window as any).vadWorker;
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   answers.push({status: 200, body: {text: 'Never mind.'}});
   await page.clock.runFor(2200);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
@@ -2650,7 +2669,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const worker = (window as any).vadWorker;
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   answers.push({status: 200, body: {text: 'focus on production'}});
   await page.clock.runFor(2200);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
@@ -2697,7 +2716,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const worker = (window as any).vadWorker;
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   answers.push({status: 200, body: {text: 'Yes.'}});
   await page.clock.runFor(2200);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
@@ -2711,7 +2730,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const worker = (window as any).vadWorker;
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   answers.push({status: 200, body: {text: 'How do I turn off voice mode?'}});
   await page.clock.runFor(2200);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
@@ -2726,7 +2745,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const worker = (window as any).vadWorker;
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   answers.push({status: 200, body: {text: 'Can you explain how to turn off voice mode?'}});
   await page.clock.runFor(2200);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
@@ -2741,7 +2760,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const worker = (window as any).vadWorker;
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   answers.push({status: 200, body: {text: 'Okay, I want you to stop the voice mode now.'}});
   await page.clock.runFor(2200);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
@@ -2787,7 +2806,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const worker = (window as any).vadWorker;
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   const cancelsBeforeStopRead = await page.evaluate(() => (window as any).cancels);
   answers.push({status: 200, body: {text: 'Stop.'}});
   await page.clock.runFor(2200);
@@ -2811,12 +2830,19 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const worker = (window as any).vadWorker;
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
+  // A reply arriving mid-barge-in capture is held while the user is speaking, then plays once capture ends.
+  await page.evaluate(() => { (window as any).spoken = []; });
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(88), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(88), state: 'completed', outcome: 'completed', chunks: ['Queued during barge-in.']}]);
+  expect(await page.evaluate(() => (window as any).spoken)).toEqual([]);
   await page.locator('#voice-mode-off').click();
   await expect(page.locator('#voice-mode-off')).toHaveCount(0);
   await expect(mic).toHaveAttribute('aria-pressed', 'false');
   expect(posts).toHaveLength(postsBeforeCancel);
   expect(await page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('Queued during barge-in.');
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
   // Read-aloud is no longer held after mid-capture cancel.
   await page.evaluate(() => { (window as any).spoken = []; });
   await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
@@ -3044,12 +3070,12 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   });
   await page.clock.runFor(600);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   expect(await page.evaluate(() => (window as any).cueTones)).toEqual([587.33, 880]);
   await page.clock.runFor(1600);
   await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('How can I help you today?');
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await page.evaluate(() => { (window as any).level = 0; });
   await page.clock.runFor(31_000);
   await expect(status).toContainText('Listening for "Hey Dezk"');
@@ -3061,7 +3087,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     }, wakeOnly);
     await page.clock.runFor(600);
     await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
-    await expect(status).toContainText('Listening · pause when you are done');
+    await expect(status).toContainText('Listening…');
     expect(await page.evaluate(() => (window as any).cueTones)).toEqual([587.33, 880]);
     await page.clock.runFor(5200);
     await expect(status).toContainText('Listening for "Hey Dezk"');
@@ -3092,7 +3118,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
     [{...turn(12), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(12), state: 'completed', outcome: 'completed', chunks: ['You are free at noon.']}]);
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await page.evaluate(() => { (window as any).level = 0; });
   await page.clock.runFor(31_000);
   await expect(status).toContainText('Listening for "Hey Dezk"');
@@ -3101,7 +3127,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   const sentBeforeClosing = await page.evaluate(() => (window as any).sent.length);
   await input.fill('/voice send off'); await input.press('Enter');
   await input.fill('/voice on'); await input.press('Enter');
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   answers.push({status: 200, body: {text: 'No thanks'}});
   await page.evaluate(() => { (window as any).level = 0.2; });
   await page.clock.runFor(600);
@@ -3111,7 +3137,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await input.fill('');
   await input.fill('/voice off'); await input.press('Enter');
   await input.fill('/voice on'); await input.press('Enter');
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   answers.push({status: 200, body: {text: 'Okay, thanks.'}});
   await page.evaluate(() => { (window as any).level = 0.2; });
   await page.clock.runFor(600);
@@ -3203,7 +3229,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   });
   await page.clock.runFor(600);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   expect(await page.evaluate(() => (window as any).warmups)).toBeGreaterThan(warmupsBefore);
   // Speak incomplete clause, then pause 650 ms (> EARLY_PAUSE_MS 550 ms, < pauseSeconds 2000 ms): shows preview, stays open.
   await page.evaluate(() => {
@@ -3267,7 +3293,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   const warmupsBeforeVoice = await page.evaluate(() => (window as any).warmups);
   const postsBeforeVoicePreview = posts.length;
   await input.fill('/voice on'); await input.press('Enter');
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await page.evaluate(() => { (window as any).previewNextText = 'set a timer for five'; (window as any).level = 0.2; });
   await page.clock.runFor(600);
   expect(await page.evaluate(() => (window as any).warmups)).toBeGreaterThan(warmupsBeforeVoice);
@@ -3325,7 +3351,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await input.fill('');
   const postsBeforeStream = posts.length;
   await input.fill('/voice on'); await input.press('Enter');
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await page.evaluate(() => {
     const w = window as any;
     w.streamCommitSegments = ['Check my inbox', 'today.'];
@@ -3360,7 +3386,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   answers.push({status: 200, body: {text: 'Fallback full clip.'}});
   await page.evaluate(() => { (window as any).streamHoldReady = true; });
   await input.fill('/voice on'); await input.press('Enter');
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await page.evaluate(() => { (window as any).level = 0.2; });
   await page.clock.runFor(250);
   await expect.poll(() => page.evaluate(() => (window as any).streamSockets.length)).toBe(2);
@@ -3411,7 +3437,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     for (let i = 0; i < 3; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
     w.flushWake?.();
   });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   expect(await page.evaluate(() => (window as any).vadMessages)).toContain('capture-start:fresh:after20');
   await expect.poll(() => page.evaluate(() => (window as any).streamSentBinary)).toBe(5 * 768 * 2);
   // Pause past pauseSeconds() (2 s): completes via streaming STT with ZERO HTTP uploads.
@@ -3430,7 +3456,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   });
   await page.clock.runFor(300);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true, seq: 10}}); });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await page.evaluate(() => {
     const w = window as any;
     for (let i = 0; i < 4; i++) w.workletPort?.onmessage?.({data: new Float32Array(512).fill(0.1)});
@@ -3479,11 +3505,11 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     for (let seq = 12; seq <= 14; seq++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true, seq}});
     w.flushWake?.();
   });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await page.clock.runFor(1600);
   await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('How can I help you today?');
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await input.fill('/voice off'); await input.press('Enter');
   expect(posts).toHaveLength(postsBeforeTier1);
   await page.evaluate(() => {
@@ -3515,7 +3541,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const w = window as any;
     w.vadWorker.onmessage({data: {type: 'wake-spot', seq: 25, score: 0.99, source: 'hey_dezk'}});
   });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   expect(await page.evaluate(() => (window as any).vadMessages)).toContain('capture-start:fresh:after20');
   await page.evaluate(() => {
     const w = window as any;
@@ -3564,7 +3590,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     return w.spoken.length > before ? w.spoken.at(-1) : null;
   }, spokenBeforeNeuralBareText)).toBe('How can I help you today?');
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await input.fill('/voice off'); await input.press('Enter');
   await input.fill('/voice wake on'); await input.press('Enter');
   await input.fill('/voice send off'); await input.press('Enter');
@@ -3585,7 +3611,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     return w.spoken.length > before ? w.spoken.at(-1) : null;
   }, spokenBeforeBareNeural)).toBe('How can I help you today?');
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   expect(posts).toHaveLength(postsBeforeBareNeural);
   await input.fill('/voice off'); await input.press('Enter');
   await input.fill('/voice wake on'); await input.press('Enter');
@@ -3613,7 +3639,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     return w.spoken.length > before ? w.spoken.at(-1) : null;
   }, spokenBeforeEmptyWakeStt)).toBe('How can I help you today?');
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await input.fill('/voice off'); await input.press('Enter');
   await input.fill('/voice wake on'); await input.press('Enter');
   await input.fill('/voice send off'); await input.press('Enter');
@@ -3706,7 +3732,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await input.fill('/voice wake on'); await input.press('Enter');
   await expect(status).toContainText('Listening for "Hey Dezk"');
   await page.evaluate(() => { (window as any).vadMessages = []; (window as any).hiddenPage = true; document.dispatchEvent(new Event('visibilitychange')); });
-  await expect(status).toContainText('Wake-word standby is off: Dezk went to the background.');
+  await expect(status).toBeHidden();
   await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
   expect(await page.evaluate(() => (window as any).opened - (window as any).tracksStopped)).toBe(0);
   await page.evaluate(() => { (window as any).hiddenPage = false; document.dispatchEvent(new Event('visibilitychange')); });
@@ -3723,7 +3749,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(status).toContainText('Listening for "Hey Dezk"');
   await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
   await input.fill('/voice on'); await input.press('Enter');
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
   const voiceMeter = status.locator('.voice-live-meter');
   const micEq = page.locator('#dictate .promptbar-eq');
@@ -3771,7 +3797,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     for (const utterance of w.utterances.splice(0)) utterance.onend?.();
     w.vadWorker.onmessage?.({data: {type: 'wake-ready', sessionId: 0, ok: false, owwReady: false, heyDezkReady: false, asrReady: false}});
   });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await page.evaluate(() => { (window as any).level = 0; });
   await page.clock.runFor(31_000);
   await expect(status).toContainText('Listening for "Hey Dezk"');
@@ -3787,7 +3813,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     return w.spoken.length > before ? w.spoken.at(-1) : null;
   }, spokenBeforeSwitch)).toBe('How can I help you today?');
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await page.evaluate(() => { (window as any).composer.showDraft(''); });
   await expect(status).toContainText('Listening for "Hey Dezk"');
   await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
@@ -3802,9 +3828,9 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     return w.spoken.length > before ? w.spoken.at(-1) : null;
   }, spokenBeforeHide)).toBe('How can I help you today?');
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   await page.evaluate(() => { (window as any).vadMessages = []; (window as any).hiddenPage = true; document.dispatchEvent(new Event('visibilitychange')); });
-  await expect(status).toContainText('Voice mode is off: Dezk went to the background.');
+  await expect(status).toBeHidden();
   await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
   expect(await page.evaluate(() => (window as any).opened - (window as any).tracksStopped)).toBe(0);
   await page.evaluate(() => { (window as any).hiddenPage = false; document.dispatchEvent(new Event('visibilitychange')); });

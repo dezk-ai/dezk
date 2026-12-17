@@ -1051,27 +1051,46 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
   animation: promptbar-pop-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
   transform-origin: bottom center;
 }
-/* Voice/dictation status stays in-flow as a top row inside the promptbar so it sits above
- * the message box without overlapping command notices or status pills above the composer. */
-.composer.promptbar .composer-dictation {
-  position: static; order: 0; grid-column: 1 / -1; grid-row: 1; margin: 0;
-}
-.composer.promptbar .composer-dictation:not([hidden]) {
+/* Voice/dictation status sits cleanly in-flow above the promptbar (never inside the input box
+ * and never overlapping command notices or status pills above it). */
+.composer-dictation-slot:empty { display: none; }
+.promptbar-anchor .composer-dictation {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
-  padding: 2px 4px 6px; border-bottom: 1px solid var(--line-soft);
+  margin: 0 0 6px; padding: 5px 10px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--line-soft);
+  font-size: 0.78rem; line-height: 1.4;
 }
-.composer.promptbar .composer-dictation .small-button { margin-left: 0; }
-.promptbar:has(.composer-dictation:not([hidden])) .promptbar-attach,
-.promptbar:has(.composer-dictation:not([hidden])) .promptbar-field,
-.promptbar:has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
-.promptbar:has(.composer-dictation:not([hidden])) .composer-voice-controls,
-.promptbar:has(.composer-dictation:not([hidden])) .composer-mic,
-.promptbar:has(.composer-dictation:not([hidden])) .promptbar-actions { grid-row: 2; }
-.promptbar.expanded:has(.composer-dictation:not([hidden])) .promptbar-attach,
-.promptbar.expanded:has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
-.promptbar.expanded:has(.composer-dictation:not([hidden])) .composer-voice-controls,
-.promptbar.expanded:has(.composer-dictation:not([hidden])) .composer-mic,
-.promptbar.expanded:has(.composer-dictation:not([hidden])) .promptbar-actions { grid-row: 3; }
+.promptbar-anchor .composer-dictation[hidden] { display: none; }
+.promptbar-anchor .composer-dictation-text {
+  display: inline-flex; align-items: center; gap: 7px; min-width: 0;
+}
+.promptbar-anchor .composer-dictation-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: var(--run, #4ba87a);
+}
+.promptbar-anchor .composer-dictation-dot.recording {
+  background: var(--danger, #e0523d);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger, #e0523d) 25%, transparent);
+}
+.promptbar-anchor .composer-dictation-actions {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px;
+}
+.promptbar-anchor .composer-dictation-actions:has(.composer-dictation-dismiss) { margin-left: auto; }
+.promptbar-anchor .composer-dictation-actions:empty { display: none; }
+.promptbar-anchor .composer-dictation .small-button {
+  margin-left: 0; padding: 2px 10px; font-size: 0.74rem; height: auto;
+}
+.promptbar-anchor .composer-dictation #voice-read-toggle[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--run, #4ba87a) 55%, transparent);
+  background: color-mix(in srgb, var(--run, #4ba87a) 14%, var(--surface));
+  color: var(--text);
+}
+.promptbar-anchor .composer-dictation-dismiss {
+  width: 22px; height: 22px; min-width: 22px; min-height: 22px; padding: 0;
+  border: 0 !important; background: transparent !important; color: var(--muted);
+  font-size: 0.95rem; line-height: 1; border-radius: 6px !important;
+}
+.promptbar-anchor .composer-dictation-dismiss:hover { color: var(--text); background: var(--surface-hover) !important; }
 @media (min-width: 701px) {
   /* The owner (2026-10-22): when the centre column is narrow, the status and the Layout tabs move
      to a second row under the title. They do not shrink into a truncated status or stacked tabs. */
@@ -1467,12 +1486,6 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
   #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer) .composer-voice-controls,
   #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer) .composer-mic { grid-column: 4; grid-row: 2; }
   #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer) .promptbar-actions { grid-column: 5; grid-row: 2; }
-  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer):has(.composer-dictation:not([hidden])) .promptbar-field { grid-row: 2; }
-  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer):has(.composer-dictation:not([hidden])) .promptbar-attach,
-  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer):has(.composer-dictation:not([hidden])) .promptbar-model-wrap,
-  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer):has(.composer-dictation:not([hidden])) .composer-voice-controls,
-  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer):has(.composer-dictation:not([hidden])) .composer-mic,
-  #app.files-view.split:not(.popout) .promptbar:not(.assistant-promptbar, .room-composer):has(.composer-dictation:not([hidden])) .promptbar-actions { grid-row: 3; }
 }
 .rail-files { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .workspace-files { min-width: 0; }
@@ -2687,6 +2700,15 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .composer #stop-chat.secondary { background: transparent; box-shadow: none; color: var(--fail); }
 /* ADR 0305: read-aloud and the company voice card. */
 .chat-listen[aria-pressed="true"] { color: var(--accent); }
+.chat-listen.is-loading { display: inline-flex; align-items: center; gap: 6px; }
+.chat-listen-spin {
+  width: 11px; height: 11px; border-radius: 50%; flex: none; box-sizing: border-box;
+  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-top-color: currentColor;
+  animation: chat-listen-spin 0.7s linear infinite;
+}
+@keyframes chat-listen-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .chat-listen-spin { animation: none; } }
 .read-aloud-row { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 4px 12px; align-items: center; margin: 10px 0; }
 .read-aloud-row select { max-width: 100%; min-height: 40px; }
 .read-aloud-row .read-aloud-hint { grid-column: 2; font-size: 0.82rem; line-height: 1.4; }

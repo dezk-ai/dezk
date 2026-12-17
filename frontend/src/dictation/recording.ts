@@ -7,60 +7,68 @@ import {attachCaptureWorklet, attachVoiceMeter} from './audio-meter';
 import {readMicProcessingSettings, resetMicLevel} from './mic-level';
 import {
   MAX_SECONDS, MIN_SECONDS, TYPES,
-  dictationState, formatDuration, returnToWakeStandby, setVoiceMode,
-} from './state';
-import type {CaptureSession, DictationUiState, MicRefs, RecordingActions} from './types';
+  clearDictationNotice, formatDuration, getVoiceSnapshot, returnToWakeStandby, setVoiceMode,
+} from './store';
+import type {CaptureSession, RecorderHandle, RecordingRuntime} from './types';
 
-export async function startRecordingSession(
-  auto: boolean,
-  disabled: boolean,
-  phase: DictationUiState['phase'],
-  refs: MicRefs,
-  actions: RecordingActions,
-) {
-  if (refs.recorder.current || refs.barge.current?.isCapturing() || refs.wake.current?.isCapturing() || disabled || phase === 'sending') return;
-  actions.cancelBarge();
-  actions.cancelWake(false);
-  // A new recording stops a send that waits: its words stay in the box, and the new words join them for Send.
-  actions.stopWaiting();
-  const mine = ++refs.press.current;
-  refs.held.current = true;
-  refs.listening.current = auto; refs.drop.current = false; dictationState.ended = '';
-  refs.origin.current = refs.shown.current;
-  stopReading();
-  holdReading(true);
+export async function startRecordingSession(params: {
+  auto: boolean;
+  disabled: boolean;
+  mine: number;
+  runtime: RecordingRuntime;
+}) {
+  const {auto, disabled, mine, runtime} = params;
+  const snapshot = getVoiceSnapshot();
+  if (runtime.currentMedia() || runtime.hasActiveMonitor() || disabled || snapshot.ui.phase === 'sending') return;
+  runtime.setUi({phase: 'opening', source: auto ? 'auto' : 'ptt'});
+  if (auto) stopReading();
+  else holdReading(true, true);
+
   let stream: MediaStream;
-  try { stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}}); }
-  catch {
-    if (refs.press.current !== mine) return;
-    refs.held.current = false;
-    holdReading(false);
-    actions.setState({phase: 'notice', error: true, text: 'The microphone is blocked. Allow it in your browser settings, or type your message.'});
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}});
+  } catch {
+    if (!runtime.isCurrentPress(mine)) return;
+    runtime.setHeld(false);
+    if (!auto) holdReading(false);
+    runtime.setUi({
+      phase: 'notice',
+      error: true,
+      text: 'The microphone is blocked. Allow it in your browser settings, or type your message.',
+    });
     if (auto) setVoiceMode(false);
     return;
   }
+
   // A newer press took over, or this press ended before the microphone opened, or voice mode ended or the page went
   // to the background while the browser asked: its stream closes at once.
-  if (refs.press.current !== mine || !refs.held.current || refs.recorder.current || (auto && (!dictationState.mode || document.hidden))) {
+  const latest = getVoiceSnapshot();
+  if (!runtime.isCurrentPress(mine) || !runtime.draftMatchesOrigin() || runtime.isDropped()
+      || runtime.currentMedia() || (auto && (latest.mode !== 'handsfree' || document.hidden))) {
     stream.getTracks().forEach(track => track.stop());
-    if (refs.press.current === mine && !refs.recorder.current) holdReading(false);
+    if (runtime.isCurrentPress(mine) && !runtime.currentMedia()) {
+      runtime.setUi(cur => cur.phase === 'opening' ? {phase: 'idle'} : cur);
+      if (!auto) holdReading(false);
+    }
     return;
   }
-  dictationState.micProcessing = readMicProcessingSettings(stream);
+  runtime.setMicProcessing?.(readMicProcessingSettings(stream));
+
   // Voice mode measures the level before it records; without a meter it closes the microphone and ends.
   // Manual dictation only opens an AudioContext when streaming dictation is offered by the company.
   let context: AudioContext | null = null, analyser: AnalyserNode | null = null, mediaSource: MediaStreamAudioSourceNode | null = null;
   if (auto) {
     try {
-      context = new AudioContext(); analyser = context.createAnalyser();
+      context = new AudioContext();
+      analyser = context.createAnalyser();
       if (context.state === 'suspended') void context.resume().catch(() => {});
       mediaSource = context.createMediaStreamSource(stream);
       mediaSource.connect(analyser);
     } catch {
       stream.getTracks().forEach(track => track.stop());
       void context?.close().catch(() => {});
-      if (refs.press.current === mine) holdReading(false);
-      refs.held.current = false; refs.listening.current = false;
+      runtime.setHeld(false);
+      runtime.setUi({phase: 'idle'});
       setVoiceMode(false, 'Voice mode is off: this browser could not measure the microphone. Hold Talk to dictate.');
       return;
     }
@@ -71,25 +79,34 @@ export async function startRecordingSession(
       mediaSource = context.createMediaStreamSource(stream);
     } catch {
       void context?.close().catch(() => {});
-      context = null; mediaSource = null;
+      context = null;
+      mediaSource = null;
     }
   }
+
   // A recorder that cannot be made or started closes the microphone and its meter, and says so.
   const failed = () => {
     resetMicLevel();
-    if (!auto) dictationState.micProcessing = null;
+    if (!auto) runtime.setMicProcessing?.(null);
     stream.getTracks().forEach(track => track.stop());
     void context?.close().catch(() => {});
-    refs.recorder.current = null; refs.held.current = false; refs.listening.current = false;
-    if (refs.press.current === mine) holdReading(false);
+    runtime.setRecorder(null);
+    runtime.setHeld(false);
     const text = 'The microphone could not start recording. Try again, or type your message.';
-    if (auto) setVoiceMode(false, 'Voice mode is off: ' + text.charAt(0).toLowerCase() + text.slice(1));
-    else actions.setState({phase: 'notice', error: true, text});
+    if (auto) {
+      runtime.setUi({phase: 'idle'});
+      setVoiceMode(false, 'Voice mode is off: ' + text.charAt(0).toLowerCase() + text.slice(1));
+    } else {
+      runtime.setUi({phase: 'notice', error: true, text});
+      holdReading(false);
+    }
   };
+
   const type = TYPES.find(item => MediaRecorder.isTypeSupported(item))!;
   let media: MediaRecorder;
   try { media = new MediaRecorder(stream, {mimeType: type}); }
   catch { failed(); return; }
+
   const parts: Blob[] = [];
   media.ondataavailable = event => { if (event.data.size) parts.push(event.data); };
   const cap: CaptureSession = {
@@ -108,31 +125,33 @@ export async function startRecordingSession(
       cap.captureGain = null;
     }
     if (!auto && cap.context) {
-      const ctx = cap.context; cap.context = null;
+      const ctx = cap.context;
+      cap.context = null;
       void ctx.close().catch(() => {});
     }
   };
+
   const openLiveStream = () => {
     if (cap.streamClosed || cap.speechStream || !streamingDictationEnabled()) return;
     const session = startSpeechStream({
       onReady: () => {
-        if (cap.streamClosed || refs.recorder.current !== media) return;
-        actions.setState(current => current.phase === 'recording' ? {...current, live: true} : current);
+        if (cap.streamClosed || runtime.currentMedia() !== media) return;
+        runtime.setUi(current => current.phase === 'recording' ? {...current, live: true} : current);
       },
       onText: preview => {
-        if (cap.streamClosed || refs.recorder.current !== media) return;
+        if (cap.streamClosed || runtime.currentMedia() !== media) return;
         cap.streamHasText = true;
-        actions.setState(current => current.phase === 'recording' ? {...current, preview, live: true} : current);
+        runtime.setUi(current => current.phase === 'recording' ? {...current, preview, live: true} : current);
       },
       onSegmentComplete: fullText => {
-        if (cap.streamClosed || refs.recorder.current !== media) return;
+        if (cap.streamClosed || runtime.currentMedia() !== media) return;
         cap.streamHasText = true;
-        if (auto && cap.heard && Date.now() - cap.loud >= EARLY_PAUSE_MS && looksCompleteUtterance(fullText)) actions.stop();
+        if (auto && cap.heard && Date.now() - cap.loud >= EARLY_PAUSE_MS && looksCompleteUtterance(fullText)) runtime.stop();
       },
       onError: () => {
-        if (cap.streamClosed || refs.recorder.current !== media) return;
+        if (cap.streamClosed || runtime.currentMedia() !== media) return;
         cap.streamHasText = false;
-        actions.setState(current => current.phase === 'recording' ? {...current, live: false} : current);
+        runtime.setUi(current => current.phase === 'recording' ? {...current, live: false} : current);
       },
     });
     if (!session) return;
@@ -140,73 +159,95 @@ export async function startRecordingSession(
     for (const frame of cap.streamPreRoll) session.sendAudio(frame);
     cap.streamPreRoll = [];
   };
+
+  let dropped = false;
+  let resumeOnDrop = true;
+  const handle: RecorderHandle = {media, discard: (resume = true) => { dropped = true; resumeOnDrop = resume; }};
+
   media.onstop = () => {
     const activeStream = cap.speechStream;
     cap.speechStream = null;
     cleanupStream();
     stream.getTracks().forEach(track => track.stop());
-    actions.closeMeter();
-    resetMicLevel();
-    if (!auto || !dictationState.mode) dictationState.micProcessing = null;
-    if (refs.press.current === mine) holdReading(false);
-    const seconds = (Date.now() - refs.started.current) / 1000;
-    refs.recorder.current = null;
+    const seconds = (Date.now() - runtime.startedAt()) / 1000;
+    const isCurrentRecorder = runtime.currentMedia() === media;
+    const stale = !runtime.isCurrentPress(mine)
+      || (Boolean(runtime.currentMedia()) && !isCurrentRecorder)
+      || runtime.hasActiveMonitor();
+    if (isCurrentRecorder) runtime.setRecorder(null);
+    if (!stale) {
+      runtime.closeMeter();
+      resetMicLevel();
+      if (!auto || getVoiceSnapshot().mode !== 'handsfree') runtime.setMicProcessing?.(null);
+    }
     // The member moved to another draft while recording, or turned voice mode off: nothing is sent.
-    refs.listening.current = false;
-    if (refs.origin.current !== refs.shown.current || refs.drop.current) {
+    if (!runtime.draftMatchesOrigin() || dropped || runtime.isDropped()) {
       activeStream?.close();
-      refs.drop.current = false; actions.setState({phase: 'idle'}); return;
+      if (!stale) {
+        runtime.clearDrop();
+        runtime.setUi(current => current.phase === 'recording' || current.phase === 'opening' ? {phase: 'idle'} : current);
+        holdReading(false, false, resumeOnDrop);
+      }
+      return;
+    }
+    if (stale) {
+      activeStream?.close();
+      return;
     }
     // Voice mode sends no recording without speech; the configured idle timeout ends voice mode.
     if (!cap.heard) {
       activeStream?.close();
-      actions.setState({phase: 'idle'});
+      runtime.setUi({phase: 'idle'});
       const timeoutSeconds = noSpeechSeconds();
-      if (dictationState.mode && seconds * 1000 >= timeoutSeconds * 1000 - 250) {
+      if (getVoiceSnapshot().mode === 'handsfree' && seconds * 1000 >= timeoutSeconds * 1000 - 250) {
         if (!returnToWakeStandby()) {
           setVoiceMode(false, `Voice mode is off: no speech for ${formatDuration(timeoutSeconds)}.`);
         }
       }
+      holdReading(false);
       return;
     }
     if (seconds < MIN_SECONDS) {
       activeStream?.close();
-      actions.setState({phase: 'notice', error: false, text: 'Recording was too short. Click the microphone, speak, and click again to stop.'});
+      runtime.setUi({phase: 'notice', error: false, text: 'Recording was too short. Click the microphone, speak, and click again to stop.'});
+      holdReading(false);
       return;
     }
     const blob = new Blob(parts, {type: media.mimeType || type});
     if (activeStream && activeStream.isHealthy()) {
-      actions.setState({phase: 'sending'});
+      runtime.setUi({phase: 'sending'});
+      holdReading(false);
       void activeStream.commit().then(streamText => {
-        if (refs.origin.current !== refs.shown.current) { actions.setState({phase: 'idle'}); return; }
-        if (streamText && streamText.trim()) actions.deliverTranscript(streamText, auto);
-        else actions.submitClip(blob, seconds, auto);
+        if (!runtime.isCurrentPress(mine)) return;
+        if (!runtime.draftMatchesOrigin()) { runtime.setUi({phase: 'idle'}); return; }
+        if (streamText && streamText.trim()) runtime.deliverTranscript(streamText, auto);
+        else runtime.submitClip(blob, seconds, auto);
       });
       return;
     }
     activeStream?.close();
-    actions.submitClip(blob, seconds, auto);
+    runtime.submitClip(blob, seconds, auto);
+    holdReading(false);
   };
+
   try { media.start(); }
   catch { failed(); return; }
-  refs.recorder.current = media;
-  refs.started.current = Date.now();
-  if (!auto) refs.latest.current.onWarmup?.();
-  actions.setState({phase: 'recording', seconds: 0});
+
+  clearDictationNotice();
+  runtime.setRecorder(handle);
+  runtime.setStartedAt(Date.now());
+  if (!auto) runtime.onWarmup();
+  runtime.setUi({phase: 'recording', source: auto ? 'auto' : 'ptt', seconds: 0, heard: !auto});
+
   // Shared 16 kHz capture worklet fans each frame out to both the Realtime WebSocket stream (if enabled)
   // and local Moonshine preview (when loaded) so words appear immediately even mid-sentence.
   const wantCaptureWorklet = Boolean(context && mediaSource && bargeInSupported()
-    && (streamingDictationEnabled() || (analyser && dictationState.wakeAllowed)));
+    && (streamingDictationEnabled() || (analyser && getVoiceSnapshot().wakeAllowed)));
   if (wantCaptureWorklet && context && mediaSource) {
     if (!auto && streamingDictationEnabled()) openLiveStream();
-    attachCaptureWorklet(context, mediaSource, media, auto, cap, refs, cleanupStream);
+    attachCaptureWorklet(context, mediaSource, media, auto, cap, runtime, cleanupStream);
   }
   if (context && analyser) {
-    attachVoiceMeter(context, analyser, mediaSource, media, cap, refs, actions, openLiveStream);
+    attachVoiceMeter(context, analyser, mediaSource, media, cap, runtime, openLiveStream);
   }
-  refs.timer.current = window.setInterval(() => {
-    const seconds = (Date.now() - refs.started.current) / 1000;
-    if (seconds >= MAX_SECONDS) actions.stop();
-    else actions.setState(current => current.phase === 'recording' ? {...current, seconds: Math.floor(seconds)} : current);
-  }, 250);
 }
