@@ -23,7 +23,9 @@ type Draft = PersonalSkillDraft;
 const frontDescription = (text: string) => (text.match(/^---\r?\n(?:[^\n]*\n)*?description:[ \t]*([^\r\n]*)/) || ['', ''])[1].trim();
 const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 102.4) / 10} KiB`;
 
-export function PersonalSkills({bot, botOwned, actions}: {bot: string; botOwned: boolean; actions: PersonalActions}) {
+export function PersonalSkills({bot, botOwned, actions, knownSelection}: {
+    bot: string; botOwned: boolean; actions: PersonalActions;
+    knownSelection?: {bot: string; items: PersonalSelection[] | null; failed: boolean}}) {
   const [status, setStatus] = useState<Status | null>(null);
   const [listing, setListing] = useState<Listing | null>(null);
   const [selected, setSelected] = useState<PersonalSelection[] | null>(null);
@@ -79,7 +81,16 @@ export function PersonalSkills({bot, botOwned, actions}: {bot: string; botOwned:
     return () => observer.disconnect();
   }, []);
   useEffect(() => {if (visible) void refresh();}, [visible]);
-  useEffect(() => {if (visible) {setSelected(null); void refreshSelection();}}, [bot, botOwned, visible]);
+  useEffect(() => {
+    if (!visible) return;
+    if (!bot || !botOwned) { setSelected([]); return; }
+    if (knownSelection && knownSelection.bot === bot) {
+      if (knownSelection.items !== null) { setSelected(knownSelection.items); return; }
+      if (!knownSelection.failed) { setSelected(null); return; }
+    }
+    setSelected(null);
+    void refreshSelection();
+  }, [bot, botOwned, visible, knownSelection?.items, knownSelection?.failed]);
   useEffect(() => {
     const unsubscribe = subscribePersonalSkillDraft(value => {openDraft(value); setNote(null);});
     skillBridge.editor(name => void editLatest.current(name));

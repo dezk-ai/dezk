@@ -59,8 +59,22 @@ function store<T>(initial: T) {
     use: () => useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => value),
   };
 }
+const PICKER_FRESH_MS = 15_000;
 const currentBot = store<string | null>(null);
 const pickers = store<Record<string, ModelPicker>>({});
+const loadedAt = new Map<string, number>();
+let pickersGen = 0;
+
+function clearPickers() {
+  pickersGen++;
+  loadedAt.clear();
+  pickers.set({});
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('platform-signed-out', clearPickers);
+  window.addEventListener('pagehide', event => { if (event.persisted) loadedAt.clear(); else clearPickers(); });
+  onAccountChange('model', () => { loadedAt.clear(); });
+}
 /** The bot list says which bot the chat shows, so the pill names that bot's model. */
 export const setCurrentBot = (bot: string | null) => currentBot.set(bot);
 /** The bot the chat shows, for header controls that follow it. */
@@ -76,12 +90,16 @@ async function load(bot: string, live: () => boolean) {
   if (!live()) return;
   // A confirmed choice publishes a new object. A read from before that choice is obsolete.
   const previous = pickers.get()[bot];
+  const gen = pickersGen;
   try {
     const response = await fetch(API + '?bot=' + encodeURIComponent(bot), {credentials: 'same-origin',
       headers: {Accept: 'application/json'}, signal: AbortSignal.timeout(15000)});
     if (!response.ok || response.redirected) return;
     const answer = await response.json();
-    if (live() && pickers.get()[bot] === previous && Array.isArray(answer?.choices) && answer.bot === bot) publish(answer);
+    if (live() && gen === pickersGen && pickers.get()[bot] === previous && Array.isArray(answer?.choices) && answer.bot === bot) {
+      loadedAt.set(bot, Date.now());
+      publish(answer);
+    }
   } catch { /* The picker waits for the next refresh. */ }
 }
 
@@ -93,8 +111,15 @@ function watchPicker(bot: string) {
     const entry = {users: 0, stop: () => {}};
     polls.set(bot, entry);
     // An empty picker may gain choices. Keep discovery active while the document is visible.
-    entry.stop = pollVisible(() => load(bot, () => polls.get(bot) === entry), {selector: null, intervalMs: accountInterval(REFRESH_MS),
-      wakeOn: wake => onAccountChange('model', wake)});
+    const last = loadedAt.get(bot);
+    const age = last === undefined ? Infinity : Date.now() - last;
+    const firstMs = age >= 0 && age < PICKER_FRESH_MS ? Math.max(1000, PICKER_FRESH_MS - age) : undefined;
+    entry.stop = pollVisible(() => load(bot, () => polls.get(bot) === entry), {
+      selector: null,
+      intervalMs: accountInterval(REFRESH_MS),
+      ...(firstMs !== undefined ? {firstMs} : {}),
+      wakeOn: wake => onAccountChange('model', wake),
+    });
     poll = entry;
   }
   poll.users++;

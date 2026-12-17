@@ -203,6 +203,7 @@ function Comparison({before, after}: {before: string; after: string}) {
 function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {kind: 'file' | 'version' | 'attachment'}>;
     conversation: string; turns: Turn[]; onPin: (pane: PaneSpec) => void}) {
   const [server, setServer] = useState<Version[]>([]);
+  const serverKey = useRef('');
   const path = pane.kind === 'file' ? pane.path : null;
   const local = useMemo(() => turns.flatMap(turn => pane.kind === 'attachment'
     ? turn.message === pane.message ? ((turn as StepsTurn).attachments || []).filter(file => file.id === pane.attachment)
@@ -212,8 +213,12 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
     .map(file => ({...file, message: turn.message}))), [turns, path, pane]);
   // The conversation's whole list, older turns included, merged with the live one.
   useEffect(() => {
-    setServer([]);
-    if (!path || !conversation) return;
+    const nextKey = path && conversation ? `${conversation}:${path}` : '';
+    if (serverKey.current !== nextKey) {
+      serverKey.current = nextKey;
+      setServer([]);
+    }
+    if (!nextKey) return;
     const reader = pageReader();
     let stop = false;
     reader?.('shown_versions', {conversation, path}).then((value: unknown) => {

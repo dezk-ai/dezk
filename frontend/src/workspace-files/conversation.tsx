@@ -18,6 +18,18 @@ type ConversationFiles = {key: string; conversation: string; files: Conversation
 
 let conversationFiles: ConversationFiles = {key: '', conversation: '', files: [], open: true, note: null, opening: ''};
 const conversationListeners = new Set<() => void>();
+const MAX_CONV_FILES_CACHE = 16;
+const convFilesCache = new Map<string, ConversationFile[]>();
+let convFilesCacheGen = 0;
+
+function clearConvFilesCache() {
+  convFilesCacheGen++;
+  convFilesCache.clear();
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('platform-signed-out', clearConvFilesCache);
+  window.addEventListener('pagehide', clearConvFilesCache);
+}
 
 const setConversation = (next: Partial<ConversationFiles>) => {
   conversationFiles = {...conversationFiles, ...next};
@@ -43,12 +55,29 @@ export function useConversationSource() {
   useEffect(() => {
     const key = conversation ? `${conversation}:${finished}` : '';
     if (key === conversationFiles.key) return;
-    setConversation(conversation === conversationFiles.conversation ? {key} : {key, conversation, files: [], note: null, opening: ''});
+    const cached = conversation ? convFilesCache.get(conversation) : undefined;
+    if (cached && conversation) {
+      convFilesCache.delete(conversation);
+      convFilesCache.set(conversation, cached);
+    }
+    setConversation(conversation === conversationFiles.conversation
+      ? (cached ? {key, files: cached} : {key})
+      : {key, conversation, files: cached ?? [], note: null, opening: ''});
     const read = pageReader();
     if (!conversation || !read) return;
+    const gen = convFilesCacheGen;
     read('conversation_files', {conversation}).then(value => {
-      if (conversationFiles.key === key) setConversation({files: checkedFiles(value)});
-    }, () => {if (conversationFiles.key === key) setConversation({files: []});});
+      if (gen !== convFilesCacheGen || conversationFiles.key !== key) return;
+      const files = checkedFiles(value);
+      if (convFilesCache.has(conversation)) convFilesCache.delete(conversation);
+      convFilesCache.set(conversation, files);
+      while (convFilesCache.size > MAX_CONV_FILES_CACHE) {
+        const oldest = convFilesCache.keys().next().value;
+        if (oldest === undefined) break;
+        convFilesCache.delete(oldest);
+      }
+      setConversation({files});
+    }, () => {if (gen === convFilesCacheGen && !cached && conversationFiles.key === key) setConversation({files: []});});
   }, [conversation, finished]);
 }
 

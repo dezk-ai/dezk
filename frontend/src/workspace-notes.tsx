@@ -6,8 +6,24 @@
  * The page never starts the computer by itself and never repeats a write automatically. Its status
  * reads and its Start computer control go through the one computer controller (computer-state.ts). */
 import {useEffect, useId, useRef, useState} from 'react';
-import {ComputerRequestError, filesToken, readComputer, requestComputer, START_WAIT_MS, startComputer, waitUntilAwake,
+import {computerState, ComputerRequestError, filesToken, readComputer, requestComputer, START_WAIT_MS, startComputer, waitUntilAwake,
   type ComputerStatus} from './computer-state';
+
+const MAX_NOTES_CACHE = 16;
+const notesCache = new Map<string, Note>();
+let notesCacheGen = 0;
+let notesClearGen = 0;
+const noteKey = (scope: NotesScope, bot: string) => `${scope}:${scope === 'bot' ? bot : ''}`;
+
+function clearNotesCache() {
+  notesCacheGen++;
+  notesClearGen++;
+  notesCache.clear();
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('platform-signed-out', clearNotesCache);
+  window.addEventListener('pagehide', clearNotesCache);
+}
 
 /* `profile` is the user profile, USER.md, which every bot reads with the notes. */
 export type NotesScope = 'bot' | 'shared' | 'profile';
@@ -95,13 +111,19 @@ export function localDay(now = new Date()) {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 /** /remember: one dated line at the end of the note, under the guest tool's lock. */
-export function appendNote(scope: Exclude<NotesScope, 'profile'>, bot: string, text: string) {
-  return call<{scope: NotesScope; version: string; size: number; limit: number}>('/workspace/notes/append',
+export async function appendNote(scope: Exclude<NotesScope, 'profile'>, bot: string, text: string) {
+  const result = await call<{scope: NotesScope; version: string; size: number; limit: number}>('/workspace/notes/append',
     {...target(scope, bot), text, date: localDay()}, scope);
+  notesCacheGen++;
+  notesCache.delete(noteKey(scope, bot));
+  return result;
 }
-export function saveNote(scope: NotesScope, bot: string, text: string, version: string) {
-  return call<{scope: NotesScope; version: string; size: number; limit: number}>('/workspace/notes/save',
+export async function saveNote(scope: NotesScope, bot: string, text: string, version: string) {
+  const result = await call<{scope: NotesScope; version: string; size: number; limit: number}>('/workspace/notes/save',
     {...target(scope, bot), text, version}, scope);
+  notesCacheGen++;
+  notesCache.delete(noteKey(scope, bot));
+  return result;
 }
 
 const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 102.4) / 10} KiB`;
@@ -113,25 +135,68 @@ export function NotesView({bot}: {bot: string}) {
   const [status, setStatus] = useState<Status | null>(null);
   const [note, setNote] = useState<Note | null>(null);
   const [draft, setDraft] = useState('');
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState<{text: string; error: boolean} | null>(null);
   const [starting, setStarting] = useState(false);
   const epoch = useRef(0);
   const heading = useId(), field = useId(), hint = useId();
 
-  async function refresh(which = scope) {
+  async function refresh(which = scope, forceStatus = false) {
     const mine = ++epoch.current;
-    setNote(null);
+    const gen = notesCacheGen;
+    const key = noteKey(which, bot);
+    const cached = notesCache.get(key);
+    if (cached) {
+      notesCache.delete(key);
+      notesCache.set(key, cached);
+      setNote(cached);
+      draftRef.current = cached.text;
+      setDraft(cached.text);
+    } else {
+      setNote(null);
+    }
     try {
+      const knownStatus = computerState().status;
       let value: Status;
-      try {value = await requestComputer();}
-      catch (error) {throw await failure('files/status', error instanceof ComputerRequestError ? error.status : 0);}
-      if (mine !== epoch.current) return;
+      if (!forceStatus && knownStatus && knownStatus.state === 'awake' && knownStatus.notes) {
+        value = knownStatus;
+      } else {
+        try {value = await requestComputer();}
+        catch (error) {throw await failure('files/status', error instanceof ComputerRequestError ? error.status : 0);}
+        if (mine !== epoch.current) return;
+      }
       setStatus(value);
       if (value.state !== 'awake' || !value.notes) return;
-      const read = await readNote(which, bot);
+      let read: Note;
+      try {
+        read = await readNote(which, bot);
+      } catch (err) {
+        if (mine !== epoch.current) return;
+        if (!forceStatus && err instanceof NotesError && err.reason === 'off') {
+          return refresh(which, true);
+        }
+        throw err;
+      }
       if (mine !== epoch.current) return;
-      setNote(read); setDraft(read.text);
+      if (gen === notesCacheGen) {
+        if (notesCache.has(key)) notesCache.delete(key);
+        notesCache.set(key, read);
+        while (notesCache.size > MAX_NOTES_CACHE) {
+          const oldest = notesCache.keys().next().value;
+          if (oldest === undefined) break;
+          notesCache.delete(oldest);
+        }
+      }
+      const edited = cached !== undefined && !forceStatus && draftRef.current !== cached.text;
+      if (!edited) {
+        setNote(read);
+        setDraft(read.text);
+        draftRef.current = read.text;
+      } else if (read.version !== cached.version) {
+        setMessage({text: 'This note changed elsewhere while you were editing.', error: false});
+      }
     } catch (error) {
       if (mine !== epoch.current) return;
       if (error instanceof NotesError && error.reason === 'off') setStatus({state: 'asleep'});
@@ -167,8 +232,12 @@ export function NotesView({bot}: {bot: string}) {
   const save = () => run('save', async () => {
     if (!note) return '';
     if (bytes(draft) > NOTES_LIMIT) throw new NotesError('The notes can be at most 16 KiB. Make them shorter.', 'refused');
+    ++epoch.current;
+    const clearGen = notesClearGen;
     const saved = await saveNote(scope, bot, draft, note.version);
-    setNote({...note, exists: !!draft, version: saved.version, text: draft, size: saved.size});
+    const updated = {...note, exists: !!draft, version: saved.version, text: draft, size: saved.size};
+    if (clearGen === notesClearGen) notesCache.set(noteKey(scope, bot), updated);
+    setNote(updated);
     return draft ? 'Saved the notes.' : 'Cleared the notes.';
   });
 
@@ -203,7 +272,7 @@ export function NotesView({bot}: {bot: string}) {
             {starting ? 'Starting…' : 'Start computer'}</button></div>
       : status.state !== 'awake' ? <div className="workspace-notes-off">
           <p className="muted small">The notes are not available right now.</p>
-          <button type="button" className="secondary" disabled={!!busy} onClick={() => void refresh()}>Refresh</button></div>
+          <button type="button" className="secondary" disabled={!!busy} onClick={() => void refresh(scope, true)}>Refresh</button></div>
       : !status.notes ? <p className="muted small">{NOTES_UPDATE}</p>
       : !note ? <p className="muted small">Loading…</p>
       : <form className="workspace-notes-form" onSubmit={event => {event.preventDefault(); void save();}}>
@@ -220,7 +289,7 @@ export function NotesView({bot}: {bot: string}) {
           <div className="workspace-notes-actions">
             <button type="submit" disabled={!!busy || !changed || used > NOTES_LIMIT}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
             <button type="button" className="secondary" disabled={!!busy || !changed} onClick={() => setDraft(note.text)}>Undo changes</button>
-            <button type="button" className="secondary" disabled={!!busy} onClick={() => void refresh()}>Refresh</button>
+            <button type="button" className="secondary" disabled={!!busy} onClick={() => void refresh(scope, true)}>Refresh</button>
           </div>
         </form>}
     {message?.text && <p className={'skill-note' + (message.error ? ' error' : '')} role={message.error ? 'alert' : 'status'}>{message.text}</p>}

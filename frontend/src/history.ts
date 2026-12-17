@@ -2,6 +2,25 @@ export type Turn = {message: string; cursor: number; [key: string]: unknown};
 export type Page = {turns: Turn[]; next_before: number | null};
 type Reader = (before: number | null) => Promise<Page>;
 
+function turnsEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== typeof b || a === null || b === null || typeof a !== 'object') return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!turnsEqual(a[i], b[i])) return false;
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const oa = a as Record<string, unknown>;
+  const ob = b as Record<string, unknown>;
+  const keys = Object.keys(oa);
+  if (keys.length !== Object.keys(ob).length) return false;
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(ob, key) || !turnsEqual(oa[key], ob[key])) return false;
+  }
+  return true;
+}
+
 // An instance belongs to exactly one open conversation. A replaced instance's
 // asynchronous results must never be rendered by the controller.
 export class PageHistory {
@@ -13,15 +32,29 @@ export class PageHistory {
   constructor(private read: Reader) {}
 
   private merge(turns: Turn[], overwrite = true) {
+    if (!turns.length) return;
     const byId = new Map(this.turns.map(turn => [turn.message, turn]));
+    let changed = false;
+    let needsSort = false;
+    let prevCursor = this.turns.length ? this.turns[this.turns.length - 1].cursor : -Infinity;
     for (const turn of turns) {
       const previous = byId.get(turn.message);
       // Keep unchanged rows mounted across snapshots. Replacing their DOM
       // collapses tool details and loses focus even when nothing changed.
-      if (!previous || (overwrite && JSON.stringify(previous) !== JSON.stringify(turn)))
+      if (!previous) {
         byId.set(turn.message, turn);
+        changed = true;
+        if (turn.cursor < prevCursor) needsSort = true;
+        else prevCursor = turn.cursor;
+      } else if (overwrite && !turnsEqual(previous, turn)) {
+        byId.set(turn.message, turn);
+        changed = true;
+        if (previous.cursor !== turn.cursor) needsSort = true;
+      }
     }
-    this.turns = [...byId.values()].sort((a, b) => a.cursor - b.cursor);
+    if (!changed) return;
+    const next = [...byId.values()];
+    this.turns = needsSort ? next.sort((a, b) => a.cursor - b.cursor) : next;
   }
 
   // Serialize snapshots and pagination so a late older read cannot replace a

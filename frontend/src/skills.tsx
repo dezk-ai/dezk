@@ -31,19 +31,33 @@ export type PublicSkill = {name: string; description: string; identifier: string
 export type PublicSearch = {skills: PublicSkill[]; error: string | null};
 export type CatalogRow = {name: string; description: string; scope?: string; hub?: boolean; id?: string};
 type State = {conversation: string; bot: string; botOwned: boolean; attached: Skill[] | null;
-  selected: Skill[] | null; company: Skill[] | null; error: string; updates: string[]; assistant: boolean};
+  selected: Skill[] | null; company: Skill[] | null; personalBot: string; personal: PersonalSelection[] | null;
+  personalFailed: boolean; error: string; updates: string[]; assistant: boolean};
 
 function useBusy() {
   const [busy, setBusy] = useState(''), [note, setNote] = useState('');
   const locked = useRef(false);
+  const gen = useRef(0);
   async function run(key: string, action: () => Promise<string | void>) {
     if (locked.current) return;
+    const runGen = gen.current;
     locked.current = true; setBusy(key); setNote('');
-    try { setNote((await action()) || ''); }
-    catch { setNote('That could not be confirmed. Refresh before trying again.'); }
-    finally { locked.current = false; setBusy(''); }
+    try {
+      const result = (await action()) || '';
+      if (runGen === gen.current) setNote(result);
+    } catch {
+      if (runGen === gen.current) setNote('That could not be confirmed. Refresh before trying again.');
+    } finally {
+      if (runGen === gen.current) { locked.current = false; setBusy(''); }
+    }
   }
-  return {busy, note, run};
+  function reset() {
+    gen.current += 1;
+    locked.current = false;
+    setBusy('');
+    setNote('');
+  }
+  return {busy, note, reset, run};
 }
 
 function Row({skill, attached, selected, company, conversation, bot, botOwned, actions, control}: {skill: Skill; attached: boolean; selected?: boolean; company?: boolean; conversation: string; bot?: string; botOwned?: boolean; actions: SkillActions;
@@ -79,12 +93,16 @@ function Row({skill, attached, selected, company, conversation, bot, botOwned, a
 
 function Skills({state, actions}: {state: State; actions: SkillActions}) {
   const control = useBusy();
+  useEffect(() => { control.reset(); }, [state.conversation, state.bot]);
   const owned = state.botOwned && !!state.bot && !!actions.catalog && !state.assistant;
   if (!state.bot) return <div className="skills"><p className="muted small">Select an agent to see its skills.</p></div>;
   if (state.assistant) return <div className="skills"><p className="muted small">Choose this assistant's skills in its own Skills view, at the top of Agents.</p></div>;
   return <div className="skills">
     {state.error && <p role="status">{state.error}</p>}
-    {owned && <AgentSkills bot={state.bot} selected={state.selected} updates={state.updates} actions={actions} control={control}/>}
+    {owned && <AgentSkills conversation={state.conversation} bot={state.bot} selected={state.selected}
+      personal={state.personalBot === state.bot ? state.personal : undefined}
+      personalFailed={state.personalBot === state.bot && state.personalFailed}
+      updates={state.updates} actions={actions} control={control}/>}
     {/* ADR 0269: an owned agent offers no new attachment, and a stored one stays until its conversation ends. */}
     {!owned && <p className="muted">Only this agent's owner can change its skills. The agent can still look up Company and Platform skills.</p>}
     {(state.attached?.length ?? 0) > 0 && <>
@@ -93,7 +111,8 @@ function Skills({state, actions}: {state: State; actions: SkillActions}) {
         {(state.attached || []).map(skill => <Row key={skill.name} skill={skill} attached conversation={state.conversation}
               bot={state.bot} botOwned={state.botOwned} actions={actions} control={control}/>)}
       </ul></>}
-    {actions.personal && <PersonalSkills bot={state.bot} botOwned={state.botOwned} actions={actions.personal}/>}
+    {actions.personal && <PersonalSkills bot={state.bot} botOwned={state.botOwned} actions={actions.personal}
+      knownSelection={state.personalBot === state.bot ? {bot: state.bot, items: state.personal, failed: state.personalFailed} : undefined}/>}
     {control.note && <p role="status" className="skill-note">{control.note}</p>}
   </div>;
 }
@@ -174,20 +193,43 @@ function PublicSkills({bot, query, actions}: {bot: string; query: string; action
 /* ADR 0269: one list with one switch for each skill of an agent that the member owns. On means that the
  * skill is in this agent's list. Off leaves a Company or Platform skill for the agent to look up. The list
  * reads selections and the catalog only, so it does not depend on how a turn reads a skill. */
-function AgentSkills({bot, selected, updates, actions, control}: {bot: string; selected: Skill[] | null; updates: string[];
-    actions: SkillActions; control: ReturnType<typeof useBusy>}) {
-  const [personal, setPersonal] = useState<PersonalSelection[]>([]), [personalFailed, setPersonalFailed] = useState(false);
+function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, personalFailed: suppliedPersonalFailed, updates, actions, control}: {
+    conversation: string; bot: string; selected: Skill[] | null; personal?: PersonalSelection[] | null; personalFailed: boolean;
+    updates: string[]; actions: SkillActions; control: ReturnType<typeof useBusy>}) {
+  const [fallbackPersonal, setFallbackPersonal] = useState<PersonalSelection[] | null>(null);
+  const [fallbackPersonalFailed, setFallbackPersonalFailed] = useState(false);
   // The Your skills section's last list: empty with the computer off, and this list reads no computer itself.
   const mine = useSyncExternalStore(subscribePersonalSkills, knownPersonalSkills) || [];
+  const personal = suppliedPersonal ?? fallbackPersonal ?? [];
+  const personalFailed = suppliedPersonalFailed || (suppliedPersonal === undefined && fallbackPersonalFailed);
+  const botRef = useRef(bot);
+  botRef.current = bot;
   const readPersonal = () => {
-    actions.personal?.list(bot).then(items => { setPersonal(Array.isArray(items) ? items : []); setPersonalFailed(false); })
-      .catch(() => { setPersonal([]); setPersonalFailed(true); });
+    const target = bot;
+    actions.personal?.list(target).then(items => {
+      if (botRef.current !== target) return;
+      setFallbackPersonal(Array.isArray(items) ? items : []);
+      setFallbackPersonalFailed(false);
+    }).catch(() => {
+      if (botRef.current !== target) return;
+      setFallbackPersonal([]);
+      setFallbackPersonalFailed(true);
+    });
   };
-  useEffect(readPersonal, [actions, bot]);
+  useEffect(() => {
+    setFallbackPersonal(null);
+    setFallbackPersonalFailed(false);
+  }, [bot]);
+  useEffect(() => {
+    if (!actions.personal || suppliedPersonal !== undefined || suppliedPersonalFailed) return;
+    readPersonal();
+  }, [actions, bot, suppliedPersonal, suppliedPersonalFailed]);
   const [query, setQuery] = useState(''), [view, setView] = useState<View>('on');
   const onOnly = view === 'on';
   const [catalog, setCatalog] = useState<CatalogRow[] | null>(null), [failed, setFailed] = useState(false);
+  const needCatalog = view === 'all' || view === 'platform' || !!query.trim();
   useEffect(() => {
+    if (!needCatalog) return;
     let current = true;
     const wait = setTimeout(() => {
       (actions.catalog ? actions.catalog(query) : Promise.resolve([])).then(rows => {
@@ -195,7 +237,7 @@ function AgentSkills({bot, selected, updates, actions, control}: {bot: string; s
       }).catch(() => { if (current) setFailed(true); });
     }, query ? 200 : 0);
     return () => { current = false; clearTimeout(wait); };
-  }, [actions, query]);
+  }, [actions, query, needCatalog]);
   const lowered = query.trim().toLowerCase();
   const outdated = updates.filter(name => (selected || []).some(skill => skill.name === name));
   const listed = (selected || []).filter(skill => !lowered || skill.name.toLowerCase().includes(lowered)
@@ -218,6 +260,13 @@ function AgentSkills({bot, selected, updates, actions, control}: {bot: string; s
   // The Platform filter keeps the rows that the list labels Platform, on or off.
   const rows = view === 'platform' ? every.filter(row => row.source === 'platform') : every;
   const [reading, setReading] = useState<{key: string; text: string | null; failed?: boolean} | null>(null);
+  useEffect(() => {
+    setQuery('');
+    setView('on');
+    setCatalog(null);
+    setFailed(false);
+    setReading(null);
+  }, [conversation, bot]);
   const read = (key: string, source: string, name: string) => {
     // With room for a pane, the skill opens beside the chat; a phone keeps the text in its row.
     if (skillBeside()) { setReading(null); openBeside({kind: 'skill', scope: source as SkillScope, name}); return; }
@@ -229,12 +278,12 @@ function AgentSkills({bot, selected, updates, actions, control}: {bot: string; s
   const toggle = (row: typeof rows[number]) => void control.run('switch:' + row.name, async () => {
     if (row.on) {
       await actions.removeFromBot(bot, row.name, row.source);
-      if (row.source === 'personal') readPersonal();
+      if (row.source === 'personal' && suppliedPersonal === undefined && !suppliedPersonalFailed) readPersonal();
       return `${row.name} is off for this agent.`;
     }
     if (row.source === 'personal') {
       const result = await actions.personal?.select(bot, row.name, row.description);
-      readPersonal();
+      if (suppliedPersonal === undefined && !suppliedPersonalFailed) readPersonal();
       return result?.refused || `${row.name} is on for this agent.`;
     }
     const result = await actions.addToBot?.(bot, row.name);
@@ -313,12 +362,15 @@ function AgentSkills({bot, selected, updates, actions, control}: {bot: string; s
 
 export function mountSkills(container: HTMLElement, actions: SkillActions) {
   const root = createRoot(container);
-  let state: State = {conversation: '', bot: '', botOwned: false, attached: null, selected: null, company: null, error: '', updates: [], assistant: false};
-  const render = () => root.render(<Skills key={state.conversation} state={state} actions={actions}/>);
+  let state: State = {conversation: '', bot: '', botOwned: false, attached: null, selected: null, company: null, personalBot: '', personal: null, personalFailed: false, error: '', updates: [], assistant: false};
+  const render = () => root.render(<Skills state={state} actions={actions}/>);
   render();
   return {
     update(conversation: string, attached: Skill[] | null, error = '') { state = {...state, conversation, attached, error}; render(); },
     bot(bot: string, owned: boolean, selected: Skill[] | null) { state = {...state, bot, botOwned: owned, selected}; render(); },
+    personal(bot: string, personal: PersonalSelection[] | null, personalFailed = false) {
+      state = {...state, personalBot: bot, personal, personalFailed}; render();
+    },
     company(skills: Skill[] | null) { state = {...state, company: skills}; render(); },
     changed() { render(); },
     assistant(assistant: boolean) { state = {...state, assistant}; render(); },

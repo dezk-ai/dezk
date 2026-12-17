@@ -102,7 +102,7 @@ async function resolveStartupStep(
     targetState.notice = DEAD_BOT_NOTICE;
   }
   if (targetState.notice && !state.stopped) failure(targetState.notice);
-  void ctx.ops.refreshBots();
+  if (!state.botsLoaded || !state.knownBots.length) void ctx.ops.refreshBots();
   return 'done';
 }
 
@@ -115,7 +115,9 @@ export async function startChatSession(ctx: ChatContext): Promise<void> {
     // retried left it empty (2026-09-25).
     const botsRead = ctx.ops.refreshBots();
     // ADR 0106: a remembered bot still opens its current server context.
-    await ctx.ops.refreshConversations();
+    // On a direct conversation deep link, don't block opening that conversation behind the full list read.
+    const recentRead = ctx.ops.refreshConversations();
+    if (!uuid(linkedConversation())) await recentRead;
     const targetState = await prepareStartupTarget(ctx, botsRead);
     // Enrollment is asynchronously published; retry only read/create,
     // never create a second user turn following an uncertain submit.

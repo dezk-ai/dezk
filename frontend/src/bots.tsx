@@ -58,6 +58,11 @@ function IconPicker({value, change, label, disabled}: {value: string; change: (i
 export type Colleague = {subject: string; name: string; handle: string};
 const COLLEAGUE_READ_MS = 60_000;
 let colleagueRead: Promise<Colleague[]> | null = null, colleagueReadAt = 0;
+if (typeof window !== 'undefined') {
+  const clearColleagues = () => { colleagueRead = null; colleagueReadAt = 0; };
+  window.addEventListener('platform-signed-out', clearColleagues);
+  window.addEventListener('pagehide', clearColleagues);
+}
 function loadColleagues(fresh = false) {
   if (fresh || Date.now() - colleagueReadAt > COLLEAGUE_READ_MS) colleagueRead = null;
   if (!colleagueRead) {

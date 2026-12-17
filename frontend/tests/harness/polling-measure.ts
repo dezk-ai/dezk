@@ -146,8 +146,9 @@ export async function measureCaller(page: Page, testInfo: TestInfo, bundle: stri
   await advance(); const hidden = await snapshot();
   if (label !== 'before' && caller !== 'relay') {
     expect(hidden.requests).toBe(hiddenStart.requests);
-    // Announcements retain their separate 500 ms display clock.
-    expect(hidden.timers).toBe(caller === 'announcements' ? 1 : 0);
+    // Announcements only run their 500 ms display clock while announcements are present
+    // (the historical `after` baseline kept it running when empty).
+    expect(hidden.timers).toBe(caller === 'announcements' && label === 'after' ? 1 : 0);
   }
   await page.evaluate(() => {const m = (window as any).measure; m.hidden = false; document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('focus'));});
   await page.clock.runFor(60); await settle(); const wake = await snapshot();

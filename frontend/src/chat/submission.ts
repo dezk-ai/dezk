@@ -67,6 +67,7 @@ export function createSubmissionController(ctx: ChatContext) {
 
   // Runs whose failed turn the page is closing: once each, never twice.
   const closing = new Set<string>();
+  const lastPreview = new Map<string, string>();
 
   async function stopRunning() {
     const owner = state.conversation;
@@ -135,7 +136,11 @@ export function createSubmissionController(ctx: ChatContext) {
         || withoutSilentMarker(last as ChatTurn, (last.chunks as string[]).join(''));
       const line = (said.trim() || (last.text as string) || '')
         .replace(/\*\*|^#+ |\n#+ /g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
-      if (line) { storage.remember('preview.' + state.currentBot, line); ctx.ops.renderRail(); }
+      if (line && lastPreview.get(state.currentBot) !== line) {
+        lastPreview.set(state.currentBot, line);
+        storage.remember('preview.' + state.currentBot, line);
+        ctx.ops.renderRail();
+      }
     }
   }
 

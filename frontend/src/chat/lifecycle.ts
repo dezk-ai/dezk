@@ -243,7 +243,7 @@ function bindVisibilityAndRecovery(ctx: ChatContext): number {
     // The Skills Hub opens in a separate browser. Read the bot's selection
     // when the person returns; the conversation itself need not change.
     if (state.currentBot && state.knownBots.some(item => item.id === state.currentBot && !item.shared)) {
-      void ctx.ops.refreshSelectedSkills(state.epoch, state.currentBot);
+      void ctx.ops.refreshSelectedSkills(state.epoch, state.currentBot, undefined, false, true);
     }
     void ctx.ops.reconcileVisibleTurn(true);
   };

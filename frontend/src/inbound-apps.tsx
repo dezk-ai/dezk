@@ -2,7 +2,7 @@
  * the signed-in member's own requests and shares, and the colleagues' members-only shares. */
 import {useEffect, useId, useRef, useState} from 'react';
 import {pageCsrf} from './client';
-import {CopyLink, ResumeAppButton, StopAppButton} from './app-pane';
+import {CopyLink, ResumeAppButton, shareApps, StopAppButton, useAppsSnapshot} from './app-pane';
 import {openBeside} from './pane-state';
 import type {PaneSpec} from './pane-spec';
 import {followedChanged, PagePane} from './page-preview';
@@ -140,7 +140,11 @@ export function SharedGallery({csrf, open, onOpen = openBeside}: {csrf: string; 
   const names = Object.fromEntries(bots.bots.map(bot => [bot.id, bot.name]));
   const accent = useAccents();
   const builtBy = (bot: string) => bot ? <span className="muted small app-bot">Built by {names[bot] || 'a removed agent'}</span> : null;
-  const [data, setData] = useState<Snapshot | null>(null);
+  const appsStore = useAppsSnapshot(open);
+  const [data, setData] = useState<Snapshot | null>(() => {
+    const s = appsStore.snapshot as Snapshot | null;
+    return s && Array.isArray(s.pending) ? s : null;
+  });
   const [pages, setPages] = useState<{pages: PublishedPage[]; company: Shared[]; snapshot: unknown} | null>(null);
   const [message, setMessage] = useState<{text: string; error: boolean} | null>(null);
   const [busy, setBusy] = useState('');
@@ -150,15 +154,18 @@ export function SharedGallery({csrf, open, onOpen = openBeside}: {csrf: string; 
   const [chosen, setChosen] = useState<Record<string, string>>({});
 
   useEffect(() => {
+    const s = appsStore.snapshot as Snapshot | null;
+    if (s === null) { setData(null); return; }
+    if (Array.isArray(s.pending)) setData(s);
+    else if (open) setMessage({text: 'Your apps could not be loaded.', error: true});
+  }, [appsStore.snapshot, open]);
+
+  useEffect(() => {
     if (!open) return;
     let live = true;
-    fetch(API, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
-      .then(response => response.ok ? response.json() : Promise.reject(response.status))
-      .then(value => {
-        if (!value || !Array.isArray(value.pending) || !Array.isArray(value.active) || !Array.isArray(value.stopped)) throw new Error('shape');
-        if (live) setData(value);
-      })
-      .catch(() => { if (live) setMessage({text: 'Your apps could not be loaded.', error: true}); });
+    void appsStore.refresh().then(ok => {
+      if (live && !ok) setMessage({text: 'Your apps could not be loaded.', error: true});
+    });
     fetch(PAGES_API, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
       .then(response => response.ok ? response.json() : Promise.reject(response.status))
       .then(value => {
@@ -177,7 +184,7 @@ export function SharedGallery({csrf, open, onOpen = openBeside}: {csrf: string; 
           headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
           body: JSON.stringify(value ? {id: item.id, visibility: value} : {id: item.id})});
         const result = await response.json();
-        if (result.snapshot && Array.isArray(result.snapshot.active)) setData(result.snapshot);
+        if (result.snapshot && Array.isArray(result.snapshot.active)) { shareApps(result.snapshot); setData(result.snapshot); }
         setMessage(result.error ? {text: result.error, error: true} : {text: result.notice, error: false});
       } else {
         const response = await fetch(`${PAGES_API}${item.id}/${action}`, {method: 'POST', credentials: 'same-origin', headers: {'X-CSRFToken': csrf}});
@@ -322,18 +329,61 @@ const openedKey = (request: string) => 'dezk.app-auto-open.' + request;
 function opened(request: string) { try { return sessionStorage.getItem(openedKey(request)) === '1'; } catch { return true; } }
 function remember(request: string) { try { sessionStorage.setItem(openedKey(request), '1'); } catch { /* opened once anyway */ } }
 
+const snapshotHasRequest = (s: Snapshot | null, request: string) => Boolean(
+  s && Array.isArray(s.pending) && (
+    s.pending.some(item => item.id === request)
+    || s.active.some(item => item.request === request)
+    || Boolean(s.paused?.some(item => item.request === request))
+    || s.stopped.some(item => item.request === request)
+  ),
+);
+
 export function AppApprovalCard({request, run = false}: {request: string; run?: boolean}) {
-  const [data, setData] = useState<Snapshot | null>(null);
+  const appsStore = useAppsSnapshot();
+  const [data, setData] = useState<Snapshot | null>(() => {
+    const s = appsStore.snapshot as Snapshot | null;
+    return snapshotHasRequest(s, request) ? s : null;
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [reach, setReach] = useState(run ? 'private' : 'company');
   const autoOpened = useRef(false);
+  const hasDataRef = useRef(data !== null);
+  hasDataRef.current = data !== null;
+  const settledRef = useRef(data !== null);
+  useEffect(() => {
+    const s = appsStore.snapshot as Snapshot | null;
+    if (s === null) { setData(null); return; }
+    if (Array.isArray(s.pending) && (settledRef.current || snapshotHasRequest(s, request))) {
+      setData(s);
+    }
+  }, [appsStore.snapshot, request]);
   useEffect(() => {
     let live = true;
-    const load = () => fetch(API, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
-      .then(response => response.ok ? response.json() : Promise.reject(response.status))
-      .then(value => { if (live && value && Array.isArray(value.pending)) setData(value); })
-      .catch(() => { if (live) setError('The app request could not be loaded.'); });
+    const initial = appsStore.snapshot as Snapshot | null;
+    const hasInitial = snapshotHasRequest(initial, request);
+    settledRef.current = hasInitial;
+    setData(hasInitial ? initial : null);
+    const load = async () => {
+      const coalesced = appsStore.isLoading();
+      let ok = await appsStore.refresh();
+      if (!live) return;
+      if (ok && coalesced) {
+        const snap = appsStore.currentSnapshot() as Snapshot | null;
+        if (!snapshotHasRequest(snap, request)) {
+          ok = await appsStore.refresh();
+          if (!live) return;
+        }
+      }
+      if (ok) {
+        settledRef.current = true;
+        const snap = appsStore.currentSnapshot() as Snapshot | null;
+        if (snap && Array.isArray(snap.pending)) setData(snap);
+        setError(prev => prev === 'The app request could not be loaded.' ? '' : prev);
+      } else if (!hasDataRef.current) {
+        setError('The app request could not be loaded.');
+      }
+    };
     void load();
     // A request shared, declined, or stopped elsewhere is reflected when the page is seen again.
     const visible = () => { if (document.visibilityState === 'visible') void load(); };
@@ -355,7 +405,7 @@ export function AppApprovalCard({request, run = false}: {request: string; run?: 
         headers: {'Content-Type': 'application/json', 'X-CSRFToken': pageCsrf()},
         body: JSON.stringify(action === 'approve' ? {id: request, visibility: reach} : {id: request})});
       const result = await response.json();
-      if (result.snapshot && Array.isArray(result.snapshot.pending)) setData(result.snapshot);
+      if (result.snapshot && Array.isArray(result.snapshot.pending)) { shareApps(result.snapshot); setData(result.snapshot); }
       if (result.error) setError(result.error);
       const started = run ? result.snapshot?.active?.find((item: Live) => item.request === request) : undefined;
       if (started) openBeside({kind: 'app', app: started.id});

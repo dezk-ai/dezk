@@ -186,8 +186,26 @@ function edited(form: HTMLFormElement, saved: WeakMap<HTMLFormElement, string>) 
   });
 }
 
-function Security({api,csrf,initialNotice,initialError,onReady,embedded=false}: {api: string; csrf: string;
-  initialNotice: string; initialError: string; onReady: () => void; embedded?: boolean}) {
+function Security({api,csrf,initialNotice,initialError,onReady,embedded=false,host}: {api: string; csrf: string;
+  initialNotice: string; initialError: string; onReady: () => void; embedded?: boolean; host?: HTMLElement}) {
+  const [activated, setActivated] = useState(() => !embedded || (
+    !document.getElementById('settings')?.hidden && !document.getElementById('settings-security-tab')?.hidden
+  ));
+  useEffect(() => {
+    if (!embedded || activated) return;
+    const check = () => {
+      const visible = !document.getElementById('settings')?.hidden && !document.getElementById('settings-security-tab')?.hidden;
+      if (visible) setActivated(true);
+    };
+    check();
+    const observer = new MutationObserver(check);
+    for (const el of [document.getElementById('settings'), document.getElementById('settings-security-tab'), host ?? null]) {
+      if (el) observer.observe(el, {attributes: true, attributeFilter: ['hidden']});
+    }
+    const onOpenCard = () => setActivated(true);
+    window.addEventListener('security-open-card', onOpenCard);
+    return () => { observer.disconnect(); window.removeEventListener('security-open-card', onOpenCard); };
+  }, [embedded, activated, host]);
   const [data,setData]=useState<Snapshot | null>(null);
   const [reviews,setReviews]=useState<Record<string, unknown>>({});
   const [securityPreview,setSecurityPreview]=useState<SecurityPreview | null>(null);
@@ -197,7 +215,9 @@ function Security({api,csrf,initialNotice,initialError,onReady,embedded=false}: 
   const [oneTime,setOneTime]=useState<OneTime | null>(null);
   const [preview,setPreview]=useState<SecurityProps['preview']>(null);
   const [loading,setLoading]=useState(false);
-  useEffect(()=>{let live=true; fetch(api,{credentials:'same-origin',cache:'no-store'}).then(async response=>{
+  useEffect(()=>{
+    if (!activated) return;
+    let live=true; fetch(api,{credentials:'same-origin',cache:'no-store'}).then(async response=>{
     if (response.redirected) {window.location.assign(response.url); return;}
     if (!response.ok) throw new Error('Security settings could not be loaded. Reload to use the standard page.');
     const snapshot=await response.json() as Snapshot;
@@ -211,7 +231,7 @@ function Security({api,csrf,initialNotice,initialError,onReady,embedded=false}: 
     }
     setData(snapshot); onReady();
   }).catch(cause=>{if(live)setError(String(cause.message||cause));});
-    return ()=>{live=false;};},[api,onReady,embedded]);
+    return ()=>{live=false;};},[api,onReady,embedded,activated]);
   const [section,setSection]=useState<SectionKey | null>(()=>linked(embedded).section);
   // The overview's Model access state; 'missing' when the server offers no ceiling here.
   const [ceiling,setCeiling]=useState<ModelCeiling | 'missing' | null>(null);
@@ -542,7 +562,7 @@ export function InboundAppsCard({data, loading, form, status, note}: SecurityPro
 /** The Admin drawer's Security tab: the same settings without the page chrome. */
 export function mountSecurity(target: HTMLElement, data: {api: string}, csrf: string) {
   const root=createRoot(target);
-  root.render(<Security api={data.api} csrf={csrf} initialNotice="" initialError="" onReady={()=>{}} embedded/>);
+  root.render(<Security api={data.api} csrf={csrf} initialNotice="" initialError="" onReady={()=>{}} embedded host={target}/>);
   return {clear: () => root.unmount()};
 }
 
