@@ -60,7 +60,8 @@ SILENT_RUN_NOTE_RE = re.compile(r'\n\n\[Host note for this scheduled run: .*?wha
 # marked by mistake, so it is delivered.
 SILENT_NOTE_CHARS = 200
 _SILENT_LINE = re.compile(r'[\s*_`"\'.]*\[\s*silent\s*\][\s*_`"\'.!]*', re.IGNORECASE)
-_SILENT_WORD = re.compile(r'[\s*_`"\'.]*(?:silent|no[_ ]reply)[\s*_`"\'.!]*', re.IGNORECASE)
+# Without its brackets only the capital token counts: "No reply." can be the result of a routine.
+_SILENT_WORD = re.compile(r'[\s*_`"\'.]*(?:SILENT|NO_REPLY)[\s*_`"\'.!]*')
 
 
 def silent_run(answer):

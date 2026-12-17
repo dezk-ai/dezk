@@ -999,13 +999,16 @@ test('reset context stays with the same bot and open tabs follow remote resets',
     if (action === 'create') {creates.push(body); current = newConversation; result = newConversation;}
     if (action === 'conversation_bot') result = {bot, bot_version: bot, name: 'Assistant'};
     if (action === 'bots') result = [{id: bot, name: 'Assistant', default: true}];
-    if (action === 'history_page') result = {turns: body.conversation === oldConversation ? [turn(1)] : [], next_before: null};
+    if (action === 'history_page') result = {turns: body.conversation === oldConversation
+      ? [turn(1), {...turn(2), origin: 'schedule', outcome: 'failed', chunks: ['[SILENT]']}] : [], next_before: null};
     if (action === 'schedules') result = [];
     if (action === 'stream_page') return route.fulfill({status: body.conversation === current ? 503 : 404});
     await route.fulfill({json: result});
   });
   await page.addScriptTag({content: harness('chat.js')});
   await expect(page.getByText('Question 1', {exact: true})).toBeVisible();
+  // ADR 0313 amendment: the agent list's preview never shows the marker of a routine run that failed for its silence.
+  await expect.poll(() => page.evaluate(id => localStorage.getItem('ap.preview.' + id), bot)).toBe('Question 2');
   // A draft's files stay with the conversation they were attached in.
   await page.locator('#chat-form input[type=file]').setInputFiles({name: 'quote.md', mimeType: 'text/markdown', buffer: Buffer.from('quote')});
   await expect(page.getByLabel('Attached files')).toContainText('quote.md');
@@ -4602,10 +4605,12 @@ test('a routine is called by its name everywhere it is identified, as text (issu
       {message: '00000000-0000-4000-8000-000000000007', text: 'What ends a run quietly?', outcome: 'completed', chunks: ['[SILENT]']},
       {...run, message: '00000000-0000-4000-8000-000000000008', state: 'admitted', outcome: 'incomplete', chunks: ['Checked it. ', '[SIL']},
       {...run, message: '00000000-0000-4000-8000-000000000009', outcome: 'failed', chunks: ['[SILENT]'],
-        failure: {code: 'action-not-completed', message: 'The requested action was not completed.'}}], false);
+        failure: {code: 'action-not-completed', message: 'The requested action was not completed.'}},
+      {...run, message: '00000000-0000-4000-8000-000000000010', outcome: 'unverified', chunks: ['The page explains [SILENT] here.']}], false);
   });
   const quiet = page.locator('article.chat-turn');
-  await expect(quiet).toHaveCount(4);
+  await expect(quiet).toHaveCount(5);
+  await expect(quiet.nth(4)).toContainText('The page explains [SILENT] here.');
   await expect(quiet.nth(3)).toContainText('The requested action was not completed.');
   await expect(quiet.nth(3)).not.toContainText('SILENT');
   await expect(quiet.nth(0).locator('.chat-silent-run')).toHaveText('Nothing to report.');

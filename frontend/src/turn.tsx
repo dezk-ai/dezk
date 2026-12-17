@@ -1,6 +1,7 @@
 import {Fragment, memo, useEffect, useMemo, useRef, useState} from 'react';
 import {useSimpleMode} from './interface-mode';
 import {ListenButton, isSilentIgnoreReply, replyText} from './read-aloud';
+import {withoutSilentMarker} from './silent-run';
 import {CitationWarnings, SourceRecord, sourceId, sourceLabel, sourceNames, webHost, type CitationDetails} from './citation-evidence';
 import {openCitation, registerSources, type SourceDetail} from './source-card';
 import {CONTINUE_TEXT, messageText, plural} from './text';
@@ -371,8 +372,6 @@ function platformLoaded(actions: TurnAction[]) {
 export function StepTable({steps, current = -1, foot}: {steps: StepRecord[]; current?: number; foot?: ReactNode}) {
   return <ToolResultList steps={steps} active={current >= 0} foot={foot}/>;
 }
-/* A running routine's answer without the marker for nothing to report, or the start of one at its end. */
-const withoutSilentMarker = (text: string) => text.replace(/\[SILENT\]/gi, '').replace(/\[(?:S(?:I(?:L(?:E(?:NT?)?)?)?)?)?$/i, '');
 export function running(turn: ChatTurn) {
   return ['queued', 'admitted'].includes(turn.state || '') && turn.outcome === 'incomplete';
 }
@@ -498,7 +497,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   // ADR 0313 amendment: the host marks a run that had nothing to report. Until then its marker can stream in, also
   // after working text, and a run that failed for its silence keeps it, so neither shows it.
   const silentRun = !!turn.silent;
-  const shownAnswer = turn.origin === 'schedule' && turn.outcome !== 'completed' ? withoutSilentMarker(answerText) : answerText;
+  const shownAnswer = withoutSilentMarker(turn, answerText);
   // ADR 0305: the reply's text for Listen; the chat view follows completions for Auto-read (followTurns).
   const spoken = uuid(turn.message) && !ignoredChatter && !silentRun ? replyText(turn) : '';
   const actionRows = turn.actions && <StepTable steps={turn.actions} current={active ? turn.actions.length - 1 : -1}

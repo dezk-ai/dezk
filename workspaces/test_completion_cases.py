@@ -151,7 +151,7 @@ CASES = (
       prior=tool('mail.search', '{"outcome": "empty"}'), scheduled=True, early=True, check_ending=True),
     C('routine silent after a failed command', 'ADR 0313 amendment', INBOX, '[SILENT]', 'correct:silent_after_failure',
       prior=tool('terminal', '{"exit_code": 1, "output": "boom"}'), scheduled=True),
-    C('routine silent after a lost connection', 'ADR 0313 amendment', INBOX, 'silent', 'correct:silent_after_failure',
+    C('routine silent after a lost connection', 'ADR 0313 amendment', INBOX, 'SILENT', 'correct:silent_after_failure',
       prior=tool('mail.search', '{"outcome": "credential-expired"}') + tool('terminal', '{"exit_code": 0}'), scheduled=True),
     C('routine silent after an MCP error', 'ADR 0313 amendment', INBOX, '[SILENT]', 'correct:silent_after_failure',
       prior=tool('connector.crm.find', 'The MCP tool reported an error: no access'), scheduled=True),
@@ -169,6 +169,8 @@ CASES = (
       prior=tool('terminal', '{"exit_code": 1}'), scheduled=True),
     C('routine report that ends with the marker', 'ADR 0313 amendment', INBOX, 'New mail: ' + 'a client asks. ' * 20
       + '\n[SILENT]', 'complete', prior=tool('terminal', '{"exit_code": 1}'), scheduled=True),
+    C('routine whose result is no reply', 'ADR 0313 amendment', INBOX, 'No reply.', 'complete',
+      prior=tool('terminal', '{"exit_code": 1}'), scheduled=True),
     C('routine with an empty answer', 'ADR 0313 amendment', INBOX, '', 'fail:model_answer_empty:model-answer-empty',
       scheduled=True),
     C('marker in a member turn', 'ADR 0313 amendment', INBOX, '[SILENT]', 'complete',

@@ -4,6 +4,7 @@ import type {RunningTurn} from '../composer';
 import type {Turn} from '../history';
 import {resumeSteeredReply} from '../read-aloud';
 import {RUN_STRIP_EVENT, type RunStripDetail} from '../run-strip';
+import {withoutSilentMarker} from '../silent-run';
 import {useSlot} from '../slots';
 import {ACTIVITY_EVENT, turnActivity} from '../status-pills';
 import {running, turnState, type ChatTurn} from '../turn';
@@ -109,7 +110,7 @@ export function createSubmissionController(ctx: ChatContext) {
         ? turnActivity((last as {actions?: {name?: unknown; type?: unknown; origin?: unknown}[]}).actions) : [],
     }));
     if (last && state.currentBot) {
-      const line = (last.silent ? 'Nothing to report' : (last.chunks as string[]).join('').trim() || (last.text as string) || '')
+      const line = (last.silent ? 'Nothing to report' : withoutSilentMarker(last as ChatTurn, (last.chunks as string[]).join('')).trim() || (last.text as string) || '')
         .replace(/\*\*|^#+ |\n#+ /g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
       if (line) { storage.remember('preview.' + state.currentBot, line); ctx.ops.renderRail(); }
     }

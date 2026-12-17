@@ -64,6 +64,7 @@ A routine whose task asks for a message at each run still gets one, because the 
 
 `silent_run` (`workspaces/connector_completion.py`) reads the marker.
 The marker alone, on its own first or last line, or before a note counts.
+Without its brackets, only the capital word `SILENT` or `NO_REPLY` as the whole answer counts, because "No reply." can be a result.
 The other text can have at most 200 characters.
 A longer answer is a report, and the host delivers it as written; pinned Hermes drops it.
 The marker in the middle of a sentence is content.
