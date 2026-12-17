@@ -7766,6 +7766,47 @@ test('a model service error offers Retry and one Details with its support code',
   await page.getByLabel('Any extra note?').fill('Keep it brief');
   await sendAnswers.click();
   await expect.poll(() => page.evaluate(() => (window as any).sent)).toEqual(['1. Slack, Jira\n2. Keep it brief', undefined]);
+  // Multiple free-text questions render an interactive mini-form with placeholders and hide duplicate Markdown.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.sent = [];
+    w.view.update('one', [{
+      ...w.turns[0], message: '00000000-0000-4000-8000-000000000005', cursor: 5, outcome: 'completed', state: 'completed',
+      chunks: ['I need two details.\n\n1. What is the project name?\n\n2. When is the deadline?'],
+      clarification: [
+        {question: 'What is the project name?', choices: [], multi_select: false, placeholder: 'e.g. Q1 Launch'},
+        {question: 'When is the deadline?', choices: [], multi_select: false, placeholder: 'e.g. Friday'},
+      ],
+    }], false);
+  });
+  await expect(page.locator('.clarify-card')).toHaveCount(1);
+  await expect(page.locator('.chat-answer')).toHaveText('I need two details.');
+  await expect(page.getByLabel('What is the project name?')).toHaveAttribute('placeholder', 'e.g. Q1 Launch');
+  await expect(page.getByLabel('When is the deadline?')).toHaveAttribute('placeholder', 'e.g. Friday');
+  await page.getByLabel('What is the project name?').fill('Launch');
+  await page.getByLabel('When is the deadline?').fill('Friday');
+  await page.getByRole('button', {name: 'Send answers'}).click();
+  await expect.poll(() => page.evaluate(() => (window as any).sent)).toEqual(['1. Launch\n2. Friday', undefined]);
+  // Single free-text question with a placeholder renders the card, while a bare single free-text question does not.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.view.update('one', [{
+      ...w.turns[0], message: '00000000-0000-4000-8000-000000000006', cursor: 6, outcome: 'completed', state: 'completed',
+      chunks: ['When is the deadline?'],
+      clarification: [{question: 'When is the deadline?', choices: [], multi_select: false, placeholder: 'e.g. Friday'}],
+    }], false);
+  });
+  await expect(page.locator('.clarify-card')).toHaveCount(1);
+  await expect(page.getByLabel('When is the deadline?')).toHaveAttribute('placeholder', 'e.g. Friday');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.view.update('one', [{
+      ...w.turns[0], message: '00000000-0000-4000-8000-000000000007', cursor: 7, outcome: 'completed', state: 'completed',
+      chunks: ['Can you share more context?'],
+      clarification: [{question: 'Can you share more context?', choices: [], multi_select: false}],
+    }], false);
+  });
+  await expect(page.locator('.clarify-card')).toHaveCount(0);
   // Historical clarifying turn renders static Markdown only once a follow-up turn exists.
   await page.evaluate(() => {
     const w = window as any;

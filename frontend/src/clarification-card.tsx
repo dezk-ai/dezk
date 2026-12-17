@@ -4,6 +4,7 @@ export type ClarificationQuestion = {
   question: string;
   choices: string[];
   multi_select: boolean;
+  placeholder?: string;
 };
 
 type AnswerDraft = {
@@ -15,12 +16,17 @@ type AnswerDraft = {
 const REPLY_ONE = 'Reply with one choice, or type another answer.';
 const REPLY_MANY = 'Reply with one or more choices, or type another answer.';
 
-export function hasClarificationChoices(value: unknown): value is ClarificationQuestion[] {
-  return Array.isArray(value) && value.some(
-    item => !!item && typeof item === 'object'
-      && typeof (item as ClarificationQuestion).question === 'string'
-      && Array.isArray((item as ClarificationQuestion).choices)
-      && (item as ClarificationQuestion).choices.length > 0,
+function isClarificationQuestion(item: unknown): item is ClarificationQuestion {
+  return !!item && typeof item === 'object'
+    && typeof (item as ClarificationQuestion).question === 'string'
+    && Array.isArray((item as ClarificationQuestion).choices);
+}
+
+export function hasClarificationCard(value: unknown): value is ClarificationQuestion[] {
+  return Array.isArray(value) && value.length > 0 && value.every(isClarificationQuestion) && (
+    value.length >= 2
+    || value.some(item => item.choices.length > 0
+      || (typeof item.placeholder === 'string' && item.placeholder.trim().length > 0))
   );
 }
 
@@ -215,7 +221,7 @@ export function ClarificationCard({
                 <input
                   type="text"
                   className="clarify-text-input"
-                  placeholder="Type your answer…"
+                  placeholder={item.placeholder || 'Type your answer…'}
                   aria-label={item.question}
                   value={draft.otherText}
                   disabled={locked}

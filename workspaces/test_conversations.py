@@ -1983,6 +1983,22 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         self.store.finish(self.subject, self.conversation, chosen, 'completed', clarification=True)
         rows = [row for row in self.store.alert_rows(start)['rows'] if row['outcome'] == 'clarification']
         self.assertEqual([row['text'] for row in rows], ['Phase 4 found no new posts. How do you want to go on?'])
+        # Multi-question and mixed clarifications drop all choice bullets and reply hints.
+        for payload, expected in (
+                ({'questions': [
+                    {'question': 'Where should I post?', 'choices': ['Slack', 'Email'], 'multi_select': True},
+                    {'question': 'Which environment?', 'choices': ['Staging', 'Prod']}]},
+                 '1. Where should I post? 2. Which environment?'),
+                ({'questions': [
+                    {'question': 'Which environment?', 'choices': ['Staging', 'Prod']},
+                    {'question': 'When is the deadline?', 'placeholder': 'e.g. Friday'}]},
+                 '1. Which environment? 2. When is the deadline?')):
+            start = self.store.alert_rows(None)['latest']
+            turn = self.submit('confirm rollout')
+            self.store.append(self.subject, self.conversation, turn, 0, render_clarification(payload))
+            self.store.finish(self.subject, self.conversation, turn, 'completed', clarification=True)
+            rows = [row for row in self.store.alert_rows(start)['rows'] if row['outcome'] == 'clarification']
+            self.assertEqual([row['text'] for row in rows], [expected])
 
     def test_a_bot_alert_is_once_per_message_and_suppresses_its_finished_alert(self):
         start = self.store.alert_rows(None)['latest']

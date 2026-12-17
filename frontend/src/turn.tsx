@@ -6,7 +6,7 @@ import {openCitation, registerSources, type SourceDetail} from './source-card';
 import {CONTINUE_TEXT, messageText, plural} from './text';
 import {AppApprovalCard} from './inbound-apps';
 import {InstructionProposalCard, type ProposalActions} from './bot-proposals';
-import {ClarificationCard, clarificationProse, hasClarificationChoices, type ClarificationQuestion} from './clarification-card';
+import {ClarificationCard, clarificationProse, hasClarificationCard, type ClarificationQuestion} from './clarification-card';
 import {SkillDraftCard, type SkillDraftActions} from './skill-draft';
 import {FileCard, sizeLabel, type ShownFile} from './file-preview';
 import {PAGE} from './page-preview';
@@ -488,7 +488,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   // Text the bot wrote before the host asked it to use its tools is kept apart.
   const setAside = !active && turn.set_aside && turn.set_aside < turn.chunks.length ? turn.set_aside : 0;
   const rawAnswer = turn.chunks.slice(setAside).join('');
-  const showClarificationCard = isLast && !active && turn.outcome === 'completed' && hasClarificationChoices(turn.clarification);
+  const showClarificationCard = isLast && !active && turn.outcome === 'completed' && hasClarificationCard(turn.clarification);
   const answerText = showClarificationCard ? clarificationProse(rawAnswer, turn.clarification!) : rawAnswer;
   const ignoredChatter = isSilentIgnoreReply(rawAnswer);
   // ADR 0305: the reply's text for Listen; the chat view follows completions for Auto-read (followTurns).

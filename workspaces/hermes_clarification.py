@@ -6,6 +6,7 @@ from .errors import ProviderDenied
 MAX_QUESTIONS = 5
 MAX_CHOICES = 6
 MAX_CHOICE_BYTES = 256
+MAX_PLACEHOLDER_BYTES = 128
 MAX_RENDERED_BYTES = 8 * 1024
 REPLY_ONE = 'Reply with one choice, or type another answer.'
 REPLY_MANY = 'Reply with one or more choices, or type another answer.'
@@ -51,6 +52,12 @@ def _render_questions(questions):
     return result
 
 
+def _placeholder(value):
+    if isinstance(value, str) and _text(value, MAX_PLACEHOLDER_BYTES):
+        return value.strip()
+    return None
+
+
 def normalize_clarification(arguments):
     """Validate tool arguments and return the closed list of normalized question dicts."""
     if type(arguments) is not dict:
@@ -69,11 +76,15 @@ def normalize_clarification(arguments):
         if type(item) is not dict or not _text(item.get('question'), MAX_RENDERED_BYTES):
             raise ProviderDenied('Invalid clarification request.')
         choices = [] if item.get('choices') is None else (_choices(item['choices']) or [])
-        normalized.append({
+        placeholder = None if choices else _placeholder(item.get('placeholder'))
+        entry = {
             'question': item['question'].strip(),
             'choices': choices,
             'multi_select': bool(item.get('multi_select')) and bool(choices),
-        })
+        }
+        if placeholder is not None:
+            entry['placeholder'] = placeholder
+        normalized.append(entry)
     _render_questions(normalized)
     return normalized
 
@@ -83,8 +94,10 @@ def validate_clarification_questions(value):
     if type(value) is not list or not 1 <= len(value) <= MAX_QUESTIONS:
         raise ProviderDenied('Invalid clarification request.')
     validated = []
+    required = {'question', 'choices', 'multi_select'}
+    allowed = required | {'placeholder'}
     for item in value:
-        if type(item) is not dict or set(item) != {'question', 'choices', 'multi_select'}:
+        if type(item) is not dict or not (required <= set(item) <= allowed):
             raise ProviderDenied('Invalid clarification request.')
         if not _text(item['question'], MAX_RENDERED_BYTES):
             raise ProviderDenied('Invalid clarification request.')
@@ -94,11 +107,16 @@ def validate_clarification_questions(value):
             raise ProviderDenied('Invalid clarification request.')
         if type(item['multi_select']) is not bool or (item['multi_select'] and not choices):
             raise ProviderDenied('Invalid clarification request.')
-        validated.append({
+        entry = {
             'question': item['question'].strip(),
             'choices': [choice.strip() for choice in choices],
             'multi_select': item['multi_select'],
-        })
+        }
+        if 'placeholder' in item:
+            if choices or not _text(item['placeholder'], MAX_PLACEHOLDER_BYTES):
+                raise ProviderDenied('Invalid clarification request.')
+            entry['placeholder'] = item['placeholder'].strip()
+        validated.append(entry)
     _render_questions(validated)
     return validated
 

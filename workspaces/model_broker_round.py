@@ -358,12 +358,14 @@ class _RespondV2Round:
                 'reserve rounds for actual work and the final answer.')
         if any(tool['function']['name'] == 'clarify' for tool in declared):
             instructions += (
-                '\n\nWhen missing information prevents the requested work or you are asking '
-                'multiple-choice questions, call clarify once with the necessary questions and '
-                'short choices (and multi_select when more than one option applies) instead of '
-                'writing bulleted options in plain text. Prefer deciding low-stakes details '
-                'yourself. A clarify call ends this turn; do not combine it with another tool '
-                'call or claim that the requested work was completed.')
+                '\n\nWhen missing information prevents the requested work, or whenever you ask '
+                'the user to choose among options (including A/B or Yes/No confirmations) or '
+                'answer two or more structured questions, call clarify once instead of writing '
+                'options or numbered questions in plain text. Include short choices (with '
+                'multi_select when more than one applies) or a brief placeholder for free-text '
+                'questions. Prefer deciding low-stakes details yourself. A clarify call ends '
+                'this turn; do not combine it with another tool call or claim that the '
+                'requested work was completed.')
         self.correction_used = not broker.ledger.correction_available(self.grant, self.round_number)
         # A prompt-cached turn keeps the system prefix byte-identical across
         # rounds; the round number moves to a notice after the newest result
