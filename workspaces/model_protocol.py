@@ -47,8 +47,9 @@ MAX_DESCRIPTION_BYTES = 2048
 # within MAX_TOOLS, so the merged table is bounded at both sides' limit here
 # and by MAX_TOOL_BYTES. (24 until the bounded skill tools, ADR 0088, took the
 # guest-tools profile to twelve local declarations, 2026-09-22.)
-# ADR 0243 section 8: a full administrator's assistant bot declares 40 tools.
-MAX_DECLARED_TOOLS = 3 * MAX_TOOLS
+# ADR 0243 section 8: a full administrator's assistant bot with extensions declares 49 tools;
+# MAX_TOOL_BYTES (32 KiB) continues to bound the serialized catalog size.
+MAX_DECLARED_TOOLS = 4 * MAX_TOOLS
 # A connector with every discovered tool on; Hermes registers each one.
 MAX_PROXY_MCP_STUBS = 256
 # The host's own catalog, which is not the table a round declares. Under the
