@@ -200,8 +200,8 @@ RULES = (
          correctable=True, follow_through=False, rooms=True,
          detect=lambda f: f.scheduled and f.failed_step == 'open' and silent_run(f.answer)),
     # A later call of the same tool worked, which can be a corrected retry or unrelated work. Only the model can
-    # tell, so it is asked once, and its second silent answer settles the step (``failed_step``). A run that cannot
-    # be asked any more fails, so the member sees it.
+    # tell, so it is asked once, and its second silent answer settles the steps before the question (``failed_step``).
+    # When no round or correction remains to ask, the turn fails so the member sees the failed step.
     Rule('silent_after_retry', NOT_COMPLETED, 'follow_through',
          correctable=True, follow_through=False, rooms=True,
          detect=lambda f: f.scheduled and f.failed_step == 'retried' and silent_run(f.answer)),

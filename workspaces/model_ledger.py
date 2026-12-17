@@ -324,8 +324,8 @@ def failed_step(records, asked=0):
     ``open``: it reported a problem, or the latest result of one of its tools failed. ``retried``: a later call of
     the same tool worked, but with other arguments, so the host cannot tell a corrected retry from unrelated work.
     Empty: no step failed, or the same call worked later. ``asked`` is the round that last asked the model about a
-    retried step; its second silent answer settles the failures up to that round and no later one. It reads host-known result shapes only, so a failure
-    that a tool describes in free text is not seen."""
+    retried step; its second silent answer settles the failures up to that round and no later one.
+    It reads host-known result shapes only, so a failure that a tool describes in free text is not seen."""
     from .conversation_validators import connector_health_outcomes
     from .routine_problem_tools import TOOL_NAME
     refused = connector_health_outcomes() - {'read', 'empty'}

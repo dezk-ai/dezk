@@ -333,6 +333,19 @@ def _require_web_search_selection(factory, config, *, initialize):
     return selection
 
 
+def _wrap_web_search_transports(transports):
+    """Wrap direct search transports when an extension gives a transport wrapper; open mode returns unchanged."""
+    from .edition import EditionRefused
+    from .extensions import provided
+    part = provided('managed_search_transports')
+    if part is None:
+        return transports
+    wrapper = getattr(part, 'wrap_web_search_transports', None)
+    if not callable(wrapper):
+        raise EditionRefused('The search transport extension part is malformed.')
+    return wrapper(transports)
+
+
 def build_web_search_service(config, *, initialize=False, transport=None, recovery=None, writes=None,
                              bookkeeping_factory=None):
     """ADR 0080: the web search service from closed host configuration.
@@ -376,6 +389,7 @@ def build_web_search_service(config, *, initialize=False, transport=None, recove
                          'parallel': ParallelTransport(None)}
             if config.get('searxng') is not None:
                 transport['searxng'] = SearXNGTransport(config['searxng'])
+            transport = _wrap_web_search_transports(transport)
         except ValueError as exc:
             raise ProviderDenied('Invalid web search transport configuration.') from exc
     from .connector_endpoint_registry import registry_client
