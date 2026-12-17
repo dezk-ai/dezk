@@ -432,18 +432,20 @@ class VoiceController {
     }, 100);
   }
 
-  private runLocalVoiceCommand(transcript: string): boolean {
+  private runLocalVoiceCommand(transcript: string, fromBarge = false): boolean {
     const turnRunning = Boolean(this.host?.turnRunning);
     const mode = getVoiceSnapshot().mode;
     const command = matchVoiceCommand(transcript, {
       turnRunning,
+      reading: fromBarge || Boolean(this.host?.voiceSpeaking),
+      inVoiceMode: mode === 'handsfree',
       wakePhrase: wakePhrase(),
       canReturnStandby: mode === 'handsfree' && !turnRunning && shouldReturnToWakeStandby(),
     });
     if (!command) return false;
     this.stopWaiting();
     if (command === 'return-standby') {
-      stopReading(false);
+      stopReading(false, true);
       returnToWakeStandby();
       setUiPhase({phase: 'idle'});
       return true;
@@ -477,6 +479,7 @@ class VoiceController {
       return true;
     }
     if (command === 'cancel-turn') {
+      stopReading(false, true);
       if (this.host?.turnRunning) {
         this.host.onInterrupt?.();
         setUiPhase({phase: 'notice', error: false, text: 'Stopped the running turn.'});
@@ -547,7 +550,7 @@ class VoiceController {
         return;
       }
       this.lastClipFloor = 0;
-      if (handsFreeCapture && this.runLocalVoiceCommand(transcript)) { this.reconcile(); return; }
+      if (handsFreeCapture && this.runLocalVoiceCommand(transcript, fromBarge)) { this.reconcile(); return; }
       if (fromBarge && isVoiceBackchannel(transcript)) {
         if (auto && snap.mode === 'handsfree' && !this.host?.turnRunning) this.armed = true;
         setUiPhase({phase: 'idle'});
@@ -605,6 +608,7 @@ class VoiceController {
       const ui = getVoiceSnapshot().ui;
       if (ui.phase === 'opening') {
         const wasPtt = ui.source === 'ptt';
+        this.pressSeq++;
         setUiPhase({phase: 'idle'});
         if (wasPtt) holdReading(false, false, resume);
       }

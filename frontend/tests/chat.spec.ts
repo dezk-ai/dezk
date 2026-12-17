@@ -2802,7 +2802,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const worker = (window as any).vadWorker;
     for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
   });
-  await expect(status).toContainText('Listening · pause when you are done');
+  await expect(status).toContainText('Listening…');
   const cancelsBeforeStopRead = await page.evaluate(() => (window as any).cancels);
   answers.push({status: 200, body: {text: 'Stop.'}});
   await page.clock.runFor(2200);
