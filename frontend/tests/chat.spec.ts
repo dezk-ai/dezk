@@ -4437,6 +4437,8 @@ test('a routine says its runs have not started because its computer did not star
   await expect(problems.nth(1)).toContainText('Last run reported a problem (reported issue)');
   await expect(problems.nth(1)).not.toContainText('raw-untrusted-string');
   await expect(page.locator('.routine-quiet')).toHaveText(['The last run completed with nothing to report.']);
+  // The note takes the full row, as the other notes do, and not the narrow icon column.
+  await expect(page.locator('.routine-quiet')).toHaveCSS('grid-column-end', '-1');
   await expect(page.locator('#chat-schedule-list')).toContainText('Next run:');
 });
 
