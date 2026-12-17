@@ -139,7 +139,9 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
     return authorization.current;
   }
   useEffect(() => {
-    const visibleTargets = open ? events : popup ? [popup] : [];
+    const visibleTargets = open || kinds.length > 0
+      ? events
+      : events.filter(item => !item.read || item.event === popup?.event);
     for (const conversation of new Set(visibleTargets.map(item => item.conversation).filter((id): id is string =>
       typeof id === 'string' && UUID.test(id)))) {
       if (bots[conversation] || resolving.current.has(conversation)) continue;
@@ -164,7 +166,7 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
         finally { if (gen === sessionGen.current) resolving.current.delete(conversation); }
       })();
     }
-  }, [open,popup,events,bots,csrf]);
+  }, [open,popup,events,bots,csrf,kinds.length]);
 
   async function page(before?:number) {
     const url = new URL('/api/alerts/history',location.href);

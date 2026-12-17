@@ -63,8 +63,10 @@ const PICKER_FRESH_MS = 15_000;
 const currentBot = store<string | null>(null);
 const pickers = store<Record<string, ModelPicker>>({});
 const loadedAt = new Map<string, number>();
+let pickersGen = 0;
 
 function clearPickers() {
+  pickersGen++;
   loadedAt.clear();
   pickers.set({});
 }
@@ -88,12 +90,13 @@ async function load(bot: string, live: () => boolean) {
   if (!live()) return;
   // A confirmed choice publishes a new object. A read from before that choice is obsolete.
   const previous = pickers.get()[bot];
+  const gen = pickersGen;
   try {
     const response = await fetch(API + '?bot=' + encodeURIComponent(bot), {credentials: 'same-origin',
       headers: {Accept: 'application/json'}, signal: AbortSignal.timeout(15000)});
     if (!response.ok || response.redirected) return;
     const answer = await response.json();
-    if (live() && pickers.get()[bot] === previous && Array.isArray(answer?.choices) && answer.bot === bot) {
+    if (live() && gen === pickersGen && pickers.get()[bot] === previous && Array.isArray(answer?.choices) && answer.bot === bot) {
       loadedAt.set(bot, Date.now());
       publish(answer);
     }
