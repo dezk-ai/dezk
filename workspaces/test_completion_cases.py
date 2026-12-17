@@ -13,7 +13,7 @@ from unittest import TestCase
 from .completion_policy import RULES, Facts, _holding, decide
 from .model_broker import without_context_preload
 from .model_follow_through import RepeatedProse
-from .model_ledger import unresolved_failure
+from .model_ledger import failed_step
 from .routine_problem_tools import TOOL_NAME as ROUTINE_PROBLEM
 
 # The fixed case set (formerly workspaces/completion_cases.py). Each case states the facts the
@@ -75,6 +75,10 @@ def tool(name, content='ok', *, call_id=None, origin='host-observed', arguments=
     call_id = call_id or 'call-' + name
     return (wrap({'type': 'tool_call', 'id': call_id, 'name': name, 'arguments': arguments or {}}),
             wrap({'type': 'tool_result', 'tool_call_id': call_id, 'name': name, 'content': content}, origin))
+
+
+EXPORT_FAILED = tool('terminal', '{"exit_code": 1}', call_id='a', arguments={'command': 'export'})
+LISTED = tool('terminal', '{"exit_code": 0}', call_id='b', arguments={'command': 'ls'})
 
 
 def terminal(exit_code, output, origin='guest-declared'):
@@ -157,8 +161,17 @@ CASES = (
       prior=tool('connector.crm.find', 'The MCP tool reported an error: no access'), scheduled=True),
     C('routine silent after its problem report', 'ADR 0313 amendment', INBOX, '[SILENT] No change.',
       'correct:silent_after_failure', prior=tool(ROUTINE_PROBLEM, '{"reported": true}'), scheduled=True),
-    C('routine silent after a retry that worked', 'ADR 0313 amendment', INBOX, '[SILENT]', 'complete',
-      prior=tool('terminal', '{"exit_code": 1}', call_id='a') + tool('terminal', '{"exit_code": 0}', call_id='b'), scheduled=True),
+    C('routine silent after the same call worked', 'ADR 0313 amendment', INBOX, '[SILENT]', 'complete',
+      prior=EXPORT_FAILED + tool('terminal', '{"exit_code": 0}', call_id='b', arguments={'command': 'export'}),
+      scheduled=True),
+    # The host cannot tell a corrected retry from unrelated work, so the model decides once.
+    C('routine silent after another command worked', 'ADR 0313 amendment', INBOX, '[SILENT]',
+      'correct:silent_after_retry', prior=EXPORT_FAILED + LISTED, scheduled=True),
+    C('routine confirms that the retry was enough', 'ADR 0313 amendment', INBOX, '[SILENT]', 'complete',
+      prior=EXPORT_FAILED + LISTED, scheduled=True, corrected=frozenset({'silent_after_retry'}),
+      correction_available=False),
+    C('routine silent when the last command failed', 'ADR 0313 amendment', INBOX, '[SILENT]',
+      'correct:silent_after_failure', prior=LISTED + EXPORT_FAILED, scheduled=True),
     C('routine silent again after the correction', 'ADR 0313 amendment', INBOX, '[SILENT]',
       'fail:silent_after_failure:action-not-completed', prior=tool('terminal', '{"exit_code": 1}'), scheduled=True,
       corrected=frozenset({'silent_after_failure'})),
@@ -244,7 +257,7 @@ def case_facts(case):
         correction_available=case.correction_available, final_round=case.final_round, paced=case.paced,
         early=case.early, check_ending=case.check_ending, corrected=case.corrected, repeats_spent=case.repeats_spent,
         tools_closed=case.tools_closed, agent_reply=case.agent_reply, scheduled=case.scheduled,
-        unresolved_failure=unresolved_failure(without_context_preload(list(case.prior))))
+        failed_step=failed_step(without_context_preload(list(case.prior))))
 
 
 def case_decision(case):
