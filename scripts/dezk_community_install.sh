@@ -763,10 +763,15 @@ pending=$PRIVATE_DIR/pg-cert-reload.pending
     done
   }
 
+  link_replace() {
+    local target=$1 dest=$2 tmp_link=$2.new
+    rm -f -- "$tmp_link"
+    ln -s "$target" "$tmp_link"
+    mv -Tf "$tmp_link" "$dest"
+  }
+
   install_gen_link() {
-    local gen=$1
-    ln -s "tls/$gen" "$PG_CONF_DIR/current.new"
-    mv -Tf "$PG_CONF_DIR/current.new" "$PG_CONF_DIR/current"
+    link_replace "tls/$1" "$PG_CONF_DIR/current"
   }
 
 [ -e "$cert" ] && [ -e "$key" ] || { echo "Missing PostgreSQL TLS files under $PG_CONF_DIR" >&2; exit 1; }
@@ -789,21 +794,18 @@ fi
 # Migrate legacy regular server.{key,crt} files to symlinks through current/ without mismatching the live pair.
 if [ ! -L "$key" ] || [ ! -L "$cert" ] || [ ! -L "$PG_CONF_DIR/current" ]; then
   if [ "$matched" = 1 ]; then
-    mkdir -p "$PG_CONF_DIR/tls/legacy"
-    chmod 755 "$PG_CONF_DIR/tls" "$PG_CONF_DIR/tls/legacy"
-    cp "$key" "$PG_CONF_DIR/tls/legacy/server.key"
-    cp "$cert" "$PG_CONF_DIR/tls/legacy/server.crt"
-    chmod 600 "$PG_CONF_DIR/tls/legacy/server.key"
-    chmod 644 "$PG_CONF_DIR/tls/legacy/server.crt"
+    legacy_gen="legacy-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    legacy_dir=$PG_CONF_DIR/tls/$legacy_gen
+    install -d -m 755 "$PG_CONF_DIR/tls" "$legacy_dir"
+    (umask 077; install -m 600 "$key" "$legacy_dir/server.key")
+    install -m 644 "$cert" "$legacy_dir/server.crt"
     if [ -n "$PG_OWNER" ]; then
-      chown "$PG_OWNER" "$PG_CONF_DIR/tls" "$PG_CONF_DIR/tls/legacy" \
-        "$PG_CONF_DIR/tls/legacy/server.key" "$PG_CONF_DIR/tls/legacy/server.crt"
+      chown "$PG_OWNER" "$PG_CONF_DIR/tls" "$legacy_dir" \
+        "$legacy_dir/server.key" "$legacy_dir/server.crt"
     fi
-    install_gen_link legacy
-    ln -s "current/server.key" "$key.link"
-    mv -Tf "$key.link" "$key"
-    ln -s "current/server.crt" "$cert.link"
-    mv -Tf "$cert.link" "$cert"
+    install_gen_link "$legacy_gen"
+    link_replace "current/server.key" "$key"
+    link_replace "current/server.crt" "$cert"
   fi
 fi
 
@@ -822,12 +824,9 @@ openssl verify -CAfile "$ca_crt" "$tmp/server.crt" >/dev/null
 
 gen="gen-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 gen_dir=$PG_CONF_DIR/tls/$gen
-mkdir -p "$gen_dir"
-chmod 755 "$PG_CONF_DIR/tls" "$gen_dir"
-cp "$tmp/server.key" "$gen_dir/server.key"
-cp "$tmp/server.crt" "$gen_dir/server.crt"
-chmod 600 "$gen_dir/server.key"
-chmod 644 "$gen_dir/server.crt"
+install -d -m 755 "$PG_CONF_DIR/tls" "$gen_dir"
+(umask 077; install -m 600 "$tmp/server.key" "$gen_dir/server.key")
+install -m 644 "$tmp/server.crt" "$gen_dir/server.crt"
 if [ -n "$PG_OWNER" ]; then
   chown "$PG_OWNER" "$PG_CONF_DIR/tls" "$gen_dir" "$gen_dir/server.key" "$gen_dir/server.crt"
 fi
@@ -836,14 +835,13 @@ fi
 (umask 077; openssl x509 -fingerprint -sha256 -noout -in "$gen_dir/server.crt" > "$pending.new" && mv -f "$pending.new" "$pending")
 install_gen_link "$gen"
 if [ ! -L "$key" ] || [ ! -L "$cert" ]; then
-  ln -s "current/server.key" "$key.link"
-  mv -Tf "$key.link" "$key"
-  ln -s "current/server.crt" "$cert.link"
-  mv -Tf "$cert.link" "$cert"
+  link_replace "current/server.key" "$key"
+  link_replace "current/server.crt" "$cert"
 fi
-(umask 077; cp "$gen_dir/server.key" "$PRIVATE_DIR/pg-server.key.new" && mv -f "$PRIVATE_DIR/pg-server.key.new" "$PRIVATE_DIR/pg-server.key")
-cp "$gen_dir/server.crt" "$PRIVATE_DIR/pg-server.crt.new"
-chmod 644 "$PRIVATE_DIR/pg-server.crt.new"
+rm -f -- "$PRIVATE_DIR/pg-server.key.new" "$PRIVATE_DIR/pg-server.crt.new"
+(umask 077; install -m 600 "$gen_dir/server.key" "$PRIVATE_DIR/pg-server.key.new")
+mv -f "$PRIVATE_DIR/pg-server.key.new" "$PRIVATE_DIR/pg-server.key"
+install -m 644 "$gen_dir/server.crt" "$PRIVATE_DIR/pg-server.crt.new"
 mv -f "$PRIVATE_DIR/pg-server.crt.new" "$PRIVATE_DIR/pg-server.crt"
 
 reload_pg

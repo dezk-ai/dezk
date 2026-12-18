@@ -852,12 +852,19 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
 '''], check=True)
         serial_short = subprocess.run(['openssl', 'x509', '-serial', '-noout', '-in', str(pg_conf / 'server.crt')],
                                       capture_output=True, text=True, check=True).stdout
+        (pg_conf / 'current.new').symlink_to('tls/interrupted')
+        (pg_conf / 'server.key.new').symlink_to('current/broken')
+        (pg_conf / 'server.crt.new').symlink_to('current/broken')
         res_fail = subprocess.run(['bash', str(pg_renew)], capture_output=True, text=True, timeout=10,
                                   env={**pg_env, 'PG_RELOAD_CMD': 'echo f'})
         self.assertNotEqual(res_fail.returncode, 0)
         self.assertTrue((pg_priv / 'pg-cert-reload.pending').is_file())
         self.assertTrue((pg_conf / 'current').is_symlink())
         self.assertTrue((pg_conf / 'server.crt').is_symlink() and (pg_conf / 'server.key').is_symlink())
+        for stale in ('current.new', 'server.key.new', 'server.crt.new'):
+            self.assertFalse((pg_conf / stale).exists() or (pg_conf / stale).is_symlink())
+        self.assertEqual((pg_conf / 'server.key').resolve().stat().st_mode & 0o777, 0o600)
+        self.assertEqual((pg_priv / 'pg-server.key').stat().st_mode & 0o777, 0o600)
         serial_after = subprocess.run(['openssl', 'x509', '-serial', '-noout', '-in', str(pg_conf / 'server.crt')],
                                       capture_output=True, text=True, check=True).stdout
         self.assertNotEqual(serial_after, serial_short)
@@ -868,6 +875,14 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
         self.assertFalse((pg_priv / 'pg-cert-reload.pending').exists())
         self.assertEqual(subprocess.run(['openssl', 'x509', '-serial', '-noout', '-in', str(pg_conf / 'server.crt')],
                                         capture_output=True, text=True, check=True).stdout, serial_after)
+        self.assertEqual(len(list((pg_conf / 'tls').iterdir())), 1)
+        (pg_conf / 'current.new').symlink_to('tls/interrupted2')
+        res_force = subprocess.run(['bash', str(pg_renew), '--force'], capture_output=True, text=True, timeout=10, env=pg_env)
+        self.assertEqual(res_force.returncode, 0, res_force.stderr)
+        self.assertFalse((pg_conf / 'current.new').exists() or (pg_conf / 'current.new').is_symlink())
+        self.assertEqual((pg_conf / 'server.key').resolve().stat().st_mode & 0o777, 0o600)
+        self.assertNotEqual(subprocess.run(['openssl', 'x509', '-serial', '-noout', '-in', str(pg_conf / 'server.crt')],
+                                           capture_output=True, text=True, check=True).stdout, serial_after)
         self.assertEqual(len(list((pg_conf / 'tls').iterdir())), 1)
         subprocess.run(['openssl', 'verify', '-CAfile', str(pg_priv / 'pg-ca.crt'), str(pg_conf / 'server.crt')],
                        check=True, capture_output=True)
