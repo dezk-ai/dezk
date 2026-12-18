@@ -93,6 +93,7 @@ class ReleaseAdapterTests(TestCase):
             sys.path.insert(0, scripts_dir)
         from chat_runtime import bind_edge_site, unlink_edge_socket
 
+        # ADR 0217: keep edge-socket coverage inside this existing test (0 net new test methods).
         async def check_unix_edge():
             with TemporaryDirectory() as sock_dir:
                 sock_path = Path(sock_dir) / 'edge.sock'
@@ -100,9 +101,10 @@ class ReleaseAdapterTests(TestCase):
                 app.router.add_get('/ping', lambda _req: web.Response(text='ok'))
                 runner = web.AppRunner(app)
                 await runner.setup()
+                bound = None
                 try:
                     _, bound = await bind_edge_site(runner, listen_address='127.0.0.1', port=0, edge_socket=str(sock_path))
-                    self.assertEqual(bound, sock_path)
+                    self.assertEqual(bound.path, sock_path)
                     st = os.lstat(sock_path)
                     self.assertEqual(stat.S_IMODE(st.st_mode), 0o660)
                     async with aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=str(sock_path))) as client:
@@ -110,7 +112,7 @@ class ReleaseAdapterTests(TestCase):
                             self.assertEqual(resp.status, 200)
                             self.assertEqual(await resp.text(), 'ok')
 
-                    # Active listening socket must be refused without disturbing the live listener.
+                    # Active flock + listening socket must be refused without disturbing the live listener.
                     runner_dup = web.AppRunner(app)
                     await runner_dup.setup()
                     try:
@@ -126,23 +128,39 @@ class ReleaseAdapterTests(TestCase):
                     self.assertTrue(os.path.lexists(sock_path))
                     self.assertTrue(unlink_edge_socket(sock_path, (st.st_dev, st.st_ino)))
                     self.assertFalse(os.path.lexists(sock_path))
+
+                    # Even if the socket path is unlinked externally, the held flock still blocks a second contender.
+                    runner_held = web.AppRunner(app)
+                    await runner_held.setup()
+                    try:
+                        with self.assertRaisesRegex(RuntimeError, 'Refusing active edge socket path'):
+                            await bind_edge_site(
+                                runner_held, listen_address='127.0.0.1', port=0, edge_socket=str(sock_path),
+                            )
+                    finally:
+                        await runner_held.cleanup()
                 finally:
                     await runner.cleanup()
+                    if bound is not None:
+                        bound.close()
 
-                # Stale (closed) Unix socket is replaced cleanly.
+                # Once closed and unlocked, a stale (closed) Unix socket is replaced cleanly.
                 stale_path = Path(sock_dir) / 'stale.sock'
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stale_sock:
                     stale_sock.bind(str(stale_path))
                     stale_sock.listen(1)
                 runner_stale = web.AppRunner(app)
                 await runner_stale.setup()
+                bound_stale = None
                 try:
                     _, bound_stale = await bind_edge_site(
                         runner_stale, listen_address='127.0.0.1', port=0, edge_socket=str(stale_path),
                     )
-                    self.assertEqual(bound_stale, stale_path)
+                    self.assertEqual(bound_stale.path, stale_path)
                 finally:
                     await runner_stale.cleanup()
+                    if bound_stale is not None:
+                        bound_stale.close()
 
                 # Unknown group fails before creating a socket file.
                 bad_grp_path = Path(sock_dir) / 'badgrp.sock'
