@@ -183,7 +183,7 @@ class Edition:
     # Requirement files of the source that the build adds to the wheels and the stage installs on top of the
     # project wheel: an edition's own dependencies, which the open pyproject.toml does not name.
     requirements = ()
-    # Hashed requirement lock file of the source, matching pyproject.toml and edition.requirements (#784).
+    # Hashed requirement lock file of the source, matching pyproject.toml and edition.requirements.
     locked_requirements = 'scripts/release_requirements.txt'
     # The prefix of the build's temporary folder.
     build_prefix = 'dezk-release-build-'
