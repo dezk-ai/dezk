@@ -79,3 +79,44 @@ class ReleaseAdapterTests(TestCase):
         self.assertEqual(caught.exception.code, 2)
         launch.assert_not_called()
         lock.assert_not_called()
+
+        import asyncio
+        import os
+        import stat
+        import sys
+        import aiohttp
+        from aiohttp import web
+
+        scripts_dir = str(Path(__file__).resolve().parents[1] / 'scripts')
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from chat_runtime import bind_edge_site
+
+        async def check_unix_edge():
+            with TemporaryDirectory() as sock_dir:
+                sock_path = Path(sock_dir) / 'edge.sock'
+                app = web.Application()
+                app.router.add_get('/ping', lambda _req: web.Response(text='ok'))
+                runner = web.AppRunner(app)
+                await runner.setup()
+                try:
+                    _, bound = await bind_edge_site(runner, listen_address='127.0.0.1', port=0, edge_socket=str(sock_path))
+                    self.assertEqual(bound, sock_path)
+                    self.assertEqual(stat.S_IMODE(os.lstat(sock_path).st_mode), 0o660)
+                    async with aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=str(sock_path))) as client:
+                        async with client.get('http://localhost/ping') as resp:
+                            self.assertEqual(resp.status, 200)
+                            self.assertEqual(await resp.text(), 'ok')
+                finally:
+                    await runner.cleanup()
+                sym_path = Path(sock_dir) / 'sym.sock'
+                sym_path.symlink_to(Path(sock_dir) / 'missing')
+                runner2 = web.AppRunner(app)
+                await runner2.setup()
+                try:
+                    with self.assertRaisesRegex(RuntimeError, 'Refusing non-socket'):
+                        await bind_edge_site(runner2, listen_address='127.0.0.1', port=0, edge_socket=str(sym_path))
+                finally:
+                    await runner2.cleanup()
+
+        asyncio.run(check_unix_edge())

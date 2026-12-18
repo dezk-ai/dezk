@@ -4,6 +4,7 @@ Interactive start waits for readiness without running browser/model probes.
 """
 import asyncio
 from contextlib import contextmanager
+import grp
 import json
 import logging
 import os
@@ -52,6 +53,31 @@ def public_pages(args, *, environ=os.environ):
     decision of 2026-11-25). Any other start serves none, unless a launch service gives the web process its own
     value (the ``environment`` phase)."""
     return launch_edition_of(args) == 'open' and dezk_env.get('DEZK_PUBLIC_PAGES', environ=environ) == '1'
+
+
+async def bind_edge_site(runner, *, listen_address, port, ssl_context=None, edge_socket='', edge_socket_group=''):
+    """Bind the chat edge to a 0660 Unix domain socket or loopback TLS TCP port."""
+    if edge_socket:
+        sock_path = Path(edge_socket)
+        sock_path.parent.mkdir(parents=True, exist_ok=True)
+        if os.path.lexists(sock_path):
+            if not stat.S_ISSOCK(os.lstat(sock_path).st_mode):
+                raise RuntimeError('Refusing non-socket edge socket path.')
+            sock_path.unlink(missing_ok=True)
+        site = web.UnixSite(runner, str(sock_path))
+        old_umask = os.umask(0o117)
+        try:
+            await site.start()
+        finally:
+            os.umask(old_umask)
+        os.chmod(sock_path, 0o660)
+        if edge_socket_group:
+            gid = int(edge_socket_group) if edge_socket_group.isdigit() else grp.getgrnam(edge_socket_group).gr_gid
+            os.chown(sock_path, -1, gid)
+        return site, sock_path
+    site = web.TCPSite(runner, listen_address, port, ssl_context=ssl_context)
+    await site.start()
+    return site, None
 
 
 def edge_allowed_host(origin):
@@ -1299,9 +1325,13 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
                          else await app_expiry_server(expiry_socket, app['gateway'], publisher_uid))
         if edge_services is not None:
             await edge_services.start(app['gateway'], registry)
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
-        context.load_cert_chain(experiment.state / 'kms/tls.pem', experiment.state / 'kms/tls.key')
+        edge_socket = getattr(experiment.args, 'edge_socket', '') or ''
+        edge_socket_group = getattr(experiment.args, 'edge_socket_group', '') or ''
+        context = None
+        if not edge_socket:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(experiment.state / 'kms/tls.pem', experiment.state / 'kms/tls.key')
         wakes = []
         async def dispatch(chat_host=host):
             with host_wake(chat_host, wake_hub) as wake:
@@ -1338,9 +1368,16 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
         # The publisher's room-due notice reads the due room turns before the next poll.
         from workspaces.stream_wake import ROOM_DUE
         room_notices = wake_hub.follow((ROOM_DUE,)) if wake_hub is not None else None
+        bound_edge_socket = None
         try:
-            await web.TCPSite(runner, experiment.args.listen_address, gateway_port,
-                              ssl_context=context).start()
+            _, bound_edge_socket = await bind_edge_site(
+                runner,
+                listen_address=experiment.args.listen_address,
+                port=gateway_port,
+                ssl_context=context,
+                edge_socket=edge_socket,
+                edge_socket_group=edge_socket_group,
+            )
             ready.set()
             # ADR 0133: a room turn runs in a fresh workspace of its own, whose
             # host exists only once the turn's authority is published; the due
@@ -1385,6 +1422,8 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
             if edge_services is not None:
                 await edge_services.close()
             await runner.cleanup()
+            if bound_edge_socket is not None:
+                bound_edge_socket.unlink(missing_ok=True)
     def serve():
         try:
             asyncio.run(edge())

@@ -2269,6 +2269,10 @@ def _launcher_parser(effective_mode, probe_groups):
         help='Use this HTTPS port for the interactive web fixture instead of selecting a free port.')
     parser.add_argument('--listen-address', default='127.0.0.1',
         help='Bind the interactive web fixture to this address.')
+    parser.add_argument('--edge-socket', default='',
+        help='Serve the chat edge over this Unix domain socket (mode 0660, plain HTTP) instead of loopback TLS.')
+    parser.add_argument('--edge-socket-group', default='',
+        help='Optional group name or numeric GID for the --edge-socket Unix socket.')
     parser.add_argument('--public-origin', default='',
         help='Also accept browsers at this https origin, reached through a tunnel or proxy to the fixture port.')
     parser.add_argument('--profile', choices=('full', 'minimal'), default=None,
