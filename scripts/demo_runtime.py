@@ -107,7 +107,7 @@ def starts(demo_mode):
     return demo_mode == 'start' or bool(getattr(service_modes().get(demo_mode), 'starts', False))
 
 
-# docs/editions.md (owner decision Q10): the hosts file of an install that runs computers on other hosts, a stored
+# docs/editions.md: the hosts file of an install that runs computers on other hosts, a stored
 # name. The open edition runs every computer on its one host, so this file refuses its start.
 OTHER_HOSTS_FILE = Path('/etc/agent-platform/capacity-hosts.json')
 

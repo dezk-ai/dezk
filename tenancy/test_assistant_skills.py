@@ -438,7 +438,7 @@ class MarkTests(AdminAssistantFixture):
         result = json.loads(model.contexts[2]['messages'][-1]['content'])
         self.assertEqual((result['preview']['outside_content'], result['preview']['typed_confirmation']),
                          (['skill'], 'change roles'))
-        # ADR 0209 (#1811): inspecting an MCP connector with tools marks later proposals with 'connector';
+        # ADR 0209: inspecting an MCP connector with tools marks later proposals with 'connector';
         # inspecting an empty connector or ordinary member records does not.
         from workspaces.mcp_tools import tool_records
         from .models import Connector
