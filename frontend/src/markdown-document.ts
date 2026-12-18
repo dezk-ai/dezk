@@ -534,7 +534,7 @@ function readable(table: HTMLTableElement, align: string[]) {
   });
 }
 
-/* Mermaid diagrams. The renderer is a separate chunk (vite.mermaid.config.ts) that loads only
+/* Mermaid diagrams. The renderer is a separate chunk (vite.workers.config.ts --mode mermaid) that loads only
  * when a document has a diagram. It runs Mermaid in strict mode and returns a checked SVG as an
  * image URL; the SVG never joins this page's DOM (see mermaid-entry.ts). A drawing is kept by
  * its source and colours, so a live refresh with the same source draws nothing again, and a

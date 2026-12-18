@@ -51,7 +51,7 @@ BUNDLES = {'chat': ('vite.config.ts', 'chat_assets.html'), 'security': ('vite.se
 INCLUDES = 'tenancy/templates/tenancy'
 CHUNKS = 'tenancy/static/tenancy/chat-assets'
 HASH = re.compile(r'-[A-Za-z0-9_-]{8}\.js$')
-VITE = re.compile(r'vite build(?: --config (\S+))?')
+VITE = re.compile(r'vite build(?: --config (\S+))?(?: --mode (\S+))?')
 VISIBLE_CALLS = re.compile(r'^(ProviderDenied|NotOffered|SetupDenied|Http\w*)$')
 CONTEXT_CALLS = {'render', 'render_to_string', 'TemplateResponse'}
 SOURCES = (('tenancy/templates/', ('.html', '.txt')), ('tenancy/static/', ('.js', '.html')))
@@ -89,9 +89,9 @@ def built(root):
 
 
 def builds(root):
-    """The vite configs of ``npm run build``, in its order (None is the default config)."""
+    """The (config, mode) pairs of ``npm run build``, in order (None is the default)."""
     script = json.loads((root / 'frontend/package.json').read_text())['scripts']['build']
-    return [found.group(1) for found in VITE.finditer(script)]
+    return [(found.group(1), found.group(2)) for found in VITE.finditer(script)]
 
 
 def open_build(root, files):
@@ -111,12 +111,16 @@ def open_build(root, files):
         (scratch / 'frontend/node_modules').symlink_to(modules)
         (scratch / INCLUDES).mkdir(parents=True)
         (scratch / CHUNKS).mkdir(parents=True, exist_ok=True)
-        for config in builds(scratch):
+        for config, mode in builds(scratch):
             command = [str(modules / '.bin/vite'), 'build', '--logLevel', 'error']
-            command += ['--config', config] if config else []
+            if config:
+                command += ['--config', config]
+            if mode:
+                command += ['--mode', mode]
             result = subprocess.run(command, cwd=scratch / 'frontend', capture_output=True, text=True)
             if result.returncode:
-                raise SystemExit(f'check_open_strings: the open build of {config or "vite.config.ts"} failed:\n'
+                label = f'{config or "vite.config.ts"}{f" --mode {mode}" if mode else ""}'
+                raise SystemExit(f'check_open_strings: the open build of {label} failed:\n'
                                  f'{result.stdout}{result.stderr}')
         return built(scratch)
 

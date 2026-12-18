@@ -266,7 +266,7 @@ What the page does:
 
 - The page uses the `mermaid` npm package, version 12.1.0, pinned and bundled with the page assets.
 - The page does not load Mermaid from another origin.
-- A separate build (`frontend/vite.mermaid.config.ts`) writes Mermaid as module chunks under `tenancy/static/tenancy/chat-assets/mermaid/`.
+- A separate build (`frontend/vite.workers.config.ts` with `--mode mermaid`) writes Mermaid as module chunks under `tenancy/static/tenancy/chat-assets/mermaid/`.
 - The page loads these chunks only when a previewed document has a `mermaid` block.
 - A document can have at most 20 diagrams, and each diagram source can have at most 50,000 characters.
 - A block beyond these limits stays a code block.
@@ -320,7 +320,7 @@ What the page does:
 - The page uses `mammoth` 1.13.0 (BSD 2-Clause) for documents and SheetJS Community Edition `xlsx` 0.20.3 (Apache 2.0) for workbooks.
 - Both are pinned and bundled with the page assets.
 - SheetJS comes from its own distribution, because the `xlsx` package in the npm registry is old and has known advisories.
-- A separate build (`frontend/vite.office.config.ts`) writes a module Web Worker under `tenancy/static/tenancy/chat-assets/office/`.
+- A separate build (`frontend/vite.workers.config.ts` with `--mode office`) writes a module Web Worker under `tenancy/static/tenancy/chat-assets/office/`.
 - The page starts the worker only when a Word or Excel preview opens, and ends it after it answers.
 - The page does not load the libraries from another origin.
 - The worker refuses a file over 20 MiB, a package with more than 10,000 parts, a part over 100 MiB unpacked, or parts over 200 MiB unpacked in total.
@@ -415,7 +415,7 @@ What the page does:
 - The languages are Python, JavaScript, TypeScript, Java, C, C++, C#, Go, Rust, Ruby, PHP, Swift, Kotlin, SQL, shell, HTML, CSS, JSON, YAML, Markdown and XML.
 - The page uses Prism 1.30.0 (MIT License), pinned and bundled with the page assets.
   It bundles only the grammars of these languages.
-- A separate build (`frontend/vite.code.config.ts`) writes a module Web Worker under `tenancy/static/tenancy/chat-assets/code/`.
+- A separate build (`frontend/vite.workers.config.ts` with `--mode code`) writes a module Web Worker under `tenancy/static/tenancy/chat-assets/code/`.
 - The page shows the text at once without colours.
 - One shared worker highlights one text at a time, however many previews are open.
   Previews of the same text share one job.

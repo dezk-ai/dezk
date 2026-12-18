@@ -3,25 +3,25 @@ import {readFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {extensionModules} from './vite.extensions';
 
-// The Mermaid chunk's entry, which `npm run build` writes first (vite.mermaid.config.ts).
+// The Mermaid chunk's entry, which `npm run build` writes first (vite.workers.config.ts --mode mermaid).
 const MERMAID_ENTRY = resolve(import.meta.dirname, 'node_modules/.cache/agent-platform/mermaid-entry.json');
 const mermaidEntry = (): string => {
   try {return JSON.parse(readFileSync(MERMAID_ENTRY, 'utf8')).entry;}
   catch (_) {throw new Error('Build the Mermaid chunk first: npm run build.');}
 };
-// The Word and Excel parser worker's entry, which vite.office.config.ts writes first.
+// The Word and Excel parser worker's entry, which vite.workers.config.ts --mode office writes first.
 const OFFICE_ENTRY = resolve(import.meta.dirname, 'node_modules/.cache/agent-platform/office-entry.json');
 const officeEntry = (): string => {
   try {return JSON.parse(readFileSync(OFFICE_ENTRY, 'utf8')).entry;}
   catch (_) {throw new Error('Build the office worker first: npm run build.');}
 };
-// The source-code highlighter worker's entry, which vite.code.config.ts writes first.
+// The source-code highlighter worker's entry, which vite.workers.config.ts --mode code writes first.
 const CODE_ENTRY = resolve(import.meta.dirname, 'node_modules/.cache/agent-platform/code-entry.json');
 const codeEntry = (): string => {
   try {return JSON.parse(readFileSync(CODE_ENTRY, 'utf8')).entry;}
   catch (_) {throw new Error('Build the code worker first: npm run build.');}
 };
-// The voice barge-in Silero VAD worker and AudioWorklet entries, which vite.vad.config.ts writes first.
+// The voice barge-in Silero VAD worker and AudioWorklet entries, which vite.workers.config.ts --mode vad writes first.
 const VAD_ENTRY = resolve(import.meta.dirname, 'node_modules/.cache/agent-platform/vad-entry.json');
 const vadEntry = (): {worker: string; worklet: string; dir: string; fileHashes: Record<string, string>} => {
   try {return JSON.parse(readFileSync(VAD_ENTRY, 'utf8'));}
