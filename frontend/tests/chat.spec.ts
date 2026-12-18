@@ -6660,6 +6660,12 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await expect(page.getByLabel('Maximum response (tokens)')).toHaveValue('');
   await page.getByLabel('Provider').selectOption('dezk-managed-ai');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://models.dezk.ai/v1');
+  await expect(page.locator('#model-endpoint-template')).toHaveValue('anthropic/claude-sonnet-5.5');
+  await expect(page.getByLabel('Name shown to members')).toHaveValue('Claude Sonnet 5.5');
+  await expect(page.getByLabel('Model ID')).toHaveValue('anthropic/claude-sonnet-5.5');
+  await page.locator('#model-endpoint-template').selectOption('xai/grok-4.7');
+  await expect(page.getByLabel('Model ID')).toHaveValue('xai/grok-4.7');
+  await expect(page.getByLabel('Name shown to members')).toHaveValue('Grok 4.7');
   await page.getByLabel('Provider').selectOption('openrouter');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://openrouter.ai/api/v1');
   // Loading models from the provider lists searchable options and fills Model ID, name, and bounds.
