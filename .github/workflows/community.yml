@@ -91,7 +91,7 @@ jobs:
       DEZK_DB_HOST: postgres
       DEZK_DB_PORT: '5432'
       DEZK_TEST_POSTGRESQL_BIN: /usr/lib/postgresql/18/bin
-      PIP_CACHE_DIR: /tmp/ci-cache/pip
+      UV_CACHE_DIR: /tmp/ci-cache/uv
       npm_config_cache: /tmp/ci-cache/npm
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -104,9 +104,9 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            /tmp/ci-cache/pip
+            /tmp/ci-cache/uv
             /tmp/ci-cache/npm
-          key: app-deps-py314-node22-${{ hashFiles('pyproject.toml', 'frontend/package-lock.json') }}
+          key: app-deps-py314-node22-${{ hashFiles('pyproject.toml', 'uv.lock', 'frontend/package-lock.json') }}
           restore-keys: |
             app-deps-py314-node22-
       - name: Prepare frontend and verify licences
@@ -114,8 +114,16 @@ jobs:
           npm --prefix frontend ci --no-audit --no-fund
           npm --prefix frontend run build
           if [ "${{ matrix.shard }}" = "6" ]; then
+            uv_dir=$(mktemp -d)
+            trap 'rm -rf "$uv_dir"' EXIT
+            curl -fsSL -o "$uv_dir/uv.tar.gz" "https://github.com/astral-sh/uv/releases/download/0.13.6/uv-x86_64-unknown-linux-gnu.tar.gz"
+            echo "f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645  $uv_dir/uv.tar.gz" | sha256sum -c -
+            tar -xzf "$uv_dir/uv.tar.gz" -C "$uv_dir" --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+            "$uv_dir/uv" lock --check
+            diff -u scripts/release_requirements.txt <("$uv_dir/uv" export --frozen --no-emit-project --extra desktop-test --format requirements-txt --no-annotate --no-header)
             python3 scripts/licence_check.py --npm frontend
-            python3 -m pip wheel --quiet --wheel-dir wheels '.[web-server]'
+            python3 -m pip wheel --quiet --only-binary=:all: --require-hashes --wheel-dir wheels -r scripts/release_requirements.txt
+            python3 -m pip wheel --quiet --no-deps --only-binary=:all: --wheel-dir wheels .
             python3 scripts/licence_check.py --wheels wheels
             for record in guest/hermes/runtime-*/licenses.json; do
               python3 scripts/licence_check.py --hermes "$record"
@@ -129,11 +137,16 @@ jobs:
           apt-get install --quiet=2 --yes --no-install-recommends socat postgresql-common
           /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           apt-get install --quiet=2 --yes --no-install-recommends postgresql-client-18
+          uv_dir=$(mktemp -d)
+          chmod 0755 "$uv_dir"
+          trap 'rm -rf "$uv_dir"' EXIT
+          curl -fsSL -o "$uv_dir/uv.tar.gz" "https://github.com/astral-sh/uv/releases/download/0.13.6/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645  $uv_dir/uv.tar.gz" | sha256sum -c -
+          tar -xzf "$uv_dir/uv.tar.gz" -C "$uv_dir" --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
           useradd --create-home --shell /bin/bash ci
-          mkdir -p /tmp/ci-cache/pip
-          chown -R ci:ci "$PWD" /tmp/ci-cache/pip
-          runuser -u ci -- python3 -m venv .venv
-          runuser -u ci -- env PIP_CACHE_DIR="$PIP_CACHE_DIR" .venv/bin/pip install --quiet -e '.[document-test,web-server]'
+          mkdir -p /tmp/ci-cache/uv
+          chown -R ci:ci "$PWD" /tmp/ci-cache/uv
+          runuser -u ci -- env UV_CACHE_DIR="$UV_CACHE_DIR" UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT="$PWD/.venv" "$uv_dir/uv" sync --frozen --python 3.14 --extra document-test --extra web-server
           runuser -u ci -- .venv/bin/python scripts/ci_postgresql_tls.py
           socat TCP4-LISTEN:5432,bind=127.0.0.1,reuseaddr,fork,nodelay TCP4:postgres:5432,nodelay &
           bridge=$!
@@ -219,7 +232,7 @@ jobs:
           path: |
             /tmp/ci-cache/uv
             /tmp/ci-cache/npm
-          key: browser-deps-py314-node22-${{ hashFiles('pyproject.toml', 'frontend/package-lock.json') }}
+          key: browser-deps-py314-node22-${{ hashFiles('pyproject.toml', 'uv.lock', 'frontend/package-lock.json') }}
           restore-keys: |
             browser-deps-py314-node22-
       - name: Prepare frontend and run browser tests shard ${{ matrix.shard }}/4
@@ -229,8 +242,7 @@ jobs:
           curl -fsSL -o "$uv_dir/uv.tar.gz" "https://github.com/astral-sh/uv/releases/download/0.13.6/uv-x86_64-unknown-linux-gnu.tar.gz"
           echo "f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645  $uv_dir/uv.tar.gz" | sha256sum -c -
           tar -xzf "$uv_dir/uv.tar.gz" -C "$uv_dir" --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
-          "$uv_dir/uv" venv --python 3.14 .venv
-          "$uv_dir/uv" pip install --python .venv/bin/python -e '.[document-test,web-server]'
+          UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT="$PWD/.venv" "$uv_dir/uv" sync --frozen --python 3.14 --extra document-test --extra web-server
           .venv/bin/python scripts/install_desktop_client.py
           npm --prefix frontend ci --no-audit --no-fund
           npm --prefix frontend run build
