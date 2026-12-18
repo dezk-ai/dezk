@@ -690,7 +690,7 @@ class CommunityUpgradeTests(SimpleTestCase):
                               f'[ {status} != 143 ] || kill -TERM "$$"\nexit {status}\n')
             (new_source / '.venv/bin/python').write_text(upgrade_python)
             (new_source / '.venv/bin/python').chmod(0o755)
-            stubs = ('host_settings() { :; }\nstage_release() { :; }\nlog() { :; }\n'
+            stubs = ('host_settings() { :; }\nstage_release() { :; }\nlog() { :; }\ninstall_pg_cert_renew() { :; }\n'
                      f'install_guest_tools() {{ unfinished_upgrade > {root}/before-host-file; '
                      f'keep_host_file {guest}; echo new > {guest}; }}\n'
                      'write_unit() { for f in "${HOST_FILES[@]}"; do echo new > "$f"; done; }\n')
@@ -808,6 +808,59 @@ class CommunityUpgradeTests(SimpleTestCase):
                                     env={'PATH': '/usr/bin:/bin'})
             with self.subTest(listing=listing):
                 self.assertEqual((result.returncode, result.stdout.splitlines()), (status, output), result.stderr)
+        # Verify the PostgreSQL TLS server certificate renewal installer, unit, timer, and 60-day renewal behavior.
+        pg_root = root / 'pg-cert-fixture'
+        pg_sysd = pg_root / 'systemd'
+        pg_sysd.mkdir(parents=True)
+        pg_renew = pg_root / 'dezk-community-pg-cert-renew'
+        pg_priv = pg_root / 'private'
+        pg_conf = pg_root / 'pg-conf'
+        pg_priv.mkdir()
+        pg_conf.mkdir()
+        install_fn = shell_function(installer, 'install_pg_cert_renew').replace('/etc/systemd/system/', str(pg_sysd) + '/')
+        install_env = (f'set -euo pipefail\nlog() {{ :; }}\nPG_CERT_RENEW={pg_renew}\n'
+                       f'PG_CERT_RENEW_UNIT=dezk-community-pg-cert-renew.service\n'
+                       f'PG_CERT_RENEW_TIMER=dezk-community-pg-cert-renew.timer\n'
+                       f'PRIVATE={pg_priv}\nPG_VERSION=18\nPG_CLUSTER=dezk\nPG_PORT=55432\n'
+                       + shell_function(installer, 'pg_cert_renew_text') + install_fn
+                       + '\ninstall_pg_cert_renew\n')
+        subprocess.run(['bash', '-c', install_env], check=True, timeout=20,
+                       env={'PATH': f'{tools}:/usr/bin:/bin', 'LOG': str(pg_root / 'systemctl.log')})
+        self.assertIn(f'ExecStart={pg_renew}\n', (pg_sysd / 'dezk-community-pg-cert-renew.service').read_text())
+        self.assertIn('OnCalendar=daily\n', (pg_sysd / 'dezk-community-pg-cert-renew.timer').read_text())
+        reload_log = pg_root / 'pg-reloaded'
+        subprocess.run(['bash', '-c', f'''set -euo pipefail
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
+  -subj '/CN=PG Test CA' -keyout {pg_priv}/pg-ca.key -out {pg_priv}/pg-ca.crt 2>/dev/null
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj '/CN=127.0.0.1' \
+  -keyout {pg_conf}/server.key -out {pg_priv}/server.csr 2>/dev/null
+printf 'subjectAltName=IP:127.0.0.1\\nbasicConstraints=CA:FALSE\\nextendedKeyUsage=serverAuth\\n' > {pg_priv}/ext
+openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_priv}/pg-ca.key -CAcreateserial \
+  -days 730 -extfile {pg_priv}/ext -out {pg_conf}/server.crt 2>/dev/null
+'''], check=True)
+        serial_long = subprocess.run(['openssl', 'x509', '-serial', '-noout', '-in', str(pg_conf / 'server.crt')],
+                                     capture_output=True, text=True, check=True).stdout
+        pg_env = {'PATH': os.environ['PATH'], 'PRIVATE_DIR': str(pg_priv), 'PG_CONF_DIR': str(pg_conf),
+                  'PG_OWNER': '', 'PG_RELOAD_CMD': f'echo reloaded >> {reload_log}'}
+        res_skip = subprocess.run(['bash', str(pg_renew)], capture_output=True, text=True, timeout=10, env=pg_env)
+        self.assertEqual((res_skip.returncode, res_skip.stdout, reload_log.exists()), (0, '', False), res_skip.stderr)
+        self.assertEqual(subprocess.run(['openssl', 'x509', '-serial', '-noout', '-in', str(pg_conf / 'server.crt')],
+                                        capture_output=True, text=True, check=True).stdout, serial_long)
+        subprocess.run(['bash', '-c', f'''set -euo pipefail
+openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_priv}/pg-ca.key -CAcreateserial \
+  -days 1 -extfile {pg_priv}/ext -out {pg_conf}/server.crt 2>/dev/null
+'''], check=True)
+        serial_short = subprocess.run(['openssl', 'x509', '-serial', '-noout', '-in', str(pg_conf / 'server.crt')],
+                                      capture_output=True, text=True, check=True).stdout
+        res_renew = subprocess.run(['bash', str(pg_renew)], capture_output=True, text=True, timeout=10, env=pg_env)
+        self.assertEqual(res_renew.returncode, 0, res_renew.stderr)
+        self.assertIn('PostgreSQL TLS server certificate renewed', res_renew.stdout)
+        self.assertEqual(reload_log.read_text(), 'reloaded\n')
+        serial_after = subprocess.run(['openssl', 'x509', '-serial', '-noout', '-in', str(pg_conf / 'server.crt')],
+                                      capture_output=True, text=True, check=True).stdout
+        self.assertNotEqual(serial_after, serial_short)
+        subprocess.run(['openssl', 'verify', '-CAfile', str(pg_priv / 'pg-ca.crt'), str(pg_conf / 'server.crt')],
+                       check=True, capture_output=True)
         # Community release hardening (owner, 2026-12-01). Each check below runs before the first package or host change.
         prelude = ('set -euo pipefail\nlog() { echo "log: $*"; }\nfail() { echo "fail: $*" >&2; exit 1; }\n'
                    + installer[installer.index('BUNDLE_NAMES='):installer.index('\n', installer.index('BUNDLE_NAMES='))] + '\n')

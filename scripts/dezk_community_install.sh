@@ -75,6 +75,10 @@ MANAGE=/usr/local/sbin/dezk-manage
 EXPIRE=/usr/local/libexec/dezk-community-expire
 EXPIRY_UNIT=dezk-community-expiry.service
 EXPIRY_TIMER=dezk-community-expiry.timer
+# Automatic renewal for the 730-day loopback PostgreSQL TLS server certificate.
+PG_CERT_RENEW=/usr/local/libexec/dezk-community-pg-cert-renew
+PG_CERT_RENEW_UNIT=dezk-community-pg-cert-renew.service
+PG_CERT_RENEW_TIMER=dezk-community-pg-cert-renew.timer
 CONFIG=$ETC/community.env
 # The wrapper, start scripts and unit that an upgrade replaces. Each upgrade keeps the previous copies, and the
 # Firecracker and diagnostic guest image files that it replaces, in a folder of its own (keep_host_file).
@@ -89,7 +93,7 @@ RUN_ROOT_FILE=/run/dezk-community/run-root
 # The names that --model-key-env may not take: the variables of this script and of the commands it runs.
 SCRIPT_NAMES='PATH HOME SHELL IFS PWD OLDPWD USER LOGNAME TERM TMPDIR LANG LANGUAGE ENV CDPATH DEBIAN_FRONTEND
   DEZK RUNTIME_ROOT RUN_PARENT SMOKE STATE_ROOT PRIVATE ETC PG_VERSION PG_CLUSTER PG_PORT PG_UNIT PG_CA PG_OPERATOR
-  PG_DATABASE OPERATOR_PROFILE UNIT START STOP_POST MANAGE EXPIRE EXPIRY_UNIT EXPIRY_TIMER CONFIG HOST_FILES
+  PG_DATABASE OPERATOR_PROFILE UNIT START STOP_POST MANAGE EXPIRE EXPIRY_UNIT EXPIRY_TIMER PG_CERT_RENEW PG_CERT_RENEW_UNIT PG_CERT_RENEW_TIMER CONFIG HOST_FILES
   LOG LOCK UPGRADES RUN_ROOT_FILE BUNDLE_NAMES BUNDLES SCRIPT_NAMES'
 SCRIPT_NAMES=$(printf ' %s ' $SCRIPT_NAMES)
 # The root-only folder of the verified bundle copies; each run uses its own copy.
@@ -704,6 +708,99 @@ print("%s ROLE %s LOGIN CREATEDB CREATEROLE NOSUPERUSER NOREPLICATION PASSWORD %
   # PostgreSQL 16+: a CREATEROLE login owns what it creates only with self-grant.
   "${psql[@]}" -c "ALTER ROLE $PG_OPERATOR SET createrole_self_grant = 'set, inherit';" > /dev/null
   log "PostgreSQL $("${psql[@]}" -c 'show server_version') with TLS on 127.0.0.1:$PG_PORT"
+  install_pg_cert_renew
+}
+
+pg_cert_renew_text() {
+  cat <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+force=0
+case "${1:-}" in
+  '') ;;
+  --force) force=1 ;;
+  *) echo "usage: $0 [--force]" >&2; exit 2 ;;
+esac
+PRIVATE_DIR=${PRIVATE_DIR:-/root/dezk-community-private}
+PG_CONF_DIR=${PG_CONF_DIR:-/etc/postgresql/18/dezk}
+PG_PORT=${PG_PORT:-55432}
+RENEW_WINDOW_SECONDS=${RENEW_WINDOW_SECONDS:-5184000}
+PG_OWNER=${PG_OWNER-postgres:postgres}
+PG_RELOAD_CMD=${PG_RELOAD_CMD:-"sudo -u postgres psql -p \"$PG_PORT\" -d postgres -v ON_ERROR_STOP=1 -qAt -c 'SELECT pg_reload_conf();' >/dev/null"}
+
+cert=$PG_CONF_DIR/server.crt
+key=$PG_CONF_DIR/server.key
+ca_crt=$PRIVATE_DIR/pg-ca.crt
+ca_key=$PRIVATE_DIR/pg-ca.key
+
+[ -s "$cert" ] || { echo "Missing PostgreSQL server certificate: $cert" >&2; exit 1; }
+if [ "$force" = 0 ] && openssl x509 -checkend "$RENEW_WINDOW_SECONDS" -noout -in "$cert" >/dev/null 2>&1; then
+  exit 0
+fi
+[ -s "$ca_crt" ] && [ -s "$ca_key" ] || { echo "Missing PostgreSQL CA material under $PRIVATE_DIR" >&2; exit 1; }
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+(
+  umask 077
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj '/CN=127.0.0.1' \
+    -keyout "$tmp/server.key" -out "$tmp/server.csr" 2>/dev/null
+  printf 'subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > "$tmp/server.ext"
+  openssl x509 -req -in "$tmp/server.csr" -CA "$ca_crt" -CAkey "$ca_key" -CAcreateserial \
+    -CAserial "$tmp/pg-ca.srl" -days 730 -extfile "$tmp/server.ext" -out "$tmp/server.crt" 2>/dev/null
+)
+openssl verify -CAfile "$ca_crt" "$tmp/server.crt" >/dev/null
+cp "$tmp/server.key" "$key.new"
+cp "$tmp/server.crt" "$cert.new"
+chmod 600 "$key.new"
+chmod 644 "$cert.new"
+if [ -n "$PG_OWNER" ]; then
+  chown "$PG_OWNER" "$key.new" "$cert.new"
+fi
+mv -f "$key.new" "$key"
+mv -f "$cert.new" "$cert"
+cp "$cert" "$PRIVATE_DIR/pg-server.crt"
+cp "$key" "$PRIVATE_DIR/pg-server.key"
+chmod 644 "$PRIVATE_DIR/pg-server.crt"
+chmod 600 "$PRIVATE_DIR/pg-server.key"
+eval "$PG_RELOAD_CMD"
+echo "PostgreSQL TLS server certificate renewed; expires $(openssl x509 -enddate -noout -in "$cert" | cut -d= -f2)"
+EOF
+}
+
+install_pg_cert_renew() {
+  install -d -m 755 "$(dirname "$PG_CERT_RENEW")"
+  pg_cert_renew_text > "$PG_CERT_RENEW.new"
+  chmod 755 "$PG_CERT_RENEW.new"
+  bash -n "$PG_CERT_RENEW.new"
+  mv -f "$PG_CERT_RENEW.new" "$PG_CERT_RENEW"
+  cat > "/etc/systemd/system/$PG_CERT_RENEW_UNIT" <<EOF
+[Unit]
+Description=Dezk Community Edition: renew loopback PostgreSQL TLS server certificate
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=$PG_CERT_RENEW
+Environment=PRIVATE_DIR=$PRIVATE
+Environment=PG_CONF_DIR=/etc/postgresql/$PG_VERSION/$PG_CLUSTER
+Environment=PG_PORT=$PG_PORT
+EOF
+  cat > "/etc/systemd/system/$PG_CERT_RENEW_TIMER" <<'EOF'
+[Unit]
+Description=Daily check for Dezk Community Edition PostgreSQL TLS certificate renewal
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload
+  systemctl enable -q --now "$PG_CERT_RENEW_TIMER"
+  log 'PostgreSQL TLS certificate renewal timer installed'
 }
 
 world_options() {
@@ -1068,6 +1165,9 @@ upgrade_install() {
   # The child finished. A late signal must leave its result and the exit trap's cleanup intact.
   trap '' INT TERM HUP
   upgrade_result=$result
+  case $result in
+    0|3|4) install_pg_cert_renew ;;
+  esac
   return "$result"
 }
 
