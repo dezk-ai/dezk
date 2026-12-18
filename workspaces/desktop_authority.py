@@ -11,10 +11,10 @@ import math
 from uuid import UUID
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from .errors import ProviderDenied
 from .identifiers import strict_loads
+from .signing import canonical_json, sign_bytes, verify_bytes
 
 MAX_ENVELOPE = 65536
 CLOCK_MARGIN = .5
@@ -43,21 +43,15 @@ def identity_checked(value):
 def canonical_bytes(value, *, limit=MAX_ENVELOPE):
     """Canonical ASCII JSON, refused above `limit` bytes; `limit=None` is unbounded."""
     try:
-        raw = json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True,
-                         allow_nan=False).encode('ascii')
-        if limit is not None and len(raw) > limit:
-            raise ValueError
-        return raw
+        return canonical_json(value, ensure_ascii=True, limit=limit)
     except (ValueError, TypeError, RecursionError) as exc:
         raise ProviderDenied('Invalid bounded authority encoding.') from exc
 
 
 def sign_envelope(private_key, payload):
     """Sign only canonical JSON; the caller remains responsible for issuance."""
-    if isinstance(private_key, bytes):
-        private_key = Ed25519PrivateKey.from_private_bytes(private_key)
     raw = canonical_bytes(payload)
-    return {'payload': json.loads(raw), 'signature': base64.b64encode(private_key.sign(raw)).decode('ascii')}
+    return {'payload': json.loads(raw), 'signature': base64.b64encode(sign_bytes(private_key, raw)).decode('ascii')}
 
 
 def decode_envelope(raw):
@@ -84,9 +78,7 @@ def verified_payload(public_key, envelope):
         signature = base64.b64decode(envelope['signature'], validate=True)
         if len(signature) != 64:
             raise ValueError
-        if isinstance(public_key, bytes):
-            public_key = Ed25519PublicKey.from_public_bytes(public_key)
-        public_key.verify(signature, raw)
+        verify_bytes(public_key, signature, raw)
         return json.loads(raw)
     except (InvalidSignature, ValueError, TypeError, KeyError) as exc:
         raise ProviderDenied('Untrusted authority envelope.') from exc

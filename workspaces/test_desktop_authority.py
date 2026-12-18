@@ -23,3 +23,18 @@ class DesktopAuthorityTests(unittest.TestCase):
                 verified_payload(public_key, envelope)
         with self.assertRaises(ProviderDenied):
             decode_envelope('{"payload":{},"payload":{},"signature":"x"}')
+
+        from cryptography.exceptions import InvalidSignature
+        from .signing import canonical_json, sign_bytes, verify_bytes
+
+        self.assertEqual(canonical_json({'b': 'é', 'a': 1}), '{"a":1,"b":"é"}'.encode('utf-8'))
+        self.assertEqual(canonical_json({'b': 'é', 'a': 1}, ensure_ascii=True), b'{"a":1,"b":"\\u00e9"}')
+        with self.assertRaises(ValueError):
+            canonical_json({'k': 'v'}, limit=4)
+        raw_priv = key.private_bytes_raw()
+        raw_pub = key.public_key().public_bytes_raw()
+        sig = sign_bytes(raw_priv, b'msg')
+        verify_bytes(raw_pub, sig, b'msg')
+        verify_bytes(key.public_key(), sig, b'msg')
+        with self.assertRaises(InvalidSignature):
+            verify_bytes(raw_pub, sig, b'other')
