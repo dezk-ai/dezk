@@ -1,7 +1,7 @@
 import {DezkBrand} from './brand';
 import {createRoot} from 'react-dom/client';
 import {useState, type ReactNode} from 'react';
-import {forgetSignIn, lastSignIn, type LastSignIn} from './last-sign-in';
+import {chooseRemember, lastSignIn, rememberChosen, type LastSignIn} from './last-sign-in';
 // docs/editions.md (amendment of 2026-11-26): an extension adds ways to sign in (`sign-in.option` entries) and the ends of the
 // refusals that name them (`text` entries). The server offers the entries in the page state.
 import {offerSlots, Slot, slotText, useSlot, type Offered} from './slots';
@@ -72,6 +72,13 @@ function suggestion(state: LoginState, last: ReturnType<typeof lastSignIn>) {
 // docs/editions.md (amendment of 2026-11-26): the open sign-in page offers a password only; an extension adds other ways.
 function Login({state}: {state: LoginState}) {
   const [last, setLast] = useState(lastSignIn), [other, setOther] = useState(false);
+  // The owner (2026-12-18): nothing is kept unless the person chooses it; the choice covers each way to sign in on this page.
+  const [remember, setRemember] = useState(rememberChosen);
+  const choose = (chosen: boolean) => {
+    chooseRemember(chosen);
+    setRemember(chosen);
+    if (!chosen) setLast(null);
+  };
   const offer = other ? null : suggestion(state, last);
   const remembered = offer?.method === 'password' && !state.invalid;
   return <main className="login-card auth-card"><Brand/>
@@ -83,7 +90,7 @@ function Login({state}: {state: LoginState}) {
       {'Continue' in offer && <offer.Continue offer={offer} state={state}/>}
       <p className="auth-last-links small">
         <button type="button" className="auth-link" onClick={() => setOther(true)}>Not you? Use another account</button>
-        <button type="button" className="auth-link" onClick={() => {forgetSignIn(); setLast(null);}}>Forget this device</button>
+        <button type="button" className="auth-link" onClick={() => choose(false)}>Forget this device</button>
       </p>
       <p className="muted small">Remembered on this device only. On a shared computer, choose Forget this device.</p>
     </section>}
@@ -97,6 +104,9 @@ function Login({state}: {state: LoginState}) {
         defaultValue={state.username || (remembered ? offer.name : '')} required autoFocus={!offer || state.invalid}/>
       <label htmlFor="id_password">Password</label>
       <input id="id_password" name="password" type="password" autoComplete="current-password" required autoFocus={remembered}/>
+      <label className="auth-remember"><input type="checkbox" checked={remember}
+        onChange={event => choose(event.target.checked)}/> Remember me on this device</label>
+      {remember && <p className="muted small">Keeps your email and how you signed in, also after you sign out. Do not use this on a shared computer.</p>}
       <button type="submit">Sign in →</button>
     </form>
     {state.passwordResetUrl && <p className="auth-return"><a href={state.passwordResetUrl}>Forgot your password?</a></p>}
@@ -144,9 +154,9 @@ function AuthShell({state}: {state: AuthShellState}) {
 }
 
 // A chat preview holds message text, so it does not stay after the session ends. When the session ended (CASA 6.6.1),
-// every stored item of this site goes, the last sign-in method and name too. The server's sign-out and
-// session-end answers also send `Clear-Site-Data: "cache", "storage"` and expire each cookie of this site by name;
-// this covers a browser that ignores the header.
+// every stored item of this site goes. The server's sign-out and session-end answers also send
+// `Clear-Site-Data: "cache", "storage"` and expire each cookie of this site by name; this covers a browser that ignores
+// the header. The sign-in hint that the person chose to keep is a cookie of the sign-in page, and it stays.
 function clearStoredItems(ended: boolean) {
   try {
     for (const key of Object.keys(localStorage))
@@ -158,6 +168,8 @@ function clearStoredItems(ended: boolean) {
 export function mountAuthShell(container: HTMLElement, state: AuthShellState) {
   // The server says that the session ended (sign-out, or an ended session sent back to sign in).
   clearStoredItems(state.mode === 'login' && state.clearStorage === true);
+  // A kept sign-in hint means that the person chose it; the choice item went with the stored items at session end.
+  if (state.mode === 'login' && lastSignIn()) chooseRemember(true);
   if (state.mode === 'login') offerSlots(state.extensions?.offered);
   const root = createRoot(container);
   root.render(<AuthShell state={state}/>);

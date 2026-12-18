@@ -7280,26 +7280,52 @@ test('company plugins: an editor whose stored group is no longer active says so 
 
 test('React authentication shell keeps native credentials and CSRF out of client state', async ({page}) => {
   const posts: string[] = [];
+  let state = '"username":"remembered@example.test","invalid":true';
   await page.route('https://chat.test/accounts/login/**', async route => {
     if (route.request().method() === 'POST') { posts.push(route.request().postData() || ''); await route.fulfill({status: 200, body: 'ok'}); return; }
     await route.fulfill({contentType: 'text/html', body: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
       <div id="auth-shell-view"><form><input name="csrfmiddlewaretoken" value="csrf-value"></form></div>
-      <script id="auth-shell-data" type="application/json">{"mode":"login","extensions":{"offered":${JSON.stringify(offered)}},"passwordResetUrl":"/accounts/password/recovery/","username":"remembered@example.test","invalid":true}</script></body></html>`});
+      <script id="auth-shell-data" type="application/json">{"mode":"login","extensions":{"offered":${JSON.stringify(offered)}},"passwordResetUrl":"/accounts/password/recovery/",${state}}</script></body></html>`});
   });
+  const open = async () => {
+    await page.goto('https://chat.test/accounts/login/?next=/');
+    await page.addStyleTag({content: script('home.css')});
+    await page.addScriptTag({content: script('chat-assets/' + bundle)});
+    await page.addScriptTag({content: script('auth.js')});
+  };
+  const kept = async () => (await page.context().cookies('https://chat.test/accounts/login/')).filter(cookie => cookie.name === 'dezk_last_sign_in');
   await page.setViewportSize({width: 375, height: 812});
-  await page.goto('https://chat.test/accounts/login/?next=/');
-  await page.addStyleTag({content: script('home.css')});
-  await page.addScriptTag({content: script('chat-assets/' + bundle)});
-  await page.addScriptTag({content: script('auth.js')});
+  await open();
   await expect(page.getByRole('alert')).toContainText('not recognized');
   await expect(page.getByLabel('Email or username')).toHaveValue('remembered@example.test');
   await expect(page.getByRole('link',{name:'Forgot your password?',exact:true})).toHaveAttribute('href','/accounts/password/recovery/');
+  // The owner (2026-12-18): nothing is kept unless the person chooses it, and the choice stays in the browser.
+  const remember = page.getByLabel('Remember me on this device');
+  await expect(remember).not.toBeChecked();
+  await remember.check();
+  await expect(page.getByText('Do not use this on a shared computer.')).toBeVisible();
   await page.getByLabel('Password').fill('browser-only-password');
   await page.getByRole('button', {name: /Sign in/}).click();
   await expect.poll(() => posts.length).toBe(1);
-  expect(new URLSearchParams(posts[0]).get('csrfmiddlewaretoken')).toBe('csrf-value');
-  expect(new URLSearchParams(posts[0]).get('password')).toBe('browser-only-password');
+  expect([...new URLSearchParams(posts[0]).entries()]).toEqual([['csrfmiddlewaretoken', 'csrf-value'],
+    ['username', 'remembered@example.test'], ['password', 'browser-only-password']]);
+  expect(await page.evaluate(() => localStorage.getItem('dezk-remember-sign-in'))).toBe('1');
+  // CASA 6.6.1: after a sign-out every stored item goes, but the hint cookie that the person chose to keep stays, and
+  // the page shows the last sign-in with the choice still made.
+  await page.context().addCookies([{name: 'dezk_last_sign_in', value: encodeURIComponent('{"method":"password","name":"alice"}'),
+    url: 'https://chat.test/accounts/login/'}]);
+  await page.evaluate(() => localStorage.setItem('ap.0123456789abcdef01234567.preview.bot', 'Message text'));
+  state = '"username":"","invalid":false,"clearStorage":true';
+  await open();
+  await expect(page.locator('.auth-last')).toContainText('You last signed in here as alice.');
+  await expect(page.getByLabel('Email or username')).toHaveValue('alice');
+  await expect(remember).toBeChecked();
+  expect(await page.evaluate(() => Object.keys(localStorage))).toEqual(['dezk-remember-sign-in']);
   expect(await page.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // Clearing the choice forgets the hint at once.
+  await remember.uncheck();
+  await expect(page.locator('.auth-last')).toHaveCount(0);
+  expect([await kept(), await page.evaluate(() => localStorage.length)]).toEqual([[], 0]);
 });
 
 test('React invitation and ended-session recovery remain usable at phone width', async ({page}) => {
@@ -7314,9 +7340,10 @@ test('React invitation and ended-session recovery remain usable at phone width',
   await expect(page.getByRole('heading', {name: 'Invitation created.'})).toBeVisible();
   await expect(page.getByRole('link', {name: /private-token/})).toHaveAttribute('href', /private-token/);
   await expect(page.getByRole('button', {name: 'Copy invitation link'})).toBeVisible();
-  // CASA 6.6.1: when the page finds that the session ended, every stored item goes, the last sign-in hint too.
+  // CASA 6.6.1: when the page finds that the session ended, every stored item goes, the choice to keep the last
+  // sign-in too (the sign-in page restores it from the hint cookie that the person chose to keep).
   await page.evaluate(() => { localStorage.setItem('dezk.read-aloud.member-1', '{}');
-    localStorage.setItem('dezk-last-sign-in', '{"method":"provider","name":"alice@example.com"}');
+    localStorage.setItem('dezk-remember-sign-in', '1');
     sessionStorage.setItem('draft', 'private text'); });
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform-signed-out', {detail: {reason: 'idle'}})));
   expect(await page.evaluate(() => [Object.keys(localStorage), sessionStorage.length]))

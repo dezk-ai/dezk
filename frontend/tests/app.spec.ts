@@ -139,6 +139,8 @@ test('the standalone shell renders the page from the bootstrap and opens the sav
   const data = bootstrap();
   data.account = {...data.account, sign_in_method: 'password'} as typeof data.account;
   const reads: string[] = []; page.on('request', request => reads.push(new URL(request.url()).pathname));
+  // The person chose "Remember me on this device" on the sign-in page (sandboxed frames have no storage).
+  await page.addInitScript(() => { if (window === window.top) localStorage.setItem('dezk-remember-sign-in', '1'); });
   const requests = await start(page, {data, hash: '#conversation=' + conversation});
   await expect(page.getByText('Question 1', {exact: true})).toBeVisible();
   await expect(page.locator('#tenant-pill')).toHaveText('Fixture Company');
@@ -157,8 +159,11 @@ test('the standalone shell renders the page from the bootstrap and opens the sav
   await expect(accountMenu).toHaveCount(0);
   await expect(accountButton).toBeFocused();
   await expect(accountButton).toHaveAttribute('aria-expanded', 'false');
-  // The signed-in page remembers how this session signed in, and only that, on this device.
-  expect(await page.evaluate(() => localStorage.getItem('dezk-last-sign-in'))).toBe('{"method":"password","name":"alice@example.com"}');
+  // The signed-in page remembers how this session signed in, and only that, on this device, in a cookie that only the
+  // sign-in page receives, so that it stays after sign-out.
+  const [kept] = (await page.context().cookies('https://app.test/accounts/login/')).filter(cookie => cookie.name === 'dezk_last_sign_in');
+  expect([decodeURIComponent(kept.value), kept.path, kept.sameSite, kept.secure, kept.httpOnly])
+    .toEqual(['{"method":"password","name":"alice@example.com"}', '/accounts/login/', 'Strict', true, false]);
   // A failing desktop request can trigger one separate service-health read.
   expect(requests.filter(item => item === 'bootstrap').length).toBeGreaterThanOrEqual(1);
   expect(requests).not.toContain('create');
