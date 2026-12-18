@@ -506,7 +506,7 @@ class AdminHeldReadTests(Fresh, AssistantBrokerFixture):
                  json.dumps({'label': 'empty', 'tools': []}), None),
                 ('inspect_record', {'kind': 'members'},
                  json.dumps({'members': [{'name': 'Bob'}]}), None)):
-            with self.subTest(name=name, mark=mark):
+            with self.subTest(name=name, arguments=arguments, mark=mark):
                 self.fresh()
                 read, propose = str(uuid4()), str(uuid4())
                 broker = self.assistant_broker([
@@ -517,8 +517,12 @@ class AdminHeldReadTests(Fresh, AssistantBrokerFixture):
                     broker.native_web_tools = assistant_web_tools('brave')
                 broker.turn('trusted')
                 actions = len(self.content.actions)
-                await self.round(broker, self.request(tools=self.guest_tools()))
-                segment = [{'role': 'tool', 'tool_call_id': read, 'name': name, 'content': content}]
+                if name == 'inspect_record':
+                    await self.round(broker, self.request(tools=self.guest_tools()), self.page(content=content))
+                    segment = []
+                else:
+                    await self.round(broker, self.request(tools=self.guest_tools()))
+                    segment = [{'role': 'tool', 'tool_call_id': read, 'name': name, 'content': content}]
                 self.delivered.clear()
                 before = len(self.content.events)
                 await self.round(broker, self.request(2, segment=segment, tools=self.guest_tools()), self.page())
