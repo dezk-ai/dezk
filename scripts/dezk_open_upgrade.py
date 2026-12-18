@@ -73,6 +73,8 @@ from dezk_open import DIRECT_PROFILES, installed_connector_databases  # noqa: E4
 CONFIG = Path('/etc/dezk/community.env')
 UNIT = 'dezk-community.service'
 EXPIRY_TIMER = 'dezk-community-expiry.timer'
+PG_CERT_RENEW_TIMER = 'dezk-community-pg-cert-renew.timer'
+MANAGED_TIMERS = (EXPIRY_TIMER, PG_CERT_RENEW_TIMER)
 # The exit status of an upgrade that serves the new release but could not publish its release skills.
 EXIT_SKILLS_NOT_PUBLISHED = 3
 EXIT_ACTIVATED_NEEDS_ATTENTION = 4
@@ -559,7 +561,7 @@ class Upgrade:
             if (len(fields) not in (2, 3, 4) or fields[0] not in ('unit', 'file', 'absent')
                     or fields[0] == 'unit' and len(fields) < 3
                     or fields[0] == 'absent' and len(fields) != 2
-                    or len(fields) == 4 and (fields[:2] != ['unit', EXPIRY_TIMER]
+                    or len(fields) == 4 and (fields[0] != 'unit' or fields[1] not in MANAGED_TIMERS
                         or fields[2] not in ('absent', 'enabled', 'disabled') or fields[3] not in ('active', 'inactive'))
                     or fields[0] != 'unit' and (not fields[1].startswith('/') or '..' in Path(fields[1]).parts)
                     or fields[0] == 'file' and (len(fields) != 3 or not re.fullmatch('[0-9]{1,4}', fields[2]))):
@@ -575,7 +577,7 @@ class Upgrade:
             if rest[0] != 'enabled':
                 self.command(['systemctl', 'disable', '-q', name])
             # Older captures kept enablement only. Keep their original restoration rule.
-            if name == EXPIRY_TIMER and (rest[1:] == ['inactive'] or len(rest) == 1 and rest[0] != 'enabled'):
+            if name in MANAGED_TIMERS and (rest[1:] == ['inactive'] or len(rest) == 1 and rest[0] != 'enabled'):
                 self.command(['systemctl', 'stop', name])
         for kind, path, *rest in lines:
             path = Path(path)
@@ -756,12 +758,13 @@ class Upgrade:
             self.defer_interrupt = False
             self.remove_targets()
             if self.host_files is not None:
-                new_timer = f'unit\t{EXPIRY_TIMER}\tabsent\tinactive'
-                if new_timer in (self.host_files / 'manifest').read_text().splitlines():
-                    self.command(['systemctl', 'enable', '-q', '--now', EXPIRY_TIMER])
+                manifest_lines = (self.host_files / 'manifest').read_text().splitlines()
+                for timer in MANAGED_TIMERS:
+                    if f'unit\t{timer}\tabsent\tinactive' in manifest_lines:
+                        self.command(['systemctl', 'enable', '-q', '--now', timer])
             self.finish_operation()
         except (OSError, UpgradeFailed, UpgradeInterrupted, subprocess.SubprocessError) as error:
-            say(f'The release {self.release.name} serves. Check the expiry timer and the operation in {self.root}: {error}')
+            say(f'The release {self.release.name} serves. Check the timers and the operation in {self.root}: {error}')
             return EXIT_ACTIVATED_NEEDS_ATTENTION
         if self.previous == self.release:
             progress(f'The install already serves {self.release.name}.', flush=True)

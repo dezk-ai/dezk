@@ -64,6 +64,7 @@ PG_CLUSTER=dezk
 PG_PORT=55432
 PG_UNIT=postgresql@$PG_VERSION-$PG_CLUSTER.service
 PG_CA=$ETC/pg-ca.crt
+PG_TLS_DIR=$ETC/pg-tls
 PG_OPERATOR=dezk_operator
 PG_DATABASE=dezk_community
 OPERATOR_PROFILE=$PRIVATE/operator-postgresql.json
@@ -83,7 +84,8 @@ CONFIG=$ETC/community.env
 # The wrapper, start scripts and unit that an upgrade replaces. Each upgrade keeps the previous copies, and the
 # Firecracker and diagnostic guest image files that it replaces, in a folder of its own (keep_host_file).
 HOST_FILES=("$START" "$STOP_POST" "$MANAGE" "/etc/systemd/system/$UNIT"
-            "$EXPIRE" "/etc/systemd/system/$EXPIRY_UNIT" "/etc/systemd/system/$EXPIRY_TIMER")
+            "$EXPIRE" "/etc/systemd/system/$EXPIRY_UNIT" "/etc/systemd/system/$EXPIRY_TIMER"
+            "$PG_CERT_RENEW" "/etc/systemd/system/$PG_CERT_RENEW_UNIT" "/etc/systemd/system/$PG_CERT_RENEW_TIMER")
 LOG=/var/log/dezk-community-install.log
 # The host lock of each install and upgrade run (take_lock), and the journals of the upgrades.
 LOCK=/run/dezk-community/upgrade.lock
@@ -92,7 +94,7 @@ UPGRADES=$DEZK/upgrades
 RUN_ROOT_FILE=/run/dezk-community/run-root
 # The names that --model-key-env may not take: the variables of this script and of the commands it runs.
 SCRIPT_NAMES='PATH HOME SHELL IFS PWD OLDPWD USER LOGNAME TERM TMPDIR LANG LANGUAGE ENV CDPATH DEBIAN_FRONTEND
-  DEZK RUNTIME_ROOT RUN_PARENT SMOKE STATE_ROOT PRIVATE ETC PG_VERSION PG_CLUSTER PG_PORT PG_UNIT PG_CA PG_OPERATOR
+  DEZK RUNTIME_ROOT RUN_PARENT SMOKE STATE_ROOT PRIVATE ETC PG_VERSION PG_CLUSTER PG_PORT PG_UNIT PG_CA PG_TLS_DIR PG_OPERATOR
   PG_DATABASE OPERATOR_PROFILE UNIT START STOP_POST MANAGE EXPIRE EXPIRY_UNIT EXPIRY_TIMER PG_CERT_RENEW PG_CERT_RENEW_UNIT PG_CERT_RENEW_TIMER CONFIG HOST_FILES
   LOG LOCK UPGRADES RUN_ROOT_FILE BUNDLE_NAMES BUNDLES SCRIPT_NAMES'
 SCRIPT_NAMES=$(printf ' %s ' $SCRIPT_NAMES)
@@ -662,19 +664,19 @@ create_postgresql() {
   fi
   # Every service uid reads the CA; only postgres reads the server key.
   install -o root -g root -m 644 "$PRIVATE/pg-ca.crt" "$PG_CA"
-  install -d -m 755 -o postgres -g postgres "$conf/tls" "$conf/tls/initial"
-  install -o postgres -g postgres -m 600 "$PRIVATE/pg-server.key" "$conf/tls/initial/server.key"
-  install -o postgres -g postgres -m 644 "$PRIVATE/pg-server.crt" "$conf/tls/initial/server.crt"
-  ln -s "tls/initial" "$conf/current.new" && mv -Tf "$conf/current.new" "$conf/current"
-  ln -s "current/server.key" "$conf/server.key.link" && mv -Tf "$conf/server.key.link" "$conf/server.key"
-  ln -s "current/server.crt" "$conf/server.crt.link" && mv -Tf "$conf/server.crt.link" "$conf/server.crt"
+  [ ! -L "$PG_TLS_DIR" ] || fail "$PG_TLS_DIR is a link."
+  install -d -m 755 -o root -g root "$PG_TLS_DIR" "$PG_TLS_DIR/initial"
+  install -o postgres -g postgres -m 600 "$PRIVATE/pg-server.key" "$PG_TLS_DIR/initial/server.key"
+  install -o root -g root -m 644 "$PRIVATE/pg-server.crt" "$PG_TLS_DIR/initial/server.crt"
+  rm -f -- "$PG_TLS_DIR/current.new"
+  ln -sT "initial" "$PG_TLS_DIR/current.new" && mv -Tf "$PG_TLS_DIR/current.new" "$PG_TLS_DIR/current"
   install -d -m 755 -o postgres -g postgres "$conf/conf.d"
   cat > "$conf/conf.d/dezk.conf" <<EOF
 listen_addresses = '127.0.0.1'
 port = $PG_PORT
 ssl = on
-ssl_cert_file = '$conf/server.crt'
-ssl_key_file = '$conf/server.key'
+ssl_cert_file = '$PG_TLS_DIR/current/server.crt'
+ssl_key_file = '$PG_TLS_DIR/current/server.key'
 max_connections = 200
 shared_buffers = 128MB
 work_mem = 4MB
@@ -712,7 +714,6 @@ print("%s ROLE %s LOGIN CREATEDB CREATEROLE NOSUPERUSER NOREPLICATION PASSWORD %
   # PostgreSQL 16+: a CREATEROLE login owns what it creates only with self-grant.
   "${psql[@]}" -c "ALTER ROLE $PG_OPERATOR SET createrole_self_grant = 'set, inherit';" > /dev/null
   log "PostgreSQL $("${psql[@]}" -c 'show server_version') with TLS on 127.0.0.1:$PG_PORT"
-  install_pg_cert_renew
 }
 
 pg_cert_renew_text() {
@@ -727,38 +728,85 @@ case "${1:-}" in
 esac
 PRIVATE_DIR=${PRIVATE_DIR:-/root/dezk-community-private}
 PG_CONF_DIR=${PG_CONF_DIR:-/etc/postgresql/18/dezk}
+PG_TLS_DIR=${PG_TLS_DIR:-/etc/dezk/pg-tls}
+PG_SOCKET=${PG_SOCKET:-/var/run/postgresql}
 PG_PORT=${PG_PORT:-55432}
 RENEW_WINDOW_SECONDS=${RENEW_WINDOW_SECONDS:-5184000}
 PG_OWNER=${PG_OWNER-postgres:postgres}
-PG_RELOAD_CMD=${PG_RELOAD_CMD:-"sudo -u postgres psql -p \"$PG_PORT\" -d postgres -v ON_ERROR_STOP=1 -qAt -c 'SELECT pg_reload_conf();'"}
+PG_RELOAD_CMD=${PG_RELOAD_CMD:-}
 
-cert=$PG_CONF_DIR/server.crt
-key=$PG_CONF_DIR/server.key
 ca_crt=$PRIVATE_DIR/pg-ca.crt
 ca_key=$PRIVATE_DIR/pg-ca.key
 pending=$PRIVATE_DIR/pg-cert-reload.pending
 
+  as_pg_user() {
+    if [ -n "$PG_OWNER" ] && [ "$(id -u)" = 0 ]; then
+      runuser -u "${PG_OWNER%%:*}" -- "$@"
+    else
+      "$@"
+    fi
+  }
+
+  run_pg_or_root() {
+    if [ "$use_legacy" = 1 ]; then
+      as_pg_user "$@"
+    else
+      "$@"
+    fi
+  }
+
+  ensure_safe_tls_dir() {
+    [ ! -L "$PG_TLS_DIR" ] || { echo "Unsafe symlink at $PG_TLS_DIR" >&2; return 1; }
+    if [ ! -e "$PG_TLS_DIR" ]; then
+      install -d -m 755 "$PG_TLS_DIR"
+    fi
+    [ -d "$PG_TLS_DIR" ] && [ ! -L "$PG_TLS_DIR" ] || { echo "Missing directory $PG_TLS_DIR" >&2; return 1; }
+    local owner mode
+    owner=$(stat -c %u "$PG_TLS_DIR")
+    mode=$(stat -c %a "$PG_TLS_DIR")
+    [ "$owner" = "$(id -u)" ] || { echo "Unexpected owner $owner on $PG_TLS_DIR" >&2; return 1; }
+    [ "$((8#$mode & 022))" -eq 0 ] || { echo "Group/world-writable $PG_TLS_DIR ($mode)" >&2; return 1; }
+  }
+
   keys_match() {
-    [ -s "$cert" ] && [ -s "$key" ] || return 1
+    run_pg_or_root test -s "$cert" && run_pg_or_root test -s "$key" || return 1
     local c_pub k_pub
-    c_pub=$(openssl x509 -pubkey -noout -in "$cert" 2>/dev/null) || return 1
-    k_pub=$(openssl pkey -pubout -in "$key" 2>/dev/null) || return 1
+    c_pub=$(run_pg_or_root openssl x509 -pubkey -noout -in "$cert" 2>/dev/null) || return 1
+    k_pub=$(run_pg_or_root openssl pkey -pubout -in "$key" 2>/dev/null) || return 1
     [ -n "$c_pub" ] && [ "$c_pub" = "$k_pub" ]
   }
 
+  cert_valid() {
+    run_pg_or_root openssl x509 -checkend "$RENEW_WINDOW_SECONDS" -noout -in "$cert" >/dev/null 2>&1
+  }
+
+  cert_enddate() {
+    run_pg_or_root openssl x509 -enddate -noout -in "$cert" | cut -d= -f2
+  }
+
   reload_pg() {
-    local out
-    out=$(eval "$PG_RELOAD_CMD") || { echo "PostgreSQL reload command failed" >&2; return 1; }
+    local out pg_user
+    if [ -n "$PG_RELOAD_CMD" ]; then
+      out=$(eval "$PG_RELOAD_CMD") || { echo "PostgreSQL reload command failed" >&2; return 1; }
+    else
+      pg_user=${PG_OWNER%%:*}
+      pg_user=${pg_user:-postgres}
+      out=$(runuser -u "$pg_user" -- psql -h "$PG_SOCKET" -p "$PG_PORT" -d postgres -v ON_ERROR_STOP=1 -qAtX -c 'SELECT pg_reload_conf();') \
+        || { echo "PostgreSQL reload command failed" >&2; return 1; }
+    fi
     [ "$out" = t ] || { echo "PostgreSQL pg_reload_conf() returned '$out' instead of 't'" >&2; return 1; }
   }
 
   prune_stale_tls_dirs() {
-    local active='' d
-    [ -L "$PG_CONF_DIR/current" ] && active=$(basename "$(readlink "$PG_CONF_DIR/current")")
-    [ -d "$PG_CONF_DIR/tls" ] || return 0
-    for d in "$PG_CONF_DIR"/tls/*; do
-      [ -d "$d" ] || continue
+    local active='' d owner
+    [ -e "$PG_TLS_DIR" ] || [ -L "$PG_TLS_DIR" ] || return 0
+    ensure_safe_tls_dir
+    [ -L "$PG_TLS_DIR/current" ] && active=$(basename "$(readlink "$PG_TLS_DIR/current")")
+    for d in "$PG_TLS_DIR"/*; do
+      [ ! -L "$d" ] && [ -d "$d" ] || continue
       [ "$(basename "$d")" = "$active" ] && continue
+      owner=$(stat -c %u "$d")
+      [ "$owner" = "$(id -u)" ] || continue
       rm -rf -- "$d"
     done
   }
@@ -766,51 +814,73 @@ pending=$PRIVATE_DIR/pg-cert-reload.pending
   link_replace() {
     local target=$1 dest=$2 tmp_link=$2.new
     rm -f -- "$tmp_link"
-    ln -s "$target" "$tmp_link"
-    mv -Tf "$tmp_link" "$dest"
+    ln -sT -- "$target" "$tmp_link"
+    mv -Tf -- "$tmp_link" "$dest"
+  }
+
+  link_replace_pg() {
+    local target=$1 dest=$2 tmp_link=$2.new
+    as_pg_user bash -c 'rm -f -- "$2" && ln -sT -- "$1" "$2" && mv -Tf -- "$2" "$3"' _ "$target" "$tmp_link" "$dest"
   }
 
   install_gen_link() {
-    link_replace "tls/$1" "$PG_CONF_DIR/current"
+    link_replace "$1" "$PG_TLS_DIR/current"
   }
 
-[ -e "$cert" ] && [ -e "$key" ] || { echo "Missing PostgreSQL TLS files under $PG_CONF_DIR" >&2; exit 1; }
+if [ -e "$PG_TLS_DIR" ] || [ -L "$PG_TLS_DIR" ]; then
+  ensure_safe_tls_dir
+fi
+
+tls_current=$PG_TLS_DIR/current
+legacy_cert=$PG_CONF_DIR/server.crt
+legacy_key=$PG_CONF_DIR/server.key
+use_legacy=0
+if [ -e "$tls_current/server.crt" ] && [ -e "$tls_current/server.key" ]; then
+  cert=$tls_current/server.crt
+  key=$tls_current/server.key
+elif as_pg_user test -e "$legacy_cert" && as_pg_user test -e "$legacy_key"; then
+  cert=$legacy_cert
+  key=$legacy_key
+  use_legacy=1
+else
+  echo "Missing PostgreSQL TLS files under $PG_TLS_DIR and $PG_CONF_DIR" >&2
+  exit 1
+fi
+
 matched=0
 if keys_match; then
   matched=1
 fi
-if [ "$force" = 0 ] && [ "$matched" = 1 ] && openssl x509 -checkend "$RENEW_WINDOW_SECONDS" -noout -in "$cert" >/dev/null 2>&1; then
+if [ "$force" = 0 ] && [ "$matched" = 1 ] && cert_valid; then
   if [ -f "$pending" ]; then
     reload_pg
     rm -f "$pending"
     prune_stale_tls_dirs
-    echo "PostgreSQL TLS server certificate reload completed; expires $(openssl x509 -enddate -noout -in "$cert" | cut -d= -f2)"
+    echo "PostgreSQL TLS server certificate reload completed; expires $(cert_enddate)"
   fi
   exit 0
 fi
 
 [ -s "$ca_crt" ] && [ -s "$ca_key" ] || { echo "Missing PostgreSQL CA material under $PRIVATE_DIR" >&2; exit 1; }
+ensure_safe_tls_dir
 
-# Migrate legacy regular server.{key,crt} files to symlinks through current/ without mismatching the live pair.
-if [ ! -L "$key" ] || [ ! -L "$cert" ] || [ ! -L "$PG_CONF_DIR/current" ]; then
-  if [ "$matched" = 1 ]; then
-    legacy_gen="legacy-$(date -u +%Y%m%dT%H%M%SZ)-$$"
-    legacy_dir=$PG_CONF_DIR/tls/$legacy_gen
-    install -d -m 755 "$PG_CONF_DIR/tls" "$legacy_dir"
-    (umask 077; install -m 600 "$key" "$legacy_dir/server.key")
-    install -m 644 "$cert" "$legacy_dir/server.crt"
-    if [ -n "$PG_OWNER" ]; then
-      chown "$PG_OWNER" "$PG_CONF_DIR/tls" "$legacy_dir" \
-        "$legacy_dir/server.key" "$legacy_dir/server.crt"
-    fi
-    install_gen_link "$legacy_gen"
-    link_replace "current/server.key" "$key"
-    link_replace "current/server.crt" "$cert"
+# Migrate legacy regular server.{key,crt} files to symlinks into root-owned PG_TLS_DIR without mismatching the live pair.
+if [ "$use_legacy" = 1 ] && [ "$matched" = 1 ]; then
+  legacy_dir=$(mktemp -d "$PG_TLS_DIR/legacy-XXXXXXXXXX")
+  chmod 755 "$legacy_dir"
+  (umask 077; as_pg_user cat -- "$legacy_key" > "$legacy_dir/server.key" && chmod 600 "$legacy_dir/server.key")
+  as_pg_user cat -- "$legacy_cert" > "$legacy_dir/server.crt"
+  chmod 644 "$legacy_dir/server.crt"
+  if [ -n "$PG_OWNER" ]; then
+    chown -h "$PG_OWNER" "$legacy_dir/server.key"
   fi
+  install_gen_link "$(basename "$legacy_dir")"
+  link_replace_pg "$PG_TLS_DIR/current/server.key" "$legacy_key"
+  link_replace_pg "$PG_TLS_DIR/current/server.crt" "$legacy_cert"
 fi
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf -- "$tmp"' EXIT
 (
   umask 077
   openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj '/CN=127.0.0.1' \
@@ -822,32 +892,33 @@ trap 'rm -rf "$tmp"' EXIT
 openssl verify -CAfile "$ca_crt" "$tmp/server.crt" >/dev/null
 [ "$(openssl x509 -pubkey -noout -in "$tmp/server.crt")" = "$(openssl pkey -pubout -in "$tmp/server.key")" ]
 
-gen="gen-$(date -u +%Y%m%dT%H%M%SZ)-$$"
-gen_dir=$PG_CONF_DIR/tls/$gen
-install -d -m 755 "$PG_CONF_DIR/tls" "$gen_dir"
+gen_dir=$(mktemp -d "$PG_TLS_DIR/gen-XXXXXXXXXX")
+chmod 755 "$gen_dir"
 (umask 077; install -m 600 "$tmp/server.key" "$gen_dir/server.key")
 install -m 644 "$tmp/server.crt" "$gen_dir/server.crt"
 if [ -n "$PG_OWNER" ]; then
-  chown "$PG_OWNER" "$PG_CONF_DIR/tls" "$gen_dir" "$gen_dir/server.key" "$gen_dir/server.crt"
+  chown -h "$PG_OWNER" "$gen_dir/server.key"
 fi
 
 # Persist pending reload before flipping current so any reload failure retries on the next run.
-(umask 077; openssl x509 -fingerprint -sha256 -noout -in "$gen_dir/server.crt" > "$pending.new" && mv -f "$pending.new" "$pending")
-install_gen_link "$gen"
-if [ ! -L "$key" ] || [ ! -L "$cert" ]; then
-  link_replace "current/server.key" "$key"
-  link_replace "current/server.crt" "$cert"
+(umask 077; openssl x509 -fingerprint -sha256 -noout -in "$tmp/server.crt" > "$pending.new" && mv -f "$pending.new" "$pending")
+install_gen_link "$(basename "$gen_dir")"
+if [ "$use_legacy" = 1 ] && [ "$matched" = 0 ]; then
+  link_replace_pg "$PG_TLS_DIR/current/server.key" "$legacy_key"
+  link_replace_pg "$PG_TLS_DIR/current/server.crt" "$legacy_cert"
 fi
+cert=$tls_current/server.crt
+use_legacy=0
 rm -f -- "$PRIVATE_DIR/pg-server.key.new" "$PRIVATE_DIR/pg-server.crt.new"
-(umask 077; install -m 600 "$gen_dir/server.key" "$PRIVATE_DIR/pg-server.key.new")
+(umask 077; install -m 600 "$tmp/server.key" "$PRIVATE_DIR/pg-server.key.new")
 mv -f "$PRIVATE_DIR/pg-server.key.new" "$PRIVATE_DIR/pg-server.key"
-install -m 644 "$gen_dir/server.crt" "$PRIVATE_DIR/pg-server.crt.new"
+install -m 644 "$tmp/server.crt" "$PRIVATE_DIR/pg-server.crt.new"
 mv -f "$PRIVATE_DIR/pg-server.crt.new" "$PRIVATE_DIR/pg-server.crt"
 
 reload_pg
 rm -f "$pending"
 prune_stale_tls_dirs
-echo "PostgreSQL TLS server certificate renewed; expires $(openssl x509 -enddate -noout -in "$cert" | cut -d= -f2)"
+echo "PostgreSQL TLS server certificate renewed; expires $(cert_enddate)"
 EOF
 }
 
@@ -867,6 +938,7 @@ Type=oneshot
 ExecStart=$PG_CERT_RENEW
 Environment=PRIVATE_DIR=$PRIVATE
 Environment=PG_CONF_DIR=/etc/postgresql/$PG_VERSION/$PG_CLUSTER
+Environment=PG_TLS_DIR=$PG_TLS_DIR
 Environment=PG_PORT=$PG_PORT
 EOF
   cat > "/etc/systemd/system/$PG_CERT_RENEW_TIMER" <<'EOF'
@@ -882,8 +954,10 @@ Persistent=true
 WantedBy=timers.target
 EOF
   systemctl daemon-reload
-  systemctl enable -q --now "$PG_CERT_RENEW_TIMER"
-  log 'PostgreSQL TLS certificate renewal timer installed'
+  if [ -z "${backup:-}" ]; then
+    systemctl enable -q --now "$PG_CERT_RENEW_TIMER"
+    log 'PostgreSQL TLS certificate renewal timer installed'
+  fi
 }
 
 world_options() {
@@ -1052,6 +1126,7 @@ EOF
   systemctl enable -q "$UNIT"
   # An upgrade preserves the running schedule. Its committed release starts the timer only when it is new.
   if [ -z "$backup" ]; then systemctl enable -q --now "$EXPIRY_TIMER"; fi
+  install_pg_cert_renew
 }
 
 release_skills() {
@@ -1106,27 +1181,30 @@ start_unit() {
 
 start_host_files() {
   # B4, B5: a folder of this upgrade for the host files that it replaces, made before the first one changes.
-  # It holds the enablement of the unit and the timer, the wrapper, start scripts and units, and later each Firecracker
+  # It holds the enablement of the unit and the timers, the wrapper, start scripts and units, and later each Firecracker
   # and diagnostic guest image file that install_guest_tools replaces. dezk_open_upgrade.py puts them back before it
   # starts the previous release in a rollback; the exit trap puts them back when the upgrade did not switch.
-  local state file properties load='' enabled='' active='' key value
+  local state file timer properties load enabled active key value
   state=$(systemctl is-enabled "$UNIT" 2> /dev/null || true)
-  properties=$(systemctl show -p LoadState -p UnitFileState -p ActiveState "$EXPIRY_TIMER") || {
-    [[ $properties == *LoadState=not-found* ]] || return 1
-  }
-  while IFS='=' read -r key value; do
-    case $key in LoadState) load=$value ;; UnitFileState) enabled=$value ;; ActiveState) active=$value ;; esac
-  done <<< "$properties"
-  case "$load:$enabled:$active" in
-    not-found::inactive|not-found:not-found:inactive) enabled=absent ;;
-    loaded:enabled:active|loaded:enabled:inactive|loaded:disabled:active|loaded:disabled:inactive) ;;
-    *) fail 'The expiry timer state could not be saved. The upgrade stopped before changing the install.' ;;
-  esac
   install -d -m 700 "$PRIVATE"
   backup=$(mktemp -d "$PRIVATE/upgrade-host-files-XXXXXXXX")
   : > "$backup/manifest"
   printf 'unit\t%s\t%s\n' "$UNIT" "${state:-absent}" >> "$backup/manifest"
-  printf 'unit\t%s\t%s\t%s\n' "$EXPIRY_TIMER" "$enabled" "$active" >> "$backup/manifest"
+  for timer in "$EXPIRY_TIMER" "$PG_CERT_RENEW_TIMER"; do
+    load='' enabled='' active=''
+    properties=$(systemctl show -p LoadState -p UnitFileState -p ActiveState "$timer") || {
+      [[ $properties == *LoadState=not-found* ]] || return 1
+    }
+    while IFS='=' read -r key value; do
+      case $key in LoadState) load=$value ;; UnitFileState) enabled=$value ;; ActiveState) active=$value ;; esac
+    done <<< "$properties"
+    case "$load:$enabled:$active" in
+      not-found::inactive|not-found:not-found:inactive) enabled=absent ;;
+      loaded:enabled:active|loaded:enabled:inactive|loaded:disabled:active|loaded:disabled:inactive) ;;
+      *) fail "The timer $timer state could not be saved. The upgrade stopped before changing the install." ;;
+    esac
+    printf 'unit\t%s\t%s\t%s\n' "$timer" "$enabled" "$active" >> "$backup/manifest"
+  done
   for file in "${HOST_FILES[@]}"; do
     keep_host_file "$file"
   done
@@ -1161,7 +1239,8 @@ restore_host_files() {
     [ "$kind" = unit ] || continue
     if [ "$rest" = absent ] && [ "$(systemctl show -p LoadState --value "$path")" = not-found ]; then continue; fi
     if [ "$rest" != enabled ]; then systemctl disable -q "$path" || return 1; fi
-    if [ "$path" = "$EXPIRY_TIMER" ] && { [ "$active" = inactive ] || { [ -z "$active" ] && [ "$rest" != enabled ]; }; }; then
+    if { [ "$path" = "$EXPIRY_TIMER" ] || [ "$path" = "$PG_CERT_RENEW_TIMER" ]; } \
+      && { [ "$active" = inactive ] || { [ -z "$active" ] && [ "$rest" != enabled ]; }; }; then
       systemctl stop "$path" || return 1
     fi
   done < "$backup/manifest"
@@ -1248,9 +1327,6 @@ upgrade_install() {
   # The child finished. A late signal must leave its result and the exit trap's cleanup intact.
   trap '' INT TERM HUP
   upgrade_result=$result
-  case $result in
-    0|3|4) install_pg_cert_renew ;;
-  esac
   return "$result"
 }
 
