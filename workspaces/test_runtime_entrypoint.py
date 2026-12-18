@@ -82,6 +82,7 @@ class ReleaseAdapterTests(TestCase):
 
         import asyncio
         import os
+        import socket
         import stat
         import sys
         import aiohttp
@@ -90,7 +91,7 @@ class ReleaseAdapterTests(TestCase):
         scripts_dir = str(Path(__file__).resolve().parents[1] / 'scripts')
         if scripts_dir not in sys.path:
             sys.path.insert(0, scripts_dir)
-        from chat_runtime import bind_edge_site
+        from chat_runtime import bind_edge_site, unlink_edge_socket
 
         async def check_unix_edge():
             with TemporaryDirectory() as sock_dir:
@@ -102,13 +103,64 @@ class ReleaseAdapterTests(TestCase):
                 try:
                     _, bound = await bind_edge_site(runner, listen_address='127.0.0.1', port=0, edge_socket=str(sock_path))
                     self.assertEqual(bound, sock_path)
-                    self.assertEqual(stat.S_IMODE(os.lstat(sock_path).st_mode), 0o660)
+                    st = os.lstat(sock_path)
+                    self.assertEqual(stat.S_IMODE(st.st_mode), 0o660)
                     async with aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=str(sock_path))) as client:
                         async with client.get('http://localhost/ping') as resp:
                             self.assertEqual(resp.status, 200)
                             self.assertEqual(await resp.text(), 'ok')
+
+                    # Active listening socket must be refused without disturbing the live listener.
+                    runner_dup = web.AppRunner(app)
+                    await runner_dup.setup()
+                    try:
+                        with self.assertRaisesRegex(RuntimeError, 'Refusing active edge socket path'):
+                            await bind_edge_site(
+                                runner_dup, listen_address='127.0.0.1', port=0, edge_socket=str(sock_path),
+                            )
+                    finally:
+                        await runner_dup.cleanup()
+
+                    # Identity-checked unlink refuses wrong inode and removes matching inode.
+                    self.assertFalse(unlink_edge_socket(sock_path, (st.st_dev, st.st_ino + 1)))
+                    self.assertTrue(os.path.lexists(sock_path))
+                    self.assertTrue(unlink_edge_socket(sock_path, (st.st_dev, st.st_ino)))
+                    self.assertFalse(os.path.lexists(sock_path))
                 finally:
                     await runner.cleanup()
+
+                # Stale (closed) Unix socket is replaced cleanly.
+                stale_path = Path(sock_dir) / 'stale.sock'
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stale_sock:
+                    stale_sock.bind(str(stale_path))
+                    stale_sock.listen(1)
+                runner_stale = web.AppRunner(app)
+                await runner_stale.setup()
+                try:
+                    _, bound_stale = await bind_edge_site(
+                        runner_stale, listen_address='127.0.0.1', port=0, edge_socket=str(stale_path),
+                    )
+                    self.assertEqual(bound_stale, stale_path)
+                finally:
+                    await runner_stale.cleanup()
+
+                # Unknown group fails before creating a socket file.
+                bad_grp_path = Path(sock_dir) / 'badgrp.sock'
+                runner_grp = web.AppRunner(app)
+                await runner_grp.setup()
+                try:
+                    with self.assertRaisesRegex(RuntimeError, 'Unknown edge socket group'):
+                        await bind_edge_site(
+                            runner_grp,
+                            listen_address='127.0.0.1',
+                            port=0,
+                            edge_socket=str(bad_grp_path),
+                            edge_socket_group='nonexistent-dezk-group-xyz',
+                        )
+                    self.assertFalse(os.path.lexists(bad_grp_path))
+                finally:
+                    await runner_grp.cleanup()
+
                 sym_path = Path(sock_dir) / 'sym.sock'
                 sym_path.symlink_to(Path(sock_dir) / 'missing')
                 runner2 = web.AppRunner(app)
