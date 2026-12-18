@@ -138,6 +138,7 @@ jobs:
           /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           apt-get install --quiet=2 --yes --no-install-recommends postgresql-client-18
           uv_dir=$(mktemp -d)
+          chmod 0755 "$uv_dir"
           trap 'rm -rf "$uv_dir"' EXIT
           curl -fsSL -o "$uv_dir/uv.tar.gz" "https://github.com/astral-sh/uv/releases/download/0.13.6/uv-x86_64-unknown-linux-gnu.tar.gz"
           echo "f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645  $uv_dir/uv.tar.gz" | sha256sum -c -
@@ -145,7 +146,7 @@ jobs:
           useradd --create-home --shell /bin/bash ci
           mkdir -p /tmp/ci-cache/uv
           chown -R ci:ci "$PWD" /tmp/ci-cache/uv
-          runuser -u ci -- env UV_CACHE_DIR="$UV_CACHE_DIR" UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT="$PWD/.venv" "$uv_dir/uv" sync --frozen --python 3.14 --extra document-test --extra web-server
+          runuser -u ci -- env UV_CACHE_DIR="$UV_CACHE_DIR" UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT="$PWD/.venv" "$uv_dir/uv" sync --frozen --python 3.14 --extra document-test --extra web-server
           runuser -u ci -- .venv/bin/python scripts/ci_postgresql_tls.py
           socat TCP4-LISTEN:5432,bind=127.0.0.1,reuseaddr,fork,nodelay TCP4:postgres:5432,nodelay &
           bridge=$!
@@ -241,7 +242,7 @@ jobs:
           curl -fsSL -o "$uv_dir/uv.tar.gz" "https://github.com/astral-sh/uv/releases/download/0.13.6/uv-x86_64-unknown-linux-gnu.tar.gz"
           echo "f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645  $uv_dir/uv.tar.gz" | sha256sum -c -
           tar -xzf "$uv_dir/uv.tar.gz" -C "$uv_dir" --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
-          UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT="$PWD/.venv" "$uv_dir/uv" sync --frozen --python 3.14 --extra document-test --extra web-server
+          UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT="$PWD/.venv" "$uv_dir/uv" sync --frozen --python 3.14 --extra document-test --extra web-server
           .venv/bin/python scripts/install_desktop_client.py
           npm --prefix frontend ci --no-audit --no-fund
           npm --prefix frontend run build
