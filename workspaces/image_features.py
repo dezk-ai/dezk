@@ -85,6 +85,8 @@ COMMUNITY_ROOTS = {
     '137f900eb28f9a9b': ('a9bd3d8e160bc04c', ()),
     # Chromium 156.0.8078.149 and the 2026-12-15 snapshot from a full build.
     '8252c9b252b9f57b': ('137f900eb28f9a9b', ()),
+    # Package refresh of 2026-12-18 (Ubuntu snapshot 20261218T000000Z, shadow-utils CVE-2026-150246).
+    'ebed6850bb883397': ('8252c9b252b9f57b', ()),
 }
 
 
