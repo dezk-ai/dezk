@@ -7309,7 +7309,12 @@ test('React authentication shell keeps native credentials and CSRF out of client
   await expect.poll(() => posts.length).toBe(1);
   expect([...new URLSearchParams(posts[0]).entries()]).toEqual([['csrfmiddlewaretoken', 'csrf-value'],
     ['username', 'remembered@example.test'], ['password', 'browser-only-password']]);
-  expect(await page.evaluate(() => localStorage.getItem('dezk-remember-sign-in'))).toBe('1');
+  expect(await page.evaluate(() => sessionStorage.getItem('dezk-remember-sign-in'))).toBe('1');
+  // The choice is of one attempt: a new sign-in page without a kept hint shows the box clear, so the next person never
+  // inherits it.
+  state = '"username":"","invalid":false';
+  await open();
+  await expect(remember).not.toBeChecked();
   // CASA 6.6.1: after a sign-out every stored item goes, but the hint cookie that the person chose to keep stays, and
   // the page shows the last sign-in with the choice still made.
   await page.context().addCookies([{name: 'dezk_last_sign_in', value: encodeURIComponent('{"method":"password","name":"alice"}'),
@@ -7320,12 +7325,16 @@ test('React authentication shell keeps native credentials and CSRF out of client
   await expect(page.locator('.auth-last')).toContainText('You last signed in here as alice.');
   await expect(page.getByLabel('Email or username')).toHaveValue('alice');
   await expect(remember).toBeChecked();
-  expect(await page.evaluate(() => Object.keys(localStorage))).toEqual(['dezk-remember-sign-in']);
+  expect(await page.evaluate(() => [Object.keys(localStorage), sessionStorage.getItem('dezk-remember-sign-in')])).toEqual([[], '1']);
   expect(await page.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  // Clearing the choice forgets the hint at once.
+  // Another person clears the box and keeps the hint of the person who chose it; clearing the box forgets the hint.
+  await page.getByRole('button', {name: 'Not you? Use another account'}).click();
+  await expect(remember).not.toBeChecked();
+  expect(await kept()).toHaveLength(1);
+  await remember.check();
   await remember.uncheck();
   await expect(page.locator('.auth-last')).toHaveCount(0);
-  expect([await kept(), await page.evaluate(() => localStorage.length)]).toEqual([[], 0]);
+  expect([await kept(), await page.evaluate(() => sessionStorage.getItem('dezk-remember-sign-in'))]).toEqual([[], null]);
 });
 
 test('React invitation and ended-session recovery remain usable at phone width', async ({page}) => {
@@ -7343,7 +7352,7 @@ test('React invitation and ended-session recovery remain usable at phone width',
   // CASA 6.6.1: when the page finds that the session ended, every stored item goes, the choice to keep the last
   // sign-in too (the sign-in page restores it from the hint cookie that the person chose to keep).
   await page.evaluate(() => { localStorage.setItem('dezk.read-aloud.member-1', '{}');
-    localStorage.setItem('dezk-remember-sign-in', '1');
+    sessionStorage.setItem('dezk-remember-sign-in', '1');
     sessionStorage.setItem('draft', 'private text'); });
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform-signed-out', {detail: {reason: 'idle'}})));
   expect(await page.evaluate(() => [Object.keys(localStorage), sessionStorage.length]))

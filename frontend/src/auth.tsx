@@ -89,7 +89,10 @@ function Login({state}: {state: LoginState}) {
       {offer.method === 'password' && <p>You last signed in here as <strong>{offer.name}</strong>. Enter your password below.</p>}
       {'Continue' in offer && <offer.Continue offer={offer} state={state}/>}
       <p className="auth-last-links small">
-        <button type="button" className="auth-link" onClick={() => setOther(true)}>Not you? Use another account</button>
+        <button type="button" className="auth-link" onClick={() => {
+          // Another person makes their own choice; the kept hint stays until a sign-in with the choice replaces it.
+          setOther(true); chooseRemember(false, {forget: false}); setRemember(false);
+        }}>Not you? Use another account</button>
         <button type="button" className="auth-link" onClick={() => choose(false)}>Forget this device</button>
       </p>
       <p className="muted small">Remembered on this device only. On a shared computer, choose Forget this device.</p>
@@ -168,8 +171,9 @@ function clearStoredItems(ended: boolean) {
 export function mountAuthShell(container: HTMLElement, state: AuthShellState) {
   // The server says that the session ended (sign-out, or an ended session sent back to sign in).
   clearStoredItems(state.mode === 'login' && state.clearStorage === true);
-  // A kept sign-in hint means that the person chose it; the choice item went with the stored items at session end.
-  if (state.mode === 'login' && lastSignIn()) chooseRemember(true);
+  // A refused attempt answers a post of this tab, so it keeps the choice of that attempt. Any other sign-in page starts an
+  // attempt: a kept hint means that the person chose it, and without one an earlier attempt's choice goes.
+  if (state.mode === 'login' && !state.invalid) chooseRemember(!!lastSignIn(), {forget: false});
   if (state.mode === 'login') offerSlots(state.extensions?.offered);
   const root = createRoot(container);
   root.render(<AuthShell state={state}/>);
