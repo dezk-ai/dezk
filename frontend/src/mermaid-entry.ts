@@ -1,5 +1,5 @@
 /* Mermaid diagrams for the Markdown file preview (owner, 2026-10-20; ADR 0145 amendment).
- * This module is built as its own chunk by vite.mermaid.config.ts, and the page loads it only
+ * This module is built as its own chunk by vite.workers.config.ts (--mode mermaid), and the page loads it only
  * when a previewed document has a `mermaid` block. The diagram source is untrusted: a bot, a web
  * page it read, or another person may have written it. Mermaid runs in strict mode with text
  * labels, its own sanitiser, and no click callbacks; a diagram may not change those settings.
