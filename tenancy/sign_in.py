@@ -286,7 +286,9 @@ EXPIRED = 'Thu, 01 Jan 1970 00:00:00 GMT'
 def site_cookies():
     """Each cookie that this site sets, with the attributes it is set with: (name, path, domain, secure, httponly,
     samesite). The session and CSRF cookies, Django's message cookie and, in a tree with extensions, the proof
-    cookie of a sign-in again (the named part ``sign_in_marks``)."""
+    cookie of a sign-in again (the named part ``sign_in_marks``).
+    The page's ``dezk_last_sign_in`` cookie is not here: it holds only the method and the name of the last sign-in that
+    the person chose to keep on this device (frontend/src/last-sign-in.ts), and it stays after sign-out."""
     cookies = [
         (settings.SESSION_COOKIE_NAME, settings.SESSION_COOKIE_PATH, settings.SESSION_COOKIE_DOMAIN,
          settings.SESSION_COOKIE_SECURE, settings.SESSION_COOKIE_HTTPONLY, settings.SESSION_COOKIE_SAMESITE),

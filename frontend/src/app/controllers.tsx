@@ -96,9 +96,10 @@ export function useMountControllers({
     // The status line shows only when the chat is not healthy (the owner, 2026-10-22).
     const statusLine = byId('chat-status');
     if (statusLine) watchChatStatus(statusLine);
-    // The sign-in page offers this way of signing in next time, on this device only.
+    // When the person chose it on the sign-in page, that page offers this way of signing in next time, on this
+    // device only.
     const {sign_in_method: method, email} = data.account;
-    rememberSignIn(method, email);
+    rememberSignIn(method, email, options.loginUrl);
     // Start the member's computer after a fresh sign-in. The chip shows its progress or refusal;
     // the start opens no desktop, and the edge checks the start as it does a click on the chip.
     if (data.start_computer) void startComputerAfterSignIn();
