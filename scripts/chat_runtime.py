@@ -55,14 +55,42 @@ def public_pages(args, *, environ=os.environ):
     return launch_edition_of(args) == 'open' and dezk_env.get('DEZK_PUBLIC_PAGES', environ=environ) == '1'
 
 
+def unlink_edge_socket(sock_path, expected_identity):
+    """Remove ``sock_path`` only if it still refers to the socket inode this instance bound."""
+    try:
+        st = os.lstat(sock_path)
+    except FileNotFoundError:
+        return False
+    if stat.S_ISSOCK(st.st_mode) and (st.st_dev, st.st_ino) == expected_identity:
+        Path(sock_path).unlink(missing_ok=True)
+        return True
+    return False
+
+
 async def bind_edge_site(runner, *, listen_address, port, ssl_context=None, edge_socket='', edge_socket_group=''):
     """Bind the chat edge to a 0660 Unix domain socket or loopback TLS TCP port."""
     if edge_socket:
+        gid = None
+        if edge_socket_group:
+            try:
+                gid = int(edge_socket_group) if edge_socket_group.isdigit() else grp.getgrnam(edge_socket_group).gr_gid
+            except (KeyError, ValueError) as exc:
+                raise RuntimeError(f'Unknown edge socket group: {edge_socket_group!r}') from exc
         sock_path = Path(edge_socket)
         sock_path.parent.mkdir(parents=True, exist_ok=True)
         if os.path.lexists(sock_path):
             if not stat.S_ISSOCK(os.lstat(sock_path).st_mode):
                 raise RuntimeError('Refusing non-socket edge socket path.')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                probe.settimeout(0.5)
+                try:
+                    probe.connect(str(sock_path))
+                except (ConnectionRefusedError, FileNotFoundError):
+                    pass
+                except OSError as exc:
+                    raise RuntimeError('Refusing active edge socket path.') from exc
+                else:
+                    raise RuntimeError('Refusing active edge socket path.')
             sock_path.unlink(missing_ok=True)
         site = web.UnixSite(runner, str(sock_path))
         old_umask = os.umask(0o117)
@@ -70,10 +98,14 @@ async def bind_edge_site(runner, *, listen_address, port, ssl_context=None, edge
             await site.start()
         finally:
             os.umask(old_umask)
-        os.chmod(sock_path, 0o660)
-        if edge_socket_group:
-            gid = int(edge_socket_group) if edge_socket_group.isdigit() else grp.getgrnam(edge_socket_group).gr_gid
-            os.chown(sock_path, -1, gid)
+        try:
+            os.chmod(sock_path, 0o660)
+            if gid is not None:
+                os.chown(sock_path, -1, gid)
+        except BaseException:
+            sock_path.unlink(missing_ok=True)
+            await site.stop()
+            raise
         return site, sock_path
     site = web.TCPSite(runner, listen_address, port, ssl_context=ssl_context)
     await site.start()
@@ -887,6 +919,13 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
     from scripts.demo_service_identities import ServiceIdentities, web_process_identity
     if type(service_identities) is not ServiceIdentities or service_identities.publisher != publisher_uid:
         raise ProviderDenied('Closed trusted chat service identities required.')
+    args = getattr(experiment, 'args', None)
+    edge_socket_arg = getattr(args, 'edge_socket', '') or ''
+    edge_socket_group_arg = getattr(args, 'edge_socket_group', '') or ''
+    if edge_socket_group_arg and not edge_socket_arg:
+        raise RuntimeError('--edge-socket-group requires --edge-socket.')
+    if edge_socket_arg and not getattr(args, 'demo_start_only', False):
+        raise RuntimeError('--edge-socket is only supported in start-only serving mode.')
     web_uid, registry_uid = service_identities.web, service_identities.registry
     # The world of this start (demo_runtime.launch_world).
     world = experiment.world
@@ -1369,6 +1408,7 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
         from workspaces.stream_wake import ROOM_DUE
         room_notices = wake_hub.follow((ROOM_DUE,)) if wake_hub is not None else None
         bound_edge_socket = None
+        bound_edge_identity = None
         try:
             _, bound_edge_socket = await bind_edge_site(
                 runner,
@@ -1378,6 +1418,9 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
                 edge_socket=edge_socket,
                 edge_socket_group=edge_socket_group,
             )
+            if bound_edge_socket is not None:
+                st = os.lstat(bound_edge_socket)
+                bound_edge_identity = (st.st_dev, st.st_ino)
             ready.set()
             # ADR 0133: a room turn runs in a fresh workspace of its own, whose
             # host exists only once the turn's authority is published; the due
@@ -1422,8 +1465,8 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
             if edge_services is not None:
                 await edge_services.close()
             await runner.cleanup()
-            if bound_edge_socket is not None:
-                bound_edge_socket.unlink(missing_ok=True)
+            if bound_edge_socket is not None and bound_edge_identity is not None:
+                unlink_edge_socket(bound_edge_socket, bound_edge_identity)
     def serve():
         try:
             asyncio.run(edge())
