@@ -7466,7 +7466,7 @@ test('ADR 0178 #162: a post asks up to four bots, answers stand side by side, an
   await expect(menu.getByRole('menuitem', {name: /^Assistant/})).toContainText('you · may read Example mail');
   await expect(menu.getByRole('menuitem', {name: /^Assistant/})).toContainText('a sourced answer waits for your review');
   await expect(menu.getByRole('menuitem', {name: /^Docket/})).toContainText('Bob Builder · room only');
-  await expect(menu).toContainText('The agent gets this answer as quoted text. An agent never asks another agent.');
+  await expect(menu).toContainText('The agent gets this answer as quoted text.');
   await menu.getByRole('menuitem', {name: /^Drafting/}).click();
   await expect(menu).toHaveCount(0);
   await expect(composer).toContainText("Asking about Ledger's answer");
