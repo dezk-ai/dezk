@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 # Rollback for one release: an edition builder of an earlier release runs this module from the source it
 # names and takes this name from it. The current builders import it themselves.
 from types import MappingProxyType  # noqa: F401
@@ -182,6 +183,8 @@ class Edition:
     # Requirement files of the source that the build adds to the wheels and the stage installs on top of the
     # project wheel: an edition's own dependencies, which the open pyproject.toml does not name.
     requirements = ()
+    # Hashed requirement lock file of the source, matching pyproject.toml and edition.requirements (#784).
+    locked_requirements = 'scripts/release_requirements.txt'
     # The prefix of the build's temporary folder.
     build_prefix = 'dezk-release-build-'
     # The source files that a staged release must hold.
@@ -585,6 +588,90 @@ def write_release_facts(source, repo, commit, version, built_at):
 
 
 PINNED_REQUIREMENT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,-]+\])?==[A-Za-z0-9.+!_-]+')
+LOCKED_REQUIREMENT = re.compile(r'([A-Za-z0-9][A-Za-z0-9._-]*)==([A-Za-z0-9.+!_-]+)')
+SHA256_HASH = re.compile(r'sha256:[0-9a-f]{64}\Z')
+
+
+def _normalize_package_name(name):
+    return re.sub(r'[-_.]+', '-', name).lower()
+
+
+def _parse_direct_pin(entry, label):
+    """Parse one direct ``name([extras])?==version`` specifier (with optional ``; marker``)."""
+    spec = entry.split(';', 1)[0].strip()
+    if not PINNED_REQUIREMENT.fullmatch(spec):
+        fail(f'{label}: pin each requirement to one version (name==version): {entry}')
+    raw_name, _, version = spec.partition('==')
+    package = raw_name.split('[', 1)[0]
+    return _normalize_package_name(package), version
+
+
+def _read_logical_lines(path):
+    """Join trailing-backslash continuations and strip comments/blank lines."""
+    lines, pending = [], []
+    for raw in Path(path).read_text(encoding='utf-8').splitlines():
+        stripped = raw.strip()
+        if not pending and (not stripped or stripped.startswith('#')):
+            continue
+        if stripped.endswith('\\'):
+            pending.append(stripped[:-1].strip())
+        else:
+            pending.append(stripped)
+            lines.append(' '.join(part for part in pending if part))
+            pending.clear()
+    if pending:
+        lines.append(' '.join(part for part in pending if part))
+    return lines
+
+
+def locked_requirement_file(source, edition=OPEN):
+    """Validate and return the edition's hashed lock requirements path in ``source``."""
+    source = Path(source)
+    requirement_arguments(source, edition)
+    locked_rel = getattr(edition, 'locked_requirements', None)
+    if not locked_rel:
+        fail('The edition defines no locked requirements file.')
+    locked_path = source / locked_rel
+    if not locked_path.is_file():
+        fail(f'The release commit has no {locked_rel}.')
+    locked_versions = {}
+    for line in _read_logical_lines(locked_path):
+        entry, *hash_parts = line.split(' --hash=')
+        if not hash_parts:
+            fail(f'{locked_rel}: every locked requirement must include --hash=sha256: {line}')
+        for hash_value in hash_parts:
+            if not SHA256_HASH.fullmatch(hash_value.strip()):
+                fail(f'{locked_rel}: invalid requirement hash: {hash_value.strip()}')
+        spec = entry.split(';', 1)[0].strip()
+        match = LOCKED_REQUIREMENT.fullmatch(spec)
+        if not match:
+            fail(f'{locked_rel}: pin each requirement to one version (name==version): {entry}')
+        locked_versions.setdefault(_normalize_package_name(match.group(1)), set()).add(match.group(2))
+    pyproject_path = source / 'pyproject.toml'
+    if not pyproject_path.is_file():
+        fail('The release commit has no pyproject.toml.')
+    project = tomllib.loads(pyproject_path.read_text(encoding='utf-8')).get('project', {})
+    expected = [(entry, 'pyproject.toml') for entry in project.get('dependencies', ())]
+    extras_raw = (edition.extras or '').strip()
+    if extras_raw:
+        if not (extras_raw.startswith('[') and extras_raw.endswith(']')):
+            fail(f'Invalid edition extras specification: {edition.extras}')
+        optional = project.get('optional-dependencies', {})
+        for extra in (item.strip() for item in extras_raw[1:-1].split(',') if item.strip()):
+            if extra not in optional:
+                fail(f'pyproject.toml has no optional dependency extra {extra}.')
+            expected.extend((entry, f'pyproject.toml[{extra}]') for entry in optional[extra])
+    for name in edition.requirements:
+        for line in (source / name).read_text(encoding='utf-8').splitlines():
+            cleaned = line.split('#', 1)[0].strip()
+            if cleaned:
+                expected.append((cleaned, name))
+    for entry, label in expected:
+        package, version = _parse_direct_pin(entry, label)
+        versions = locked_versions.get(package)
+        if not versions or version not in versions:
+            fail(f'{locked_rel} does not match {label} for {package}=={version} (found {sorted(versions or ())}).')
+    return locked_path
 
 
 def requirement_arguments(source, edition):
@@ -662,9 +749,12 @@ def build(args, edition=OPEN):
         archive_tree(python, output / 'python.tar.gz', PYTHON_DIR, leave_out_folders=(BYTECODE,))
         wheels = temporary / 'wheels'
         wheels.mkdir()
-        subprocess.run([sys.executable, '-m', 'pip', 'wheel', '--only-binary=:all:',
-                        '--wheel-dir', str(wheels), *requirement_arguments(source, edition),
-                        str(source) + edition.extras],
+        locked = locked_requirement_file(source, edition)
+        subprocess.run([sys.executable, '-m', 'pip', 'wheel', '--only-binary=:all:', '--require-hashes',
+                        '--wheel-dir', str(wheels), '-r', str(locked)],
+                       check=True)
+        subprocess.run([sys.executable, '-m', 'pip', 'wheel', '--no-deps', '--only-binary=:all:',
+                        '--wheel-dir', str(wheels), str(source)],
                        check=True)
         archive_tree(wheels, output / 'wheels.tar.gz', 'wheels')
         names = FILES
@@ -909,9 +999,18 @@ def stage(args, edition=OPEN):
     wheels = sorted(wheelhouse.glob(re.sub(r'[-_.]+', '_', edition.project) + '-*.whl'))
     if len(wheels) != 1:
         fail('Expected exactly one application wheel.')
-    subprocess.run([str(source / '.venv/bin/python'), '-m', 'pip', 'install',
-                    '--no-index', '--find-links', str(wheelhouse), *requirement_arguments(source, edition),
-                    str(wheels[0]) + edition.extras], check=True)
+    locked_rel = getattr(edition, 'locked_requirements', None)
+    if locked_rel and (source / locked_rel).is_file():
+        locked = locked_requirement_file(source, edition)
+        subprocess.run([str(source / '.venv/bin/python'), '-m', 'pip', 'install',
+                        '--no-index', '--find-links', str(wheelhouse), '--only-binary=:all:',
+                        '--require-hashes', '-r', str(locked)], check=True)
+        subprocess.run([str(source / '.venv/bin/python'), '-m', 'pip', 'install',
+                        '--no-index', '--no-deps', str(wheels[0])], check=True)
+    else:
+        subprocess.run([str(source / '.venv/bin/python'), '-m', 'pip', 'install',
+                        '--no-index', '--find-links', str(wheelhouse), *requirement_arguments(source, edition),
+                        str(wheels[0]) + edition.extras], check=True)
     if edition.name == 'open' and args.guest_artifacts:
         stage_web_skill_hub(release, source, edition)
     (release / 'release.json').write_bytes((bundle / 'release.json').read_bytes())
