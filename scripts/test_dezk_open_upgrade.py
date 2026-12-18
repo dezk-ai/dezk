@@ -821,7 +821,7 @@ class CommunityUpgradeTests(SimpleTestCase):
         install_env = (f'set -euo pipefail\nlog() {{ :; }}\nPG_CERT_RENEW={pg_renew}\n'
                        f'PG_CERT_RENEW_UNIT=dezk-community-pg-cert-renew.service\n'
                        f'PG_CERT_RENEW_TIMER=dezk-community-pg-cert-renew.timer\n'
-                       f'PRIVATE={pg_priv}\nPG_VERSION=18\nPG_CLUSTER=dezk\nPG_PORT=55432\n'
+                       f'PRIVATE={pg_priv}\nPG_VERSION=18\nPG_CLUSTER=dezk\nPG_PORT=55432\nPG_UNIT=postgresql@18-dezk.service\n'
                        + shell_function(installer, 'pg_cert_renew_text') + install_fn
                        + '\ninstall_pg_cert_renew\n')
         subprocess.run(['bash', '-c', install_env], check=True, timeout=20,
@@ -841,7 +841,7 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
         serial_long = subprocess.run(['openssl', 'x509', '-serial', '-noout', '-in', str(pg_conf / 'server.crt')],
                                      capture_output=True, text=True, check=True).stdout
         pg_env = {'PATH': os.environ['PATH'], 'PRIVATE_DIR': str(pg_priv), 'PG_CONF_DIR': str(pg_conf),
-                  'PG_OWNER': '', 'PG_RELOAD_CMD': f'echo reloaded >> {reload_log}'}
+                  'PG_OWNER': '', 'PG_RELOAD_CMD': f'echo reloaded >> {reload_log}; echo t'}
         res_skip = subprocess.run(['bash', str(pg_renew)], capture_output=True, text=True, timeout=10, env=pg_env)
         self.assertEqual((res_skip.returncode, res_skip.stdout, reload_log.exists()), (0, '', False), res_skip.stderr)
         self.assertEqual(subprocess.run(['openssl', 'x509', '-serial', '-noout', '-in', str(pg_conf / 'server.crt')],
@@ -852,13 +852,23 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
 '''], check=True)
         serial_short = subprocess.run(['openssl', 'x509', '-serial', '-noout', '-in', str(pg_conf / 'server.crt')],
                                       capture_output=True, text=True, check=True).stdout
-        res_renew = subprocess.run(['bash', str(pg_renew)], capture_output=True, text=True, timeout=10, env=pg_env)
-        self.assertEqual(res_renew.returncode, 0, res_renew.stderr)
-        self.assertIn('PostgreSQL TLS server certificate renewed', res_renew.stdout)
-        self.assertEqual(reload_log.read_text(), 'reloaded\n')
+        res_fail = subprocess.run(['bash', str(pg_renew)], capture_output=True, text=True, timeout=10,
+                                  env={**pg_env, 'PG_RELOAD_CMD': 'echo f'})
+        self.assertNotEqual(res_fail.returncode, 0)
+        self.assertTrue((pg_priv / 'pg-cert-reload.pending').is_file())
+        self.assertTrue((pg_conf / 'current').is_symlink())
+        self.assertTrue((pg_conf / 'server.crt').is_symlink() and (pg_conf / 'server.key').is_symlink())
         serial_after = subprocess.run(['openssl', 'x509', '-serial', '-noout', '-in', str(pg_conf / 'server.crt')],
                                       capture_output=True, text=True, check=True).stdout
         self.assertNotEqual(serial_after, serial_short)
+        res_retry = subprocess.run(['bash', str(pg_renew)], capture_output=True, text=True, timeout=10, env=pg_env)
+        self.assertEqual(res_retry.returncode, 0, res_retry.stderr)
+        self.assertIn('PostgreSQL TLS server certificate reload completed', res_retry.stdout)
+        self.assertEqual(reload_log.read_text(), 'reloaded\n')
+        self.assertFalse((pg_priv / 'pg-cert-reload.pending').exists())
+        self.assertEqual(subprocess.run(['openssl', 'x509', '-serial', '-noout', '-in', str(pg_conf / 'server.crt')],
+                                        capture_output=True, text=True, check=True).stdout, serial_after)
+        self.assertEqual(len(list((pg_conf / 'tls').iterdir())), 1)
         subprocess.run(['openssl', 'verify', '-CAfile', str(pg_priv / 'pg-ca.crt'), str(pg_conf / 'server.crt')],
                        check=True, capture_output=True)
         # Community release hardening (owner, 2026-12-01). Each check below runs before the first package or host change.

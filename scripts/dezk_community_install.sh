@@ -662,8 +662,12 @@ create_postgresql() {
   fi
   # Every service uid reads the CA; only postgres reads the server key.
   install -o root -g root -m 644 "$PRIVATE/pg-ca.crt" "$PG_CA"
-  install -o postgres -g postgres -m 600 "$PRIVATE/pg-server.key" "$conf/server.key"
-  install -o postgres -g postgres -m 644 "$PRIVATE/pg-server.crt" "$conf/server.crt"
+  install -d -m 755 -o postgres -g postgres "$conf/tls" "$conf/tls/initial"
+  install -o postgres -g postgres -m 600 "$PRIVATE/pg-server.key" "$conf/tls/initial/server.key"
+  install -o postgres -g postgres -m 644 "$PRIVATE/pg-server.crt" "$conf/tls/initial/server.crt"
+  ln -s "tls/initial" "$conf/current.new" && mv -Tf "$conf/current.new" "$conf/current"
+  ln -s "current/server.key" "$conf/server.key.link" && mv -Tf "$conf/server.key.link" "$conf/server.key"
+  ln -s "current/server.crt" "$conf/server.crt.link" && mv -Tf "$conf/server.crt.link" "$conf/server.crt"
   install -d -m 755 -o postgres -g postgres "$conf/conf.d"
   cat > "$conf/conf.d/dezk.conf" <<EOF
 listen_addresses = '127.0.0.1'
@@ -726,18 +730,82 @@ PG_CONF_DIR=${PG_CONF_DIR:-/etc/postgresql/18/dezk}
 PG_PORT=${PG_PORT:-55432}
 RENEW_WINDOW_SECONDS=${RENEW_WINDOW_SECONDS:-5184000}
 PG_OWNER=${PG_OWNER-postgres:postgres}
-PG_RELOAD_CMD=${PG_RELOAD_CMD:-"sudo -u postgres psql -p \"$PG_PORT\" -d postgres -v ON_ERROR_STOP=1 -qAt -c 'SELECT pg_reload_conf();' >/dev/null"}
+PG_RELOAD_CMD=${PG_RELOAD_CMD:-"sudo -u postgres psql -p \"$PG_PORT\" -d postgres -v ON_ERROR_STOP=1 -qAt -c 'SELECT pg_reload_conf();'"}
 
 cert=$PG_CONF_DIR/server.crt
 key=$PG_CONF_DIR/server.key
 ca_crt=$PRIVATE_DIR/pg-ca.crt
 ca_key=$PRIVATE_DIR/pg-ca.key
+pending=$PRIVATE_DIR/pg-cert-reload.pending
 
-[ -s "$cert" ] || { echo "Missing PostgreSQL server certificate: $cert" >&2; exit 1; }
-if [ "$force" = 0 ] && openssl x509 -checkend "$RENEW_WINDOW_SECONDS" -noout -in "$cert" >/dev/null 2>&1; then
+  keys_match() {
+    [ -s "$cert" ] && [ -s "$key" ] || return 1
+    local c_pub k_pub
+    c_pub=$(openssl x509 -pubkey -noout -in "$cert" 2>/dev/null) || return 1
+    k_pub=$(openssl pkey -pubout -in "$key" 2>/dev/null) || return 1
+    [ -n "$c_pub" ] && [ "$c_pub" = "$k_pub" ]
+  }
+
+  reload_pg() {
+    local out
+    out=$(eval "$PG_RELOAD_CMD") || { echo "PostgreSQL reload command failed" >&2; return 1; }
+    [ "$out" = t ] || { echo "PostgreSQL pg_reload_conf() returned '$out' instead of 't'" >&2; return 1; }
+  }
+
+  prune_stale_tls_dirs() {
+    local active='' d
+    [ -L "$PG_CONF_DIR/current" ] && active=$(basename "$(readlink "$PG_CONF_DIR/current")")
+    [ -d "$PG_CONF_DIR/tls" ] || return 0
+    for d in "$PG_CONF_DIR"/tls/*; do
+      [ -d "$d" ] || continue
+      [ "$(basename "$d")" = "$active" ] && continue
+      rm -rf -- "$d"
+    done
+  }
+
+  install_gen_link() {
+    local gen=$1
+    ln -s "tls/$gen" "$PG_CONF_DIR/current.new"
+    mv -Tf "$PG_CONF_DIR/current.new" "$PG_CONF_DIR/current"
+  }
+
+[ -e "$cert" ] && [ -e "$key" ] || { echo "Missing PostgreSQL TLS files under $PG_CONF_DIR" >&2; exit 1; }
+matched=0
+if keys_match; then
+  matched=1
+fi
+if [ "$force" = 0 ] && [ "$matched" = 1 ] && openssl x509 -checkend "$RENEW_WINDOW_SECONDS" -noout -in "$cert" >/dev/null 2>&1; then
+  if [ -f "$pending" ]; then
+    reload_pg
+    rm -f "$pending"
+    prune_stale_tls_dirs
+    echo "PostgreSQL TLS server certificate reload completed; expires $(openssl x509 -enddate -noout -in "$cert" | cut -d= -f2)"
+  fi
   exit 0
 fi
+
 [ -s "$ca_crt" ] && [ -s "$ca_key" ] || { echo "Missing PostgreSQL CA material under $PRIVATE_DIR" >&2; exit 1; }
+
+# Migrate legacy regular server.{key,crt} files to symlinks through current/ without mismatching the live pair.
+if [ ! -L "$key" ] || [ ! -L "$cert" ] || [ ! -L "$PG_CONF_DIR/current" ]; then
+  if [ "$matched" = 1 ]; then
+    mkdir -p "$PG_CONF_DIR/tls/legacy"
+    chmod 755 "$PG_CONF_DIR/tls" "$PG_CONF_DIR/tls/legacy"
+    cp "$key" "$PG_CONF_DIR/tls/legacy/server.key"
+    cp "$cert" "$PG_CONF_DIR/tls/legacy/server.crt"
+    chmod 600 "$PG_CONF_DIR/tls/legacy/server.key"
+    chmod 644 "$PG_CONF_DIR/tls/legacy/server.crt"
+    if [ -n "$PG_OWNER" ]; then
+      chown "$PG_OWNER" "$PG_CONF_DIR/tls" "$PG_CONF_DIR/tls/legacy" \
+        "$PG_CONF_DIR/tls/legacy/server.key" "$PG_CONF_DIR/tls/legacy/server.crt"
+    fi
+    install_gen_link legacy
+    ln -s "current/server.key" "$key.link"
+    mv -Tf "$key.link" "$key"
+    ln -s "current/server.crt" "$cert.link"
+    mv -Tf "$cert.link" "$cert"
+  fi
+fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -750,20 +818,37 @@ trap 'rm -rf "$tmp"' EXIT
     -CAserial "$tmp/pg-ca.srl" -days 730 -extfile "$tmp/server.ext" -out "$tmp/server.crt" 2>/dev/null
 )
 openssl verify -CAfile "$ca_crt" "$tmp/server.crt" >/dev/null
-cp "$tmp/server.key" "$key.new"
-cp "$tmp/server.crt" "$cert.new"
-chmod 600 "$key.new"
-chmod 644 "$cert.new"
+[ "$(openssl x509 -pubkey -noout -in "$tmp/server.crt")" = "$(openssl pkey -pubout -in "$tmp/server.key")" ]
+
+gen="gen-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+gen_dir=$PG_CONF_DIR/tls/$gen
+mkdir -p "$gen_dir"
+chmod 755 "$PG_CONF_DIR/tls" "$gen_dir"
+cp "$tmp/server.key" "$gen_dir/server.key"
+cp "$tmp/server.crt" "$gen_dir/server.crt"
+chmod 600 "$gen_dir/server.key"
+chmod 644 "$gen_dir/server.crt"
 if [ -n "$PG_OWNER" ]; then
-  chown "$PG_OWNER" "$key.new" "$cert.new"
+  chown "$PG_OWNER" "$PG_CONF_DIR/tls" "$gen_dir" "$gen_dir/server.key" "$gen_dir/server.crt"
 fi
-mv -f "$key.new" "$key"
-mv -f "$cert.new" "$cert"
-cp "$cert" "$PRIVATE_DIR/pg-server.crt"
-cp "$key" "$PRIVATE_DIR/pg-server.key"
-chmod 644 "$PRIVATE_DIR/pg-server.crt"
-chmod 600 "$PRIVATE_DIR/pg-server.key"
-eval "$PG_RELOAD_CMD"
+
+# Persist pending reload before flipping current so any reload failure retries on the next run.
+(umask 077; openssl x509 -fingerprint -sha256 -noout -in "$gen_dir/server.crt" > "$pending.new" && mv -f "$pending.new" "$pending")
+install_gen_link "$gen"
+if [ ! -L "$key" ] || [ ! -L "$cert" ]; then
+  ln -s "current/server.key" "$key.link"
+  mv -Tf "$key.link" "$key"
+  ln -s "current/server.crt" "$cert.link"
+  mv -Tf "$cert.link" "$cert"
+fi
+(umask 077; cp "$gen_dir/server.key" "$PRIVATE_DIR/pg-server.key.new" && mv -f "$PRIVATE_DIR/pg-server.key.new" "$PRIVATE_DIR/pg-server.key")
+cp "$gen_dir/server.crt" "$PRIVATE_DIR/pg-server.crt.new"
+chmod 644 "$PRIVATE_DIR/pg-server.crt.new"
+mv -f "$PRIVATE_DIR/pg-server.crt.new" "$PRIVATE_DIR/pg-server.crt"
+
+reload_pg
+rm -f "$pending"
+prune_stale_tls_dirs
 echo "PostgreSQL TLS server certificate renewed; expires $(openssl x509 -enddate -noout -in "$cert" | cut -d= -f2)"
 EOF
 }
@@ -777,7 +862,7 @@ install_pg_cert_renew() {
   cat > "/etc/systemd/system/$PG_CERT_RENEW_UNIT" <<EOF
 [Unit]
 Description=Dezk Community Edition: renew loopback PostgreSQL TLS server certificate
-After=local-fs.target
+After=local-fs.target $PG_UNIT
 
 [Service]
 Type=oneshot
