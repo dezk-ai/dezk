@@ -135,7 +135,7 @@ export const RoomTimeline = memo(function RoomTimeline({
             onClick={() => onHandoff(item, other.id)}>
             <span><strong>{other.name || 'Agent'}</strong> · {ownerName(other)} · {reach.length ? `may read ${sourceNames(reach)}` : 'room only'}</span>
             <span className="muted small">{reach.length ? `a sourced answer waits for ${owned(other) ? 'your' : `${other.owner_name}'s`} review` : 'posts at once'}</span></button>; })}
-        <p className="muted small">{slotText('rooms.handoff-help', 'The agent gets this answer as quoted text. An agent never asks another agent.')}</p></div>}
+        <p className="muted small">{slotText('rooms.handoff-help', 'The agent gets this answer as quoted text.')}</p></div>}
     </article>;
   };
 
