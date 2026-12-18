@@ -49,7 +49,7 @@ HIDDEN_STATUSES = (Membership.Status.DELETED, Membership.Status.PROVISIONED, Mem
 # proposal was prepared after workspace content. The control plane sets both from its own records.
 # ADR 0209: the kinds of outside content a marked proposal names; phase 2 adds the
 # computer's files, notes, profile, and guest tool results (workspaces.assistant_contract).
-OUTSIDE_KINDS = frozenset({'skill', 'conversation', 'file', 'note', 'profile', 'tool', 'web'})
+OUTSIDE_KINDS = frozenset({'connector', 'skill', 'conversation', 'file', 'note', 'profile', 'tool', 'web'})
 TYPED_PHRASES = {
     Action.SET_MEMBER_ROLES: 'change roles',
     Action.SET_NETWORK_HOSTS: 'change network policy',

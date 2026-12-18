@@ -280,6 +280,15 @@ class AdminCallTests(AdminAssistantFixture):
         page = self.client.get(response['card']['url'])
         self.assertContains(page, 'Prepared after reading content that others wrote')
         self.assertContains(page, 'a file')
+        # ADR 0209 (#1811): a bot conversation marked with 'connector' renders its label on the proposal page.
+        connector_call = event(self.admin, ADMIN, 'propose_member_roles',
+                               {'member': str(self.bob.pk), 'expected_revision': self.bob.role_revision,
+                                'roles': ['company_admin']}, outside=['connector'], conversation=conversation)
+        connector_response = self.relay(connector_call).json()
+        _, connector_content = verified(self.admin, connector_response)
+        self.assertEqual(connector_content['preview']['outside_content'], ['connector'])
+        self.assertContains(self.client.get(connector_response['card']['url']),
+                            "connector&#x27;s tool descriptions")
         self.assertEqual(self.client.post(response['card']['url'], {}).status_code, 400)
         self.bob.refresh_from_db()
         self.assertEqual(self.bob.assigned_roles, ['member'])

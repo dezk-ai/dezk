@@ -1170,7 +1170,11 @@ def _run_tool(principal, conversation, call_id, name, arguments, offered=None):
             # The panel shows the card after this many shown messages, in the turn that proposed it.
             'after': len(_shown(conversation.messages))}][-20:]
         answer = {**answer, 'review': 'The administrator must review and confirm it on its card in the conversation.'}
-    return _bounded(answer), None, None
+    outside = ('connector'
+               if name == 'inspect_record' and checked.arguments.get('kind') == 'connector'
+               and isinstance(answer, dict) and isinstance(answer.get('tools'), list) and answer['tools']
+               else None)
+    return _bounded(answer), None, outside
 
 
 class _Superseded(Exception):
