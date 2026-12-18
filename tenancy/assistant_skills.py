@@ -54,8 +54,8 @@ PERSONAL_STATES = {'off': ('computer_off', OFF), 'restart': ('restart_needed', R
 KIND_LABELS = {'skill': 'a skill',
                # ADR 0209 phase 2: the outside content of an assistant bot on the member's computer.
                'file': 'a file', 'note': 'a note', 'profile': 'the profile', 'tool': 'a tool result from the computer',
-               # The Admin assistant's web search.
-               'web': 'a web search result', **OUTSIDE_LABELS}
+               # The Admin assistant's web search and connector tool descriptions.
+               'web': 'a web search result', 'connector': "a connector's tool descriptions", **OUTSIDE_LABELS}
 
 DECLARATIONS = {
     LIST_TOOL: {'type': 'function', 'function': {

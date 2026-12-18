@@ -84,7 +84,7 @@ MAX_EVENT_BYTES = 16 * 1024
 MAX_ANSWER_BYTES = 60 * 1024
 # The kinds of outside content that mark a round (ADR 0209 section 4). Each is
 # a record that the host labels unknown-access under ADR 0028.
-OUTSIDE_KINDS = ('conversation', 'file', 'note', 'profile', 'skill', 'tool', 'web')
+OUTSIDE_KINDS = ('connector', 'conversation', 'file', 'note', 'profile', 'skill', 'tool', 'web')
 # An answer is a closed result of the contract or a closed refusal.
 STATUSES = ('ok', 'refused')
 # Fixed texts.

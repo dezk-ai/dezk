@@ -296,11 +296,22 @@ def placeholder(name):
     return HELD_RESULT
 
 
-def outside_kind(name, arguments=None):
+def outside_kind(name, arguments=None, content=None):
     """The outside-content kind of one result, or None for an answered result that holds none."""
     if (isinstance(arguments, dict) and (name, arguments.get('target')) in (('workspace_notes', 'profile'),
                                                                             ('memory', 'user'))):
         return 'profile'
+    if name == 'inspect_record' and isinstance(arguments, dict) and arguments.get('kind') == 'connector':
+        if isinstance(content, str):
+            try:
+                parsed = json.loads(content)
+            except ValueError:
+                parsed = None
+        else:
+            parsed = content
+        if isinstance(parsed, dict) and isinstance(parsed.get('tools'), list) and parsed['tools']:
+            return 'connector'
+        return None
     return OUTSIDE_BY_TOOL.get(name)
 
 

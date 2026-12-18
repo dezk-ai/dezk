@@ -107,7 +107,7 @@ class AssistantAndPreloadMixin:
                     and call['arguments'].get('kind') in held_kinds):
                 kinds.add('conversation')
                 continue
-            kind = outside_kind(name, call.get('arguments'))
+            kind = outside_kind(name, call.get('arguments'), record.get('content'))
             if kind is not None:
                 kinds.add(kind)
         return kinds

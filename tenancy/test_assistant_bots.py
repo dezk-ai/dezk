@@ -299,6 +299,15 @@ class AdminCallTests(AdminAssistantFixture):
         self.assertEqual(state['proposals'][0]['subject'], subject)
         self.assertEqual(self.client.get(f'/company/assistant/bot-state/?conversation={uuid4()}').json(),
                          {'proposals': []})
+        # ADR 0209 (#1811): a bot conversation marked with 'connector' renders its label on the proposal page.
+        connector_call = event(self.admin, ADMIN, 'propose_member_roles',
+                               {'member': str(self.bob.pk), 'expected_revision': self.bob.role_revision,
+                                'roles': ['security_admin']}, outside=['connector'], conversation=str(uuid4()))
+        connector_response = self.relay(connector_call).json()
+        _, connector_content = verified(self.admin, connector_response)
+        self.assertEqual(connector_content['preview']['outside_content'], ['connector'])
+        self.assertContains(self.client.get(connector_response['card']['url']),
+                            "connector&#x27;s tool descriptions")
 
 
 @override_settings(**ENABLED)
