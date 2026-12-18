@@ -10,7 +10,8 @@ import binascii
 import json
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from .signing import verify_bytes
 
 from .errors import ProviderDenied
 from .skill_store import MAX_BUNDLE_BYTES, NAME, TEXT_FIELDS, bundle_digest
@@ -55,7 +56,7 @@ def opened(data, keys, limit):
         raise HubRefused('Unknown key.')
     payload = _b64(value['payload'])
     try:
-        Ed25519PublicKey.from_public_bytes(_b64(keys[value['key']])).verify(_b64(value['signature']), payload)
+        verify_bytes(_b64(keys[value['key']]), _b64(value['signature']), payload)
         return json.loads(payload)
     except (InvalidSignature, ValueError):
         raise HubRefused('Bad signature.') from None
