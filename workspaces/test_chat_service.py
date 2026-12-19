@@ -1158,7 +1158,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             queue.acquire(self.owner, 'bot')
         admin = {'tenant': self.owner['tenant'], 'subject': str(uuid4()), 'workspace': str(uuid4())}
         admin_cookie, _ = self.login(admin)
-        log, standing = [], {'stop': False}
+        log, standing, current = [], {'stop': False}, {'run': run}
         original_content = self.coordinator.content
         def content(request):
             if request['action'] == 'activity_stop_target':
@@ -1167,7 +1167,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                     raise ProviderDenied('Activity stop denied.')
                 if request['owner'] != self.owner['subject'] or request['since'] != 1_800_000_000:
                     raise ProviderDenied('Run not found.')
-                return {'run': run, 'conversation': self.conversation}
+                return {'run': current['run'], 'conversation': self.conversation}
             return original_content(request)
         self.coordinator.content = content
         class Audit:
@@ -1225,6 +1225,26 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertEqual((response.status, await response.json()), (200, {'state': 'finished'}))
         self.assertEqual(log[-1][-1], 'refused')
         self.assertEqual(self.stops, [run])
+        # ADR 0316: a restart interrupted the next turn, and its second attempt runs under its own run, which the
+        # content service names. The Stop, its record and the page still name the turn.
+        submitted = await (await self.post('submit', {
+            'conversation': self.conversation, 'request': str(uuid4()), 'text': 'Long job'})).json()
+        resumed = submitted['run']
+        with closing(queue_for()) as queue:
+            self.assertTrue(queue.retire(self.owner, queue.acquire(self.owner, 'bot')['slot'],
+                                         resume=('host-restart', 1_800_000_000.0)))
+            current['run'] = queue.acquire(self.owner, 'bot')['slot']
+        self.assertNotEqual(current['run'], resumed)
+        self.coordinator.cancel_active = lambda owner, value: self.stops.append(value)
+        log.clear()
+        response = await post(admin_cookie, body)
+        self.assertEqual((response.status, await response.json()), (200, {'state': 'stopped'}))
+        record = member_record(admin, 'activity_stop', {'member': self.owner['subject'], 'bot': None, 'run': resumed})
+        self.assertEqual((log[0], self.stops[-1]), (('reserve', record), resumed))
+        with closing(queue_for()) as queue:
+            self.assertEqual(queue.failure(self.owner, resumed)['code'], 'stopped-by-administrator')
+        history = await (await self.post('history', {'conversation': self.conversation})).json()
+        self.assertEqual([(turn['run'], turn.get('resumed')) for turn in history], [(run, None), (resumed, True)])
 
     async def test_a_stop_that_fails_after_the_committed_cancellation_records_the_exact_outcome(self):
         """ADR 0195 and the audit rule: each Stop records the cancellation that it made.
