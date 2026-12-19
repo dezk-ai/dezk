@@ -129,8 +129,8 @@ export function onDrawerOpened(listener: () => void) {
  * Known elements use discover:false and observe layout visibility when available.
  * A null selector checks only document visibility, without an element layout read.
  */
-export function pollVisible(load: () => Promise<void>, {selector, intervalMs, discover = true, wakeOn}: {selector: string | Element | null;
-  intervalMs: number | (() => number); discover?: boolean; wakeOn?: (wake: () => void) => () => void}) {
+export function pollVisible(load: () => Promise<void>, {selector, intervalMs, firstMs, discover = true, wakeOn}: {selector: string | Element | null;
+  intervalMs: number | (() => number); firstMs?: number; discover?: boolean; wakeOn?: (wake: () => void) => () => void}) {
   let discovered = false, discoveryRequested = false, lastDiscovery = false;
   let observer: ResizeObserver | undefined, observedVisible = false, poller: Poll | undefined;
   const mayRecheck = () => !discover && (!observer || observedVisible);
@@ -152,6 +152,7 @@ export function pollVisible(load: () => Promise<void>, {selector, intervalMs, di
     return load();
   }, {
     intervalMs,
+    ...(firstMs !== undefined ? {firstMs} : {}),
     ready: () => discover && (discoveryRequested || !discovered) || selector === null || onScreen(selector),
     // React may commit the discovered panel after its read completes.
     recheck: afterRead => afterRead && lastDiscovery || mayRecheck(),

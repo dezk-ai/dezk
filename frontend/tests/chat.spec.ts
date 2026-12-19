@@ -8165,3 +8165,93 @@ for (const code of ['model-not-served', 'model-credential-unavailable', 'model-c
   await expect(page.getByRole('button', {name: 'Retry', exact: true})).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Retry after changes', exact: true})).toBeVisible();
 });
+
+test('agent switching shows optimistic header on cold load and skips duplicate history_page on warm revisit via X-Chat-Resume', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  await navigation(page);
+  const botA = '30000000-0000-4000-8000-000000000011';
+  const botB = '30000000-0000-4000-8000-000000000012';
+  const convA = '20000000-0000-4000-8000-000000000011';
+  const convB = '20000000-0000-4000-8000-000000000012';
+  const historyReads: string[] = [];
+  const streamBodies: Record<string, unknown>[] = [];
+  let releaseColdB: (() => void) | undefined;
+  let holdColdB = true;
+  let streamStatus = 200;
+
+  await page.route('https://chat.test/chat/**', async route => {
+    const action = route.request().url().split('/').at(-1);
+    const body = route.request().postDataJSON();
+    if (action === 'authorize') return route.fulfill({json: {csrf: 'csrf'}});
+    if (action === 'bots') return route.fulfill({json: [
+      {id: botA, name: 'Alpha Agent', default: true},
+      {id: botB, name: 'Beta Agent', default: false},
+    ]});
+    if (action === 'conversations') return route.fulfill({json: [
+      {conversation: convA, bot: botA, turns: 1, updated: 200, title: 'Alpha thread'},
+      {conversation: convB, bot: botB, turns: 1, updated: 100, title: 'Beta thread'},
+    ]});
+    if (action === 'conversation_bot') {
+      const isA = body.conversation === convA;
+      return route.fulfill({json: {bot: isA ? botA : botB, bot_version: isA ? botA : botB, name: isA ? 'Alpha Agent' : 'Beta Agent'}});
+    }
+    if (action === 'history_page') {
+      historyReads.push(body.conversation);
+      if (body.conversation === convB && holdColdB) {
+        holdColdB = false;
+        await new Promise<void>(resolve => { releaseColdB = resolve; });
+      }
+      const n = body.conversation === convA ? 1 : 2;
+      return route.fulfill({
+        json: {turns: [turn(n)], next_before: null},
+        headers: {'X-Chat-Resume': `resume-${body.conversation}`},
+      });
+    }
+    if (action === 'stream_page') {
+      streamBodies.push(body);
+      if (streamStatus !== 200) return route.fulfill({status: streamStatus});
+      return route.fulfill({
+        status: 200,
+        headers: {'Content-Type': 'text/event-stream'},
+        body: ': current\n\n',
+      });
+    }
+    return route.fulfill({json: []});
+  });
+
+  await page.addScriptTag({content: harness('chat.js')});
+  await expect(page.locator('#chat-bot-line')).toHaveText('Alpha Agent');
+  await expect(page.getByText('Question 1', {exact: true})).toBeVisible();
+  expect(historyReads).toEqual([convA]);
+  await expect.poll(() => streamBodies.length).toBeGreaterThanOrEqual(1);
+  expect(streamBodies[0]).toMatchObject({conversation: convA, since: `resume-${convA}`});
+
+  // Cold switch to Beta Agent: optimistic header updates immediately while history_page is still in flight,
+  // and composer stays disabled until confirmed.
+  await page.getByRole('button', {name: 'Open navigation'}).click();
+  await page.locator(`#bot-list .bot-item[data-bot="${botB}"]`).click();
+  await expect(page.locator('#chat-bot-line')).toHaveText('Beta Agent');
+  await expect(page.locator('#chat-text')).toBeDisabled();
+  releaseColdB?.();
+  await expect(page.getByText('Question 2', {exact: true})).toBeVisible();
+  await expect(page.locator('#chat-text')).toBeEnabled();
+  expect(historyReads).toEqual([convA, convB]);
+
+  // Warm revisit back to Alpha Agent: paints from cache and attaches stream_page with `since`
+  // WITHOUT firing a duplicate history_page request.
+  await page.getByRole('button', {name: 'Open navigation'}).click();
+  await page.locator(`#bot-list .bot-item[data-bot="${botA}"]`).click();
+  await expect(page.locator('#chat-bot-line')).toHaveText('Alpha Agent');
+  await expect(page.getByText('Question 1', {exact: true})).toBeVisible();
+  await expect(page.locator('#chat-text')).toBeEnabled();
+  await expect.poll(() => streamBodies.filter(b => b.conversation === convA).length).toBeGreaterThanOrEqual(2);
+  expect(streamBodies.at(-1)).toMatchObject({conversation: convA, since: `resume-${convA}`});
+  expect(historyReads).toEqual([convA, convB]);
+
+  // If stream_page fails on a warm revisit, the client falls back to revalidating history_page.
+  streamStatus = 503;
+  await page.getByRole('button', {name: 'Open navigation'}).click();
+  await page.locator(`#bot-list .bot-item[data-bot="${botB}"]`).click();
+  await expect(page.getByText('Question 2', {exact: true})).toBeVisible();
+  await expect.poll(() => historyReads.filter(id => id === convB).length).toBe(2);
+});

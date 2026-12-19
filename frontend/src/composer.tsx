@@ -661,9 +661,10 @@ export function mountComposer(container: HTMLElement, actions: Actions) {
   return {
     setAvailability(next: Partial<typeof availability>) {
       if (Object.entries(next).every(([key, value]) => availability[key as keyof typeof availability] === value)) return;
+      const syncDisabled = 'disabled' in next && next.disabled !== availability.disabled;
       availability = {...availability, ...next};
       if ('canCreate' in next) setNewChatState({canCreate: availability.canCreate});
-      render();
+      if (syncDisabled) flushSync(render); else render();
     },
     setDraft(text: string) {ref.current!.draft(text);},
     showDraft(text: string, spoken = false) {ref.current!.show(text, spoken);},

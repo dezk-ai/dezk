@@ -162,6 +162,7 @@ function usePicker(bot: string | null) {
           || !answer.choices.every((choice: ModelChoice) => typeof choice?.key === 'string' && typeof choice.label === 'string')) throw new Error();
       // A valid reply still belongs in its original bot's shared picker after navigation.
       publish(answer);
+      if (!current()) loadedAt.delete(answer.bot);
       return current();
     } catch {
       if (current()) setError('The model change could not be confirmed. Check your connection and try again.');

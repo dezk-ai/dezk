@@ -120,7 +120,47 @@ class CurrentPostgreSQLConversationTests(ContentServiceFixture, SimpleTestCase):
                          [Op.MESSAGE_CONTENT_SELECT])
         turn = next(turn for turn in self.store.history(self.subject, self.conversation) if turn['message'] == later)
         self.assertEqual((turn['chunks'], turn['outcome']), (['First part. ', 'Second part. ', 'Third part.'], 'completed'))
+        # Batched history_page feedback prefetch (FEEDBACK_PAGE_SELECT) avoids per-turn FEEDBACK_SELECT
+        # queries, and packed turns unpack identically through HISTORY_CONTENT_SELECT.
+        self.store.record_feedback(self.subject, self.conversation, later, 'useful', 'Helpful answer')
+        self.assertGreaterEqual(
+            self.store.pack_finished_turns(time.time() + 10, deadline=time.monotonic() + 5), 1)
+        self.assertGreaterEqual(
+            self.store.remove_packed_rows(time.time() + 10, deadline=time.monotonic() + 5), 1)
+        queries.clear()
+        with patch.object(BoundNamespaceRecords, 'execute',
+                          lambda this, op, *args: queries.append(op) or original(this, op, *args)):
+            paged = self.store.history_page(self.subject, self.conversation, before=None, limit=10,
+                                            include_feedback=True)
+        self.assertEqual([op for op in queries if op in (Op.FEEDBACK_PAGE_SELECT, Op.FEEDBACK_SELECT,
+                                                         Op.HISTORY_CONTENT_SELECT)],
+                         [Op.HISTORY_CONTENT_SELECT, Op.FEEDBACK_PAGE_SELECT])
+        self.assertEqual([op for op in queries if op in (Op.TURN_TIMES, Op.TURN_TIMES_PAIR)],
+                         [Op.TURN_TIMES_PAIR])
+        packed_turn = next(item for item in paged['turns'] if item['message'] == later)
+        self.assertEqual((packed_turn['chunks'], packed_turn['feedback']),
+                         (['First part. ', 'Second part. ', 'Third part.'],
+                          {'rating': 'useful', 'comment': 'Helpful answer'}))
         self.assertEqual(self.store.subject_conversations(self.subject)[0]['conversation'], self.conversation)
+        # Batched conversation_list reads multiple active bot contexts in constant query count.
+        bot_b = str(uuid4())
+        conv_b = self.store.create(self.subject, bot=bot_b)
+        self.store.submit(self.subject, conv_b, str(uuid4()), 'Second bot question')
+        queries.clear()
+        with patch.object(BoundNamespaceRecords, 'execute',
+                          lambda this, op, *args: queries.append(op) or original(this, op, *args)):
+            listed = self.store.conversation_list(self.subject)
+        self.assertEqual({item['conversation'] for item in listed}, {self.conversation, conv_b})
+        self.assertEqual([op for op in queries if op in (
+            Op.CONVERSATION_LIST_SELECT, Op.LAST_ACTIVITY_SELECT, Op.FIRST_MESSAGE_TITLE_SELECT)], [])
+        self.assertEqual([op for op in queries if op in (
+            Op.CONVERSATION_LIST_HEADERS_SELECT, Op.CONVERSATION_LIST_META_SELECT,
+            Op.CONVERSATION_LIST_ACTIVITY_SELECT, Op.CONVERSATION_LIST_FIRST_USERS_SELECT)],
+            [Op.CONVERSATION_LIST_HEADERS_SELECT, Op.CONVERSATION_LIST_META_SELECT,
+             Op.CONVERSATION_LIST_ACTIVITY_SELECT, Op.CONVERSATION_LIST_FIRST_USERS_SELECT])
+        by_conv = {item['conversation']: item for item in listed}
+        self.assertEqual(by_conv[conv_b]['title'], 'Second bot question')
+        self.assertEqual(by_conv[self.conversation]['turns'], 5)
         self.authorized = False
         with self.assertRaises(ProviderDenied):
             self.store.history(self.subject, self.conversation)

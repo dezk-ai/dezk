@@ -181,7 +181,7 @@ class EvidenceFinishMixin:
         return alignment_checked(self.read(cipher, subject, conversation, message, 'alignment', row[0]))
 
     @staticmethod
-    def action_summary(wrapper):
+    def action_summary(wrapper, *, _views=None):
         """Return one bounded, owner-readable view of a tool call or result.
 
         Origin is reported verbatim: a guest-declared result is an unconfirmed
@@ -208,9 +208,12 @@ class EvidenceFinishMixin:
         # A tool kind can give the uncut view of a step that a chat card shows (``action_views``,
         # workspaces/extensions.py): the fields that it adds to the summary, never one of the fields above. The open
         # edition has none.
-        from ..extensions import part
-        views = part('tools', 'action_views')
-        if views is not None and name in views:
+        if _views is None:
+            from ..extensions import part
+            views = part('tools', 'action_views')
+        else:
+            views = _views
+        if views and name in views:
             fields = views[name](record)
             if type(fields) is dict and not fields.keys() & summary.keys():
                 summary.update(fields)
@@ -306,6 +309,9 @@ class EvidenceFinishMixin:
             (subject, conversation, message)).fetchone()
         if row is None:
             return []
+        from ..extensions import part
+        views = part('tools', 'action_views')
+        action_views = views if views is not None else False
         records = self.agent_records_with_cipher(cipher, subject, conversation, message)
         summaries, labels = [], {}
         for wrapper in records:
@@ -313,7 +319,7 @@ class EvidenceFinishMixin:
             if wrapper['origin'] == 'host-observed' and record['type'] == 'provenance_source':
                 labels[record['tool_call_id']] = record
                 continue
-            summary = self.action_summary(wrapper)
+            summary = self.action_summary(wrapper, _views=action_views)
             if summary is None:
                 continue
             label = labels.pop(record['tool_call_id'], None) if record['type'] == 'tool_result' else None

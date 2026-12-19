@@ -314,7 +314,7 @@ export function createChatStorage(state: ChatState): ChatStorage {
 export type ChatTransport = {
   authorize: () => Promise<void>;
   waitForActivityAuthorization: (signal?: AbortSignal) => Promise<void>;
-  request: <T = unknown>(action: string, body: unknown, refresh?: boolean, signal?: AbortSignal) => Promise<T>;
+  request: <T = unknown>(action: string, body: unknown, refresh?: boolean, signal?: AbortSignal, onResponse?: (response: Response) => void) => Promise<T>;
   submit: (body: Pending, attempt: number) => Promise<boolean>;
   warmup: () => void;
   hint: () => void;
@@ -363,7 +363,7 @@ export type ChatOps = {
   templateSkillsReady: () => Promise<void>;
   applyTemplateSkills: () => Promise<void>;
   resubscribe: () => void;
-  watch: (attempt: number) => Promise<void>;
+  watch: (attempt: number, revalidateOnFail?: boolean) => Promise<void>;
   reconcileVisibleTurn: (force?: boolean) => Promise<void>;
 };
 

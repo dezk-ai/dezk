@@ -5,6 +5,7 @@ import {PageHistory} from '../history';
 import {forgetRunningReplies, stopReading} from '../read-aloud';
 import {formatRoute, parseRoute} from '../route';
 import {RUN_STOP_EVENT} from '../run-strip';
+import {PREFETCH_FRESH_MS} from './cache';
 import {
   DEAD_BOT_NOTICE,
   linkedConversation,
@@ -94,6 +95,15 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     state.conversationBotAvailable = false;
     state.conversationBotMissing = false;
     state.resumeToken = '';
+    const recentBot = state.recent?.find(item => item.conversation === id)?.bot ?? null;
+    const hintId = recentBot || state.selectedBot || null;
+    const hintBot = hintId ? state.knownBots.find(item => item.id === hintId && !item.suspended) : undefined;
+    if (hintBot) {
+      state.currentBot = hintBot.id;
+      state.header = {name: hintBot.name, caption: 'Cloud computer'};
+      ctx.drawHeader();
+      ctx.ops.renderRail();
+    }
     ctx.views.routinesView?.update(id, null);
     ctx.views.skillsView?.update(id, null);
     composer.setAvailability({disabled: true});
@@ -111,6 +121,30 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
   const route = parseRoute(location.hash);
   location.hash = formatRoute({...route, conversation: id, at: route.conversation === id ? route.at : null});
   page.conversationLink(id);
+  // Warm cache hit with a valid server resume token: cached turns, header, and composer are
+  // already painted. Attach stream_page with `since` right away to revalidate in 0 bytes (or
+  // stream only if changed) instead of redundantly re-fetching a full 50-turn history_page.
+  if (cached && cached.resumeToken) {
+    storage.forget('missing.' + id);
+    page.clearFailure();
+    const botFetch = ctx.ops.fetchConversationBot(id);
+    botFetch.catch(() => {});
+    void ctx.ops.showBot(0, botFetch).then(() => {
+      if (attempt !== state.epoch || state.stopped) return;
+      composer.setAvailability({disabled: !state.conversationBotAvailable});
+    });
+    const cacheAge = Date.now() - cached.updatedAt;
+    if (!cached.schedules || cacheAge >= PREFETCH_FRESH_MS) void ctx.ops.refreshSchedules(attempt);
+    const botId = cached.botMeta?.bot ?? null;
+    const botOwned = !!botId && state.knownBots.some(item => item.id === botId && !item.shared);
+    const botSkills = botOwned && botId ? ctx.cache.getBotSkills(botId) : undefined;
+    const skillsFresh = cached.attachedSkills !== null && cacheAge < PREFETCH_FRESH_MS
+      && (!botOwned || (!!botSkills && botSkills.selected !== null && botSkills.personal !== null
+        && Date.now() - botSkills.updatedAt < PREFETCH_FRESH_MS));
+    if (!skillsFresh) void ctx.ops.refreshSkills(attempt);
+    void ctx.ops.watch(attempt, true);
+    return;
+  }
   // Fetch latest history and conversation bot metadata in parallel; apply bot
   // metadata after history succeeds so error and preview-attribution semantics stay intact.
   const botFetch = ctx.ops.fetchConversationBot(id);
@@ -154,10 +188,18 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
   if (attempt !== state.epoch || state.stopped) return;
   ctx.ops.render(turns);
   state.scheduleSignature = outcomes(turns);
-  void ctx.ops.refreshSchedules(attempt);
-  void ctx.ops.refreshSkills(attempt);
   composer.setAvailability({disabled: !state.conversationBotAvailable});
   void ctx.ops.watch(attempt);
+  const loadPanels = () => {
+    if (attempt !== state.epoch || state.stopped) return;
+    void ctx.ops.refreshSchedules(attempt);
+    void ctx.ops.refreshSkills(attempt);
+  };
+  if (typeof requestAnimationFrame === 'function' && !document.hidden) {
+    requestAnimationFrame(loadPanels);
+  } else {
+    loadPanels();
+  }
 }
 
 async function resetBotContext(ctx: ChatContext, botId: string): Promise<void> {
