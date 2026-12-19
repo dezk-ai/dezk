@@ -127,7 +127,8 @@ Do not count runs yourself.
 
 Do these only when the member asks in a chat.
 When a `next` tells you to remove a pending run, call `cronjob_manage` with action `remove`.
-Then run `$G removed <folder> --job <job_id>`, also when `cronjob_manage` says that the job does not exist.
+If that `next` also tells you to run `removed`, run `$G removed <folder> --job <job_id>`, also when `cronjob_manage` says that the job does not exist.
+After `clear`, do not run `removed`: the goal record is gone.
 If the removal fails, tell the member. The run of that job starts, finds that it is stale, and does no work.
 
 - Pause: run `pause`, then do what its `next` says to remove the pending run.

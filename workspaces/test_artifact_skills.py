@@ -328,8 +328,11 @@ class ArtifactSkillsTests(unittest.TestCase):
             self.assertEqual(goal.show(goals)['status'], 'none')
             # A pending run of a cleared goal starts neither the cleared goal nor a new goal in the same folder.
             self.assertEqual(goal.start(goals, stale)['stop'], goal.STALE)
-            goal.new(goals, 'Third goal', 'It is done')
+            goal.new(goals, 'Third goal', 'It is done', runs=2)
             self.assertEqual((goal.start(goals, stale)['stop'], goal.show(goals)['runs_used']), (goal.STALE, 0))
+            # A chat run that uses the last run makes the pending run stale, so that run stays silent.
+            stale = goal.start(goals)['wake']['prompt'].split('--wake ')[1].split()[0]
+            self.assertEqual((goal.start(goals)['last_run'], goal.start(goals, stale)['stop']), (True, goal.STALE))
             self.assertEqual(sorted(path.read_text().split('\n')[0] for path in (goals / 'done').iterdir()),
                              ['# Goal: cleared', '# Goal: complete'])
             # A dashboard with check marks: exact lines, owner only, and a stale page changes nothing.

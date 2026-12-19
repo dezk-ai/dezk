@@ -213,6 +213,8 @@ def start(folder, token=None):
                             'Tell the member what is done and what remains, and that they can resume it with '
                             'more runs.'}
         goal['runs_used'] += 1
+        # A run in a chat makes an earlier pending run stale too; `wake` gives the next run its own token.
+        goal['wake'] = None
         last = goal['runs_used'] >= goal['runs']
         if last:
             # No run follows this one, so the goal is at its limit now; `finish` can still complete it.
