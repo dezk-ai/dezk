@@ -313,8 +313,13 @@ class ArtifactSkillsTests(unittest.TestCase):
                 goal.resume(goals, runs=6)
             goal.new(goals, 'Next goal', 'It is done')
             self.assertEqual(len(list((goals / 'done').iterdir())), 1)
-            self.assertEqual(goal.clear(goals)['remove_job'], None)
+            goal.start(goals)
+            goal.record_job(goals, 'job-5')
+            (goals / 'goal.md').unlink()
+            self.assertEqual(goal.clear(goals)['remove_job'], 'job-5')
             self.assertEqual(goal.show(goals)['status'], 'none')
+            self.assertEqual(sorted(path.read_text().split('\n')[0] for path in (goals / 'done').iterdir()),
+                             ['# Goal: cleared', '# Goal: complete'])
             # A dashboard with check marks: exact lines, owner only, and a stale page changes nothing.
             sys.path.insert(0, str(ROOT / 'agent-todo'))
             self.addCleanup(sys.path.remove, str(ROOT / 'agent-todo'))

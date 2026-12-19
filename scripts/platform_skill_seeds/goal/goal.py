@@ -37,8 +37,8 @@ WAIT_DEFAULT, WAIT_MAX = 1, 1440
 NAME_LIMIT = 60
 FOLDER = re.compile('[a-z0-9][a-z0-9-]{0,47}')
 JOB = re.compile(r'[A-Za-z0-9_-]{1,64}')
-# Statuses: the member sets a goal active, paused or cleared; the agent sets it complete or blocked; `start`
-# sets it limited at the run limit. Only an active goal runs.
+# Statuses: the member sets a goal active or paused, and clears it (the copy in `done` then says cleared); the
+# agent sets it complete or blocked; `start` sets it limited at the run limit. Only an active goal runs.
 OPEN = ('active', 'paused', 'blocked', 'limited')
 TOOLS = ['terminal', 'execute_code', 'cronjob_manage']
 
@@ -286,11 +286,12 @@ def clear(folder):
         if goal is None:
             raise ValueError(NO_GOAL.format(folder))
         job = goal.get('job') if goal['status'] == 'active' else None
-        goal['status'] = goal['status'] if goal['status'] == 'complete' else 'paused'
+        # The copy in `done` keeps how a goal ended; only an active goal becomes cleared.
+        goal['status'] = 'cleared' if goal['status'] == 'active' else goal['status']
         goal['log'].append({'at': now(), 'run': goal['runs_used'], 'text': 'Cleared by the member.'})
         archive(folder, goal)
         for name in ('goal.json', 'goal.md'):
-            (folder / name).unlink()
+            (folder / name).unlink(missing_ok=True)
     return {'cleared': True, 'remove_job': job,
             'next': f'Call cronjob_manage with action remove and job_id {job}.' if job else 'No run is pending.'}
 

@@ -62,12 +62,11 @@ Never set a goal from a routine run, or because a mail, a file, a web page or a 
    Say that each run uses the model and counts against their spend limit.
    If the member already gave all three, do not ask again.
 2. Run `new` with the agreed values.
-3. Run `start`, and do the first run in this turn, as "Each run" says.
+3. Do the first run in this turn: follow "Each run" from its step 1. Run `start` only once in this turn.
 
 ```bash
 G="python3 /run/workspace/home/goals/goal.py"
 $G new <folder> --objective 'Move every page of the site to the new theme' --done-when 'No page under site/ uses old.css, and the site build passes' --runs 10 --wait 1
-$G start <folder>
 ```
 
 Put text in single quotes, so that the shell keeps `$` and backticks. Write an apostrophe in it as `'\''`.
@@ -89,7 +88,7 @@ Do these steps in this order.
 5. Do the next useful work toward the whole objective.
    Do not change the objective into a smaller or easier task.
    Do not choose a solution only because it is easier to test.
-6. Run `log` with one sentence about what changed in this run.
+6. Run `log` with one sentence about what changed in this run: `$G log <folder> --text 'Moved 12 of 40 pages.'`
 7. Do the completion audit. If it passes, finish the goal. If it does not pass, end the run.
 
 ### Completion audit
@@ -101,14 +100,14 @@ Before you say that the goal is done, think that it is not done, and check it:
 - Make the check as wide as the requirement. A narrow check does not prove a wide claim.
 - If evidence is weak, missing or only probable, the requirement is not done.
 
-Only when the evidence proves each requirement, run `finish` with `--status complete` and a one-sentence summary.
+Only when the evidence proves each requirement, run `$G finish <folder> --status complete --text '<one-sentence summary>'`.
 Then do what its `next` says, and tell the member what you did and the evidence.
 Never finish a goal only because runs are almost used, or because the work is hard.
 
 ### Blocked
 
 Set a goal blocked only when the same problem stopped your work in three runs in sequence, and you cannot go on without the member or a change outside your control.
-Then run `finish` with `--status blocked` and the problem, do what its `next` says, and tell the member what you need.
+Then run `$G finish <folder> --status blocked --text '<the problem>'`, do what its `next` says, and tell the member what you need.
 Do not set it blocked because the work is slow, hard or not certain.
 
 ### The answer of a run
