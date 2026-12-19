@@ -363,13 +363,20 @@ export function WebSearchCard({web, list, open, data, csrf, submit, busy}: {web:
 }
 function Catalog({initial, csrf}: {initial: CatalogSnapshot; csrf: string}) {
   const [data, setData] = useState(initial);
+  const [reloadVersion, setReloadVersion] = useState(0);
   const [busy, setBusy] = useState<{label: string; action: string} | null>(null);
   // A tool marked Read from an approval card changes the catalog outside this page.
   useEffect(() => {
     const url = data.refresh;
     if (!url) return;
     const reload = () => void fetch(url, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
-      .then(response => response.ok ? response.json() : null).then(next => { if (next && Array.isArray(next.rows)) setData(next); })
+      .then(response => response.ok ? response.json() : null)
+      .then(next => {
+        if (next && Array.isArray(next.rows)) {
+          setData(next);
+          setReloadVersion(version => version + 1);
+        }
+      })
       .catch(() => {});
     window.addEventListener('platform:connector-changed', reload);
     markDeferredListenerReady('platform:connector-changed');
@@ -433,7 +440,7 @@ function Catalog({initial, csrf}: {initial: CatalogSnapshot; csrf: string}) {
     <div id="connector-rows" className="connector-list">
       {group('attention', 'Needs attention', attention)}
       {data.web_search && [<h3 key="group-search" className="eyebrow connector-group" data-group="search">Web search</h3>,
-        <WebSearchCard key="web-search" web={data.web_search} list={list} open={only} data={data} csrf={csrf} submit={submit} busy={busy?.label === 'web-search' ? busy.action : ''}/>]}
+        <WebSearchCard key={`web-search-${reloadVersion}`} web={data.web_search} list={list} open={only} data={data} csrf={csrf} submit={submit} busy={busy?.label === 'web-search' ? busy.action : ''}/>]}
       {group('servers', 'Tool servers', servers)}
     </div>
     {!rows.length && <p>No connectors match.</p>}
