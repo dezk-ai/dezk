@@ -1948,10 +1948,14 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(keyField.locator('option')).toHaveText(['Choose a key', 'OPENAI 2 (OpenAI API)']);
   await expect(destination).toHaveText('Recordings go to https://api.openai.com.');
   await expect(page.getByLabel('Server URL')).toHaveCount(0);
-  // Switching to Groq keeps its URL fixed (no Server URL input), shows its destination, and filters keys to OpenAI-compatible keys.
+  // Dezk Managed AI hides the manual Key selector in Dictation without inheriting a previously selected third-party key.
+  await providerField.selectOption('groq');
+  await keyField.selectOption('k2');
   await providerField.selectOption('dezk-managed-ai');
   await expect(page.locator('#voice-key')).toHaveCount(0);
   await expect(page.locator('#voice-dictation-managed-status')).toContainText('Dezk Managed AI is not set up yet.');
+  await expect(page.getByRole('button', {name: 'Turn dictation on'})).toBeDisabled();
+  // Switching to Groq keeps its URL fixed (no Server URL input), shows its destination, and filters keys to OpenAI-compatible keys.
   await providerField.selectOption('groq');
   await expect(presetField).toHaveValue('whisper-large-v3-turbo');
   await expect(keyField.locator('option')).toHaveText(['Choose a key', 'Team speech server (OpenAI-compatible)']);
@@ -6795,11 +6799,11 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
     const raw=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
     raw.provider_urls={'dezk-managed-ai':'https://managed-ai.example.test/v1'};
     raw.managed_ai={action:'/company/managed-ai/connect',origin:'https://managed-ai.example.test',portal_url:'/managed-ai/portal/',
-      portal_tab:'models',portal_tab_label:'Manage in Models',key_managed:true,has_key:true,
+      portal_tab:'overview',portal_tab_label:'Manage in Overview',key_managed:true,has_key:true,
       models:{enabled:true,model:'anthropic/claude-sonnet-5.5'},voice:{mode:'off',dictation:false,read_aloud:false},
       web_search:{available:true,mode:'off',has_key:false,provider_label:''}};
     raw.model_keys=[...raw.model_keys,{id:'key-managed',name:'Dezk Managed AI',provider:'openai',provider_label:'OpenAI-compatible',
-      default:false,state:'active',version:1,key_id:'key-managed',workspace:'managed',registered:'today by Admin',models:[],stale_models:[]}];
+      default:false,managed:true,state:'active',version:1,key_id:'dezk_gw_test1',workspace:'managed',registered:'today by Admin',models:[],stale_models:[]}];
     raw.endpoints=[...raw.endpoints,{id:'endpoint-openrouter',label:'Company OpenRouter',kind:'openai',
       kind_label:'OpenAI API or compatible server (vLLM)',base_url:'https://openrouter.ai/api',model:'openai/gpt-5',
       context_tokens:131072,max_output_tokens:2048,use_key:true,enabled:true,revision:1,selectable:true,reason:'',selected:false,

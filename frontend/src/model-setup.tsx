@@ -558,7 +558,7 @@ function KeyChoice({data,provider,required,url,providerLabel,editing,drafted,onC
 }
 /** ADR 0199: the company's named keys; each rotates and retires on its own. */
 function NamedKeys({data,csrf,list,reopen}: {data:SetupSnapshot;csrf:string;list:string;reopen:string}) {
-  const keys=(data.model_keys||[]).filter(key=>!key.managed && !(data.managed_ai?.key_managed && key.provider==='openai' && key.name==='Dezk Managed AI'));
+  const keys=(data.model_keys||[]).filter(key=>!(data.managed_ai?.key_managed && key.managed));
   const [addProvider,setAddProvider]=useState<Provider>('openai');
   return <><ConnectorRow id="model-key-add-section" list={list} name="Add a key" glyph="+" status={{text:keys.length?'Keep one key for each server or provider account':'No company keys yet',tone:'off'}}>
       <BoxNotice box="model-key-add-section"/>
@@ -851,11 +851,11 @@ function ManagedAiBox({managedAi, csrf, list, refreshed}: {managedAi: ManagedAiS
   const needsKey = !managedAi.has_key && (enableModels || enableDictation || enableReadAloud || enableSearch);
   const portalExternal = managedAi.portal_url.startsWith('http');
 
-  if (managedAi.key_managed) {
-    const setupTab = managedAi.portal_tab || '';
+  const setupTab = managedAi.portal_tab || '';
+  if (managedAi.key_managed && (managedAi.has_key || (setupTab && setupTab !== 'models'))) {
     const actionLabel = managedAi.has_key
       ? (managedAi.portal_tab_label || 'Manage')
-      : (managedAi.portal_tab_label || 'Set up Dezk Managed AI');
+      : 'Set up Dezk Managed AI';
     return <ConnectorRow id="model-box-managed-ai" list={list} name="Dezk Managed AI" label="Dezk Managed AI" glyph="D"
       status={managedAiStatus(managedAi)}>
       <BoxNotice box="model-box-managed-ai"/>
@@ -1020,14 +1020,16 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     window.addEventListener('platform:model-keys',follow);
     markDeferredListenerReady('platform:model-keys');
     if((setup?.task==='keys'&&!reopen)||consumeDeferredEvent('platform:model-keys').fired)follow();
-    const followManagedAi=(event?:Event)=>{
-      const detail=(event as CustomEvent<{tab?:string}>|undefined)?.detail;
+    const followManagedAi=(event?:Event,bufferedDetail?:unknown)=>{
+      const detail=(event as CustomEvent<{tab?:string}>|undefined)?.detail
+        ?? (bufferedDetail as {tab?:string}|undefined);
       if(detail?.tab&&detail.tab!=='models')return;
       requestAnimationFrame(()=>openBox('model-box-managed-ai'));
     };
     window.addEventListener('platform:managed-ai-setup',followManagedAi);
     markDeferredListenerReady('platform:managed-ai-setup');
-    if(consumeDeferredEvent('platform:managed-ai-setup').fired)followManagedAi();
+    const managedAiDeferred=consumeDeferredEvent('platform:managed-ai-setup');
+    if(managedAiDeferred.fired)followManagedAi(undefined,managedAiDeferred.detail);
     const reloadModels=()=>void fetch('/api/bootstrap',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}})
       .then(response=>response.ok?response.json():null)
       .then(fresh=>{

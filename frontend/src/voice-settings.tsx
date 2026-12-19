@@ -15,7 +15,7 @@ import {
   VOICE_OUTPUT_PROVIDERS, VOICE_PROVIDERS, voiceOutputProviderOf, voiceProviderOf, voiceProviderUrl, voicesForOutputModel,
 } from './voice-templates';
 
-type KeyChoice = {id: string; name: string; provider: 'openai-api' | 'openai'; kind: string};
+type KeyChoice = {id: string; name: string; provider: 'openai-api' | 'openai'; kind: string; managed?: boolean};
 export type VoiceSnapshot = {browser_voices: BrowserVoices; browser_voice_choices: {value: BrowserVoices; label: string; help: string}[];
   dictation: boolean; key: string; base_url: string; model: string; working: boolean; keys: KeyChoice[]; openai_api_base: string;
   provider_urls?: Record<string, string>;
@@ -56,8 +56,8 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   const destination = provider.keyProvider === 'openai-api' ? data.openai_api_base : (providerEndpoint || baseUrl.trim());
   const matchingKeys = data.keys.filter(item => item.provider === provider.keyProvider);
   const isManaged = provider.id === 'dezk-managed-ai';
-  const managedKey = isManaged ? matchingKeys.find(item => item.name === 'Dezk Managed AI') : undefined;
-  const chosen = matchingKeys.find(item => item.id === key) ?? managedKey;
+  const managedKey = isManaged ? matchingKeys.find(item => item.managed === true) : undefined;
+  const chosen = isManaged ? managedKey : matchingKeys.find(item => item.id === key);
   const effectiveKey = chosen?.id || '';
   const manageTab = data.managed_ai_tab ?? 'models';
   const manageTabLabel = data.managed_ai_tab_label ?? 'Manage in Models';
@@ -68,7 +68,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
     const next = VOICE_PROVIDERS.find(item => item.id === nextId) || VOICE_PROVIDERS[VOICE_PROVIDERS.length - 1];
     if (next.id === providerId) return;
     const managedKey = next.id === 'dezk-managed-ai'
-      ? data.keys.find(item => item.provider === next.keyProvider && item.name === 'Dezk Managed AI')
+      ? data.keys.find(item => item.provider === next.keyProvider && item.managed === true)
       : undefined;
     setProviderId(next.id);
     setKey(managedKey?.id || '');
@@ -279,8 +279,8 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
   );
   const matchingKeys = data.keys.filter(item => item.provider === provider.keyProvider);
   const isManaged = provider.id === 'dezk-managed-ai';
-  const managedKey = isManaged ? matchingKeys.find(item => item.name === 'Dezk Managed AI') : undefined;
-  const chosen = matchingKeys.find(item => item.id === key) ?? managedKey;
+  const managedKey = isManaged ? matchingKeys.find(item => item.managed === true) : undefined;
+  const chosen = isManaged ? managedKey : matchingKeys.find(item => item.id === key);
   const effectiveKey = chosen?.id || '';
   const manageTab = data.managed_ai_tab ?? 'models';
   const manageTabLabel = data.managed_ai_tab_label ?? 'Manage in Models';
@@ -302,7 +302,7 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
     const nextModel = next.models[0]?.id || data.suggested_voice_models[next.keyProvider] || '';
     const nextVoices = voicesForOutputModel(next, nextModel);
     const managedKey = next.id === 'dezk-managed-ai'
-      ? data.keys.find(item => item.provider === next.keyProvider && item.name === 'Dezk Managed AI')
+      ? data.keys.find(item => item.provider === next.keyProvider && item.managed === true)
       : undefined;
     setProviderId(next.id); setKey(managedKey?.id || ''); setBaseUrl('');
     setCustomModel(false);

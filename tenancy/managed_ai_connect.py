@@ -96,6 +96,19 @@ def _is_dezk_key_version(version):
     return version is not None and str(version.key_id or '').startswith(TOKEN_PREFIX)
 
 
+def is_managed_named_key(named_key, *, versions=None):
+    """Return whether *named_key* is a Dezk Managed AI gateway key."""
+    if named_key is None or getattr(named_key, 'deleted_at', None) is not None:
+        return False
+    if named_key.provider != ModelProviderKey.Provider.OPENAI or named_key.name != MANAGED_KEY_NAME:
+        return False
+    if versions is None:
+        latest = named_key.versions.order_by('-key_version').first()
+    else:
+        latest = versions[0] if versions else None
+    return _is_dezk_key_version(latest)
+
+
 def _is_non_dezk_named_key(named_key):
     if named_key is None:
         return False

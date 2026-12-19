@@ -1116,6 +1116,9 @@ class ModelEndpointTests(TestCase):
         self.assertTrue(speech.provider_voice)
         self.assertEqual((speech.voice_key_id, speech.voice_base_url, speech.voice_model, speech.voice_name),
                          (byok_voice_key.pk, 'https://api.openai.com', 'tts-1', 'shimmer'))
+        boot_snap = self.boot().json()['snapshots']
+        self.assertTrue(next(k for k in boot_snap['model_setup']['model_keys'] if k['name'] == 'Dezk Managed AI')['managed'])
+        self.assertTrue(next(k for k in boot_snap['voice']['keys'] if k['name'] == 'Dezk Managed AI')['managed'])
         # Non-dezk key named "Dezk Managed AI" is never treated as a managed key.
         ModelKey.objects.filter(pk=managed_ep.key.named_key_id).update(deleted_at=timezone.now(), default=False)
         model_provider_keys.register_key(
@@ -1126,7 +1129,10 @@ class ModelEndpointTests(TestCase):
             provider=ModelProviderKey.Provider.OPENAI,
             name='Dezk Managed AI',
         )
-        self.assertFalse(self.boot().json()['snapshots']['model_setup']['managed_ai']['has_key'])
+        spoof_snap = self.boot().json()['snapshots']
+        self.assertFalse(spoof_snap['model_setup']['managed_ai']['has_key'])
+        self.assertFalse(next(k for k in spoof_snap['model_setup']['model_keys'] if k['name'] == 'Dezk Managed AI')['managed'])
+        self.assertFalse(next(k for k in spoof_snap['voice']['keys'] if k['name'] == 'Dezk Managed AI')['managed'])
         spoof_refused = self.client.post(
             connect_url,
             {'enable_models': 'on'},
