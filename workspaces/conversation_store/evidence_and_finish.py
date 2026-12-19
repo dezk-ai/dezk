@@ -393,19 +393,19 @@ class EvidenceFinishMixin:
     def finish(self, subject, conversation, message, outcome, *, clock=None, clarification=False,
                clarification_questions=None, stopped=None, set_aside=None, working=None, failure=None,
                corrected=_CORRECTION_ABSENT, acknowledged=None, steering_seen=None, context=None, context_tokens=None,
-               restarted=False):
+               restarted=False, work=None):
         with self.record_scope():
             return self._finish(subject, conversation, message, outcome, clock=clock,
                                 clarification=clarification, clarification_questions=clarification_questions,
                                 stopped=stopped, set_aside=set_aside, working=working,
                                 restarted=restarted,
                                 failure=failure, acknowledged=acknowledged, steering_seen=steering_seen,
-                                context=context, context_tokens=context_tokens, corrected=corrected)
+                                context=context, context_tokens=context_tokens, corrected=corrected, work=work)
 
     def _finish(self, subject, conversation, message, outcome, *, clock=None, clarification=False,
                 clarification_questions=None, stopped=None, set_aside=None, working=None, failure=None,
                 corrected=_CORRECTION_ABSENT, acknowledged=None, steering_seen=None, context=None, context_tokens=None,
-                restarted=False):
+                restarted=False, work=None):
         """``clarification`` says the broker saw the turn end by asking the member
         a question (ADR 0097); it is recorded as its own content-free activity.
         ADR 0250 amendment of 2026-11-20: the finish does not check the answer's words
@@ -517,6 +517,8 @@ class EvidenceFinishMixin:
                 self.write(cipher, subject, conversation, message, 'clarification', 0,
                            {'questions': clarification_questions})
             self.write(cipher, subject, conversation, message, 'terminal', 0, value)
+            self._write_work_entry(cipher, subject, conversation, message, user, outcome, chunks, set_aside, working,
+                                   work, clock=clock)
             if (outcome == 'completed' and user.get('origin') == 'schedule' and silent_run(published_answer(
                     {'chunks': chunks, 'set_aside': set_aside or 0, 'working': working or 0}))):
                 # ADR 0313 amendment: a content-free record for the routine list, which holds no conversation key.
@@ -531,6 +533,21 @@ class EvidenceFinishMixin:
             if outcome == 'completed':
                 state = 'limit-reached' if stopped else 'waiting-input' if preview else 'successful'
             self.observe_turn(subject, conversation, message, state)
+
+    def _write_work_entry(self, cipher, subject, conversation, message, user, outcome, chunks, set_aside, working,
+                          tally, *, clock=None):
+        """#363: the turn's work log entry beside its terminal. ``tally`` holds the tool calls that the model session
+        appended for the turn (None for none), so the finish does not read the transcript again. The answer line is
+        the published answer of a completed turn only."""
+        from ..work_log import work_entry
+        answer = (published_answer({'chunks': chunks, 'set_aside': set_aside or 0, 'working': working or 0})
+                  if outcome == 'completed' else None)
+        try:
+            entry = work_entry(tally, origin=user.get('origin'), outcome=outcome, answer=answer,
+                               at=None if clock is None else clock())
+        except ValueError as exc:
+            raise ProviderDenied('Invalid work entry.') from exc
+        self.write(cipher, subject, conversation, message, 'work', 0, entry)
 
     def _names_unread_sources(self, cipher, subject, conversation, message, chunks):
         """Whether the answer text carries a connector citation shape that no

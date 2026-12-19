@@ -174,7 +174,7 @@ _ROW_SEQUENCES = {
     ConversationOperation.SHOWN_META_SELECT: 'shown',
 }
 _TURN_MARKS = ('stopped', 'set_aside', 'working', 'failure', 'citation_details', 'next_steps', 'correction',
-               'compacted', 'context_fill', 'steer', 'clarification')
+               'compacted', 'context_fill', 'steer', 'clarification', 'work')
 
 
 def _kind_of(operation, values):

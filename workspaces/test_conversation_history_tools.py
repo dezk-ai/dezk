@@ -26,11 +26,16 @@ class ConversationHistoryToolTests(TestCase):
         # Invalid arguments search nothing and give a refusal the model can correct.
         for arguments in ({}, {'query': ''}, {'query': 'x', 'limit': 0},
                           {'query': 'x', 'limit': 11}, {'query': 'x', 'extra': True},
-                          {'query': 'x' * 257}, ['x']):
+                          {'query': 'x' * 257}, ['x'], {'query': 'x', 'kind': 'files'}):
             with self.subTest(arguments=arguments):
                 refusal = json.loads(self.call(arguments))
                 self.assertEqual((refusal['ran'], refusal['refused']), (False, 'tool-arguments-invalid'))
                 self.assertIn('at most 256 bytes', refusal['guidance'])
         self.assertEqual(self.calls, [])
+        # #363: a search reads messages and work log entries; a kind names one of them, and the default sends none.
+        for arguments, sent in (({'query': ' x '}, {}), ({'query': 'x', 'kind': 'all'}, {}),
+                                ({'query': 'x', 'kind': 'work', 'limit': 2}, {'kind': 'work'})):
+            self.call(arguments)
+            self.assertEqual(self.calls.pop()[2], {'query': 'x', 'limit': arguments.get('limit', 5), **sent})
         with self.assertRaises(ProviderDenied):
             self.call({'query': 'x'}, name='conversation_history.delete')

@@ -359,7 +359,21 @@ class ModelSession:
                               sequence=sequence, origin=origin, record=record)
         receipt = self._agent_receipt(grant, round_number, sequence, origin, expected_digest, result)
         self._acknowledge(grant, records=sequence + 1)
+        self._tally(grant).add(round_number, sequence, origin, record)
         return receipt
+
+    WORK_TALLIES = 256
+
+    def _tally(self, grant):
+        """#363: the work tally of the grant's turn; the finish sends it and drops it. A turn that never finishes
+        leaves its tally until the oldest of WORK_TALLIES are dropped."""
+        from .work_log import WorkTally
+        tallies = self.__dict__.setdefault('_work_tallies', {})
+        if grant['message'] not in tallies:
+            while len(tallies) >= self.WORK_TALLIES:
+                tallies.pop(next(iter(tallies)))
+            tallies[grant['message']] = WorkTally()
+        return tallies[grant['message']]
 
     def summary_write(self, grant, through, text):
         """ADR 0290: store the run's conversation summary, covering its turns through ``through``."""
@@ -499,5 +513,10 @@ class ModelSession:
         if (outcome == 'completed' and stopped is None
                 and grant.get('message') in getattr(self, '_steering_seen', {})):
             finish['steering_seen'] = self._steering_seen[grant['message']]
+        tally = self.__dict__.get('_work_tallies', {}).get(grant.get('message'))
+        if tally is not None and tally.counts:
+            # #363: the turn's tool calls for its work log entry, so the content service does not read the transcript.
+            finish['work'] = tally.value()
         if self.content(grant, 'finish', **finish) is not True:
             raise ProviderDenied('Answer terminal acknowledgment unavailable.')
+        self.__dict__.get('_work_tallies', {}).pop(grant.get('message'), None)

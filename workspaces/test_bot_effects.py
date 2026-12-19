@@ -2014,9 +2014,27 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.assertEqual(member_request(asked[-1]).split(': ')[-1], 'Prepare the client brief')
             quoted = 'Explain this:' + SILENT_RUN_NOTE + '\n\nThen stop.'
             self.assertEqual(member_request(quoted + SILENT_RUN_NOTE), quoted)
+            if quiet:
+                # #363: the quiet run's write call, twice in one record (a repeated append counts once), and a
+                # preload read, which the host made for the turn.
+                written = {'type': 'tool_call', 'id': str(uuid4()), 'name': 'write_file',
+                           'arguments': {'path': 'briefs/client.md', 'content': 'Nothing new.'}}
+                for _ in range(2):
+                    model.agent_append(grant, 1, 0, 'host-observed', written)
+                model.agent_append(grant, 1, 1, 'host-observed', {
+                    'type': 'tool_call', 'id': str(uuid4()), 'name': 'read_file', 'arguments': {}, 'preload': True})
             for sequence, chunk in enumerate(chunks):
                 model.append(grant, sequence, chunk)
             model.finish(grant, 'completed', **({'working': 1} if len(chunks) > 1 else {}))
+            if quiet:
+                # #363: a quiet run has no answer to search, but its work log entry finds it.
+                found = model.content(grant, 'conversation.search', query='[silent]', limit=10, kind='work')
+                self.assertRegex(found['matches'][0]['snippet'], r'^Work log, [^:]+:\d\d UTC: routine turn, completed\. '
+                                 r'Tools: write_file x1\. Files written: briefs/client\.md\. Answer: \[SILENT\]$')
+                self.assertEqual([match['message'] for match in found['matches']], [grant['message']])
+                found = model.content(grant, 'conversation.search', query='briefs/client.md', limit=10)
+                self.assertEqual([(match['role'], match['message']) for match in found['matches']],
+                                 [('work', grant['message'])])
             self.run.retire()
             turn = self.user('history', conversation=conversation)[-1]
             self.assertEqual((turn['outcome'], turn.get('silent', False)), ('completed', quiet))
@@ -4222,7 +4240,19 @@ class SeveralBotsTests(ContentServiceFixture, TestCase):
         model.append(grant, 0, 'Orchid text still streaming.')
         with patch.object(BotEffectsService, 'turn_live', side_effect=AssertionError('no live check')):
             found = model.content(grant, 'conversation.search', query='orchid', limit=10)
-        self.assertEqual([match['snippet'][:19] for match in found['matches']], ['Orchid says alice. '])
+            messages = model.content(grant, 'conversation.search', query='orchid', limit=10, kind='messages')
+            work = model.content(grant, 'conversation.search', query='orchid', limit=10, kind='work')
+        self.assertEqual([match['snippet'][:19] for match in messages['matches']], ['Orchid says alice. '])
+        # #363: each finished turn has a work log entry. Only the completed turn's published answer gives its first
+        # line, so the failed, round-limit and set-aside text is not found through the work log either. With `all`,
+        # the entry of a turn whose answer matched adds no second match.
+        self.assertEqual(found['matches'], messages['matches'])
+        self.assertEqual([(match['role'], match['message']) for match in work['matches']],
+                         [('work', messages['matches'][0]['message'])])
+        self.assertRegex(work['matches'][0]['snippet'], r'^Work log, \d{4}-\d\d-\d\d \d\d:\d\d UTC: member turn, '
+                         r'completed\. Tools: no tool calls\. Answer: Orchid says alice\. y+$')
+        with self.assertRaises(ProviderDenied):
+            model.content(grant, 'conversation.search', query='orchid', limit=10, kind='files')
 
     # What the model context gives back for each turn outcome, with real
     # stored turns and their host-observed records. One test per row of the table in
