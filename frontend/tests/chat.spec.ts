@@ -6720,7 +6720,12 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
       kind_label:'OpenAI API or compatible server (vLLM)',base_url:'https://openrouter.ai/api',model:'openai/gpt-5',
       context_tokens:131072,max_output_tokens:2048,use_key:true,enabled:true,revision:1,selectable:true,reason:'',selected:false,
       digest:'',test_text:'',tested:'',key:{id:'key-lab',version:1,state:'Active',named_key:'key-lab',name:'lab vLLM'},
-      registered:'today by Admin',actions:{select:'/models/select',test:'/models/test',enable:'/models/or/enable',remove:'/models/or/remove'}}];
+      registered:'today by Admin',actions:{select:'/models/select',test:'/models/test',enable:'/models/or/enable',remove:'/models/or/remove'}},
+      {id:'endpoint-tenant-a',label:'TenantA Server',kind:'openai',
+      kind_label:'OpenAI API or compatible server (vLLM)',base_url:'https://selfhosted.example.test/TenantA',model:'qwen3',
+      context_tokens:131072,max_output_tokens:2048,use_key:true,enabled:true,revision:1,selectable:true,reason:'',selected:false,
+      digest:'',test_text:'',tested:'',key:{id:'key-lab',version:1,state:'Active',named_key:'key-lab',name:'lab vLLM'},
+      registered:'today by Admin',actions:{select:'/models/select',test:'/models/test',enable:'/models/ta/enable',remove:'/models/ta/remove'}}];
     (window as any).bootstrapReply={snapshots:{model_setup:raw},notices:{settings:''}};
     delete (window as any).postReply;
   });
@@ -6740,6 +6745,15 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await expect(discoverAlert).toHaveClass(/\bis-failed\b/);
   await page.getByLabel('Provider').selectOption('openrouter');
   await expect(page.getByLabel('Other service or your own server key')).toHaveValue('key-lab');
+  // Editing a self-hosted address updates key preselection while preserving path case and explicit user picks.
+  await page.getByLabel('Provider').selectOption('own');
+  await page.getByLabel('API address',{exact:true}).fill('https://selfhosted.example.test/TenantA/v1');
+  await expect(page.getByLabel('Other service or your own server key')).toHaveValue('key-lab');
+  await page.getByLabel('API address',{exact:true}).fill('https://selfhosted.example.test/tenanta/v1');
+  await expect(page.getByLabel('Other service or your own server key')).toHaveValue('key-spark');
+  await page.getByLabel('Other service or your own server key').selectOption('key-managed');
+  await page.getByLabel('API address',{exact:true}).fill('https://selfhosted.example.test/TenantA/v1');
+  await expect(page.getByLabel('Other service or your own server key')).toHaveValue('key-managed');
 });
 
 test('Models Add has Cancel, and a new display name submits without asking',async({page})=>{
