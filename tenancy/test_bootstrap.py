@@ -306,6 +306,11 @@ class BootstrapTests(TestCase):
                           'provider_voice': False, 'voice_name': '', 'voice_choices': [],
                           'wake_word': False, 'streaming_dictation': False})
         self.assertIn('voice', self.bootstrap()[1]['snapshots'])
+        with override_settings(DEZK_MANAGED_AI_GATEWAY_URL='https://managed-ai-dev.local:8444/v1/'):
+            self.assertEqual(self.bootstrap()[1]['snapshots']['voice']['provider_urls'],
+                             {'dezk-managed-ai': 'https://managed-ai-dev.local:8444'})
+        with override_settings(DEZK_MANAGED_AI_GATEWAY_URL=''):
+            self.assertNotIn('provider_urls', self.bootstrap()[1]['snapshots']['voice'])
         self.assertEqual(save('everything').status_code, 400)
         for value in ('local_only', 'off', 'local_and_online', 'off'):
             with self.subTest(browser_voices=value):

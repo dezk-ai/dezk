@@ -63,7 +63,7 @@ export type ManagedAiSetup = {
   portal_tab_label?: string;
   has_key: boolean;
   models: {enabled: boolean; model: string};
-  voice: {mode: 'managed' | 'partial' | 'byok' | 'off'; dictation: boolean; read_aloud: boolean};
+  voice: {mode: 'managed' | 'partial' | 'byok' | 'off'; dictation: boolean; read_aloud: boolean; dictation_managed?: boolean; read_aloud_managed?: boolean};
   web_search: {available: boolean; mode: 'managed' | 'byok' | 'off'; has_key: boolean; provider_label: string};
 };
 export type SetupSnapshot = {action: string; discover_action?: string; kinds: {value: string; label: string; description: string}[];
@@ -813,10 +813,15 @@ function managedAiStatus(managedAi: ManagedAiSetup): Status {
 function ManagedAiBox({managedAi, csrf, list, refreshed}: {managedAi: ManagedAiSetup; csrf: string; list: string; refreshed: number}) {
   const modelPreset = MODEL_PROVIDERS.find(item => item.id === 'dezk-managed-ai');
   const presetModels = modelPreset?.models ?? [{id: managedAi.models.model, label: managedAi.models.model}];
+  const dictationManaged = Boolean(managedAi.voice.dictation_managed ?? (managedAi.voice.mode === 'managed'));
+  const readAloudManaged = Boolean(managedAi.voice.read_aloud_managed ?? (managedAi.voice.mode === 'managed'));
   const [enableModels, setEnableModels] = useState(() => managedAi.models.enabled || !managedAi.has_key);
   const [model, setModel] = useState(() => managedAi.models.model);
-  const [enableVoice, setEnableVoice] = useState(() => (
-    managedAi.voice.mode === 'managed' || managedAi.voice.mode === 'partial' || (!managedAi.has_key && managedAi.voice.mode === 'off')
+  const [enableDictation, setEnableDictation] = useState(() => (
+    dictationManaged || (!managedAi.has_key && !managedAi.voice.dictation)
+  ));
+  const [enableReadAloud, setEnableReadAloud] = useState(() => (
+    readAloudManaged || (!managedAi.has_key && !managedAi.voice.read_aloud)
   ));
   const [enableSearch, setEnableSearch] = useState(() => (
     managedAi.web_search.mode === 'managed' || (!managedAi.has_key && managedAi.web_search.mode === 'off')
@@ -826,15 +831,16 @@ function ManagedAiBox({managedAi, csrf, list, refreshed}: {managedAi: ManagedAiS
   useEffect(() => {
     setEnableModels(managedAi.models.enabled || !managedAi.has_key);
     setModel(managedAi.models.model);
-    setEnableVoice(managedAi.voice.mode === 'managed' || managedAi.voice.mode === 'partial' || (!managedAi.has_key && managedAi.voice.mode === 'off'));
+    setEnableDictation(dictationManaged || (!managedAi.has_key && !managedAi.voice.dictation));
+    setEnableReadAloud(readAloudManaged || (!managedAi.has_key && !managedAi.voice.read_aloud));
     setEnableSearch(managedAi.web_search.mode === 'managed' || (!managedAi.has_key && managedAi.web_search.mode === 'off'));
     setHasDraftKey(false);
-  }, [refreshed, managedAi.has_key, managedAi.models.enabled, managedAi.models.model, managedAi.voice.mode, managedAi.web_search.mode]);
+  }, [refreshed, managedAi.has_key, managedAi.models.enabled, managedAi.models.model, managedAi.voice.dictation, managedAi.voice.read_aloud, dictationManaged, readAloudManaged, managedAi.web_search.mode]);
 
   const modelChoices = presetModels.some(item => item.id === model)
     ? presetModels
     : [{id: model, label: model}, ...presetModels];
-  const needsKey = !managedAi.has_key && (enableModels || enableVoice || enableSearch);
+  const needsKey = !managedAi.has_key && (enableModels || enableDictation || enableReadAloud || enableSearch);
   const portalExternal = managedAi.portal_url.startsWith('http');
 
   return <ConnectorRow id="model-box-managed-ai" list={list} name="Dezk Managed AI" label="Dezk Managed AI" glyph="D"
@@ -873,9 +879,13 @@ function ManagedAiBox({managedAi, csrf, list, refreshed}: {managedAi: ManagedAiS
           {modelChoices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
       </>}
-      <label className="check"><input type="checkbox" name="enable_voice" checked={enableVoice}
-        onChange={event => setEnableVoice(event.target.checked)}/> Use for Voice (dictation and read-aloud)</label>
-      {managedAi.voice.mode === 'byok' && !enableVoice && <p className="muted small">Another voice configuration is active and will be preserved unless you check this box.</p>}
+      <input type="hidden" name="voice_controls" value="split"/>
+      <label className="check"><input type="checkbox" name="enable_dictation" checked={enableDictation}
+        onChange={event => setEnableDictation(event.target.checked)}/> Use for Voice dictation</label>
+      {managedAi.voice.dictation && !dictationManaged && !enableDictation && <p className="muted small">Existing voice dictation is active and will be preserved unless you check this box.</p>}
+      <label className="check"><input type="checkbox" name="enable_read_aloud" checked={enableReadAloud}
+        onChange={event => setEnableReadAloud(event.target.checked)}/> Use for Voice read-aloud</label>
+      {managedAi.voice.read_aloud && !readAloudManaged && !enableReadAloud && <p className="muted small">Existing voice read-aloud is active and will be preserved unless you check this box.</p>}
       {managedAi.web_search.available && <>
         <label className="check"><input type="checkbox" name="enable_search" checked={enableSearch}
           onChange={event => setEnableSearch(event.target.checked)}/> Use for Web search</label>

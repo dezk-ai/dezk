@@ -12,12 +12,13 @@ import {ConnectorRow, type Status} from './connector-row';
 import {clearDeferredListenerReady, consumeDeferredEvent, markDeferredListenerReady} from './deferred-events';
 import {syncReadAloudCompany, type BrowserVoices} from './read-aloud';
 import {
-  VOICE_OUTPUT_PROVIDERS, VOICE_PROVIDERS, voiceOutputProviderOf, voiceProviderOf, voicesForOutputModel,
+  VOICE_OUTPUT_PROVIDERS, VOICE_PROVIDERS, voiceOutputProviderOf, voiceProviderOf, voiceProviderUrl, voicesForOutputModel,
 } from './voice-templates';
 
 type KeyChoice = {id: string; name: string; provider: 'openai-api' | 'openai'; kind: string};
 export type VoiceSnapshot = {browser_voices: BrowserVoices; browser_voice_choices: {value: BrowserVoices; label: string; help: string}[];
   dictation: boolean; key: string; base_url: string; model: string; working: boolean; keys: KeyChoice[]; openai_api_base: string;
+  provider_urls?: Record<string, string>;
   suggested_models: Record<string, string>; provider_voice: boolean; voice_key: string; voice_base_url: string;
   voice_model: string; voice_name: string; voice_working: boolean; voice_choices?: string[];
   suggested_voice_models: Record<string, string>; suggested_voice: string; wake_word?: boolean};
@@ -26,13 +27,14 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   const [data, setData] = useState(initial), [busy, setBusy] = useState(false), [status, setStatus] = useState({text: '', row: ''});
   const initialSaved = initial.keys.find(item => item.id === initial.key);
   const initialProviderId = initial.key || initial.base_url
-    ? voiceProviderOf(initialSaved?.provider, initial.base_url)
+    ? voiceProviderOf(initialSaved?.provider, initial.base_url, initial.provider_urls)
     : VOICE_PROVIDERS[0].id;
   const initialProvider = VOICE_PROVIDERS.find(item => item.id === initialProviderId) || VOICE_PROVIDERS[VOICE_PROVIDERS.length - 1];
+  const initialProviderEndpoint = voiceProviderUrl(initialProvider, initial.provider_urls);
   const initialDefaultModel = initial.model || initialProvider.models[0]?.id || initial.suggested_models[initialProvider.keyProvider] || '';
   const [providerId, setProviderId] = useState(initialProvider.id);
   const [key, setKey] = useState(initial.key);
-  const [baseUrl, setBaseUrl] = useState(initialProvider.url ? '' : initial.base_url);
+  const [baseUrl, setBaseUrl] = useState(initialProviderEndpoint ? '' : initial.base_url);
   const [model, setModel] = useState(initialDefaultModel);
   const [details, setDetails] = useState(
     !initialProvider.models.length || (Boolean(initialDefaultModel) && !initialProvider.models.some(item => item.id === initialDefaultModel))
@@ -41,7 +43,8 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   // Tracks an auto-filled preset/suggested model so switching providers refreshes it until the administrator edits it.
   const filled = useRef(initial.model ? '' : initialDefaultModel);
   const provider = VOICE_PROVIDERS.find(item => item.id === providerId) || VOICE_PROVIDERS[VOICE_PROVIDERS.length - 1];
-  const destination = provider.keyProvider === 'openai-api' ? data.openai_api_base : (provider.url || baseUrl.trim());
+  const providerEndpoint = voiceProviderUrl(provider, data.provider_urls);
+  const destination = provider.keyProvider === 'openai-api' ? data.openai_api_base : (providerEndpoint || baseUrl.trim());
   const matchingKeys = data.keys.filter(item => item.provider === provider.keyProvider);
   const chosen = matchingKeys.find(item => item.id === key);
   const saved = data.keys.find(item => item.id === data.key);
@@ -50,8 +53,11 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   function chooseProvider(nextId: string) {
     const next = VOICE_PROVIDERS.find(item => item.id === nextId) || VOICE_PROVIDERS[VOICE_PROVIDERS.length - 1];
     if (next.id === providerId) return;
+    const managedKey = next.id === 'dezk-managed-ai'
+      ? data.keys.find(item => item.provider === next.keyProvider && item.name === 'Dezk Managed AI')
+      : undefined;
     setProviderId(next.id);
-    setKey('');
+    setKey(managedKey?.id || '');
     setBaseUrl('');
     let nextModel = model;
     if (!model.trim() || model === filled.current || provider.models.some(item => item.id === model)) {
@@ -92,11 +98,12 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
         body.voice_name || '', Array.isArray(body.voice_choices) ? body.voice_choices : []);
       if (row === 'dictation') {
         const nextSaved = (body.keys || []).find((item: KeyChoice) => item.id === body.key);
-        const nextPid = body.key || body.base_url ? voiceProviderOf(nextSaved?.provider, body.base_url || '') : providerId;
+        const nextPid = body.key || body.base_url ? voiceProviderOf(nextSaved?.provider, body.base_url || '', body.provider_urls) : providerId;
         const nextProv = VOICE_PROVIDERS.find(item => item.id === nextPid) || provider;
+        const nextEndpoint = voiceProviderUrl(nextProv, body.provider_urls);
         setProviderId(nextProv.id);
         setKey(body.key || '');
-        setBaseUrl(nextProv.url ? '' : (body.base_url || ''));
+        setBaseUrl(nextEndpoint ? '' : (body.base_url || ''));
         setModel(body.model || '');
         filled.current = '';
       }
@@ -128,7 +135,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
           {VOICE_PROVIDERS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
         <p className="muted small">{provider.help}</p>
-        {!provider.url && <>
+        {!providerEndpoint && <>
           <label htmlFor="voice-base-url">Server URL</label>
           <input id="voice-base-url" type="url" value={baseUrl} placeholder="https://speech.example.com/v1"
             onChange={event => changeBaseUrl(event.target.value)}/>
@@ -152,7 +159,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
         </p>}
         <details className="model-connection" open={details} onToggle={event => setDetails((event.target as HTMLDetailsElement).open)}>
           <summary>Connection details{preset && !details ? ` · ${model}` : ''}</summary>
-          {provider.url && <p className="muted small">To use a different server URL, choose Self-hosted or other OpenAI-compatible server.</p>}
+          {providerEndpoint && <p className="muted small">To use a different server URL, choose Self-hosted or other OpenAI-compatible server.</p>}
           <label htmlFor="voice-model">Transcription model</label>
           <input id="voice-model" value={model} spellCheck={false} aria-describedby="voice-model-help" onChange={event => {
             filled.current = '';
@@ -162,7 +169,9 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
         </details>
         <p className="muted small" id="voice-destination">
           {destination
-            ? <>Recordings go to <code>{destination}</code>.</>
+            ? (provider.id === 'dezk-managed-ai'
+              ? <>Recordings go to Dezk Managed AI (<code>{destination}</code>).</>
+              : <>Recordings go to <code>{destination}</code>.</>)
             : 'Enter a server URL to choose where recordings go.'}
         </p>
         <div className="voice-settings-actions">
@@ -229,12 +238,13 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
 
   const savedKey = data.keys.find(item => item.id === data.voice_key);
   const initialProvider = data.voice_key || data.voice_base_url
-    ? voiceOutputProviderOf(savedKey?.provider, data.voice_base_url)
+    ? voiceOutputProviderOf(savedKey?.provider, data.voice_base_url, data.provider_urls)
     : VOICE_OUTPUT_PROVIDERS[0].id;
   const [providerId, setProviderId] = useState(initialProvider);
   const provider = VOICE_OUTPUT_PROVIDERS.find(item => item.id === providerId) || VOICE_OUTPUT_PROVIDERS[0];
+  const providerEndpoint = voiceProviderUrl(provider, data.provider_urls);
   const [key, setKey] = useState(data.voice_key);
-  const [baseUrl, setBaseUrl] = useState(provider.url ? '' : data.voice_base_url);
+  const [baseUrl, setBaseUrl] = useState(providerEndpoint ? '' : data.voice_base_url);
   const initialModel = data.voice_model || provider.models[0]?.id || data.suggested_voice_models[provider.keyProvider] || '';
   const initialVoices = voicesForOutputModel(provider, initialModel);
   const initialVoice = data.voice_name || initialVoices[0] || data.suggested_voice;
@@ -245,7 +255,7 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
   );
   const matchingKeys = data.keys.filter(item => item.provider === provider.keyProvider);
   const chosen = matchingKeys.find(item => item.id === key);
-  const destination = provider.keyProvider === 'openai-api' ? data.openai_api_base : (provider.url || baseUrl.trim());
+  const destination = provider.keyProvider === 'openai-api' ? data.openai_api_base : (providerEndpoint || baseUrl.trim());
   const availableVoices = voicesForOutputModel(provider, model);
   const needsVoiceInput = availableVoices.length === 0;
   const resolvedVoice = needsVoiceInput
@@ -262,7 +272,10 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
     const next = VOICE_OUTPUT_PROVIDERS.find(item => item.id === nextId) || VOICE_OUTPUT_PROVIDERS[0];
     const nextModel = next.models[0]?.id || data.suggested_voice_models[next.keyProvider] || '';
     const nextVoices = voicesForOutputModel(next, nextModel);
-    setProviderId(next.id); setKey(''); setBaseUrl('');
+    const managedKey = next.id === 'dezk-managed-ai'
+      ? data.keys.find(item => item.provider === next.keyProvider && item.name === 'Dezk Managed AI')
+      : undefined;
+    setProviderId(next.id); setKey(managedKey?.id || ''); setBaseUrl('');
     setCustomModel(false);
     setModel(nextModel);
     setVoiceName(nextVoices[0] || data.suggested_voice);
@@ -354,7 +367,7 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
           {VOICE_OUTPUT_PROVIDERS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
         <p className="muted small">{provider.help}</p>
-        {!provider.url && <>
+        {!providerEndpoint && <>
           <label htmlFor="voice-output-base-url">Voice server URL</label>
           <input id="voice-output-base-url" type="url" value={baseUrl} placeholder="https://speech.example.com/v1"
             onChange={event => { setBaseUrl(event.target.value); setKey(''); }}/>
@@ -384,7 +397,11 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
             </>
           : <p className="muted small">Members choose their preferred voice style (and can preview voices) in Account › Read aloud.</p>}
         <p className="muted small" id="voice-output-destination">
-          {destination ? <>Reply text goes to <code>{destination}</code>.</> : 'Enter a server URL to choose where reply text goes.'}
+          {destination
+            ? (provider.id === 'dezk-managed-ai'
+              ? <>Reply text goes to Dezk Managed AI (<code>{destination}</code>).</>
+              : <>Reply text goes to <code>{destination}</code>.</>)
+            : 'Enter a server URL to choose where reply text goes.'}
         </p>
         <div className="voice-settings-actions">
           <button type="button" id="voice-provider-on" disabled={!canEnableCompany}
