@@ -898,6 +898,8 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
   const list=useId();
   const [models,setModels]=useState(initialModels);
   const [setup,setSetup]=useState(initialSetup);
+  const [currentStatus,setCurrentStatus]=useState(savedStatus);
+  const [externalRefresh,setExternalRefresh]=useState(0);
   const [notice,setNotice]=useState<{text:string;box:string;error:boolean}|null>(null);
   const [refreshed,setRefreshed]=useState(0);
   const [reopen]=useState(reopened);
@@ -977,6 +979,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     else{const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;}
   };
   useEffect(()=>{
+    let cancelled=false;
     const follow=()=>requestAnimationFrame(()=>document.getElementById('model-keys-section')?.scrollIntoView({block:'start'}));
     window.addEventListener('platform:model-keys',follow);
     markDeferredListenerReady('platform:model-keys');
@@ -985,11 +988,32 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     window.addEventListener('platform:managed-ai-setup',followManagedAi);
     markDeferredListenerReady('platform:managed-ai-setup');
     if(consumeDeferredEvent('platform:managed-ai-setup').fired)followManagedAi();
+    const reloadModels=()=>void fetch('/api/bootstrap',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}})
+      .then(response=>response.ok?response.json():null)
+      .then(fresh=>{
+        if(cancelled||!fresh?.snapshots)return;
+        if(fresh.snapshots.models)setModels(fresh.snapshots.models);
+        if(fresh.snapshots.model_setup)setSetup(fresh.snapshots.model_setup);
+        if(fresh.shell){
+          const unavailable=fresh.shell.model_selection_available===false;
+          const chosen=Boolean(fresh.snapshots.models?.selected);
+          setCurrentStatus({text:fresh.shell.models_current_label||'No model selected',tone:unavailable||!chosen?'warn':'ok'});
+        }
+        setExternalRefresh(value=>value+1);
+        setRefreshed(value=>value+1);
+      })
+      .catch(()=>{});
+    window.addEventListener('platform:models-changed',reloadModels);
+    markDeferredListenerReady('platform:models-changed');
+    if(consumeDeferredEvent('platform:models-changed').fired)reloadModels();
     return()=>{
+      cancelled=true;
       window.removeEventListener('platform:model-keys',follow);
       clearDeferredListenerReady('platform:model-keys');
       window.removeEventListener('platform:managed-ai-setup',followManagedAi);
       clearDeferredListenerReady('platform:managed-ai-setup');
+      window.removeEventListener('platform:models-changed',reloadModels);
+      clearDeferredListenerReady('platform:models-changed');
     };
   },[]);
   // Owner, 2026-11-12: a model or key form posts in place. The server keeps its notice, its draft
@@ -1082,8 +1106,13 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         }else if(box==='model-key-add-section'){
           setNotice({text:text||'The key was not saved. Check the form and try again.',box,error:true});
         }else if(isManagedAi){
-          setNotice({text:text||'Dezk Managed AI could not be connected.',box:'model-box-managed-ai',error:answer ? !answer.ok : failed});
+          const managedAiError=answer?!answer.ok:failed;
+          setNotice({text:text||'Dezk Managed AI could not be connected.',box:'model-box-managed-ai',error:managedAiError});
           openAfterRender.current='model-box-managed-ai';
+          if(!managedAiError){
+            window.dispatchEvent(new Event('platform:connector-changed'));
+            window.dispatchEvent(new Event('platform:voice-changed'));
+          }
         }else setNotice({text,box,error:failed});
       }
     }catch{
@@ -1094,8 +1123,8 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
   }
   return <BoxNoticeContext.Provider value={notice}><div className="connector-list model-boxes" onSubmitCapture={remember} onSubmit={event=>void inPlace(event)}>
     {GROUP('Company default')}
-    <ConnectorRow id="model-box-default" list={list} name="Company default" glyph="★" label="Company default" status={savedStatus} open={savedStatus.tone!=='ok'}>
-      {saved}<ModelPicker snapshot={models} csrf={csrf}/></ConnectorRow>
+    <ConnectorRow id="model-box-default" list={list} name="Company default" glyph="★" label="Company default" status={currentStatus} open={currentStatus.tone!=='ok'}>
+      {saved}<ModelPicker key={externalRefresh} snapshot={models} csrf={csrf}/></ConnectorRow>
     {setup&&<>{GROUP('Models')}
       {setup.tests_offered && (untunedEndpoints.length > 0 || untunedFailedEndpoints.length > 0 || bulkProgress || bulkNotice) && <div className="model-bulk-tune" role="region" aria-label="Untuned models">
         {bulkProgress ? <div className="model-bulk-tune-row">

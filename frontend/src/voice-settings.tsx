@@ -9,6 +9,7 @@
 import {type ReactNode, useEffect, useId, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ConnectorRow, type Status} from './connector-row';
+import {clearDeferredListenerReady, consumeDeferredEvent, markDeferredListenerReady} from './deferred-events';
 import {syncReadAloudCompany, type BrowserVoices} from './read-aloud';
 import {
   VOICE_OUTPUT_PROVIDERS, VOICE_PROVIDERS, voiceOutputProviderOf, voiceProviderOf, voicesForOutputModel,
@@ -404,8 +405,44 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
   </ConnectorRow>;
 }
 
+function VoiceSettingsShell({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) {
+  const [data, setData] = useState(initial);
+  const [reloadVersion, setReloadVersion] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    const reload = () => void fetch('/api/bootstrap', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: {Accept: 'application/json'},
+    })
+      .then(response => response.ok ? response.json() : null)
+      .then(fresh => {
+        const next: VoiceSnapshot | undefined = fresh?.snapshots?.voice;
+        if (cancelled || !next) return;
+        setData(next);
+        syncReadAloudCompany(
+          next.browser_voices,
+          Boolean(next.provider_voice && next.voice_working),
+          next.voice_name || '',
+          Array.isArray(next.voice_choices) ? next.voice_choices : [],
+        );
+        setReloadVersion(version => version + 1);
+      })
+      .catch(() => {});
+    window.addEventListener('platform:voice-changed', reload);
+    markDeferredListenerReady('platform:voice-changed');
+    if (consumeDeferredEvent('platform:voice-changed').fired) reload();
+    return () => {
+      cancelled = true;
+      window.removeEventListener('platform:voice-changed', reload);
+      clearDeferredListenerReady('platform:voice-changed');
+    };
+  }, []);
+  return <VoiceSettings key={reloadVersion} initial={data} csrf={csrf}/>;
+}
+
 export function mountVoiceSettings(root: HTMLElement, data: VoiceSnapshot, csrf: string) {
   const view = createRoot(root);
-  view.render(<VoiceSettings initial={data} csrf={csrf}/>);
+  view.render(<VoiceSettingsShell initial={data} csrf={csrf}/>);
   return {clear: () => view.unmount()};
 }

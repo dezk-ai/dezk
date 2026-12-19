@@ -2050,6 +2050,24 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await wakePolicyRow.getByRole('button', {name: 'Disable wake word'}).click();
   await expect(wakePolicyRow.locator('.connector-status')).toHaveText('Off');
   expect(saves[6]).toEqual({wake_word: false});
+  // External platform:voice-changed refreshes the Voice tab from /api/bootstrap without a page reload.
+  await page.route('https://chat.test/api/bootstrap', async route => {
+    await route.fulfill({json: {snapshots: {voice: {
+      ...snapshot,
+      dictation: true,
+      key: 'k2',
+      base_url: 'https://api.groq.com/openai/v1',
+      model: 'whisper-large-v3',
+      working: true,
+    }}}});
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event('platform:voice-changed')));
+  await expect(dictationRow.locator('.connector-status')).toHaveText('On · Team speech server · whisper-large-v3');
+  await dictationRow.locator('> details > summary').click();
+  await expect(providerField).toHaveValue('groq');
+  await expect(keyField).toHaveValue('k2');
+  await expect(presetField).toHaveValue('whisper-large-v3');
+  await page.unroute('https://chat.test/api/bootstrap');
   // The member's Auto-read checkbox sits before its words on one row.
   await page.evaluate(() => {
     const drawer = document.createElement('section'); drawer.className = 'drawer wide'; drawer.id = 'account';
@@ -5107,6 +5125,26 @@ test('Models use one picker and post only the chosen model fields with CSRF', as
   }
   await expect(select.locator('option[value="endpoint:old"]')).toBeDisabled();
   await expect(page.getByRole('status')).toHaveCount(0);
+  // External platform:models-changed reloads ModelsPage from /api/bootstrap without a page reload.
+  await page.route('https://chat.test/api/bootstrap', async route => {
+    await route.fulfill({json: {
+      shell: {models_current_label: 'Team server — Gemma', model_selection_available: true},
+      snapshots: {models: {
+        selected: 'endpoint:def',
+        action: '/company/model-selection',
+        choices: [
+          {local_model: '', endpoint: 'abc', disabled: false, warning: '', source: 'Registered models', transport: 'endpoint', id: 'endpoint:abc', label: 'Team server — Qwen'},
+          {local_model: '', endpoint: 'def', disabled: false, warning: '', source: 'Registered models', transport: 'endpoint', id: 'endpoint:def', label: 'Team server — Gemma'},
+          {local_model: '', endpoint: 'new', disabled: false, warning: '', source: 'Registered models', transport: 'endpoint', id: 'endpoint:new', label: 'Team server — Updated'},
+        ],
+      }},
+    }});
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event('platform:models-changed')));
+  await expect(page.locator('#model-box-default .connector-status')).toHaveText('Team server — Gemma');
+  await page.locator('#model-box-default > details > summary').click();
+  await expect(select).toHaveValue('endpoint:def');
+  await expect(select.locator('option[value="endpoint:new"]')).toBeAttached();
 });
 
 test('Models without a company model say so and show each notice', async ({page}) => {
