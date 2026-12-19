@@ -25,7 +25,7 @@ type Endpoint = {id: string; label: string; registration_label?:string; kind: st
   actions:{select:string;test:string;tune?:string;apply_tune?:string;enable:string;remove?:string}};
 type Credential = null|{id:string;workspace:string;version:number;state:string;registered:string};
 // ADR 0199: one named company key; versions rotate inside it.
-export type NamedKey = {id:string;name:string;provider:Provider;provider_label:string;default:boolean;deletable?:boolean;state:'active'|'retired';
+export type NamedKey = {id:string;name:string;provider:Provider;provider_label:string;default:boolean;deletable?:boolean;managed?:boolean;state:'active'|'retired';
   version:number|null;key_id:string|null;workspace:string|null;registered:string;models:string[];stale_models:string[]};
 type Provider = 'anthropic'|'openai'|'openai-api'|'aws-bedrock';
 // The OpenAI API origin (workspaces/model_endpoint.py OPENAI_API_BASE). The
@@ -61,6 +61,7 @@ export type ManagedAiSetup = {
   portal_label?: string;
   portal_tab?: string;
   portal_tab_label?: string;
+  key_managed?: boolean;
   has_key: boolean;
   models: {enabled: boolean; model: string};
   voice: {mode: 'managed' | 'partial' | 'byok' | 'off'; dictation: boolean; read_aloud: boolean; dictation_managed?: boolean; read_aloud_managed?: boolean};
@@ -557,7 +558,7 @@ function KeyChoice({data,provider,required,url,providerLabel,editing,drafted,onC
 }
 /** ADR 0199: the company's named keys; each rotates and retires on its own. */
 function NamedKeys({data,csrf,list,reopen}: {data:SetupSnapshot;csrf:string;list:string;reopen:string}) {
-  const keys=data.model_keys||[];
+  const keys=(data.model_keys||[]).filter(key=>!key.managed && !(data.managed_ai?.key_managed && key.provider==='openai' && key.name==='Dezk Managed AI'));
   const [addProvider,setAddProvider]=useState<Provider>('openai');
   return <><ConnectorRow id="model-key-add-section" list={list} name="Add a key" glyph="+" status={{text:keys.length?'Keep one key for each server or provider account':'No company keys yet',tone:'off'}}>
       <BoxNotice box="model-key-add-section"/>
@@ -806,8 +807,15 @@ function managedAiStatus(managedAi: ManagedAiSetup): Status {
   if (managedAi.voice.mode === 'managed' || managedAi.voice.mode === 'partial') parts.push('Voice');
   if (managedAi.web_search.mode === 'managed') parts.push('Web search');
   if (parts.length) return {text: `Connected · ${parts.join(', ')}`, tone: 'ok'};
-  if (managedAi.has_key) return {text: 'Key saved · choose services below', tone: 'warn'};
-  return {text: 'One API key for models, voice, and web search', tone: 'off'};
+  if (managedAi.has_key) return {text: managedAi.key_managed ? 'Ready' : 'Key saved · choose services below', tone: 'warn'};
+  return {text: managedAi.key_managed ? 'Hosted models, voice, and web search' : 'One API key for models, voice, and web search', tone: 'off'};
+}
+
+function openManagedAiTab(tab: string) {
+  const tabButton = document.querySelector<HTMLElement>(`[data-tab="settings-${tab}-tab"]`);
+  window.dispatchEvent(new CustomEvent('platform:managed-ai-setup', {detail: {tab}}));
+  tabButton?.click();
+  tabButton?.focus();
 }
 
 function ManagedAiBox({managedAi, csrf, list, refreshed}: {managedAi: ManagedAiSetup; csrf: string; list: string; refreshed: number}) {
@@ -842,6 +850,24 @@ function ManagedAiBox({managedAi, csrf, list, refreshed}: {managedAi: ManagedAiS
     : [{id: model, label: model}, ...presetModels];
   const needsKey = !managedAi.has_key && (enableModels || enableDictation || enableReadAloud || enableSearch);
   const portalExternal = managedAi.portal_url.startsWith('http');
+
+  if (managedAi.key_managed) {
+    const setupTab = managedAi.portal_tab || '';
+    const actionLabel = managedAi.has_key
+      ? (managedAi.portal_tab_label || 'Manage')
+      : (managedAi.portal_tab_label || 'Set up Dezk Managed AI');
+    return <ConnectorRow id="model-box-managed-ai" list={list} name="Dezk Managed AI" label="Dezk Managed AI" glyph="D"
+      status={managedAiStatus(managedAi)}>
+      <BoxNotice box="model-box-managed-ai"/>
+      <p className="muted small">{managedAi.has_key
+        ? `Models, voice, and web search share your company's Dezk Managed AI connection (${managedAi.origin}) automatically. No API key is needed here.`
+        : 'Enable hosted models, voice, and web search from one Dezk Managed AI account with no separate provider keys.'}</p>
+      {setupTab && <div className="model-card-actions">
+        <button type="button" className={managedAi.has_key ? 'secondary' : undefined}
+          onClick={() => openManagedAiTab(setupTab)}>{actionLabel}</button>
+      </div>}
+    </ConnectorRow>;
+  }
 
   return <ConnectorRow id="model-box-managed-ai" list={list} name="Dezk Managed AI" label="Dezk Managed AI" glyph="D"
     status={managedAiStatus(managedAi)}>
@@ -994,7 +1020,11 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     window.addEventListener('platform:model-keys',follow);
     markDeferredListenerReady('platform:model-keys');
     if((setup?.task==='keys'&&!reopen)||consumeDeferredEvent('platform:model-keys').fired)follow();
-    const followManagedAi=()=>requestAnimationFrame(()=>openBox('model-box-managed-ai'));
+    const followManagedAi=(event?:Event)=>{
+      const detail=(event as CustomEvent<{tab?:string}>|undefined)?.detail;
+      if(detail?.tab&&detail.tab!=='models')return;
+      requestAnimationFrame(()=>openBox('model-box-managed-ai'));
+    };
     window.addEventListener('platform:managed-ai-setup',followManagedAi);
     markDeferredListenerReady('platform:managed-ai-setup');
     if(consumeDeferredEvent('platform:managed-ai-setup').fired)followManagedAi();

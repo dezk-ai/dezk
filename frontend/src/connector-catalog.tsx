@@ -29,10 +29,11 @@ export type CatalogSnapshot = {company: string; rows: Connector[]; update: strin
 };
 // ADR 0080: the company web search entry. The key is never sent back; only whether one is saved.
 export type SearchProviderChoice = {name: string; label: string; available: boolean; has_key?: boolean; keyless?: boolean;
-  notice?: string; help?: string; reason?: string};
+  managed_key?: boolean; manage_tab?: string; manage_tab_label?: string; notice?: string; help?: string; reason?: string};
 export type WebSearch = {available: boolean; configured?: boolean; provider: string; provider_label: string; enabled: boolean;
   audience: string | string[]; audience_names: string[]; daily_cap: number; daily_cap_max: number;
-  has_key: boolean; keyless?: boolean; key_added_at: string | null; control_on: boolean; network_open: boolean; notice: string;
+  has_key: boolean; keyless?: boolean; managed_key?: boolean; manage_tab?: string; manage_tab_label?: string;
+  key_added_at: string | null; control_on: boolean; network_open: boolean; notice: string;
   help?: string; providers?: SearchProviderChoice[]; unavailable?: SearchProviderChoice[];
   actions: {save: string; key: string; remove: string; test: string}};
 type Result = NonNullable<CatalogSnapshot['result']>;
@@ -301,7 +302,17 @@ export function WebSearchCard({web, list, open, data, csrf, submit, busy}: {web:
   const help = chosen?.help ?? web.help ?? '';
   // SearXNG is the install's operator instance and takes no key.
   const keyless = chosen ? chosen.keyless === true : web.keyless === true;
+  const managedKey = !keyless && (chosen ? chosen.managed_key === true : web.managed_key === true);
+  const manageTab = chosen?.manage_tab ?? web.manage_tab ?? '';
+  const manageTabLabel = chosen?.manage_tab_label ?? web.manage_tab_label ?? 'Manage';
   const hasKey = keyless || (chosen ? chosen.has_key === true : web.has_key);
+  const openManagedSetup = () => {
+    if (!manageTab) return;
+    const tabButton = document.querySelector<HTMLElement>(`[data-tab="settings-${manageTab}-tab"]`);
+    window.dispatchEvent(new CustomEvent('platform:managed-ai-setup', {detail: {tab: manageTab}}));
+    tabButton?.click();
+    tabButton?.focus();
+  };
   const save = async (event: FormEvent<HTMLFormElement>) => {
     const outcome = await submit(event, 'web-search', 'save');
     if (outcome.result?.ok) clearKey();
@@ -325,14 +336,22 @@ export function WebSearchCard({web, list, open, data, csrf, submit, busy}: {web:
     {!web.control_on && <p role="status">Agents can search only when “Agents can search the web” is on in Security.</p>}
     {web.control_on && !web.network_open && <p role="status">Agents can’t search while the network default rule blocks all sites. Change it in Network.</p>}
     {result && <p className={`catalog-result ${result.ok ? 'is-ok' : 'is-failed'}`} role="status">{result.text}</p>}
-    <form method="post" action={enabled && hasDraftKey && !keyless ? web.actions.key : web.actions.save} className="web-search-key web-search-settings" autoComplete="off" onSubmit={event => {void save(event);}}><Csrf value={csrf}/>
+    <form method="post" action={enabled && hasDraftKey && !keyless && !managedKey ? web.actions.key : web.actions.save} className="web-search-key web-search-settings" autoComplete="off" onSubmit={event => {void save(event);}}><Csrf value={csrf}/>
       <fieldset disabled={!!busy} style={{border: 0, margin: 0, padding: 0, minWidth: 0}}>
         <label className="check"><input type="checkbox" name="enabled" checked={enabled} onChange={event => setEnabled(event.currentTarget.checked)}/> Web search on</label>
         {providers.length > 0 ? <><label htmlFor="web-search-provider">Search provider</label>
           <select id="web-search-provider" name="provider" value={provider} onChange={event => {clearKey(); setProvider(event.currentTarget.value);}}>
             {providers.map(item => <option key={item.name} value={item.name}>{item.label}</option>)}
           </select></> : <input type="hidden" name="provider" value={provider}/>}
-        {!keyless && <><label htmlFor="web-search-api-key">{label} API key</label>
+        {managedKey
+          ? <div className="managed-ai-inline-status" id="web-search-managed-status">
+              <p className="muted small">{hasKey
+                ? 'Connected automatically through Dezk Managed AI. No separate search API key is needed.'
+                : 'Dezk Managed AI is not set up yet.'}</p>
+              {manageTab && <button type="button" className="secondary small" onClick={openManagedSetup}>
+                {hasKey ? manageTabLabel : 'Set up Dezk Managed AI'}</button>}
+            </div>
+          : !keyless && <><label htmlFor="web-search-api-key">{label} API key</label>
         <input id="web-search-api-key" ref={keyField} name={enabled && hasDraftKey ? 'api_key' : undefined} type="password" autoComplete="new-password" maxLength={512}
           onChange={event => setHasDraftKey(event.currentTarget.value.length > 0)} disabled={!enabled} required={enabled && !hasKey} aria-describedby="web-search-key-help"/>
         <p id="web-search-key-help" className="muted small">{!enabled ? 'Select On before you add or test a key.' : hasKey ? 'A key is saved. It is never shown. Leave this empty to keep it, or paste a replacement.' : 'Add a valid key, then test and save to turn web search on. The key is never shown again.'}</p></>}
@@ -340,10 +359,10 @@ export function WebSearchCard({web, list, open, data, csrf, submit, busy}: {web:
         <AudienceFieldset legend="Who can use it?" company={data.company} teams={data.teams} audience={everyone ? 'everyone' : 'teams'} selected={everyone ? [] : web.audience as string[]} teamsId="web-search-teams"/>
         <label htmlFor="web-search-daily-cap">Most searches a day for the whole company</label>
         <input id="web-search-daily-cap" name="daily_cap" type="number" min={1} max={web.daily_cap_max} step={1} required defaultValue={web.daily_cap}/>
-        <p className="muted small" id="web-search-validation-help">{keyless ? "Test the instance runs one search from today's searches. An On save uses one. Your choices apply only after a successful save." : "Test saved key runs one search and, where the provider reads pages, reads one page: up to two requests from today's searches and your provider quota. An On save uses one. Your choices apply only after a successful save."}</p>
-        <div className="catalog-actions"><button type="submit" aria-busy={busy === 'save'}>{busy === 'save' ? enabled ? 'Testing…' : 'Saving…' : enabled ? 'Test and save web search' : 'Save web search'}</button>
+        <p className="muted small" id="web-search-validation-help">{keyless || managedKey ? "Test runs one search from today's searches. An On save uses one. Your choices apply only after a successful save." : "Test saved key runs one search and, where the provider reads pages, reads one page: up to two requests from today's searches and your provider quota. An On save uses one. Your choices apply only after a successful save."}</p>
+        <div className="catalog-actions"><button type="submit" disabled={managedKey && enabled && !hasKey} aria-busy={busy === 'save'}>{busy === 'save' ? enabled ? 'Testing…' : 'Saving…' : enabled ? 'Test and save web search' : 'Save web search'}</button>
           {hasKey && web.actions.test && <button type="submit" form="web-search-key-test-form" className="secondary" disabled={!enabled} aria-busy={busy === 'test'}>{busy === 'test' ? 'Testing…' : keyless ? 'Test the instance' : 'Test saved key'}</button>}
-          {hasKey && !keyless && !removing && <button type="button" className="secondary danger" onClick={() => setRemoving(true)}>Remove key</button>}</div>
+          {hasKey && !keyless && !managedKey && !removing && <button type="button" className="secondary danger" onClick={() => setRemoving(true)}>Remove key</button>}</div>
       </fieldset>
     </form>
     {hasKey && web.actions.test && <form id="web-search-key-test-form" method="post" action={web.actions.test} onSubmit={act('test')} hidden><Csrf value={csrf}/>

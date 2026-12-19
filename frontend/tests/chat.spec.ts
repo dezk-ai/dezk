@@ -1949,6 +1949,9 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(destination).toHaveText('Recordings go to https://api.openai.com.');
   await expect(page.getByLabel('Server URL')).toHaveCount(0);
   // Switching to Groq keeps its URL fixed (no Server URL input), shows its destination, and filters keys to OpenAI-compatible keys.
+  await providerField.selectOption('dezk-managed-ai');
+  await expect(page.locator('#voice-key')).toHaveCount(0);
+  await expect(page.locator('#voice-dictation-managed-status')).toContainText('Dezk Managed AI is not set up yet.');
   await providerField.selectOption('groq');
   await expect(presetField).toHaveValue('whisper-large-v3-turbo');
   await expect(keyField.locator('option')).toHaveText(['Choose a key', 'Team speech server (OpenAI-compatible)']);
@@ -2005,6 +2008,9 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(providerField.locator('option')).toHaveCount(6);
   await expect(providerField.locator('option[value="dezk-managed-ai"]')).toHaveText('Dezk Managed AI');
   await expect(page.getByLabel('Voice provider').locator('option[value="dezk-managed-ai"]')).toHaveText('Dezk Managed AI');
+  await page.getByLabel('Voice provider').selectOption('dezk-managed-ai');
+  await expect(page.locator('#voice-output-key')).toHaveCount(0);
+  await expect(page.locator('#voice-output-managed-status')).toContainText('Dezk Managed AI is not set up yet.');
   await page.getByLabel('Voice provider').selectOption('elevenlabs');
   await expect(page.getByLabel('Speech model')).toHaveValue('eleven_flash_v2_5');
   await expect(readAloudRow.locator('#voice-output-destination')).toHaveText('Reply text goes to https://api.elevenlabs.io.');
@@ -5451,6 +5457,9 @@ test('The web search card selects Tavily, shows its setup, and keeps the Brave k
       help: 'Create a Brave Search API key in the Brave Search API dashboard. Paste that key here.'},
     {name: 'tavily', label: 'Tavily', available: true, has_key: false, notice: tavilyNotice,
       help: 'Create a Tavily API key at https://app.tavily.com/home. Paste that key here. Keyless Tavily access is not used.'},
+    {name: 'dezk', label: 'Dezk Managed AI', available: true, has_key: false, managed_key: true, manage_tab: 'models', manage_tab_label: 'Manage in Models',
+      notice: 'Web search sends each query through Dezk Managed AI.',
+      help: 'Managed automatically by Dezk Managed AI. No separate search API key is needed.'},
     {name: 'searxng', label: 'SearXNG', available: true, has_key: false, keyless: true,
       notice: "Web search sends each query to this install's SearXNG instance.",
       help: 'Your operator runs this SearXNG instance for the install. It needs no key.'}];
@@ -5495,6 +5504,11 @@ test('The web search card selects Tavily, shows its setup, and keeps the Brave k
   await expect(card.getByRole('button', {name: 'Test the instance', exact: true})).toBeVisible();
   await expect(card.getByRole('button', {name: 'Remove key', exact: true})).toHaveCount(0);
   await expect(card.locator('#web-search-setup')).toContainText('It needs no key.');
+  // Dezk Managed AI hides the search API key field and points admins to the single Managed AI setup.
+  await card.getByRole('combobox', {name: 'Search provider', exact: true}).selectOption('dezk');
+  await expect(card.locator('#web-search-api-key')).toHaveCount(0);
+  await expect(card.locator('#web-search-managed-status')).toContainText('Dezk Managed AI is not set up yet.');
+  await expect(card.locator('#web-search-managed-status').getByRole('button', {name: 'Set up Dezk Managed AI'})).toBeVisible();
   // An external catalog refresh updates saved provider, status, enabled flag, notice, and daily cap.
   const customNotice = 'Web search uses Company Search Proxy.';
   await page.route('https://chat.test/catalog-refresh', async route => {
@@ -6780,6 +6794,10 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await page.evaluate(()=>{
     const raw=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
     raw.provider_urls={'dezk-managed-ai':'https://managed-ai.example.test/v1'};
+    raw.managed_ai={action:'/company/managed-ai/connect',origin:'https://managed-ai.example.test',portal_url:'/managed-ai/portal/',
+      portal_tab:'models',portal_tab_label:'Manage in Models',key_managed:true,has_key:true,
+      models:{enabled:true,model:'anthropic/claude-sonnet-5.5'},voice:{mode:'off',dictation:false,read_aloud:false},
+      web_search:{available:true,mode:'off',has_key:false,provider_label:''}};
     raw.model_keys=[...raw.model_keys,{id:'key-managed',name:'Dezk Managed AI',provider:'openai',provider_label:'OpenAI-compatible',
       default:false,state:'active',version:1,key_id:'key-managed',workspace:'managed',registered:'today by Admin',models:[],stale_models:[]}];
     raw.endpoints=[...raw.endpoints,{id:'endpoint-openrouter',label:'Company OpenRouter',kind:'openai',
@@ -6820,6 +6838,10 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await page.getByLabel('Other service or your own server key').selectOption('key-managed');
   await page.getByLabel('API address',{exact:true}).fill('https://selfhosted.example.test/TenantA/v1');
   await expect(page.getByLabel('Other service or your own server key')).toHaveValue('key-managed');
+  // When key_managed is enabled, ManagedAiBox hides the manual API key form and Company keys hides Dezk Managed AI.
+  await expect(page.locator('#model-box-managed-ai #managed-ai-api-key')).toHaveCount(0);
+  await expect(page.locator('#model-box-managed-ai')).toContainText('No API key is needed here.');
+  await expect(page.locator('#model-keys-section')).not.toContainText('Dezk Managed AI');
 });
 
 test('Models Add has Cancel, and a new display name submits without asking',async({page})=>{

@@ -46,8 +46,8 @@ SETUP = {
                    'Agents get search results only.'),
     'parallel': ('Create a Parallel API key at https://platform.parallel.ai. Paste that key here. '
                  'Keyless Parallel access is not used.'),
-    'dezk': ('Use your Dezk Managed AI API key (get one at https://console.dezk.ai/managed-ai/portal/). '
-             'Paste that key here, or connect once in Admin › Models.'),
+    'dezk': ('Managed automatically by Dezk Managed AI. '
+             'No separate search API key is needed.'),
     'searxng': 'Your operator runs this SearXNG instance for the install. It needs no key.',
 }
 SEARXNG_UNAVAILABLE = 'This install has no SearXNG instance. An operator sets one for the install.'
@@ -524,7 +524,11 @@ def provider_catalog(organization_id):
     held = set(WebSearchKey.objects.filter(organization_id=organization_id, state=WebSearchKey.State.ACTIVE)
                .values_list("provider", flat=True))
     offered = [{"name": name, "label": label, "available": True, "has_key": name in held,
-                "keyless": name in KEYLESS, "notice": notice_for(name), "help": SETUP[name]}
+                "keyless": name in KEYLESS,
+                "managed_key": name == WebSearchSetting.Provider.DEZK,
+                "manage_tab": "models" if name == WebSearchSetting.Provider.DEZK else "",
+                "manage_tab_label": "Manage in Models" if name == WebSearchSetting.Provider.DEZK else "",
+                "notice": notice_for(name), "help": SETUP[name]}
                for name, label in WebSearchSetting.Provider.choices if _offered_provider(name)]
     blocked = [{"name": name, "label": label, "available": False, "reason": reason}
                for name, label, reason in UNAVAILABLE]
@@ -556,6 +560,9 @@ def page_state(member):
         "daily_cap_max": WebSearchSetting.DAILY_CAP_MAX,
         "has_key": key is not None,
         "keyless": provider in KEYLESS,
+        "managed_key": provider == WebSearchSetting.Provider.DEZK,
+        "manage_tab": "models" if provider == WebSearchSetting.Provider.DEZK else "",
+        "manage_tab_label": "Manage in Models" if provider == WebSearchSetting.Provider.DEZK else "",
         "key_added_at": key.created_at.isoformat() if key is not None else None,
         "control_on": _control_on(member.organization_id),
         "network_open": _network_open(member.organization),

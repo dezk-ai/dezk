@@ -185,6 +185,7 @@ def snapshot(member):
     """The Voice tab of Admin."""
     from workspaces.model_endpoint import OPENAI_API_BASE
     from workspaces.speech_output import SUGGESTED_MODELS as VOICE_MODELS, SUGGESTED_VOICE, voice_choices_for
+    from .bootstrap_view import extended
     from .managed_ai_connect import managed_ai_origin
     row = _row(member.organization_id)
     voice_ep = voice_endpoint(member.organization_id, row)
@@ -204,6 +205,8 @@ def snapshot(member):
                'keys': [{'id': str(key.pk), 'name': key.name, 'provider': key.provider,
                          'kind': ModelProviderKey.Provider(key.provider).label} for key in keys],
                'openai_api_base': OPENAI_API_BASE, 'suggested_models': dict(SUGGESTED_MODELS),
+               'managed_ai_tab': 'models',
+               'managed_ai_tab_label': 'Manage in Models',
                # ADR 0305 slice 2: the provider voice, off by default.
                'provider_voice': bool(row and row.provider_voice),
                'voice_key': str(row.voice_key_id) if row and row.voice_key_id else '',
@@ -218,7 +221,7 @@ def snapshot(member):
                'wake_word': bool(row.wake_word) if row is not None else True}
     if provider_urls:
         payload['provider_urls'] = provider_urls
-    return payload
+    return extended('voice_settings', payload, {'selected': member})
 
 
 def set_browser_voices(actor, value):

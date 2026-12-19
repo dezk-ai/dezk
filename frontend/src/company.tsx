@@ -72,8 +72,8 @@ function openStep(event: React.MouseEvent<HTMLAnchorElement>, step: SetupStep) {
   event.preventDefault();
   button.click();
   button.focus();
-  if (step.key === 'managed_ai' && tab === 'models') {
-    window.dispatchEvent(new CustomEvent('platform:managed-ai-setup'));
+  if (step.key === 'managed_ai') {
+    window.dispatchEvent(new CustomEvent('platform:managed-ai-setup', {detail: {tab}}));
   }
 }
 function Card({id, title, action, children}: {id: string; title: string; action?: ReactNode; children: ReactNode}) {
