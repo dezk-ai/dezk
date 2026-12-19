@@ -145,11 +145,14 @@ class HermesTools:
         # Hermes saves a result over its own threshold: the model gets a preview and the path, and reads the
         # part that it needs. Before, a result between the record bound and that threshold was cut and lost.
         # read_file keeps its pinned threshold, so a saved result never makes a new saved result.
+        # A saved file holds no RPC token of this runner's kernels, whichever threshold saves it.
         threshold = None
-        if (isinstance(result, str) and self.budget.resolve_threshold(name) != float('inf')
-                and over_record_bound({'role': 'tool', 'tool_call_id': record_id, 'name': name, 'content': result})):
+        if isinstance(result, str):
             from .bootstrap import without_rpc_tokens
-            result, threshold = without_rpc_tokens(result), 0
+            result = without_rpc_tokens(result)
+            if (self.budget.resolve_threshold(name) != float('inf') and over_record_bound(
+                    {'role': 'tool', 'tool_call_id': record_id, 'name': name, 'content': result})):
+                threshold = 0
         return maybe_persist_tool_result(content=result, tool_name=name, tool_use_id=call_id,
                                          env=get_active_env(task_id), config=self.budget, threshold=threshold)
 
