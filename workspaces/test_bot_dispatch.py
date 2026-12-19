@@ -339,6 +339,22 @@ class BotDispatchTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.retired.clear()
         self.assertEqual(self.dispatcher().dispatch(self.owner, self.cookie_digest)['slot'], self.claim['slot'])
         self.assertEqual(len(self.launches), 1)
+        # ADR 0316: a turn that a restart interrupted resumes only while its first interruption is less than an
+        # hour old; past that it retires as before.
+        later = str(uuid4())
+        queue = self.queue()
+        self.addCleanup(queue.close)
+        queue.enqueue(self.owner, later, {**self.context, 'message': later})
+        self.retired.add(self.claim['slot'])
+        queue.retire(self.owner, self.claim['slot'])
+        claim = queue.acquire(self.owner, 'bot')
+        self.retired.add(claim['slot'])
+        self.assertTrue(queue.retire(self.owner, claim['slot'], resume=('host-restart', self.now)))
+        claim = queue.acquire(self.owner, 'bot')
+        self.assertEqual(claim['slot'], attempt_run(later, 2))
+        self.retired.add(claim['slot'])
+        self.assertFalse(queue.retire(self.owner, claim['slot'], resume=('host-restart', self.now + 3600)))
+        self.assertEqual(self.turn_state(later), 'retired')
 
     def test_lost_launch_reply_quarantines_across_dispatcher_restart(self):
         def lost(claim):
@@ -365,52 +381,41 @@ class BotDispatchTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         finished (the old host died mid-turn): with no restart reason it is retired,
         never replayed, and the page learns why. ADR 0316: with the restart reason a
         turn goes back to the queue, and each later attempt runs under its own run
-        until the attempt or time limit retires it as before."""
-        queue = self.queue()
+        until the attempt limit retires it as before."""
+        queue, dispatcher = self.queue(), self.dispatcher()
+        self.addCleanup(queue.close)
         claim = queue.acquire(self.owner, 'bot')
-        queue.close()
-        dispatcher = self.dispatcher()
         request = dispatcher._policy_request({'owner': self.owner, 'generation': 1, 'slot': claim['slot'], 'kind': 'bot'}, 'bot.dispatch')
         dispatcher._admit_policy({'owner': self.owner, 'generation': 1, 'slot': claim['slot'], 'kind': 'bot',
                                   'context': self.context}, 'bot.dispatch')
         self.assertIsNotNone(self.policy.find_policy_input(request))
         self.retired.add(claim['slot'])
-        self.assertTrue(self.dispatcher().reconcile(self.owner))
-        queue = self.queue()
+        self.assertTrue(dispatcher.reconcile(self.owner))
         self.assertEqual(queue.failure(self.owner, self.claim['slot']), {'code': 'turn-interrupted', 'stage': 'admission'})
         self.assertEqual(self.turn_state(claim['slot']), 'retired')
-        message, later = str(uuid4()), str(uuid4())
+        message = str(uuid4())
         queue.enqueue(self.owner, message, {**self.context, 'message': message})
-        queue.enqueue(self.owner, later, {**self.context, 'message': later})
-        queue.close()
+        # The first attempt began its dispatch; the restart's reconcile queues the second.
         runs = []
         for attempt in (1, 2, 3):
-            claim = self.dispatcher().dispatch(self.owner, self.cookie_digest)
+            claim = (dispatcher.dispatch(self.owner, self.cookie_digest) if attempt == 1
+                     else queue.acquire(self.owner, 'bot'))
             runs.append(claim['slot'])
             self.assertEqual((claim['slot'], claim['context']['message']), (attempt_run(message, attempt), message))
-            queue = self.queue()
             self.assertEqual((queue.slot_turn(self.owner, claim['slot']), queue.turn_slot(self.owner, message),
                               queue.run_turn(claim['slot'])), (message, claim['slot'], message))
-            queue.close()
             self.now += 10
-            self.assertTrue(self.dispatcher().reconcile(self.owner, resume='host-restart'))
+            if attempt == 1:
+                self.assertTrue(dispatcher.reconcile(self.owner, resume='host-restart'))
+            else:
+                self.retired.add(claim['slot'])
+                self.assertEqual(queue.retire(self.owner, claim['slot'], resume=('host-restart', self.now)), attempt < 3)
             self.assertEqual(self.turn_state(message), 'queued' if attempt < 3 else 'retired')
         self.assertEqual(len(set(runs)), 3)
         self.assertEqual(self.controller_execute(
             'SELECT resume FROM controller_execution.turns WHERE store=%s AND id=%s',
             (self.controller_store, message)).fetchone()[0], '{"attempt":3,"reason":"host-restart","since":1010.0}')
-        queue = self.queue()
         self.assertIsNone(queue.failure(self.owner, message))
-        # The time limit: the first interruption is an hour old.
-        claim = queue.acquire(self.owner, 'bot')
-        self.retired.add(claim['slot'])
-        self.assertTrue(queue.retire(self.owner, claim['slot'], resume=('host-restart', self.now)))
-        claim = queue.acquire(self.owner, 'bot')
-        self.assertEqual(claim['slot'], attempt_run(later, 2))
-        self.retired.add(claim['slot'])
-        self.assertFalse(queue.retire(self.owner, claim['slot'], resume=('host-restart', self.now + 3600)))
-        self.assertEqual(self.turn_state(later), 'retired')
-        queue.close()
 
     def test_audit_outage_and_expired_source_prevent_launch(self):
         def unavailable(request):
