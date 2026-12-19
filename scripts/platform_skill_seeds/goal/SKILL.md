@@ -1,7 +1,7 @@
 ---
 name: goal
 description: "Required when the member asks you to keep working on one objective over many runs until it is done, with no new message from them: set a goal, run it, show it, pause, resume or clear it. Each run schedules the next one, up to a run limit that the member accepts. Not for a reminder or a routine at fixed times."
-version: 1.0.0
+version: 1.1.0
 author: Dezk
 license: MIT
 metadata:
@@ -77,6 +77,8 @@ An agent has one goal at a time. If `new` refuses because a goal is open, show t
 Do these steps in this order.
 
 1. Run `start`.
+   In a run that a routine started, use the exact `start` command of the run prompt, with its `--wake` token.
+   In a chat with the member, give no `--wake`.
    If the result has `stop`, do what `stop` says, and do no goal work.
 2. If the result has `wake`, call `cronjob_manage` with exactly those arguments.
    Then run `wake` with the `job_id` that it returns: `$G wake <folder> --job <job_id>`.
@@ -124,6 +126,9 @@ Do not count runs yourself.
 ## Pause, resume or clear
 
 Do these only when the member asks in a chat.
+When a `next` tells you to remove a pending run, call `cronjob_manage` with action `remove`.
+Then run `$G removed <folder> --job <job_id>`, also when `cronjob_manage` says that the job does not exist.
+If the removal fails, tell the member. The run of that job starts, finds that it is stale, and does no work.
 
 - Pause: run `pause`, then do what its `next` says to remove the pending run.
 - Resume: run `resume`. If the goal used all its runs, ask how many more runs to give, and give `--runs` with the new total. Then do what its `next` says, and do a run in this turn.

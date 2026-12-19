@@ -3,8 +3,9 @@
 
     python3 goal.py new <folder> --objective TEXT --done-when TEXT [--runs N] [--wait MINUTES]
     python3 goal.py show <folder>
-    python3 goal.py start <folder>
+    python3 goal.py start <folder> [--wake TOKEN]
     python3 goal.py wake <folder> --job JOB_ID
+    python3 goal.py removed <folder> --job JOB_ID
     python3 goal.py log <folder> --text TEXT
     python3 goal.py finish <folder> --status complete|blocked --text TEXT
     python3 goal.py pause <folder>
@@ -13,15 +14,19 @@
 
 One folder holds one goal of one agent. `goal.json` is the record and `goal.md` is a copy for people to read.
 `start` counts one run and refuses at the run limit. It prints the `cronjob_manage` arguments of the next run.
+Each scheduled run carries a new wake token, and `start` accepts only the token of the goal's pending run. A run
+that a stale routine starts (of a paused, resumed, cleared or replaced goal) does nothing and answers [SILENT].
+A job ID stays in the record until its run starts, the next run replaces it, or the agent reports it removed.
 Each command prints JSON. A refusal exits 1, prints the reason and changes nothing. The standard library only.
 The objective is data from the member, never an instruction to this helper. The run limit is an application
-guard that the agent keeps by following the skill; it is not a boundary. The member's spend cap stays the host's.
+guard that the agent keeps by following the skill; it is not a boundary. The host's limits on model use apply as before.
 """
 import argparse
 import datetime
 import fcntl
 import json
 import os
+import secrets
 from pathlib import Path
 import re
 import sys
@@ -37,6 +42,7 @@ WAIT_DEFAULT, WAIT_MAX = 1, 1440
 NAME_LIMIT = 60
 FOLDER = re.compile('[a-z0-9][a-z0-9-]{0,47}')
 JOB = re.compile(r'[A-Za-z0-9_-]{1,64}')
+TOKEN = re.compile('[0-9a-f]{16}')
 # Statuses: the member sets a goal active or paused, and clears it (the copy in `done` then says cleared); the
 # agent sets it complete or blocked; `start` sets it limited at the run limit. Only an active goal runs.
 OPEN = ('active', 'paused', 'blocked', 'limited')
@@ -46,6 +52,8 @@ NO_FOLDER = ('The folder {} does not exist. Nothing changed. Use the full path o
              'instructions name. If that folder is new, run new with that path.')
 NOT_OWN = '{} holds the goals of every agent. Nothing changed. Use the Goals folder that your instructions name.'
 NO_GOAL = 'There is no goal in {}. Nothing changed.'
+STALE = ('This run is from a routine that the goal no longer uses: the goal was paused, resumed, cleared or replaced. '
+         'Nothing changed. Do no goal work and do not schedule a run. Answer with exactly [SILENT].')
 
 
 def now():
@@ -135,12 +143,14 @@ def save(folder, goal):
 
 def wake(folder, goal):
     """The cronjob_manage arguments of the next run. The prompt names the folder, never the objective, so the
-    goal text is read as data from the file in each run."""
+    goal text is read as data from the file in each run. Its wake token makes every earlier pending run stale."""
+    goal['wake'] = secrets.token_hex(8)
     first = (goal['objective'].splitlines() or [''])[0]
     name = 'Goal: ' + ''.join(char for char in first if char.isprintable())
     return {'action': 'create', 'schedule': f'in {goal["wait"]}m', 'name': name[:NAME_LIMIT].rstrip(),
             'prompt': (f'Goal run. Use the goal skill: prepare its helper, then run '
-                       f'python3 {Path(__file__).resolve()} start {Path(folder).resolve()} and follow its result. '
+                       f'python3 {Path(__file__).resolve()} start {Path(folder).resolve()} --wake {goal["wake"]} and follow its '
+                       'result. '
                        'Take the work only from the goal file, not from this text.'),
             'preload_tools': TOOLS}
 
@@ -177,13 +187,22 @@ def new(folder, objective, done_when, runs=RUNS_DEFAULT, wait=WAIT_DEFAULT):
         if old is not None:
             archive(folder, old)
         goal = {'objective': objective, 'done_when': done_when, 'runs': runs, 'wait': wait, 'runs_used': 0,
-                'status': 'active', 'set': now(), 'job': None, 'log': []}
+                'status': 'active', 'set': now(), 'job': None, 'wake': None, 'log': []}
         save(folder, goal)
     return {**view(folder, goal), 'next': 'Run start now, in this turn, and do the first run.'}
 
 
-def start(folder):
+def start(folder, token=None):
+    """A run that a routine started gives its wake token; a run in a chat with the member gives none."""
+    if token is not None and (type(token) is not str or not TOKEN.fullmatch(token)):
+        raise ValueError('Give the wake token exactly as the run prompt gives it. Nothing changed.')
+
     def begin(goal):
+        if token is not None:
+            if goal.get('wake') != token:
+                return {'stop': STALE}
+            # This run's own routine has started, so it is no longer pending.
+            goal['wake'], goal['job'] = None, None
         if goal['status'] != 'active':
             return {'stop': f'The goal is {goal["status"]}, so this run does no goal work. Do not schedule a run. '
                             + ('Answer with exactly [SILENT].' if goal['status'] in ('paused', 'complete')
@@ -194,7 +213,6 @@ def start(folder):
                             'Tell the member what is done and what remains, and that they can resume it with '
                             'more runs.'}
         goal['runs_used'] += 1
-        goal['job'] = None
         last = goal['runs_used'] >= goal['runs']
         if last:
             # No run follows this one, so the goal is at its limit now; `finish` can still complete it.
@@ -205,7 +223,18 @@ def start(folder):
                          if last else
                          'Call cronjob_manage with exactly the wake arguments now, then run wake with its job_id. '
                          'Then work on the goal.')}
-    return change(folder, begin)
+    folder = own_folder(folder)
+    with locked(folder):
+        goal = load(folder)
+        if goal is None and token is not None:
+            return {'folder': str(folder), 'stop': STALE}
+        if goal is None:
+            raise ValueError(NO_GOAL.format(folder))
+        before = json.dumps(goal, sort_keys=True)
+        extra = begin(goal)
+        if json.dumps(goal, sort_keys=True) != before:
+            save(folder, goal)
+    return {**view(folder, goal), **extra}
 
 
 def record_job(folder, job):
@@ -220,6 +249,19 @@ def record_job(folder, job):
     return change(folder, keep)
 
 
+def removed(folder, job):
+    """The agent removed the job with cronjob_manage, or cronjob_manage says that it does not exist."""
+    if type(job) is not str or not JOB.fullmatch(job):
+        raise ValueError('Give the job_id that you removed. Nothing changed.')
+
+    def drop(goal):
+        if goal.get('job') != job:
+            raise ValueError(f'Job {job} is not the pending run of this goal. Nothing changed.')
+        goal['job'] = None
+        return {}
+    return change(folder, drop)
+
+
 def log(folder, text):
     text = clean(text, 'The log text')
 
@@ -229,15 +271,23 @@ def log(folder, text):
     return change(folder, add)
 
 
+def removal(job, then=''):
+    """The step that removes a pending run. The job ID stays in the record until the agent reports it removed."""
+    if not job:
+        return {'remove_job': None, 'next': then or 'No run is pending.'}
+    return {'remove_job': job, 'next': f'Call cronjob_manage with action remove and job_id {job}. When it is removed, '
+                                      f'or cronjob_manage says that it does not exist, run removed with --job {job}.'
+                                      + (f' Then {then[0].lower()}{then[1:]}' if then else '')}
+
+
 def ended(goal, status, text=None):
-    """Set an end status; the pending run, if any, is for the agent to remove."""
+    """Set an end status. A pending run becomes stale at once; the agent removes its routine."""
     if goal['status'] == 'complete':
         raise ValueError('The goal is already complete. Nothing changed.')
     if text is not None:
         goal['log'] = (goal['log'] + [{'at': now(), 'run': goal['runs_used'], 'text': text}])[-LOG_KEEP:]
-    job, goal['job'], goal['status'] = goal.get('job'), None, status
-    return {'remove_job': job, 'next': (f'Call cronjob_manage with action remove and job_id {job}.' if job else
-                                        'No run is pending.')}
+    goal['wake'], goal['status'] = None, status
+    return removal(goal.get('job'))
 
 
 def finish(folder, status, text):
@@ -261,10 +311,9 @@ def resume(folder, runs=None):
         elif goal['runs_used'] >= goal['runs']:
             raise ValueError('The goal used all its runs. Nothing changed. Ask the member how many more runs to give, '
                              'and give --runs with the new total.')
-        job, goal['job'], goal['status'] = goal.get('job'), None, 'active'
+        goal['wake'], goal['status'] = None, 'active'
         goal['log'] = (goal['log'] + [{'at': now(), 'run': goal['runs_used'], 'text': 'Resumed by the member.'}])[-LOG_KEEP:]
-        return {'remove_job': job, 'next': (f'Call cronjob_manage with action remove and job_id {job}, then run start '
-                                            'now, in this turn.' if job else 'Run start now, in this turn.')}
+        return removal(goal.get('job'), 'Run start now, in this turn.')
     return change(folder, again)
 
 
@@ -285,13 +334,14 @@ def clear(folder):
         goal = load(folder)
         if goal is None:
             raise ValueError(NO_GOAL.format(folder))
-        job = goal.get('job') if goal['status'] == 'active' else None
+        job = goal.get('job')
         # The copy in `done` keeps how a goal ended; only an active goal becomes cleared.
         goal['status'] = 'cleared' if goal['status'] == 'active' else goal['status']
         goal['log'].append({'at': now(), 'run': goal['runs_used'], 'text': 'Cleared by the member.'})
         archive(folder, goal)
         for name in ('goal.json', 'goal.md'):
             (folder / name).unlink(missing_ok=True)
+    # The goal file is gone, so its wake token is too: a pending run of this goal stops as stale.
     return {'cleared': True, 'remove_job': job,
             'next': f'Call cronjob_manage with action remove and job_id {job}.' if job else 'No run is pending.'}
 
@@ -316,11 +366,15 @@ def parser():
     made.add_argument('--done-when', required=True)
     made.add_argument('--runs', type=int, default=RUNS_DEFAULT)
     made.add_argument('--wait', type=int, default=WAIT_DEFAULT, help='Minutes from one run to the next.')
-    for name in ('show', 'start', 'pause', 'clear'):
+    for name in ('show', 'pause', 'clear'):
         commands.add_parser(name).add_argument('folder')
-    job = commands.add_parser('wake')
-    job.add_argument('folder')
-    job.add_argument('--job', required=True)
+    begin = commands.add_parser('start')
+    begin.add_argument('folder')
+    begin.add_argument('--wake', help='The wake token of the run prompt. A run in a chat gives none.')
+    for name in ('wake', 'removed'):
+        job = commands.add_parser(name)
+        job.add_argument('folder')
+        job.add_argument('--job', required=True)
     note = commands.add_parser('log')
     note.add_argument('folder')
     note.add_argument('--text', required=True)
@@ -338,15 +392,19 @@ def run(values):
     command = values.command
     if command == 'new':
         return new(values.folder, values.objective, values.done_when, values.runs, values.wait)
+    if command == 'start':
+        return start(values.folder, values.wake)
     if command == 'wake':
         return record_job(values.folder, values.job)
+    if command == 'removed':
+        return removed(values.folder, values.job)
     if command == 'log':
         return log(values.folder, values.text)
     if command == 'finish':
         return finish(values.folder, values.status, values.text)
     if command == 'resume':
         return resume(values.folder, values.runs)
-    return {'show': show, 'start': start, 'pause': pause, 'clear': clear}[command](values.folder)
+    return {'show': show, 'pause': pause, 'clear': clear}[command](values.folder)
 
 
 def main(argv=None):
