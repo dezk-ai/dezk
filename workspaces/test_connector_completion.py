@@ -58,7 +58,7 @@ class AnswerProviderTests(TestCase):
         # docs/editions.md: an extension adds the folders of its skills through the provider plugin.
         roots = tuple((kind, root.rsplit('/', 1)[1]) for kind, root in folder_roots())
         shared = (('To-do', 'todo'), ('Project', 'projects'), ('Documents', 'documents'), ('Diagrams', 'diagrams'),
-                  ('Pages', 'pages'))
+                  ('Pages', 'pages'), ('Goals', 'goals'))
         self.assertEqual(tuple(item for item in roots if item in shared), shared)
         with as_open_edition():
             self.assertEqual(len(folder_roots()), len(shared))
