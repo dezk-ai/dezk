@@ -30,7 +30,7 @@ export const VOICE_PROVIDERS: VoiceProvider[] = [
     label: 'Dezk Managed AI',
     keyProvider: 'openai',
     url: 'https://models.dezk.ai',
-    help: 'Uses your company’s Dezk Managed AI API key (models.dezk.ai).',
+    help: 'Uses your company’s Dezk Managed AI API key.',
     models: [
       {id: 'whisper-1', label: 'Whisper v1'},
       {id: 'gpt-4o-mini-transcribe', label: 'GPT-4o Mini Transcribe'},
@@ -80,12 +80,25 @@ export const VOICE_PROVIDERS: VoiceProvider[] = [
   },
 ];
 
+/** The configured base URL for a voice provider template, honoring install gateway overrides. */
+export function voiceProviderUrl(provider: {id: string; url: string}, providerUrls?: Record<string, string>): string {
+  return (providerUrls?.[provider.id] || provider.url).trim().replace(/\/+$/, '');
+}
+
+function normalizeVoiceTemplateUrl(id: string, url: string): string {
+  const clean = url.trim().replace(/\/+$/, '').toLowerCase();
+  return id === 'dezk-managed-ai' ? clean.replace(/\/v1$/, '') : clean;
+}
+
 /** The speech provider a saved dictation setting matches, or 'own' when none does. */
-export function voiceProviderOf(keyProvider: string | undefined, url: string): string {
+export function voiceProviderOf(keyProvider: string | undefined, url: string, providerUrls?: Record<string, string>): string {
   if (keyProvider === 'openai-api') return 'openai';
-  const normalized = url.trim().replace(/\/+$/, '').toLowerCase();
-  if (!normalized) return keyProvider === 'openai' ? 'own' : 'openai';
-  const found = VOICE_PROVIDERS.find(item => item.url && item.url.toLowerCase() === normalized);
+  const raw = url.trim().replace(/\/+$/, '').toLowerCase();
+  if (!raw) return keyProvider === 'openai' ? 'own' : 'openai';
+  const found = VOICE_PROVIDERS.find(item => {
+    const templateUrl = voiceProviderUrl(item, providerUrls);
+    return Boolean(templateUrl) && normalizeVoiceTemplateUrl(item.id, templateUrl) === normalizeVoiceTemplateUrl(item.id, raw);
+  });
   return found ? found.id : 'own';
 }
 
@@ -161,7 +174,7 @@ export const VOICE_OUTPUT_PROVIDERS: VoiceOutputProvider[] = [
     label: 'Dezk Managed AI',
     keyProvider: 'openai',
     url: 'https://models.dezk.ai',
-    help: 'Uses your company’s Dezk Managed AI API key (models.dezk.ai).',
+    help: 'Uses your company’s Dezk Managed AI API key.',
     models: [
       {id: 'gpt-4o-mini-tts', label: 'GPT-4o Mini TTS'},
       {id: 'tts-1', label: 'TTS-1 (fast)'},
@@ -206,11 +219,14 @@ export const VOICE_OUTPUT_PROVIDERS: VoiceOutputProvider[] = [
 ];
 
 /** The output provider a saved company-voice setting matches, or 'own' when none does. */
-export function voiceOutputProviderOf(keyProvider: string | undefined, url: string): string {
+export function voiceOutputProviderOf(keyProvider: string | undefined, url: string, providerUrls?: Record<string, string>): string {
   if (keyProvider === 'openai-api') return 'openai';
-  const normalized = url.trim().replace(/\/+$/, '').toLowerCase();
-  if (!normalized) return keyProvider === 'openai' ? 'own' : 'openai';
-  const found = VOICE_OUTPUT_PROVIDERS.find(item => item.url && item.url.toLowerCase() === normalized);
+  const raw = url.trim().replace(/\/+$/, '').toLowerCase();
+  if (!raw) return keyProvider === 'openai' ? 'own' : 'openai';
+  const found = VOICE_OUTPUT_PROVIDERS.find(item => {
+    const templateUrl = voiceProviderUrl(item, providerUrls);
+    return Boolean(templateUrl) && normalizeVoiceTemplateUrl(item.id, templateUrl) === normalizeVoiceTemplateUrl(item.id, raw);
+  });
   return found ? found.id : 'own';
 }
 

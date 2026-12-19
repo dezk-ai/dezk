@@ -171,6 +171,8 @@ def snapshot(member):
             'mode': voice_mode,
             'dictation': bool(speech and speech.dictation),
             'read_aloud': bool(speech and speech.provider_voice),
+            'dictation_managed': dictation_managed,
+            'read_aloud_managed': voice_managed,
         },
         'web_search': {
             'available': search_available,
@@ -182,7 +184,17 @@ def snapshot(member):
 
 
 @sensitive_variables('api_key', 'secret')
-def connect(member, *, api_key='', enable_models=True, model_id='', enable_voice=True, enable_search=False):
+def connect(
+    member,
+    *,
+    api_key='',
+    enable_models=True,
+    model_id='',
+    enable_voice=None,
+    enable_dictation=None,
+    enable_read_aloud=None,
+    enable_search=False,
+):
     """Connect or update Dezk Managed AI across Models, Voice, and Web Search."""
     secret = ''
     try:
@@ -192,6 +204,11 @@ def connect(member, *, api_key='', enable_models=True, model_id='', enable_voice
             origin = managed_ai_origin()
         except ValueError as exc:
             raise ValidationError(str(exc)) from None
+        if enable_dictation is None and enable_read_aloud is None:
+            want_dictation = want_read_aloud = bool(True if enable_voice is None else enable_voice)
+        else:
+            want_dictation = bool(enable_dictation)
+            want_read_aloud = bool(enable_read_aloud)
         raw = api_key.strip() if isinstance(api_key, str) else ''
         if raw:
             secret = _checked_gateway_key(raw)
@@ -203,7 +220,9 @@ def connect(member, *, api_key='', enable_models=True, model_id='', enable_voice
         active_version = model_provider_keys.current_version(named_key) if named_key is not None else None
         if not _is_dezk_key_version(active_version):
             active_version = None
-        if not secret and active_version is None and (enable_models or enable_voice or enable_search):
+        if not secret and active_version is None and (
+            enable_models or want_dictation or want_read_aloud or enable_search
+        ):
             raise ValidationError('Paste your Dezk Managed AI API key to connect.')
         if secret:
             if not settings.MODEL_PROVIDER_KEYS_ENABLED:
@@ -276,36 +295,34 @@ def connect(member, *, api_key='', enable_models=True, model_id='', enable_voice
                 speech is not None and named_key is not None
                 and speech.provider_voice and speech.voice_key_id == named_key.pk
             )
-            if enable_voice:
-                is_partial = dictation_managed != voice_managed
-                if not is_partial or dictation_managed:
-                    stt_model = (
-                        speech.model if speech is not None and speech.key_id == named_key.pk and speech.model
-                        else DEFAULT_STT_MODEL
-                    )
-                    voice_settings.set_dictation(member, True, str(named_key.pk), origin, stt_model)
-                if not is_partial or voice_managed:
-                    tts_model = (
-                        speech.voice_model
-                        if speech is not None and speech.voice_key_id == named_key.pk and speech.voice_model
-                        else DEFAULT_TTS_MODEL
-                    )
-                    voice_name = (
-                        speech.voice_name
-                        if speech is not None and speech.voice_key_id == named_key.pk and speech.voice_name
-                        else DEFAULT_VOICE
-                    )
-                    voice_settings.set_provider_voice(
-                        member, True, str(named_key.pk), origin, tts_model, voice_name,
-                    )
-            elif speech is not None and named_key is not None:
-                if dictation_managed:
-                    voice_settings.set_dictation(member, False, speech.key_id, speech.base_url, speech.model)
-                if voice_managed:
-                    voice_settings.set_provider_voice(
-                        member, False, speech.voice_key_id, speech.voice_base_url,
-                        speech.voice_model, speech.voice_name,
-                    )
+            if want_dictation:
+                stt_model = (
+                    speech.model if speech is not None and speech.key_id == named_key.pk and speech.model
+                    else DEFAULT_STT_MODEL
+                )
+                voice_settings.set_dictation(member, True, str(named_key.pk), origin, stt_model)
+            elif speech is not None and dictation_managed:
+                voice_settings.set_dictation(member, False, speech.key_id, speech.base_url, speech.model)
+
+            if want_read_aloud:
+                tts_model = (
+                    speech.voice_model
+                    if speech is not None and speech.voice_key_id == named_key.pk and speech.voice_model
+                    else DEFAULT_TTS_MODEL
+                )
+                voice_name = (
+                    speech.voice_name
+                    if speech is not None and speech.voice_key_id == named_key.pk and speech.voice_name
+                    else DEFAULT_VOICE
+                )
+                voice_settings.set_provider_voice(
+                    member, True, str(named_key.pk), origin, tts_model, voice_name,
+                )
+            elif speech is not None and voice_managed:
+                voice_settings.set_provider_voice(
+                    member, False, speech.voice_key_id, speech.voice_base_url,
+                    speech.voice_model, speech.voice_name,
+                )
 
         warnings = []
         search_connected = False
@@ -361,8 +378,12 @@ def connect(member, *, api_key='', enable_models=True, model_id='', enable_voice
         enabled_parts = []
         if enable_models:
             enabled_parts.append('Models')
-        if enable_voice:
+        if want_dictation and want_read_aloud:
             enabled_parts.append('Voice')
+        elif want_dictation:
+            enabled_parts.append('Voice dictation')
+        elif want_read_aloud:
+            enabled_parts.append('Voice read-aloud')
         if enable_search and search_connected:
             enabled_parts.append('Web search')
         if enabled_parts:
@@ -386,6 +407,19 @@ def company_managed_ai_connect(request):
     if member is None or not member.has_capability(C.MODELS):
         raise Http404
     api_key = request.POST.get('api_key', '')
+    split_voice = (
+        request.POST.get('voice_controls') == 'split'
+        or 'enable_dictation' in request.POST
+        or 'enable_read_aloud' in request.POST
+    )
+    voice_kwargs = (
+        {
+            'enable_dictation': request.POST.get('enable_dictation') == 'on',
+            'enable_read_aloud': request.POST.get('enable_read_aloud') == 'on',
+        }
+        if split_voice
+        else {'enable_voice': request.POST.get('enable_voice') == 'on'}
+    )
     ok = False
     try:
         result = connect(
@@ -393,8 +427,8 @@ def company_managed_ai_connect(request):
             api_key=api_key,
             enable_models=request.POST.get('enable_models') == 'on',
             model_id=request.POST.get('model', ''),
-            enable_voice=request.POST.get('enable_voice') == 'on',
             enable_search=request.POST.get('enable_search') == 'on',
+            **voice_kwargs,
         )
         notice = result['notice']
         ok = result['ok'] and not result['warnings']

@@ -185,30 +185,40 @@ def snapshot(member):
     """The Voice tab of Admin."""
     from workspaces.model_endpoint import OPENAI_API_BASE
     from workspaces.speech_output import SUGGESTED_MODELS as VOICE_MODELS, SUGGESTED_VOICE, voice_choices_for
+    from .managed_ai_connect import managed_ai_origin
     row = _row(member.organization_id)
     voice_ep = voice_endpoint(member.organization_id, row)
     keys = ModelKey.objects.filter(organization_id=member.organization_id, provider__in=KEY_KINDS).order_by('name')
-    return {'browser_voices': row.browser_voices if row else BROWSER_VOICES.LOCAL_AND_ONLINE,
-            'browser_voice_choices': [{'value': value, 'label': label, 'help': BROWSER_VOICE_HELP[value]}
-                                      for value, label in BROWSER_VOICES.choices],
-            'dictation': bool(row and row.dictation), 'key': str(row.key_id) if row and row.key_id else '',
-            'base_url': row.base_url if row else '', 'model': row.model if row else '',
-            'working': dictation_endpoint(member.organization_id, row) is not None,
-            'keys': [{'id': str(key.pk), 'name': key.name, 'provider': key.provider,
-                      'kind': ModelProviderKey.Provider(key.provider).label} for key in keys],
-            'openai_api_base': OPENAI_API_BASE, 'suggested_models': dict(SUGGESTED_MODELS),
-            # ADR 0305 slice 2: the provider voice, off by default.
-            'provider_voice': bool(row and row.provider_voice),
-            'voice_key': str(row.voice_key_id) if row and row.voice_key_id else '',
-            'voice_base_url': row.voice_base_url if row else '', 'voice_model': row.voice_model if row else '',
-            'voice_name': row.voice_name if row else '',
-            'voice_working': voice_ep is not None,
-            'voice_choices': voice_choices_for(voice_ep['provider'], voice_ep['model'], voice_ep['voice'],
-                                               base_url=voice_ep['base_url'])
-            if voice_ep is not None else [],
-            'suggested_voice_models': dict(VOICE_MODELS), 'suggested_voice': SUGGESTED_VOICE,
-            # ADR 0312: always-on local wake-word standby, allowed by default when dictation is on.
-            'wake_word': bool(row.wake_word) if row is not None else True}
+    provider_urls = {}
+    if str(getattr(settings, 'DEZK_MANAGED_AI_GATEWAY_URL', '') or '').strip():
+        try:
+            provider_urls['dezk-managed-ai'] = managed_ai_origin()
+        except ValueError:
+            pass
+    payload = {'browser_voices': row.browser_voices if row else BROWSER_VOICES.LOCAL_AND_ONLINE,
+               'browser_voice_choices': [{'value': value, 'label': label, 'help': BROWSER_VOICE_HELP[value]}
+                                         for value, label in BROWSER_VOICES.choices],
+               'dictation': bool(row and row.dictation), 'key': str(row.key_id) if row and row.key_id else '',
+               'base_url': row.base_url if row else '', 'model': row.model if row else '',
+               'working': dictation_endpoint(member.organization_id, row) is not None,
+               'keys': [{'id': str(key.pk), 'name': key.name, 'provider': key.provider,
+                         'kind': ModelProviderKey.Provider(key.provider).label} for key in keys],
+               'openai_api_base': OPENAI_API_BASE, 'suggested_models': dict(SUGGESTED_MODELS),
+               # ADR 0305 slice 2: the provider voice, off by default.
+               'provider_voice': bool(row and row.provider_voice),
+               'voice_key': str(row.voice_key_id) if row and row.voice_key_id else '',
+               'voice_base_url': row.voice_base_url if row else '', 'voice_model': row.voice_model if row else '',
+               'voice_name': row.voice_name if row else '',
+               'voice_working': voice_ep is not None,
+               'voice_choices': voice_choices_for(voice_ep['provider'], voice_ep['model'], voice_ep['voice'],
+                                                  base_url=voice_ep['base_url'])
+               if voice_ep is not None else [],
+               'suggested_voice_models': dict(VOICE_MODELS), 'suggested_voice': SUGGESTED_VOICE,
+               # ADR 0312: always-on local wake-word standby, allowed by default when dictation is on.
+               'wake_word': bool(row.wake_word) if row is not None else True}
+    if provider_urls:
+        payload['provider_urls'] = provider_urls
+    return payload
 
 
 def set_browser_voices(actor, value):
