@@ -437,6 +437,55 @@ class HistoryAndSearchMixin:
                                'compacted', 0, {})
         return {'stored': True}
 
+    def plan(self, subject, conversation, bot, *, now=None):
+        """#363: the conversation's kept plan for ``bot``, or None. A plan of another agent, one older than
+        ``KEPT_SECONDS``, or one without an open item is not given."""
+        from ..kept_plan import KEPT_SECONDS, has_open, plan_checked
+        identifier(subject)
+        identifier(conversation)
+        identifier(bot)
+        if self.records.execute(Op.PLAN_SELECT, (conversation, subject, conversation)).fetchone() is None:
+            return None
+        cipher = self.key(subject, 'history', conversation)
+        value = self.read(cipher, subject, conversation, conversation, 'plan', 0)
+        try:
+            if (not isinstance(value, dict) or set(value) != {'bot', 'saved_at', 'items'}
+                    or type(value['saved_at']) not in (int, float)):
+                raise ValueError
+            identifier(value['bot'])
+            items = plan_checked(value['items'])
+        except (ValueError, TypeError, ProviderDenied) as exc:
+            raise ProviderDenied('Kept plan authentication failed.') from exc
+        moment = _conv().time.time() if now is None else now
+        if value['bot'] != bot or not moment - KEPT_SECONDS < value['saved_at'] or not has_open(items):
+            return None
+        return items
+
+    def store_plan(self, subject, conversation, message, bot, items, *, now=None):
+        """#363: keep the plan of the turn ``message`` for the next turn of its conversation, in place of the
+        kept one. A plan without an open item, or an empty one, only removes the kept plan.
+        The turn must be a current turn of this conversation; the caller checks that the conversation and the
+        agent are the run's own."""
+        from ..kept_plan import has_open, plan_checked
+        identifier(subject)
+        identifier(conversation)
+        identifier(message)
+        identifier(bot)
+        try:
+            items = plan_checked(items) if items != [] else []
+        except ValueError as exc:
+            raise ProviderDenied('Invalid plan.') from exc
+        cipher = self.key(subject, 'plan', conversation)
+        kept = bool(items) and has_open(items)
+        with self.transaction():
+            if self.records.execute(Op.BEGIN_AGENT_TURN_SELECT_2, (conversation, subject, message)).fetchone() is None:
+                raise ProviderDenied('Plan turn not found.')
+            self.records.execute(Op.PLAN_DELETE, (conversation, subject, conversation))
+            if kept:
+                self.write(cipher, subject, conversation, conversation, 'plan', 0, {
+                    'bot': bot, 'saved_at': _conv().time.time() if now is None else now, 'items': items})
+        return {'kept': kept}
+
     # ADR 0204: the owner's search of their own current private conversations.
     SEARCH_RESULTS = 20
     SEARCH_TURN_BUDGET = 2000

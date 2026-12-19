@@ -357,8 +357,9 @@ class _RespondV2Round:
             instructions += (
                 '\n\nFor multi-step work, use todo_list for a short plan and update it as work finishes. '
                 'Skip planning for simple questions. A plan is not execution: perform and verify '
-                'the requested work before marking it completed. The list lasts only this turn; '
-                'reserve rounds for actual work and the final answer.')
+                'the requested work before marking it completed. Open items last to the next turn of '
+                'this conversation; clear the list when the work is done or no longer wanted. '
+                'Reserve rounds for actual work and the final answer.')
         if any(tool['function']['name'] == 'clarify' for tool in declared):
             instructions += (
                 '\n\nWhen missing information prevents the requested work, or whenever you ask '
@@ -502,6 +503,10 @@ class _RespondV2Round:
             notice = roster + '\n\n' + notice if notice else roster
         if self.context.get('earlier_tools'):
             notice = self.context['earlier_tools'] + '\n\n' + notice if notice else self.context['earlier_tools']
+        if self.context.get('plan') and broker._host_todo is None:
+            # #363: the kept plan, until the turn's first todo_list call reads or changes it.
+            kept = mb.plan_note(self.context['plan'])
+            notice = kept + '\n\n' + notice if notice else kept
         if suggestions := broker._skill_suggestions():
             notice = notice + '\n\n' + suggestions if notice else suggestions
         if compacted := broker._compact_command_notice():
@@ -1544,6 +1549,7 @@ class _RespondV2Round:
         broker = self.broker
         if recorded in ('tool_results_required', 'continuation_required'):
             return
+        broker.keep_plan(self.grant)  # #363: before the finish, so the next turn reads it.
         corrected = (broker.ledger.last_continuation(self.grant, self.round_number)
                      if recorded in ('completed', 'failed') and not self.held_turn else None)
         working = {} if self.held_turn else broker._working(self.prior, self.answer_sequence)

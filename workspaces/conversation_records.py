@@ -203,6 +203,14 @@ class ConversationOperation(Enum):
     SUMMARY_DELETE = (
         'DELETE FROM content WHERE tenant=%(tenant)s AND conversation=%(p0)s AND subject=%(p1)s AND '
         "message=%(p2)s AND kind='summary' AND sequence=0")
+    # #363: the conversation's kept plan, one row for the conversation (its message is the conversation).
+    PLAN_SELECT = (
+        'SELECT 1 FROM ' + PACKED_CONTENT +
+        ' content WHERE content.tenant=%(tenant)s AND conversation=%(p0)s AND subject=%(p1)s AND '
+        "message=%(p2)s AND kind='plan' AND sequence=0")
+    PLAN_DELETE = (
+        'DELETE FROM content WHERE tenant=%(tenant)s AND conversation=%(p0)s AND subject=%(p1)s AND '
+        "message=%(p2)s AND kind='plan' AND sequence=0")
     SUMMARY_TURN_MARK_SELECT = (
         'SELECT 1 FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND conversation=%(p0)s AND subject=%(p1)s AND '

@@ -660,9 +660,31 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         page = self.store.search(self.subject, [self.conversation], 'walrus')
         self.assertEqual([item['message'] for item in page['results']], [current])
 
-    def test_a_chosen_title_expires_with_the_last_turn_of_its_conversation(self):
+    def test_a_chosen_title_and_a_kept_plan_expire_with_the_turns_of_their_conversation(self):
         old = self.completed_tool_turn(1)
         self.store.rename(self.subject, self.conversation, 'Reference notes')
+        # #363: a turn keeps its open plan for the next turn of its conversation and agent, for seven days.
+        from .kept_plan import KEPT_SECONDS
+        bot, other_bot = str(uuid4()), str(uuid4())
+        plan = [{'id': 'a', 'content': 'Read the report', 'status': 'completed'},
+                {'id': 'b', 'content': 'Send the summary', 'status': 'pending'}]
+        self.assertEqual(self.store.store_plan(self.subject, self.conversation, old, bot, plan, now=1000.), {'kept': True})
+        other = str(uuid4())  # A conversation with no kept plan and no turn.
+        self.assertEqual([self.store.plan(self.subject, self.conversation, bot, now=1000. + KEPT_SECONDS - 1),
+                          self.store.plan(self.subject, self.conversation, bot, now=1000. + KEPT_SECONDS),
+                          self.store.plan(self.subject, self.conversation, other_bot, now=1001.),
+                          self.store.plan(self.subject, other, bot, now=1001.)], [plan, None, None, None])
+        for refused in ([dict(plan[1], id=str(index)) for index in range(17)], [dict(plan[1], content='x' * 257)]):
+            with self.assertRaisesRegex(ProviderDenied, 'Invalid plan'):
+                self.store.store_plan(self.subject, self.conversation, old, bot, refused)
+        with self.assertRaisesRegex(ProviderDenied, 'Plan turn not found'):
+            self.store.store_plan(self.subject, other, old, bot, plan)
+        # A plan with no open item, or none, only removes the kept plan.
+        for done in ([dict(plan[1], status='completed')], []):
+            self.store.store_plan(self.subject, self.conversation, old, bot, plan)
+            self.assertEqual(self.store.store_plan(self.subject, self.conversation, old, bot, done), {'kept': False})
+            self.assertIsNone(self.store.plan(self.subject, self.conversation, bot))
+        self.store.store_plan(self.subject, self.conversation, old, bot, plan)
         cutoff = time.time() - 30 * 86_400
         self.content_rows("""UPDATE tenant_activity SET recorded_at=?
             WHERE subject=? AND conversation=? AND message=? AND operation='turn.finished'""",
@@ -670,6 +692,7 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         self.store.expire_terminal_turn(self.subject, self.conversation, old, cutoff)
         listed, = self.store.conversation_list(self.subject)
         self.assertEqual((listed['title'], listed['renamed']), ('', False))
+        self.assertIsNone(self.store.plan(self.subject, self.conversation, bot))
 
     def test_reset_does_not_make_old_activity_current_and_refuses_foreign_cursor(self):
         ids = []

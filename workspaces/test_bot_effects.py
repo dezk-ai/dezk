@@ -3430,7 +3430,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.model.agent_round(grant)
         self.assertEqual(skill_reads.call_count, 2)
         self.assertEqual(narrow, {name: value for name, value in resumed.items()
-                                  if name not in ('prefix', 'base_cursor', 'earlier_tools', 'compaction', 'carried')})
+                                  if name not in ('prefix', 'base_cursor', 'earlier_tools', 'compaction', 'carried', 'plan')})
         self.assertEqual(len(narrow['records']), 3)
         # With ``start`` it sends only the records from there; the worker holds the ones before.
         from .conversation_records import ConversationOperation
@@ -3962,7 +3962,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
     # and for a run that never was, every broker-facing effect is refused.
     EFFECTS = (
         ('context', {}), ('append', {'sequence': 0, 'text': 'late'}), ('finish', {'outcome': 'completed'}),
-        ('agent.context', {'schema': 1}),
+        ('agent.context', {'schema': 1}), ('agent.plan', {'schema': 1, 'todos': []}),
         ('agent.append', {'schema': 1, 'sequence': 0, 'round': 0, 'origin': 'guest-declared',
                           'record': {'type': 'text', 'text': 'late'}}),
         ('alignment', {'round': 0, 'result': {'decision': 'allow'}}),
@@ -4279,11 +4279,19 @@ class SeveralBotsTests(ContentServiceFixture, TestCase):
         self.assertEqual(v1, v2)
         return v1
 
-    def test_context_row_completed_gives_back_the_full_answer(self):
+    def test_context_row_completed_gives_back_the_full_answer_and_the_kept_plan(self):
         conversation = self.user('create')
-        self.stored_turn(conversation, 'Who am I?', [[('call', 'connector.gitlab'), ('text', 'You are alice.')]],
-                         'completed')
+        model, grant, _ = self.stored_turn(conversation, 'Who am I?',
+                                           [[('call', 'connector.gitlab'), ('text', 'You are alice.')]])
+        # #363: the run keeps its turn's open plan for the next turn of its own conversation, before its finish.
+        plan = [{'id': 'a', 'content': 'Check the report', 'status': 'pending'}]
+        self.assertTrue(model.plan_write(grant, plan))
+        model.finish(grant, 'completed')
         self.assertEqual(self.given_back(conversation), ['You are alice.'])
+        model, grant, _ = self.stored_turn(conversation, 'And then?')
+        self.assertEqual(model.agent_context(grant)['plan'], plan)
+        model, grant, _ = self.stored_turn(self.user('create'), 'Elsewhere')
+        self.assertNotIn('plan', model.agent_context(grant))
 
     def test_context_row_set_aside_gives_back_only_the_corrected_answer(self):
         conversation = self.user('create')

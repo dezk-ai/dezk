@@ -123,7 +123,7 @@ class ToolsAndGuidanceMixin:
         the earlier-tools note. The owner decided on 2026-11-13 that a turn reads them once."""
         mb = _mb()
         self._turn_base = (self._turn_key(grant), mb.deepcopy({
-            name: context[name] for name in ('prefix', 'base_cursor', 'earlier_tools', 'compaction', 'carried')
+            name: context[name] for name in ('prefix', 'base_cursor', 'earlier_tools', 'compaction', 'carried', 'plan')
             if name in context}))
         self._turn_records = (self._turn_key(grant), mb.json_copy(context['records']))
         return context

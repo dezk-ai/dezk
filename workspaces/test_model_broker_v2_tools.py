@@ -1425,6 +1425,29 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         self.assertEqual(json.loads(planner.todo_call({'arguments': plan}))['revision'], 1)
         self.assertEqual(json.loads(planner.todo_call({'arguments': {}}))['todos'], plan['todos'])
         self.assertIn('error', json.loads(planner.todo_call({'arguments': {'todos': 'none'}})))
+        # #363: a kept plan starts the turn's list. Only a plan that the turn changed is kept again, and a
+        # delegated child or a room turn keeps none.
+        kept, writes = [{'id': 'b', 'content': 'Send', 'status': 'pending'}], []
+        carrier = self.broker(BatchTransport([]))
+        carrier.note_session = SimpleNamespace(plan_write=lambda _grant, todos: writes.append(todos) or True)
+        carrier._kept_plan = kept
+        carrier.keep_plan(self.grant)
+        self.assertEqual(json.loads(carrier.todo_call({'arguments': {}}))['todos'], kept)
+        carrier.keep_plan(self.grant)
+        done = [dict(kept[0], status='completed')]
+        carrier.todo_call({'arguments': {'todos': done}})
+        for name, value in (('delegated_child', {'lane': 'a'}), ('_room_turn', True), (None, None)):
+            if name:
+                setattr(carrier, name, value)
+            carrier.keep_plan(self.grant)
+            carrier.__dict__.pop(name, None)
+        self.assertEqual(writes, [done])
+        from .kept_plan import plan_note
+        from .model_ledger import _host_described
+        self.assertIn('Open items last to the next turn of this conversation',
+                      _host_described(self.declaration('todo_list'))['function']['description'])
+        self.assertEqual(plan_note([{'id': 'b', 'content': 'Send\nthe   summary', 'status': 'pending'}]).splitlines()[1:],
+                         ['- [pending] Send the summary'])
         # ADR 0243 section 6: the host's copy answers a whole read; a selected file needs the computer.
         reader = self.broker(BatchTransport([]))
         written = {'skills_list': ''}

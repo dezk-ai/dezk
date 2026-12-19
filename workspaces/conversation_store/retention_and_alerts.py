@@ -175,6 +175,8 @@ class RetentionAlertsMixin:
         self.records.execute(Op.EXPIRE_TURN_USAGE_DELETE, target)
         # ADR 0290: a summary may hold the expired turn's content, so it expires with any turn it could cover.
         self.records.execute(Op.SUMMARY_DELETE, (conversation, subject, conversation))
+        # #363: a kept plan may hold the expired turn's content too.
+        self.records.execute(Op.PLAN_DELETE, (conversation, subject, conversation))
         if self.records.execute(Op.EXPIRE_TURN_CONTENT_SELECT_2,
                            (subject, conversation)).fetchone() is None:
             # ADR 0202 amendment: the owner's title expires with the conversation's last turn.
