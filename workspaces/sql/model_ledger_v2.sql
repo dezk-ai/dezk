@@ -210,4 +210,8 @@ END $$;
 -- Add field time_sample to rounds
 --
 ALTER TABLE "rounds" ADD COLUMN "time_sample" text NULL;
+--
+-- Add field previous_bindings to roundturns
+--
+ALTER TABLE "round_turns" ADD COLUMN "previous_bindings" text DEFAULT '[]' NOT NULL;
 COMMIT;

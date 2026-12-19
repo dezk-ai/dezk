@@ -95,7 +95,7 @@ class TurnLoop:
                  run_child_host_tool=None, run_note_tool=None, run_todo_tool=None, host_called=None,
                  run_context_tool=None, correction_limit=None, final_continuation=None,
                  steering_continuation=None,
-                 run_host_tool_batch=None, run_child_host_tool_batch=None, host_read_batchable=None):
+                 run_host_tool_batch=None, run_child_host_tool_batch=None, host_read_batchable=None, resume=None):
         self.turn, self.tools = turn, tools
         self.round_limit = round_limit  # The broker's bound limit; the turn event names none.
         self.respond, self.run_guest_tool, self.run_host_tool = respond, run_guest_tool, run_host_tool
@@ -120,6 +120,13 @@ class TurnLoop:
         self.final_taken = 0
         self.round = 1
         self.seen_calls = set()
+        # ADR 0316: a later attempt continues at the broker's next round, with the state its earlier rounds built.
+        self.segment = []
+        if resume is not None:
+            self.round, self.segment = resume['round'], list(resume['segment'])
+            self.corrections, self.final_taken = resume['corrections'], resume['final_taken']
+            self.progress_since_correction = resume['progress_since_correction']
+            self.seen_calls = set(resume['seen_calls'])
 
     def request(self, segment, tools=None, *, round_number=None):
         number = self.round if round_number is None else round_number
@@ -344,7 +351,7 @@ class TurnLoop:
         self.progress_since_correction = False
 
     async def run(self):
-        segment = []
+        segment = self.segment
         while True:
             request = self.request(segment)
             outcome, calls, host_results = await self.one_round(request)

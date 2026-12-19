@@ -149,11 +149,15 @@ class _RespondV2Round:
         # guest called it. Check the semantic outstanding call as well as the
         # wire name because a tool-search result names the wrapper.
         outstanding_by_id = {item['id']: item for item in self.outstanding}
+        # ADR 0316: the one exception is the closed note of a resumed turn for a call whose result a restart lost.
+        from .model_ledger import RESUME_UNKNOWN_NOTE
         if broker.host_tools is not None and any(
                 item.get('role') == 'tool'
                 and (item.get('name') in broker.host_tools
                      or outstanding_by_id.get(item.get('tool_call_id'), {}).get('name')
                      in broker.host_tools)
+                and not ((round_number, item.get('tool_call_id')) in broker._resume_notes
+                         and item.get('content') == RESUME_UNKNOWN_NOTE)
                 for item in self.request.get('segment', [])):
             raise mb.ProviderDenied('Guest result for a host tool.')
 

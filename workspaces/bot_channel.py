@@ -956,6 +956,7 @@ class _TurnV2Session:
                 run_note_tool=self.run_note_tool if getattr(self.broker, 'host_notes', False) else None,
                 host_called=self.host_called,
                 run_context_tool=self.run_context_tool,
+                resume=getattr(self.broker, 'resume_plan', None),
             ).run()
         finally:
             if self.attach_task is not None and not self.attach_task.done():

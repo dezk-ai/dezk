@@ -110,7 +110,8 @@ COLUMNS = {'browser_call_attempts': (('store', 'uuid', True),
                  ('round_limit', 'bigint', True),
                  ('wrapup_round', 'bigint', False),
                  ('final_round', 'bigint', False),
-                 ('correction_limit', 'bigint', True)),
+                 ('correction_limit', 'bigint', True),
+                 ('previous_bindings', 'text', True)),
  'rounds': (('store', 'uuid', True),
             ('subject', 'text', True),
             ('message', 'text', True),
@@ -181,7 +182,12 @@ UPDATES = {table: frozenset(rights) for table, rights in {'browser_call_attempts
  'performance_outbox': [],
  'policy_decisions': ['decision', 'outcome', 'result_digest', 'state'],
  'round_tool_reviews': ['audit_projected'],
- 'round_turns': ['expected_round', 'final_round', 'state', 'wrapup_round'],
+ 'round_turns': ['binding',
+                 'expected_round',
+                 'final_round',
+                 'previous_bindings',
+                 'state',
+                 'wrapup_round'],
  'rounds': ['audit_acknowledgement',
             'charged',
             'observation_end',
@@ -197,7 +203,7 @@ UPDATES = {table: frozenset(rights) for table, rights in {'browser_call_attempts
  'worker_configuration': ['next_gap_id']}.items()}
 SCHEMA_NAME = 'model_ledger'
 CATALOG_QUERIES = catalog_queries(SCHEMA_NAME)
-CATALOG_FINGERPRINT = '5483ccd5c6975d2ef4cc5332f1cc7fff1d53d8e22e64c0a9b17b87b8759ff607'
+CATALOG_FINGERPRINT = '0f508434406c56a0b3625f125f15ce9b58b74e9adb23b42b67d3eb2d195b020f'
 TRIGGERS = (('browser_call_attempts', 'O', 'require_delete_phase', False),
  ('calls', 'O', 'preserve_audit_acknowledgement', False),
  ('calls', 'O', 'require_delete_phase', False),

@@ -92,9 +92,11 @@ class RoundTurns(models.Model):
     wrapup_round = models.BigIntegerField(null=True)
     final_round = models.BigIntegerField(null=True)
     correction_limit = models.BigIntegerField(db_default=1)
+    # ADR 0316: the bindings of the turn's earlier attempts, oldest first, as a JSON list.
+    previous_bindings = models.TextField(db_default='[]')
 
     runtime_privileges = frozenset(['DELETE', 'INSERT', 'SELECT'])
-    runtime_updates = frozenset(['expected_round', 'final_round', 'state', 'wrapup_round'])
+    runtime_updates = frozenset(['binding', 'expected_round', 'final_round', 'previous_bindings', 'state', 'wrapup_round'])
 
     class Meta:
         db_table = 'round_turns'
