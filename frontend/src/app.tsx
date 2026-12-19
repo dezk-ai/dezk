@@ -245,8 +245,10 @@ function WorkspaceLoading() {
 
 export function startApp(container: HTMLElement, options: Options) {
   const root: Root = createRoot(container);
-  async function load() {
-    root.render(<WorkspaceLoading/>);
+  async function load(initial = false) {
+    if (!initial || !container.querySelector('.workspace-loading')) {
+      root.render(<WorkspaceLoading/>);
+    }
     let response: Response;
     try { response = await fetch(options.bootstrap, {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}}); }
     catch (_) { return failed(); }
@@ -282,5 +284,5 @@ export function startApp(container: HTMLElement, options: Options) {
     root.render(<div className="login-card auth-card" role="alert"><p>Your workspace could not be loaded.</p>
       <button type="button" onClick={() => void load()}>Try again</button></div>);
   }
-  void load();
+  void load(true);
 }
