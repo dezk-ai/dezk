@@ -1060,6 +1060,64 @@ class ModelEndpointTests(TestCase):
         boot_managed = self.boot().json()['snapshots']['model_setup']['managed_ai']
         self.assertEqual((boot_managed['has_key'], boot_managed['models']['enabled'], boot_managed['voice']['mode']),
                          (True, True, 'managed'))
+        # Partial voice state preserves the non-managed half on both submit and Voice uncheck.
+        from django.utils import timezone
+        from . import model_provider_keys
+        byok_voice_key = model_provider_keys.register_key(
+            self.admin,
+            'sk-byok-0000000000000000',
+            provider_workspace='BYOK',
+            key_id='sk-byok-00',
+            provider=ModelProviderKey.Provider.OPENAI,
+            name='BYOK Voice',
+        ).named_key
+        SpeechSetting.objects.filter(organization=self.company).update(
+            dictation=True, key=managed_ep.key.named_key, base_url='https://models.dezk.ai',
+            model='gpt-4o-transcribe', provider_voice=True, voice_key=byok_voice_key,
+            voice_base_url='https://api.openai.com', voice_model='tts-1', voice_name='shimmer',
+        )
+        self.assertEqual(self.boot().json()['snapshots']['model_setup']['managed_ai']['voice']['mode'], 'partial')
+        keep_partial = self.client.post(
+            connect_url,
+            {'enable_models': 'on', 'model': 'anthropic/claude-opus-5.5', 'enable_voice': 'on'},
+            headers={'Accept': 'application/json'},
+        )
+        self.assertTrue(keep_partial.json()['ok'])
+        speech.refresh_from_db()
+        self.assertTrue(speech.dictation)
+        self.assertEqual(speech.key_id, managed_ep.key.named_key_id)
+        self.assertTrue(speech.provider_voice)
+        self.assertEqual((speech.voice_key_id, speech.voice_base_url, speech.voice_model, speech.voice_name),
+                         (byok_voice_key.pk, 'https://api.openai.com', 'tts-1', 'shimmer'))
+        off_partial = self.client.post(
+            connect_url,
+            {'enable_models': 'on', 'model': 'anthropic/claude-opus-5.5'},
+            headers={'Accept': 'application/json'},
+        )
+        self.assertTrue(off_partial.json()['ok'])
+        speech.refresh_from_db()
+        self.assertFalse(speech.dictation)
+        self.assertTrue(speech.provider_voice)
+        self.assertEqual((speech.voice_key_id, speech.voice_base_url, speech.voice_model, speech.voice_name),
+                         (byok_voice_key.pk, 'https://api.openai.com', 'tts-1', 'shimmer'))
+        # Non-dezk key named "Dezk Managed AI" is never treated as a managed key.
+        ModelKey.objects.filter(pk=managed_ep.key.named_key_id).update(deleted_at=timezone.now(), default=False)
+        model_provider_keys.register_key(
+            self.admin,
+            'sk-byok-1111111111111111',
+            provider_workspace='Spoof',
+            key_id='sk-byok-99',
+            provider=ModelProviderKey.Provider.OPENAI,
+            name='Dezk Managed AI',
+        )
+        self.assertFalse(self.boot().json()['snapshots']['model_setup']['managed_ai']['has_key'])
+        spoof_refused = self.client.post(
+            connect_url,
+            {'enable_models': 'on'},
+            headers={'Accept': 'application/json'},
+        )
+        self.assertFalse(spoof_refused.json()['ok'])
+        self.assertIn('Rename', spoof_refused.json()['notice'])
         with override_settings(DEZK_MANAGED_AI_GATEWAY_URL='http://insecure.example.com'):
             self.assertIsNone(self.boot().json()['snapshots']['model_setup']['managed_ai'])
 
