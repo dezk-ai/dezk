@@ -4,6 +4,8 @@ from contextlib import contextmanager
 
 from . import _be
 
+# dezk-ai/dezk#363: what conversation.search reads; `all` is the default.
+SEARCH_KINDS = ('all', 'messages', 'work')
 EFFECT_FIELDS = {
     'context': {'action', 'run'},
     'append': {'action', 'run', 'sequence', 'text'},
@@ -79,7 +81,16 @@ def _parse_finish_options(request):
         'context_fill': None,
         'context_tokens': None,
         'correction': {},
+        'work': None,
     }
+    if 'work' in request:
+        # dezk-ai/dezk#363: the turn's tool calls, as the model session tallied them, for the turn's work log entry.
+        from ..work_log import tally_checked
+        try:
+            opts['work'] = tally_checked(request['work'])
+        except ValueError:
+            raise be.ProviderDenied('Invalid agent content operation.') from None
+        request = {k: v for k, v in request.items() if k != 'work'}
     if 'clarification' in request:
         if request['clarification'] is not True:
             raise be.ProviderDenied('Invalid agent content operation.')
@@ -180,6 +191,7 @@ def _parse_effect_request(request):
             'context_fill': None,
             'context_tokens': None,
             'correction': {},
+            'work': None,
         }
     opts['round_start'] = 0
     if action == 'agent.round' and 'start' in request:
@@ -187,6 +199,13 @@ def _parse_effect_request(request):
             raise be.ProviderDenied('Invalid agent content operation.')
         opts['round_start'] = request['start']
         request = {k: v for k, v in request.items() if k != 'start'}
+    # dezk-ai/dezk#363: a history search reads the turns' text, their work log entries, or both.
+    opts['search_kind'] = 'all'
+    if action == 'conversation.search' and 'kind' in request:
+        if request['kind'] not in SEARCH_KINDS:
+            raise be.ProviderDenied('Invalid conversation history search.')
+        opts['search_kind'] = request['kind']
+        request = {k: v for k, v in request.items() if k != 'kind'}
     opts['alert_text'] = None
     opts['alert_markdown'] = None
     opts['alert_severity'] = 'info'
@@ -796,6 +815,7 @@ class TurnEffectsMixin:
                 **({'context_tokens': opts['context_tokens']} if opts['context_tokens'] is not None else {}),
                 **({'acknowledged': opts['acknowledged']} if opts['acknowledged'] else {}),
                 **({'steering_seen': opts['steering_seen']} if opts['steering_seen'] is not None else {}),
+                **({'work': opts['work']} if opts['work'] is not None else {}),
                 **correction), True)[1])
 
     def _finalize_store_effect(self, action, request, grant, store, result):

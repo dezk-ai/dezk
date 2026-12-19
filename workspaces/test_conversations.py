@@ -663,6 +663,16 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
     def test_a_chosen_title_and_a_kept_plan_expire_with_the_turns_of_their_conversation(self):
         old = self.completed_tool_turn(1)
         self.store.rename(self.subject, self.conversation, 'Reference notes')
+        # dezk-ai/dezk#363: each finish writes the turn's work log entry from the tally that the finish carries (none here).
+        work_rows = lambda: len(self.content_rows(
+            "SELECT 1 FROM content WHERE subject=? AND conversation=? AND message=? AND kind='work'",
+            (self.subject, self.conversation, old)).rows)
+        entry = self.store.history(self.subject, self.conversation, include_work=True)[-1]['work']
+        self.assertEqual({key: entry[key] for key in ('origin', 'outcome', 'tools', 'files', 'answer')},
+                         {'origin': None, 'outcome': 'completed', 'tools': [], 'files': [],
+                          'answer': 'Reference 1 is remembered.'})
+        self.assertNotIn('work', self.store.history(self.subject, self.conversation)[-1])
+        self.assertEqual(work_rows(), 1)
         # dezk-ai/dezk#363: a turn keeps its open plan for the next turn of its conversation and agent, for seven days.
         from .kept_plan import KEPT_SECONDS
         bot, other_bot = str(uuid4()), str(uuid4())
@@ -693,6 +703,16 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         listed, = self.store.conversation_list(self.subject)
         self.assertEqual((listed['title'], listed['renamed']), ('', False))
         self.assertIsNone(self.store.plan(self.subject, self.conversation, bot))
+        self.assertEqual(work_rows(), 0)
+        # A tally outside its bounds refuses the finish, and nothing of the finish is written.
+        refused = self.submit('A turn with a bad tally.')
+        self.store.append(self.subject, self.conversation, refused, 0, 'Done.')
+        for tally in ({'tools': [['write_file', 0]], 'more_tools': 0, 'files': [], 'more_files': 0}, {}, ['x'],
+                      {'tools': [['write_file', 1], ['write_file', 2]], 'more_tools': 0, 'files': [], 'more_files': 0},
+                      {'tools': [], 'more_tools': 0, 'files': [], 'more_files': 0, 'origin': 'room'}):
+            with self.assertRaisesRegex(ProviderDenied, 'Invalid work entry'):
+                self.store.finish(self.subject, self.conversation, refused, 'completed', work=tally)
+        self.assertFalse(self.store.terminal_exists(self.subject, self.conversation, refused))
 
     def test_reset_does_not_make_old_activity_current_and_refuses_foreign_cursor(self):
         ids = []

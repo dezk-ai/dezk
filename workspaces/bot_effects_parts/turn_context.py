@@ -1,6 +1,7 @@
 """Turn context assembly, agent roster/messaging, clock/timezone, and conversation search."""
 
 from . import _be
+from ..work_log import work_text
 
 
 class TurnContextMixin:
@@ -338,6 +339,7 @@ class TurnContextMixin:
                 or type(limit) is not int or not 1 <= limit <= 10):
             raise be.ProviderDenied('Invalid conversation history search.')
         needle = query.strip().casefold()
+        kind = opts['search_kind']
         matches = []
         # The bot's own conversations, chosen in SQL, and a bound on
         # the turns decrypted: a search that found nothing decrypted
@@ -370,17 +372,26 @@ class TurnContextMixin:
                 current()
                 if budget <= 0:
                     return be._EarlyEffectResult(answer(True))
-                turns = store.history(owner['subject'], row['conversation'], include_details=False)
+                turns = store.history(owner['subject'], row['conversation'], include_details=False,
+                                      include_work=kind != 'messages')
                 turns, budget = turns[-budget:], budget - len(turns)
                 for turn in reversed(turns):
                     # Set-aside text, a failed or unverified answer,
                     # and the draft of an unfinished turn stay with the host.
                     # An application guard.
-                    reply = be.searchable_answer(turn)
-                    for role, text in (('assistant', reply), ('user', turn['text'])):
-                        snippet = be.search_snippet(text, needle)
+                    texts = []
+                    if kind != 'work':
+                        texts += [('assistant', be.searchable_answer(turn)), ('user', turn['text'])]
+                    if kind != 'messages' and 'work' in turn:
+                        # dezk-ai/dezk#363: the turn's work log entry; it finds a silent run, which has no answer to search.
+                        texts.append(('work', work_text(turn['work'])))
+                    found_turn = False
+                    for role, text in texts:
+                        # With `all`, the entry of a turn whose message or answer matched adds no second match.
+                        snippet = None if role == 'work' and found_turn else be.search_snippet(text, needle)
                         if snippet is None:
                             continue
+                        found_turn = True
                         matches.append({
                             'conversation': row['conversation'],
                             'message': turn['message'],

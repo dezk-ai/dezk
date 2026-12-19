@@ -671,8 +671,9 @@ class HistoryAndSearchMixin:
         return {pair: found.get(pair) for pair in pairs}
 
     def history(self, subject, conversation, *, include_requests=False, cursor=None, include_details=True,
-                include_feedback=False):
-        """A conversation's turns; feedback only as ``_feedback_shown`` allows."""
+                include_feedback=False, include_work=False):
+        """A conversation's turns; feedback only as ``_feedback_shown`` allows. With ``include_work`` a finished
+        turn carries its work log entry (dezk-ai/dezk#363), when it has one."""
         cipher = self.key(subject, 'history', conversation)
         include_feedback = self._feedback_shown(subject, conversation, include_feedback)
         with self.read_snapshot():
@@ -690,7 +691,7 @@ class HistoryAndSearchMixin:
                     result.append(self._history_turn(cipher, subject, conversation, message,
                         prior=cursor is None or user_cursor < cursor,
                         include_requests=include_requests, include_details=include_details,
-                        include_feedback=include_feedback))
+                        include_feedback=include_feedback, include_work=include_work))
             if include_details and cursor is None:
                 self._add_turn_times(subject, conversation, result)
             # Authority may expire during a long read; never return on stale access.
@@ -699,14 +700,14 @@ class HistoryAndSearchMixin:
         return result
 
     def _history_turn(self, cipher, subject, conversation, message, *, prior=True,
-                      include_requests=True, include_details=True, include_feedback=False):
+                      include_requests=True, include_details=True, include_feedback=False, include_work=False):
         with self.record_scope():
             return self._history_turn_read(cipher, subject, conversation, message, prior=prior,
                                            include_requests=include_requests, include_details=include_details,
-                                           include_feedback=include_feedback)
+                                           include_feedback=include_feedback, include_work=include_work)
 
     def _history_turn_read(self, cipher, subject, conversation, message, *, prior=True,
-                           include_requests=True, include_details=True, include_feedback=False):
+                           include_requests=True, include_details=True, include_feedback=False, include_work=False):
         user = self.read(cipher, subject, conversation, message, 'user', 0)
         chunks, terminal = [], None
         if prior:
@@ -727,6 +728,13 @@ class HistoryAndSearchMixin:
         # so read them before `_apply_turn_marks` clears finished-answer marks.
         if 'steer' in marks:
             turn['steering'] = self.steering_notes(subject, conversation, message, cipher=cipher)
+        if include_work and 'work' in marks:
+            # dezk-ai/dezk#363: before `_apply_turn_marks`, which clears the marks of a canceled or round-limit turn.
+            from ..work_log import work_checked
+            try:
+                turn['work'] = work_checked(self.read(cipher, subject, conversation, message, 'work', 0))
+            except ValueError as exc:
+                raise ProviderDenied('Invalid work entry.') from exc
         chunks, marks = _apply_turn_marks(
             self, cipher, subject, conversation, message, turn, chunks, stored, marks,
             include_details=include_details)

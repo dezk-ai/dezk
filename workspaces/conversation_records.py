@@ -388,7 +388,7 @@ class ConversationOperation(Enum):
         'SELECT kind FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND subject=%(p0)s AND conversation=%(p1)s AND '
         "message=%(p2)s AND kind IN ('stopped','set_aside','working','failure','citation_details',"
-        "'next_steps','correction','compacted','context_fill','steer','clarification') AND sequence=0")
+        "'next_steps','correction','compacted','context_fill','steer','clarification','work') AND sequence=0")
     HISTORY_TURN_READ_SELECT_2 = (
         'SELECT 1 FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND subject=%(p0)s AND conversation=%(p1)s AND '
