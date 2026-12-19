@@ -17,6 +17,7 @@ class ConversationNamespaceMissing(ProviderDenied):
 # names. The rows that stay after a pack (conversation, title, feedback, skill drafts),
 # and a row written to the turn after its pack, stay visible.
 KEPT_KINDS = "('conversation','title','summary','feedback','skill-draft')"
+KEPT_KIND_SET = frozenset(('conversation', 'title', 'summary', 'feedback', 'skill-draft'))
 PACKED_CONTENT = ("(SELECT c0.tenant,c0.id,c0.conversation,c0.subject,c0.message,c0.kind,c0.sequence,"
     "c0.nonce,c0.ciphertext FROM content c0 WHERE c0.kind IN " + KEPT_KINDS + " OR NOT EXISTS "
     "(SELECT 1 FROM packed_turns p0 WHERE p0.tenant=c0.tenant AND p0.subject=c0.subject "
@@ -174,6 +175,9 @@ class ConversationOperation(Enum):
         'SELECT nonce, ciphertext FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND conversation=%(p0)s AND subject=%(p1)s AND '
         'message=%(p2)s AND kind=%(p3)s AND sequence=%(p4)s')
+    READ_KEPT_SELECT = (
+        'SELECT nonce, ciphertext FROM content WHERE content.tenant=%(tenant)s AND conversation=%(p0)s AND '
+        'subject=%(p1)s AND message=%(p2)s AND kind=%(p3)s AND sequence=%(p4)s')
     SUBJECT_CONVERSATIONS_SELECT = (
         'SELECT max(position) FROM conversation_turns WHERE conversation_turns.tenant=%(tenant)s AND '
         'expired_at IS NULL AND subject=%(p0)s AND conversation=%(p1)s')
@@ -183,6 +187,33 @@ class ConversationOperation(Enum):
     CONVERSATION_LIST_SELECT = (
         'SELECT count(*) FROM conversation_turns WHERE conversation_turns.tenant=%(tenant)s AND expired_at '
         'IS NULL AND subject=%(p0)s AND conversation=%(p1)s')
+    CONVERSATION_LIST_META_SELECT = (
+        'SELECT conversation, count(*), (array_agg(message ORDER BY cursor))[1] FROM conversation_turns '
+        'WHERE conversation_turns.tenant=%(tenant)s AND expired_at IS NULL AND subject=%(p0)s AND '
+        'conversation = ANY(%(p1)s) GROUP BY conversation')
+    CONVERSATION_LIST_ACTIVITY_SELECT = (
+        'SELECT conversation, max(recorded_at) FROM tenant_activity WHERE '
+        'tenant_activity.tenant=%(tenant)s AND subject=%(p0)s AND conversation = ANY(%(p1)s) '
+        'GROUP BY conversation')
+    CONVERSATION_LIST_HEADERS_SELECT = (
+        'SELECT conversation, kind, nonce, ciphertext FROM content WHERE content.tenant=%(tenant)s AND '
+        'subject=%(p0)s AND conversation = ANY(%(p1)s) AND message = conversation AND '
+        "kind IN ('conversation','title') AND sequence=0")
+    CONVERSATION_LIST_FIRST_USERS_SELECT = (
+        'SELECT p1.conversation, p1.message, TRUE, convert_to(p1.directory, \'UTF8\'), p1.frame '
+        'FROM packed_turns p1 '
+        'JOIN unnest(%(p1)s::text[], %(p2)s::text[]) AS pairs(conversation, message) '
+        'ON p1.conversation=pairs.conversation AND p1.message=pairs.message '
+        'WHERE p1.tenant=%(tenant)s AND p1.subject=%(p0)s '
+        'UNION ALL '
+        'SELECT c0.conversation, c0.message, FALSE, c0.nonce, c0.ciphertext '
+        'FROM content c0 '
+        'JOIN unnest(%(p1)s::text[], %(p2)s::text[]) AS pairs(conversation, message) '
+        'ON c0.conversation=pairs.conversation AND c0.message=pairs.message '
+        "WHERE c0.tenant=%(tenant)s AND c0.subject=%(p0)s AND c0.kind='user' AND c0.sequence=0 "
+        'AND NOT EXISTS (SELECT 1 FROM packed_turns p0 WHERE p0.tenant=c0.tenant '
+        'AND p0.conversation=c0.conversation AND p0.subject=c0.subject AND p0.message=c0.message '
+        'AND p0.directory::jsonb @> jsonb_build_array(jsonb_build_array(c0.id)))')
     LAST_ACTIVITY_SELECT = (
         'SELECT max(recorded_at) FROM tenant_activity WHERE tenant_activity.tenant=%(tenant)s AND '
         'subject=%(p0)s AND conversation=%(p1)s')
@@ -227,9 +258,8 @@ class ConversationOperation(Enum):
         ' content WHERE content.tenant=%(tenant)s AND conversation=%(p0)s AND subject=%(p1)s AND '
         "message=%(p2)s AND kind='skill-draft'")
     OWNED_SELECT = (
-        'SELECT 1 FROM ' + PACKED_CONTENT +
-        ' content WHERE content.tenant=%(tenant)s AND conversation=%(p0)s AND subject=%(p1)s AND '
-        "kind='conversation' LIMIT 1")
+        'SELECT 1 FROM content WHERE content.tenant=%(tenant)s AND conversation=%(p0)s AND '
+        "subject=%(p1)s AND kind='conversation' LIMIT 1")
     CREATE_INSERT = (
         'INSERT INTO conversation_bots (tenant,conversation,subject,bot) VALUES (%(tenant)s,%(p0)s, %(p1)s, '
         '%(p2)s)')
@@ -356,6 +386,9 @@ class ConversationOperation(Enum):
     FEEDBACK_SELECT = (
         'SELECT rating FROM answer_feedback WHERE answer_feedback.tenant=%(tenant)s AND conversation=%(p0)s '
         'AND subject=%(p1)s AND message=%(p2)s')
+    FEEDBACK_PAGE_SELECT = (
+        'SELECT message, rating FROM answer_feedback WHERE answer_feedback.tenant=%(tenant)s AND '
+        'conversation=%(p0)s AND subject=%(p1)s AND message = ANY(%(p2)s)')
     RECORD_FEEDBACK_DELETE = (
         'DELETE FROM content WHERE tenant=%(tenant)s AND conversation=%(p0)s AND subject=%(p1)s AND '
         "message=%(p2)s AND kind='feedback' AND sequence=0")
@@ -424,6 +457,11 @@ class ConversationOperation(Enum):
         'subject=%(p0)s AND conversation=%(p1)s AND message IN (SELECT value FROM '
         'json_array_elements_text(CAST(%(p2)s AS json)) AS items(value)) AND operation=%(p3)s GROUP BY '
         'message')
+    TURN_TIMES_PAIR = (
+        'SELECT message,operation,max(recorded_at) FROM tenant_activity WHERE '
+        'tenant_activity.tenant=%(tenant)s AND subject=%(p0)s AND conversation=%(p1)s AND '
+        "message = ANY(%(p2)s) AND operation IN ('turn.started','turn.finished') "
+        'GROUP BY message,operation')
     SUBJECT_CONVERSATIONS = (
         'SELECT o.conversation,count(*) FROM conversation_turns o LEFT JOIN conversation_bots bound ON '
         'bound.tenant=o.tenant AND bound.conversation=o.conversation AND bound.subject=o.subject WHERE '
@@ -569,10 +607,21 @@ class ConversationOperation(Enum):
         'UPDATE packed_turns SET rows_removed_at=%(p3)s WHERE tenant=%(tenant)s AND subject=%(p0)s AND '
         'conversation=%(p1)s AND message=%(p2)s')
     # Every content row of a history page's turns, read once for the page.
+    # Packed turns return their raw directory and frame via packed_turns_pkey and are
+    # unpacked in Python, avoiding SQL lateral JSON expansion across the full table.
     HISTORY_CONTENT_SELECT = (
-        'SELECT message, kind, sequence, nonce, ciphertext FROM ' + PACKED_CONTENT +
-        ' content WHERE content.tenant=%(tenant)s AND subject=%(p0)s AND conversation=%(p1)s AND message = '
-        'ANY(%(p2)s)')
+        'SELECT p1.message, NULL::text AS kind, NULL::bigint AS sequence, '
+        "convert_to(p1.directory, 'UTF8') AS nonce, p1.frame AS ciphertext "
+        'FROM packed_turns p1 '
+        'WHERE p1.tenant=%(tenant)s AND p1.conversation=%(p1)s AND p1.subject=%(p0)s AND p1.message = ANY(%(p2)s) '
+        'UNION ALL '
+        'SELECT c0.message, c0.kind, c0.sequence, c0.nonce, c0.ciphertext '
+        'FROM content c0 '
+        'WHERE c0.tenant=%(tenant)s AND c0.conversation=%(p1)s AND c0.subject=%(p0)s AND c0.message = ANY(%(p2)s) '
+        'AND (c0.kind IN ' + KEPT_KINDS + ' OR NOT EXISTS ('
+        'SELECT 1 FROM packed_turns p0 WHERE p0.tenant=c0.tenant AND p0.conversation=c0.conversation '
+        'AND p0.subject=c0.subject AND p0.message=c0.message '
+        'AND p0.directory::jsonb @> jsonb_build_array(jsonb_build_array(c0.id))))')
     MESSAGE_CONTENT_SELECT = (
         'SELECT message, kind, sequence, nonce, ciphertext FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND subject=%(p0)s AND conversation=%(p1)s AND '

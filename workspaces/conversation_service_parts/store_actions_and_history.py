@@ -8,16 +8,25 @@ KEPT_RECORDS_LIMIT = 256
 DISPLAY_CUT_NOTE = '\n\n[The rest of this answer is too large to show here.]'
 
 
-def _smallest_size(turn):
-    """The turn's encoded size with every action preview held back, as
-    bounded_history_response first sizes it: its smallest possible size."""
+_LIST_ENVELOPE_BYTES = len(b'{"ok":true,"result":[]}\n')
+
+
+def _strip_turn(turn):
+    """Build a shallow copy of ``turn`` with all action previews held back, plus
+    the original actions list and exact canonical UTF-8 byte length."""
     cs = _cs()
     actions = turn.get('actions', [])
     omitted = sum(action.get('omitted_after', 0) for action in actions)
     stripped = {**turn, 'actions': []}
     if actions or omitted:
         stripped['actions_omitted'] = len(actions) + omitted
-    return len(cs.canonical(stripped).encode('utf-8'))
+    return stripped, actions, len(cs.canonical(stripped).encode('utf-8'))
+
+
+def _smallest_size(turn):
+    """The turn's encoded size with every action preview held back, as
+    bounded_history_response first sizes it: its smallest possible size."""
+    return _strip_turn(turn)[2]
 
 
 def _display_cut(turn, response_limit):
@@ -56,21 +65,20 @@ def _display_cut(turn, response_limit):
     return value
 
 
-def bounded_history_response(history, *, response_limit=RPC_RESPONSE_LIMIT):
+def bounded_history_response(history, *, response_limit=RPC_RESPONSE_LIMIT, _prepared=None):
     """Fit optional action previews inside the exact existing RPC wire limit."""
     cs = _cs()
-    result = cs.json_copy(history)
-    candidates = []
-    for turn in result:
-        actions = turn.get('actions', [])
-        omitted = sum(action.get('omitted_after', 0) for action in actions)
-        # A preview keeps its omitted_after, the place of a gap, so later steps keep their numbers.
-        # actions_omitted still counts every step that is not sent.
-        candidates.append(actions)
-        turn['actions'] = []
-        if actions or omitted:
-            turn['actions_omitted'] = len(actions) + omitted
-    size = len((cs.canonical({'ok': True, 'result': result}) + '\n').encode('utf-8'))
+    if (_prepared is None
+            and not any('actions_omitted' in turn
+                        or any(action.get('omitted_after') for action in turn.get('actions', ()))
+                        for turn in history)
+            and len((cs.canonical({'ok': True, 'result': history}) + '\n').encode('utf-8')) <= response_limit):
+        return history
+    prepared = [_strip_turn(turn) for turn in history] if _prepared is None else _prepared
+    result = [item[0] for item in prepared]
+    candidates = [item[1] for item in prepared]
+    # Exact UTF-8 wire size of canonical({"ok": True, "result": result}) + "\n".
+    size = _LIST_ENVELOPE_BYTES + sum(item[2] for item in prepared) + max(0, len(prepared) - 1)
     if size > response_limit:
         raise cs.ProviderDenied('Conversation history exceeds the transport limit.')
     # Preserve current activity before optional previews from older turns.
@@ -96,37 +104,39 @@ def bounded_history_page(page, *, response_limit=RPC_RESPONSE_LIMIT):
     """Keep complete newest turns reachable without exceeding the RPC envelope."""
     cs = _cs()
     turns, next_before = page['turns'], page['next_before']
-    # Dropping the oldest turn and re-fitting the rest, one turn at a time,
-    # re-encoded the whole conversation for every turn dropped. Turns
-    # whose newer remainder cannot fit even before any envelope are certainly
-    # dropped, in one step; the loop below then fits the rest as before.
-    remaining = sum(cs._smallest_size(turn) for turn in turns)
+    if not turns:
+        return {'turns': [], 'next_before': next_before}
+    result_page = {'turns': turns, 'next_before': next_before}
+    if (not any('actions_omitted' in turn
+                or any(action.get('omitted_after') for action in turn.get('actions', ()))
+                for turn in turns)
+            and len((cs.canonical({'ok': True, 'result': result_page}) + '\n').encode('utf-8')) <= response_limit):
+        return result_page
+    # Size each stripped turn once; dropping older turns is O(1) subtraction
+    # instead of re-encoding the remainder on every dropped turn.
+    prepared = [_strip_turn(turn) for turn in turns]
+    body_bytes = sum(item[2] for item in prepared)
     skip = 0
-    while skip < len(turns) - 1 and remaining > response_limit:
-        remaining -= cs._smallest_size(turns[skip])
-        skip += 1
-    if skip:
-        turns = turns[skip:]
-        next_before = turns[0].get('cursor')
-    while True:
-        # The existing list fitter counts its own list and RPC envelope. Reserve
-        # the additional page-object overhead, including its continuation cursor.
+    count = len(prepared)
+    while skip < count - 1:
         overhead = len(cs.canonical({'turns': [], 'next_before': next_before}).encode('utf-8')) - 2
-        try:
-            fitted = cs.bounded_history_response(turns, response_limit=response_limit - overhead)
-        except cs.ProviderDenied:
-            if len(turns) <= 1:
-                # One turn alone is past the envelope: show it cut rather than
-                # refuse the conversation (the product owner's page read "Chat
-                # is unavailable" for a conversation whose newest answer was
-                # larger than the envelope, 2026-09-21). The record is intact.
-                turns = [cs._display_cut(turns[0], response_limit - overhead)]
-                fitted = cs.bounded_history_response(turns, response_limit=response_limit - overhead)
-                return {'turns': fitted, 'next_before': next_before}
-            turns = turns[1:]
-            next_before = turns[0].get('cursor')
-            continue
+        if _LIST_ENVELOPE_BYTES + body_bytes + (count - skip - 1) <= response_limit - overhead:
+            break
+        body_bytes -= prepared[skip][2]
+        skip += 1
+        next_before = turns[skip].get('cursor')
+    overhead = len(cs.canonical({'turns': [], 'next_before': next_before}).encode('utf-8')) - 2
+    if _LIST_ENVELOPE_BYTES + body_bytes + (count - skip - 1) > response_limit - overhead:
+        # One turn alone is past the envelope: show it cut rather than
+        # refuse the conversation (the product owner's page read "Chat
+        # is unavailable" for a conversation whose newest answer was
+        # larger than the envelope, 2026-09-21). The record is intact.
+        cut_turn = cs._display_cut(turns[-1], response_limit - overhead)
+        fitted = cs.bounded_history_response([cut_turn], response_limit=response_limit - overhead)
         return {'turns': fitted, 'next_before': next_before}
+    fitted = cs.bounded_history_response(turns[skip:], response_limit=response_limit - overhead,
+                                         _prepared=prepared[skip:])
+    return {'turns': fitted, 'next_before': next_before}
 
 
 class StoreActionsAndHistoryMixin:
@@ -272,11 +282,11 @@ class StoreActionsAndHistoryMixin:
                 raise cs.ProviderDenied('Content operation denied.')
             result = getattr(self, handler)(store, owner, request)
             self.consumer.check(content)
-            # Bound the private transport response; a shown file's part is the
-            # one reply sized to the caller's largest frame (ADR 0145).
-            from ..model_protocol import MAX_FRAME_BYTES
-            cs.canonical_bytes(result, limit=MAX_FRAME_BYTES if action == 'shown_file' else
-                               cs.RPC_HISTORY_RESPONSE_LIMIT if action in ('history', 'history_page') else 65536)
+            # Bound the private transport response; history/history_page are already
+            # wire-sized to RPC_HISTORY_RESPONSE_LIMIT by bounded_history_page/response.
+            if action not in ('history', 'history_page'):
+                from ..model_protocol import MAX_FRAME_BYTES
+                cs.canonical_bytes(result, limit=MAX_FRAME_BYTES if action == 'shown_file' else 65536)
             return result
         finally:
             store.close()

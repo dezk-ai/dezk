@@ -42,12 +42,16 @@ export const ToolResultList = memo(function ToolResultList({
 }) {
   const paired = useMemo(() => pairToolSteps(steps, active, outcome), [steps, active, outcome]);
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(active);
+  const bodyMounted = mounted || active;
   const [preview, setPreview] = useState<DiffPreviewState | null>(null);
   const diffs = useMemo(
-    () => paired
-      .filter((item): item is PairedToolStep & {diff: ToolDiff} => item.diff !== null)
-      .map(item => ({id: `${item.key}:${item.diff.file}`, diff: item.diff})),
-    [paired],
+    () => (bodyMounted
+      ? paired
+        .filter((item): item is PairedToolStep & {diff: ToolDiff} => item.diff !== null)
+        .map(item => ({id: `${item.key}:${item.diff.file}`, diff: item.diff}))
+      : []),
+    [bodyMounted, paired],
   );
 
   if (!paired.length && !omitted) return null;
@@ -76,34 +80,36 @@ export const ToolResultList = memo(function ToolResultList({
         type="button"
         className="toolchips-header"
         aria-expanded={open}
-        onClick={() => setOpen(v => !v)}
+        onClick={() => { setMounted(true); setOpen(v => !v); }}
       >
         <Chevron open={open} />
         <span className="toolchips-header-text num">{headerLabel}</span>
       </button>
 
       <div className={`toolchips-body-wrap${open ? ' is-open' : ''}`} aria-hidden={!open} inert={!open}>
-        <div className="toolchips-body-clip">
-          <div className="toolchips-rows" role="list" aria-label="Tool calls">
-            {paired.map(item => (
-              <div key={item.key} role="listitem">
-                <ToolChipRow item={item} />
-              </div>
-            ))}
+        {bodyMounted && (
+          <div className="toolchips-body-clip">
+            <div className="toolchips-rows" role="list" aria-label="Tool calls">
+              {paired.map(item => (
+                <div key={item.key} role="listitem">
+                  <ToolChipRow item={item} />
+                </div>
+              ))}
+            </div>
+
+            <ToolDiffChips
+              diffs={diffs}
+              activePreviewId={preview?.id ?? null}
+              onOpenPreview={openPreview}
+              onClosePreview={closePreview}
+            />
+
+            {foot ? <div className="toolchips-foot">{foot}</div> : null}
           </div>
-
-          <ToolDiffChips
-            diffs={diffs}
-            activePreviewId={preview?.id ?? null}
-            onOpenPreview={openPreview}
-            onClosePreview={closePreview}
-          />
-
-          {foot ? <div className="toolchips-foot">{foot}</div> : null}
-        </div>
+        )}
       </div>
 
-      <ToolDiffPopover preview={preview} />
+      {bodyMounted && <ToolDiffPopover preview={preview} />}
     </div>
   );
 });

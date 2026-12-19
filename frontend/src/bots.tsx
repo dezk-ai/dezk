@@ -319,7 +319,12 @@ function BotRailRow({bot, preview, current, mark, running = false, actions, disa
       onPointerEnter={event => {
         if (event.pointerType !== 'mouse' || current || disabled || bot.suspended || !actions.prefetch) return;
         cancelPrefetch();
-        hoverPrefetch.current = setTimeout(() => { hoverPrefetch.current = undefined; actions.prefetch?.(bot.id); }, 180);
+        hoverPrefetch.current = setTimeout(() => { hoverPrefetch.current = undefined; actions.prefetch?.(bot.id); }, 50);
+      }}
+      onPointerDown={() => {
+        if (current || disabled || bot.suspended || !actions.prefetch) return;
+        cancelPrefetch();
+        actions.prefetch(bot.id);
       }}
       onPointerLeave={cancelPrefetch}
       onClick={() => { cancelPrefetch(); actions.choose(bot.id); }}>

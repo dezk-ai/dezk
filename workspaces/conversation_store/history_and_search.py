@@ -181,8 +181,15 @@ class HistoryAndSearchMixin:
 
     def _add_turn_times(self, subject, conversation, turns):
         messages = [turn['message'] for turn in turns]
-        starts = self._turn_times(subject, conversation, messages, 'turn.started')
-        finishes = self._turn_times(subject, conversation, messages)
+        if not messages:
+            return
+        starts, finishes = {}, {}
+        for message, operation, recorded_at in self.records.execute(
+                Op.TURN_TIMES_PAIR, (subject, conversation, messages)):
+            if operation == 'turn.started':
+                starts[message] = recorded_at
+            elif operation == 'turn.finished':
+                finishes[message] = recorded_at
         for turn in turns:
             turn.update(started_at=starts.get(turn['message']), finished_at=finishes.get(turn['message']))
 
@@ -242,31 +249,88 @@ class HistoryAndSearchMixin:
         """
         if type(limit) is not int or not 1 <= limit <= self.CONVERSATION_LIST_LIMIT:
             raise ProviderDenied('Invalid conversation list limit.')
-        listed, cipher = [], None
         if before is not None:
             identifier(before)
             if not self.owned(subject, before):
                 raise ProviderDenied('Conversation not found.')
             return []
+        selected = []
         for effective_bot, conversation, _ in self.active_rows(subject, default_bot=default_bot):
             if bot is not None and effective_bot != bot:
                 continue
-            if len(listed) >= limit:
+            if len(selected) >= limit:
                 break
-            # Each conversation is authorized as a history read; the owner's key,
-            # which is per subject, is resolved once per list, not once per row.
+            selected.append((effective_bot, conversation))
+        if not selected:
+            return []
+        # Each conversation is authorized as a history read; the owner's key,
+        # which is per subject, is resolved once per list, not once per row.
+        for _, conversation in selected:
             if self.authorize(self.tenant, subject, 'history', conversation, None) is not True:
                 raise ProviderDenied('Content access denied.')
-            if cipher is None:
-                cipher = self.key(subject, 'history', conversation)
-            with self.read_snapshot():
-                self.read(cipher, subject, conversation, conversation, 'conversation', 0)
-                chosen = self._chosen_title(cipher, subject, conversation)
-                title = chosen or self._first_message_title(cipher, subject, conversation)
-                turns = self.records.execute(Op.CONVERSATION_LIST_SELECT,
-                                        (subject, conversation)).fetchone()[0]
-                updated = self.records.execute(Op.LAST_ACTIVITY_SELECT,
-                                          (subject, conversation)).fetchone()[0]
+        cipher = self.key(subject, 'history', selected[0][1])
+        conversations = [conversation for _, conversation in selected]
+        with self.read_snapshot():
+            headers = {}
+            titles = {}
+            for conversation, kind, nonce, ciphertext in self.records.execute(
+                    Op.CONVERSATION_LIST_HEADERS_SELECT, (subject, conversations)):
+                if kind == 'conversation':
+                    headers[conversation] = (nonce, ciphertext)
+                elif kind == 'title':
+                    titles[conversation] = (nonce, ciphertext)
+            meta = {conversation: (turns, first_msg) for conversation, turns, first_msg in self.records.execute(
+                Op.CONVERSATION_LIST_META_SELECT, (subject, conversations))}
+            activity = dict(self.records.execute(
+                Op.CONVERSATION_LIST_ACTIVITY_SELECT, (subject, conversations)))
+            need_first_convs, need_first_msgs = [], []
+            for _, conversation in selected:
+                if conversation not in headers:
+                    raise ProviderDenied('Content not found.')
+                if conversation not in titles:
+                    first_msg = meta.get(conversation, (0, None))[1]
+                    if first_msg is not None:
+                        need_first_convs.append(conversation)
+                        need_first_msgs.append(first_msg)
+            first_users = {}
+            if need_first_msgs:
+                for conversation, message, is_packed, nonce, ciphertext in self.records.execute(
+                        Op.CONVERSATION_LIST_FIRST_USERS_SELECT, (subject, need_first_convs, need_first_msgs)):
+                    if is_packed:
+                        frame = memoryview(ciphertext)
+                        for _, p_kind, p_seq, nonce_hex, offset, length in json.loads(bytes(nonce)):
+                            if p_kind == 'user' and p_seq == 0:
+                                first_users[(conversation, message)] = (
+                                    bytes.fromhex(nonce_hex), bytes(frame[offset:offset + length]))
+                                break
+                    else:
+                        first_users[(conversation, message)] = (nonce, ciphertext)
+        listed = []
+        for effective_bot, conversation in selected:
+            header_nonce, header_ct = headers[conversation]
+            self._decrypted(cipher, subject, conversation, conversation, 'conversation', 0, header_nonce, header_ct)
+            chosen = ''
+            if conversation in titles:
+                title_nonce, title_ct = titles[conversation]
+                value = self._decrypted(cipher, subject, conversation, conversation, 'title', 0, title_nonce, title_ct)
+                if (not isinstance(value, dict) or set(value) != {'title'}
+                        or conversation_title_checked(value['title']) != value['title'] or not value['title']):
+                    raise ProviderDenied('Conversation title authentication failed.')
+                chosen = value['title']
+            turns, first_msg = meta.get(conversation, (0, None))
+            if chosen:
+                title = chosen
+            elif first_msg is not None:
+                user_row = first_users.get((conversation, first_msg))
+                if user_row is None:
+                    raise ProviderDenied('Content not found.')
+                text = self._decrypted(cipher, subject, conversation, first_msg, 'user', 0, user_row[0], user_row[1])['text']
+                title = ' '.join(str(text).split())
+                if len(title) > self.TITLE_CHARACTERS:
+                    title = title[:self.TITLE_CHARACTERS - 1].rstrip() + '…'
+            else:
+                title = ''
+            updated = activity.get(conversation)
             listed.append({'conversation': conversation, 'bot': effective_bot,
                            'turns': turns, 'updated': int(updated) if updated else None, 'title': title,
                            'renamed': bool(chosen)})
@@ -687,7 +751,8 @@ class HistoryAndSearchMixin:
             messages = list(self.records.execute(Op.HISTORY_MESSAGES,
                 (subject, conversation, int(cursor is None), cursor or 0)))
             result = []
-            with self._prefetched(subject, conversation, [message for message, _ in messages]):
+            with self._prefetched(subject, conversation, [message for message, _ in messages],
+                                  include_feedback=include_feedback):
                 for message, user_cursor in messages:
                     result.append(self._history_turn(cipher, subject, conversation, message,
                         prior=cursor is None or user_cursor < cursor,
@@ -784,7 +849,8 @@ class HistoryAndSearchMixin:
                     raise ProviderDenied('Invalid conversation cursor.')
             rows = list(self.records.execute(Op.TURN_PAGE_SELECT,
                 (subject, conversation, int(before is None), before or 0, limit + 1)))
-            with self._prefetched(subject, conversation, [message for message, _ in rows[:limit]]):
+            with self._prefetched(subject, conversation, [message for message, _ in rows[:limit]],
+                                  include_feedback=include_feedback):
                 turns = [dict(self._history_turn(cipher, subject, conversation, message,
                                                  include_requests=include_requests,
                                                  include_feedback=include_feedback), cursor=cursor)
