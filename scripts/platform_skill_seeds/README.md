@@ -85,6 +85,16 @@ The run limit is an application guard that the helper and the skill keep in the 
 The host's limits on model use and its schedule bounds stay as they are.
 It needs no host code other than the Goals folder line.
 
+## Memory tidy
+
+`memory-tidy` finds old, repeated and conflicting entries in an agent's own note and in the member's profile (dezk-ai/dezk#363).
+It reads the date of each entry from `workspace_notes`, checks old entries with `conversation_history.search`, and changes wording with `memory`.
+It proposes each removal, and the member confirms it in a chat.
+A member can run it each week as a routine.
+The host keeps the date and the conversation of each entry in a record beside the note; the note text and its format do not change.
+The host refuses a `memory` removal in a routine run or an agent message turn.
+That refusal is an application guard, not a boundary: a patch can still change an entry.
+
 ## Project plans
 
 `project-plan` keeps project plans as markdown files on the computer (ADR 0272).

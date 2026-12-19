@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import re
+import uuid
 
 from cryptography.exceptions import InvalidTag
 
@@ -102,10 +103,23 @@ class NotesAndFilesMixin:
         if bot:
             identifier(bot)
 
-    def note_read(self, subject, scope, bot=''):
-        """One note's text, or None when the member has no such note."""
-        self._note_checked(scope, bot)
-        cipher = self._note_cipher(subject, 'note-read')
+    # dezk-ai/dezk#363: the date and the conversation of each entry of an agent's own note and of the profile,
+    # in a record beside the note, so that a skill can find old entries. The note text and its delimiter do not change,
+    # so the Hermes memory format stays the same. The record is a bot note of an identifier that names no agent, as
+    # CONTEXT_NOTES are, so it is deleted with the member's notes. Only the host's memory tool writes it; an entry that
+    # was in the note before its first dated write stays undated. A changed entry takes the date of its change.
+    DATED_SCOPES = ('bot', 'profile')
+    NOTE_DATES = 200
+    NOTE_DATES_NAMESPACE = uuid.UUID('ee112309-9471-4ff7-aa65-b5a163efc68f')
+
+    def _note_dates_bot(self, scope, bot):
+        return str(uuid.uuid5(self.NOTE_DATES_NAMESPACE, f'note-dates:{scope}:{bot}'))
+
+    @staticmethod
+    def _entry_digest(entry):
+        return hashlib.sha256(entry.encode('utf-8')).hexdigest()[:16]
+
+    def _note_text(self, cipher, subject, scope, bot):
         row = self.records.execute(Op.NOTE_SELECT, (subject, scope, bot)).fetchone()
         if row is None:
             return None
@@ -114,16 +128,67 @@ class NotesAndFilesMixin:
         except (InvalidTag, ValueError):
             raise ProviderDenied('Content authentication failed.') from None
 
-    def note_write(self, subject, scope, text, bot='', *, now=None):
+    def _note_dates(self, cipher, subject, scope, bot):
+        """The dates record of a note: {entry digest: [time, conversation]}."""
+        text = self._note_text(cipher, subject, 'bot', self._note_dates_bot(scope, bot))
+        if text is None:
+            return {}
+        try:
+            value = json.loads(text)
+            if type(value) is not dict or value.get('schema') != 1 or type(value.get('entries')) is not dict:
+                raise ValueError
+            return {digest: item for digest, item in value['entries'].items()
+                    if type(item) is list and len(item) == 2 and type(item[0]) is int
+                    and (item[1] is None or type(item[1]) is str)}
+        except ValueError:
+            raise ProviderDenied('Invalid workspace note.') from None
+
+    def _note_put(self, cipher, subject, scope, bot, text, moment):
+        nonce = _conv().os.urandom(12)
+        encrypted = cipher.encrypt(nonce, text.encode('utf-8'), self._note_aad(subject, scope, bot))
+        self.records.execute(Op.NOTE_UPSERT, (subject, scope, bot, nonce, encrypted, moment))
+
+    def note_read(self, subject, scope, bot='', *, dated=False):
+        """One note's text, or None when the member has no such note. ``dated`` gives ``(text, dates)``: for each
+        entry in order, ``[time, conversation]`` of its last change, or None when that is not known."""
+        self._note_checked(scope, bot)
+        if dated and scope not in self.DATED_SCOPES:
+            raise ProviderDenied('Invalid workspace note.')
+        cipher = self._note_cipher(subject, 'note-read')
+        text = self._note_text(cipher, subject, scope, bot)
+        if not dated:
+            return text
+        from ..workspace_note_tools import parse_entries
+        known = self._note_dates(cipher, subject, scope, bot) if text is not None else {}
+        return text, [known.get(self._entry_digest(entry)) for entry in parse_entries(text)]
+
+    def note_write(self, subject, scope, text, bot='', *, now=None, conversation=None):
+        """Store one note. With ``conversation``, also date each new or changed entry of an agent's own note or of
+        the profile with this time and that conversation, in the same transaction."""
         self._note_checked(scope, bot)
         if type(text) is not str or len(text.encode('utf-8')) > self.NOTE_BYTES:
             raise ProviderDenied('Invalid workspace note.')
+        if conversation is not None:
+            identifier(conversation)
+            if scope not in self.DATED_SCOPES:
+                raise ProviderDenied('Invalid workspace note.')
         cipher = self._note_cipher(subject, 'note-write')
-        nonce = _conv().os.urandom(12)
-        encrypted = cipher.encrypt(nonce, text.encode('utf-8'), self._note_aad(subject, scope, bot))
+        moment = _conv().time.time() if now is None else now
         with self.transaction():
-            self.records.execute(Op.NOTE_UPSERT, (subject, scope, bot, nonce, encrypted,
-                                                  _conv().time.time() if now is None else now))
+            if conversation is not None:
+                from ..workspace_note_tools import parse_entries
+                before = self._note_text(cipher, subject, scope, bot)
+                known, undated = self._note_dates(cipher, subject, scope, bot), set(parse_entries(before))
+                dates = {}
+                for entry in parse_entries(text)[:self.NOTE_DATES]:
+                    digest = self._entry_digest(entry)
+                    if digest in known:
+                        dates[digest] = known[digest]
+                    elif entry not in undated:
+                        dates[digest] = [int(moment), conversation]
+                self._note_put(cipher, subject, 'bot', self._note_dates_bot(scope, bot),
+                               json.dumps({'schema': 1, 'entries': dates}, separators=(',', ':')), moment)
+            self._note_put(cipher, subject, scope, bot, text, moment)
 
     # Set by ConversationService.open_conversation: the members whose notes are known to be on the host
     # (decision D), or None to read each time. Only notes_delete and a member's erase end that state.

@@ -206,6 +206,13 @@ def _parse_effect_request(request):
             raise be.ProviderDenied('Invalid conversation history search.')
         opts['search_kind'] = request['kind']
         request = {k: v for k, v in request.items() if k != 'kind'}
+    # dezk-ai/dezk#363: a note read can also give the date and the conversation of each entry.
+    opts['note_dated'] = False
+    if action == 'agent.note.read' and 'dated' in request:
+        if request['dated'] is not True:
+            raise be.ProviderDenied('Invalid workspace note.')
+        opts['note_dated'] = True
+        request = {k: v for k, v in request.items() if k != 'dated'}
     opts['alert_text'] = None
     opts['alert_markdown'] = None
     opts['alert_severity'] = 'info'
@@ -702,9 +709,17 @@ class TurnEffectsMixin:
         if not self.room_note_allowed(store, owner, conversation, message, request['target']):
             raise be.ProviderDenied('Workspace note denied for a room turn.')
         scope, note_bot = places[request['target']]
+        # dezk-ai/dezk#363: an agent's own note and the profile keep the date and the conversation of each entry.
+        dated = request['target'] in ('memory', 'user')
         if action == 'agent.note.read':
+            if opts['note_dated']:
+                if not dated:
+                    raise be.ProviderDenied('Invalid workspace note.')
+                text, dates = store.note_read(owner['subject'], scope, note_bot, dated=True)
+                return {'text': text, 'dates': dates}
             return {'text': store.note_read(owner['subject'], scope, note_bot)}
-        store.note_write(owner['subject'], scope, request['text'], note_bot)
+        store.note_write(owner['subject'], scope, request['text'], note_bot,
+                         conversation=conversation if dated else None)
         return {'saved': True}
 
     def _effect_agent_answer(self, action, request, grant, bot, opts, store, current):

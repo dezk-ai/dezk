@@ -89,6 +89,28 @@ class RoomProfileToolsTests(TestCase):
         self.assertFalse(json.loads(ModelBroker.note_call(sharing, 'c', 'memory', {
             'target': 'memory', 'action': 'add', 'content': 'x'}))['success'])
         self.assertEqual(len(saved), 1)
+        # dezk-ai/dezk#363: a member's workspace_notes read lists the entries of the own note and the profile with
+        # their dates, oldest first. A routine run or an agent message only proposes a removal.
+        dated = {'memory': ('Acme pays late.\n§\nPrefers short answers.', [[86400 * 3, 'c1'], None]),
+                 'user': (None, [])}
+        member = SimpleNamespace(_room_turn=False, _scheduled_turn=True, _agent_reply_turn=False, _note_tool=None,
+                                 check=lambda channel: {'run': 'r'}, note_session=SimpleNamespace(
+                                     note_read=lambda grant, target: dated.get(target, (None,))[0],
+                                     note_dated=lambda grant, target: dated[target],
+                                     note_write=lambda grant, target, text: saved.append((target, text))))
+        shown = json.loads(ModelBroker.note_call(member, 'c', 'workspace_notes', {'action': 'inspect_all'}))
+        self.assertEqual(shown['bot']['entries'][0], {'start': 'Prefers short answers.', 'changed': 'unknown'})
+        self.assertEqual({key: shown['bot']['entries'][1][key] for key in ('start', 'changed', 'conversation')},
+                         {'start': 'Acme pays late.', 'changed': '1970-01-04', 'conversation': 'c1'})
+        self.assertEqual((shown['profile']['entries'], 'entries' in shown['shared']), ([], False))
+        for arguments in ({'target': 'memory', 'action': 'remove', 'old_text': 'Acme'},
+                          {'target': 'memory', 'operations': [{'action': 'add', 'content': 'x'},
+                                                              {'action': 'remove', 'old_text': 'Acme'}]}):
+            with self.subTest(unattended=arguments):
+                self.assertIn('proposed removal', json.loads(ModelBroker.note_call(member, 'c', 'memory', arguments))['error'])
+        self.assertTrue(json.loads(ModelBroker.note_call(member, 'c', 'memory', {
+            'target': 'memory', 'action': 'patch', 'old_text': 'late', 'content': 'in 60 days'}))['success'])
+        self.assertEqual(saved[1:], [('memory', 'Acme pays in 60 days.\n§\nPrefers short answers.')])
         # With no computer, a room turn still reads none of the member's saved context,
         # and its table is the text-only one, not the image's.
         read = []

@@ -1252,6 +1252,11 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         origins.pop(key, None)
         with patch.object(rooms, 'turn_for', side_effect=AssertionError('A member turn reads no room record.')):
             self.assertEqual(self.model.note_read(grant, 'user'), 'Prefers short answers.')
+            # dezk-ai/dezk#363: the profile and the own note keep the conversation of each entry; no other note.
+            text, (date,) = self.model.note_dated(grant, 'user')
+            self.assertEqual((text, date[1]), ('Prefers short answers.', self.context['conversation']))
+            with self.assertRaises(ProviderDenied):
+                self.model.content(grant, 'agent.note.read', schema=1, target='shared', dated=True)
         with patch.object(ConversationStore, 'history_turn', lambda *args, **values: {'origin': 'room'}), \
                 patch.object(rooms, 'turn_for', return_value=None), self.assertRaises(ProviderDenied):
             self.model.note_read(grant, 'user')
