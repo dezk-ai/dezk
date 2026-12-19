@@ -67,7 +67,7 @@ class CompanyDrawerTests(TestCase):
         self.assertEqual(snapshot['network'], {'saved_at': ''})
         self.assertEqual(snapshot['connectors'], [])
         self.assertNotIn('assistant_keys', snapshot)
-        # Setup to-do list includes Connect Dezk Managed AI right after model, with external portal link.
+        # Setup to-do list includes Set up Dezk Managed AI right after model (optional), with external portal link.
         import json as _json
         from .model_endpoints import register_model_endpoint
         from .models import ModelKey, ModelProviderKey, SetupStepEvent
@@ -78,7 +78,7 @@ class CompanyDrawerTests(TestCase):
         managed_row = next(row for row in initial_setup if row['key'] == 'managed_ai')
         self.assertEqual((managed_row['state'], managed_row['level'], managed_row['may'],
                           managed_row['href'], managed_row['external_href']),
-                         ('open', 'recommended', True, '#drawer=settings&tab=models',
+                         ('open', 'optional', True, '#drawer=settings&tab=models',
                           'https://console.dezk.ai/managed-ai/portal/'))
         # Saving only the Dezk Managed AI key puts managed_ai into partial state without marking completed.
         managed_key = ModelKey.objects.create(

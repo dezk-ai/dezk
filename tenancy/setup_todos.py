@@ -47,7 +47,7 @@ class Step:
 CORE_STEPS = (
     Step('model', REQUIRED, 'Add a model', 'Agents cannot answer until the company has a model.',
          'A company administrator', ('tab', 'models')),
-    Step('managed_ai', RECOMMENDED, 'Connect Dezk Managed AI',
+    Step('managed_ai', OPTIONAL, 'Set up Dezk Managed AI',
          'Use one Dezk Managed AI API key for models, voice, and web search.',
          'A company administrator', ('tab', 'models'),
          external_href=DEZK_MANAGED_AI_PORTAL_URL, external_label='Get a key'),

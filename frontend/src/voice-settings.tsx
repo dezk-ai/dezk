@@ -15,13 +15,22 @@ import {
   VOICE_OUTPUT_PROVIDERS, VOICE_PROVIDERS, voiceOutputProviderOf, voiceProviderOf, voiceProviderUrl, voicesForOutputModel,
 } from './voice-templates';
 
-type KeyChoice = {id: string; name: string; provider: 'openai-api' | 'openai'; kind: string};
+type KeyChoice = {id: string; name: string; provider: 'openai-api' | 'openai'; kind: string; managed?: boolean};
 export type VoiceSnapshot = {browser_voices: BrowserVoices; browser_voice_choices: {value: BrowserVoices; label: string; help: string}[];
   dictation: boolean; key: string; base_url: string; model: string; working: boolean; keys: KeyChoice[]; openai_api_base: string;
   provider_urls?: Record<string, string>;
+  managed_ai_tab?: string; managed_ai_tab_label?: string;
   suggested_models: Record<string, string>; provider_voice: boolean; voice_key: string; voice_base_url: string;
   voice_model: string; voice_name: string; voice_working: boolean; voice_choices?: string[];
   suggested_voice_models: Record<string, string>; suggested_voice: string; wake_word?: boolean};
+
+function openManagedSetupTab(manageTab: string) {
+  if (!manageTab) return;
+  const tabButton = document.querySelector<HTMLElement>(`[data-tab="settings-${manageTab}-tab"]`);
+  window.dispatchEvent(new CustomEvent('platform:managed-ai-setup', {detail: {tab: manageTab}}));
+  tabButton?.click();
+  tabButton?.focus();
+}
 
 function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) {
   const [data, setData] = useState(initial), [busy, setBusy] = useState(false), [status, setStatus] = useState({text: '', row: ''});
@@ -46,7 +55,12 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   const providerEndpoint = voiceProviderUrl(provider, data.provider_urls);
   const destination = provider.keyProvider === 'openai-api' ? data.openai_api_base : (providerEndpoint || baseUrl.trim());
   const matchingKeys = data.keys.filter(item => item.provider === provider.keyProvider);
-  const chosen = matchingKeys.find(item => item.id === key);
+  const isManaged = provider.id === 'dezk-managed-ai';
+  const managedKey = isManaged ? matchingKeys.find(item => item.managed === true) : undefined;
+  const chosen = isManaged ? managedKey : matchingKeys.find(item => item.id === key);
+  const effectiveKey = chosen?.id || '';
+  const manageTab = data.managed_ai_tab ?? 'models';
+  const manageTabLabel = data.managed_ai_tab_label ?? 'Manage in Models';
   const saved = data.keys.find(item => item.id === data.key);
   const preset = provider.models.find(item => item.id === model);
 
@@ -54,7 +68,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
     const next = VOICE_PROVIDERS.find(item => item.id === nextId) || VOICE_PROVIDERS[VOICE_PROVIDERS.length - 1];
     if (next.id === providerId) return;
     const managedKey = next.id === 'dezk-managed-ai'
-      ? data.keys.find(item => item.provider === next.keyProvider && item.name === 'Dezk Managed AI')
+      ? data.keys.find(item => item.provider === next.keyProvider && item.managed === true)
       : undefined;
     setProviderId(next.id);
     setKey(managedKey?.id || '');
@@ -116,7 +130,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   }
 
   const dictation = (enabled: boolean) => save(enabled
-    ? {dictation: true, key: key || null, base_url: provider.keyProvider === 'openai' ? destination : '', model: model.trim()}
+    ? {dictation: true, key: effectiveKey || null, base_url: provider.keyProvider === 'openai' ? destination : '', model: model.trim()}
     : {dictation: false, key: data.key || null, base_url: data.base_url, model: data.model},
     enabled ? 'Saved. Members see the microphone the next time they open or reload Dezk.' : 'Saved. Dictation is off.', 'dictation');
   const canEnable = Boolean(chosen && model.trim() && destination);
@@ -147,16 +161,26 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
             <option value="">Other model…</option>
           </select>
         </>}
-        <label htmlFor="voice-key">Key</label>
-        <select id="voice-key" value={chosen ? key : ''} onChange={event => setKey(event.target.value)}>
-          <option value="">Choose a key</option>
-          {matchingKeys.map(item => <option key={item.id} value={item.id}>{item.name} ({item.kind})</option>)}
-        </select>
-        {!matchingKeys.length && data.keys.length > 0 && <p className="muted small" id="voice-no-matching-key">
-          {provider.keyProvider === 'openai-api'
-            ? 'Add an OpenAI API key in Admin › Models › Company keys to use OpenAI dictation.'
-            : 'Add an OpenAI-compatible key (Other service or your own server) in Admin › Models › Company keys for this provider.'}
-        </p>}
+        {isManaged
+          ? <div className="managed-ai-inline-status" id="voice-dictation-managed-status">
+              <p className="muted small">{managedKey
+                ? 'Uses your company’s Dezk Managed AI connection automatically. No separate key selection needed.'
+                : 'Dezk Managed AI is not set up yet.'}</p>
+              {manageTab && <button type="button" className="secondary small" onClick={() => openManagedSetupTab(manageTab)}>
+                {managedKey ? manageTabLabel : 'Set up Dezk Managed AI'}</button>}
+            </div>
+          : <>
+            <label htmlFor="voice-key">Key</label>
+            <select id="voice-key" value={chosen ? key : ''} onChange={event => setKey(event.target.value)}>
+              <option value="">Choose a key</option>
+              {matchingKeys.map(item => <option key={item.id} value={item.id}>{item.name} ({item.kind})</option>)}
+            </select>
+            {!matchingKeys.length && data.keys.length > 0 && <p className="muted small" id="voice-no-matching-key">
+              {provider.keyProvider === 'openai-api'
+                ? 'Add an OpenAI API key in Admin › Models › Company keys to use OpenAI dictation.'
+                : 'Add an OpenAI-compatible key (Other service or your own server) in Admin › Models › Company keys for this provider.'}
+            </p>}
+          </>}
         <details className="model-connection" open={details} onToggle={event => setDetails((event.target as HTMLDetailsElement).open)}>
           <summary>Connection details{preset && !details ? ` · ${model}` : ''}</summary>
           {providerEndpoint && <p className="muted small">To use a different server URL, choose Self-hosted or other OpenAI-compatible server.</p>}
@@ -254,7 +278,12 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
     Boolean(provider.models.length && initialModel && !provider.models.some(item => item.id === initialModel))
   );
   const matchingKeys = data.keys.filter(item => item.provider === provider.keyProvider);
-  const chosen = matchingKeys.find(item => item.id === key);
+  const isManaged = provider.id === 'dezk-managed-ai';
+  const managedKey = isManaged ? matchingKeys.find(item => item.managed === true) : undefined;
+  const chosen = isManaged ? managedKey : matchingKeys.find(item => item.id === key);
+  const effectiveKey = chosen?.id || '';
+  const manageTab = data.managed_ai_tab ?? 'models';
+  const manageTabLabel = data.managed_ai_tab_label ?? 'Manage in Models';
   const destination = provider.keyProvider === 'openai-api' ? data.openai_api_base : (providerEndpoint || baseUrl.trim());
   const availableVoices = voicesForOutputModel(provider, model);
   const needsVoiceInput = availableVoices.length === 0;
@@ -273,7 +302,7 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
     const nextModel = next.models[0]?.id || data.suggested_voice_models[next.keyProvider] || '';
     const nextVoices = voicesForOutputModel(next, nextModel);
     const managedKey = next.id === 'dezk-managed-ai'
-      ? data.keys.find(item => item.provider === next.keyProvider && item.name === 'Dezk Managed AI')
+      ? data.keys.find(item => item.provider === next.keyProvider && item.managed === true)
       : undefined;
     setProviderId(next.id); setKey(managedKey?.id || ''); setBaseUrl('');
     setCustomModel(false);
@@ -291,7 +320,7 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
   }
 
   const companyPayload = (enabled: boolean) => enabled
-    ? {provider_voice: true, voice_key: key || null, voice_base_url: provider.keyProvider === 'openai' ? destination : '',
+    ? {provider_voice: true, voice_key: effectiveKey || null, voice_base_url: provider.keyProvider === 'openai' ? destination : '',
        voice_model: model.trim(), voice_name: resolvedVoice}
     : {provider_voice: false, voice_key: data.voice_key || null, voice_base_url: data.voice_base_url,
        voice_model: data.voice_model, voice_name: data.voice_name};
@@ -372,11 +401,21 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
           <input id="voice-output-base-url" type="url" value={baseUrl} placeholder="https://speech.example.com/v1"
             onChange={event => { setBaseUrl(event.target.value); setKey(''); }}/>
         </>}
-        <label htmlFor="voice-output-key">Voice key</label>
-        <select id="voice-output-key" value={chosen ? key : ''} onChange={event => setKey(event.target.value)}>
-          <option value="">Choose a key</option>
-          {matchingKeys.map(item => <option key={item.id} value={item.id}>{item.name} ({item.kind})</option>)}
-        </select>
+        {isManaged
+          ? <div className="managed-ai-inline-status" id="voice-output-managed-status">
+              <p className="muted small">{managedKey
+                ? 'Uses your company’s Dezk Managed AI connection automatically. No separate key selection needed.'
+                : 'Dezk Managed AI is not set up yet.'}</p>
+              {manageTab && <button type="button" className="secondary small" onClick={() => openManagedSetupTab(manageTab)}>
+                {managedKey ? manageTabLabel : 'Set up Dezk Managed AI'}</button>}
+            </div>
+          : <>
+            <label htmlFor="voice-output-key">Voice key</label>
+            <select id="voice-output-key" value={chosen ? key : ''} onChange={event => setKey(event.target.value)}>
+              <option value="">Choose a key</option>
+              {matchingKeys.map(item => <option key={item.id} value={item.id}>{item.name} ({item.kind})</option>)}
+            </select>
+          </>}
         <label htmlFor="voice-output-model">Speech model</label>
         {provider.models.length > 0
           ? <>

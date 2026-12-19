@@ -180,6 +180,7 @@ def model_setup_snapshot(context):
 def _named_keys(context):
     """ADR 0199: the company's named keys with their current version and the
     models that bind them; never a handle or secret."""
+    from .managed_ai_connect import is_managed_named_key
     from .models import ModelKey, ModelProviderKey
     endpoints = [row['record'] for row in context['model_endpoints']]
     result = []
@@ -191,6 +192,7 @@ def _named_keys(context):
         result.append({
             'id': str(named.pk), 'name': named.name, 'provider': named.provider,
             'provider_label': named.get_provider_display(), 'default': named.default,
+            'managed': is_managed_named_key(named, versions=versions),
             'state': 'active' if current is not None else 'retired',
             'version': None if current is None else current.key_version,
             'key_id': None if current is None else current.key_id,

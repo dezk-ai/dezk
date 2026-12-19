@@ -185,10 +185,12 @@ def snapshot(member):
     """The Voice tab of Admin."""
     from workspaces.model_endpoint import OPENAI_API_BASE
     from workspaces.speech_output import SUGGESTED_MODELS as VOICE_MODELS, SUGGESTED_VOICE, voice_choices_for
-    from .managed_ai_connect import managed_ai_origin
+    from .bootstrap_view import extended
+    from .managed_ai_connect import is_managed_named_key, managed_ai_origin
     row = _row(member.organization_id)
     voice_ep = voice_endpoint(member.organization_id, row)
-    keys = ModelKey.objects.filter(organization_id=member.organization_id, provider__in=KEY_KINDS).order_by('name')
+    keys = (ModelKey.objects.filter(organization_id=member.organization_id, provider__in=KEY_KINDS)
+            .prefetch_related('versions').order_by('name'))
     provider_urls = {}
     if str(getattr(settings, 'DEZK_MANAGED_AI_GATEWAY_URL', '') or '').strip():
         try:
@@ -202,8 +204,13 @@ def snapshot(member):
                'base_url': row.base_url if row else '', 'model': row.model if row else '',
                'working': dictation_endpoint(member.organization_id, row) is not None,
                'keys': [{'id': str(key.pk), 'name': key.name, 'provider': key.provider,
-                         'kind': ModelProviderKey.Provider(key.provider).label} for key in keys],
+                         'kind': ModelProviderKey.Provider(key.provider).label,
+                         'managed': is_managed_named_key(
+                             key, versions=sorted(key.versions.all(), key=lambda r: -r.key_version),
+                         )} for key in keys],
                'openai_api_base': OPENAI_API_BASE, 'suggested_models': dict(SUGGESTED_MODELS),
+               'managed_ai_tab': 'models',
+               'managed_ai_tab_label': 'Manage in Models',
                # ADR 0305 slice 2: the provider voice, off by default.
                'provider_voice': bool(row and row.provider_voice),
                'voice_key': str(row.voice_key_id) if row and row.voice_key_id else '',
@@ -218,7 +225,7 @@ def snapshot(member):
                'wake_word': bool(row.wake_word) if row is not None else True}
     if provider_urls:
         payload['provider_urls'] = provider_urls
-    return payload
+    return extended('voice_settings', payload, {'selected': member})
 
 
 def set_browser_voices(actor, value):

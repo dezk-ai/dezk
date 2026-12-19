@@ -153,7 +153,7 @@ export function useMountControllers({
   useEffect(() => {
     const onSecurityOpenCard = (event: Event) => bufferDeferredEvent('security-open-card', (event as CustomEvent).detail);
     const onModelKeys = () => bufferDeferredEvent('platform:model-keys');
-    const onManagedAiSetup = () => bufferDeferredEvent('platform:managed-ai-setup');
+    const onManagedAiSetup = (event: Event) => bufferDeferredEvent('platform:managed-ai-setup', (event as CustomEvent).detail);
     const onPolicyChanged = () => bufferDeferredEvent('company-policy-changed');
     const onConnectorChanged = () => bufferDeferredEvent('platform:connector-changed');
     const onModelsChanged = () => bufferDeferredEvent('platform:models-changed');

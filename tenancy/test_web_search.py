@@ -346,6 +346,7 @@ class WebSearchTests(_WebSearchFixture, TestCase):
                          {'brave': True, 'tavily': True, 'exa': False, 'perplexity': False, 'parallel': False, 'dezk': False})
         dezk_item = next(item for item in state['providers'] if item['name'] == 'dezk')
         self.assertIn('Dezk Managed AI', dezk_item['notice'])
+        self.assertEqual((dezk_item['managed_key'], dezk_item['manage_tab']), (False, 'models'))
         self.assertIn('console.dezk.ai/managed-ai/portal/', dezk_item['help'])
         dezk_key, _ = web_search.register_key(self.admin, 'dezk_gw_0000000000000000', provider='dezk')
         dezk_row = web_search.save_settings(self.admin, enabled=True, audience='everyone', daily_cap=40, provider='dezk')
