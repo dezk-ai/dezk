@@ -4,7 +4,7 @@ import json
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 
-from control_plane.database_grants import runtime_grants
+from control_plane.database_grants import GrantCheckRefused, runtime_grants
 
 
 class Command(BaseCommand):
@@ -22,6 +22,8 @@ class Command(BaseCommand):
         try:
             report = runtime_grants(connection, **{key: options[key] for key in
                 ('role', 'database', 'database_identity', 'apply', 'operator', 'reason')})
+        except GrantCheckRefused as exc:
+            raise CommandError(f'Runtime database grant check failed: {exc} Keep the application stopped.') from None
         except Exception as exc:
             # Driver messages can contain connection secrets or SQL parameters.
             raise CommandError(f'Runtime database grant check failed ({type(exc).__name__}); keep the application stopped.') from None

@@ -269,6 +269,7 @@ class RuntimeDatabaseGrantTests(TransactionTestCase):
             self.assertEqual(again['missing'], [])
 
     def test_wrong_targets_pending_migrations_and_active_runtime_refuse_without_changes(self):
+        from django.core.management import CommandError, call_command
         from .database_grants import runtime_grants
         from testing.edition_test_support import operator_history
         history = self.enterContext(operator_history())
@@ -283,7 +284,22 @@ class RuntimeDatabaseGrantTests(TransactionTestCase):
         app = self.application()
         with self.assertRaisesMessage(ValueError, 'Stop application sessions'):
             runtime_grants(connection, **self.options, apply=True, operator='grant-operator', reason='Active application.')
+        with self.assertRaises(CommandError) as cmd_err:
+            call_command('runtime_database_grants', '--role', self.role, '--database', self.database,
+                         '--database-identity', str(self.options['database_identity']),
+                         '--apply', '--operator', 'grant-operator', '--reason', 'Active application.')
+        self.assertIn('Stop application sessions', str(cmd_err.exception))
+        self.assertIn('open sessions', str(cmd_err.exception))
+        self.assertNotIn(self.role, str(cmd_err.exception))
+        self.assertNotIn(self.database, str(cmd_err.exception))
         app.close()
+        with patch('tenancy.management.commands.runtime_database_grants.runtime_grants',
+                   side_effect=RuntimeError('host=127.0.0.1 password=secret')):
+            with self.assertRaises(CommandError) as masked_err:
+                call_command('runtime_database_grants', '--role', self.role, '--database', self.database,
+                             '--database-identity', str(self.options['database_identity']))
+        self.assertEqual(str(masked_err.exception),
+                         'Runtime database grant check failed (RuntimeError); keep the application stopped.')
         self.assertEqual(history, [])
 
     def test_a_late_verification_failure_rolls_back_grants(self):
