@@ -95,8 +95,9 @@ jobs:
             for attempt in 1 2; do
               raw="$work/raw.json"
               rc=0
+              schema='{"type":"object","properties":{"verdict":{"type":"string","enum":["approve","block"]},"summary":{"type":"string"},"findings":{"type":"array","maxItems":30,"items":{"type":"object","properties":{"severity":{"type":"string","enum":["blocker","suggestion","nit"]},"file":{"type":"string"},"line":{"type":"integer","minimum":0},"body":{"type":"string"}},"required":["severity","file","line","body"],"additionalProperties":false}}},"required":["verdict","summary","findings"],"additionalProperties":false}'
               claude -p --tools "" --model claude-opus-5-5 --setting-sources "" --strict-mcp-config \
-                --no-session-persistence --output-format json < input.md > "$raw" || rc=$?
+                --no-session-persistence --output-format json --json-schema "$schema" < input.md > "$raw" || rc=$?
               if python3 - "$raw" "$reply" "$attempt" "$rc" <<'PY'
           import json, sys
 
@@ -145,8 +146,18 @@ jobs:
           found = False
           json_objs = 0
           last_reason = 'no_json_object'
+          structured = envelope.get('structured_output') if isinstance(envelope, dict) else None
+          if structured is not None:
+              json_objs += 1
+              err = review_error(structured)
+              if err is None:
+                  found = True
+                  last_reason = 'ok'
+                  text = json.dumps(structured)
+              else:
+                  last_reason = err
           pos = 0
-          while (idx := text.find('{', pos)) != -1:
+          while not found and (idx := text.find('{', pos)) != -1:
               try:
                   obj, end = decoder.raw_decode(text, idx)
               except ValueError:
