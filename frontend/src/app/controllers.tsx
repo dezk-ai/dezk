@@ -156,11 +156,15 @@ export function useMountControllers({
     const onManagedAiSetup = () => bufferDeferredEvent('platform:managed-ai-setup');
     const onPolicyChanged = () => bufferDeferredEvent('company-policy-changed');
     const onConnectorChanged = () => bufferDeferredEvent('platform:connector-changed');
+    const onModelsChanged = () => bufferDeferredEvent('platform:models-changed');
+    const onVoiceChanged = () => bufferDeferredEvent('platform:voice-changed');
     window.addEventListener('security-open-card', onSecurityOpenCard);
     window.addEventListener('platform:model-keys', onModelKeys);
     window.addEventListener('platform:managed-ai-setup', onManagedAiSetup);
     window.addEventListener('company-policy-changed', onPolicyChanged);
     window.addEventListener('platform:connector-changed', onConnectorChanged);
+    window.addEventListener('platform:models-changed', onModelsChanged);
+    window.addEventListener('platform:voice-changed', onVoiceChanged);
     const onSignedOut = () => {
       if (clearedRef.current) return;
       clearedRef.current = true;
@@ -176,6 +180,8 @@ export function useMountControllers({
       window.removeEventListener('platform:managed-ai-setup', onManagedAiSetup);
       window.removeEventListener('company-policy-changed', onPolicyChanged);
       window.removeEventListener('platform:connector-changed', onConnectorChanged);
+      window.removeEventListener('platform:models-changed', onModelsChanged);
+      window.removeEventListener('platform:voice-changed', onVoiceChanged);
       window.removeEventListener('platform-signed-out', onSignedOut);
     };
   }, []);
