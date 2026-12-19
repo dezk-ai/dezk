@@ -529,7 +529,7 @@ class NotesInLaterTurnsTests(ModelBrokerV2Fixture):
         first = await self.turn('what is the best day of the week?', 'I do not know.')
         self.assertNotIn('fridays are the best day', first)
         self.remember('fridays are the best day')
-        # #363: the plan that an earlier turn kept is in the next turn's runtime notice, the last message.
+        # dezk-ai/dezk#363: the plan that an earlier turn kept is in the next turn's runtime notice, the last message.
         self.plan = [{'id': 'a', 'content': 'Ask about the weekend', 'status': 'pending'}]
         second = await self.turn('what is the best day?', 'Friday.')
         self.assertIn('fridays are the best day', second)

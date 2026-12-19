@@ -438,7 +438,7 @@ class HistoryAndSearchMixin:
         return {'stored': True}
 
     def plan(self, subject, conversation, bot, *, now=None):
-        """#363: the conversation's kept plan for ``bot``, or None. A plan of another agent, one older than
+        """dezk-ai/dezk#363: the conversation's kept plan for ``bot``, or None. A plan of another agent, one older than
         ``KEPT_SECONDS``, or one without an open item is not given."""
         from ..kept_plan import KEPT_SECONDS, has_open, plan_checked
         identifier(subject)
@@ -462,7 +462,7 @@ class HistoryAndSearchMixin:
         return items
 
     def store_plan(self, subject, conversation, message, bot, items, *, now=None):
-        """#363: keep the plan of the turn ``message`` for the next turn of its conversation, in place of the
+        """dezk-ai/dezk#363: keep the plan of the turn ``message`` for the next turn of its conversation, in place of the
         kept one. A plan without an open item, or an empty one, only removes the kept plan.
         The turn must be a current turn of this conversation; the caller checks that the conversation and the
         agent are the run's own."""

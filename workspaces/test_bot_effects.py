@@ -4283,7 +4283,7 @@ class SeveralBotsTests(ContentServiceFixture, TestCase):
         conversation = self.user('create')
         model, grant, _ = self.stored_turn(conversation, 'Who am I?',
                                            [[('call', 'connector.gitlab'), ('text', 'You are alice.')]])
-        # #363: the run keeps its turn's open plan for the next turn of its own conversation, before its finish.
+        # dezk-ai/dezk#363: the run keeps its turn's open plan for the next turn of its own conversation, before its finish.
         plan = [{'id': 'a', 'content': 'Check the report', 'status': 'pending'}]
         self.assertTrue(model.plan_write(grant, plan))
         model.finish(grant, 'completed')

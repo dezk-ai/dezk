@@ -633,7 +633,7 @@ class TurnContextMixin:
             # puts it in the runtime block, so the cached history does not change.
             **({'earlier_tools': note} if turn.get('origin') != 'room' and (
                 note := be.earlier_tools_note(store, owner, conversation, history[:position], transcripts.of)) else {}),
-            # #363: the open plan that an earlier turn of this conversation kept for this agent. Not in `prefix`:
+            # dezk-ai/dezk#363: the open plan that an earlier turn of this conversation kept for this agent. Not in `prefix`:
             # the broker puts it in the runtime block and starts the turn's todo_list with it.
             **({'plan': plan} if turn.get('origin') != 'room' and (
                 plan := store.plan(owner['subject'], conversation, bot['bot'])) else {}),

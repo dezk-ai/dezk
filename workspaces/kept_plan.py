@@ -1,4 +1,4 @@
-"""A conversation's open plan, kept from one turn to the next (#363).
+"""A conversation's open plan, kept from one turn to the next (dezk-ai/dezk#363).
 
 When a turn ends with open items in its ``todo_list``, the host keeps the list as a content record of the
 conversation, encrypted under the owner's key. The next turn of the same conversation and agent starts with it.
