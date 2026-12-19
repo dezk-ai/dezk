@@ -140,9 +140,11 @@ def model_setup_snapshot(context):
     # docs/editions.md: an extension adds the entries of its own model features to each registered model
     # (tenancy.bootstrap_view.extended); the open edition has none.
     from .bootstrap_view import extended
-    endpoints = extended('model_setup', {'endpoints': endpoints},
-                         {'records': [row['record'] for row in context['model_endpoints']],
-                          'endpoints': endpoints})['endpoints']
+    setup_extra = extended('model_setup', {'endpoints': endpoints},
+                           {'records': [row['record'] for row in context['model_endpoints']],
+                            'endpoints': endpoints})
+    endpoints = setup_extra['endpoints']
+    provider_urls = setup_extra.get('provider_urls')
     credentials = {}
     records = {'anthropic': context['model_key'], 'openai': context['openai_model_key'],
                'openai-api': context['openai_api_model_key'],
@@ -166,7 +168,8 @@ def model_setup_snapshot(context):
                                     'rebind': reverse('model-key-rebind'), 'rename': reverse('model-key-rename'),
                                     'default': reverse('model-key-default'), 'delete': reverse('model-key-delete')},
                 discover_action=reverse('model-endpoint-discover'),
-                tests_offered=context['model_tests_offered'])
+                tests_offered=context['model_tests_offered'],
+                **({'provider_urls': provider_urls} if isinstance(provider_urls, dict) and provider_urls else {}))
 
 
 def _named_keys(context):

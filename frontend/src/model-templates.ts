@@ -197,7 +197,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
 ];
 
 /** The provider an existing model matches, for an edit; `own` when none does. */
-export function providerOf(kind: string, url: string): string {
+export function providerOf(kind: string, url: string, overrides?: Record<string, string>): string {
   if (kind === 'anthropic') return 'anthropic';
   if (kind === 'bedrock') return 'bedrock-converse';
   if (kind === 'ollama' || kind === 'llama-server') return 'own';
@@ -206,6 +206,18 @@ export function providerOf(kind: string, url: string): string {
   const host = parsed.hostname.toLowerCase();
   if ((host.startsWith('bedrock-mantle.') && host.endsWith('.api.aws'))
       || (host.startsWith('bedrock') && host.endsWith('.amazonaws.com'))) return 'bedrock';
+  if (overrides) {
+    for (const [id, overrideUrl] of Object.entries(overrides)) {
+      if (!overrideUrl) continue;
+      try {
+        const parsedOverride = new URL(overrideUrl);
+        if (parsedOverride.hostname.toLowerCase() === host
+            && (!parsedOverride.port || parsedOverride.port === parsed.port)) {
+          return id;
+        }
+      } catch { /* ignore invalid override URL */ }
+    }
+  }
   const found = MODEL_PROVIDERS.find(item => item.url && new URL(item.url).hostname === host);
   return found ? found.id : 'own';
 }
