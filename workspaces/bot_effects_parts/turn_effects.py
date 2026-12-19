@@ -452,7 +452,7 @@ class TurnEffectsMixin:
                 return (tenant == owner['tenant'] and subject == owner['subject'] and target == conversation
                         and ((item is None and operation in ('summary', 'history'))
                              or (operation == 'append' and item == message)))
-            # #363: the run keeps the plan of its own conversation only.
+            # dezk-ai/dezk#363: the run keeps the plan of its own conversation only.
             if action == 'agent.plan':
                 return (tenant == owner['tenant'] and subject == owner['subject'] and target == conversation
                         and item is None and operation == 'plan')
@@ -649,7 +649,7 @@ class TurnEffectsMixin:
             owner['subject'], [(item['scope'], item['bot'], item['text']) for item in notes])}
 
     def _effect_agent_plan(self, action, request, grant, bot, opts, store, current):
-        # #363: the grant names the owner, the conversation, the turn and the agent; the request names only the plan.
+        # dezk-ai/dezk#363: the grant names the owner, the conversation, the turn and the agent; the request names only the plan.
         be = _be()
         if type(request['todos']) is not list:
             raise be.ProviderDenied('Invalid plan.')

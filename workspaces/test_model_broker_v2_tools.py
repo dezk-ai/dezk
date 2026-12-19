@@ -1425,7 +1425,7 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         self.assertEqual(json.loads(planner.todo_call({'arguments': plan}))['revision'], 1)
         self.assertEqual(json.loads(planner.todo_call({'arguments': {}}))['todos'], plan['todos'])
         self.assertIn('error', json.loads(planner.todo_call({'arguments': {'todos': 'none'}})))
-        # #363: a kept plan starts the turn's list. Only a plan that the turn changed is kept again, and a
+        # dezk-ai/dezk#363: a kept plan starts the turn's list. Only a plan that the turn changed is kept again, and a
         # delegated child or a room turn keeps none.
         kept, writes = [{'id': 'b', 'content': 'Send', 'status': 'pending'}], []
         carrier = self.broker(BatchTransport([]))

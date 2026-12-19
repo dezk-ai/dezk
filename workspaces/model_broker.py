@@ -267,7 +267,7 @@ from .model_ledger import (
     AFTER_ANSWER_PERCENT as AFTER_ANSWER_PERCENT,
     _CallLedger as _CallLedger,
 )
-from .kept_plan import plan_note as plan_note  # #363
+from .kept_plan import plan_note as plan_note  # dezk-ai/dezk#363
 from .model_broker_parts.assistant_and_preload import AssistantAndPreloadMixin as _AssistantAndPreloadMixin
 from .model_broker_parts.policy_and_observations import PolicyAndObservationsMixin as _PolicyAndObservationsMixin
 from .model_broker_parts.tool_execution import ToolExecutionMixin as _ToolExecutionMixin
@@ -372,7 +372,7 @@ class ModelBroker(
     _note_tool = None
     _room_notes = None
     _host_todo = None
-    _kept_plan = None  # #363
+    _kept_plan = None  # dezk-ai/dezk#363
     _plan_revision = 0
     # ADR 0243 section 5: this turn's notes are on the host.
     host_notes = False

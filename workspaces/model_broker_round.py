@@ -508,7 +508,7 @@ class _RespondV2Round:
         if self.context.get('earlier_tools'):
             notice = self.context['earlier_tools'] + '\n\n' + notice if notice else self.context['earlier_tools']
         if self.context.get('plan') and broker._host_todo is None:
-            # #363: the kept plan, until the turn's first todo_list call reads or changes it.
+            # dezk-ai/dezk#363: the kept plan, until the turn's first todo_list call reads or changes it.
             kept = mb.plan_note(self.context['plan'])
             notice = kept + '\n\n' + notice if notice else kept
         if suggestions := broker._skill_suggestions():
@@ -1553,7 +1553,7 @@ class _RespondV2Round:
         broker = self.broker
         if recorded in ('tool_results_required', 'continuation_required'):
             return
-        broker.keep_plan(self.grant)  # #363: before the finish, so the next turn reads it.
+        broker.keep_plan(self.grant)  # dezk-ai/dezk#363: before the finish, so the next turn reads it.
         corrected = (broker.ledger.last_continuation(self.grant, self.round_number)
                      if recorded in ('completed', 'failed') and not self.held_turn else None)
         working = {} if self.held_turn else broker._working(self.prior, self.answer_sequence)

@@ -405,7 +405,7 @@ class AssistantAndPreloadMixin:
                 self._context_texts[name] = value[name] or None
 
     def todo_call(self, call):
-        """ADR 0243: the turn's plan, on the host, with Hermes's bounds. #363: it starts with the open plan that an
+        """ADR 0243: the turn's plan, on the host, with Hermes's bounds. dezk-ai/dezk#363: it starts with the open plan that an
         earlier turn of the conversation kept, and :meth:`keep_plan` keeps it for the next turn."""
         mb = _mb()
         from guest.hermes.planning import bounded_todo
@@ -417,7 +417,7 @@ class AssistantAndPreloadMixin:
         return bounded_todo(call['arguments'], store=self._host_todo)
 
     def keep_plan(self, grant):
-        """#363: at the end of a turn that changed its plan, keep the plan for the next turn of the conversation,
+        """dezk-ai/dezk#363: at the end of a turn that changed its plan, keep the plan for the next turn of the conversation,
         or remove the kept plan when no item is open. A turn that did not change it leaves the kept plan as it is.
         A delegated child and a room turn keep nothing. A refused write leaves the turn's outcome as it is."""
         mb = _mb()
@@ -616,7 +616,7 @@ class AssistantAndPreloadMixin:
         self.round_limit = self.turn_round_limit(grant)
         context = self.agent_context(grant)
         self.check(channel, grant)
-        # #363: each turn starts its own plan, from the plan that an earlier turn of the conversation kept.
+        # dezk-ai/dezk#363: each turn starts its own plan, from the plan that an earlier turn of the conversation kept.
         self._host_todo, self._kept_plan, self._plan_revision = None, context.get('plan'), 0
         self.resume_plan = self._resume_plan(grant, context, resumed) if later else None
         try:

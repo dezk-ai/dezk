@@ -663,7 +663,7 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
     def test_a_chosen_title_and_a_kept_plan_expire_with_the_turns_of_their_conversation(self):
         old = self.completed_tool_turn(1)
         self.store.rename(self.subject, self.conversation, 'Reference notes')
-        # #363: a turn keeps its open plan for the next turn of its conversation and agent, for seven days.
+        # dezk-ai/dezk#363: a turn keeps its open plan for the next turn of its conversation and agent, for seven days.
         from .kept_plan import KEPT_SECONDS
         bot, other_bot = str(uuid4()), str(uuid4())
         plan = [{'id': 'a', 'content': 'Read the report', 'status': 'completed'},

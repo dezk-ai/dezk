@@ -60,7 +60,7 @@ def _steering_checked(value):
 
 
 def _plan_checked(value):
-    """#363: a kept plan in the tool's bounds, with at least one open item."""
+    """dezk-ai/dezk#363: a kept plan in the tool's bounds, with at least one open item."""
     from .kept_plan import has_open, plan_checked
     try:
         return plan_checked(value) == value and has_open(value)
@@ -254,7 +254,7 @@ class ModelSession:
                                                  or not 0 < len(value['earlier_tools']) <= 4096)
                 # The condensed tool results of the unfinished turn before, as call and result pairs.
                 or 'carried' in value and not _carried_checked(value['carried'])
-                # #363: the kept plan of an earlier turn, which has an open item.
+                # dezk-ai/dezk#363: the kept plan of an earlier turn, which has an open item.
                 or 'plan' in value and not _plan_checked(value['plan'])
                 # Present only when the company turned public hub install on.
                 # ADR 0290: the earlier turns in the history, by message, and whether a summary starts it.
@@ -368,7 +368,7 @@ class ModelSession:
             raise ProviderDenied('Conversation summary acknowledgment conflicts.')
 
     def plan_write(self, grant, todos):
-        """#363: keep the turn's plan for the next turn of its conversation, or remove the kept plan.
+        """dezk-ai/dezk#363: keep the turn's plan for the next turn of its conversation, or remove the kept plan.
         Return whether a plan is kept."""
         result = self.content(grant, 'agent.plan', schema=1, todos=todos)
         if result not in ({'kept': True}, {'kept': False}):
