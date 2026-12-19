@@ -48,7 +48,7 @@ CONTENT_BUILD_IMAGE = 'ubuntu@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d
 PGDG_KEY_FINGERPRINT = 'B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8'
 BUILDER_IMAGE_REPOSITORY = 'dezk-release-builder'
 BUILDER_SCHEMA = 1
-# Bump this date to rebuild cached builder images with refreshed OS/libpq apt packages.
+# Bump this date to rebuild cached builder images with refreshed OS/libpq apt packages and security updates.
 BUILDER_IMAGE_REFRESH = '2026-12-19'
 BUILDER_APT_PACKAGES = ('ca-certificates', 'curl', 'gnupg', 'gcc', 'libc6-dev', 'binutils')
 BUILDER_PGDG_PACKAGES = ('libpq-dev',)
@@ -940,7 +940,8 @@ def builder_image_spec(source, *, require_content_build=True, extra_wheels=()):
             'COPY content_build_requirements.txt /opt/dezk-release-builder/content_build_requirements.txt')
         download_steps.append(
             'python3 -m pip download -q --retries 5 --require-hashes --only-binary=:all: '
-            '--python-version 3.14 --platform manylinux_2_28_x86_64 --platform any '
+            '--implementation cp --python-version 3.14 --abi cp314t --abi abi3 --abi none '
+            '--platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 --platform linux_x86_64 --platform any '
             f'-d {BUILDER_CONTENT_BUILD_WHEELS} -r /opt/dezk-release-builder/content_build_requirements.txt')
     need_pip = bool(download_steps)
     apt_packages = ' '.join((*BUILDER_APT_PACKAGES, *(('python3-pip',) if need_pip else ())))
@@ -1011,7 +1012,7 @@ def ensure_builder_image(source, runner=subprocess.run, *, require_content_build
                 (context_path / name).write_text(text)
         if content_build_requirements is not None:
             (context_path / 'content_build_requirements.txt').write_text(content_build_requirements)
-        runner(['docker', 'build', *build_args, '-t', image, str(context_path)], check=True)
+        runner(['docker', 'build', '-t', image, *build_args, str(context_path)], check=True)
     return image
 
 

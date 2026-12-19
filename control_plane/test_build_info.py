@@ -86,8 +86,9 @@ class BuildInfoTests(unittest.TestCase):
 
         wheels_out = self.root / 'wheels'
         wheels_out.mkdir()
-        bundle.build_content_wheels('/opt/py-ft', builder_src, wheels_out, runner=fake_runner)
-        bundle.build_content_wheels('/opt/py-ft', builder_src, wheels_out, runner=fake_runner)
+        with mock.patch.dict(os.environ, {'DEZK_APT_MIRROR': ''}):
+            bundle.build_content_wheels('/opt/py-ft', builder_src, wheels_out, runner=fake_runner)
+            bundle.build_content_wheels('/opt/py-ft', builder_src, wheels_out, runner=fake_runner)
         self.assertEqual([c[:3] for c in commands], [
             ['docker', 'image', 'inspect'],
             ['docker', 'build', '-t'],
