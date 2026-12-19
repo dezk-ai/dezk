@@ -1287,8 +1287,8 @@ class RegistryTestActionTests(TestCase):
         self.assertEqual(custody.requests[-1]['reason'], 'speech.speak')
         # ElevenLabs and Deepgram TTS dialects + curated voice choice/label helpers + frontend catalog parity.
         from .speech_output import (DEEPGRAM_API_BASE, DEEPGRAM_AURA1_VOICES, DEEPGRAM_AURA2_VOICES,
-                                    ELEVENLABS_API_BASE, ELEVENLABS_VOICES, OPENAI_LEGACY_VOICES,
-                                    OPENAI_MINI_TTS_VOICES, preview_text, voice_choices_for)
+                                    DEZK_MANAGED_AI_BASE, ELEVENLABS_API_BASE, ELEVENLABS_VOICES,
+                                    OPENAI_LEGACY_VOICES, OPENAI_MINI_TTS_VOICES, preview_text, voice_choices_for)
         templates_src = (Path(__file__).resolve().parents[1] / 'frontend/src/voice-templates.ts').read_text(encoding='utf-8')
         ts_str = r'''(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")'''
 
@@ -1365,8 +1365,12 @@ class RegistryTestActionTests(TestCase):
                                 ('DEEPGRAM_AURA1_VOICES', DEEPGRAM_AURA1_VOICES)):
             self.assertEqual(py_voices, _ts_pairs(name), name)
         ts_urls = {ast.literal_eval(m.group(1)) for m in re.finditer(rf'\burl\s*:\s*({ts_str})', templates_src)}
-        for base in (ELEVENLABS_API_BASE, DEEPGRAM_API_BASE):
+        for base in (DEZK_MANAGED_AI_BASE, ELEVENLABS_API_BASE, DEEPGRAM_API_BASE):
             self.assertIn(base, ts_urls)
+        self.assertEqual(voice_choices_for('openai', 'gpt-4o-mini-tts', base_url=DEZK_MANAGED_AI_BASE),
+                         list(OPENAI_MINI_TTS_VOICES))
+        self.assertEqual(voice_choices_for('openai', 'tts-1', base_url=DEZK_MANAGED_AI_BASE),
+                         list(OPENAI_LEGACY_VOICES))
         self.assertIn('EXAVITQu4vr4xnSDxMaL', voice_choices_for('openai', 'eleven_flash_v2_5', base_url=ELEVENLABS_API_BASE))
         self.assertIn('aura-2-thalia-en', voice_choices_for('openai', 'aura-2', base_url=DEEPGRAM_API_BASE))
         self.assertIn('aura-asteria-en', voice_choices_for('openai', 'aura-1', base_url=DEEPGRAM_API_BASE))

@@ -34,7 +34,7 @@ PROVIDER_LABELS = dict(WebSearchSetting.Provider.choices)
 MIN_KEY_BYTES, MAX_KEY_BYTES = 8, 512
 # The Brave sentence stays byte-for-byte with the 2026-10-24 card.
 NOTICE_NAMES = {'brave': 'Brave', 'tavily': 'Tavily', 'exa': 'Exa', 'perplexity': 'Perplexity',
-                'parallel': 'Parallel'}
+                'parallel': 'Parallel', 'dezk': 'Dezk Managed AI'}
 KEYLESS = frozenset({WebSearchSetting.Provider.SEARXNG})
 SETUP = {
     'brave': 'Create a Brave Search API key in the Brave Search API dashboard. Paste that key here.',
@@ -46,6 +46,8 @@ SETUP = {
                    'Agents get search results only.'),
     'parallel': ('Create a Parallel API key at https://platform.parallel.ai. Paste that key here. '
                  'Keyless Parallel access is not used.'),
+    'dezk': ('Use your Dezk Managed AI API key (get one at https://console.dezk.ai/managed-ai/portal/). '
+             'Paste that key here, or connect once in Admin › Models.'),
     'searxng': 'Your operator runs this SearXNG instance for the install. It needs no key.',
 }
 SEARXNG_UNAVAILABLE = 'This install has no SearXNG instance. An operator sets one for the install.'

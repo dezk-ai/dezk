@@ -3,7 +3,7 @@ name: dezk-help-admin
 description: Setup and administration for Dezk, covering agent model rules, computer sizes, company models, the Admin assistant and skills. Use for setup and admin questions. For everyday member tasks, use dezk-help.
 license: MIT
 metadata:
-  version: "1.7.10"
+  version: "1.7.11"
   author: Dezk
   dezk:
     edition: open
@@ -69,20 +69,21 @@ Resetting erases files and browser state; the account, agents, and connections s
 ## Register and test company models
 
 Admins with Manage models and provider keys use Admin → Models.
-Add a model: pick a provider and template or Other model, then check connection details, token limits, and Authentication.
+Connect Dezk Managed AI: paste a `dezk_gw_` key from the portal link, check Models, Voice, or Web search, and select Connect Dezk Managed AI (sets default if unset).
+Add a model: pick a provider, template or Other model, and check endpoint, limits, and Authentication.
 Anthropic uses https://api.anthropic.com only; other OpenAI servers use OpenAI-compatible.
-AWS Bedrock (IAM / Access Key) uses a regional endpoint like https://bedrock-runtime.us-east-1.amazonaws.com and an AWS Bedrock key (Access Key ID, Secret Access Key, optional Session Token, Role ARN, and External ID).
+AWS Bedrock uses a regional URL like https://bedrock-runtime.us-east-1.amazonaws.com and an AWS key (Access Key ID, Secret Access Key, optional Session Token, Role ARN, External ID).
 Dezk suggests max response for known models; match limits to your provider.
-Only the person who entered an OpenAI-compatible key can bind it to a new server; others add a new key.
+Only the creator of an OpenAI-compatible key can bind it to a new server; others add a new key.
 Enter secrets only in key fields, never in chat.
-Saving an enabled model runs Test connection (discovery and auth) first; failures save nothing.
+Saving an enabled model runs Test connection first; failures save nothing.
 Open a model box to run Test connection or Test model (short prompt).
-New models auto-tune (opt-out); Tune settings or Tune untuned (max $1.00) tunes new or stale models.
+New models auto-tune (opt-out); Tune settings or Tune untuned (max $1.00) tunes stale ones.
 Checks may use credits and do not prove full capacity or quality.
 A local key-load failure does not mean the provider rejected the key.
 
-Adding a model does not change the company default or group choices.
-Use Save company default or Set as company default; agents use it on the next turn.
+Other new models do not change company default or group choices.
+Save company default or Set as company default applies on the next turn.
 People → Groups sets each group's allowed models and default.
 Confirm the saved result before saying a change succeeded.
 

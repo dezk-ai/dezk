@@ -521,6 +521,7 @@ class WebSearchSetting(models.Model):
         EXA = "exa", "Exa"
         PERPLEXITY = "perplexity", "Perplexity"
         PARALLEL = "parallel", "Parallel"
+        DEZK = "dezk", "Dezk Managed AI"
         # The install's operator instance; it has no key, so no WebSearchKey row names it.
         SEARXNG = "searxng", "SearXNG"
 

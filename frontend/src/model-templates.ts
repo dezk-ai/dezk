@@ -85,7 +85,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
       {id: 'deepseek/deepseek-v4-pro', label: 'OpenRouter: DeepSeek V4 Pro', context: 1_048_576},
     ]},
   {id: 'dezk-managed-ai', label: 'Dezk Managed AI', kind: 'openai', url: 'https://models.dezk.ai/v1',
-    help: 'Dezk Managed AI OpenAI-compatible endpoint. Use a Dezk Managed AI API key and pick a model from the list or load models from the server.',
+    help: 'Dezk Managed AI OpenAI-compatible endpoint. Get an API key at https://console.dezk.ai/managed-ai/portal/ and pick a model from the list or load models from the server.',
     models: [
       {id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5', context: 200_000, output: 64_000},
       {id: 'anthropic/claude-opus-5.5', label: 'Claude Opus 5.5', context: 200_000, output: 64_000},

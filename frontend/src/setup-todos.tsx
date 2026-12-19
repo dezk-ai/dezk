@@ -5,7 +5,8 @@ import {useState, useSyncExternalStore} from 'react';
 import {pageCsrf as csrf} from './client';
 
 export type SetupStep = {key: string; level: 'required' | 'recommended' | 'optional'; title: string; why: string;
-  state: 'open' | 'partial' | 'done' | 'dismissed'; detail: string; review: boolean; may: boolean; href: string; who: string; security: boolean};
+  state: 'open' | 'partial' | 'done' | 'dismissed'; detail: string; review: boolean; may: boolean; href: string; who: string; security: boolean;
+  external_href?: string; external_label?: string};
 type Setup = {steps: SetupStep[]; open: number; done: number; total: number};
 
 const API = '/company/setup/api/';
@@ -67,6 +68,8 @@ function Row({step, open, busy, run}: {step: SetupStep; open: Open; busy: boolea
       {step.state === 'dismissed'
         ? <button type="button" className="quiet small-button" disabled={busy} onClick={() => run(step, 'restore')}>Show again</button>
         : <>
+          {step.external_href && <a className="setup-go setup-external" href={step.external_href} target="_blank" rel="noopener noreferrer">
+            {step.external_label || 'Open portal'} ↗</a>}
           <a className="setup-go" href={step.href} onClick={event => open(event, step)}>
             {step.review ? 'Review' : step.state === 'partial' ? 'Continue' : 'Set up'} →</a>
           {step.review && <button type="button" className="secondary small-button" disabled={busy} onClick={() => run(step, 'confirm')}>Keep current settings</button>}

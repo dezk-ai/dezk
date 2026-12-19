@@ -66,11 +66,15 @@ function TabLink({tab, children, label}: {tab: string; children: string; label: 
 /** Follow a setup step's link inside the Admin drawer; the link is the fallback. */
 function openStep(event: React.MouseEvent<HTMLAnchorElement>, step: SetupStep) {
   if (step.security) { openSecurity(event); return; }
-  const button = document.querySelector<HTMLElement>(`[data-tab="settings-${new URLSearchParams(step.href.slice(1)).get('tab')}-tab"]`);
+  const tab = new URLSearchParams(step.href.slice(1)).get('tab');
+  const button = document.querySelector<HTMLElement>(`[data-tab="settings-${tab}-tab"]`);
   if (!button) return;
   event.preventDefault();
   button.click();
   button.focus();
+  if (step.key === 'managed_ai' && tab === 'models') {
+    window.dispatchEvent(new CustomEvent('platform:managed-ai-setup'));
+  }
 }
 function Card({id, title, action, children}: {id: string; title: string; action?: ReactNode; children: ReactNode}) {
   return <section className="overview-card" id={`overview-card-${id}`} aria-labelledby={`overview-card-${id}-title`}>

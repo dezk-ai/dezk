@@ -67,7 +67,48 @@ class CompanyDrawerTests(TestCase):
         self.assertEqual(snapshot['network'], {'saved_at': ''})
         self.assertEqual(snapshot['connectors'], [])
         self.assertNotIn('assistant_keys', snapshot)
+        # Setup to-do list includes Connect Dezk Managed AI right after model, with external portal link.
+        import json as _json
         from .model_endpoints import register_model_endpoint
+        from .models import ModelKey, ModelProviderKey, SetupStepEvent
+        setup_url = reverse('setup-todos-api')
+        initial_setup = self.client.get(setup_url).json()['steps']
+        initial_keys = [row['key'] for row in initial_setup]
+        self.assertEqual(initial_keys[initial_keys.index('model') + 1], 'managed_ai')
+        managed_row = next(row for row in initial_setup if row['key'] == 'managed_ai')
+        self.assertEqual((managed_row['state'], managed_row['level'], managed_row['may'],
+                          managed_row['href'], managed_row['external_href']),
+                         ('open', 'recommended', True, '#drawer=settings&tab=models',
+                          'https://console.dezk.ai/managed-ai/portal/'))
+        # Saving only the Dezk Managed AI key puts managed_ai into partial state without marking completed.
+        managed_key = ModelKey.objects.create(
+            organization=self.company, provider=ModelProviderKey.Provider.OPENAI, name='Dezk Managed AI',
+            created_by=self.admin,
+        )
+        ModelProviderKey.objects.create(
+            organization=self.company, provider=ModelProviderKey.Provider.OPENAI, named_key=managed_key,
+            provider_workspace='Dezk Managed AI', key_id='dezk_gw_partial', key_version=1,
+            registered_by=self.admin, state=ModelProviderKey.State.ACTIVE,
+        )
+        partial_row = next(row for row in self.client.get(setup_url).json()['steps'] if row['key'] == 'managed_ai')
+        self.assertEqual(partial_row['state'], 'partial')
+        self.assertIn('Models', partial_row['detail'])
+        self.assertEqual(self.client.post(setup_url, _json.dumps({'step': 'managed_ai', 'action': 'dismiss'}),
+                                          content_type='application/json').status_code, 200)
+        self.assertEqual(next(row for row in self.client.get(setup_url).json()['steps']
+                              if row['key'] == 'managed_ai')['state'], 'dismissed')
+        self.assertEqual(self.client.post(setup_url, _json.dumps({'step': 'managed_ai', 'action': 'restore'}),
+                                          content_type='application/json').status_code, 200)
+        register_model_endpoint(
+            self.admin, label='dezk-managed-ai', kind='openai', base_url='https://models.dezk.ai',
+            model='anthropic/claude-sonnet-5.5', context_tokens=200000, max_output_tokens=8192,
+            use_key=True, model_key=str(managed_key.pk), display_name='Dezk Managed AI',
+        )
+        done_row = next(row for row in self.client.get(setup_url).json()['steps'] if row['key'] == 'managed_ai')
+        self.assertEqual(done_row['state'], 'done')
+        self.assertTrue(SetupStepEvent.objects.filter(
+            organization=self.company, step='managed_ai', action='completed',
+        ).exists())
         endpoint = register_model_endpoint(self.admin, label='vllm', kind='openai', base_url='https://vllm.example.test',
                                            model='qwen3.8-flash-next', context_tokens=131072, max_output_tokens=4096,
                                            display_name='Qwen Flash')
@@ -90,6 +131,9 @@ class CompanyDrawerTests(TestCase):
         self.assertEqual(company['role'], 'Network administrator')
         self.assertIsNone(company['people'])
         self.assertNotIn('models', home['shell']['company_tabs'])
+        net_managed = next(row for row in self.client.get(setup_url).json()['steps'] if row['key'] == 'managed_ai')
+        self.assertEqual((net_managed['may'], net_managed['href'], net_managed['external_href']),
+                         (False, '', ''))
 
 
     def test_the_network_tab_lists_policy_teams_and_people_lists_memberships(self):

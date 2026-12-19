@@ -102,6 +102,8 @@ PROVIDERS = {
     'perplexity': Provider('perplexity', 'https://api.perplexity.ai', 'Authorization'),
     # Parallel search and page reads over its v1 HTTP API.
     'parallel': Provider('parallel', 'https://api.parallel.ai', 'x-api-key'),
+    # Dezk Managed AI search at models.dezk.ai /v1/search, search only.
+    'dezk': Provider('dezk', 'https://models.dezk.ai', 'Authorization'),
     'searxng': Provider('searxng', None, None),
 }
 # ADR 0259: the providers whose transport reads pages for `web_extract`.

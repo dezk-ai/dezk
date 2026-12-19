@@ -94,6 +94,7 @@ class _WebSearchFixture(WebSearchCapFixture):
             custody=resolve,
             cap=cap, transports={'brave': self.key_transport,
                 'tavily': FakeSearchTransport(provider='tavily'),
+                'dezk': FakeSearchTransport(provider='dezk'),
                 'searxng': FakeSearchTransport(provider='searxng')}, allowed_uid=100, test_uid=200,
             test_entry=web_search.key_test_entry)
         self.test_requests = []
@@ -340,9 +341,17 @@ class WebSearchTests(_WebSearchFixture, TestCase):
         state = web_search.page_state(self.admin)
         self.assertEqual(state['notice'], 'Web search sends each query to Tavily. ' + text('search.kept'))
         self.assertIn('app.tavily.com', state['help'])
-        self.assertEqual([item['name'] for item in state['providers']], ['brave', 'tavily', 'exa', 'perplexity', 'parallel'])
+        self.assertEqual([item['name'] for item in state['providers']], ['brave', 'tavily', 'exa', 'perplexity', 'parallel', 'dezk'])
         self.assertEqual({item['name']: item['has_key'] for item in state['providers']},
-                         {'brave': True, 'tavily': True, 'exa': False, 'perplexity': False, 'parallel': False})
+                         {'brave': True, 'tavily': True, 'exa': False, 'perplexity': False, 'parallel': False, 'dezk': False})
+        dezk_item = next(item for item in state['providers'] if item['name'] == 'dezk')
+        self.assertIn('Dezk Managed AI', dezk_item['notice'])
+        self.assertIn('console.dezk.ai/managed-ai/portal/', dezk_item['help'])
+        dezk_key, _ = web_search.register_key(self.admin, 'dezk_gw_0000000000000000', provider='dezk')
+        dezk_row = web_search.save_settings(self.admin, enabled=True, audience='everyone', daily_cap=40, provider='dezk')
+        self.assertEqual(dezk_row.provider, 'dezk')
+        self.assertEqual(self.answer()['handle'], str(dezk_key.handle))
+        web_search.save_settings(self.admin, enabled=True, audience='everyone', daily_cap=40, provider='tavily')
         # The Exa and Parallel notices say what each provider's terms allow.
         exa = next(item for item in state['providers'] if item['name'] == 'exa')
         self.assertIn("Exa's terms let it use the queries", exa['notice'])
@@ -371,7 +380,7 @@ class WebSearchTests(_WebSearchFixture, TestCase):
             state = web_search.page_state(self.admin)
             self.assertEqual([(item['name'], item['keyless']) for item in state['providers']],
                              [('brave', False), ('tavily', False), ('exa', False), ('perplexity', False),
-                              ('parallel', False), ('searxng', True)])
+                              ('parallel', False), ('dezk', False), ('searxng', True)])
             self.assertNotIn('searxng', [item['name'] for item in state['unavailable']])
             with self.assertRaisesRegex(ValidationError, 'needs no key'):
                 web_search.register_key(self.admin, 'searx-key-0123456789', provider='searxng')

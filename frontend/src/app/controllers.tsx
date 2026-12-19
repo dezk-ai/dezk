@@ -153,10 +153,12 @@ export function useMountControllers({
   useEffect(() => {
     const onSecurityOpenCard = (event: Event) => bufferDeferredEvent('security-open-card', (event as CustomEvent).detail);
     const onModelKeys = () => bufferDeferredEvent('platform:model-keys');
+    const onManagedAiSetup = () => bufferDeferredEvent('platform:managed-ai-setup');
     const onPolicyChanged = () => bufferDeferredEvent('company-policy-changed');
     const onConnectorChanged = () => bufferDeferredEvent('platform:connector-changed');
     window.addEventListener('security-open-card', onSecurityOpenCard);
     window.addEventListener('platform:model-keys', onModelKeys);
+    window.addEventListener('platform:managed-ai-setup', onManagedAiSetup);
     window.addEventListener('company-policy-changed', onPolicyChanged);
     window.addEventListener('platform:connector-changed', onConnectorChanged);
     const onSignedOut = () => {
@@ -171,6 +173,7 @@ export function useMountControllers({
     return () => {
       window.removeEventListener('security-open-card', onSecurityOpenCard);
       window.removeEventListener('platform:model-keys', onModelKeys);
+      window.removeEventListener('platform:managed-ai-setup', onManagedAiSetup);
       window.removeEventListener('company-policy-changed', onPolicyChanged);
       window.removeEventListener('platform:connector-changed', onConnectorChanged);
       window.removeEventListener('platform-signed-out', onSignedOut);
