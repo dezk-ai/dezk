@@ -5457,6 +5457,32 @@ test('The web search card selects Tavily, shows its setup, and keeps the Brave k
   await expect(card.getByRole('button', {name: 'Test the instance', exact: true})).toBeVisible();
   await expect(card.getByRole('button', {name: 'Remove key', exact: true})).toHaveCount(0);
   await expect(card.locator('#web-search-setup')).toContainText('It needs no key.');
+  // An external catalog refresh updates saved provider, status, enabled flag, notice, and daily cap.
+  const customNotice = 'Web search uses Company Search Proxy.';
+  await page.route('https://chat.test/catalog-refresh', async route => {
+    const current = await page.evaluate(() => JSON.parse(document.getElementById('connector-catalog-data')!.textContent!));
+    await route.fulfill({json: {
+      ...current,
+      web_search: {
+        ...current.web_search,
+        provider: 'brave',
+        provider_label: 'Company Search Proxy',
+        enabled: true,
+        daily_cap: 42,
+        notice: customNotice,
+        providers: providers.map(item => item.name === 'brave'
+          ? {...item, label: 'Company Search Proxy', notice: customNotice, help: 'Managed externally.'}
+          : item),
+      },
+    }});
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event('platform:connector-changed')));
+  await expect(card.locator('.connector-status')).toHaveText('On · Company Search Proxy');
+  await card.locator('details').evaluate((details: HTMLDetailsElement) => { details.open = true; });
+  await expect(card.getByRole('combobox', {name: 'Search provider', exact: true})).toHaveValue('brave');
+  await expect(card.locator('#web-search-notice')).toHaveText(customNotice);
+  await expect(card.getByRole('checkbox', {name: 'Web search on', exact: true})).toBeChecked();
+  await expect(card.getByLabel('Most searches a day for the whole company')).toHaveValue('42');
 });
 
 test('Web search Off blocks keys and a refused On save retains drafts and the old configuration', async ({page}) => {
