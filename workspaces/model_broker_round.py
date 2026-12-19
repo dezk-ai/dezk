@@ -47,6 +47,7 @@ class _RespondV2Round:
         self.streak_tool = None
         self.provider_records, self.model_records = [], []
         self.prefix = self.raw_context = self.reviewed = self.assembled = self.alignment = None
+        self.window_note = ''
         self.preserves_thinking = self.keep_runtime = self.legacy_time_round = self.correction_used = False
         self.thinking_calls, self.thinking_texts, self.scale_options = {}, {}, {}
         self.turn_messages, self.unkept = [], []
@@ -268,7 +269,12 @@ class _RespondV2Round:
     async def assemble_raw_context(self):
         mb = _mb()
         messages, omitted, dropped_turn, dropped_steps = await self._build_turn_messages()
-        instructions, stable_prefix = self._build_instructions(omitted, dropped_turn, dropped_steps)
+        instructions, stable_prefix = self._build_instructions()
+        # What the window does not show changes from round to round, so it goes in the host's block at the end and
+        # not in the system text: a change at the start of a request makes the provider read the full prompt again.
+        self.window_note = ((f'{omitted - len(dropped_turn)} earlier messages of this conversation are not shown; '
+                             'ask the user rather than guess about them.' if omitted > len(dropped_turn) else '')
+                            + dropped_steps).strip()
         self.raw_context = {
             'instructions': instructions,
             'messages': messages,
@@ -311,7 +317,7 @@ class _RespondV2Round:
             self.prefix['messages'] + turn_messages,
             step=mb.MESSAGE_WINDOW // 2 if broker._stable_prefix() else None)
         # The window keeps the newest messages as the same objects, so a turn message that is not kept was
-        # dropped; those steps are listed in the instructions instead of an "ask the user" note.
+        # dropped; those steps are listed in the host's block instead of an "ask the user" note.
         kept_ids = {id(message) for message in messages}
         dropped_turn = [message for message in turn_messages if id(message) not in kept_ids]
         dropped_steps = mb.dropped_turn_steps(dropped_turn)
@@ -324,7 +330,7 @@ class _RespondV2Round:
         self.built = len(messages)  # a correction below appends to this list
         return messages, omitted, dropped_turn, dropped_steps
 
-    def _build_instructions(self, omitted, dropped_turn, dropped_steps):
+    def _build_instructions(self):
         mb = _mb()
         broker = self.broker
         declared = self.declared
@@ -343,10 +349,7 @@ class _RespondV2Round:
             # ADR 0080: the round's web_search note; since ADR 0230 slice 6 the tool is
             # Hermes's own, which the host declares from its own table.
             + broker._public_facts_guidance(declared)
-            + (mb.FILE_SHOW_GUIDANCE if broker._file_show_offered(declared, self.bridged) else '')
-            + (f'\n\n{omitted - len(dropped_turn)} earlier messages of this conversation are not shown; '
-               'ask the user rather than guess about them.' if omitted > len(dropped_turn) else '')
-            + dropped_steps)
+            + (mb.FILE_SHOW_GUIDANCE if broker._file_show_offered(declared, self.bridged) else ''))
         if any(tool['function']['name'] in {'read_file', 'search_files', 'terminal', 'write_file', 'patch', 'execute_code'}
                for tool in declared):
             instructions += mb.WORKSPACE_FILE_GUIDANCE
@@ -430,19 +433,14 @@ class _RespondV2Round:
             # From the ledger, so a reconnected worker builds the same round.
             correction = (mb.REASONING_LIMIT_CORRECTION if limit_stop == 'model-reasoning-limit'
                           else mb.OUTPUT_LIMIT_CORRECTION)
-        if self.preserves_thinking:
-            # Opus binds its thinking signatures to the earlier system
-            # prefix. Append the correction at the newest turn instead of
-            # rewriting that prefix between tool results.
-            self.raw_context['messages'].append({'role': 'user', 'content': correction})
-        else:
-            self.raw_context['instructions'] += '\n\n' + correction
-        # Provider chat profiles require a user/tool prompt for a new reply.
-        # A short host line continues the same request; a copy of the
-        # member's request read as a new one, and Haiku 5.5 did finished work
-        # again. The Opus correction is itself the newest user message.
-        if not self.preserves_thinking:
-            self.raw_context['messages'].append({'role': 'user', 'content': mb.CONTINUE_SAME_REQUEST})
+        # The correction goes at the newest turn, never in the system text: Opus binds its thinking signatures to the
+        # earlier system prefix, and a changed system text makes every provider read the full prompt again (the
+        # correction rounds on dev read 21-35% of their input from the cache, the other rounds 81-89%).
+        # A copy of the member's request read as a new one, and Haiku 5.5 did finished work again; so for a
+        # model that does not keep its thinking, a short host line first says that the same request continues.
+        # The Opus correction is itself the newest user message, as before.
+        self.raw_context['messages'].append({'role': 'user', 'content': correction if self.preserves_thinking
+                                             else mb.CONTINUE_SAME_REQUEST + '\n\n' + correction.lstrip()})
 
     def _append_steering_notes(self):
         if not self.steering:
@@ -517,7 +515,8 @@ class _RespondV2Round:
         # instructions keeps cached prefixes and signed thinking unchanged.
         runtime = ((self.host_clock + '\n\n' if self.host_clock else '')
                    + f'Model round {round_number} of {round_limit}.'
-                   + self.turn_time_text)
+                   + self.turn_time_text
+                   + ('\n\n' + self.window_note if self.window_note else ''))
         if notice:
             runtime += '\n\n' + notice
         # Haiku 5.5 took this last block for the member's message and left a request

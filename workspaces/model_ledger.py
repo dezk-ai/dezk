@@ -379,8 +379,8 @@ def _ending_check_tool_summary(records):
 
 
 def dropped_turn_steps(dropped):
-    """The tool steps of the current turn that the window dropped, as instruction text, or ''. A pure function
-    of the dropped messages, so a replayed round builds the same instructions."""
+    """The tool steps of the current turn that the window dropped, as text for the host's block at the end of the
+    request, or ''. A pure function of the dropped messages, so a replayed round builds the same request."""
     results = {message.get('tool_call_id'): message.get('content') for message in dropped
                if message.get('role') == 'tool'}
     lines = []
