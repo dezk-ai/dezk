@@ -52,6 +52,52 @@ class BuildInfoTests(unittest.TestCase):
                                              'built_at': built_at}))
                 self.assertEqual(build_info.shown(build_info.read(facts))['version'], version)
         self.assertEqual(version, '2026.11.27.2-rc')
+        # Cached builder image spec includes CONTENT_LIBPQ_VERSION, BUILDER_IMAGE_REFRESH, and extra_wheels,
+        # and build_content_wheels reuses a built image without running apt-get in docker run.
+        from types import SimpleNamespace
+        builder_src = self.root / 'builder-src'
+        (builder_src / 'scripts').mkdir(parents=True)
+        (builder_src / bundle.CONTENT_BUILD_REQUIREMENTS).write_text('setuptools==83.0.0 --hash=sha256:bbb\n')
+        (builder_src / bundle.CONTENT_REQUIREMENTS).write_text('psycopg-c==3.3.0 --hash=sha256:ccc\n')
+        (builder_src / 'scripts/extra_req.txt').write_text('cython==3.3.1 --hash=sha256:aaa\n')
+        tag, df, _, extra_texts = bundle.builder_image_spec(
+            builder_src,
+            extra_wheels=(('extra_req.txt', 'scripts/extra_req.txt', '/opt/dezk-release-builder/extra',
+                           '--python-version 3.14', True),),
+        )
+        self.assertRegex(tag, r'^dezk-release-builder:[0-9a-f]{24}\Z')
+        self.assertIn('extra_req.txt', extra_texts)
+        base_tag = bundle.builder_image_spec(builder_src)[0]
+        self.assertNotEqual(tag, base_tag)
+        with mock.patch.object(bundle, 'CONTENT_LIBPQ_VERSION', bundle.CONTENT_LIBPQ_VERSION + 1):
+            self.assertNotEqual(bundle.builder_image_spec(builder_src)[0], base_tag)
+        with mock.patch.object(bundle, 'BUILDER_IMAGE_REFRESH', '2027-01-01'):
+            self.assertNotEqual(bundle.builder_image_spec(builder_src)[0], base_tag)
+        commands = []
+        built = set()
+
+        def fake_runner(cmd, **_kw):
+            commands.append(cmd)
+            if cmd[:3] == ['docker', 'image', 'inspect']:
+                return SimpleNamespace(returncode=0 if cmd[-1] in built else 1)
+            if cmd[:2] == ['docker', 'build']:
+                built.add(cmd[cmd.index('-t') + 1])
+            return SimpleNamespace(returncode=0)
+
+        wheels_out = self.root / 'wheels'
+        wheels_out.mkdir()
+        with mock.patch.dict(os.environ, {'DEZK_APT_MIRROR': ''}):
+            bundle.build_content_wheels('/opt/py-ft', builder_src, wheels_out, runner=fake_runner)
+            bundle.build_content_wheels('/opt/py-ft', builder_src, wheels_out, runner=fake_runner)
+        self.assertEqual([c[:3] for c in commands], [
+            ['docker', 'image', 'inspect'],
+            ['docker', 'build', '-t'],
+            ['docker', 'run', '--rm'],
+            ['docker', 'image', 'inspect'],
+            ['docker', 'run', '--rm'],
+        ])
+        self.assertNotIn('apt-get', commands[2][-1])
+        self.assertNotIn('apt-get', commands[4][-1])
         # The writer leaves out what it cannot read.
         source = self.root / 'not-a-repository'
         source.mkdir()
