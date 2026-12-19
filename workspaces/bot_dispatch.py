@@ -482,9 +482,16 @@ class BotDispatcher:
         finally:
             queue.close()
 
-    def reconcile(self, owner, slot=None):
+    def reconcile(self, owner, slot=None, *, resume=None):
         """Stop and retire the workspace's bot slot, or the bot slot ``slot`` (ADR 0300: a host reconciles
-        only the slots whose turn it does not run)."""
+        only the slots whose turn it does not run).
+
+        ADR 0316: ``resume`` is the closed reason (``RESUME_REASONS``) when the host knows that a restart, not the
+        turn's end, stopped the run. A turn whose dispatch began then goes back to the queue for its next attempt,
+        within the attempt and time limits; a turn beside a desktop retires as before. Returns True when the turn went back to the queue for its next attempt."""
+        from .dispatch_queue import RESUME_REASONS
+        if resume is not None and resume not in RESUME_REASONS:
+            raise ProviderDenied('Invalid turn resume.')
         queue = WorkspaceAdmission(self.path, records=admission_records(self.controller, self.path), eligible=lambda *args: False,
                                    generation=self.generation, fenced=self.fenced)
         try:
@@ -493,6 +500,7 @@ class BotDispatcher:
                 if slot is None and queue.channel(owner, 'desktop') is not None:
                     raise ProviderDenied('Bot recovery cannot retire desktop admission.')
                 return True
+            turn = queue.slot_turn(owner, row['slot'])
             claim = {
                 'owner': owner, 'generation': row['generation'],
                 'slot': row['slot'], 'kind': 'bot',
@@ -517,14 +525,18 @@ class BotDispatcher:
             # this world; one that began is retired, never replayed, and the
             # person is told why (a reminder wake vanished with no run and no
             # diagnostic across a restart, 2026-09-21).
-            queue.retire(owner, row['slot'], requeue=not attempted)
+            # ADR 0316: the host names a restart only for a slot that an earlier process dispatched. A turn with a
+            # stored end and a turn beside a desktop retire as before; the ledger refuses a turn that finished.
+            resumable = resume is not None and attempted and claim.get('channel_class') != 'coexisting'
+            resumed = queue.retire(owner, row['slot'], requeue=not attempted,
+                                   resume=(resume, self.wall()) if resumable else None)
             # Reconcile is also the ordinary cleanup after a finished turn; only
             # a dispatch left unfinished is an interruption (every completed
             # turn showed "send it again" for twenty minutes, 2026-09-21).
-            if interrupted and claim.get('channel_class') != 'coexisting':
+            if interrupted and not resumed and claim.get('channel_class') != 'coexisting':
                 from .denials import diagnostic
                 try:
-                    queue.record_failure(owner, row['slot'], diagnostic('turn-interrupted'))
+                    queue.record_failure(owner, turn, diagnostic('turn-interrupted'))
                 except ProviderDenied:
                     pass
             return True

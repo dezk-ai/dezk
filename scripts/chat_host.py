@@ -143,6 +143,8 @@ class HostTurn:
         self.completed = False
         self.running = False  # The turn's model worker is running now.
         self.attach_canceled = False
+        # ADR 0316: the queued turn this slot serves; a later attempt's slot is its own run.
+        self.turn = None
 
     def close_channel(self):
         with self.launch_lock:
@@ -290,6 +292,9 @@ class ChatHost:
         # ADR 0300: the turns this host has admitted, by slot, and the thread that runs each one.
         self.turns = {}
         self.turn_threads = {}
+        # ADR 0316: the bot slots that this process dispatched. A held slot that is not here is from a process
+        # that a restart ended, so its turn may continue.
+        self.dispatched_slots = set()
         self.max_agent_turns = agent_turn_limit(dezk_env.get(MAX_AGENT_TURNS_ENV))
         self.completed = []
         self.failures = []
@@ -329,6 +334,27 @@ class ChatHost:
         if self.turns is None:
             self.turns = {}
         return self.turns.setdefault(claim['slot'], HostTurn(claim['slot']))
+
+    def restart_reason(self, slot):
+        """ADR 0316: 'host-restart' for a held bot slot that an earlier process dispatched, else None."""
+        return None if slot in getattr(self, 'dispatched_slots', ()) else 'host-restart'
+
+    def served_turn(self, claim, fallback):
+        """ADR 0316: the turn that this host read for the claim at dispatch, else its slot, else ``fallback``.
+        No read: it is safe in failure handling."""
+        if claim is None:
+            return fallback
+        return getattr(self.turn_of(claim), 'turn', None) or claim['slot']
+
+    def claim_turn(self, claim, queue=None):
+        """ADR 0316: the queued turn that this claim's slot serves: the slot itself on a first attempt."""
+        state = self.turn_of(claim)
+        if state is not None and state.turn is not None:
+            return state.turn
+        if queue is not None:
+            return queue.slot_turn(claim['owner'], claim['slot'])
+        with closing(self.queue()) as opened:
+            return opened.slot_turn(claim['owner'], claim['slot'])
 
     def turn_of(self, claim):
         """The host state of this claim's turn, or None."""
@@ -396,7 +422,7 @@ class ChatHost:
             if channel['kind'] != 'bot' or channel['slot'] in running:
                 continue
             try:
-                broker().reconcile(self.owner.fields(), slot=channel['slot'])
+                broker().reconcile(self.owner.fields(), slot=channel['slot'], resume=self.restart_reason(channel['slot']))
             except ProviderDenied as exc:
                 # Retry cleanup, never replay admitted work; a slot that stays
                 # held is visible in the journal once a minute (iteration 846).
@@ -791,7 +817,7 @@ class ChatHost:
         try:
             with closing(self.queue()) as queue:
                 row = queue.bot_channel(claim['owner'], claim['slot'])
-                turn = queue.turn_record(claim['owner'], claim['slot'])
+                turn = queue.turn_record(claim['owner'], self.claim_turn(claim, queue))
                 if (row is None or row['slot'] != claim['slot']
                         or turn is None or turn['state'] != 'admitted'):
                     logging.getLogger(__name__).warning(
@@ -919,11 +945,10 @@ class ChatHost:
             return None
         return record
 
-    @staticmethod
-    def canceled_by_member(queue, claim):
+    def canceled_by_member(self, queue, claim):
         """Whether a member canceled this turn. Stopping the run ends its worker as a failure,
         and that failure can be stored first, so the turn's end is the cancel."""
-        turn = queue.turn_record(claim['owner'], claim['slot'])
+        turn = queue.turn_record(claim['owner'], self.claim_turn(claim, queue))
         return turn is not None and turn['state'] == 'canceling'
 
     def settle_failed_turn(self, claim, turn, detail, exc, *, context=None):
@@ -934,7 +959,7 @@ class ChatHost:
         canceled = None
         try:
             with closing(self.queue()) as queue:
-                queue.record_failure(self.owner.fields(), claim['slot'] if claim is not None else turn, detail)
+                queue.record_failure(self.owner.fields(), turn, detail)
                 if claim is None and context is not None:
                     # A turn that failed before broker().dispatch() acquired it (for example first_boot)
                     # must leave the queue with its diagnostic, instead of staying queued to retry on the next tick.
@@ -944,13 +969,13 @@ class ChatHost:
                 if turn_state is not None:
                     turn_state.attach_canceled = False
                 if claim is not None and (attach_canceled or self.canceled_by_member(queue, claim)):
-                    canceled = queue.confirm_cancellation(self.owner.fields(), claim['slot']) or 'canceled-by-member'
+                    canceled = queue.confirm_cancellation(self.owner.fields(), turn) or 'canceled-by-member'
                     # The worker has exited, so release can keep the computer.
                     self.host_turn(claim).completed = True
         except Exception:
             logging.getLogger(__name__).exception('Could not record turn diagnostic.')
         if canceled is not None:
-            logging.getLogger(__name__).info('Agent turn stopped: turn=%s end=%s', claim['slot'], canceled)
+            logging.getLogger(__name__).info('Agent turn stopped: turn=%s end=%s', turn, canceled)
             return canceled
         line = getattr(exc, 'worker_failure', None)
         if isinstance(line, str):
@@ -1026,7 +1051,7 @@ class ChatHost:
                     self.refusal_detail(exc))
                 # The boot's own admission check is what stops a canceled turn.
                 with closing(self.queue()) as queue:
-                    turn = queue.turn_record(claim['owner'], claim['slot'])
+                    turn = queue.turn_record(claim['owner'], self.claim_turn(claim, queue))
                 self.host_turn(claim).attach_canceled = turn is not None and turn['state'] == 'canceling'
                 try:
                     control.sendall(b'N')
@@ -1078,7 +1103,7 @@ class ChatHost:
             # Only this exact admitted bot slot may retire its old generation.
             with closing(self.queue()) as queue:
                 row = queue.workspace(self.owner.fields())
-                turn = (queue.turn_record(self.owner.fields(), claim['slot'])
+                turn = (queue.turn_record(self.owner.fields(), self.claim_turn(claim, queue))
                         if claim.get('slot') is not None else None)
                 if (claim.get('owner') != self.owner.fields() or claim.get('kind') != 'bot'
                         or state['generation'] != claim.get('generation')
@@ -1490,7 +1515,7 @@ class ChatHost:
         if claim.get('channel_class') != 'coexisting' and not self.other_turns(claim['slot']):
             # ADR 0300: the computer is idle only when its last turn ends.
             self.session['idle_since'] = time.monotonic()
-            self.session['background'] = self.turn_background(claim['slot'])
+            self.session['background'] = self.turn_background(self.claim_turn(claim))
         self.forget_turn(claim['slot'])
         logging.getLogger(__name__).warning(
             'Bot turn released: generation=%s run=%s', claim['generation'], claim['slot'])
@@ -1984,6 +2009,8 @@ class ChatHost:
         if owner != self.owner.fields():
             raise ProviderDenied('Turn not found.')
         with closing(self.queue()) as queue:
+            # ADR 0316: ``run`` names the turn; a later attempt holds its own slot.
+            turn, run = run, queue.turn_slot(owner, run)
             row = queue.bot_channel(owner, run)
             if row is not None and row['channel_class'] in ('exclusive', 'parallel'):
                 if self.canceled_in_place(queue, owner, run):
@@ -1993,7 +2020,7 @@ class ChatHost:
                     self.stop({'owner': owner, 'slot': run, 'generation': row['generation'], 'kind': 'bot',
                                **({'channel_class': 'parallel'} if row['channel_class'] == 'parallel' else {})})
                 except ProviderDenied:
-                    state = queue.turn_record(owner, run)
+                    state = queue.turn_record(owner, turn)
                     if state is None or state['state'] != 'retired':
                         raise
         # The execution thread retains the slot until its broker exits and
@@ -2088,7 +2115,8 @@ class ChatHost:
                         except RetirementPending:
                             pass  # the next tick's recovery tries again
             if row is not None and row['slot'] and row['kind'] == 'bot':
-                dispatcher.reconcile(self.owner.fields())
+                # ADR 0316: a member turn that this restart interrupted goes back to the queue to continue.
+                dispatcher.reconcile(self.owner.fields(), resume=self.restart_reason(row['slot']))
         finally:
             self.close_dispatcher(dispatcher)
 
@@ -2248,7 +2276,11 @@ class ChatHost:
                 if self.admitting == turn['id']:
                     self.admitting = None  # ADR 0300: the next turn may be admitted while this one runs.
                 if claim is not None:
-                    self.log_turn_wait(claim['slot'], context)
+                    self.__dict__.setdefault('dispatched_slots', set()).add(claim['slot'])
+                    # ADR 0316: while the slot is held, the turn it serves is read once for this turn's host state.
+                    with closing(self.queue()) as queue:
+                        self.host_turn(claim).turn = queue.slot_turn(claim['owner'], claim['slot'])
+                    self.log_turn_wait(self.served_turn(claim, turn['id']), context)
                 if claim is not None and claim['slot'] in self.wakes():
                     # ADR 0138: the woken generation stays held as a session for the app.
                     self.host_turn(claim).completed = True
@@ -2275,7 +2307,7 @@ class ChatHost:
                         print(line, file=sys.stderr, flush=True)
                     self.completed.append({'run': claim['slot'], 'usage': result['usage']})
                     running.completed = True  # Eligible for release, not fencing.
-                    self.continue_schedule(claim['slot'])
+                    self.continue_schedule(self.served_turn(claim, turn['id']))
             except Exception as exc:
                 phases.mark('admission_failed')
                 from workspaces.denials import from_exception
@@ -2283,16 +2315,16 @@ class ChatHost:
                 # Release still requires every consumer retirement and model
                 # quiescence; otherwise stop() fences the generation.
                 self.retain_provider_timeout(claim, exc)
-                canceled = self.settle_failed_turn(claim, turn['id'], detail, exc, context=context)
+                served = self.served_turn(claim, turn['id'])
+                canceled = self.settle_failed_turn(claim, served, detail, exc, context=context)
                 if canceled is not None:
                     detail = {'code': canceled}
                 # ADR 0260: a turn that failed before its claim still ends its agent message.
-                self.continue_schedule(claim['slot'] if claim is not None else turn['id'], detail.get('code'),
+                self.continue_schedule(served, detail.get('code'),
                                        **{key: value for key, value in detail.items() if key not in ('code', 'stage')})
                 self.release_wake(turn['id'], lease)
                 if getattr(self, 'room_turn', False):
-                    self.end_room_turn(claim['slot'] if claim is not None else turn['id'],
-                                       detail.get('code') or type(exc).__name__)
+                    self.end_room_turn(served, detail.get('code') or type(exc).__name__)
             finally:
                 phases.persist(Path(self.path).parent / 'turn-timings' / (turn['id'] + '.json'))
                 if claim is not None:
@@ -2378,7 +2410,7 @@ class ChatHost:
                             break
                         if row['kind'] == 'bot':
                             try:
-                                broker().reconcile(self.owner.fields())
+                                broker().reconcile(self.owner.fields(), resume=self.restart_reason(row['slot']))
                             except ProviderDenied as exc:
                                 # Retry cleanup, never replay admitted work; a slot that stays
                                 # held is visible in the journal once a minute (iteration 846).

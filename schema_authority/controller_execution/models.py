@@ -46,8 +46,10 @@ class Workspaces(models.Model):
     generation = models.BigIntegerField()
     slot = models.TextField(null=True)
     kind = models.TextField(null=True)
+    # ADR 0316: the turn of a bot slot; NULL when the slot is the turn's own identifier (its first attempt).
+    turn = models.TextField(null=True)
     runtime_privileges = frozenset(['INSERT', 'SELECT'])
-    runtime_updates = frozenset(['generation', 'slot', 'kind'])
+    runtime_updates = frozenset(['generation', 'slot', 'kind', 'turn'])
     class Meta:
         db_table = 'workspaces'
         constraints = [models.CheckConstraint(condition=Q(generation__gte=0), name='controller_workspaces_c0'),
@@ -66,8 +68,11 @@ class Turns(models.Model):
     diagnostic = models.TextField(null=True)
     member_cancellation_prior = models.BigIntegerField(null=True)
     administrator_cancellation_prior = models.BigIntegerField(null=True)
+    # ADR 0316: the closed resume record {attempt, reason, since} of a turn that a restart interrupted.
+    resume = models.TextField(null=True)
     runtime_privileges = frozenset(['INSERT', 'SELECT'])
-    runtime_updates = frozenset(['state', 'diagnostic', 'member_cancellation_prior', 'administrator_cancellation_prior'])
+    runtime_updates = frozenset(['state', 'diagnostic', 'member_cancellation_prior', 'administrator_cancellation_prior',
+                                 'resume'])
     class Meta:
         db_table = 'turns'
         constraints = [models.UniqueConstraint(fields=['store', 'position'], name='controller_turns_u0'),
@@ -115,6 +120,8 @@ class CoexistingBots(models.Model):
     generation = models.BigIntegerField()
     slot = models.TextField()
     context = models.TextField()
+    # ADR 0316: the turn of the slot; NULL when the slot is the turn's own identifier.
+    turn = models.TextField(null=True)
     runtime_privileges = frozenset(['INSERT', 'SELECT', 'DELETE'])
     runtime_updates = frozenset()
     class Meta:
@@ -133,6 +140,8 @@ class ParallelBots(models.Model):
     generation = models.BigIntegerField()
     slot = models.TextField()
     context = models.TextField()
+    # ADR 0316: the turn of the slot; NULL when the slot is the turn's own identifier.
+    turn = models.TextField(null=True)
     runtime_privileges = frozenset(['INSERT', 'SELECT', 'DELETE'])
     runtime_updates = frozenset()
     class Meta:
