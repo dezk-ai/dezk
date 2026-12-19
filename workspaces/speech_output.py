@@ -14,6 +14,7 @@ import base64
 import binascii
 import json
 import math
+import os
 import re
 from urllib.parse import quote
 
@@ -41,6 +42,7 @@ MAX_PARTS = 512
 CHARS_PER_SECOND = 15
 SUFFIX = 'audio/speech'
 AUDIO_TYPE = 'audio/mpeg'
+DEZK_MANAGED_AI_BASE = 'https://models.dezk.ai'
 REQUEST_FIELDS = {'action', 'tenant', 'endpoint', 'text', 'voice'}
 # Suggestions only; the administrator names the model and the voice that the endpoint serves.
 SUGGESTED_MODELS = {'openai-api': 'gpt-4o-mini-tts', 'openai': 'tts-1'}
@@ -99,12 +101,25 @@ def _with_default(base, default_voice):
     return choices
 
 
+def _is_dezk_managed_ai_base(base_url):
+    clean = (base_url or '').strip().rstrip('/').lower()
+    if clean.endswith('/v1'):
+        clean = clean[:-3]
+    if not clean:
+        return False
+    override = os.environ.get('DEZK_MANAGED_AI_GATEWAY_URL', '').strip().rstrip('/').lower()
+    if override.endswith('/v1'):
+        override = override[:-3]
+    return clean in {b for b in (DEZK_MANAGED_AI_BASE, override) if b}
+
+
 def voice_choices_for(provider, model, default_voice='', *, base_url=''):
     """Voices a member may choose for a company's configured provider, URL, and model.
 
-    Named endpoints (OpenAI, ElevenLabs, Deepgram) expose the model's curated built-in voices (plus the admin's
-    default voice if custom); generic self-hosted OpenAI-compatible endpoints expose only the admin's default voice."""
-    if provider == 'openai-api':
+    Named endpoints (OpenAI, Dezk Managed AI, ElevenLabs, Deepgram) expose the model's curated built-in voices
+    (plus the admin's default voice if custom); generic self-hosted OpenAI-compatible endpoints expose only the
+    admin's default voice."""
+    if provider == 'openai-api' or (provider == 'openai' and _is_dezk_managed_ai_base(base_url)):
         model_name = (model or '').strip().lower()
         base = OPENAI_LEGACY_VOICES if model_name in ('tts-1', 'tts-1-hd') else OPENAI_MINI_TTS_VOICES
         return _with_default(base, default_voice)

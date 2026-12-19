@@ -68,7 +68,7 @@ SERVICE_OPTIONAL_FIELDS = {'transport', 'provenance', 'policy', 'call_log', 'cal
 ENDPOINTS_FIELDS = {'registry', 'registry_uid', 'ca_choices', 'private_allowed'}
 WEB_SEARCH_FIELDS = {'provider', 'socket', 'audit', 'custody', 'authority', 'quota', 'allowed_uid',
                      'call_log', 'call_log_export_uid', 'endpoints', 'transport', 'alerts_uid', 'test_uid',
-                     'searxng'}
+                     'searxng', 'dezk'}
 
 
 def checked_socket(value, what):
@@ -356,8 +356,8 @@ def build_web_search_service(config, *, initialize=False, transport=None, recove
     instance (`origin` and `pinned` addresses); without it SearXNG is not offered.
     """
     from .web_search_service import CompanyDailyCap, WebSearchService
-    from .web_search_transport import (BraveTransport, ExaTransport, ParallelTransport, PerplexityTransport,
-                                       SearXNGTransport, TavilyTransport)
+    from .web_search_transport import (BraveTransport, DezkSearchTransport, ExaTransport, ParallelTransport,
+                                       PerplexityTransport, SearXNGTransport, TavilyTransport)
     if (set(config) - WEB_SEARCH_FIELDS or not {'provider', 'socket', 'audit', 'custody', 'authority', 'quota',
                                                 'allowed_uid', 'endpoints'} <= set(config)
             or recovery is not None or writes is not None or config.get('recovery') is not None):
@@ -386,7 +386,7 @@ def build_web_search_service(config, *, initialize=False, transport=None, recove
         try:
             transport = {'brave': BraveTransport(config.get('transport')), 'tavily': TavilyTransport(None),
                          'exa': ExaTransport(None), 'perplexity': PerplexityTransport(None),
-                         'parallel': ParallelTransport(None)}
+                         'parallel': ParallelTransport(None), 'dezk': DezkSearchTransport(config.get('dezk'))}
             if config.get('searxng') is not None:
                 transport['searxng'] = SearXNGTransport(config['searxng'])
             transport = _wrap_web_search_transports(transport)

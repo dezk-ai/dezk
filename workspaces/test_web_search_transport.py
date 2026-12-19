@@ -11,14 +11,14 @@ from urllib.parse import parse_qs, urlsplit
 
 from testing.mcp_server_test_support import local_pki
 from .web_search_contract import SearchFailed, SearchOutcomeUnknown, bound_result
-from .web_search_transport import (BraveTransport, ExaTransport, ParallelTransport, PerplexityTransport,
-                                   SearXNGTransport, TavilyTransport)
+from .web_search_transport import (BraveTransport, DezkSearchTransport, ExaTransport, ParallelTransport,
+                                   PerplexityTransport, SearXNGTransport, TavilyTransport)
 
 KEY = b'brave-test-key-0123'
 # The key each transport takes: SearXNG has none.
 KEYS = {BraveTransport: KEY, TavilyTransport: b'tavily-test-key-01', ExaTransport: b'exa-test-key-0123',
         PerplexityTransport: b'pplx-test-key-0123', ParallelTransport: b'parallel-test-key-01',
-        SearXNGTransport: None}
+        DezkSearchTransport: b'dezk_gw_test_key_01', SearXNGTransport: None}
 # The fake listens on 127.0.0.1 and its certificate names that address, so the
 # origin is the address itself and no host name lookup varies by runner.
 LOOPBACK = ['127.0.0.1']
@@ -119,6 +119,20 @@ class WebSearchTransportTests(TestCase):
         self.assertEqual(json.loads(request['body']), {'query': 'current release', 'max_results': 4,
                                                        'search_context_size': 'low'})
         self.assertFalse(callable(getattr(perplexity, 'extract', None)))
+        # Dezk Managed AI search posts to /v1/search with a dezk_gw_ Bearer token and maps data.web.
+        self.state['reply'] = (200, {'outcome': 'read', 'data': {'web': [
+            {'url': 'https://example.org/d', 'title': 'D', 'description': 'about d'}]}}, {})
+        dezk = self.transport(DezkSearchTransport)
+        self.assertEqual(dezk.search('current release', 3, b'dezk_gw_test_key_01'),
+                         [{'url': 'https://example.org/d', 'title': 'D', 'description': 'about d'}])
+        request = self.state['requests'][-1]
+        self.assertEqual((request['path'], request['headers']['Authorization']),
+                         ('/v1/search', 'Bearer dezk_gw_test_key_01'))
+        self.assertEqual(json.loads(request['body']), {'query': 'current release', 'limit': 3})
+        with self.assertRaises(SearchFailed) as raised:
+            dezk.search('current release', 3, b'sk-not-dezk-key')
+        self.assertEqual(raised.exception.label, 'credential-expired')
+        self.assertFalse(callable(getattr(dezk, 'extract', None)))
 
     def test_tavily_exa_and_parallel_send_the_key_and_map_searches_and_pages(self):
         before = dict(os.environ)
@@ -233,6 +247,7 @@ class WebSearchTransportTests(TestCase):
         replies = {BraveTransport: {'type': 'search'}, TavilyTransport: {'query': 'q'},
                    ExaTransport: {'requestId': 'r', 'results': []}, PerplexityTransport: {'id': 'r', 'results': []},
                    ParallelTransport: {'search_id': 's', 'results': []},
+                   DezkSearchTransport: {'data': {'web': []}},
                    SearXNGTransport: {'query': 'q', 'results': []}}
         for kind, key in self.each():
             self.state['reply'] = (200, replies[kind], {})
@@ -250,6 +265,7 @@ class WebSearchTransportTests(TestCase):
     def test_unusable_bodies_are_provider_failed(self):
         shapes = {BraveTransport: {'web': {'results': 'x'}}, TavilyTransport: {'results': 'x'},
                   ExaTransport: {'results': 'x'}, PerplexityTransport: {'results': 'x'}, ParallelTransport: {'results': 'x'},
+                  DezkSearchTransport: {'data': {'web': 'x'}},
                   SearXNGTransport: {'results': 'x'}}
         for kind, key in self.each():
             for body in (b'not json', b'[]', b'<html>SearXNG</html>', json.dumps(shapes[kind]).encode(),

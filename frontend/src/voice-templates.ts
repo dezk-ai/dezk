@@ -26,6 +26,18 @@ export const VOICE_PROVIDERS: VoiceProvider[] = [
     ],
   },
   {
+    id: 'dezk-managed-ai',
+    label: 'Dezk Managed AI',
+    keyProvider: 'openai',
+    url: 'https://models.dezk.ai',
+    help: 'Uses your company’s Dezk Managed AI API key (models.dezk.ai).',
+    models: [
+      {id: 'whisper-1', label: 'Whisper v1'},
+      {id: 'gpt-4o-mini-transcribe', label: 'GPT-4o Mini Transcribe'},
+      {id: 'gpt-4o-transcribe', label: 'GPT-4o Transcribe'},
+    ],
+  },
+  {
     id: 'groq',
     label: 'Groq',
     keyProvider: 'openai',
@@ -145,6 +157,19 @@ export const VOICE_OUTPUT_PROVIDERS: VoiceOutputProvider[] = [
     voices: OPENAI_MINI_TTS_VOICES,
   },
   {
+    id: 'dezk-managed-ai',
+    label: 'Dezk Managed AI',
+    keyProvider: 'openai',
+    url: 'https://models.dezk.ai',
+    help: 'Uses your company’s Dezk Managed AI API key (models.dezk.ai).',
+    models: [
+      {id: 'gpt-4o-mini-tts', label: 'GPT-4o Mini TTS'},
+      {id: 'tts-1', label: 'TTS-1 (fast)'},
+      {id: 'tts-1-hd', label: 'TTS-1 HD (highest quality)'},
+    ],
+    voices: OPENAI_MINI_TTS_VOICES,
+  },
+  {
     id: 'elevenlabs',
     label: 'ElevenLabs',
     keyProvider: 'openai',
@@ -192,7 +217,7 @@ export function voiceOutputProviderOf(keyProvider: string | undefined, url: stri
 /** Built-in voices supported by a named output provider and model (empty for self-hosted servers). */
 export function voicesForOutputModel(provider: VoiceOutputProvider, model: string): string[] {
   const clean = model.trim().toLowerCase();
-  if (provider.id === 'openai') {
+  if (provider.id === 'openai' || provider.id === 'dezk-managed-ai') {
     return clean === 'tts-1' || clean === 'tts-1-hd' ? OPENAI_LEGACY_VOICES : OPENAI_MINI_TTS_VOICES;
   }
   if (provider.id === 'deepgram') {

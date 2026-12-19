@@ -2002,7 +2002,9 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(page.getByLabel('Speech model').locator('option')).toHaveCount(4);
   await expect(page.locator('#voice-output-voice')).toHaveCount(0);
   // ElevenLabs and Deepgram presets use an OpenAI-compatible key with fixed URLs and curated voices.
-  await expect(providerField.locator('option')).toHaveCount(5);
+  await expect(providerField.locator('option')).toHaveCount(6);
+  await expect(providerField.locator('option[value="dezk-managed-ai"]')).toHaveText('Dezk Managed AI');
+  await expect(page.getByLabel('Voice provider').locator('option[value="dezk-managed-ai"]')).toHaveText('Dezk Managed AI');
   await page.getByLabel('Voice provider').selectOption('elevenlabs');
   await expect(page.getByLabel('Speech model')).toHaveValue('eleven_flash_v2_5');
   await expect(readAloudRow.locator('#voice-output-destination')).toHaveText('Reply text goes to https://api.elevenlabs.io.');

@@ -960,6 +960,108 @@ class ModelEndpointTests(TestCase):
         refused = self.post(reverse('model-selection-update'), {'transport': 'endpoint', 'endpoint': str(record.pk)})
         self.assertContains(refused, 'cannot be selected: unavailable: its key is retired')
         self.assertEqual(ModelSelection.objects.count(), 1)
+        # Dezk Managed AI one-step connect: capability check, dezk_gw_ prefix check, Models + Voice + Web Search,
+        # BYOK preservation, toggling without re-entering the key, and resilient Web Search failure handling.
+        from .models import (HostnamePolicyDocument, RegulatedProfileRevision, SpeechSetting,
+                             WebSearchKey, WebSearchSetting)
+        from .security_control_contract import DEFAULTS as CONTROL_DEFAULTS
+        HostnamePolicyDocument.objects.create(organization=self.company, created_by=self.admin,
+                                              revision=1, mode='team-only')
+        RegulatedProfileRevision.objects.create(organization=self.company, revision=1, state='off',
+                                                created_by=self.admin, reason='Test',
+                                                controls={**CONTROL_DEFAULTS, 'web_search': True})
+        connect_url = reverse('managed-ai-connect')
+        self.client.force_login(self.network_user)
+        self.assertEqual(self.client.post(connect_url, {'api_key': 'dezk_gw_0000000000000000'}).status_code, 404)
+        self.client.force_login(self.admin_user)
+        bad = self.client.post(
+            connect_url,
+            {'api_key': 'sk-ant-not-gateway', 'enable_models': 'on'},
+            headers={'Accept': 'application/json'},
+        )
+        self.assertEqual(bad.status_code, 200)
+        self.assertFalse(bad.json()['ok'])
+        self.assertIn('dezk_gw_', bad.json()['notice'])
+        custody.return_value = {'ok': True}
+
+        def _ws_rpc(sock, payload, **kwargs):
+            if payload.get('action') == 'test':
+                return {'outcome': 'empty'}
+            return {'handle': payload.get('handle'), 'binding': payload.get('binding')}
+
+        with override_settings(WEB_SEARCH_ENABLED=True, WEB_SEARCH_CUSTODY_SOCKET='/private/search-custody.sock',
+                               WEB_SEARCH_SERVICE_SOCKET='/private/search.sock', WEB_SEARCH_SERVICE_UID=0):
+            with patch('tenancy.web_search.rpc', side_effect=_ws_rpc):
+                ok_res = self.client.post(
+                    connect_url,
+                    {
+                        'api_key': 'dezk_gw_0000000000000000',
+                        'enable_models': 'on',
+                        'model': 'anthropic/claude-opus-5.5',
+                        'enable_voice': 'on',
+                        'enable_search': 'on',
+                    },
+                    headers={'Accept': 'application/json'},
+                )
+        self.assertEqual(ok_res.status_code, 200)
+        self.assertTrue(ok_res.json()['ok'], ok_res.json())
+        managed_ep = ModelEndpoint.objects.filter(organization=self.company, label='dezk-managed-ai').order_by('-revision').first()
+        self.assertIsNotNone(managed_ep)
+        self.assertEqual((managed_ep.base_url, managed_ep.model, managed_ep.enabled),
+                         ('https://models.dezk.ai', 'anthropic/claude-opus-5.5', True))
+        self.assertTrue(managed_ep.key.key_id.startswith('dezk_gw_#'))
+        self.assertNotIn('00000000', managed_ep.key.key_id)
+        speech = SpeechSetting.objects.get(organization=self.company)
+        self.assertEqual((speech.dictation, speech.base_url, speech.provider_voice, speech.voice_base_url),
+                         (True, 'https://models.dezk.ai', True, 'https://models.dezk.ai'))
+        # Customizing Voice model/voice on the managed key is preserved when updating the Models card.
+        SpeechSetting.objects.filter(organization=self.company).update(model='gpt-4o-transcribe', voice_name='nova')
+        with override_settings(WEB_SEARCH_ENABLED=True):
+            keep_voice = self.client.post(
+                connect_url,
+                {'enable_models': 'on', 'model': 'anthropic/claude-sonnet-5.5', 'enable_voice': 'on', 'enable_search': 'on'},
+                headers={'Accept': 'application/json'},
+            )
+        self.assertTrue(keep_voice.json()['ok'])
+        speech.refresh_from_db()
+        self.assertEqual((speech.model, speech.voice_name), ('gpt-4o-transcribe', 'nova'))
+        ws = WebSearchSetting.objects.get(organization=self.company)
+        self.assertEqual((ws.provider, ws.enabled), ('dezk', True))
+        self.assertTrue(WebSearchKey.objects.filter(organization=self.company, provider='dezk', state='active').exists())
+        # Toggle Voice off without re-entering API key, while keeping Models & Web Search; also test BYOK preservation.
+        ws_byok = WebSearchSetting.objects.get(organization=self.company)
+        ws_byok.provider = 'brave'
+        ws_byok.save()
+        with override_settings(WEB_SEARCH_ENABLED=True):
+            toggled = self.client.post(
+                connect_url,
+                {'enable_models': 'on', 'model': 'anthropic/claude-sonnet-5.5'},
+                headers={'Accept': 'application/json'},
+            )
+        self.assertTrue(toggled.json()['ok'])
+        speech.refresh_from_db()
+        self.assertFalse(speech.dictation)
+        self.assertFalse(speech.provider_voice)
+        ws_byok.refresh_from_db()
+        self.assertEqual((ws_byok.provider, ws_byok.enabled), ('brave', True))
+        # Failure in Web search key validation still preserves Models + Voice and reports warning.
+        with override_settings(WEB_SEARCH_ENABLED=True, WEB_SEARCH_CUSTODY_SOCKET='/private/search-custody.sock',
+                               WEB_SEARCH_SERVICE_SOCKET='/private/search.sock', WEB_SEARCH_SERVICE_UID=0):
+            with patch('tenancy.web_search.rpc', side_effect=ProviderDenied('search custody down')):
+                partial_res = self.client.post(
+                    connect_url,
+                    {'api_key': 'dezk_gw_1111111111111111', 'enable_models': 'on', 'enable_voice': 'on', 'enable_search': 'on'},
+                    headers={'Accept': 'application/json'},
+                )
+        self.assertFalse(partial_res.json()['ok'])
+        self.assertIn('Web search', partial_res.json()['notice'])
+        speech.refresh_from_db()
+        self.assertTrue(speech.dictation)
+        boot_managed = self.boot().json()['snapshots']['model_setup']['managed_ai']
+        self.assertEqual((boot_managed['has_key'], boot_managed['models']['enabled'], boot_managed['voice']['mode']),
+                         (True, True, 'managed'))
+        with override_settings(DEZK_MANAGED_AI_GATEWAY_URL='http://insecure.example.com'):
+            self.assertIsNone(self.boot().json()['snapshots']['model_setup']['managed_ai'])
 
     @override_settings(MODEL_SELECTION_REGISTRY_SOCKET='')
     def test_without_a_registry_the_test_button_reports_it_and_records_nothing(self):

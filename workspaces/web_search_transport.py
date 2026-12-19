@@ -52,6 +52,7 @@ from .pinned_connection import connection, destinations
 from .web_search_contract import EXTRACT_CHARS, MAX_LIMIT, PROVIDERS, QUERY_BYTES, SearchFailed, SearchOutcomeUnknown
 
 CONFIGURATION_FIELDS = frozenset({'origin', 'ca', 'pinned', 'timeout'})
+DEZK_TOKEN_PREFIX = 'dezk_gw_'
 RESPONSE_LIMIT = 1024 * 1024
 KEY_LIMIT = 512
 # 402 is a used-up plan or credit (Exa): the company must fix its key's plan.
@@ -381,3 +382,28 @@ class SearXNGTransport:
             raise SearchFailed('provider-failed')
         ranked = sorted((item for item in results if type(item) is dict), key=_score, reverse=True)
         return _entries(ranked[:limit], 'content')
+
+
+class DezkSearchTransport:
+    """`search(query, limit, key)` against Dezk Managed AI `POST /v1/search`."""
+    provider = 'dezk'
+    tls = True
+    allow_private = False
+
+    def __init__(self, config=None):
+        self.host, self.port, self.pinned, self.timeout, self.context = configure(config, self.provider)
+
+    def search(self, query, limit, key):
+        checked_call(query, limit)
+        token = checked_key(key)
+        if not token.startswith(DEZK_TOKEN_PREFIX):
+            raise SearchFailed('credential-expired')
+        payload = json.dumps({'query': query, 'limit': limit}, separators=(',', ':')).encode('utf-8')
+        value = _json_object(exchange(self, 'POST', '/v1/search', {
+            'Accept': 'application/json', 'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + token, 'User-Agent': USER_AGENT}, payload))
+        data = value.get('data')
+        web_items = data.get('web') if type(data) is dict else None
+        if type(web_items) is not list:
+            raise SearchFailed('provider-failed')
+        return _entries(web_items, 'description')

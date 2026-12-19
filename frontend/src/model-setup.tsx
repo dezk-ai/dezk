@@ -7,6 +7,7 @@ import {Badge, badgeText, EFFORT_NAMES as effortNames} from './model-pill';
 import {MODEL_PROVIDERS, providerOf} from './model-templates';
 import {slotText} from './slots';
 import {clearDeferredListenerReady, consumeDeferredEvent, markDeferredListenerReady} from './deferred-events';
+import {loadSetup} from './setup-todos';
 
 type TuningProbe = {id:string; label:string; status:'passed'|'failed'|'skipped'; elapsed_ms:number; detail:string};
 type TuningRecommendation = {field:string; label:string; current:string|boolean|number; recommended:string|boolean|number; changed:boolean; reason:string};
@@ -53,10 +54,23 @@ export function keyProvider(kind: string, baseUrl: string): Provider|null {
   return null;
 }
 type DiscoveredModel = {id:string; label:string; context_tokens:number|null; max_output_tokens:number|null};
+export type ManagedAiSetup = {
+  action: string;
+  origin: string;
+  portal_url: string;
+  portal_label?: string;
+  portal_tab?: string;
+  portal_tab_label?: string;
+  has_key: boolean;
+  models: {enabled: boolean; model: string};
+  voice: {mode: 'managed' | 'partial' | 'byok' | 'off'; dictation: boolean; read_aloud: boolean};
+  web_search: {available: boolean; mode: 'managed' | 'byok' | 'off'; has_key: boolean; provider_label: string};
+};
 export type SetupSnapshot = {action: string; discover_action?: string; kinds: {value: string; label: string; description: string}[];
   draft?: {values:Record<string,string>;error:string}|null;
   bounds: {context: [number,number]; output: [number,number]; known_output?: Record<string,number>; rounds?: [number,number]; run_seconds?: [number,number]}; task: string;
   keys: Record<Provider,boolean>; can_register_keys: boolean; endpoints: Endpoint[]; provider_urls?: Record<string,string>;
+  managed_ai?: ManagedAiSetup;
   credentials:Record<Provider,Credential>;model_keys?:NamedKey[];credential_actions:{register:string;disable:string;rebind?:string;rename?:string;default?:string;delete?:string};
   tests_offered:boolean};
 function normalizeEndpointUrl(value: string): string {
@@ -786,6 +800,98 @@ function openBox(id:string){
 }
 const GROUP=(title:string)=><h3 className="eyebrow connector-group">{title}</h3>;
 
+function managedAiStatus(managedAi: ManagedAiSetup): Status {
+  const parts: string[] = [];
+  if (managedAi.models.enabled) parts.push('Models');
+  if (managedAi.voice.mode === 'managed' || managedAi.voice.mode === 'partial') parts.push('Voice');
+  if (managedAi.web_search.mode === 'managed') parts.push('Web search');
+  if (parts.length) return {text: `Connected · ${parts.join(', ')}`, tone: 'ok'};
+  if (managedAi.has_key) return {text: 'Key saved · choose services below', tone: 'warn'};
+  return {text: 'One API key for models, voice, and web search', tone: 'off'};
+}
+
+function ManagedAiBox({managedAi, csrf, list, refreshed}: {managedAi: ManagedAiSetup; csrf: string; list: string; refreshed: number}) {
+  const modelPreset = MODEL_PROVIDERS.find(item => item.id === 'dezk-managed-ai');
+  const presetModels = modelPreset?.models ?? [{id: managedAi.models.model, label: managedAi.models.model}];
+  const [enableModels, setEnableModels] = useState(() => managedAi.models.enabled || !managedAi.has_key);
+  const [model, setModel] = useState(() => managedAi.models.model);
+  const [enableVoice, setEnableVoice] = useState(() => (
+    managedAi.voice.mode === 'managed' || managedAi.voice.mode === 'partial' || (!managedAi.has_key && managedAi.voice.mode === 'off')
+  ));
+  const [enableSearch, setEnableSearch] = useState(() => (
+    managedAi.web_search.mode === 'managed' || (!managedAi.has_key && managedAi.web_search.mode === 'off')
+  ));
+  const [hasDraftKey, setHasDraftKey] = useState(false);
+
+  useEffect(() => {
+    setEnableModels(managedAi.models.enabled || !managedAi.has_key);
+    setModel(managedAi.models.model);
+    setEnableVoice(managedAi.voice.mode === 'managed' || managedAi.voice.mode === 'partial' || (!managedAi.has_key && managedAi.voice.mode === 'off'));
+    setEnableSearch(managedAi.web_search.mode === 'managed' || (!managedAi.has_key && managedAi.web_search.mode === 'off'));
+    setHasDraftKey(false);
+  }, [refreshed, managedAi.has_key, managedAi.models.enabled, managedAi.models.model, managedAi.voice.mode, managedAi.web_search.mode]);
+
+  const modelChoices = presetModels.some(item => item.id === model)
+    ? presetModels
+    : [{id: model, label: model}, ...presetModels];
+  const needsKey = !managedAi.has_key && (enableModels || enableVoice || enableSearch);
+  const portalExternal = managedAi.portal_url.startsWith('http');
+
+  return <ConnectorRow id="model-box-managed-ai" list={list} name="Dezk Managed AI" label="Dezk Managed AI" glyph="D"
+    status={managedAiStatus(managedAi)}>
+    <BoxNotice box="model-box-managed-ai"/>
+    <p className="muted small">Connect once with a Dezk Managed AI API key ({managedAi.origin}) to enable managed models, voice, and web search together.</p>
+    <div className="model-card-actions">
+      {managedAi.portal_tab && <button type="button" className="secondary" onClick={() => {
+        const tabButton = document.querySelector<HTMLElement>(`[data-tab="settings-${managedAi.portal_tab}-tab"]`);
+        tabButton?.click();
+        tabButton?.focus();
+      }}>{managedAi.portal_tab_label || 'Open setup'}</button>}
+      <a className="setup-go" href={managedAi.portal_url} target={portalExternal ? '_blank' : undefined}
+        rel={portalExternal ? 'noopener noreferrer' : undefined}>
+        {managedAi.portal_label || 'Get a key'} ↗</a>
+    </div>
+    <form method="post" action={managedAi.action} autoComplete="off"
+      onSubmit={event => {
+        const form = event.currentTarget;
+        const resetDraft = () => setHasDraftKey(false);
+        form.addEventListener('platform:clear-secrets', resetDraft, {once: true});
+      }}>
+      <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
+      <label htmlFor="managed-ai-api-key">Dezk Managed AI API key</label>
+      <input id="managed-ai-api-key" name="api_key" type="password" autoComplete="new-password" spellCheck={false} maxLength={512}
+        placeholder={managedAi.has_key ? 'Saved (paste to replace or rotate)' : 'dezk_gw_…'}
+        onChange={event => setHasDraftKey(event.currentTarget.value.trim().length > 0)}/>
+      <p className="muted small">{managedAi.has_key
+        ? 'A Dezk Managed AI key is saved. Leave blank to keep it while updating services below.'
+        : 'Paste a Dezk Managed AI API key (starting with dezk_gw_).'}</p>
+      <label className="check"><input type="checkbox" name="enable_models" checked={enableModels}
+        onChange={event => setEnableModels(event.target.checked)}/> Use for Models</label>
+      {enableModels && <>
+        <label htmlFor="managed-ai-model">Default managed model</label>
+        <select id="managed-ai-model" name="model" value={model} onChange={event => setModel(event.target.value)}>
+          {modelChoices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
+      </>}
+      <label className="check"><input type="checkbox" name="enable_voice" checked={enableVoice}
+        onChange={event => setEnableVoice(event.target.checked)}/> Use for Voice (dictation and read-aloud)</label>
+      {managedAi.voice.mode === 'byok' && !enableVoice && <p className="muted small">Another voice configuration is active and will be preserved unless you check this box.</p>}
+      {managedAi.web_search.available && <>
+        <label className="check"><input type="checkbox" name="enable_search" checked={enableSearch}
+          onChange={event => setEnableSearch(event.target.checked)}/> Use for Web search</label>
+        {managedAi.web_search.mode === 'byok' && !enableSearch && <p className="muted small">
+          {managedAi.web_search.provider_label || 'Another'} web search is active and will be preserved unless you check this box.</p>}
+        {enableSearch && !managedAi.web_search.has_key && !hasDraftKey && managedAi.has_key && <p className="muted small">
+          Web search keys are stored separately: paste your key above to enable Web search with it.</p>}
+      </>}
+      <div className="model-form-actions">
+        <button type="submit" disabled={needsKey && !hasDraftKey}>
+          {managedAi.has_key ? 'Update Dezk Managed AI' : 'Connect Dezk Managed AI'}</button>
+      </div>
+    </form>
+  </ConnectorRow>;
+}
+
 /* The Models tab, as one list of boxes in the form of Connections. One box stays open, and a closed box
  * keeps its forms mounted, so a partly entered model or key stays. Each form still posts to its own server action. */
 function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,csrf}:{models:ModelsSnapshot;setup?:SetupSnapshot;saved:ReactNode;savedStatus:Status;csrf:string}){
@@ -875,7 +981,16 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     window.addEventListener('platform:model-keys',follow);
     markDeferredListenerReady('platform:model-keys');
     if((setup?.task==='keys'&&!reopen)||consumeDeferredEvent('platform:model-keys').fired)follow();
-    return()=>{window.removeEventListener('platform:model-keys',follow);clearDeferredListenerReady('platform:model-keys');};
+    const followManagedAi=()=>requestAnimationFrame(()=>openBox('model-box-managed-ai'));
+    window.addEventListener('platform:managed-ai-setup',followManagedAi);
+    markDeferredListenerReady('platform:managed-ai-setup');
+    if(consumeDeferredEvent('platform:managed-ai-setup').fired)followManagedAi();
+    return()=>{
+      window.removeEventListener('platform:model-keys',follow);
+      clearDeferredListenerReady('platform:model-keys');
+      window.removeEventListener('platform:managed-ai-setup',followManagedAi);
+      clearDeferredListenerReady('platform:managed-ai-setup');
+    };
   },[]);
   // Owner, 2026-11-12: a model or key form posts in place. The server keeps its notice, its draft
   // and its task for the next page read as before; the page reads them from the bootstrap at once,
@@ -883,7 +998,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
   async function inPlace(event:FormEvent<HTMLDivElement>){
     const target=event.target as HTMLFormElement;
     if(event.defaultPrevented||!setup||!(target instanceof HTMLFormElement))return;
-    const actions=new Set([setup.action,...Object.values(setup.credential_actions),
+    const actions=new Set([setup.action,setup.managed_ai?.action||'',...Object.values(setup.credential_actions),
       ...setup.endpoints.flatMap(item=>[item.actions.test,item.actions.tune||'',item.actions.apply_tune||'',item.actions.enable,item.actions.remove||''])].filter(Boolean)
       .map(path=>new URL(path,location.href).pathname));
     if(!actions.has(new URL(target.action,location.href).pathname))return;
@@ -899,15 +1014,18 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     try{
       // The key form reads its own result from the answer: the session notice could reach another tab first.
       const register=new URL(target.action,location.href).pathname===new URL(setup.credential_actions.register,location.href).pathname;
+      const managedAiPath=setup.managed_ai?.action ? new URL(setup.managed_ai.action,location.href).pathname : '';
+      const isManagedAi=Boolean(managedAiPath)&&new URL(target.action,location.href).pathname===managedAiPath;
       const posted=await fetch(target.action,{method:'POST',body,credentials:'same-origin',redirect:'manual',
-        ...(register?{headers:{Accept:'application/json'}}:{})});
+        ...((register||isManagedAi)?{headers:{Accept:'application/json'}}:{})});
       if(posted.type!=='opaqueredirect'&&!posted.ok)throw new Error(String(posted.status));
-      const answer:{notice?:string;saved_key?:string|null}|null=register&&posted.type!=='opaqueredirect'
+      const answer:{ok?:boolean;notice?:string;saved_key?:string|null}|null=(register||isManagedAi)&&posted.type!=='opaqueredirect'
         &&(posted.headers.get('Content-Type')||'').includes('application/json')?await posted.json():null;
       const fresh=await (await fetch('/api/bootstrap',{credentials:'same-origin',headers:{Accept:'application/json'}})).json();
       const next:SetupSnapshot|undefined=fresh?.snapshots?.model_setup;
       if(fresh?.snapshots?.models)setModels(fresh.snapshots.models);
       if(next)setSetup(next);
+      if(isManagedAi)void loadSetup();
       const text=String((answer?answer.notice:fresh?.notices?.settings)||'');
       // Only the model form takes a draft: another form's answer (such as a refused key) keeps its own message.
       if(next?.draft&&box==='model-box-add'){
@@ -963,6 +1081,9 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
           openAfterRender.current='model-key-'+savedKey.id;
         }else if(box==='model-key-add-section'){
           setNotice({text:text||'The key was not saved. Check the form and try again.',box,error:true});
+        }else if(isManagedAi){
+          setNotice({text:text||'Dezk Managed AI could not be connected.',box:'model-box-managed-ai',error:answer ? !answer.ok : failed});
+          openAfterRender.current='model-box-managed-ai';
         }else setNotice({text,box,error:failed});
       }
     }catch{
@@ -994,6 +1115,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         </p>}
         {bulkNotice && !bulkProgress && <p className={bulkNotice.error?'model-choice-warning is-failed':'security-message ok'} role={bulkNotice.error?'alert':'status'}>{bulkNotice.text}</p>}
       </div>}
+      {setup.can_register_keys && setup.managed_ai && <ManagedAiBox managedAi={setup.managed_ai} csrf={csrf} list={list} refreshed={refreshed}/>}
       <ConnectorRow id="model-box-add" list={list} name={form.editing?`Edit ${form.editing.label}`:'Add a model'} glyph="+" open={setup.task==='add'||!!form.draft}
         status={{text:form.editing?'Not saved yet':setup.endpoints.length?'Connect a provider or a model server':'No models added yet',tone:'off'}}>
         <BoxNotice box="model-box-add"/>
