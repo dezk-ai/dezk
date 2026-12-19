@@ -6,8 +6,11 @@ from . import _mb
 class PolicyAndObservationsMixin:
     """Domain mixin for policy admission, action review, observations, routing, and images."""
 
-    def _execute_host_tool(self, grant, request, call):
-        """Run one host tool and bound its result; the guest never runs it."""
+    def _execute_host_tool(self, grant, request, call, whole=None):
+        """Run one host tool and bound its result; the guest never runs it.
+
+        With ``whole`` (a dict), a result that one record cannot hold is a preview, and ``whole['result_file']``
+        is the whole result for the caller to offer to the guest as a workspace file (ADR 0129)."""
         mb = _mb()
         call = self._semantic_call(call)
         entry = self.host_tools[call['name']]
@@ -61,6 +64,13 @@ class PolicyAndObservationsMixin:
             from ..browser_console import browser_refusal
             if browser_call:
                 self.ledger.finish_browser_call(grant, request, call, 'completed')
+            # Models can repeat call IDs across turns, and the guest does not replace a saved file, so the name
+            # is of the request and the call.
+            offered = (mb.oversized_result_file(call['name'], f"{request.get('request')}:{call.get('id')}", content)
+                       if whole is not None else None)
+            if offered is not None:
+                preview, whole['result_file'] = offered
+                return preview
             return browser_refusal(f'The {call["name"]} call ran, but its result was larger than '
                                    f'{mb.MAX_RECORD_BYTES // 1024} KiB, so it was not kept. If the call changed something, '
                                    'check that before you do it again. Ask for less: a smaller max, a shorter period or '

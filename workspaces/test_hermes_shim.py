@@ -207,6 +207,31 @@ class HermesShimTests(SimpleTestCase):
         self.assertTrue(bounded.startswith('<title>"a"\n</title>'))
         self.assertIn(OMITTED.split("{omitted}")[0], bounded)
         self.assertEqual(_bounded_result({**message, "content": "short"}), "short")
+        # ADR 0129 amendment (2026-12-19): the runner does not let the bound cut a tool's result. It saves the whole
+        # result with Hermes's own spill, and the model gets the preview and the path. read_file keeps its pinned
+        # threshold, so a saved result is not saved again; a result that fits is not saved.
+        from guest.hermes.tool_runner import HermesTools
+        persisted = []
+
+        def persist(*, content, tool_name, tool_use_id, env, config, threshold=None):
+            persisted.append((tool_name, threshold, len(content)))
+            return "<persisted-output>" if threshold == 0 else content
+        tools = HermesTools.__new__(HermesTools)
+        tools.scope, tools.own_note, tools.stores, tools.enabled = SimpleNamespace(task=lambda c: "t-" + c, key="k"), True, {}, []
+        tools.budget = SimpleNamespace(resolve_threshold=lambda name: float("inf") if name == "read_file" else 100_000)
+        tools.model_tools = SimpleNamespace(handle_function_call=lambda name, arguments, **_: arguments["out"])
+        with mock.patch.dict("sys.modules", {
+                "agent.tool_executor": SimpleNamespace(_ensure_file_checkpoint=None),
+                "agent.turn_explainers": SimpleNamespace(_extract_landed_file_mutation_paths=None,
+                                                         file_mutation_result_landed=None),
+                "tools.terminal_tool_lifecycle": SimpleNamespace(get_active_env=lambda task_id: None),
+                "tools.tool_result_storage": SimpleNamespace(maybe_persist_tool_result=persist)}):
+            results = [tools.call(name, {"out": out}, task_id="t", call_id=str(uuid4()))
+                       for name, out in (("terminal", big["content"]), ("terminal", "short"),
+                                         ("read_file", big["content"]))]
+        self.assertEqual(persisted, [("terminal", 0, len(big["content"])), ("terminal", None, 5),
+                                     ("read_file", None, len(big["content"]))])
+        self.assertEqual(results[:2], ["<persisted-output>", "short"])
 
     def test_host_driven_turn_runs_tools_through_the_runner_and_closes(self):
         """ADR 0243 section 2: the catalog first, one call at a time, cancel by call ID, and close."""

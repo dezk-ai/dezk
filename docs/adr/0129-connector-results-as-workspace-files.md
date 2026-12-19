@@ -65,9 +65,40 @@ An out-of-order or oversized piece request ends the channel.
 The guest saves the offered bytes in pieces, refuses a digest mismatch and an existing file, leaves no temporary file, and returns the host's tool result unchanged.
 A guest without the capability receives the truncated result as before.
 
+## Amendment, 2026-12-19: every tool result that one record cannot hold
+
+A turn record holds at most 32 KiB of a tool result.
+Before this amendment, only a connector read with its own file kept a larger result.
+A guest tool result over the bound was cut, and a guest-called host tool result over the bound was replaced by a refusal.
+The model then called the tool again, or it continued without the data.
+
+Decision:
+
+- The guest tool runner saves a guest tool result that the record cannot hold with the spill of Hermes.
+  Hermes already did this for a result over its own threshold (100,000 characters).
+  The runner now uses the record bound as the threshold.
+  The model gets the start of the result and the path of the file, and it reads the part that it needs.
+  `read_file` keeps its pinned threshold, so a saved result never makes a new saved result.
+  A failed save gives the start of the result and says that the result was not saved, as Hermes did before.
+- A guest-called host tool with no file of its own offers a result that the record cannot hold through the exchange of this record.
+  The record keeps the first 4,000 characters as `preview`, `untrusted: true`, and `saved_to` with the path and the size.
+  The file name is the tool name and 8 hexadecimal characters of a digest of the request and the call, with `.txt`.
+  A model can repeat a call ID in a later turn, and the guest does not replace a saved file.
+- The maximum size of a saved host result is the guest's bound of 64 MiB.
+  A larger result keeps the refusal of before.
+- Old files are removed as before.
+  `connector-results/` keeps the newest 50 saved results and none older than 30 days.
+  Hermes removes its spill files by its session retention.
+- A path that cannot reach the computer keeps the cut or the refusal of before.
+  This applies to a host tool that runs in the round, a batch of concurrent host reads, a host web tool, and a turn without a running computer.
+
+Agents that share a computer can read the files of one another.
+This is a property of a shared computer, not a new exposure, and the saved text is untrusted content, as the tool result is.
+The change to the guest runner takes effect with the next guest image.
+
 ## Not Covered
 
-This record does not save results of GitLab built-in or browser tools.
-It does not prune `connector-results/`; the member or a bot deletes files there.
+This record does not save results of GitLab built-in tools, or of browser tools that the host runs in the round.
+It does not prune `connector-results/` beyond the newest 50 saved results and 30 days; the member or an agent deletes other files there.
 It does not raise the model's 16 KiB tool result bound.
 It does not verify a server's result beyond the service's existing bounds.

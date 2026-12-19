@@ -1362,6 +1362,28 @@ def result_file_content(content, result_file, saved):
     return fit_result(shaped, MAX_RECORD_BYTES)
 
 
+RESULT_PREVIEW_CHARS = 4000
+
+
+def oversized_result_file(name, call_key, content):
+    """ADR 0129 amendment (2026-12-19): a guest-called host tool's result that one record cannot hold.
+
+    Returns the record's preview (the start of the result) and the whole result to offer to the guest as a
+    workspace file, or None when the guest cannot take a file of that size. ``result_file_content`` adds the
+    path, or says that the result was not saved. The saved text is untrusted, as the result is."""
+    from guest.hermes.bridge import RESULT_FILE_LIMIT
+    data = content.encode('utf-8')
+    if len(data) > RESULT_FILE_LIMIT:
+        return None
+    stem = re.sub(r'[^a-z0-9_-]+', '-', name.lower()).strip('-_')[:120] or 'tool'
+    digest = hashlib.sha256(str(call_key).encode('utf-8')).hexdigest()[:8]
+    preview = json.dumps({'preview': content[:RESULT_PREVIEW_CHARS], 'truncated': True, 'untrusted': True},
+                         sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+    return preview, {'name': f'{stem}-{digest}.txt', 'data': data,
+                     'note': 'The preview is the start of the result. The whole result is saved at path; read the '
+                             'part that you need with your file tools instead of calling the tool again.'}
+
+
 _TIME_SAMPLE_UNSET = object()
 
 

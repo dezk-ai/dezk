@@ -89,6 +89,9 @@ NAMES = {
 # as a field, be a method or property, or be assigned on the named variable in an
 # ``initializers`` module; ``parameters`` must be accepted by name.
 CLASSES = {
+    # The runner asks for a tool's own threshold before it saves a result that the record bound cannot hold.
+    ("tools.budget_config", "BudgetConfig"): {
+        "methods": ("resolve_threshold",), "attributes": (), "parameters": {"resolve_threshold": ("tool_name",)}},
     ("tools.skills_hub_clawhub", "ClawHubSource"): {
         "methods": ("_parse_identifier",), "attributes": (), "parameters": {"_parse_identifier": ("identifier",)}},
     ("run_agent", "AIAgent"): {
@@ -162,6 +165,8 @@ CLASSES = {
 
 # module-level function -> parameters it must accept by name.
 FUNCTION_PARAMETERS = {
+    ("tools.tool_result_storage", "maybe_persist_tool_result"): ("content", "tool_name", "tool_use_id", "env",
+                                                                  "config", "threshold"),
     ("tools.vision_tools", "_prepare_image"): ("image_url", "task_id", "region", "validate_decode"),
     ("tools.vision_tools", "_resize_image_for_vision"): ("image_path", "mime_type", "max_base64_bytes", "max_dimension", "force_jpeg"),
     ("tools.vision_tools", "_unlink_quietly"): ("path",),

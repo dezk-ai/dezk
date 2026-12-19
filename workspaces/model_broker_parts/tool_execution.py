@@ -368,9 +368,12 @@ class ToolExecutionMixin:
         # The ledger must be able to record this result before the tool runs.
         self.ledger.host_result_admissible(grant, request, call['id'])
         invalid_arguments = False
+        # ADR 0129 amendment (2026-12-19): a guest that can save a whole result gets one that the record cannot
+        # hold, in place of a refusal that kept none of it.
+        whole = {} if request.get('result_files') == 1 else None
         try:
             content = self._execute_host_tool(
-                grant, {'request': request['request'], 'round': round_number}, execution_call)
+                grant, {'request': request['request'], 'round': round_number}, execution_call, whole=whole)
         except mb.ProviderDenied as exc:
             from ..connector_tools import ConnectorArgumentsDenied
             if not entry.get('recover_invalid_arguments') or not isinstance(exc, ConnectorArgumentsDenied):
@@ -386,6 +389,8 @@ class ToolExecutionMixin:
         # file before the result is recorded; the host authors the note.
         take = entry.get('result_file')
         result_file = take(call['id']) if callable(take) and not invalid_arguments else None
+        if result_file is None and whole:
+            result_file = whole['result_file']
         return {'type': 'staged', 'grant': grant, 'call': call, 'wire_call': wire_call, 'entry': entry,
                 'execution_call': execution_call, 'content': content, 'invalid_arguments': invalid_arguments,
                 'observed': observed, 'resolved': resolved, 'records': records, 'round': round_number,
