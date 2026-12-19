@@ -483,9 +483,14 @@ class AssistantAndPreloadMixin:
             arguments = {'target': 'memory', 'action': 'add',
                          'content': f'[room: {self._room_notes[:80]}] {content.strip()}'}
         if name == 'workspace_notes':
-            return inspect_all(arguments, load)
+            # dezk-ai/dezk#363: with the date of each entry of the own note and the profile.
+            dated = (lambda target: self.note_session.note_dated(grant, target)) if callable(
+                getattr(self.note_session, 'note_dated', None)) else None
+            return inspect_all(arguments, load, dated=dated)
         if self._note_tool is None:
-            self._note_tool = NoteTool(load, lambda target, text: self.note_session.note_write(grant, target, text))
+            self._note_tool = NoteTool(load, lambda target, text: self.note_session.note_write(grant, target, text),
+                                       removals=not (getattr(self, '_scheduled_turn', False)
+                                                    or getattr(self, '_agent_reply_turn', False)))
         return self._note_tool.call(arguments)
 
     def _prepare_turn_host_tools(self, channel, grant, context):

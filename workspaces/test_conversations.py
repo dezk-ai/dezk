@@ -471,6 +471,23 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         self.assertEqual([self.store.note_read(self.subject, 'profile'), self.store.note_read(self.subject, 'shared'),
                           self.store.note_read(self.subject, 'bot', bot)],
                          ['written on the host', 'shared note', 'own note'])
+        # dezk-ai/dezk#363: the host dates each new or changed entry beside the note. An entry from before the first
+        # dated write stays undated, and the note text does not change.
+        later, entries = self.store.NOTE_IMPORT_FLOOR + 86400, ['own note', 'new fact', 'changed fact']
+        self.store.note_write(self.subject, 'bot', '\n§\n'.join(entries[:2]), bot, now=later,
+                              conversation=self.conversation)
+        self.store.note_write(self.subject, 'bot', '\n§\n'.join(entries), bot, now=later + 60,
+                              conversation=str(uuid4()))
+        text, dates = self.store.note_read(self.subject, 'bot', bot, dated=True)
+        self.assertEqual((text, dates[:2]), ('\n§\n'.join(entries), [None, [int(later), self.conversation]]))
+        self.assertEqual((self.store.note_read(self.subject, 'bot', bot), dates[2][0]), (text, int(later) + 60))
+        self.assertNotIn(b'new fact', self.at_rest())
+        for scope, values in (('shared', {'dated': True}), ('shared', {})):
+            with self.subTest(dated_scope=scope), self.assertRaises(ProviderDenied):
+                if values:
+                    self.store.note_read(self.subject, scope, **values)
+                else:
+                    self.store.note_write(self.subject, scope, 'x', conversation=self.conversation)
         for scope, wrong in (('bot', ''), ('shared', bot), ('other', '')):
             with self.subTest(scope=scope), self.assertRaises(ProviderDenied):
                 self.store.note_read(self.subject, scope, wrong)
@@ -478,6 +495,7 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
             self.store.note_write(self.subject, 'shared', 'x' * (16 * 1024 + 1))
         self.store.notes_delete(self.subject)
         self.assertIsNone(self.store.note_read(self.subject, 'bot', bot))
+        self.assertIsNone(self.store.note_read(self.subject, 'bot', self.store._note_dates_bot('bot', bot)))
         self.assertFalse(self.store.notes_imported(self.subject))
         # A second rename replaces the title; an empty one restores the first-message title.
         self.store.rename(self.subject, self.conversation, 'Q3 plan')

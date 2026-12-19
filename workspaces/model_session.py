@@ -399,6 +399,14 @@ class ModelSession:
         """ADR 0243 section 5: one note of the grant's member, or None."""
         return self.content(grant, 'agent.note.read', schema=1, target=target)['text']
 
+    def note_dated(self, grant, target):
+        """dezk-ai/dezk#363: an agent's own note or the profile, and for each entry ``[time, conversation]`` of its
+        last change or None."""
+        result = self.content(grant, 'agent.note.read', schema=1, target=target, dated=True)
+        if type(result.get('dates')) is not list:
+            raise ProviderDenied('Workspace note dates conflict.')
+        return result['text'], result['dates']
+
     def note_import(self, grant, notes):
         """The one copy of a member's note files; False when it was done before."""
         return self.content(grant, 'agent.note.import', schema=1, notes=notes)['imported']
