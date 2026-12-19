@@ -193,10 +193,60 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   </>;
 }
 
+const LOADING_RAIL_ROWS: readonly [string, string][] = [
+  ['62%', '84%'],
+  ['48%', '74%'],
+  ['58%', '68%'],
+  ['42%', '78%'],
+];
+
+function WorkspaceLoading() {
+  return <div className="workspace-loading" role="status" aria-live="polite">
+    <span className="visually-hidden">Loading your workspace…</span>
+    <aside className="workspace-loading-rail" aria-hidden="true">
+      <div className="workspace-loading-strip">
+        <span className="skel-bar workspace-loading-mark"/>
+        <span className="skel-bar workspace-loading-icon"/>
+        <span className="skel-bar workspace-loading-icon"/>
+        <span className="skel-bar workspace-loading-icon"/>
+      </div>
+      <div className="workspace-loading-list">
+        <div className="workspace-loading-head">
+          <span className="skel-bar" style={{width: '52%'}}/>
+        </div>
+        <div className="workspace-loading-search">
+          <span className="skel-bar sm" style={{width: '44%'}}/>
+        </div>
+        <div className="workspace-loading-items">
+          {LOADING_RAIL_ROWS.map(([titleW, subW], i) => <div key={i} className="workspace-loading-item">
+            <span className="skel-bar workspace-loading-avatar"/>
+            <div className="workspace-loading-lines">
+              <span className="skel-bar" style={{width: titleW}}/>
+              <span className="skel-bar sm" style={{width: subW}}/>
+            </div>
+          </div>)}
+        </div>
+        <div className="workspace-loading-foot">
+          <span className="skel-bar workspace-loading-avatar sm"/>
+          <span className="skel-bar sm" style={{width: '56%'}}/>
+        </div>
+      </div>
+    </aside>
+    <main className="workspace-loading-stage" aria-hidden="true">
+      <div className="workspace-loading-center">
+        <span className="workspace-spinner"/>
+      </div>
+      <div className="workspace-loading-composer">
+        <span className="skel-bar sm" style={{width: '32%'}}/>
+      </div>
+    </main>
+  </div>;
+}
+
 export function startApp(container: HTMLElement, options: Options) {
   const root: Root = createRoot(container);
   async function load() {
-    root.render(<p className="muted" role="status">Loading your workspace…</p>);
+    root.render(<WorkspaceLoading/>);
     let response: Response;
     try { response = await fetch(options.bootstrap, {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}}); }
     catch (_) { return failed(); }
