@@ -673,7 +673,7 @@ class HistoryAndSearchMixin:
     def history(self, subject, conversation, *, include_requests=False, cursor=None, include_details=True,
                 include_feedback=False, include_work=False):
         """A conversation's turns; feedback only as ``_feedback_shown`` allows. With ``include_work`` a finished
-        turn carries its work log entry (#363), when it has one."""
+        turn carries its work log entry (dezk-ai/dezk#363), when it has one."""
         cipher = self.key(subject, 'history', conversation)
         include_feedback = self._feedback_shown(subject, conversation, include_feedback)
         with self.read_snapshot():
@@ -729,7 +729,7 @@ class HistoryAndSearchMixin:
         if 'steer' in marks:
             turn['steering'] = self.steering_notes(subject, conversation, message, cipher=cipher)
         if include_work and 'work' in marks:
-            # #363: before `_apply_turn_marks`, which clears the marks of a canceled or round-limit turn.
+            # dezk-ai/dezk#363: before `_apply_turn_marks`, which clears the marks of a canceled or round-limit turn.
             from ..work_log import work_checked
             try:
                 turn['work'] = work_checked(self.read(cipher, subject, conversation, message, 'work', 0))

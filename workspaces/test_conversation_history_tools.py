@@ -32,7 +32,7 @@ class ConversationHistoryToolTests(TestCase):
                 self.assertEqual((refusal['ran'], refusal['refused']), (False, 'tool-arguments-invalid'))
                 self.assertIn('at most 256 bytes', refusal['guidance'])
         self.assertEqual(self.calls, [])
-        # #363: a search reads messages and work log entries; a kind names one of them, and the default sends none.
+        # dezk-ai/dezk#363: a search reads messages and work log entries; a kind names one of them, and the default sends none.
         for arguments, sent in (({'query': ' x '}, {}), ({'query': 'x', 'kind': 'all'}, {}),
                                 ({'query': 'x', 'kind': 'work', 'limit': 2}, {'kind': 'work'})):
             self.call(arguments)

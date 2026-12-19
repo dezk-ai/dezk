@@ -383,7 +383,7 @@ class TurnContextMixin:
                     if kind != 'work':
                         texts += [('assistant', be.searchable_answer(turn)), ('user', turn['text'])]
                     if kind != 'messages' and 'work' in turn:
-                        # #363: the turn's work log entry; it finds a silent run, which has no answer to search.
+                        # dezk-ai/dezk#363: the turn's work log entry; it finds a silent run, which has no answer to search.
                         texts.append(('work', work_text(turn['work'])))
                     found_turn = False
                     for role, text in texts:

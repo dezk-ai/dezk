@@ -365,7 +365,7 @@ class ModelSession:
     WORK_TALLIES = 256
 
     def _tally(self, grant):
-        """#363: the work tally of the grant's turn; the finish sends it and drops it. A turn that never finishes
+        """dezk-ai/dezk#363: the work tally of the grant's turn; the finish sends it and drops it. A turn that never finishes
         leaves its tally until the oldest of WORK_TALLIES are dropped."""
         from .work_log import WorkTally
         tallies = self.__dict__.setdefault('_work_tallies', {})
@@ -515,7 +515,7 @@ class ModelSession:
             finish['steering_seen'] = self._steering_seen[grant['message']]
         tally = self.__dict__.get('_work_tallies', {}).get(grant.get('message'))
         if tally is not None and tally.counts:
-            # #363: the turn's tool calls for its work log entry, so the content service does not read the transcript.
+            # dezk-ai/dezk#363: the turn's tool calls for its work log entry, so the content service does not read the transcript.
             finish['work'] = tally.value()
         if self.content(grant, 'finish', **finish) is not True:
             raise ProviderDenied('Answer terminal acknowledgment unavailable.')

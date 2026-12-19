@@ -536,7 +536,7 @@ class EvidenceFinishMixin:
 
     def _write_work_entry(self, cipher, subject, conversation, message, user, outcome, chunks, set_aside, working,
                           tally, *, clock=None):
-        """#363: the turn's work log entry beside its terminal. ``tally`` holds the tool calls that the model session
+        """dezk-ai/dezk#363: the turn's work log entry beside its terminal. ``tally`` holds the tool calls that the model session
         appended for the turn (None for none), so the finish does not read the transcript again. The answer line is
         the published answer of a completed turn only."""
         from ..work_log import work_entry

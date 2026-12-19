@@ -4,7 +4,7 @@ from contextlib import contextmanager
 
 from . import _be
 
-# #363: what conversation.search reads; `all` is the default.
+# dezk-ai/dezk#363: what conversation.search reads; `all` is the default.
 SEARCH_KINDS = ('all', 'messages', 'work')
 EFFECT_FIELDS = {
     'context': {'action', 'run'},
@@ -84,7 +84,7 @@ def _parse_finish_options(request):
         'work': None,
     }
     if 'work' in request:
-        # #363: the turn's tool calls, as the model session tallied them, for the turn's work log entry.
+        # dezk-ai/dezk#363: the turn's tool calls, as the model session tallied them, for the turn's work log entry.
         from ..work_log import tally_checked
         try:
             opts['work'] = tally_checked(request['work'])
@@ -199,7 +199,7 @@ def _parse_effect_request(request):
             raise be.ProviderDenied('Invalid agent content operation.')
         opts['round_start'] = request['start']
         request = {k: v for k, v in request.items() if k != 'start'}
-    # #363: a history search reads the turns' text, their work log entries, or both.
+    # dezk-ai/dezk#363: a history search reads the turns' text, their work log entries, or both.
     opts['search_kind'] = 'all'
     if action == 'conversation.search' and 'kind' in request:
         if request['kind'] not in SEARCH_KINDS:

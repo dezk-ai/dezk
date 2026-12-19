@@ -1,4 +1,4 @@
-"""The agent's work log: one entry for each finished turn (#363).
+"""The agent's work log: one entry for each finished turn (dezk-ai/dezk#363).
 
 The model session tallies the turn's host-observed tool calls as it appends their records, and the finish carries
 the tally. The content service writes the entry when the turn finishes, as a content record of the turn, encrypted

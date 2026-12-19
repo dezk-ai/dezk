@@ -17,7 +17,7 @@ ARGUMENT_REFUSAL = {'ran': False, 'refused': 'tool-arguments-invalid',
                     'guidance': 'Nothing was searched. Give query as text of at most %d bytes, such as a few key '
                                 'words, limit as a whole number from 1 to %d, and kind as all, messages or work; '
                                 'or leave limit and kind out.' % (QUERY_LIMIT, MAX_RESULTS)}
-# #363: what the search reads: the turns' messages and answers, the work log of each finished turn, or both.
+# dezk-ai/dezk#363: what the search reads: the turns' messages and answers, the work log of each finished turn, or both.
 KINDS = ('all', 'messages', 'work')
 
 

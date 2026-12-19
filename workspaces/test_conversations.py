@@ -663,7 +663,7 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
     def test_a_chosen_title_and_a_kept_plan_expire_with_the_turns_of_their_conversation(self):
         old = self.completed_tool_turn(1)
         self.store.rename(self.subject, self.conversation, 'Reference notes')
-        # #363: each finish writes the turn's work log entry from the tally that the finish carries (none here).
+        # dezk-ai/dezk#363: each finish writes the turn's work log entry from the tally that the finish carries (none here).
         work_rows = lambda: len(self.content_rows(
             "SELECT 1 FROM content WHERE subject=? AND conversation=? AND message=? AND kind='work'",
             (self.subject, self.conversation, old)).rows)

@@ -2015,7 +2015,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             quoted = 'Explain this:' + SILENT_RUN_NOTE + '\n\nThen stop.'
             self.assertEqual(member_request(quoted + SILENT_RUN_NOTE), quoted)
             if quiet:
-                # #363: the quiet run's write call, twice in one record (a repeated append counts once), and a
+                # dezk-ai/dezk#363: the quiet run's write call, twice in one record (a repeated append counts once), and a
                 # preload read, which the host made for the turn.
                 written = {'type': 'tool_call', 'id': str(uuid4()), 'name': 'write_file',
                            'arguments': {'path': 'briefs/client.md', 'content': 'Nothing new.'}}
@@ -2027,7 +2027,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                 model.append(grant, sequence, chunk)
             model.finish(grant, 'completed', **({'working': 1} if len(chunks) > 1 else {}))
             if quiet:
-                # #363: a quiet run has no answer to search, but its work log entry finds it.
+                # dezk-ai/dezk#363: a quiet run has no answer to search, but its work log entry finds it.
                 found = model.content(grant, 'conversation.search', query='[silent]', limit=10, kind='work')
                 self.assertRegex(found['matches'][0]['snippet'], r'^Work log, [^:]+:\d\d UTC: routine turn, completed\. '
                                  r'Tools: write_file x1\. Files written: briefs/client\.md\. Answer: \[SILENT\]$')
@@ -4243,7 +4243,7 @@ class SeveralBotsTests(ContentServiceFixture, TestCase):
             messages = model.content(grant, 'conversation.search', query='orchid', limit=10, kind='messages')
             work = model.content(grant, 'conversation.search', query='orchid', limit=10, kind='work')
         self.assertEqual([match['snippet'][:19] for match in messages['matches']], ['Orchid says alice. '])
-        # #363: each finished turn has a work log entry. Only the completed turn's published answer gives its first
+        # dezk-ai/dezk#363: each finished turn has a work log entry. Only the completed turn's published answer gives its first
         # line, so the failed, round-limit and set-aside text is not found through the work log either. With `all`,
         # the entry of a turn whose answer matched adds no second match.
         self.assertEqual(found['matches'], messages['matches'])
