@@ -58,7 +58,7 @@ def dated_entries(text, dates, now):
     """Each entry's start, the date of its last change and the conversation of that change, oldest first.
     An entry from before the host kept dates is 'unknown' and comes first."""
     listed = []
-    for entry, date in list(zip(parse_entries(text), dates, strict=True))[:DATED_ENTRIES]:
+    for entry, date in zip(parse_entries(text), dates, strict=True):
         start = entry[:DATED_START] + ('...' if len(entry) > DATED_START else '')
         if date is None:
             listed.append((-1, {'start': start, 'changed': 'unknown'}))
@@ -67,7 +67,7 @@ def dated_entries(text, dates, now):
         listed.append((moment, {'start': start, 'changed': time.strftime('%Y-%m-%d', time.gmtime(moment)),
                                 'days_ago': max(0, int((now - moment) // 86400)),
                                 **({'conversation': conversation} if conversation else {})}))
-    return [item for _, item in sorted(listed, key=lambda pair: pair[0])]
+    return [item for _, item in sorted(listed, key=lambda pair: pair[0])[:DATED_ENTRIES]]
 
 
 def inspect_all(arguments, load, *, own_note=True, dated=None, now=None):
