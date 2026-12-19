@@ -248,15 +248,16 @@ def connect(member, *, api_key='', enable_models=True, model_id='', enable_voice
 
         with transaction.atomic():
             speech = SpeechSetting.objects.select_for_update().filter(organization=org).first()
-            # A partial setup: one voice service uses the managed key and the other is off or uses another
-            # provider. The Voice box starts checked for it, so a save keeps a service that another provider runs;
-            # the administrator turns that service off in Voice settings to move it to Dezk Managed AI.
-            dictation_managed = bool(speech is not None and speech.dictation and speech.key_id == named_key.pk)
-            read_aloud_managed = bool(speech is not None and speech.provider_voice and speech.voice_key_id == named_key.pk)
-            partial = dictation_managed != read_aloud_managed
-            keep_dictation = partial and speech.dictation and not dictation_managed
-            keep_read_aloud = partial and speech.provider_voice and not read_aloud_managed
             if enable_voice:
+                # A partial setup: one voice service uses the managed key and the other is off or uses another
+                # provider. The Voice box starts checked for it, so a save keeps a service that another provider
+                # runs; the administrator turns that service off in Voice settings to move it to Dezk Managed AI.
+                dictation_managed = bool(speech is not None and speech.dictation and speech.key_id == named_key.pk)
+                read_aloud_managed = bool(
+                    speech is not None and speech.provider_voice and speech.voice_key_id == named_key.pk)
+                partial = dictation_managed != read_aloud_managed
+                keep_dictation = partial and speech.dictation and not dictation_managed
+                keep_read_aloud = partial and speech.provider_voice and not read_aloud_managed
                 stt_model = (
                     speech.model if speech is not None and speech.key_id == named_key.pk and speech.model
                     else DEFAULT_STT_MODEL

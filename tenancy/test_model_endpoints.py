@@ -982,6 +982,13 @@ class ModelEndpointTests(TestCase):
         self.assertEqual(bad.status_code, 200)
         self.assertFalse(bad.json()['ok'])
         self.assertIn('dezk_gw_', bad.json()['notice'])
+        # A save with nothing to connect and no managed key leaves another provider's voice service alone.
+        SpeechSetting.objects.create(organization=self.company, updated_by=self.admin, dictation=True,
+                                     base_url='https://api.openai.com',
+                                     model='whisper-1')
+        self.assertTrue(self.client.post(connect_url, {}, headers={'Accept': 'application/json'}).json()['ok'])
+        self.assertEqual(SpeechSetting.objects.filter(organization=self.company, dictation=True).count(), 1)
+        SpeechSetting.objects.filter(organization=self.company).delete()
         custody.return_value = {'ok': True}
 
         def _ws_rpc(sock, payload, **kwargs):
