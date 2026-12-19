@@ -7308,6 +7308,9 @@ test('React authentication shell keeps native credentials and CSRF out of client
   // The owner (2026-12-18): nothing is kept unless the person chooses it, and the choice stays in the browser.
   const remember = page.getByLabel('Remember me on this device');
   await expect(remember).not.toBeChecked();
+  // The owner (2026-12-19): the box is above every way to sign in, outside the password form.
+  expect(await remember.evaluate(box => [!!box.closest('form'),
+    !!(box.compareDocumentPosition(document.getElementById('id_username')!) & Node.DOCUMENT_POSITION_FOLLOWING)])).toEqual([false, true]);
   await remember.check();
   await expect(page.getByText('Do not use this on a shared computer.')).toBeVisible();
   await page.getByLabel('Password').fill('browser-only-password');

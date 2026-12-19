@@ -85,6 +85,11 @@ function Login({state}: {state: LoginState}) {
     <h1>Welcome back.</h1>
     <p className="muted">Sign in to Dezk.</p>
     {state.ended && <p className="notice" role="status">{state.ended} Sign in again to continue.</p>}
+    {/* The owner (2026-12-19): the box is above every way to sign in, not in the password form, so a person who signs
+      * in another way (an extension's sign-in) sees it too. */}
+    <label className="auth-remember"><input type="checkbox" checked={remember}
+      onChange={event => choose(event.target.checked)}/> Remember me on this device</label>
+    {remember && <p className="muted small">Keeps your email and how you signed in, also after you sign out. Do not use this on a shared computer.</p>}
     {offer && <section className="auth-last" aria-label="Last sign-in on this device">
       {offer.method === 'password' && <p>You last signed in here as <strong>{offer.name}</strong>. Enter your password below.</p>}
       {'Continue' in offer && <offer.Continue offer={offer} state={state}/>}
@@ -107,9 +112,6 @@ function Login({state}: {state: LoginState}) {
         defaultValue={state.username || (remembered ? offer.name : '')} required autoFocus={!offer || state.invalid}/>
       <label htmlFor="id_password">Password</label>
       <input id="id_password" name="password" type="password" autoComplete="current-password" required autoFocus={remembered}/>
-      <label className="auth-remember"><input type="checkbox" checked={remember}
-        onChange={event => choose(event.target.checked)}/> Remember me on this device</label>
-      {remember && <p className="muted small">Keeps your email and how you signed in, also after you sign out. Do not use this on a shared computer.</p>}
       <button type="submit">Sign in →</button>
     </form>
     {state.passwordResetUrl && <p className="auth-return"><a href={state.passwordResetUrl}>Forgot your password?</a></p>}
