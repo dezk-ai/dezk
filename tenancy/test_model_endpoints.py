@@ -1025,6 +1025,21 @@ class ModelEndpointTests(TestCase):
         self.assertTrue(keep_voice.json()['ok'])
         speech.refresh_from_db()
         self.assertEqual((speech.model, speech.voice_name), ('gpt-4o-transcribe', 'nova'))
+        # A partial setup keeps the voice service that another provider runs: the Voice box starts checked for it.
+        other_key = ModelKey.objects.create(organization=self.company, provider=ModelProviderKey.Provider.OPENAI,
+                                            name='Own voice', created_by=self.admin)
+        SpeechSetting.objects.filter(organization=self.company).update(
+            voice_key=other_key, voice_base_url='https://api.openai.com', voice_model='tts-1')
+        with override_settings(WEB_SEARCH_ENABLED=True):
+            self.assertEqual(self.boot().json()['snapshots']['model_setup']['managed_ai']['voice']['mode'], 'partial')
+            self.assertTrue(self.client.post(
+                connect_url, {'enable_models': 'on', 'model': 'anthropic/claude-sonnet-5.5', 'enable_voice': 'on',
+                              'enable_search': 'on'}, headers={'Accept': 'application/json'}).json()['ok'])
+        speech.refresh_from_db()
+        self.assertEqual((speech.dictation, speech.provider_voice, speech.voice_key_id, speech.voice_base_url,
+                          speech.voice_model), (True, True, other_key.pk, 'https://api.openai.com', 'tts-1'))
+        SpeechSetting.objects.filter(organization=self.company).update(
+            voice_key=speech.key_id, voice_base_url='https://models.dezk.ai', voice_model='gpt-4o-mini-tts')
         ws = WebSearchSetting.objects.get(organization=self.company)
         self.assertEqual((ws.provider, ws.enabled), ('dezk', True))
         self.assertTrue(WebSearchKey.objects.filter(organization=self.company, provider='dezk', state='active').exists())

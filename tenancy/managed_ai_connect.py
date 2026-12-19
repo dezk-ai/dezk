@@ -248,6 +248,14 @@ def connect(member, *, api_key='', enable_models=True, model_id='', enable_voice
 
         with transaction.atomic():
             speech = SpeechSetting.objects.select_for_update().filter(organization=org).first()
+            # A partial setup: one voice service uses the managed key and the other is off or uses another
+            # provider. The Voice box starts checked for it, so a save keeps a service that another provider runs;
+            # the administrator turns that service off in Voice settings to move it to Dezk Managed AI.
+            dictation_managed = bool(speech is not None and speech.dictation and speech.key_id == named_key.pk)
+            read_aloud_managed = bool(speech is not None and speech.provider_voice and speech.voice_key_id == named_key.pk)
+            partial = dictation_managed != read_aloud_managed
+            keep_dictation = partial and speech.dictation and not dictation_managed
+            keep_read_aloud = partial and speech.provider_voice and not read_aloud_managed
             if enable_voice:
                 stt_model = (
                     speech.model if speech is not None and speech.key_id == named_key.pk and speech.model
@@ -263,10 +271,12 @@ def connect(member, *, api_key='', enable_models=True, model_id='', enable_voice
                     if speech is not None and speech.voice_key_id == named_key.pk and speech.voice_name
                     else DEFAULT_VOICE
                 )
-                voice_settings.set_dictation(member, True, str(named_key.pk), origin, stt_model)
-                voice_settings.set_provider_voice(
-                    member, True, str(named_key.pk), origin, tts_model, voice_name,
-                )
+                if not keep_dictation:
+                    voice_settings.set_dictation(member, True, str(named_key.pk), origin, stt_model)
+                if not keep_read_aloud:
+                    voice_settings.set_provider_voice(
+                        member, True, str(named_key.pk), origin, tts_model, voice_name,
+                    )
             elif speech is not None and named_key is not None:
                 if speech.dictation and speech.key_id == named_key.pk:
                     voice_settings.set_dictation(member, False, speech.key_id, speech.base_url, speech.model)
