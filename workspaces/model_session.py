@@ -59,6 +59,15 @@ def _steering_checked(value):
     return True
 
 
+def _plan_checked(value):
+    """#363: a kept plan in the tool's bounds, with at least one open item."""
+    from .kept_plan import has_open, plan_checked
+    try:
+        return plan_checked(value) == value and has_open(value)
+    except ValueError:
+        return False
+
+
 def _carried_checked(value):
     """Host-observed tool calls, each followed by its result, within the carried bound."""
     from .conversation_compaction import CARRIED_BYTES
@@ -222,7 +231,8 @@ class ModelSession:
             {'base_cursor', 'prefix'} if whole else set())
         optional = {'bot', 'plugins', 'preload_tools', 'preload_hint_issues', 'attachments', 'host_clock',
                     'sovereignty', 'guest_hub_skills', 'skill_index', 'host_notes', 'agent_roster',
-                    'agent_roster_more', 'scheduled_turn', 'steering'} | ({'earlier_tools', 'compaction', 'carried'} if whole else set())
+                    'agent_roster_more', 'scheduled_turn', 'steering'} | (
+                        {'earlier_tools', 'compaction', 'carried', 'plan'} if whole else set())
         added = set(value) - optional - fields if isinstance(value, dict) else set()
         answers = None
         if added:
@@ -244,6 +254,8 @@ class ModelSession:
                                                  or not 0 < len(value['earlier_tools']) <= 4096)
                 # The condensed tool results of the unfinished turn before, as call and result pairs.
                 or 'carried' in value and not _carried_checked(value['carried'])
+                # #363: the kept plan of an earlier turn, which has an open item.
+                or 'plan' in value and not _plan_checked(value['plan'])
                 # Present only when the company turned public hub install on.
                 # ADR 0290: the earlier turns in the history, by message, and whether a summary starts it.
                 or 'compaction' in value and not _compaction_checked(value['compaction'], value['prefix'])
@@ -354,6 +366,14 @@ class ModelSession:
         result = self.content(grant, 'agent.summary', schema=1, through=through, text=text)
         if result != {'stored': True}:
             raise ProviderDenied('Conversation summary acknowledgment conflicts.')
+
+    def plan_write(self, grant, todos):
+        """#363: keep the turn's plan for the next turn of its conversation, or remove the kept plan.
+        Return whether a plan is kept."""
+        result = self.content(grant, 'agent.plan', schema=1, todos=todos)
+        if result not in ({'kept': True}, {'kept': False}):
+            raise ProviderDenied('Kept plan acknowledgment conflicts.')
+        return result['kept']
 
     def note_read(self, grant, target):
         """ADR 0243 section 5: one note of the grant's member, or None."""

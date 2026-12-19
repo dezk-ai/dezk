@@ -525,9 +525,18 @@ class NotesInLaterTurnsTests(ModelBrokerV2Fixture):
                 # "/remember that ..." keeps the fact, not the word "that".
                 self.assertNotIn('that I like', context)
 
-    async def test_a_note_remembered_mid_conversation_is_read_by_the_next_turn(self):
+    async def test_a_note_remembered_and_a_plan_kept_mid_conversation_reach_the_next_turn(self):
         first = await self.turn('what is the best day of the week?', 'I do not know.')
         self.assertNotIn('fridays are the best day', first)
         self.remember('fridays are the best day')
-        self.assertIn('fridays are the best day', await self.turn('what is the best day?', 'Friday.'))
-        self.assertIn('fridays are the best day', await self.turn('and the worst?', 'Monday.'))
+        # #363: the plan that an earlier turn kept is in the next turn's runtime notice, the last message.
+        self.plan = [{'id': 'a', 'content': 'Ask about the weekend', 'status': 'pending'}]
+        second = await self.turn('what is the best day?', 'Friday.')
+        self.assertIn('fridays are the best day', second)
+        self.assertTrue(second.endswith('</platform_runtime>'))
+        self.assertIn('[Host note: your plan from an earlier turn', second.rsplit('Friday', 1)[-1])
+        self.assertIn('- [pending] Ask about the weekend', second)
+        del self.plan
+        third = await self.turn('and the worst?', 'Monday.')
+        self.assertIn('fridays are the best day', third)
+        self.assertNotIn('Ask about the weekend', third)

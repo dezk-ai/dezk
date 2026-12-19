@@ -646,6 +646,11 @@ HOST_TOOL_DESCRIPTIONS = {
                   'undo file changes. A terminal command makes no checkpoint. This tool does not show, open or read '
                   'a file: to show a file to the member, call file.show; to read one, call read_file. Restore never '
                   'changes external effects or VM state.'),
+    # #363: open items of the plan last to the next turn of the conversation (the guest's text says "this turn only").
+    'todo_list': ('Track a short plan. Omit todos to read; provide the full list to replace it, or [] to clear. '
+                  'Open items last to the next turn of this conversation; a list with no open item does not. '
+                  'At most 16 items; IDs 32 UTF-8 bytes, content 256 UTF-8 bytes; at most one in_progress. '
+                  'A completed item is a model claim, not proof of execution.'),
     'clarify': ('Ask the user one or more questions in an interactive card before continuing. '
                 'Call clarify whenever you ask the user to choose among options (including A/B or Yes/No '
                 'confirmations) or ask two or more structured questions, instead of writing options or '

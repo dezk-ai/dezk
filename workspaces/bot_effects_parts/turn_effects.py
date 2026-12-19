@@ -17,6 +17,7 @@ EFFECT_FIELDS = {
     'agent.note.write': {'action', 'schema', 'run', 'target', 'text'},
     'agent.note.import': {'action', 'schema', 'run', 'notes'},
     'agent.summary': {'action', 'schema', 'run', 'through', 'text'},
+    'agent.plan': {'action', 'schema', 'run', 'todos'},
     'agent.append': {'action', 'schema', 'run', 'round', 'sequence', 'origin', 'record'},
     'agent.answer': {'action', 'schema', 'run', 'round', 'sequence', 'answer_sequence', 'text'},
     'alignment': {'action', 'run', 'round', 'result'},
@@ -294,6 +295,7 @@ class TurnEffectsMixin:
         'agent.append': '_effect_agent_append',
         'agent.note.import': '_effect_agent_note_import',
         'agent.summary': '_effect_agent_summary',
+        'agent.plan': '_effect_agent_plan',
         'agent.note.read': '_effect_agent_note',
         'agent.note.write': '_effect_agent_note',
         'agent.answer': '_effect_agent_answer',
@@ -450,6 +452,10 @@ class TurnEffectsMixin:
                 return (tenant == owner['tenant'] and subject == owner['subject'] and target == conversation
                         and ((item is None and operation in ('summary', 'history'))
                              or (operation == 'append' and item == message)))
+            # #363: the run keeps the plan of its own conversation only.
+            if action == 'agent.plan':
+                return (tenant == owner['tenant'] and subject == owner['subject'] and target == conversation
+                        and item is None and operation == 'plan')
             # A room turn's context reads the agent's own note that its owner shares with the room.
             if operation == 'note-read' and action in ('context', 'agent.context', 'agent.round'):
                 return tenant == owner['tenant'] and subject == owner['subject'] and target == subject
@@ -641,6 +647,14 @@ class TurnEffectsMixin:
             raise be.ProviderDenied('Workspace note denied for a room turn.')
         return {'imported': store.note_import(
             owner['subject'], [(item['scope'], item['bot'], item['text']) for item in notes])}
+
+    def _effect_agent_plan(self, action, request, grant, bot, opts, store, current):
+        # #363: the grant names the owner, the conversation, the turn and the agent; the request names only the plan.
+        be = _be()
+        if type(request['todos']) is not list:
+            raise be.ProviderDenied('Invalid plan.')
+        return store.store_plan(grant['owner']['subject'], grant['conversation'], grant['message'], bot['bot'],
+                                request['todos'])
 
     def _effect_agent_summary(self, action, request, grant, bot, opts, store, current):
         # ADR 0290: the turns it covers must be earlier turns of the run's own conversation; the grant

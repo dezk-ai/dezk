@@ -98,7 +98,8 @@ def tool_event(call_id, name='terminal', arguments=None, sequence=0):
 
 # The optional fields of an agent context, in their order; a test sets each one on the fixture. A test of an extension
 # gives its further fields with the fixture attribute ``optional_context``.
-OPTIONAL_CONTEXT = ('host_clock', 'earlier_tools', 'carried', 'compaction', 'agent_roster', 'scheduled_turn', 'steering')
+OPTIONAL_CONTEXT = ('host_clock', 'earlier_tools', 'carried', 'compaction', 'agent_roster', 'scheduled_turn', 'steering',
+                    'plan')
 
 
 class ModelBrokerV2Fixture(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, ModelAuditFixture,
@@ -191,7 +192,7 @@ class ModelBrokerV2Fixture(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Mo
     def agent_round(self, grant, start=0):
         """The narrow context of a later round (ADR 0024 amendment of 2026-11-13), with the records from ``start``."""
         value = {name: value for name, value in self.agent_context(grant).items()
-                 if name not in ('prefix', 'base_cursor', 'earlier_tools', 'compaction', 'carried')}
+                 if name not in ('prefix', 'base_cursor', 'earlier_tools', 'compaction', 'carried', 'plan')}
         return {**value, 'records': value['records'][start:], 'transcript_start': start}
 
     def agent_append(self, grant, round_number, sequence, origin, record):
