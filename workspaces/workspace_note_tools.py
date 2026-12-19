@@ -92,13 +92,14 @@ def note_folders(note):
 # agent's name; a model that names its own folder does not give the same name each turn.
 # Owner, 2026-11-12: the documents, diagrams and pages that skills make go in the agent's
 # folder of that kind too, so that a member finds them by the agent's name.
+# ADR 0131 amendment of 2026-12-18: the goal skill keeps an agent's one goal in its Goals folder, so each run of the goal finds it.
 # docs/editions.md: an extension may give the folders of its own skills (:func:`folder_roots`).
 AGENT_FOLDER_ROOTS = (('To-do', '/run/workspace/home/todo'), ('Project', '/run/workspace/home/projects'),
                       ('Documents', '/run/workspace/home/documents'), ('Diagrams', '/run/workspace/home/diagrams'),
-                      ('Pages', '/run/workspace/home/pages'))
-# The to-do and project helpers make their folders with `new`; each other helper makes its folder when it first
-# saves into it.
-MADE_WITH_NEW = frozenset({'To-do', 'Project'})
+                      ('Pages', '/run/workspace/home/pages'), ('Goals', '/run/workspace/home/goals'))
+# The to-do, project and goal helpers make their folders with `new`; each other helper makes its folder when it
+# first saves into it.
+MADE_WITH_NEW = frozenset({'To-do', 'Project', 'Goals'})
 
 
 def folder_roots():

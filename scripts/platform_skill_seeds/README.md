@@ -74,6 +74,17 @@ It loads an extension `todo_extension.py` from its own folder when one is there,
 Since revision 2.2.0 an extension also adds its own options to `add` and `note`.
 This seed has no extension, so its app shows no link and its commands take no extension option.
 
+## Goals
+
+`goal` keeps one objective of an agent over many runs, until a check shows that it is done.
+The member sets the goal in a chat, with a done-when check and a run limit (ADR 0131 amendment of 2026-12-18).
+Its helper `goal.py` keeps `goal.json` and a readable `goal.md` in the agent's Goals folder.
+At the start of each run, the agent schedules the next run as a one-time routine with `cronjob_manage`.
+A run that made progress and needs nothing from the member answers `[SILENT]` (ADR 0313 amendment of 2026-12-17).
+The run limit is an application guard that the helper and the skill keep in the guest; it is not a boundary.
+The member's spend cap and the host's schedule bounds stay as they are.
+It needs no host code other than the Goals folder line.
+
 ## Project plans
 
 `project-plan` keeps project plans as markdown files on the computer (ADR 0272).

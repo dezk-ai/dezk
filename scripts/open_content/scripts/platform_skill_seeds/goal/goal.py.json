@@ -1,0 +1,5 @@
+{
+ "entry_points": {
+  "scripts/platform_skill_seeds/goal/goal.py": "goal skill helper: the agent copies it into its computer and runs it in the terminal, as SKILL.md says"
+ }
+}
