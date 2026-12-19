@@ -459,10 +459,11 @@ class PolicyAndObservationsMixin:
         return list(outstanding.values())
 
     @staticmethod
-    def _browser_source_binding(grant, round_number, request_digest, call, content_digest):
+    def _browser_source_binding(grant, round_number, request_digest, call, content_digest, *, binding=None):
+        """``binding`` is the stored binding of the round, which an earlier attempt's round keeps (ADR 0316)."""
         mb = _mb()
         return mb.hashlib.sha256(mb.canonical_bytes({
-            'grant': mb.ModelLedger.binding(grant), 'round': round_number,
+            'grant': mb.ModelLedger.binding(grant) if binding is None else binding, 'round': round_number,
             'request_digest': request_digest, 'call': call,
             'content_digest': content_digest})).hexdigest()
 
@@ -473,7 +474,7 @@ class PolicyAndObservationsMixin:
 
     def _check_browser_sources(self, grant, records):
         mb = _mb()
-        calls, sources, rounds = {}, {}, None
+        calls, sources, rounds, accepted = {}, {}, None, None
         for wrapper in records:
             record = wrapper['record']
             if record['type'] == 'tool_call':
@@ -484,8 +485,9 @@ class PolicyAndObservationsMixin:
                 if rounds is None:
                     # One read of this turn's rounds, not one per retained source.
                     rounds = {row['round_number']: row for row in self.ledger.records.round_provenances((grant['owner']['subject'], grant['message']))}
+                    accepted = self.ledger.accepted_bindings(grant)
                 row = rounds.get(wrapper['round'])
-                if (call is None or row is None or row['binding'] != mb.ModelLedger.binding(grant)
+                if (call is None or row is None or row['binding'] not in accepted
                         or record['source']['owner'] != grant['owner']
                         or record['source']['source'] != self._browser_source_id(record['binding_digest'])
                         or record['name'] != call['name'] or record['tool_call_id'] in sources
@@ -493,7 +495,7 @@ class PolicyAndObservationsMixin:
                         # which the stored record keeps (ADR 0030 order 3, 2026-09-24).
                         or record['binding_digest'] != self._browser_source_binding(
                             grant, wrapper['round'], row['request_digest'], self._semantic_call(call),
-                            record['source']['content_digest'])):
+                            record['source']['content_digest'], binding=row['binding'])):
                     raise mb.ProviderDenied('Retained browser provenance binding conflicts.')
                 sources[record['tool_call_id']] = record
             elif record['type'] == 'tool_result' and (mb.browser_page_result(record['name'], record.get('content'))

@@ -28,6 +28,8 @@ def _model_input_sources(ledger, policy_store, grant, *, through_round, policy_r
     # Read a consistent bounded prefix. Admission rechecks current channel
     # authority after this read; historical policy expiry is not a new grant.
     with ledger.transaction(), _policy_read_session(policy_store.records, ledger.records):
+        # ADR 0316: a resumed turn's earlier rounds ran under its earlier attempts' bindings.
+        previous = ledger.accepted_bindings(grant) - {binding}
         rows = ledger.records.input_rounds((grant['owner']['subject'], grant['message'], through_round))
         if [row['round_number'] for row in rows] != list(range(1, through_round + 1)):
             raise ProviderDenied('Complete model input evidence unavailable.')
@@ -39,13 +41,16 @@ def _model_input_sources(ledger, policy_store, grant, *, through_round, policy_r
                 if row['binding'] != binding or row['state'] != 'tool_results_required':
                     raise ProviderDenied('Model input binding unavailable.')
                 continue
-            if (row['binding'] != binding or row['state'] not in {
-                    'attempted', 'tool_results_required', 'continuation_required', 'completed', 'round_limit'}
+            # A round that an earlier attempt left in flight was settled as unknown; its input still counts.
+            states = {'attempted', 'tool_results_required', 'continuation_required', 'completed', 'round_limit'}
+            if (row['binding'] not in {binding, *previous}
+                    or row['state'] not in (states | {'unknown'} if row['binding'] in previous else states)
                     or row['base_cursor'] is None or row['input_receipts'] is None):
                 raise ProviderDenied('Model input binding unavailable.')
+            ran = _binding_run(row['binding'])
             policy = policy_store.find_policy_input(row['request'])
             if (policy is None or policy['owner'] != grant['owner']
-                    or policy['run'] != grant['run'] or policy['generation'] != grant['generation']
+                    or policy['run'] != ran['run'] or policy['generation'] != ran['generation']
                     or policy['request'] != row['request'] or policy['operation_class'] != 'model'
                     or policy['operation'] != 'model.respond' or policy['policy_effect'] != 'allow'
                     or policy['policy_revisions'] != policy['current_policy_revisions']):
@@ -68,6 +73,16 @@ def _model_input_sources(ledger, policy_store, grant, *, through_round, policy_r
     accumulated = accumulate_provenance(sources, owner=grant['owner'],
                                         current_policy_revisions=policy_revisions)
     return {'sources': accumulated['sources'], 'complete': True}
+
+
+def _binding_run(binding):
+    """The run and generation of a stored ledger binding."""
+    import json
+    try:
+        value = json.loads(binding)
+        return {'run': value['run'], 'generation': value['generation']}
+    except (TypeError, ValueError, KeyError):
+        raise ProviderDenied('Model input binding unavailable.') from None
 
 
 def _policy_read_session(records, ledger_records):

@@ -187,7 +187,8 @@ class ModelRoundLedgerTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, T
         self.assertIsNone(self.ledger_db.execute('SELECT 1 FROM round_turns').fetchone())
 
 
-    def test_conflict_skip_ninth_and_active_round_are_denied(self):
+    def test_conflict_skip_ninth_active_round_and_resume_identity_are_denied(self):
+        self.grant['run'] = self.grant['message']  # A member turn's first attempt runs under its message.
         with self.assertRaisesRegex(ProviderDenied, 'Unexpected'):
             self.reserve(self.request(2))
         with self.assertRaisesRegex(ProviderDenied, 'Unexpected'):
@@ -200,6 +201,26 @@ class ModelRoundLedgerTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, T
             self.reserve({**first, 'segment': [{'role': 'user', 'content': 'changed'}]})
         with self.assertRaisesRegex(ProviderDenied, 'already active'):
             self.reserve(self.request(2))
+        # ADR 0316: a later attempt continues under its own run; it changes no identity field of the turn.
+        from .dispatch_queue import attempt_run
+        first_grant, available = dict(self.grant), self.ledger.records.budget()[0]
+        later = {**self.grant, 'run': attempt_run(self.grant['message'], 2), 'generation': 2, 'session_epoch': 2,
+                 'run_deadline': 1500}
+        for refused in ({**later, 'bot_version': str(uuid4())}, {**later, 'permission_revision': 1},
+                        {**later, 'run': str(uuid4())}):
+            with self.assertRaisesRegex(ProviderDenied, 'cannot resume'):
+                self.ledger.resume_turn(refused)
+        turn = self.ledger.resume_turn(later)
+        self.assertEqual(tuple(self.ledger.resume_turn(later)), tuple(turn))
+        self.assertEqual((turn['expected_round'], turn['state'], json.loads(turn['previous_bindings'])),
+                         (2, 'active', [self.ledger.binding(first_grant)]))
+        # The round in flight is settled as unknown and keeps its reservation; the next round continues.
+        row = self.ledger.records.round((self.owner['subject'], self.grant['message'], 1))
+        self.assertEqual((row['state'], row['charged'], row['binding']), ('unknown', None, self.ledger.binding(first_grant)))
+        self.assertEqual(self.ledger.records.budget()[0], available)
+        self.grant = later
+        self.reserve(self.request(2))
+        self.assertEqual(self.ledger.accepted_bindings(later), {self.ledger.binding(later), self.ledger.binding(first_grant)})
 
 
     def run_tool_rounds(self, count, *, round_limit):

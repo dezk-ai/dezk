@@ -569,6 +569,8 @@ class ModelBroker(
         # ADR 0230: the owner of each round number of the turn, and its children.
         self._round_sequence = {}
         self._delegations = {}
+        # ADR 0316: a later attempt's plan, and the (round, call) pairs whose closed note the host may send.
+        self.resume_plan, self._resume_notes = None, frozenset()
 
     def _check_round_capacity(self, limit):
         # Each model round uses an attempt, and the turn can add a summary call.

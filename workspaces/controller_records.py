@@ -67,10 +67,11 @@ class AdmissionOperation(Enum):
         'turns.id=turn_diagnostics.turn AND turns.owner=turn_diagnostics.owner WHERE turn_diagnostics.turn '
         'IN (__wanted__)')
     STATES_SELECT = (
-        'WITH turns AS (SELECT id,owner,context,state,position AS rowid FROM controller_execution.turns '
-        'WHERE store=%(store)s) SELECT id,state FROM turns WHERE owner=%(p0)s AND id IN (__wanted__)')
+        'WITH turns AS (SELECT id,owner,context,state,resume,position AS rowid FROM controller_execution.turns '
+        'WHERE store=%(store)s) SELECT id,state,resume IS NOT NULL AS resumed FROM turns WHERE owner=%(p0)s AND id '
+        'IN (__wanted__)')
     WORKSPACE_SELECT = (
-        'WITH workspaces AS (SELECT workspace,owner,generation,slot,kind FROM '
+        'WITH workspaces AS (SELECT workspace,owner,generation,slot,kind,turn FROM '
         'controller_execution.workspaces WHERE store=%(store)s) SELECT * FROM workspaces WHERE '
         'workspace=%(p0)s')
     ACTIVE_OWNERS_SELECT = (
@@ -79,12 +80,12 @@ class AdmissionOperation(Enum):
         "SELECT owner FROM controller_execution.turns WHERE store=%(store)s AND state='queued'")
     # ADR 0300 step 4: the extra bot slots beside a workspace's bot slot.
     PARALLEL_SELECT = (
-        'WITH parallel_bots AS (SELECT workspace,owner,generation,slot,context FROM '
+        'WITH parallel_bots AS (SELECT workspace,owner,generation,slot,context,turn FROM '
         'controller_execution.parallel_bots WHERE store=%(store)s) SELECT * FROM parallel_bots WHERE '
         'workspace=%(p0)s ORDER BY slot')
     PARALLEL_INSERT = (
-        'INSERT INTO controller_execution.parallel_bots (store,workspace,owner,generation,slot,context) '
-        'VALUES (%(store)s,%(p0)s, %(p1)s, %(p2)s, %(p3)s, %(p4)s)')
+        'INSERT INTO controller_execution.parallel_bots (store,workspace,owner,generation,slot,context,turn) '
+        'VALUES (%(store)s,%(p0)s, %(p1)s, %(p2)s, %(p3)s, %(p4)s, %(p5)s)')
     PARALLEL_DELETE = (
         'DELETE FROM controller_execution.parallel_bots WHERE workspace=%(p0)s AND slot=%(p1)s AND '
         'store=%(store)s')
@@ -98,7 +99,7 @@ class AdmissionOperation(Enum):
         "owner=%(p0)s AND state IN ('admitted','canceling') AND conversation IS NOT NULL) ORDER BY "
         "(context::jsonb ? 'background'), rowid LIMIT 1")
     CHANNEL_SELECT = (
-        'WITH coexisting_bots AS (SELECT workspace,owner,generation,slot,context FROM '
+        'WITH coexisting_bots AS (SELECT workspace,owner,generation,slot,context,turn FROM '
         'controller_execution.coexisting_bots WHERE store=%(store)s) SELECT * FROM coexisting_bots WHERE '
         'workspace=%(p0)s')
     ENQUEUE_INSERT = (
@@ -112,15 +113,15 @@ class AdmissionOperation(Enum):
         'WITH turns AS (SELECT id,owner,context,state,position AS rowid FROM controller_execution.turns '
         "WHERE store=%(store)s) SELECT count(*) FROM turns WHERE owner=%(p0)s AND state='queued'")
     ACQUIRE_INSERT = (
-        'INSERT INTO controller_execution.workspaces (store,workspace,owner,generation,slot,kind) VALUES '
-        '(%(store)s,%(p0)s, %(p1)s, %(p2)s, %(p3)s, %(p4)s) ON CONFLICT(store,workspace) DO UPDATE SET '
-        'generation=excluded.generation, slot=excluded.slot, kind=excluded.kind')
+        'INSERT INTO controller_execution.workspaces (store,workspace,owner,generation,slot,kind,turn) VALUES '
+        '(%(store)s,%(p0)s, %(p1)s, %(p2)s, %(p3)s, %(p4)s, %(p5)s) ON CONFLICT(store,workspace) DO UPDATE SET '
+        'generation=excluded.generation, slot=excluded.slot, kind=excluded.kind, turn=excluded.turn')
     ACQUIRE_UPDATE = (
         "UPDATE controller_execution.turns SET state='admitted' WHERE id=%(p0)s AND state='queued' AND "
         'store=%(store)s')
     ACQUIRE_INSERT_2 = (
-        'INSERT INTO controller_execution.coexisting_bots (store,workspace,owner,generation,slot,context) '
-        'VALUES (%(store)s,%(p0)s, %(p1)s, %(p2)s, %(p3)s, %(p4)s)')
+        'INSERT INTO controller_execution.coexisting_bots (store,workspace,owner,generation,slot,context,turn) '
+        'VALUES (%(store)s,%(p0)s, %(p1)s, %(p2)s, %(p3)s, %(p4)s, %(p5)s)')
     RESERVE_REPAIR_INSERT = (
         'INSERT INTO controller_execution.repair_claims (store,workspace,command,owner,generation,context) '
         'VALUES (%(store)s,%(p0)s, %(p1)s, %(p2)s, %(p3)s, %(p4)s)')
@@ -158,7 +159,7 @@ class AdmissionOperation(Enum):
         'WITH turns AS (SELECT id,owner,context,state,position AS rowid FROM controller_execution.turns '
         'WHERE store=%(store)s) SELECT state FROM turns WHERE id=%(p0)s')
     RETIRE_UPDATE = (
-        'UPDATE controller_execution.workspaces SET slot=NULL, kind=NULL WHERE workspace=%(p0)s AND '
+        'UPDATE controller_execution.workspaces SET slot=NULL, kind=NULL, turn=NULL WHERE workspace=%(p0)s AND '
         'slot=%(p1)s AND store=%(store)s')
     RETIRE_DELETE = (
         'DELETE FROM controller_execution.coexisting_bots WHERE workspace=%(p0)s AND slot=%(p1)s AND '
@@ -167,9 +168,22 @@ class AdmissionOperation(Enum):
         "UPDATE controller_execution.turns SET state=%(p0)s WHERE id=%(p1)s AND state='admitted' AND "
         'store=%(store)s')
     RETIRE_SELECT = (
-        'WITH coexisting_bots AS (SELECT workspace,owner,generation,slot,context FROM '
+        'WITH coexisting_bots AS (SELECT workspace,owner,generation,slot,context,turn FROM '
         'controller_execution.coexisting_bots WHERE store=%(store)s) SELECT * FROM coexisting_bots WHERE '
         'workspace=%(p0)s AND slot=%(p1)s')
+    # ADR 0316: the resume record of a turn, and its return to the queue for its next attempt.
+    TURN_RESUME_SELECT = (
+        'WITH turns AS (SELECT id,owner,state,resume,diagnostic FROM controller_execution.turns WHERE '
+        'store=%(store)s) SELECT state, resume, diagnostic FROM turns WHERE id=%(p0)s')
+    RESUME_UPDATE = (
+        "UPDATE controller_execution.turns SET state='queued', resume=%(p0)s WHERE id=%(p1)s AND "
+        "state='admitted' AND store=%(store)s")
+    # ADR 0316: the turn whose later attempt holds this run's slot, in any workspace of the store.
+    SLOT_TURN_SELECT = (
+        'SELECT turn FROM controller_execution.workspaces WHERE store=%(store)s AND slot=%(p0)s AND turn IS NOT '
+        'NULL UNION ALL SELECT turn FROM controller_execution.coexisting_bots WHERE store=%(store)s AND '
+        'slot=%(p0)s AND turn IS NOT NULL UNION ALL SELECT turn FROM controller_execution.parallel_bots WHERE '
+        'store=%(store)s AND slot=%(p0)s AND turn IS NOT NULL')
     RETIRE_TURN_UPDATE = (
         "UPDATE controller_execution.turns SET state='retired' WHERE id=%(p0)s AND store=%(store)s")
     RETIRE_TURN_SELECT = (
@@ -178,7 +192,7 @@ class AdmissionOperation(Enum):
     RETIRE_GENERATION_DELETE = (
         'DELETE FROM controller_execution.coexisting_bots WHERE workspace=%(p0)s AND store=%(store)s')
     RETIRE_GENERATION_UPDATE = (
-        'UPDATE controller_execution.workspaces SET slot=NULL, kind=NULL WHERE workspace=%(p0)s AND '
+        'UPDATE controller_execution.workspaces SET slot=NULL, kind=NULL, turn=NULL WHERE workspace=%(p0)s AND '
         'store=%(store)s')
     RELEASE_REPAIR_INSERT = (
         'INSERT INTO controller_execution.repair_releases (store,workspace,command,owner,result) VALUES '
@@ -191,7 +205,7 @@ class AdmissionOperation(Enum):
         'controller_execution.repair_releases WHERE store=%(store)s) SELECT owner, result FROM '
         'repair_releases WHERE workspace=%(p0)s AND command=%(p1)s')
     COMPLETE_STOPPED_MAINTENANCE_UPDATE = (
-        'UPDATE controller_execution.workspaces SET generation=%(p0)s,slot=NULL,kind=NULL WHERE '
+        'UPDATE controller_execution.workspaces SET generation=%(p0)s,slot=NULL,kind=NULL,turn=NULL WHERE '
         'workspace=%(p1)s AND slot=%(p2)s AND store=%(store)s')
     COMPLETE_STOPPED_MAINTENANCE_SELECT = (
         'WITH repair_claims AS (SELECT workspace,command,owner,generation,context FROM '

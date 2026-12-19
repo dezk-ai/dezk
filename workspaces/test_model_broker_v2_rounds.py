@@ -240,7 +240,7 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         self.assertEqual(transport.calls, 1)
 
 
-    async def test_first_round_consumes_the_authenticated_turn_context_once(self):
+    async def test_first_round_consumes_the_turn_context_once_and_a_restarted_turn_continues(self):
         calls = []
         timings = []
 
@@ -265,6 +265,40 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         self.assertEqual(set(stored), set(ROUND_TIMING_KEYS) | set(ROUND_STAGE_KEYS) | {'tools_before_seconds'})
         self.assertAlmostEqual(sum(stored[key] for key in ROUND_STAGE_KEYS),
                                sum(stored[key] for key in ROUND_TIMING_KEYS), delta=.01)
+        # ADR 0316: a restart after round 1 loses the guest's result. The turn's next attempt continues at round 2
+        # under its own run, with a closed note for that call: no round or tool call runs again, and round 1 costs
+        # nothing more. A first attempt runs under its message.
+        from .dispatch_queue import attempt_run
+        from .model_ledger import RESUME_UNKNOWN_NOTE
+        message, call_id = str(uuid4()), str(uuid4())
+        self.grant.update(message=message, run=message)
+        self.records = []
+        transport = BatchTransport([completed(tool_event(call_id)), completed(text_event('done'))])
+        broker = self.broker(transport)
+        broker.turn('trusted')
+        self.assertIsNone(broker.resume_plan)
+        first = await broker.respond_v2('trusted', self.request(tools=[self.declaration()]), deliver=self.deliver)
+        self.assertEqual(first['outcome'], 'tool_results_required')
+        rounds = 'SELECT round_number,state,charged,binding FROM rounds WHERE message=? ORDER BY round_number'
+        before, available = [tuple(row) for row in self.ledger_db.execute(rounds, (message,))], self.ledger.records.budget()[0]
+        self.grant.update(run=attempt_run(message, 2), generation=2, session_epoch=2)
+        resumed = self.broker(transport)
+        resumed.turn('trusted')
+        plan = resumed.resume_plan
+        self.assertEqual(plan, {'round': 2, 'segment': [{'role': 'tool', 'tool_call_id': call_id, 'name': 'terminal',
+                                                          'content': RESUME_UNKNOWN_NOTE}],
+                                'corrections': 0, 'final_taken': 0, 'progress_since_correction': False,
+                                'seen_calls': [call_id]})
+        second = await resumed.respond_v2('trusted', self.request(2, tools=[self.declaration()], segment=plan['segment']),
+                                          deliver=self.deliver)
+        self.assertEqual(second['outcome'], 'completed')
+        self.assertEqual(len(transport.calls), 2)
+        after = [tuple(row) for row in self.ledger_db.execute(rounds, (message,))]
+        self.assertEqual(after[0], before[0])
+        self.assertEqual((after[1][:2], available - self.ledger.records.budget()[0]), ((2, 'completed'), after[1][2]))
+        self.assertEqual([item['record'].get('content') for item in self.records
+                          if item['record'].get('tool_call_id') == call_id and item['record']['type'] == 'tool_result'],
+                         [RESUME_UNKNOWN_NOTE])
 
     async def test_later_round_reloads_context_after_tool_results(self):
         """A later round reads the stored records again. ADR 0024 amendment of 2026-11-13 (owner):

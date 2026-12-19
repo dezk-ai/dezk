@@ -510,7 +510,8 @@ class ChatCoordinator:
         # The page's workspace, states and failures in one read-only transaction.
         with self.read_queue() as queue, queue.read_snapshot():
             workspace = queue.workspace(source['owner'])
-            states = queue.states(source['owner'], messages)
+            resumed = set()
+            states = queue.states(source['owner'], messages, resumed=resumed)
             failures = queue.failures(source['owner'], messages)
         stopped = []
         # ADR 0300: a conversation runs one turn at a time, and turns of other conversations run beside it.
@@ -519,6 +520,9 @@ class ChatCoordinator:
             state = states.get(turn['message'], 'unsubmitted')
             turn['run'] = turn['message'] if turn['message'] in states else None
             turn['state'] = state
+            if turn['message'] in resumed:
+                # ADR 0316: the page marks a turn that continued after a restart.
+                turn['resumed'] = True
             failure = failures.get(turn['message'])
             # A turn the host refused keeps its reason after the page closes it,
             # so the page still offers to send it again.
@@ -648,6 +652,8 @@ class ChatCoordinator:
         run = target['run']
         identifier(run)
         with closing(self.queue(source)) as queue:
+            # ADR 0316: a later attempt's run serves its turn, which the queue names.
+            run = queue.run_turn(run)
             row = queue.member_turn_record(admin['tenant'], owner, run)
         member = json.loads(row['owner']) if row is not None else None
         if (not isinstance(member, dict) or member.get('tenant') != admin['tenant']
@@ -770,11 +776,13 @@ class ChatCoordinator:
             bot = queue.channel(source['owner'], 'bot')
             if bot is None:
                 return None
-            row = queue.turn_record(source['owner'], bot['slot'])
+            # ADR 0316: the page names the turn; a later attempt's slot is its own run.
+            turn = queue.slot_turn(source['owner'], bot['slot'])
+            row = queue.turn_record(source['owner'], turn)
             if row is None or row['state'] not in ('admitted', 'canceling'):
                 return None
             context = json.loads(row['context']) if isinstance(row['context'], str) else row['context']
-            return {'run': bot['slot'], 'conversation': context['conversation']}
+            return {'run': turn, 'conversation': context['conversation']}
 
     def take_control(self, cookie, expected_owner, run):
         """Cancel only the run still holding this owner's bot admission."""
@@ -788,9 +796,10 @@ class ChatCoordinator:
             bot = queue.channel(source['owner'], 'bot')
             row = queue.turn_record(source['owner'], run)
             state = row['state'] if row is not None else None
+            slot = queue.turn_slot(source['owner'], run)
         if bot is None:
             return 'ready' if state == 'retired' else 'absent'
-        if bot['slot'] != run or state not in ('admitted', 'canceling'):
+        if bot['slot'] != slot or state not in ('admitted', 'canceling'):
             return 'absent'
         record = member_record(source['owner'], 'take_control', {'run': run})
         audit = self.audit_sink
@@ -808,7 +817,7 @@ class ChatCoordinator:
             row = queue.turn_record(source['owner'], run)
             if bot is None and row is not None and row['state'] == 'retired':
                 return 'ready'
-            return 'absent' if bot is not None and bot['slot'] != run else 'pending'
+            return 'absent' if bot is not None and bot['slot'] != queue.turn_slot(source['owner'], run) else 'pending'
 
 
 TAIL_READ_SECONDS = .25

@@ -1812,7 +1812,9 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
 
     async def test_egress_proposal_runs_as_a_guest_called_host_effect_and_answers_pending(self):
         """ADR 0120 test 1 at the broker: the model calls egress.propose through the
-        bridge; the host executes it under the grant and the model reads pending."""
+        bridge; the host executes it under the grant and the model reads pending.
+        ADR 0316: after a restart before the host ran it, the next attempt answers the call
+        with the closed note, which is the only result for a host tool that the guest may send."""
         from .egress_tools import EgressToolExecutor, egress_host_tools
         call_id, request_id = str(uuid4()), str(uuid4())
         effects = []
@@ -1852,6 +1854,28 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         self.assertEqual(terminal['outcome'], 'unknown')
         self.assertEqual(unreviewed.last_failure['type'], 'ProviderDenied')
         self.assertEqual(len(effects), 1)
+        from .dispatch_queue import attempt_run
+        from .model_ledger import RESUME_UNKNOWN_NOTE
+        other = self.subject_fixture()
+        lost = str(uuid4())
+        other.grant['run'] = other.grant['message']
+        transport = BatchTransport([completed(tool_event(lost, 'tool_call', wrapper)), completed(text_event('Unknown.'))])
+        terminal = await other.broker(transport, host_tools=tools).respond_v2(
+            'trusted', other.request(tools=bridge), deliver=other.deliver)
+        self.assertEqual(terminal['outcome'], 'tool_results_required')
+        other.grant.update(run=attempt_run(other.grant['message'], 2), generation=2, session_epoch=2)
+        resumed = other.broker(transport, host_tools=tools)
+        resumed.turn('trusted')
+        from guest.hermes.catalog import BRIDGE_BY_NAME
+        table = [BRIDGE_BY_NAME[name] for name in ('tool_search', 'tool_describe', 'tool_call')]
+        note = resumed.resume_plan['segment']
+        self.assertEqual(note, [{'role': 'tool', 'tool_call_id': lost, 'name': 'tool_call', 'content': RESUME_UNKNOWN_NOTE}])
+        with self.assertRaisesRegex(ProviderDenied, 'Guest result for a host tool'):
+            await resumed.respond_v2('trusted', other.request(2, tools=table, segment=[{**note[0], 'content': 'ok'}]),
+                                     deliver=other.deliver)
+        terminal = await resumed.respond_v2('trusted', other.request(2, tools=table, segment=note), deliver=other.deliver)
+        self.assertEqual(terminal['outcome'], 'completed', getattr(resumed, 'last_failure', None))
+        self.assertEqual((len(effects), len(transport.calls)), (1, 2))
 
 
     async def test_oversized_host_tool_result_is_a_result_the_model_reads(self):

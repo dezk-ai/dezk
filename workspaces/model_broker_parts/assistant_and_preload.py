@@ -608,11 +608,17 @@ class AssistantAndPreloadMixin:
             raise mb.ProviderDenied('Model v2 content path unavailable.')
         self._mark('turn_started')
         grant = self.check(channel)
+        # ADR 0316: a later attempt continues the turn's recorded rounds under its own run.
+        from ..dispatch_queue import run_attempt
+        later = run_attempt(grant['message'], grant['run']) > 1
+        self._resume_notes = frozenset()
+        resumed = self.ledger.resume_turn(grant) if later else None
         self.round_limit = self.turn_round_limit(grant)
         context = self.agent_context(grant)
         self.check(channel, grant)
         # #363: each turn starts its own plan, from the plan that an earlier turn of the conversation kept.
         self._host_todo, self._kept_plan, self._plan_revision = None, context.get('plan'), 0
+        self.resume_plan = self._resume_plan(grant, context, resumed) if later else None
         try:
             message = context['prefix']['messages'][-1]
             if set(message) != {'role', 'content'} or message['role'] != 'user':
@@ -632,6 +638,48 @@ class AssistantAndPreloadMixin:
             return event
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise mb.ProviderDenied('Admitted model turn unavailable.') from exc
+
+    def _resume_plan(self, grant, context, turn):
+        """ADR 0316 phase 1: where a later attempt continues its turn, or None to start at round 1.
+
+        The plan names the next round, its segment and the loop state that the earlier rounds built. Each call
+        that the last recorded round made and whose result no record holds gets the closed note
+        ``RESUME_UNKNOWN_NOTE``; no tool call runs again. A turn that delegated work, a turn whose next round
+        already has records, and a round that recorded output after its request (a crash while it streamed)
+        are not covered: the attempt ends as an interrupted turn."""
+        from ..denials import DiagnosticDenied
+        from ..model_ledger import (FINAL_CONTINUATION_CODES, RESUME_UNKNOWN_NOTE, STEERING_CONTINUATION)
+        records = context['records']
+        if turn is None:
+            if records:
+                raise DiagnosticDenied('turn-interrupted')
+            return None
+        subject, message = grant['owner']['subject'], grant['message']
+        number = turn['expected_round']
+        prior = [wrapper for wrapper in records if wrapper.get('round', number) < number]
+        previous = self.ledger.records.previous_round_observation((subject, message, number - 1))
+        if (turn['state'] != 'active' or number < 2 or len(prior) != len(records) or previous is None
+                or previous['observation_end'] != len(prior)
+                or any(wrapper['record']['type'] == 'tool_call' and wrapper['record']['name'] == 'delegate_task'
+                       for wrapper in prior)):
+            raise DiagnosticDenied('turn-interrupted')
+        outstanding = self._outstanding(prior)
+        segment = [{'role': 'tool', 'tool_call_id': call['id'], 'name': self._bridge_call(call)['name'],
+                    'content': RESUME_UNKNOWN_NOTE} for call in outstanding]
+        self._resume_notes = frozenset((number, item['tool_call_id']) for item in segment)
+        corrections, final_taken, last = 0, 0, None
+        for row in self.ledger.records.earlier_corrections((subject, message, number)):
+            code = self.ledger.records.round((subject, message, row[0]))['terminal_diagnostic']
+            if code in FINAL_CONTINUATION_CODES:
+                final_taken += 1
+            elif code != STEERING_CONTINUATION:
+                corrections, last = corrections + 1, row[0]
+        progress = last is not None and self.ledger.records.productive_round_between(
+            (subject, message, last, number)) is not None
+        return {'round': number, 'segment': segment, 'corrections': corrections, 'final_taken': final_taken,
+                'progress_since_correction': progress,
+                'seen_calls': sorted(wrapper['record']['id'] for wrapper in prior
+                                     if wrapper['record']['type'] == 'tool_call')}
 
     def _freeze_plugins(self, grant, offered):
         """ADR 0096: fix this turn's plugin set in name order within 1 MiB of

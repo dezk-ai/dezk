@@ -189,7 +189,7 @@ class PostgreSQLModelLedgerRecords:
 
     def turn(self, values):
         with self._operation(write=False) as db:
-            return db.execute('SELECT subject,message,binding,profile,expected_round,state,base_cursor,round_limit,wrapup_round,final_round,correction_limit FROM round_turns WHERE store=%s AND subject=%s AND message=%s', (self.store, *values)).fetchone()
+            return db.execute('SELECT subject,message,binding,profile,expected_round,state,base_cursor,round_limit,wrapup_round,final_round,correction_limit,previous_bindings FROM round_turns WHERE store=%s AND subject=%s AND message=%s', (self.store, *values)).fetchone()
 
     def earlier_corrections(self, values):
         with self._operation(write=False) as db:
@@ -242,6 +242,16 @@ class PostgreSQLModelLedgerRecords:
     def request_exists(self, values):
         with self._operation(write=False) as db:
             return db.execute('SELECT 1 FROM rounds WHERE store=%s AND subject=%s AND message=%s AND request=%s', (self.store, *values)).fetchone()
+
+    def pending_round(self, values):
+        # ADR 0316: the turn's one round whose outcome is not recorded.
+        with self._operation(write=False) as db:
+            return db.execute("SELECT round_number,binding,state,transcript_end FROM rounds WHERE store=%s AND subject=%s AND message=%s AND state IN ('reserved','attempted')", (self.store, *values)).fetchall()
+
+    def rebind_turn(self, values):
+        # ADR 0316: the turn's next attempt; only the exact current binding moves.
+        with self._operation(write=True) as db:
+            return db.execute('UPDATE round_turns SET binding=%s,previous_bindings=%s WHERE store=%s AND subject=%s AND message=%s AND binding=%s', (*values[:2], self.store, *values[2:])).rowcount
 
     def pending_round_exists(self, values):
         with self._operation(write=False) as db:

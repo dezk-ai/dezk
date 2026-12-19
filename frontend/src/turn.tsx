@@ -83,6 +83,8 @@ export type ChatTurn = Turn & {
   plugins?: {name: string; revision: number; reported?: string}[];
   connector_health?: {outcome: string; name?: string}[];
   waiting?: string; sending?: boolean;
+  // ADR 0316: a restart interrupted this turn and it continued from its recorded steps.
+  resumed?: boolean;
   // ADR 0178: from the activity log, on a history page.
   started_at?: number | null; finished_at?: number | null;
   // ADR 0178: the steps the bot proposed after its answer, cut from the answer by the host.
@@ -555,6 +557,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     {running(turn) && !!turn.sources?.length && <p className="muted chat-live-read">Read · {readSummary(turn.sources)}</p>}
   </>;
   const checks = <>
+    {turn.resumed && <p className="muted chat-resumed">Resumed after a restart</p>}
     {!turn.sources?.length && !!turn.citations?.length && <p className="muted chat-sources">The answer cites sources the agent did not read in this reply.</p>}
     {healthNotices(turn, simple).map(notice => <p key={notice.key} className="muted chat-connector-health">{notice.text}{notice.count > 1 ? ` · ${notice.count} reads` : ''}
       {notice.reconnect && <> <button type="button" className="secondary small-button chat-reconnect" onClick={openConnections}>Reconnect in Connections</button></>}</p>)}

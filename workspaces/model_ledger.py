@@ -50,6 +50,9 @@ FINAL_TOOL_CALL_RETRY = 'final-tool-call-retry'
 STEERING_CONTINUATION = 'member-steering'
 FINAL_CONTINUATION_CODES = frozenset({CORRECTION_LIMIT_FINAL, FINAL_TOOL_CALL_RETRY})
 CONTINUATION_CODES = OUTPUT_LIMIT_CODES | FINAL_CONTINUATION_CODES | frozenset({STEERING_CONTINUATION})
+# ADR 0316: the closed result of a tool call whose result a restart lost before the turn recorded it.
+RESUME_UNKNOWN_NOTE = ('Outcome unknown after a restart. The service restarted before the result of this tool call '
+                       'was recorded. Check the current state before you call it again.')
 # A tool call cut off at the model's output limit never runs (remote_llama).
 # The refusal names the limit and a part size: "smaller parts" alone left a
 # model retrying parts that were still too large five times (iteration 512,
@@ -1644,6 +1647,75 @@ class ModelLedger:
         if turn['binding'] != binding or turn['profile'] != profile:
             raise ModelTurnAuthorityDenied('Model turn authority unavailable.')
         return self._turn_limit(turn)
+
+    # ADR 0316: a later attempt of a turn may change only these binding fields; the rest are the turn's identity.
+    RESUME_FIXED_FIELDS = ('owner', 'conversation', 'message', 'bot_version', 'statement_version',
+                           'session_digest', 'permission_revision')
+
+    def accepted_bindings(self, grant):
+        """The binding of this attempt and, after a resume (ADR 0316), the bindings of its earlier attempts."""
+        binding = self.binding(grant)
+        turn = self.records.turn((grant['owner']['subject'], grant['message']))
+        if turn is None or turn['binding'] != binding:
+            return {binding}
+        try:
+            previous = json.loads(turn['previous_bindings'])
+            if not isinstance(previous, list) or not all(isinstance(item, str) for item in previous):
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ProviderDenied('Model turn bindings unavailable.') from None
+        return {binding, *previous}
+
+    def resume_turn(self, grant):
+        """ADR 0316 phase 1: continue a turn under a later attempt's run, from its recorded rounds.
+
+        Only a later attempt's derived run (``dispatch_queue.attempt_run``) may resume, and only a turn whose
+        current binding is an earlier attempt's, with the same identity fields. A round in flight is settled as
+        unknown and keeps its reservation; the turn then expects the next round. The rounds keep the bindings
+        under which they ran. Returns the ledger turn, or None when the turn reserved no round. An application
+        guard, not a security boundary: the controller fenced the earlier run before it queued this attempt."""
+        from .dispatch_queue import attempt_run, run_attempt
+        binding = self.binding(grant)
+        message, run = grant['message'], grant['run']
+        attempt = run_attempt(message, run)
+        if attempt < 2:
+            raise ProviderDenied('Model turn cannot resume.')
+        earlier = [attempt_run(message, number) for number in range(1, attempt)]
+        subject = grant['owner']['subject']
+        if grant['owner']['tenant'] != self.tenant:
+            raise ProviderDenied('Model turn cannot resume.')
+        with self.transaction():
+            turn = self.records.turn((subject, message))
+            if turn is None or turn['binding'] == binding:
+                return turn
+            try:
+                old, new = json.loads(turn['binding']), json.loads(binding)
+                previous = json.loads(turn['previous_bindings'])
+                if not isinstance(previous, list) or len(previous) >= len(earlier):
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise ProviderDenied('Model turn cannot resume.') from None
+            if (turn['state'] != 'active' or old.get('run') not in earlier
+                    or any(old.get(key) != new[key] for key in self.RESUME_FIXED_FIELDS)):
+                raise ProviderDenied('Model turn cannot resume.')
+            pending = self.records.pending_round((subject, message))
+            if len(pending) > 1:
+                raise ProviderDenied('Model turn cannot resume.')
+            if pending:
+                row = pending[0]
+                if (row['binding'] != turn['binding'] or row['round_number'] != turn['expected_round']
+                        or row['round_number'] >= self._turn_limit(turn) or row['transcript_end'] is None):
+                    raise ProviderDenied('Model turn cannot resume.')
+                end = row['transcript_end']
+                # Outcome unknown: no usage, no charge, so the reservation stays spent; no observed call.
+                self.records.finish_round(('unknown', None, None, '[]', 0, end, end, '[]',
+                                           json.dumps(observation_receipt_digests([]), separators=(',', ':')),
+                                           None, subject, message, row['round_number']))
+                self.records.advance_turn((row['round_number'] + 1, 'active', subject, message))
+            if self.records.rebind_turn((binding, json.dumps([*previous, turn['binding']], separators=(',', ':')),
+                                         subject, message, turn['binding'])) != 1:
+                raise ProviderDenied('Model turn cannot resume.')
+            return self.records.turn((subject, message))
 
     def reserve_round(self, grant, request, profile, payload, amount, audit_event, *,
                       base_cursor, transcript_start, transcript_end, round_limit,

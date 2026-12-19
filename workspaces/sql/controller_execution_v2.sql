@@ -633,4 +633,20 @@ FOR target IN SELECT DISTINCT r.rolname FROM pg_class c JOIN pg_namespace n ON n
   EXECUTE format('REVOKE UPDATE (drain, incarnation) ON controller_execution.fleet_admission FROM %I', target);
 END LOOP;
 END $$;
+--
+-- Add field resume to turns
+--
+ALTER TABLE "turns" ADD COLUMN "resume" text NULL;
+--
+-- Add field turn to workspaces
+--
+ALTER TABLE "workspaces" ADD COLUMN "turn" text NULL;
+--
+-- Add field turn to coexistingbots
+--
+ALTER TABLE "coexisting_bots" ADD COLUMN "turn" text NULL;
+--
+-- Add field turn to parallelbots
+--
+ALTER TABLE "parallel_bots" ADD COLUMN "turn" text NULL;
 COMMIT;

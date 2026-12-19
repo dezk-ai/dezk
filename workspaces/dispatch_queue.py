@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import stat
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4, uuid5
 from typing import Protocol
 
 from .admission_owner import owner_checked
@@ -46,6 +46,47 @@ BOT_CONTEXT_FIELDS = frozenset({
 # The flags a queued bot turn may carry besides its context: ADR 0260 read_only and ADR 0287 background.
 QUEUED_FLAG_SETS = (frozenset(), frozenset({'read_only'}), frozenset({'background'}),
                     frozenset({'read_only', 'background'}))
+
+
+# ADR 0316 phase 1: a turn that a restart interrupted goes back to the queue for its next attempt, within these
+# limits. Each attempt after the first runs under its own run identifier, derived from the turn; the turn row keeps
+# the turn's own identifier, the member's message. These are application guards.
+RESUME_REASONS = ('host-restart',)
+RESUME_ATTEMPTS = 3
+RESUME_SECONDS = 3600
+RESUME_RUN_NAMESPACE = UUID('4f1c6a0e-9d2b-5e47-8c31-0316a7e0b5d2')
+
+
+def attempt_run(turn, attempt):
+    """The run identifier of ``attempt`` of ``turn``: the turn itself first, then uuid5(namespace, turn/attempt-n)."""
+    identifier(turn)
+    if type(attempt) is not int or not 1 <= attempt <= RESUME_ATTEMPTS:
+        raise ProviderDenied('Invalid turn attempt.')
+    return turn if attempt == 1 else str(uuid5(RESUME_RUN_NAMESPACE, f'{turn}/attempt-{attempt}'))
+
+
+def run_attempt(turn, run):
+    """ADR 0316: the attempt of ``turn`` that ``run`` is, or 1 for a run that no later attempt derives."""
+    for attempt in range(2, RESUME_ATTEMPTS + 1):
+        if run == attempt_run(turn, attempt):
+            return attempt
+    return 1
+
+
+def resume_record(value):
+    """The closed resume record of a turn row, or None for a turn that no restart interrupted."""
+    if value is None:
+        return None
+    try:
+        record = json.loads(value)
+        if (not isinstance(record, dict) or set(record) != {'attempt', 'reason', 'since'}
+                or type(record['attempt']) is not int or not 2 <= record['attempt'] <= RESUME_ATTEMPTS
+                or record['reason'] not in RESUME_REASONS
+                or type(record['since']) not in (int, float) or not 0 < record['since'] < 2**40):
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ProviderDenied('Invalid turn resume record.') from None
+    return record
 
 
 class RetirementPending(ProviderDenied):
@@ -274,16 +315,18 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                     result[row['turn']] = checked(json.loads(row['diagnostic']))
         return result
 
-    def states(self, owner, turns):
-        """Each named turn's state, for this owner's turns only, in one query per 500 turns."""
+    def states(self, owner, turns, *, resumed=None):
+        """Each named turn's state, for this owner's turns only, in one query per 500 turns.
+        ADR 0316: ``resumed``, a set, receives the turns that a restart interrupted and the queue resumed."""
         owner = owner_checked(owner)
         turns = list(dict.fromkeys(turns))
         result = {}
         for start in range(0, len(turns), 500):
             part = turns[start:start + 500]
-            result.update((row['id'], row['state']) for row in self._execute(
-                AdmissionOperation.STATES_SELECT,
-                (owner, *part)))
+            for row in self._execute(AdmissionOperation.STATES_SELECT, (owner, *part)):
+                result[row['id']] = row['state']
+                if resumed is not None and row['resumed']:
+                    resumed.add(row['id'])
         return result
 
     def close(self):
@@ -510,9 +553,12 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             if any(item['generation'] != generation for item in parallel):
                 # A parallel slot of another generation waits for its retirement.
                 raise ProviderDenied('Workspace busy; retirement required.')
+            held = None
             if kind == 'bot':
                 context = self._queued_bot_context(owner, turn)
-                slot = turn['id']
+                slot = self._attempt_slot(turn['id'])
+                # ADR 0316: a later attempt's slot is its own run; the channel row names the turn it serves.
+                held = None if slot == turn['id'] else turn['id']
                 if row is not None and row['slot'] is not None:
                     candidate = {
                         'owner': dict(owner), 'generation': generation,
@@ -528,21 +574,21 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                     self._execute(
                         AdmissionOperation.ACQUIRE_INSERT_2,
                         (owner['workspace'], binding, generation, slot,
-                         json.dumps(context, sort_keys=True, separators=(',', ':'))))
+                         json.dumps(context, sort_keys=True, separators=(',', ':')), held))
                     self._execute(
                         AdmissionOperation.ACQUIRE_UPDATE,
-                        (slot,))
+                        (turn['id'],))
                     if self.current_generation(owner) != generation:
                         raise ProviderDenied('Host generation changed during admission.')
                     self.check(owner, 'acquire-bot')
                     return candidate
-                self._execute(AdmissionOperation.ACQUIRE_UPDATE, (slot,))
+                self._execute(AdmissionOperation.ACQUIRE_UPDATE, (turn['id'],))
             else:
                 if row is not None and row['slot'] is not None:
                     raise ProviderDenied('Workspace busy; retirement required.')
                 context, slot = None, str(uuid4())
             # Both modes claim the same durable row before any guest effect.
-            self._execute(AdmissionOperation.ACQUIRE_INSERT, (owner['workspace'], binding, generation, slot, kind))
+            self._execute(AdmissionOperation.ACQUIRE_INSERT, (owner['workspace'], binding, generation, slot, kind, held))
             if self.current_generation(owner) != generation:
                 raise ProviderDenied('Host generation changed during admission.')
             self.check(owner, 'acquire-' + kind)
@@ -572,6 +618,57 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         self.check(owner, 'dispatch', context)
         return context
 
+    def _attempt_slot(self, turn):
+        """ADR 0316: the slot, and run, of the turn's current attempt."""
+        row = self._execute(AdmissionOperation.TURN_RESUME_SELECT, (turn,)).fetchone()
+        record = resume_record(None if row is None else row['resume'])
+        return attempt_run(turn, 1 if record is None else record['attempt'])
+
+    def _slot_turn(self, owner, slot):
+        """ADR 0316: the turn that the bot slot ``slot`` of this workspace serves; a first attempt's slot is its turn.
+        The caller holds the transaction."""
+        row = self.workspace(owner)
+        if row is not None and row['slot'] == slot:
+            return row['turn'] or slot
+        extra = self._execute(AdmissionOperation.CHANNEL_SELECT, (owner['workspace'],)).fetchone()
+        if extra is not None and extra['slot'] == slot:
+            return extra['turn'] or slot
+        for item in self._execute(AdmissionOperation.PARALLEL_SELECT, (owner['workspace'],)).fetchall():
+            if item['slot'] == slot:
+                return item['turn'] or slot
+        return slot
+
+    def slot_turn(self, owner, slot):
+        """``_slot_turn`` in its own read: the turn of a bot slot, for a trusted host caller."""
+        identifier(slot)
+        with self.records.transaction(readonly=True):
+            return self._slot_turn(owner, slot)
+
+    def turn_slot(self, owner, turn):
+        """ADR 0316: the bot slot that holds ``turn`` now, or the turn itself when no later attempt holds one."""
+        identifier(turn)
+        with self.records.transaction(readonly=True):
+            row = self.workspace(owner)
+            if row is not None and row['kind'] == 'bot' and row['turn'] == turn:
+                return row['slot']
+            extra = self._execute(AdmissionOperation.CHANNEL_SELECT, (owner['workspace'],)).fetchone()
+            if extra is not None and extra['turn'] == turn:
+                return extra['slot']
+            for item in self._execute(AdmissionOperation.PARALLEL_SELECT, (owner['workspace'],)).fetchall():
+                if item['turn'] == turn:
+                    return item['slot']
+        return turn
+
+    def run_turn(self, run):
+        """ADR 0316: the turn of a later attempt's run in any workspace, or the run itself. Not authorization:
+        the caller reads the turn's owner record and checks it."""
+        identifier(run)
+        with self.records.transaction(readonly=True):
+            rows = self._execute(AdmissionOperation.SLOT_TURN_SELECT, (run,)).fetchall()
+        if len(rows) > 1:
+            raise ProviderDenied('Run not found.')
+        return rows[0]['turn'] if rows else run
+
     def _acquire_parallel(self, owner, binding, row, parallel):
         """ADR 0300 step 4: admit the oldest queued turn of a conversation with no admitted turn beside the
         bot slot of this workspace, at its generation, when the host says the turn may run beside it.
@@ -583,13 +680,15 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         if generation != row['generation'] or any(item['generation'] != generation for item in parallel):
             raise ProviderDenied('Workspace bot channel is busy.')
         context = self._queued_bot_context(owner, turn)
-        candidate = {'owner': dict(owner), 'generation': generation, 'slot': turn['id'], 'kind': 'bot',
+        slot = self._attempt_slot(turn['id'])
+        candidate = {'owner': dict(owner), 'generation': generation, 'slot': slot, 'kind': 'bot',
                      'context': context, 'channel_class': 'parallel'}
         if self.parallel(deepcopy(candidate)) is not True:
             raise ProviderDenied('Workspace bot channel is busy.')
         self._execute(AdmissionOperation.PARALLEL_INSERT,
-                      (owner['workspace'], binding, generation, turn['id'],
-                       json.dumps(context, sort_keys=True, separators=(',', ':'))))
+                      (owner['workspace'], binding, generation, slot,
+                       json.dumps(context, sort_keys=True, separators=(',', ':')),
+                       None if slot == turn['id'] else turn['id']))
         self._execute(AdmissionOperation.ACQUIRE_UPDATE, (turn['id'],))
         if self.current_generation(owner) != generation:
             raise ProviderDenied('Host generation changed during admission.')
@@ -630,7 +729,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             if generation != expected_generation:
                 raise ProviderDenied('Repair generation is stale.')
             self._execute(AdmissionOperation.ACQUIRE_INSERT,
-                (owner['workspace'], binding, generation, command, 'repair'))
+                (owner['workspace'], binding, generation, command, 'repair', None))
             if self.generation(owner) != generation:
                 raise ProviderDenied('Host generation changed during repair admission.')
             self.check(owner, 'repair', context)
@@ -795,7 +894,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         owner = owner_checked(claim['owner'])
         channel = self.bot_channel(claim['owner'], claim['slot'])
         turn = self._execute(AdmissionOperation.DISPATCH_ACTIVATION_CHECK_SELECT,
-                               (claim['slot'],)).fetchone()
+                               (self._slot_turn(claim['owner'], claim['slot']),)).fetchone()
         if (channel is None or channel['slot'] != claim['slot']
                 or channel['generation'] != claim['generation']
                 or channel['channel_class'] != claim.get('channel_class', 'exclusive')
@@ -836,7 +935,8 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         with self.workspace_lock(claim['owner']):
             with self.transaction():
                 self.workspace(claim['owner'])
-                turn = self._execute(AdmissionOperation.PREPARE_SELECT, (claim['slot'],)).fetchone()
+                turn = self._execute(AdmissionOperation.PREPARE_SELECT,
+                                     (self._slot_turn(claim['owner'], claim['slot']),)).fetchone()
                 channel = self._claim_channel(claim)
                 if (channel is None or channel['slot'] != claim['slot']
                         or channel['generation'] != claim['generation']
@@ -848,7 +948,8 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             generation = prepare(dict(claim))
             with self.transaction():
                 self.workspace(claim['owner'])
-                turn = self._execute(AdmissionOperation.PREPARE_SELECT, (claim['slot'],)).fetchone()
+                turn = self._execute(AdmissionOperation.PREPARE_SELECT,
+                                     (self._slot_turn(claim['owner'], claim['slot']),)).fetchone()
                 channel = self._claim_channel(claim)
                 if (channel is None or channel['slot'] != claim['slot']
                         or channel['generation'] != claim['generation']
@@ -870,8 +971,13 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                 self.check(claim['owner'], action, claim['context'])
                 return {**claim, 'generation': generation}
 
-    def retire(self, owner, slot, *, requeue=False):
+    def retire(self, owner, slot, *, requeue=False, resume=None):
         """Trusted controller cleanup; works after user authority is revoked.
+
+        ADR 0316: ``resume`` is ``(reason, now)`` for a turn whose dispatch began and a restart interrupted. Such a
+        turn goes back to the queue for its next attempt while it has fewer than RESUME_ATTEMPTS attempts and its
+        first interruption is less than RESUME_SECONDS old; otherwise it retires as before. Returns True when the
+        turn went back to the queue for its next attempt.
 
         The proof callback must verify actual host/channel fencing, not a caller
         boolean, clock expiry, canceled status, or a later journal number alone.
@@ -884,17 +990,19 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         identifier(slot)
         with self.workspace_lock(owner), self.transaction(owner):
             row = self.workspace(owner)
-            parallel = next((item for item in self.parallel_channels(owner) if item['slot'] == slot), None)
+            parallel = next((item for item in self._execute(
+                AdmissionOperation.PARALLEL_SELECT, (owner['workspace'],)).fetchall() if item['slot'] == slot), None)
             if parallel is not None:
+                if parallel['owner'] != owner_checked(owner):
+                    raise ProviderDenied('Workspace not found.')
                 # ADR 0300 step 4: the proof of a bot slot; the host released the turn and kept its
                 # generation, or the generation is fenced.
                 proof = {'owner': dict(owner), 'generation': parallel['generation'], 'slot': slot, 'kind': 'bot'}
                 if self.fenced(proof) is not True:
                     raise RetirementPending('Workspace retirement unconfirmed.')
+                turn = parallel['turn'] or slot
                 self._execute(AdmissionOperation.PARALLEL_DELETE, (owner['workspace'], slot))
-                self._execute(AdmissionOperation.RETIRE_UPDATE_2, ('queued' if requeue else 'retired', slot))
-                self._retire_turn(slot, only_unfinished=True)
-                return
+                return self._end_bot_turn(turn, requeue=requeue, resume=resume)
             extra = self._execute(
                 AdmissionOperation.RETIRE_SELECT,
                 (owner['workspace'], slot)).fetchone()
@@ -911,8 +1019,9 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                 self._execute(
                     AdmissionOperation.RETIRE_DELETE,
                     (owner['workspace'], slot))
-                self._retire_turn(slot)
-                return
+                # A turn beside a desktop is not resumed (ADR 0316 phase 1).
+                self._retire_turn(extra['turn'] or slot)
+                return False
             if row is None or row['slot'] != slot:
                 raise ProviderDenied('Admission not found.')
             if row['kind'] == 'repair':
@@ -941,16 +1050,43 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             if host_generation is None:
                 self._execute(AdmissionOperation.RETIRE_UPDATE,
                                 (owner['workspace'], slot))
+            resumed = False
             if row['kind'] == 'bot':
-                self._execute(AdmissionOperation.RETIRE_UPDATE_2,
-                                ('queued' if requeue else 'retired', slot))
-                self._retire_turn(slot, only_unfinished=True)
+                resumed = self._end_bot_turn(row['turn'] or slot, requeue=requeue, resume=resume)
             if host_generation is not None:
                 # ADR 0243: the row returns to the host's generation, because the
                 # next acquire compares the two. The database accepts this decrease
                 # only after the turn row changed in this transaction.
                 self._execute(AdmissionOperation.COMPLETE_STOPPED_MAINTENANCE_UPDATE,
                                 (host_generation, owner['workspace'], slot))
+            return resumed
+
+    def _end_bot_turn(self, turn, *, requeue, resume):
+        """Return an admitted bot turn to the queue or retire it; ADR 0316: or resume it. The caller holds the
+        transaction and has proved its slot fenced."""
+        if resume is not None and self._resume_turn(turn, *resume):
+            return True
+        self._execute(AdmissionOperation.RETIRE_UPDATE_2, ('queued' if requeue else 'retired', turn))
+        self._retire_turn(turn, only_unfinished=True)
+        return False
+
+    def _resume_turn(self, turn, reason, now):
+        """ADR 0316: queue the turn's next attempt, within the attempt and time limits. False leaves it to retire."""
+        if reason not in RESUME_REASONS or type(now) not in (int, float) or not 0 < now < 2**40:
+            raise ProviderDenied('Invalid turn resume.')
+        row = self._execute(AdmissionOperation.TURN_RESUME_SELECT, (turn,)).fetchone()
+        # A turn with a stored end (a diagnostic) ended before the restart; it is not resumed.
+        if row is None or row['state'] != 'admitted' or row['diagnostic'] is not None:
+            return False
+        previous = resume_record(row['resume'])
+        attempt = 1 if previous is None else previous['attempt']
+        since = now if previous is None else previous['since']
+        if attempt >= RESUME_ATTEMPTS or not 0 <= now - since < RESUME_SECONDS:
+            return False
+        record = {'attempt': attempt + 1, 'reason': reason, 'since': since}
+        self._execute(AdmissionOperation.RESUME_UPDATE,
+                      (json.dumps(record, sort_keys=True, separators=(',', ':')), turn))
+        return True
 
     @staticmethod
     def _unbooted_generation(proof, result):
@@ -969,16 +1105,16 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             return None
         return generation
 
-    def _retire_turn(self, slot, *, only_unfinished=False):
+    def _retire_turn(self, turn, *, only_unfinished=False):
         """Retire a fenced bot turn. A member's pending cancellation
         of it is now known to have stopped the run, unless the host recorded a
         reason first."""
-        turn = self._execute(AdmissionOperation.RETIRE_TURN_SELECT, (slot,)).fetchone()
-        if turn is None or (only_unfinished and turn['state'] in ('queued', 'retired')):
+        row = self._execute(AdmissionOperation.RETIRE_TURN_SELECT, (turn,)).fetchone()
+        if row is None or (only_unfinished and row['state'] in ('queued', 'retired')):
             return
-        if turn['state'] == 'canceling':
-            self._settle_member_cancellation(turn['owner'], slot, replace=False)
-        self._execute(AdmissionOperation.RETIRE_TURN_UPDATE, (slot,))
+        if row['state'] == 'canceling':
+            self._settle_member_cancellation(row['owner'], turn, replace=False)
+        self._execute(AdmissionOperation.RETIRE_TURN_UPDATE, (turn,))
 
     def retire_generation(self, owner, generation):
         """Atomically clear both locators only after exact whole-generation fencing."""
@@ -997,7 +1133,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                 raise RetirementPending('Workspace generation retirement unconfirmed.')
             for item in channels.values():
                 if item['kind'] == 'bot':
-                    self._retire_turn(item['slot'])
+                    self._retire_turn(self._slot_turn(owner, item['slot']))
             self._execute(
                 AdmissionOperation.RETIRE_GENERATION_DELETE, (owner['workspace'],))
             self._execute(

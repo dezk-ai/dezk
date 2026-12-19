@@ -1308,6 +1308,23 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         self.assertEqual(await loop.run(), 'completed')
         self.assertEqual(todo_events, ['start:r1', 'end:r1', 'todo:t1', 'start:r2', 'end:r2'])
 
+        # ADR 0316: a later attempt starts at the broker's next round, with its segment and the loop state that the
+        # earlier rounds built; a call ID from those rounds is still a completed one.
+        resumed_requests, note = [], {'role': 'tool', 'tool_call_id': 'r1', 'name': 'read_file', 'content': 'unknown'}
+
+        async def respond_resumed(request, deliver):
+            resumed_requests.append(request)
+            await deliver({'type': 'tool_call', 'call': {'id': 'r1', 'name': 'read_file', 'arguments': {}}})
+            return {'outcome': 'tool_results_required'}
+        resumed = TurnLoop({'cache_label': 'resumed'}, [], round_limit=4, respond=respond_resumed,
+                           run_guest_tool=guest_todo_barrier, run_host_tool=lambda *_a: None,
+                           resume={'round': 3, 'segment': [note], 'corrections': 1, 'final_taken': 1,
+                                   'progress_since_correction': True, 'seen_calls': ['r1']})
+        with self.assertRaisesRegex(ProviderDenied, 'reused a completed tool call ID'):
+            await resumed.run()
+        self.assertEqual([(item['round'], item['segment']) for item in resumed_requests], [(3, [note])])
+        self.assertEqual((resumed.corrections, resumed.final_taken, resumed.progress_since_correction), (1, 1, True))
+
         async def respond_cancel(request, deliver):
             await deliver({'type': 'tool_call', 'call': {'id': 'fail', 'name': 'web_search', 'arguments': {}}})
             await deliver({'type': 'tool_call', 'call': {'id': 'hang', 'name': 'read_file', 'arguments': {}}})
