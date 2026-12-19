@@ -133,6 +133,30 @@ async def collect(transport, payload, credential):
     return {'text': ''.join(text), 'tool_calls': calls, 'incomplete': incomplete}, usage, cache
 
 
+def _failure_cause(exc, *, sent, has_key):
+    """Preserve closed provider stream diagnostics for administrative rounds."""
+    if not sent and has_key:
+        return DiagnosticDenied('model-credential-unavailable')
+    from .anthropic_model import AnthropicStreamSelectionDenied
+    from .denials import provider_refusal
+    from .remote_llama import ModelStreamSelectionDenied
+    if isinstance(exc, (ModelStreamSelectionDenied, AnthropicStreamSelectionDenied)):
+        status = getattr(exc, 'status', None)
+        if getattr(exc, 'no_effect', False):
+            refusal = provider_refusal(exc.category)['code']
+            if refusal == 'provider-request-refused':
+                if status in (401, 403):
+                    return DiagnosticDenied('provider-authentication')
+                if status == 429:
+                    return DiagnosticDenied('provider-rate-limit')
+            return DiagnosticDenied(refusal)
+        if type(status) is int and 500 <= status <= 599:
+            return DiagnosticDenied('model-service-error')
+        if status == 200:
+            return DiagnosticDenied('provider-response-invalid')
+    return exc
+
+
 class AdministrativeRoundService:
     """Resolves keys through its injected custody callback and gives the round events to its injected audit callback,
     under this service's own uid."""
@@ -193,7 +217,7 @@ class AdministrativeRoundService:
             self.audit({'action': 'admin-finish', 'event': event, 'outcome': 'unknown' if sent else 'failed',
                 **(observed.finish_fields('unknown') if observed is not None else {})})
             from .denials import relabeled
-            cause = DiagnosticDenied('model-credential-unavailable') if not sent and key is not None else exc
+            cause = _failure_cause(exc, sent=sent, has_key=key is not None)
             raise relabeled('Administrative round failed.', cause) from None
         finish = {'action': 'admin-finish', 'event': event, 'outcome': 'completed',
                   'usage': {'input_tokens': usage['input_tokens'], 'output_tokens': usage['output_tokens']}}

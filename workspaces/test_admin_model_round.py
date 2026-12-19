@@ -200,6 +200,25 @@ class AdministrativeRoundServiceTests(TestCase):
             service.handle(self.request(), DJANGO)
         self.assertEqual(caught.exception.diagnostic['code'], 'provider-authentication')
         self.assertNotIn('partial', str(caught.exception))
+        from .anthropic_model import AnthropicStreamSelectionDenied
+        from .remote_llama import ModelStreamSelectionDenied
+        for failure, expected_code in (
+                (ModelStreamSelectionDenied(502, 'provider-error-other'), 'model-service-error'),
+                (ModelStreamSelectionDenied(401, 'authentication'), 'provider-authentication'),
+                (ModelStreamSelectionDenied(429, 'rate-limit'), 'provider-rate-limit'),
+                (ModelStreamSelectionDenied(200, 'content-type'), 'provider-response-invalid'),
+                (AnthropicStreamSelectionDenied(503, 'http-status'), 'model-service-error'),
+                (AnthropicStreamSelectionDenied(429, 'http-status', 'rate-limit'), 'provider-rate-limit'),
+                (AnthropicStreamSelectionDenied(401, 'http-status'), 'provider-authentication'),
+                (AnthropicStreamSelectionDenied(403, 'http-status'), 'provider-authentication'),
+                (AnthropicStreamSelectionDenied(429, 'http-status'), 'provider-rate-limit'),
+                (AnthropicStreamSelectionDenied(200, 'content-type'), 'provider-response-invalid'),
+        ):
+            with self.subTest(failure=type(failure).__name__, status=failure.status, code=expected_code):
+                svc = self.make(transport=FakeTransport(events=[], failure=failure))
+                with self.assertRaises(ProviderDenied) as caught:
+                    svc.handle(self.request(), DJANGO)
+                self.assertEqual(caught.exception.diagnostic['code'], expected_code)
 
     def test_a_custody_refusal_records_failed(self):
         def refuse(request):
