@@ -2,3 +2,284 @@
 
 - Status: Proposed
 - Date: 2026-12-19
+- Decision owners: Product owner, model and agent lane, host and lifecycle lane, control plane lane
+- Issue: An internal issue
+- Builds on: [ADR 0042](0042-scheduled-turns.md), [ADR 0243](0243-agentic-loop-on-the-host.md), [ADR 0262](0262-async-turn-workers.md), [ADR 0313](0313-unattended-problem-reporting.md)
+
+## Scope
+
+This record adds one durable unit of agent work: the job.
+A turn becomes one attempt of a job.
+The record covers these items:
+
+- the state of a job, and how a worker resumes it after a crash;
+- background jobs with their own model, time limit, spend limit, status and stop;
+- how a finished job reports to the conversation that started it;
+- external event triggers with deduplication;
+- how quick member messages join into one turn;
+- how a member message goes before background work;
+- how a goal becomes one type of job.
+
+This record does not cover these items:
+
+- two turns in one conversation at the same time;
+- a separate computer for each job;
+- the async worker pools of ADR 0262, which stay as that record says;
+- the source adapter of each event source: each connector has its own record;
+- exactly-once delivery to an external system;
+- agent memory and compaction;
+- a completion check by a second model for goals.
+
+This record does not start the work.
+The phases at the end give the order.
+
+## Context
+
+### Current state
+
+1. **Crash.**
+   `WorkspaceBotDispatch.reconcile` in `workspaces/bot_dispatch.py` retires a turn whose dispatch began, and the member is told why.
+   It puts back in the queue only a turn whose dispatch never began.
+   A retired turn is never replayed.
+   The model ledger keeps each round, keyed by the owner's subject, the message and the round number (`reserve_round` in `workspaces/model_ledger.py`).
+   When a round with that key exists, the ledger returns its recorded status and makes no new model call.
+   The recorded round must match the new request exactly, with its binding and its audit event.
+   Nothing resumes a retired turn from these rounds.
+2. **Subagents.**
+   A `delegate_task` child runs inside its parent's turn (`run_task` and `run_delegation` in `workspaces/bot_turn_loop.py`, and `workspaces/model_delegation.py`).
+   It uses the parent's round sequence, round limit, run deadline, model, profile and key.
+   The run deadline is 300 seconds by default and 900 seconds at most (`DEFAULT_RUN_SECONDS` and `MAX_RUN_SECONDS` in `workspaces/model_protocol.py`).
+   The parent waits for each child.
+   The member cannot see or stop one child.
+3. **Triggers.**
+   A member message, a routine (ADR 0042), an agent message or a room starts a turn.
+   The queue marks a routine or an agent message turn as `background` (`QUEUED_FLAG_SETS` and `enqueue` in `workspaces/dispatch_queue.py`).
+   An interactive turn goes before a queued background turn, but it does not interrupt a running one.
+   A member message to a conversation with a running turn can steer that turn (`steer` in `workspaces/chat_service.py`).
+   No external event, such as a chat platform event, an email or a webhook, starts a turn.
+4. **Goals.**
+   The `goal` platform skill keeps an objective in the agent's Goals folder.
+   It chains its runs as one-time routines with `cronjob_manage`.
+   The host adds no continuation of its own.
+
+### How pinned Hermes does it (0.21.5)
+
+The design follows Hermes where Hermes has the same need.
+
+- `tools/async_delegation.py`: `delegate_task(background=true)` returns a handle at once.
+  The child runs on a daemon executor.
+  On completion, an event goes to `process_registry.completion_queue`.
+  The gateway reads that queue while the session is idle, so the result starts a new turn and never arrives in the middle of a turn.
+- `tools/async_delegation_recovery_hints.py`: when the owner process stops before a child records its result, a recovery event carries the last lines of the child's transcript.
+  The parent then decides to continue or to start the child again.
+- `tools/delegate_tool_config.py`: the `delegation.*` settings give a child its own provider and model.
+  A child has no wall-clock limit by default; a heartbeat check finds a child that does not move.
+  At most 10 children run at the same time, and at most 3 background children (`_DEFAULT_MAX_ASYNC_CHILDREN`).
+- `gateway/session_lifecycle.py`, `recover_interrupted_turns`: after a crash, an active-turn marker that is less than one hour old becomes `resume_pending` with the reason `restart_interrupted`.
+- `gateway/delivery_ledger.py`: a reply has the states pending, attempting, delivered and failed.
+  After a crash, a reply that was maybe sent is sent again with a visible recovered marker.
+  The ledger never sends an unclear reply again without that marker.
+- `gateway/platforms/webhook.py` and `webhook_coalesce.py`: a webhook route drops a repeated delivery identifier.
+  It can also join quick events about one item: it sends only the latest event after a quiet window of 30 seconds, and at most 300 seconds after the first event.
+- `gateway/run_inbound.py`: `busy_input_mode` sets what a new message does while the agent runs: `interrupt` (the default), `queue` or `steer`.
+- `tools/process_registry_notifications.py`: completions that wait together become one batch and one reply.
+
+Dezk differs from Hermes in three ways.
+The host runs the model loop (ADR 0243), so the host, not the guest, owns the job.
+Each attempt needs a new grant from a trusted adapter, because a job identifier is not authorization.
+Each effect keeps its exact audit outcome, so a resumed attempt never runs a tool call again when its outcome is unknown.
+
+## Decision
+
+### 1. A job is the durable unit, and a turn is one attempt
+
+The host keeps one record for each agent job in the controller's PostgreSQL records, beside the dispatch queue.
+The record has these fields: job identifier, owner, agent, origin conversation, kind, state, attempt count, limits, trigger key, times and outcome.
+The kinds are `turn`, `background`, `event` and `goal`.
+The states are `queued`, `running`, `resume_pending`, `finished`, `failed`, `stopped` and `expired`.
+This is a closed set.
+
+Each member turn is a job of kind `turn`, so crash recovery applies to each turn.
+Each attempt is one turn with its own run identifier and its own grant.
+A trusted adapter issues the grant and checks the owner, the agent and the membership again at each attempt.
+The owner of the job is the explicit run owner of each attempt.
+The job record holds no conversation text, no tool result and no model output.
+Content stays in the content service, and rounds stay in the model ledger.
+So the control plane stays out of the data path of a run.
+
+### 2. Resume after a worker crash
+
+`reconcile` no longer retires a turn that began, when all of these conditions are true:
+
+- the job is less than one hour old, as in Hermes;
+- the job has had fewer than three attempts;
+- the generation of the workspace is not fenced for a reason that ends its turns, such as a member's removal.
+
+Instead it sets the job to `resume_pending` with a closed reason: `worker-exit`, `host-restart` or `generation-retired`.
+The next attempt uses the same conversation and the same message key.
+The ledger then returns each recorded round without a new model call and without new spend.
+A tool call with a recorded result gets that result again, and the tool does not run again.
+A tool call that started and has no recorded result has an unknown outcome.
+The host does not run that call again.
+The model gets a closed host note for it: the call, the text "outcome unknown after a restart", and a request to check the effect before it continues.
+A brokered effect keeps its own audit outcome `unknown`, as it does now.
+Each new effect of the attempt reserves audit capacity before it starts, as each effect does now.
+The chat shows "Resumed after a restart" on a resumed turn.
+A job that is too old, or has no attempt left, fails, and the member is told, as now.
+These are application guards in the host.
+
+Two ledger rules make this harder than a plain replay, and phase 1 decides them:
+
+- A recorded round must match its binding and its audit event exactly, and a new attempt has a new grant.
+  The attempt must carry the turn's binding from the job, or the ledger must accept a new attempt binding for the same turn and record both.
+- The round that was in flight at the crash blocks the next round ("Model round already active").
+  It settles as unknown and keeps its reservation, as the ledger does now for an unknown attempt.
+
+A replayed round must build the same request.
+This is already a rule of the broker, and phase 1 adds a test that proves it for a resumed attempt.
+
+### 3. Background jobs
+
+`delegate_task` accepts `background: true`, as in Hermes, so a Hermes skill that uses it works without a change.
+The host then makes a job of kind `background` and returns a handle at once: the job identifier and the state `queued`.
+The parent turn continues.
+
+A background job runs as its own turn in its own slot, keyed by workspace, agent and job.
+Its slot counts toward the limit on agent turns that run at the same time in one workspace.
+Its transcript stays under a child message key, as a child transcript does now.
+It never enters the conversation transcript or the member's answer.
+
+A background job has its own limits:
+
+- **Model.** The agent's settings name a model for background work. When they name none, the job uses the agent's model. A call cannot name a model that the agent's settings do not permit.
+- **Run time.** A new bound for background jobs: 30 minutes by default, 4 hours at most. The turn bound of `MAX_RUN_SECONDS` does not change.
+- **Rounds.** Each attempt has the round limit of a turn.
+- **Spend limit.** Each job has a spend limit, and it is required. The member's and the company's own spend limits stay where they are, and they also apply.
+- **Count.** At most 3 background jobs of one agent run at the same time, as in Hermes. More jobs wait in the queue.
+- **Heartbeat.** A job whose last round ended more than 10 minutes ago, and which does not wait for a model or a tool, is stopped as stalled.
+
+The member sees each job in the agent panel: its state, model, run time, spend and last step.
+The member can stop a job there, through a trusted adapter, and the stop is audited.
+The agent gets one host tool, `jobs`, to list, read and stop only the jobs that it started.
+
+### 4. A finished job reports to the conversation that started it
+
+When a job finishes, fails or stops, the host puts one completion event in the queue of the origin conversation.
+The event has a closed shape: job identifier, state, a summary of at most 4 KiB, and the paths of the files that the job wrote.
+The event starts a new background turn of the agent in that conversation.
+It never arrives in the middle of a turn.
+When the agent is busy, the event waits in the queue.
+Completions that wait together go into one turn, as in Hermes.
+A completion turn can answer `[SILENT]` (ADR 0313) when the result needs nothing from the member.
+A failed or stopped job always reports.
+
+The event has the states pending and delivered.
+After a crash, a pending event is delivered again with a visible recovered marker.
+When the origin conversation was deleted or has expired, the event goes to no other conversation, and the job record says so.
+The summary is model output, so each prompt treats it as untrusted data.
+
+### 5. External event triggers
+
+An event source is an adapter in trusted host code, for example a webhook endpoint, a mailbox check or a chat platform event.
+The adapter authenticates the source with that source's own signature or token.
+It maps the event to one owner and one agent only through a stored subscription.
+The event payload never names a tenant, an owner or an agent.
+A subscription with missing, invalid or conflicting identity refuses the event.
+
+A member makes a subscription, or confirms one that the agent proposes.
+A subscription names the source, a filter, the agent, the target conversation, the key for deduplication and a coalescing window.
+
+The host keeps each delivery identifier of a subscription for 7 days and drops a repeat.
+Quick events with the same coalescing key join: the host keeps only the latest event, after a quiet window of 30 seconds by default, and at most 300 seconds after the first event, as in Hermes.
+An event makes a job of kind `event`, which runs as a background turn in the target conversation.
+The event text is untrusted outside content, as a connector result is.
+Each subscription has a rate limit, 60 jobs an hour by default, and the spend limits apply.
+These are application guards.
+
+This record defines only the job seam.
+Each source adapter has its own record, its own credentials and its own egress rules.
+
+### 6. Quick member messages join into one turn
+
+When a turn of a conversation is admitted, the host takes each member message of that conversation that waits in the queue into the one turn, in order.
+So messages that a member sends before the turn starts do not start one turn each.
+While a turn of the conversation runs, a new member message steers that turn, as now.
+
+### 7. A member message goes before background work
+
+A member message to an agent goes before that agent's background work.
+When the agent runs a background turn in the same slot, such as a routine, an event, a completion or a goal run, the host stops that turn at the next round boundary.
+It does not stop a tool call in the middle.
+The job goes back to `queued` with the reason `preempted`.
+The member's turn then runs.
+After it, the job resumes by replay, as section 2 says, so its completed rounds cost nothing again.
+A job is preempted at most 3 times; after that it runs to its end before the next member turn of that agent.
+A background job in its own slot (section 3) is not stopped: it runs beside the member's turn.
+Background work never stops a member's turn.
+
+### 8. A goal is one type of job
+
+A goal becomes a job of kind `goal`.
+The objective text stays in the agent's Goals folder, so the job record holds no content.
+When a goal run ends and the goal is not done, blocked or at its limit, the host queues the next attempt after the goal's wait.
+The skill then no longer schedules one-time routines for the chain.
+The member pauses, resumes, edits or clears a goal in the agent panel, through a trusted adapter.
+The job's spend limit is the goal's budget, and the attempt limit is the goal's run limit.
+Until the host has goal jobs, the `goal` skill works as it does now.
+
+### 9. Rules that stay
+
+- A trusted adapter creates the tenant principal of each attempt. The client, the model and an event never supply it.
+- A job identifier is not authorization.
+- Each attempt has an explicit run owner.
+- Missing, invalid or conflicting identity fails closed.
+- Jobs of another tenant appear not to exist.
+- Audit capacity is reserved before each privileged effect, and its exact outcome is recorded.
+- The control plane is never in the data path of a run.
+
+All checks in this record are application guards in trusted host code.
+This record adds no security boundary and changes none.
+The tenant process boundary of ADR 0262 does not change.
+
+## Phases
+
+1. **Resume a crashed member turn.**
+   `reconcile` sets `resume_pending` in place of retire, within the window and the attempt limit.
+   The next attempt replays the recorded rounds, settles the round that was in flight, adds the note for each unknown outcome, and shows the resumed marker.
+   A fixture stops the worker in the middle of a turn and proves that no model round and no tool call runs twice.
+   The existing records give the count of retired turns before and after.
+   This slice needs no new table: the queue row and the ledger hold its state.
+2. **The job record and background `delegate_task`.**
+   Own limits, status and stop in the agent panel, the `jobs` host tool, and the completion event.
+3. **Member messages first.**
+   Preemption of background turns, and joined member messages.
+4. **Goal jobs.**
+   The host continues goals, and the member controls goals in the agent panel.
+5. **Event triggers.**
+   Subscriptions, deduplication and coalescing, and then one source adapter for each connector.
+
+## Consequences
+
+- A worker crash no longer loses a turn's work or its spend.
+- Long work leaves the limit of one turn, and the member can see it and stop it.
+- A background job can use a faster or a cheaper model than the agent's main model.
+- More state is durable, so replay must stay deterministic.
+- After a restart, the model must judge each unknown outcome; a wrong judgment can repeat an effect that the model starts again itself.
+- More background jobs at the same time can use more spend; the required spend limit bounds each job.
+
+## Alternatives considered
+
+- **Raise the turn bound for subagents.**
+  Rejected: the member still cannot see or stop a child, and the child still uses the parent's model.
+- **A separate workflow engine.**
+  Rejected: it adds a service in the data path, and the ledger already keeps each step.
+- **Run the whole turn again after a crash.**
+  Rejected: it repeats tool effects and spend.
+
+## Open implementation decisions
+
+- The retention of finished job records.
+- The default run time and spend limit of a background job.
+- Whether a background job can use a different provider key from its agent.
+- Whether joined member messages need a short timer, or whether the queue at admission is enough.
+- Where each event source keeps its signature secret.
