@@ -21,8 +21,8 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from host_support import private_file, replace_private_file, wait_for, service_log
+from workspaces.signing import generate_private_key, private_key_from_raw
 from control_plane import dezk_env
 from workspaces.service_identities import fixture_root_lock
 # ADR 0211: the dev world's selection is one closed composition.
@@ -1255,8 +1255,8 @@ def run(args):
         if durable and usable:
             private_file(pinned.directory / 'fixture-sessions', json.dumps([first.session_key, second.session_key]).encode())
         signing_key = source_root / 'signing.key'
-        key = (Ed25519PrivateKey.from_private_bytes(signing_key.read_bytes())
-               if durable and signing_key.exists() else Ed25519PrivateKey.generate())
+        key = (private_key_from_raw(signing_key.read_bytes())
+               if durable and signing_key.exists() else generate_private_key())
         bot_version = pinned.value('bot-version', lambda: str(uuid4()))
         model = None
         from scripts.current_leaf_database_launcher import configured_browser_launcher

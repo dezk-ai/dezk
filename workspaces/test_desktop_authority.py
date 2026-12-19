@@ -25,7 +25,7 @@ class DesktopAuthorityTests(unittest.TestCase):
             decode_envelope('{"payload":{},"payload":{},"signature":"x"}')
 
         from cryptography.exceptions import InvalidSignature
-        from .signing import canonical_json, sign_bytes, verify_bytes
+        from .signing import canonical_json, generate_private_key, private_key_from_raw, sign_bytes, verify_bytes
 
         self.assertEqual(canonical_json({'b': 'é', 'a': 1}), '{"a":1,"b":"é"}'.encode('utf-8'))
         self.assertEqual(canonical_json({'b': 'é', 'a': 1}, ensure_ascii=True), b'{"a":1,"b":"\\u00e9"}')
@@ -38,3 +38,11 @@ class DesktopAuthorityTests(unittest.TestCase):
         verify_bytes(key.public_key(), sig, b'msg')
         with self.assertRaises(InvalidSignature):
             verify_bytes(raw_pub, sig, b'other')
+        with self.assertRaises(ProviderDenied):
+            verify_bytes(raw_pub, sig, b'other', error_cls=ProviderDenied, error_msg='bad signature')
+        generated = generate_private_key()
+        self.assertEqual(private_key_from_raw(generated.private_bytes_raw()).private_bytes_raw(), generated.private_bytes_raw())
+        with self.assertRaises(ValueError):
+            private_key_from_raw(b'short')
+        with self.assertRaises(ProviderDenied):
+            private_key_from_raw(b'short', error_cls=ProviderDenied, error_msg='invalid raw key')
