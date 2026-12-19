@@ -6710,6 +6710,36 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await page.locator('#model-endpoint-form').getByRole('button',{name:'Add model',exact:true}).click();
   const body=(await page.evaluate(()=>(window as any).submitted)).body;
   expect([body.model_key,body.new_key_name,body.new_key]).toEqual(['new','edge vLLM','synthetic-bearer']);
+  // A deployment override URL + matching provider key preselects that key and shows discovery refusal as a failed alert.
+  await page.evaluate(()=>{
+    const raw=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
+    raw.provider_urls={'dezk-managed-ai':'https://managed-ai.example.test/v1'};
+    raw.model_keys=[...raw.model_keys,{id:'key-managed',name:'Dezk Managed AI',provider:'openai',provider_label:'OpenAI-compatible',
+      default:false,state:'active',version:1,key_id:'key-managed',workspace:'managed',registered:'today by Admin',models:[],stale_models:[]}];
+    raw.endpoints=[...raw.endpoints,{id:'endpoint-openrouter',label:'Company OpenRouter',kind:'openai',
+      kind_label:'OpenAI API or compatible server (vLLM)',base_url:'https://openrouter.ai/api',model:'openai/gpt-5',
+      context_tokens:131072,max_output_tokens:2048,use_key:true,enabled:true,revision:1,selectable:true,reason:'',selected:false,
+      digest:'',test_text:'',tested:'',key:{id:'key-lab',version:1,state:'Active',named_key:'key-lab',name:'lab vLLM'},
+      registered:'today by Admin',actions:{select:'/models/select',test:'/models/test',enable:'/models/or/enable',remove:'/models/or/remove'}}];
+    (window as any).bootstrapReply={snapshots:{model_setup:raw},notices:{settings:''}};
+    delete (window as any).postReply;
+  });
+  await page.locator('#model-box-endpoint-endpoint-1 > details > summary').click();
+  await page.locator('#model-box-endpoint-endpoint-1').getByRole('button',{name:'Disable'}).click();
+  await page.locator('#model-box-add > details > summary').click();
+  await page.evaluate(()=>{
+    (window as any).postReply={outcome:'denied',code:'key-refused',message:'The server refused the selected company key. Choose a valid key or enter a Model ID.'};
+  });
+  await page.getByLabel('Provider').selectOption('dezk-managed-ai');
+  await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://managed-ai.example.test/v1');
+  await expect(page.getByLabel('Other service or your own server key')).toHaveValue('key-managed');
+  await page.getByRole('button',{name:'Load models from server'}).click();
+  expect((await page.evaluate(()=>(window as any).submitted)).body.model_key).toBe('key-managed');
+  const discoverAlert=page.locator('#model-endpoint-form .model-discover [role="alert"]');
+  await expect(discoverAlert).toHaveText('The server refused the selected company key. Choose a valid key or enter a Model ID.');
+  await expect(discoverAlert).toHaveClass(/\bis-failed\b/);
+  await page.getByLabel('Provider').selectOption('openrouter');
+  await expect(page.getByLabel('Other service or your own server key')).toHaveValue('key-lab');
 });
 
 test('Models Add has Cancel, and a new display name submits without asking',async({page})=>{

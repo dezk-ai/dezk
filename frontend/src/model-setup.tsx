@@ -56,9 +56,20 @@ type DiscoveredModel = {id:string; label:string; context_tokens:number|null; max
 export type SetupSnapshot = {action: string; discover_action?: string; kinds: {value: string; label: string; description: string}[];
   draft?: {values:Record<string,string>;error:string}|null;
   bounds: {context: [number,number]; output: [number,number]; known_output?: Record<string,number>; rounds?: [number,number]; run_seconds?: [number,number]}; task: string;
-  keys: Record<Provider,boolean>; can_register_keys: boolean; endpoints: Endpoint[];
+  keys: Record<Provider,boolean>; can_register_keys: boolean; endpoints: Endpoint[]; provider_urls?: Record<string,string>;
   credentials:Record<Provider,Credential>;model_keys?:NamedKey[];credential_actions:{register:string;disable:string;rebind?:string;rename?:string;default?:string;delete?:string};
   tests_offered:boolean};
+function normalizeEndpointUrl(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const path = parsed.pathname.replace(/\/+$/, '').replace(/\/v1$/i, '');
+    return `${parsed.protocol}//${parsed.host}${path}`.toLowerCase();
+  } catch {
+    return trimmed.replace(/\/+$/, '').toLowerCase();
+  }
+}
 const providerNames:Record<Provider,string>={anthropic:'Anthropic API key',openai:'OpenAI-compatible bearer key','openai-api':'OpenAI API key','aws-bedrock':'AWS Bedrock key'};
 // Menus name the provider, not the wire protocol.
 const providerTypes:Record<Provider,string>={anthropic:'Anthropic (Claude)',openai:'Other service or your own server','openai-api':'OpenAI (GPT)','aws-bedrock':'AWS Bedrock (IAM / Access Key)'};
@@ -72,12 +83,13 @@ function Registration({data,csrf,editing,draft,cancel}: {data: SetupSnapshot; cs
   useEffect(()=>{if(draft?.error){errorRef.current?.focus();errorRef.current?.scrollIntoView({block:'nearest'});}},[draft]);
   const offered=new Set(data.kinds.map(item=>item.value));
   const providers=MODEL_PROVIDERS.filter(item=>offered.has(item.kind)||item.servers?.some(server=>offered.has(server.kind)));
+  const providerUrl=(id:string,fallback:string)=>data.provider_urls?.[id] || fallback;
   // Owner, 2026-11-12: a provider first, then a popular model, which fills the connection.
   const savedKind=values?.kind || editing?.kind || '', savedUrl=values?.base_url ?? (editing ? apiAddress(editing.kind,editing.base_url) : '');
-  const [providerId,setProviderId]=useState(savedKind ? providerOf(savedKind,savedUrl) : providers[0]?.id || 'own');
+  const [providerId,setProviderId]=useState(savedKind ? providerOf(savedKind,savedUrl,data.provider_urls) : providers[0]?.id || 'own');
   const provider=MODEL_PROVIDERS.find(item=>item.id===providerId) || MODEL_PROVIDERS[MODEL_PROVIDERS.length-1];
   const [kind,setKind]=useState(savedKind || provider.kind);
-  const [url,setUrl]=useState(savedKind ? savedUrl : provider.url);
+  const [url,setUrl]=useState(savedKind ? savedUrl : providerUrl(provider.id,provider.url));
   const [model,setModel]=useState(values?.model ?? editing?.model ?? '');
   const [label,setLabel]=useState(values?.label ?? editing?.label ?? '');
   const named=useRef(Boolean(values?.label || editing));
@@ -99,7 +111,7 @@ function Registration({data,csrf,editing,draft,cancel}: {data: SetupSnapshot; cs
   }
   function chooseProvider(id:string){
     const next=MODEL_PROVIDERS.find(item=>item.id===id)!;
-    setProviderId(id);setKind(next.servers?.[0]?.kind ?? next.kind);setUrl(next.url);
+    setProviderId(id);setKind(next.servers?.[0]?.kind ?? next.kind);setUrl(providerUrl(next.id,next.url));
     discoverSeq.current++;setDiscovered(null);setDiscoverNote(null);setDiscoverFilter('');setDiscovering(false);
     chooseModel(next.models[0]?.id ?? '',next);
     if(!next.models.length)setDetails(true);
@@ -211,7 +223,7 @@ function Registration({data,csrf,editing,draft,cancel}: {data: SetupSnapshot; cs
       {data.discover_action && data.tests_offered && !editing && <div className="model-discover">
         <button type="button" className="secondary small" disabled={discovering || (kind!=='anthropic' && !url.trim())}
           onClick={()=>void loadModels()}>{discovering ? 'Loading models…' : 'Load models from server'}</button>
-        {discoverNote && <p role={discoverNote.error ? 'alert' : 'status'} className={discoverNote.error ? 'model-choice-warning' : 'muted small'}>{discoverNote.text}</p>}
+        {discoverNote && <p role={discoverNote.error ? 'alert' : 'status'} className={discoverNote.error ? 'model-choice-warning is-failed' : 'muted small'}>{discoverNote.text}</p>}
         {discovered && discovered.length>0 && <>
           <label htmlFor="model-endpoint-discover-filter">Filter loaded models</label>
           <input id="model-endpoint-discover-filter" type="search" value={discoverFilter} onChange={event=>setDiscoverFilter(event.target.value)}
@@ -246,12 +258,13 @@ function Registration({data,csrf,editing,draft,cancel}: {data: SetupSnapshot; cs
         {suggested>0 && String(suggested)===outputTokens && <p className="muted small" role="status">Suggested from the model’s published output limit. You can change it.</p>}
         <p id="model-output-help" className="muted small">Maximum tokens the model may generate in one step. This must be smaller than the context window. Accepted range: {data.bounds.output[0].toLocaleString('en-US')}–{data.bounds.output[1].toLocaleString('en-US')} tokens.</p>
         {/* The limits are checked as they are typed; no separate button. */}
-        {contextTokens!=='' && outputTokens!=='' && <p role={validLimits?'status':'alert'} className={validLimits?'muted small':'model-choice-warning'}>{validLimits
+        {contextTokens!=='' && outputTokens!=='' && <p role={validLimits?'status':'alert'} className={validLimits?'muted small':'model-choice-warning is-failed'}>{validLimits
           ? `Up to ${(Number(contextTokens)-Number(outputTokens)).toLocaleString('en-US')} tokens remain for input before other runtime reservations. Provider capacity is not verified.`
           : 'Enter whole numbers within the ranges above. Maximum response must be smaller than the context window.'}</p>}
         <p className="muted small">These are configured limits, not detected capacities. A template fills them from the model’s published limits; check them against your provider or server.</p>
       </section>
-      {keyed && <KeyChoice key={keyed} data={data} provider={keyed} required={requiredKey} editing={editing?.kind===kind ? editing : undefined}
+      {keyed && <KeyChoice key={editing ? keyed : `${keyed}:${providerId}`} data={data} provider={keyed} required={requiredKey}
+        url={url} providerLabel={provider.label} editing={editing?.kind===kind ? editing : undefined}
         drafted={values?.kind===kind ? values : undefined} onChange={setKeyChoice}/>}
       {editing && editing.kind===kind && <Effort endpoint={editing} drafted={values?.effort}/>}
       {kind==='anthropic' || kind==='bedrock' ? <PromptCache editing={editing?.kind===kind ? editing : undefined} drafted={values?.prompt_cache} kind={kind}/>
@@ -487,13 +500,19 @@ function BedrockCredentialFields({fieldName,idPrefix,resetKey}:{fieldName:'api_k
   </div>;
 }
 
-function KeyChoice({data,provider,required,editing,drafted,onChange}: {data:SetupSnapshot;provider:Provider;required:boolean;
-  editing?:Endpoint;drafted?:Record<string,string>;onChange:(value:string)=>void}) {
+function KeyChoice({data,provider,required,url,providerLabel,editing,drafted,onChange}: {data:SetupSnapshot;provider:Provider;required:boolean;
+  url?:string;providerLabel?:string;editing?:Endpoint;drafted?:Record<string,string>;onChange:(value:string)=>void}) {
   const keys=(data.model_keys||[]).filter(key=>key.provider===provider);
   const usable=keys.filter(key=>key.state==='active');
   const bound=editing?.key?.named_key;
+  const targetUrl=normalizeEndpointUrl(url||'');
+  const matchedEndpointKey=targetUrl ? data.endpoints.find(ep=>keyProvider(ep.kind,ep.base_url)===provider
+    && normalizeEndpointUrl(ep.base_url)===targetUrl && usable.some(key=>key.id===ep.key?.named_key))?.key?.named_key : undefined;
+  const normalizedLabel=(providerLabel||'').trim().toLowerCase();
+  const matchedNameKey=normalizedLabel ? usable.find(key=>key.name.trim().toLowerCase()===normalizedLabel)?.id : undefined;
   const initial=drafted?.model_key!==undefined ? drafted.model_key
-    : editing ? (bound ?? '') : (usable.find(key=>key.default)?.id ?? usable[0]?.id ?? (required && data.can_register_keys ? 'new' : ''));
+    : editing ? (bound ?? '')
+    : (matchedEndpointKey ?? matchedNameKey ?? usable.find(key=>key.default)?.id ?? usable[0]?.id ?? (required && data.can_register_keys ? 'new' : ''));
   const [choice,setChoice]=useState(initial);
   useEffect(()=>onChange(choice),[choice]);
   const retiredBound=keys.find(key=>key.id===bound && key.state!=='active');
@@ -747,7 +766,7 @@ function EndpointCard({endpoint,data,csrf,onEdit,refreshed,busy=false}: {endpoin
 const BoxNoticeContext=createContext<{text:string;box:string;error:boolean}|null>(null);
 function BoxNotice({box}:{box:string}){
   const notice=useContext(BoxNoticeContext);
-  return notice&&notice.box===box&&notice.text?<p className={notice.error?'model-choice-warning':'security-message ok'} role={notice.error?'alert':'status'}>{notice.text}</p>:null;
+  return notice&&notice.box===box&&notice.text?<p className={notice.error?'model-choice-warning is-failed':'security-message ok'} role={notice.error?'alert':'status'}>{notice.text}</p>:null;
 }
 const REOPEN='platform:model-box';
 /** A model or key form posts and the page reloads. The box it came from opens again, so its result shows. */
@@ -969,7 +988,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         {!bulkProgress && untunedFailedEndpoints.length > 0 && <p className="muted small">
           {untunedFailedEndpoints.length === 1 ? '1 untuned model failed its last test and is skipped' : `${untunedFailedEndpoints.length} untuned models failed their last test and are skipped`}: {untunedFailedEndpoints.map(item => item.label).join(', ')} — fix connectivity first.
         </p>}
-        {bulkNotice && !bulkProgress && <p className={bulkNotice.error?'model-choice-warning':'security-message ok'} role={bulkNotice.error?'alert':'status'}>{bulkNotice.text}</p>}
+        {bulkNotice && !bulkProgress && <p className={bulkNotice.error?'model-choice-warning is-failed':'security-message ok'} role={bulkNotice.error?'alert':'status'}>{bulkNotice.text}</p>}
       </div>}
       <ConnectorRow id="model-box-add" list={list} name={form.editing?`Edit ${form.editing.label}`:'Add a model'} glyph="+" open={setup.task==='add'||!!form.draft}
         status={{text:form.editing?'Not saved yet':setup.endpoints.length?'Connect a provider or a model server':'No models added yet',tone:'off'}}>
