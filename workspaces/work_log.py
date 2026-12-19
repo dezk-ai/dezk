@@ -11,7 +11,10 @@ the entry is untrusted text in a prompt, it never gives an approval, and it neve
 The entry expires with its turn, because the expiry of a turn deletes every content row of its message.
 These checks are application guards in trusted host code, not a security boundary.
 """
+import math
 import time
+
+from .conversation_validators import READ_ONLY_ORIGINS
 
 TOOLS_LISTED = 12
 FILES_LISTED = 8
@@ -23,8 +26,9 @@ SILENT = '[SILENT]'
 FILE_WRITE_TOOLS = ('write_file', 'patch')
 OUTCOMES = ('completed', 'unverified', 'failed', 'canceled', 'round_limit')
 # The closed origins of a stored user record (conversation_store/turns_and_transcripts.py); None is a member turn.
-ORIGINS = {None: 'member', 'schedule': 'routine', 'room': 'room', 'agent-message': 'agent message',
-           'agent-reply': 'agent reply'}
+# The agent-message origins come from the stored record's own list, so a new one there cannot refuse a finish here.
+ORIGINS = {None: 'member', 'schedule': 'routine', 'room': 'room',
+           **{origin: origin.replace('-', ' ') for origin in READ_ONLY_ORIGINS}}
 TALLY_FIELDS = {'tools', 'more_tools', 'files', 'more_files'}
 FIELDS = TALLY_FIELDS | {'at', 'origin', 'outcome', 'answer'}
 
@@ -76,14 +80,16 @@ def work_entry(tally, *, origin, outcome, answer, at=None):
     line = None
     if answer is not None and answer.strip():
         line = SILENT if silent_run(answer) else ' '.join(answer.strip().splitlines()[0].split())[:ANSWER_CHARS]
-    return work_checked({**(tally or WorkTally().value()), 'at': round(time.time() if at is None else at, 3),
+    base = WorkTally().value() if tally is None else tally_checked(tally)
+    return work_checked({**base, 'at': round(time.time() if at is None else at, 3),
                          'origin': origin, 'outcome': outcome, 'answer': line})
 
 
 def work_checked(value):
     """Return a valid work entry; raise ValueError for anything else."""
     if (not isinstance(value, dict) or set(value) != FIELDS or type(value['at']) not in (int, float)
-            or value['origin'] not in ORIGINS or value['outcome'] not in OUTCOMES
+            or not math.isfinite(value['at'])
+            or not (value['origin'] is None or type(value['origin']) is str) or value['origin'] not in ORIGINS or value['outcome'] not in OUTCOMES
             or type(value['tools']) is not list or len(value['tools']) > TOOLS_LISTED
             or type(value['files']) is not list or len(value['files']) > FILES_LISTED
             or any(type(value[key]) is not int or value[key] < 0 for key in ('more_tools', 'more_files'))
@@ -94,6 +100,8 @@ def work_checked(value):
         if type(pair) is not list or len(pair) != 2 or not _text(pair[0], NAME_BYTES) or type(pair[1]) is not int \
                 or pair[1] < 1:
             raise ValueError('Invalid work entry.')
+    if len({pair[0] for pair in value['tools']}) != len(value['tools']):
+        raise ValueError('Invalid work entry.')
     if any(not _text(path, PATH_BYTES) for path in value['files']) or len(set(value['files'])) != len(value['files']):
         raise ValueError('Invalid work entry.')
     return value

@@ -707,9 +707,11 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         # A tally outside its bounds refuses the finish, and nothing of the finish is written.
         refused = self.submit('A turn with a bad tally.')
         self.store.append(self.subject, self.conversation, refused, 0, 'Done.')
-        tally = {'tools': [['write_file', 0]], 'more_tools': 0, 'files': [], 'more_files': 0}
-        with self.assertRaisesRegex(ProviderDenied, 'Invalid work entry'):
-            self.store.finish(self.subject, self.conversation, refused, 'completed', work=tally)
+        for tally in ({'tools': [['write_file', 0]], 'more_tools': 0, 'files': [], 'more_files': 0}, {}, ['x'],
+                      {'tools': [['write_file', 1], ['write_file', 2]], 'more_tools': 0, 'files': [], 'more_files': 0},
+                      {'tools': [], 'more_tools': 0, 'files': [], 'more_files': 0, 'origin': 'room'}):
+            with self.assertRaisesRegex(ProviderDenied, 'Invalid work entry'):
+                self.store.finish(self.subject, self.conversation, refused, 'completed', work=tally)
         self.assertFalse(self.store.terminal_exists(self.subject, self.conversation, refused))
 
     def test_reset_does_not_make_old_activity_current_and_refuses_foreign_cursor(self):
