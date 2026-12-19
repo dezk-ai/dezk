@@ -64,10 +64,10 @@ function normalizeEndpointUrl(value: string): string {
   if (!trimmed) return '';
   try {
     const parsed = new URL(trimmed);
-    const path = parsed.pathname.replace(/\/+$/, '').replace(/\/v1$/i, '');
-    return `${parsed.protocol}//${parsed.host}${path}`.toLowerCase();
+    const path = parsed.pathname.replace(/\/+$/, '').replace(/\/v1$/, '');
+    return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${path}`;
   } catch {
-    return trimmed.replace(/\/+$/, '').toLowerCase();
+    return '';
   }
 }
 const providerNames:Record<Provider,string>={anthropic:'Anthropic API key',openai:'OpenAI-compatible bearer key','openai-api':'OpenAI API key','aws-bedrock':'AWS Bedrock key'};
@@ -510,15 +510,19 @@ function KeyChoice({data,provider,required,url,providerLabel,editing,drafted,onC
     && normalizeEndpointUrl(ep.base_url)===targetUrl && usable.some(key=>key.id===ep.key?.named_key))?.key?.named_key : undefined;
   const normalizedLabel=(providerLabel||'').trim().toLowerCase();
   const matchedNameKey=normalizedLabel ? usable.find(key=>key.name.trim().toLowerCase()===normalizedLabel)?.id : undefined;
-  const initial=drafted?.model_key!==undefined ? drafted.model_key
-    : editing ? (bound ?? '')
-    : (matchedEndpointKey ?? matchedNameKey ?? usable.find(key=>key.default)?.id ?? usable[0]?.id ?? (required && data.can_register_keys ? 'new' : ''));
+  const autoChoice=matchedEndpointKey ?? matchedNameKey ?? usable.find(key=>key.default)?.id ?? usable[0]?.id ?? (required && data.can_register_keys ? 'new' : '');
+  const initial=drafted?.model_key!==undefined ? drafted.model_key : editing ? (bound ?? '') : autoChoice;
   const [choice,setChoice]=useState(initial);
+  const userPicked=useRef(false);
+  useEffect(()=>{
+    if(editing || drafted?.model_key!==undefined || userPicked.current)return;
+    setChoice(autoChoice);
+  },[autoChoice,editing,drafted?.model_key]);
   useEffect(()=>onChange(choice),[choice]);
   const retiredBound=keys.find(key=>key.id===bound && key.state!=='active');
   return <section className="model-auth"><h4>Authentication</h4>
     <label htmlFor="model-endpoint-key">{providerTypes[provider]} key</label>
-    <select id="model-endpoint-key" name="model_key" value={choice} onChange={event=>setChoice(event.target.value)}>
+    <select id="model-endpoint-key" name="model_key" value={choice} onChange={event=>{userPicked.current=true;setChoice(event.target.value);}}>
       {!required && <option value="">No key (server without authentication)</option>}
       {required && !usable.length && !data.can_register_keys && <option value="">No key available</option>}
       {usable.map(key=><option key={key.id} value={key.id}>{key.name}{key.default?' (default)':''}</option>)}
