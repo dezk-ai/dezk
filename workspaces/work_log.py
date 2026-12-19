@@ -102,6 +102,10 @@ def work_checked(value):
             raise ValueError('Invalid work entry.')
     if len({pair[0] for pair in value['tools']}) != len(value['tools']):
         raise ValueError('Invalid work entry.')
+    # A tally counts more tools or files only past a full list.
+    if ((value['more_tools'] and len(value['tools']) < TOOLS_LISTED)
+            or (value['more_files'] and len(value['files']) < FILES_LISTED)):
+        raise ValueError('Invalid work entry.')
     if any(not _text(path, PATH_BYTES) for path in value['files']) or len(set(value['files'])) != len(value['files']):
         raise ValueError('Invalid work entry.')
     return value

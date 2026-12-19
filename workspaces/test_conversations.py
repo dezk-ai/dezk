@@ -727,7 +727,9 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         self.store.append(self.subject, self.conversation, refused, 0, 'Done.')
         for tally in ({'tools': [['write_file', 0]], 'more_tools': 0, 'files': [], 'more_files': 0}, {}, ['x'],
                       {'tools': [['write_file', 1], ['write_file', 2]], 'more_tools': 0, 'files': [], 'more_files': 0},
-                      {'tools': [], 'more_tools': 0, 'files': [], 'more_files': 0, 'origin': 'room'}):
+                      {'tools': [], 'more_tools': 0, 'files': [], 'more_files': 0, 'origin': 'room'},
+                      {'tools': [], 'more_tools': 2, 'files': [], 'more_files': 0},
+                      {'tools': [], 'more_tools': 0, 'files': ['a.md'], 'more_files': 1}):
             with self.assertRaisesRegex(ProviderDenied, 'Invalid work entry'):
                 self.store.finish(self.subject, self.conversation, refused, 'completed', work=tally)
         self.assertFalse(self.store.terminal_exists(self.subject, self.conversation, refused))
