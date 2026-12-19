@@ -2,6 +2,7 @@
 from copy import deepcopy
 import json
 from unittest import TestCase
+from unittest.mock import patch
 from uuid import uuid4
 import aiohttp
 from .anthropic_model import AnthropicStreamSelectionDenied
@@ -283,7 +284,10 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         before, available = [tuple(row) for row in self.ledger_db.execute(rounds, (message,))], self.ledger.records.budget()[0]
         self.grant.update(run=attempt_run(message, 2), generation=2, session_epoch=2)
         resumed = self.broker(transport)
-        resumed.turn('trusted')
+        # The later attempt replays the plan of the earlier rounds (the kept-plan test covers the replay).
+        with patch.object(resumed, '_replay_plan', wraps=resumed._replay_plan) as replay:
+            resumed.turn('trusted')
+        self.assertEqual([len(call.args[0]) for call in replay.call_args_list], [len(self.records)])
         plan = resumed.resume_plan
         self.assertEqual(plan, {'round': 2, 'segment': [{'role': 'tool', 'tool_call_id': call_id, 'name': 'terminal',
                                                           'content': RESUME_UNKNOWN_NOTE}],
