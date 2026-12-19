@@ -199,8 +199,6 @@ def start(folder, token=None):
 
     def begin(goal):
         if token is not None:
-            if goal.get('wake') != token:
-                return {'stop': STALE}
             # This run's own routine has started, so it is no longer pending.
             goal['wake'], goal['job'] = None, None
         if goal['status'] != 'active':
@@ -228,7 +226,8 @@ def start(folder, token=None):
     folder = own_folder(folder)
     with locked(folder):
         goal = load(folder)
-        if goal is None and token is not None:
+        if token is not None and (goal is None or goal.get('wake') != token):
+            # A stale run gets no view of the goal, so it cannot take work from a goal that replaced its own.
             return {'folder': str(folder), 'stop': STALE}
         if goal is None:
             raise ValueError(NO_GOAL.format(folder))
