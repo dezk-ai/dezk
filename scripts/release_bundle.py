@@ -46,6 +46,13 @@ CONTENT_BUILD_REQUIREMENTS = 'scripts/content_build_requirements.txt'
 # from noble-pgdg, as the PostgreSQL 18 of the install hosts does.
 CONTENT_BUILD_IMAGE = 'ubuntu@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55'
 PGDG_KEY_FINGERPRINT = 'B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8'
+BUILDER_IMAGE_REPOSITORY = 'dezk-release-builder'
+BUILDER_SCHEMA = 1
+# Bump this date to rebuild cached builder images with refreshed OS/libpq apt packages.
+BUILDER_IMAGE_REFRESH = '2026-12-19'
+BUILDER_APT_PACKAGES = ('ca-certificates', 'curl', 'gnupg', 'gcc', 'libc6-dev', 'binutils')
+BUILDER_PGDG_PACKAGES = ('libpq-dev',)
+BUILDER_CONTENT_BUILD_WHEELS = '/opt/dezk-release-builder/content-build-wheels'
 
 
 def pgdg_key_check(path):
@@ -235,6 +242,8 @@ class Edition:
     def root_pin(self, source):
         """The source file and its constant that pin the root image of the source's edition."""
         return 'workspaces/desktop_provider.py', guest_root_constant(source)
+
+    builder_wheels = ()
 
 
 OPEN = Edition()
@@ -763,7 +772,7 @@ def build(args, edition=OPEN):
             archive_tree(python_ft, output / 'python-ft.tar.gz', PYTHON_FT_DIR, leave_out_folders=(BYTECODE,))
             wheels_ft = temporary / 'wheels-ft'
             wheels_ft.mkdir()
-            build_content_wheels(python_ft, source, wheels_ft)
+            build_content_wheels(python_ft, source, wheels_ft, extra_wheels=getattr(edition, 'builder_wheels', ()))
             archive_tree(wheels_ft, output / 'wheels-ft.tar.gz', 'wheels-ft')
             names = FILES + FILES_FT
         if checker:
@@ -898,38 +907,137 @@ def checked_python_ft(archive, target):
     return tree
 
 
-def build_content_wheels(python_ft, source, wheels):
-    """Build the content wheels in Ubuntu 24.04 with the free-threaded tree, then import each module there.
-    The build tools of psycopg-c come from the hashed build requirements (--no-build-isolation), and its
-    libpq headers from noble-pgdg, whose signing key the build checks by fingerprint (review of an internal merge request)."""
+def _read_builder_requirements(source, relative, *, required):
+    path = Path(source) / relative
+    if path.is_file():
+        return path.read_text()
+    if required:
+        fail(f'Release builder requirement file is missing: {relative}')
+    return None
+
+
+def builder_image_spec(source, *, require_content_build=True, extra_wheels=()):
+    """Return the digest-addressed builder image tag, Dockerfile, and pinned requirement texts.
+
+    ``extra_wheels`` is a sequence of ``(name, relative_path, wheel_dir, pip_flags, required)`` tuples
+    for further pre-downloaded wheel caches required by an edition.
+    """
+    content_build_requirements = _read_builder_requirements(
+        source, CONTENT_BUILD_REQUIREMENTS, required=require_content_build)
+    extra_texts = {}
+    copy_lines = []
+    download_steps = []
+    for name, relative_path, wheel_dir, pip_flags, required in extra_wheels:
+        text = _read_builder_requirements(source, relative_path, required=required)
+        extra_texts[name] = text
+        if text is not None:
+            copy_lines.append(f'COPY {name} /opt/dezk-release-builder/{name}')
+            download_steps.append(
+                f'python3 -m pip download -q --retries 5 --require-hashes --only-binary=:all: '
+                f'{pip_flags} -d {wheel_dir} -r /opt/dezk-release-builder/{name}')
+    if content_build_requirements is not None:
+        copy_lines.append(
+            'COPY content_build_requirements.txt /opt/dezk-release-builder/content_build_requirements.txt')
+        download_steps.append(
+            'python3 -m pip download -q --retries 5 --require-hashes --only-binary=:all: '
+            '--python-version 3.14 --platform manylinux_2_28_x86_64 --platform any '
+            f'-d {BUILDER_CONTENT_BUILD_WHEELS} -r /opt/dezk-release-builder/content_build_requirements.txt')
+    need_pip = bool(download_steps)
+    apt_packages = ' '.join((*BUILDER_APT_PACKAGES, *(('python3-pip',) if need_pip else ())))
+    pgdg_packages = ' '.join(BUILDER_PGDG_PACKAGES)
+    pgdg_check = pgdg_key_check('/tmp/pgdg.asc')
+    dockerfile = '\n'.join([
+        f'FROM {CONTENT_BUILD_IMAGE}',
+        f'ARG {APT_MIRROR_ENVIRONMENT}=""',
+        *copy_lines,
+        'RUN set -eu; '
+        + ' && '.join([
+            'export DEBIAN_FRONTEND=noninteractive',
+            'echo \'Acquire::Retries "5";\' > /etc/apt/apt.conf.d/80-retries',
+            f'if [ -n "${{{APT_MIRROR_ENVIRONMENT}:-}}" ]; then '
+            f'sed -i "s|http://archive.ubuntu.com/ubuntu|${{{APT_MIRROR_ENVIRONMENT}}}|g; '
+            f's|http://security.ubuntu.com/ubuntu|${{{APT_MIRROR_ENVIRONMENT}}}|g" '
+            '/etc/apt/sources.list.d/ubuntu.sources; fi',
+            'apt-get update -qq',
+            f'apt-get install -y -qq --no-install-recommends {apt_packages}',
+            'install -d -m 755 /etc/apt/keyrings',
+            "curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --proto '=https' --tlsv1.2 "
+            'https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /tmp/pgdg.asc',
+            pgdg_check,
+            'gpg --dearmor -o /etc/apt/keyrings/postgresql.gpg /tmp/pgdg.asc',
+            'rm -f /tmp/pgdg.asc',
+            'echo "deb [signed-by=/etc/apt/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt '
+            'noble-pgdg main" > /etc/apt/sources.list.d/pgdg.list',
+            'apt-get update -qq',
+            f'apt-get install -y -qq --no-install-recommends {pgdg_packages}',
+            *download_steps,
+            *(('apt-get purge -y -qq --auto-remove python3-pip',) if need_pip else ()),
+            'rm -rf /var/lib/apt/lists/*',
+        ]),
+        '',
+    ])
+    spec_digest = hashlib.sha256(encoded({
+        'schema': BUILDER_SCHEMA,
+        'refresh': BUILDER_IMAGE_REFRESH,
+        'base_image': CONTENT_BUILD_IMAGE,
+        'apt_packages': list(BUILDER_APT_PACKAGES),
+        'pgdg_key_fingerprint': PGDG_KEY_FINGERPRINT,
+        'pgdg_packages': list(BUILDER_PGDG_PACKAGES),
+        'content_libpq_version': CONTENT_LIBPQ_VERSION,
+        'dockerfile': dockerfile,
+        'content_build_requirements': content_build_requirements,
+        'extra_wheels': extra_texts,
+    })).hexdigest()
+    return (f'{BUILDER_IMAGE_REPOSITORY}:{spec_digest[:24]}', dockerfile,
+            content_build_requirements, extra_texts)
+
+
+def ensure_builder_image(source, runner=subprocess.run, *, require_content_build=True, extra_wheels=()):
+    """Build or reuse the cached Ubuntu 24.04 release builder image on this host."""
+    image, dockerfile, content_build_requirements, extra_texts = builder_image_spec(
+        source, require_content_build=require_content_build, extra_wheels=extra_wheels)
+    inspect_result = runner(['docker', 'image', 'inspect', image], capture_output=True, text=True)
+    if inspect_result is not None and inspect_result.returncode == 0:
+        return image
+    # Validate DEZK_APT_MIRROR before building.
+    apt_setup()
+    mirror = os.environ.get(APT_MIRROR_ENVIRONMENT, '')
+    build_args = ['--build-arg', f'{APT_MIRROR_ENVIRONMENT}={mirror}'] if mirror else []
+    with tempfile.TemporaryDirectory(prefix='dezk-release-builder-') as context:
+        context_path = Path(context)
+        (context_path / 'Dockerfile').write_text(dockerfile)
+        for name, text in extra_texts.items():
+            if text is not None:
+                (context_path / name).write_text(text)
+        if content_build_requirements is not None:
+            (context_path / 'content_build_requirements.txt').write_text(content_build_requirements)
+        runner(['docker', 'build', *build_args, '-t', image, str(context_path)], check=True)
+    return image
+
+
+def build_content_wheels(python_ft, source, wheels, runner=subprocess.run, extra_wheels=()):
+    """Build the free-threaded content wheels using the cached release builder image, and verify psycopg-c
+    links libpq >= CONTENT_LIBPQ_VERSION."""
+    image = ensure_builder_image(source, runner=runner, require_content_build=True, extra_wheels=extra_wheels)
+    source = Path(source)
     requirements = source / CONTENT_REQUIREMENTS
     build_requirements = source / CONTENT_BUILD_REQUIREMENTS
     pins = [line.split()[0] for line in requirements.read_text().splitlines()
             if line and not line.startswith('#')]
     check = content_check(CONTENT_LIBPQ_VERSION)
-    keyring = '/etc/apt/keyrings/postgresql.gpg'
     script = ' && '.join([
-        *apt_setup(),
-        'apt-get update -qq', 'apt-get install -y -qq --no-install-recommends ca-certificates curl gnupg gcc libc6-dev',
-        'install -d -m 755 /etc/apt/keyrings',
-        "curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --proto '=https' --tlsv1.2 "
-        'https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /tmp/pgdg.asc',
-        pgdg_key_check('/tmp/pgdg.asc'),
-        f'gpg --dearmor -o {keyring} /tmp/pgdg.asc',
-        f'echo "deb [signed-by={keyring}] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" '
-        '> /etc/apt/sources.list.d/pgdg.list',
-        'apt-get update -qq', 'apt-get install -y -qq --no-install-recommends libpq-dev',
         '/opt/python/bin/python3.14t -m venv /tmp/content',
-        '/tmp/content/bin/pip install -q --retries 5 --require-hashes --only-binary=:all: -r /build-requirements.txt',
+        f'/tmp/content/bin/pip install -q --no-index --find-links {BUILDER_CONTENT_BUILD_WHEELS} '
+        '--require-hashes --only-binary=:all: -r /build-requirements.txt',
         # The interpreter names clang; the container has gcc.
         'CC=gcc LDSHARED="gcc -shared" /tmp/content/bin/pip wheel -q --retries 5 --require-hashes --only-binary=:all: '
         '--no-binary=psycopg-c --no-build-isolation --wheel-dir /wheels -r /requirements.txt',
         '/tmp/content/bin/pip install -q --no-index --find-links /wheels ' + ' '.join(map(shlex.quote, pins)),
         '/tmp/content/bin/python -I -c ' + shlex.quote(check),
         f'chown -R {os.getuid()}:{os.getgid()} /wheels'])
-    subprocess.run(['docker', 'run', '--rm', '-v', f'{python_ft}:/opt/python:ro', '-v', f'{requirements}:/requirements.txt:ro',
-                    '-v', f'{build_requirements}:/build-requirements.txt:ro',
-                    '-v', f'{wheels}:/wheels', CONTENT_BUILD_IMAGE, 'bash', '-c', script], check=True)
+    runner(['docker', 'run', '--rm', '-v', f'{python_ft}:/opt/python:ro', '-v', f'{requirements}:/requirements.txt:ro',
+            '-v', f'{build_requirements}:/build-requirements.txt:ro',
+            '-v', f'{wheels}:/wheels', image, 'bash', '-c', script], check=True)
 
 
 def extract(archive, target):
