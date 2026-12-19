@@ -12,6 +12,10 @@ TABLE_RIGHTS = ('SELECT', 'INSERT', 'UPDATE', 'DELETE')
 WRITE_RIGHTS = ('INSERT', 'UPDATE', 'DELETE')
 REFUSAL = 'Runtime database privileges are incomplete or excessive; run the operator grant check before startup.'
 
+
+class GrantCheckRefused(ValueError):
+    """Controlled grant-check refusal whose messages contain only safe operator causes."""
+
 # docs/editions.md (owner decision of 2026-12-01): the managed tables that no code of the core inserts, updates or
 # deletes, also not through a related manager, a raw statement, a trigger, a row lock or a delete that cascades or
 # sets a reference to NULL. The runtime role reads them, and an extension may add the write rights of WRITE_RIGHTS on
@@ -165,7 +169,7 @@ def _require_user_object_scope(cursor, role, allowed):
                    "OR (n.nspname<>'public' AND has_schema_privilege(r.oid, n.oid, 'USAGE'))) LIMIT 1",
                    [role, role])
     if cursor.fetchone() is not None:
-        raise ValueError('The runtime role has excessive user-schema privileges.')
+        raise GrantCheckRefused('The runtime role has excessive user-schema privileges.')
     cursor.execute(roles + "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
                    "CROSS JOIN runtime_roles r WHERE " + user_schema +
                    "AND c.relkind IN ('r','p','v','m','f','S') AND NOT (c.oid=ANY(%s::oid[])) "
@@ -175,13 +179,13 @@ def _require_user_object_scope(cursor, role, allowed):
                    "OR has_any_column_privilege(r.oid, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES') END) LIMIT 1",
                    [role, role, allowed])
     if cursor.fetchone() is not None:
-        raise ValueError('The runtime role has privileges on an unlisted user relation.')
+        raise GrantCheckRefused('The runtime role has privileges on an unlisted user relation.')
     cursor.execute(roles + "SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
                    "CROSS JOIN runtime_roles r WHERE " + user_schema +
                    "AND n.nspname<>'public' AND has_function_privilege(r.oid, p.oid, 'EXECUTE') LIMIT 1",
                    [role, role])
     if cursor.fetchone() is not None:
-        raise ValueError('The runtime role has execution privileges on a foreign user routine.')
+        raise GrantCheckRefused('The runtime role has execution privileges on a foreign user routine.')
 
 
 def inspect_grants(connection, role):
@@ -191,21 +195,21 @@ def inspect_grants(connection, role):
     No query changes a role, schema, object, sequence value, or grant.
     """
     if connection.vendor != 'postgresql':
-        raise ValueError('PostgreSQL is required.')
+        raise GrantCheckRefused('PostgreSQL is required.')
     rules = table_rules()
     with connection.cursor() as cursor:
         cursor.execute('SELECT oid, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls '
                        'FROM pg_roles WHERE rolname=%s', [role])
         row = cursor.fetchone()
         if row is None or any(row[1:]):
-            raise ValueError('The runtime role is missing or privileged.')
+            raise GrantCheckRefused('The runtime role is missing or privileged.')
         # Runtime needs no predefined operational role. MEMBER also checks
         # indirect and non-inherited memberships that can permit SET ROLE.
         cursor.execute("SELECT 1 FROM pg_roles WHERE pg_has_role(%s, oid, 'MEMBER') "
                        "AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls "
                        "OR left(rolname, 3)='pg_') LIMIT 1", [role])
         if cursor.fetchone() is not None:
-            raise ValueError('The runtime role can assume a privileged role.')
+            raise GrantCheckRefused('The runtime role can assume a privileged role.')
         cursor.execute("SELECT has_database_privilege(%s, current_database(), 'CREATE'), "
                        "has_database_privilege(%s, current_database(), 'TEMP'), "
                        "has_database_privilege(%s, current_database(), 'CONNECT'), "
@@ -216,7 +220,7 @@ def inspect_grants(connection, role):
                        "FROM pg_database WHERE datname=current_database()", [role] * 7)
         create_db, temporary, connect, create_schema, usage, owns_db, owns_schema = cursor.fetchone()
         if create_db or temporary or create_schema or owns_db or owns_schema:
-            raise ValueError('The runtime role has database or schema administration privileges.')
+            raise GrantCheckRefused('The runtime role has database or schema administration privileges.')
         missing = []
         if not connect:
             missing.append(('database', None, 'CONNECT'))
@@ -227,10 +231,10 @@ def inspect_grants(connection, role):
                        "WHERE n.nspname='public' AND c.relname=ANY(%s)", [role, list(rules)])
         tables = cursor.fetchall()
         if {row[1] for row in tables} != set(rules):
-            raise ValueError('An application table is missing from public.')
+            raise GrantCheckRefused('An application table is missing from public.')
         for _oid, _name, kind, owned in tables:
             if kind not in ('r', 'p') or owned:
-                raise ValueError('The runtime role owns an application object or its kind is invalid.')
+                raise GrantCheckRefused('The runtime role owns an application object or its kind is invalid.')
         # Column rights and their grant options can exceed table rights.
         # A column-only grant never substitutes for required whole-table access.
         cursor.execute("SELECT c.relname, p.privilege, has_table_privilege(%s, c.oid, p.privilege), "
@@ -245,7 +249,7 @@ def inspect_grants(connection, role):
                         [r[0] for r in tables]])
         for name, right, present, grantable, column_present, column_grantable in cursor.fetchall():
             if grantable or column_grantable or ((present or column_present) and right not in rules[name]):
-                raise ValueError('The runtime role has excessive table privileges.')
+                raise GrantCheckRefused('The runtime role has excessive table privileges.')
             if not present and right in rules[name]:
                 missing.append(('table', name, right))
         writable = [oid for oid, name, _, _ in tables if 'INSERT' in rules[name]]
@@ -258,14 +262,14 @@ def inspect_grants(connection, role):
         sequences = cursor.fetchall()
         for _, schema, _, owned in sequences:
             if schema != 'public' or owned:
-                raise ValueError('The runtime role owns an application sequence or its schema is invalid.')
+                raise GrantCheckRefused('The runtime role owns an application sequence or its schema is invalid.')
         cursor.execute("SELECT s.relname, p.privilege, has_sequence_privilege(%s, s.oid, p.privilege), "
                        "has_sequence_privilege(%s, s.oid, p.privilege || ' WITH GRANT OPTION') "
                        "FROM pg_class s CROSS JOIN unnest(ARRAY['USAGE','SELECT','UPDATE']) AS p(privilege) "
                        "WHERE s.oid=ANY(%s::oid[])", [role, role, [r[0] for r in sequences]])
         for name, right, present, grantable in cursor.fetchall():
             if grantable or (present and right == 'UPDATE'):
-                raise ValueError('The runtime role has excessive sequence privileges.')
+                raise GrantCheckRefused('The runtime role has excessive sequence privileges.')
             if not present and right in ('USAGE', 'SELECT'):
                 missing.append(('sequence', name, right))
         _require_user_object_scope(cursor, role, [row[0] for row in tables + sequences])
@@ -302,7 +306,7 @@ def operator_grants(connection, *, role, database, database_identity, apply, ope
     a savepoint that is rolled back finds before the history step. Without ``apply``, such a right is refused like
     any other excess."""
     if connection.vendor != 'postgresql':
-        raise ValueError('PostgreSQL is required.')
+        raise GrantCheckRefused('PostgreSQL is required.')
     expected = UUID(str(database_identity))
     require_current_schema(connection)
     with transaction.atomic(using=connection.alias):
@@ -310,7 +314,7 @@ def operator_grants(connection, *, role, database, database_identity, apply, ope
             cursor.execute('SELECT current_database(), identity FROM public.tenancy_controlplanedatabaseidentity WHERE id=1')
             row = cursor.fetchone()
             if row is None or row[0] != database or UUID(str(row[1])) != expected:
-                raise ValueError('The database target conflicts.')
+                raise GrantCheckRefused('The database target conflicts.')
         revoked = []
         if apply and reconcile is not None:
             savepoint = transaction.savepoint(using=connection.alias)
@@ -333,7 +337,7 @@ def operator_grants(connection, *, role, database, database_identity, apply, ope
         with connection.cursor() as cursor:
             cursor.execute('SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND usename=%s LIMIT 1', [role])
             if cursor.fetchone() is not None:
-                raise ValueError('Stop application sessions before changing grants.')
+                raise GrantCheckRefused('Stop application sessions before changing grants (the target role has open sessions).')
         # The operator history is written before GRANT, in the same transaction (in a tree with extensions).
         history(action=action, organization=None, operator=operator, reason=reason,
                 detail={key: value for key, value in report.items() if key != 'applied'}, using=connection.alias)
