@@ -1,6 +1,6 @@
 # ADR 0316: Durable Agent Jobs for Crash Recovery, Background Work and Event Triggers
 
-- Status: Accepted on 2026-12-19 by the product owner
+- Status: Accepted on 2026-12-19 by the product owner; phase 1 amended on 2026-12-19 by the product owner
 - Date: 2026-12-19
 - Decision owners: Product owner, model and agent lane, host and lifecycle lane, control plane lane
 - Issue: An internal issue
@@ -138,6 +138,59 @@ Two ledger rules make this harder than a plain replay, and phase 1 decides them:
 A replayed round must build the same request.
 This is already a rule of the broker, and phase 1 adds a test that proves it for a resumed attempt.
 
+#### Amendment of 2026-12-19: continue, not replay
+
+The product owner amended phase 1 on 2026-12-19, in two decisions.
+This amendment replaces the replay of section 2 for phase 1.
+
+Reason.
+A recorded round binds its run, its run deadline and its own audit event.
+A new attempt has a new run, a new deadline and new audit events, so it cannot build the same request.
+A result of a guest tool becomes durable only when the next round records it.
+
+Decision 1: the next attempt continues from the recorded rounds.
+It does not send a recorded round again.
+The ledger operation `resume_turn` moves the ledger turn to the new attempt.
+It may change only the `run`, `generation`, `session_epoch`, `run_deadline` and `consumers` fields of the binding.
+It requires the same `owner`, `conversation`, `message`, `bot_version`, `statement_version`, `session_digest` and `permission_revision`.
+Missing, invalid or changed identity fails closed.
+The turn keeps the bindings of its earlier attempts in `previous_bindings`.
+Each recorded round keeps the binding under which it ran.
+Provenance and model input evidence accept the binding of the current attempt and of each earlier attempt of the same turn.
+`resume_turn` settles the round that was in flight as `unknown`.
+That round keeps its reservation, and the turn expects the next round.
+This is a separate operation; `finish_round` with `unknown` still ends a turn.
+The broker then gives the host loop a plan: the next round number, the corrections and final continuations that the earlier rounds took, and the call identifiers that the turn has seen.
+Each call of the last recorded round that has no recorded result gets the closed note "Outcome unknown after a restart".
+The broker accepts that note for a host tool only from that attempt, for that round and call.
+
+Decision 2: each attempt has its own run identifier.
+The first attempt runs under the turn identifier, which is the member's message.
+Attempt n, for n from 2 to 3, runs under `uuid5(RESUME_RUN_NAMESPACE, "<message>/attempt-<n>")`.
+`RESUME_RUN_NAMESPACE` is a fixed UUID in `workspaces/dispatch_queue.py`.
+The reason is that node dispatch keeps a retired run identifier for about one hour, and the dispatch policies of a run are used once.
+Node dispatch, the dispatch policies and the request cache label do not change.
+The turn row keeps the message as its identifier.
+Each channel row stores the turn beside its slot, and each queue path that used the slot as the turn reads the stored turn.
+The chat, Stop and Take control still name the turn.
+
+The queue row holds the closed record `resume: {attempt, reason, since}`.
+`since` is the time of the first interruption; the queue holds no start time of a turn, and a run is at most 15 minutes long.
+Phase 1 uses one reason: `host-restart`.
+The host gives it only for a held slot that an earlier process dispatched.
+A turn with a stored end is not resumed.
+These are application guards in the host and the ledger, not a security boundary.
+
+Phase 1 does not cover these cases; such a turn ends as an interrupted turn, as before:
+
+- a turn that called `delegate_task`;
+- a turn on the guest loop (the host loop is now the only turn path);
+- a turn that ran beside a desktop;
+- a crash while a round sends its output, so that the round recorded output after its request;
+- a crash after the next round recorded its input and before it reserved the round.
+
+A Stop from Activity that names the run of an attempt that already ended is not found, where a first attempt reports that the run finished.
+
 ### 3. Background jobs
 
 `delegate_task` accepts `background: true`, as in Hermes, so a Hermes skill that uses it works without a change.
@@ -245,7 +298,7 @@ The tenant process boundary of ADR 0262 does not change.
 
 1. **Resume a crashed member turn.**
    `reconcile` sets `resume_pending` in place of retire, within the window and the attempt limit.
-   The next attempt replays the recorded rounds, settles the round that was in flight, adds the note for each unknown outcome, and shows the resumed marker.
+   The next attempt continues from the recorded rounds under its own run (amendment of 2026-12-19 in section 2), settles the round that was in flight, adds the note for each unknown outcome, and shows the resumed marker.
    A fixture stops the worker in the middle of a turn and proves that no model round and no tool call runs twice.
    The existing records give the count of retired turns before and after.
    This slice needs no new table: the queue row and the ledger hold its state.
