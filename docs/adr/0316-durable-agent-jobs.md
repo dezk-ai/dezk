@@ -1,6 +1,6 @@
 # ADR 0316: Durable Agent Jobs for Crash Recovery, Background Work and Event Triggers
 
-- Status: Proposed
+- Status: Accepted on 2026-12-19 by the product owner
 - Date: 2026-12-19
 - Decision owners: Product owner, model and agent lane, host and lifecycle lane, control plane lane
 - Issue: An internal issue
