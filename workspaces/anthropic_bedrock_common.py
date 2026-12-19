@@ -137,7 +137,6 @@ _SECTION_LABELS = (
     ("Host turn budget", "budget"),
     ("For multi-step work", "todo"),
     ("When missing information", "clarify"),
-    ("Report the evidence already obtained", "final-correction"),
     ("# Verification in tool output", "family"),
     ("# Bounded source checks", "family"),
     ("# Finishing near the limit", "family"),
@@ -145,8 +144,6 @@ _SECTION_LABELS = (
 
 
 def section_label(section):
-    if "earlier messages of this conversation are not shown" in section:
-        return "omitted"
     for opening, label in _SECTION_LABELS:
         if section.startswith(opening):
             return label

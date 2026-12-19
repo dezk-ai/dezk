@@ -455,7 +455,6 @@ class AnthropicDecoderTests(TestCase):
         from .anthropic_model import _section_label
         self.assertEqual(_section_label("# Tools reachable through tool_search\nThese tools"), "bridged-tools")
         self.assertEqual(_section_label("Host turn budget: at most thirty-two model rounds."), "budget")
-        self.assertEqual(_section_label("3 earlier messages of this conversation are not shown; ask"), "omitted")
         self.assertEqual(_section_label("Our company secret plan for Q4"), "other")
 
     def test_cache_counters_join_input_only_when_the_request_carried_breakpoints(self):

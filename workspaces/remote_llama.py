@@ -253,7 +253,7 @@ class RemoteLlamaProfileV2:
                    'stream': True,
                    'stream_options': {'include_usage': True}, 'max_tokens': allowance,
                    'tool_choice': ('none' if not allow_tools else
-                                   'required' if tools and context['instructions'].endswith(CORRECTION) else 'auto')}
+                                   'required' if tools and corrected(context['messages']) else 'auto')}
         if hide_tools:
             # The family can write a call as text in a round with no tools; the server stops at its tag, so the
             # round ends at once instead of streaming the call (11.5 KB for 71 s in a live run).
@@ -426,6 +426,18 @@ def sampling(presentation, *, final=False, lean=None):
     return fields
 
 
+def corrected(messages):
+    """Whether the host's messages at the end of a request hold the correction that asks for the requested action, so
+    the round requires a tool call. The correction is not in the system text, which stays the same for each round of a
+    turn. A member who writes the same text only makes the round require a tool call; that grants no permission."""
+    for message in reversed(messages):
+        if not isinstance(message, dict) or message.get('role') != 'user':
+            return False
+        if isinstance(message.get('content'), str) and message['content'].endswith(CORRECTION):
+            return True
+    return False
+
+
 def _validate_transport_payload(payload, profile=None):
     """The exact payload the profile builds and nothing else, without guest authority."""
     profile = RemoteLlamaProfileV2() if profile is None else profile
@@ -451,9 +463,7 @@ def _validate_transport_payload(payload, profile=None):
             or not isinstance(payload['tools'], list) or not isinstance(payload['messages'], list)
             or not payload['messages']
             or payload['tool_choice'] not in ('none', (
-                'required' if payload['tools'] and isinstance(payload['messages'][0], dict)
-                and isinstance(payload['messages'][0].get('content'), str)
-                and payload['messages'][0]['content'].endswith(CORRECTION) else 'auto'))):
+                'required' if payload['tools'] and corrected(payload['messages']) else 'auto'))):
         raise ProviderDenied('Unregistered remote model request profile.')
     validate_request({'operation': 'model.respond', 'schema': 2, 'request': PROFILE_VALIDATION_REQUEST,
                       'round': 1, 'segment': [], 'tools': payload['tools']})
