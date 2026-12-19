@@ -255,6 +255,7 @@ from .model_ledger import (
     RESULT_FILE_DIRECTORY as RESULT_FILE_DIRECTORY,
     RESULT_FILE_ROOT as RESULT_FILE_ROOT,
     result_file_content as result_file_content,
+    oversized_result_file as oversized_result_file,
     _TIME_SAMPLE_UNSET,
     _encode_time_sample as _encode_time_sample,
     _decode_time_sample as _decode_time_sample,

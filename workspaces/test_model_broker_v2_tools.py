@@ -230,13 +230,23 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         def execute(grant, request, call):
             files[call['id']] = {'name': f"docs-search-{call['id'][:8]}.json", 'data': whole.encode()}
             return preview
+        dump, = tool_records([{'name': 'dump', 'description': 'Dump.',
+                               'inputSchema': {'type': 'object', 'properties': {'query': {'type': 'string'}}}}])
+        big = '\u00e9' * MAX_RECORD_BYTES
         tools = {'connector.docs.search': {'declaration': declaration('docs', record), 'execute': execute,
                                            'action_class': 'connector', 'execution': 'guest-called',
-                                           'result_file': lambda call_id: files.pop(call_id, None)}}
-        call_id = str(uuid4())
+                                           'result_file': lambda call_id: files.pop(call_id, None)},
+                 'connector.docs.dump': {'declaration': declaration('docs', dump), 'action_class': 'connector',
+                                         'execute': lambda grant, request, call: big, 'execution': 'guest-called'}}
+        call_id, dump_id = str(uuid4()), str(uuid4())
         direct = {'name': 'connector.docs.search', 'arguments': {'query': 'q'}}
         name, arguments = ('tool_call', direct) if self.wrapped else (direct['name'], direct['arguments'])
-        broker = self.broker(BatchTransport([completed(tool_event(call_id, name, arguments))]), host_tools=tools)
+        dumped = {'name': 'connector.docs.dump', 'arguments': {'query': 'q'}}
+        dump_name, dump_arguments = (('tool_call', dumped) if self.wrapped else
+                                     (dumped['name'], dumped['arguments']))
+        broker = self.broker(BatchTransport([completed(tool_event(call_id, name, arguments),
+                                                       tool_event(dump_id, dump_name, dump_arguments, sequence=1))]),
+                             host_tools=tools)
         request = (self.request(tools=[self.declaration(n) for n in ('tool_search', 'tool_describe', 'tool_call')])
                    if self.wrapped else self.request())
         terminal = await broker.respond_v2('trusted', request, deliver=self.deliver)
@@ -262,6 +272,19 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         self.assertLessEqual(len(fitted.encode()), MAX_RECORD_BYTES)
         self.assertTrue(json.loads(fitted)['truncated'])
         self.assertNotIn('path', json.loads(result_file_content(preview, saved, False))['saved_to'])
+        # ADR 0129 amendment (2026-12-19): a host tool with no file of its own offers a result that one record cannot
+        # hold too, in place of a refusal that kept none of it. The record keeps its start and the path.
+        frame = {**frame, 'call_id': dump_id, 'name': dump_name, 'arguments': dump_arguments}
+        staged = broker.stage_tool_call('trusted', frame)
+        self.assertEqual(staged['result_file']['data'], big.encode())
+        self.assertRegex(staged['result_file']['name'], r'^connector-docs-dump-[0-9a-f]{8}\.txt$')
+        event = broker.finish_tool_call('trusted', frame, staged,
+                                        'connector-results/' + staged['result_file']['name'])
+        shaped = json.loads(event['result']['content'])
+        self.assertEqual((shaped['preview'], shaped['untrusted'], shaped['saved_to']['bytes']),
+                         (big[:4000], True, len(big.encode())))
+        self.assertEqual(shaped['saved_to']['path'], '/run/workspace/home/connector-results/'
+                         + staged['result_file']['name'])
 
     wrapped = False
 

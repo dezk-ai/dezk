@@ -19,7 +19,7 @@ import threading
 from uuid import UUID
 
 from . import turn_scope
-from .bridge import _bounded_result
+from .bridge import _bounded_result, over_record_bound
 from .catalog import BRIDGE_BY_NAME
 from .protocol import HostProtocolError, canonical_json
 from .tool_frames import (
@@ -127,7 +127,7 @@ class HermesTools:
         from tools.tool_result_storage import maybe_persist_tool_result
         # ADR 0300: models can repeat call IDs across turns, and Hermes keys its hook gate and its
         # result spill by this ID, so concurrent turns would skip a hook or share a spill file.
-        call_id = self.scope.task(call_id)
+        record_id, call_id = call_id, self.scope.task(call_id)
         if name in CHECKPOINTED_TOOLS:
             _ensure_file_checkpoint(self.agent_view, name, arguments, task_id)
         if name == 'memory' and arguments.get('target') == 'memory' and not self.own_note:
@@ -141,8 +141,17 @@ class HermesTools:
         if name in CHECKPOINTED_TOOLS and file_mutation_result_landed(name, result):
             for path in _extract_landed_file_mutation_paths(name, arguments, result):
                 self.checkpoints.record_agent_write(path)
+        # ADR 0129 amendment (2026-12-19): a result that the turn record cannot hold whole goes to a file, as
+        # Hermes saves a result over its own threshold: the model gets a preview and the path, and reads the
+        # part that it needs. Before, a result between the record bound and that threshold was cut and lost.
+        # read_file keeps its pinned threshold, so a saved result never makes a new saved result.
+        threshold = None
+        if (isinstance(result, str) and self.budget.resolve_threshold(name) != float('inf')
+                and over_record_bound({'role': 'tool', 'tool_call_id': record_id, 'name': name, 'content': result})):
+            from .bootstrap import without_rpc_tokens
+            result, threshold = without_rpc_tokens(result), 0
         return maybe_persist_tool_result(content=result, tool_name=name, tool_use_id=call_id,
-                                         env=get_active_env(task_id), config=self.budget)
+                                         env=get_active_env(task_id), config=self.budget, threshold=threshold)
 
     def stop(self, thread_id):
         from tools.interrupt import set_interrupt

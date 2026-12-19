@@ -191,14 +191,23 @@ def _console_arguments(arguments):
     return rendered[:CONSOLE_ARGUMENT_CHARS] + f'... ({len(rendered) - CONSOLE_ARGUMENT_CHARS} more characters)'
 
 
+def _record_budget(message):
+    """The encoded bytes that the content of this tool message can have in one turn record."""
+    return MAX_RECORD_BYTES - len(canonical_json({**message, "content": ""}, limit=MAX_RECORD_BYTES)) - 2
+
+
+def over_record_bound(message):
+    """Whether :func:`_bounded_result` must cut the content of this tool message."""
+    return _encoded_size(message["content"]) > _record_budget(message)
+
+
 def _bounded_result(message):
     """The tool result's content, cut to fit the turn record bound with a note.
     The bound is on the JSON-encoded record, so the cut is measured encoded:
     a feed full of quotes and newlines grows a tenth when escaped, and a cut
     measured on raw bytes still overflowed (iteration 49, 2026-09-19)."""
     content = message["content"]
-    envelope = canonical_json({**message, "content": ""}, limit=MAX_RECORD_BYTES)
-    budget = MAX_RECORD_BYTES - len(envelope) - 2
+    budget = _record_budget(message)
     if _encoded_size(content) <= budget:
         canonical_json(message, limit=MAX_RECORD_BYTES)
         return content
