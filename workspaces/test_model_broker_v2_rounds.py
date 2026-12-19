@@ -132,26 +132,41 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         self.assertNotEqual(payloads[0]['messages'], payloads[1]['messages'])
 
 
-    async def test_thinking_profile_keeps_the_system_prefix_fixed_across_tool_rounds(self):
-        profile = ToolProfile()
-        profile.preserves_thinking = True
-        call_id = str(uuid4())
-        transport = BatchTransport([
-            completed(tool_event(call_id)),
-            completed(text_event('done')),
-        ])
-        broker = self.broker(transport, profile=profile)
-        broker.turn('trusted')
-        first = await broker.respond_v2('trusted', self.request(tools=[self.declaration()]),
-                                        deliver=self.deliver)
-        self.assertEqual(first['outcome'], 'tool_results_required')
-        second = await broker.respond_v2('trusted', self.request(2, segment=[{
-            'role': 'tool', 'tool_call_id': call_id,
-            'name': 'terminal', 'content': '/workspace',
-        }], tools=[self.declaration()]), deliver=self.deliver)
-        self.assertEqual(second['outcome'], 'completed')
-        self.assertEqual(transport.calls[0][0]['context']['instructions'],
-                         transport.calls[1][0]['context']['instructions'])
+    async def test_the_system_text_stays_the_same_in_each_round_of_a_turn(self):
+        # A change at the start of a request makes the provider read the full prompt again. A correction and what the
+        # message window does not show go at the end of the request, for a profile that keeps its thinking and for
+        # a prompt-cached one that does not.
+        from .model_broker import MESSAGE_WINDOW
+        from .test_model_follow_through import TOOL_TEXT
+        for fixture, preserves_thinking in ((self, True), (self.subject_fixture(tenant=self.owner['tenant']), False)):
+            profile = ToolProfile()
+            profile.preserves_thinking, profile.stable_prefix = preserves_thinking, True
+            fixture.prefix['messages'] = [{'role': ('user', 'assistant')[number % 2], 'content': f'earlier {number}'}
+                                          for number in range(MESSAGE_WINDOW + 3)] + [
+                {'role': 'user', 'content': 'Create a file on disk.'}]
+            call_id = str(uuid4())
+            transport = BatchTransport([completed(text_event(TOOL_TEXT)), completed(tool_event(call_id)),
+                                        completed(text_event('done'))])
+            ledger = fixture.model_ledger()
+            self.addCleanup(ledger.close)
+            broker = fixture.broker(transport, profile=profile, ledger=ledger)
+            broker.turn('trusted')
+            tools = [fixture.declaration()]
+            first = await broker.respond_v2('trusted', fixture.request(tools=tools), deliver=fixture.deliver)
+            self.assertEqual(first['outcome'], 'continuation_required')
+            second = await broker.respond_v2('trusted', fixture.request(2, tools=tools), deliver=fixture.deliver)
+            self.assertEqual(second['outcome'], 'tool_results_required')
+            third = await broker.respond_v2('trusted', fixture.request(3, segment=[{
+                'role': 'tool', 'tool_call_id': call_id, 'name': 'terminal', 'content': '/workspace',
+            }], tools=tools), deliver=fixture.deliver)
+            self.assertEqual(third['outcome'], 'completed')
+            contexts = [call[0]['context'] for call in transport.calls]
+            self.assertEqual(len({context['instructions'] for context in contexts}), 1)
+            self.assertIn('# Finish the requested action', json.dumps(contexts[1]['messages'][-2]))
+            for context in contexts:
+                self.assertNotIn('earlier messages of this conversation are not shown', context['instructions'])
+                self.assertIn('earlier messages of this conversation are not shown',
+                              context['messages'][-1]['content'])
 
     async def test_anthropic_non_stream_status_is_retained_without_provider_content(self):
         class RefusedTransport(BatchTransport):

@@ -7,7 +7,7 @@ from uuid import uuid4
 from testing.model_broker_v2_fixture import (
     ModelBrokerV2Fixture, BatchTransport, completed, text_event, tool_event)
 from .completion_policy import (
-    CONTINUE_SAME_REQUEST, ENDING_CHECK_OPEN, SILENT_FAILURE_CORRECTION, SILENT_RETRY_CORRECTION)
+    CONTINUE_SAME_REQUEST, CORRECTION, ENDING_CHECK_OPEN, SILENT_FAILURE_CORRECTION, SILENT_RETRY_CORRECTION)
 
 # ADR 0250: a tool call written as text is the one answer shape that still takes a correction.
 TOOL_TEXT = '<tool_call>\n<function=fetch>\n</function>\n</tool_call>'
@@ -125,8 +125,11 @@ class FollowThroughTests(ModelBrokerV2Fixture):
         self.assertEqual(first['outcome'], 'continuation_required')
         second = await broker.respond_v2('trusted', self.request(2, tools=tools))
         self.assertEqual(second['outcome'], 'tool_results_required')
-        # A host line continues the request; a copy of the request read as a new one.
-        self.assertEqual(transport.calls[1][0]['messages'][-2], {'role': 'user', 'content': CONTINUE_SAME_REQUEST})
+        # A host line continues the request; a copy of the request read as a new one. The correction follows it at
+        # the end of the request, so the system text stays the same.
+        self.assertEqual(transport.calls[1][0]['messages'][-2],
+                         {'role': 'user', 'content': CONTINUE_SAME_REQUEST + '\n\n' + CORRECTION.lstrip()})
+        self.assertEqual(transport.calls[1][0]['messages'][0], transport.calls[0][0]['messages'][0])
         self.assertEqual(transport.calls[0][0]['tool_choice'], 'auto')
         self.assertEqual(transport.calls[1][0]['tool_choice'], 'required')
         third = await broker.respond_v2('trusted', self.request(3, tools=tools, segment=[{
