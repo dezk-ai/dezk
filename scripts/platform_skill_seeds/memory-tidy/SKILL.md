@@ -1,7 +1,7 @@
 ---
 name: memory-tidy
 description: "Required when the member asks you to tidy, clean up or check your memory for old, wrong or repeated facts, or to do this each week. Lists your memory entries with their dates, checks old ones against your work log and conversations, joins repeats, and proposes removals that the member confirms. Not for saving a new fact."
-version: 1.0.0
+version: 1.0.1
 author: Dezk
 license: MIT
 metadata:
@@ -87,7 +87,7 @@ When the member answers with numbers from your list:
 
 1. Call `workspace_notes` again, and find each confirmed entry by its start.
 2. If an entry changed since your list, show it again and ask. Do not remove it now.
-3. Remove all confirmed entries in one `memory` call with `operations`, one `remove` for each entry.
+3. For each note, remove its confirmed entries in one `memory` call with that `target` (`memory` or `user`) and `operations`, one `remove` for each entry.
 
 Remove only the entries that the member named.
 
