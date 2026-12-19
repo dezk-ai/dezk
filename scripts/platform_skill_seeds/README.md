@@ -82,7 +82,7 @@ Its helper `goal.py` keeps `goal.json` and a readable `goal.md` in the agent's G
 At the start of each run, the agent schedules the next run as a one-time routine with `cronjob_manage`.
 A run that made progress and needs nothing from the member answers `[SILENT]` (ADR 0313 amendment of 2026-12-17).
 The run limit is an application guard that the helper and the skill keep in the guest; it is not a boundary.
-The member's spend cap and the host's schedule bounds stay as they are.
+The host's limits on model use and its schedule bounds stay as they are.
 It needs no host code other than the Goals folder line.
 
 ## Project plans

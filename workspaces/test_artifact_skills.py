@@ -284,12 +284,15 @@ class ArtifactSkillsTests(unittest.TestCase):
             self.assertEqual((first['run'], first['last_run'], first['wake']['schedule'], first['wake']['name']),
                              (1, False, 'in 1m', 'Goal: Ship it.'))
             self.assertNotIn('rm -rf', first['wake']['prompt'])
-            self.assertIn(f'start {goals.resolve()}', first['wake']['prompt'])
+            token = json.loads((goals / 'goal.json').read_text())['wake']
+            self.assertIn(f'start {goals.resolve()} --wake {token} ', first['wake']['prompt'])
             self.assertEqual(goal.record_job(goals, 'job-1')['next_job'], 'job-1')
             goal.log(goals, 'Fixed two tests.')
-            # The last run schedules nothing, so the goal is at its limit at once and the member can resume it.
-            last = goal.start(goals)
-            self.assertEqual((last['wake'], last['last_run'], goal.show(goals)['status']), (None, True, 'limited'))
+            # The routine's run uses the token once. The last run schedules nothing, so the goal is at its limit.
+            last = goal.start(goals, token)
+            self.assertEqual((last['wake'], last['last_run'], last['next_job'], goal.show(goals)['status']),
+                             (None, True, None, 'limited'))
+            self.assertEqual(goal.start(goals, token)['stop'], goal.STALE)
             with self.assertRaisesRegex(ValueError, 'is limited'):
                 goal.record_job(goals, 'job-2')
             self.assertTrue(goal.start(goals)['stop'].startswith('The goal is limited'))
@@ -297,13 +300,18 @@ class ArtifactSkillsTests(unittest.TestCase):
                 goal.resume(goals)
             self.assertEqual((goal.resume(goals, runs=5)['status'], goal.start(goals)['run']), ('active', 3))
             goal.record_job(goals, 'job-3')
-            # The member removed the pending run on the Routines page; resume names the old run to remove.
+            # The member removed the pending run on the Routines page; resume names the old run until it is removed.
             self.assertEqual(goal.resume(goals)['remove_job'], 'job-3')
-            goal.start(goals)
+            self.assertIsNone(goal.removed(goals, 'job-3')['next_job'])
+            with self.assertRaisesRegex(ValueError, 'not the pending run'):
+                goal.removed(goals, 'job-3')
+            stale = goal.start(goals)['wake']['prompt'].split('--wake ')[1].split()[0]
             goal.record_job(goals, 'job-4')
             self.assertEqual((goal.pause(goals)['remove_job'], goal.show(goals)['status']), ('job-4', 'paused'))
             self.assertTrue(goal.start(goals)['stop'].endswith('Answer with exactly [SILENT].'))
-            self.assertEqual(goal.resume(goals)['remove_job'], None)
+            # The removal of job-4 failed: resume names it again, and its run starts no work in the resumed goal.
+            self.assertEqual(goal.resume(goals)['remove_job'], 'job-4')
+            self.assertEqual((goal.start(goals, stale)['stop'], goal.show(goals)['runs_used']), (goal.STALE, 4))
             self.assertEqual(goal.start(goals)['last_run'], True)
             with self.assertRaisesRegex(ValueError, 'only complete or blocked'):
                 goal.finish(goals, 'paused', 'No')
@@ -313,11 +321,19 @@ class ArtifactSkillsTests(unittest.TestCase):
                 goal.resume(goals, runs=6)
             goal.new(goals, 'Next goal', 'It is done')
             self.assertEqual(len(list((goals / 'done').iterdir())), 1)
-            goal.start(goals)
+            stale = goal.start(goals)['wake']['prompt'].split('--wake ')[1].split()[0]
             goal.record_job(goals, 'job-5')
             (goals / 'goal.md').unlink()
             self.assertEqual(goal.clear(goals)['remove_job'], 'job-5')
             self.assertEqual(goal.show(goals)['status'], 'none')
+            # A pending run of a cleared goal starts neither the cleared goal nor a new goal in the same folder.
+            self.assertEqual(goal.start(goals, stale)['stop'], goal.STALE)
+            goal.new(goals, 'Third goal', 'It is done', runs=2)
+            self.assertEqual((goal.start(goals, stale), goal.show(goals)['runs_used']),
+                             ({'folder': str(goals), 'stop': goal.STALE}, 0))
+            # A chat run that uses the last run makes the pending run stale, so that run stays silent.
+            stale = goal.start(goals)['wake']['prompt'].split('--wake ')[1].split()[0]
+            self.assertEqual((goal.start(goals)['last_run'], goal.start(goals, stale)['stop']), (True, goal.STALE))
             self.assertEqual(sorted(path.read_text().split('\n')[0] for path in (goals / 'done').iterdir()),
                              ['# Goal: cleared', '# Goal: complete'])
             # A dashboard with check marks: exact lines, owner only, and a stale page changes nothing.
