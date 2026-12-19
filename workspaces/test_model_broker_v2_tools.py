@@ -277,7 +277,8 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         frame = {**frame, 'call_id': dump_id, 'name': dump_name, 'arguments': dump_arguments}
         staged = broker.stage_tool_call('trusted', frame)
         self.assertEqual(staged['result_file']['data'], big.encode())
-        self.assertRegex(staged['result_file']['name'], r'^connector-docs-dump-[0-9a-f]{8}\.txt$')
+        digest = hashlib.sha256(f"{request['request']}:{dump_id}".encode()).hexdigest()[:8]
+        self.assertEqual(staged['result_file']['name'], f'connector-docs-dump-{digest}.txt')
         event = broker.finish_tool_call('trusted', frame, staged,
                                         'connector-results/' + staged['result_file']['name'])
         shaped = json.loads(event['result']['content'])

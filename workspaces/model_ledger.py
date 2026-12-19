@@ -1365,7 +1365,7 @@ def result_file_content(content, result_file, saved):
 RESULT_PREVIEW_CHARS = 4000
 
 
-def oversized_result_file(name, call_id, content):
+def oversized_result_file(name, call_key, content):
     """ADR 0129 amendment (2026-12-19): a guest-called host tool's result that one record cannot hold.
 
     Returns the record's preview (the start of the result) and the whole result to offer to the guest as a
@@ -1376,7 +1376,7 @@ def oversized_result_file(name, call_id, content):
     if len(data) > RESULT_FILE_LIMIT:
         return None
     stem = re.sub(r'[^a-z0-9_-]+', '-', name.lower()).strip('-_')[:120] or 'tool'
-    digest = hashlib.sha256(str(call_id).encode('utf-8')).hexdigest()[:8]
+    digest = hashlib.sha256(str(call_key).encode('utf-8')).hexdigest()[:8]
     preview = json.dumps({'preview': content[:RESULT_PREVIEW_CHARS], 'truncated': True, 'untrusted': True},
                          sort_keys=True, separators=(',', ':'), ensure_ascii=False)
     return preview, {'name': f'{stem}-{digest}.txt', 'data': data,

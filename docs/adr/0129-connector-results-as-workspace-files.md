@@ -82,7 +82,8 @@ Decision:
   A failed save gives the start of the result and says that the result was not saved, as Hermes did before.
 - A guest-called host tool with no file of its own offers a result that the record cannot hold through the exchange of this record.
   The record keeps the first 4,000 characters as `preview`, `untrusted: true`, and `saved_to` with the path and the size.
-  The file name is the tool name and 8 hexadecimal characters of the call digest, with `.txt`.
+  The file name is the tool name and 8 hexadecimal characters of a digest of the request and the call, with `.txt`.
+  A model can repeat a call ID in a later turn, and the guest does not replace a saved file.
 - The maximum size of a saved host result is the guest's bound of 64 MiB.
   A larger result keeps the refusal of before.
 - Old files are removed as before.

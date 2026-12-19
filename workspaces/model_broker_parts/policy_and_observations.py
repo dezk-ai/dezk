@@ -64,7 +64,10 @@ class PolicyAndObservationsMixin:
             from ..browser_console import browser_refusal
             if browser_call:
                 self.ledger.finish_browser_call(grant, request, call, 'completed')
-            offered = mb.oversized_result_file(call['name'], call.get('id'), content) if whole is not None else None
+            # Models can repeat call IDs across turns, and the guest does not replace a saved file, so the name
+            # is of the request and the call.
+            offered = (mb.oversized_result_file(call['name'], f"{request.get('request')}:{call.get('id')}", content)
+                       if whole is not None else None)
             if offered is not None:
                 preview, whole['result_file'] = offered
                 return preview
