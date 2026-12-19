@@ -74,6 +74,9 @@ export type ChatCache = {
   getPrefetch: (conversation: string) => Promise<Page> | undefined;
   setPrefetch: (conversation: string, promise: Promise<Page>) => void;
   deletePrefetch: (conversation: string) => void;
+  getResumePrefetch: (conversation: string) => string;
+  setResumePrefetch: (conversation: string, token: string) => void;
+  deleteResumePrefetch: (conversation: string) => void;
   getBotMetaPrefetch: (conversation: string) => Promise<BotLookup | null> | undefined;
   setBotMetaPrefetch: (conversation: string, promise: Promise<BotLookup | null>) => void;
   deleteBotMetaPrefetch: (conversation: string) => void;
@@ -87,6 +90,7 @@ export function createChatCache(): ChatCache {
   const botConversationRev = new Map<string, number>();
   const bumpBotRev = (bot: string) => { botConversationRev.set(bot, (botConversationRev.get(bot) ?? 0) + 1); };
   const prefetchInFlight = new Map<string, Promise<Page>>();
+  const resumePrefetch = new Map<string, string>();
   const botMetaPrefetch = new Map<string, Promise<BotLookup | null>>();
 
   return {
@@ -100,6 +104,7 @@ export function createChatCache(): ChatCache {
     deleteConversation: id => {
       conversations.delete(id);
       prefetchInFlight.delete(id);
+      resumePrefetch.delete(id);
       botMetaPrefetch.delete(id);
     },
     getBotSkills: bot => lruGet(botSkills, bot),
@@ -121,6 +126,9 @@ export function createChatCache(): ChatCache {
     getPrefetch: conversation => prefetchInFlight.get(conversation),
     setPrefetch: (conversation, promise) => { prefetchInFlight.set(conversation, promise); },
     deletePrefetch: conversation => { prefetchInFlight.delete(conversation); },
+    getResumePrefetch: conversation => resumePrefetch.get(conversation) ?? '',
+    setResumePrefetch: (conversation, token) => { if (token) resumePrefetch.set(conversation, token); },
+    deleteResumePrefetch: conversation => { resumePrefetch.delete(conversation); },
     getBotMetaPrefetch: conversation => botMetaPrefetch.get(conversation),
     setBotMetaPrefetch: (conversation, promise) => { botMetaPrefetch.set(conversation, promise); },
     deleteBotMetaPrefetch: conversation => { botMetaPrefetch.delete(conversation); },
@@ -130,6 +138,7 @@ export function createChatCache(): ChatCache {
       botConversation.clear();
       botConversationRev.clear();
       prefetchInFlight.clear();
+      resumePrefetch.clear();
       botMetaPrefetch.clear();
     },
   };

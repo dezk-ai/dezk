@@ -167,11 +167,27 @@ export function createStreamController(ctx: ChatContext) {
     }
   };
 
-  async function watch(attempt: number) {
+  async function watch(attempt: number, revalidateOnFail = false) {
     // Consecutive attempts that delivered nothing. A refused or failing
     // stream used to retry every 1.5 s forever, re-authorizing each time;
     // it now backs off to 30 s, and a sustained not-found ends it.
     let failures = 0;
+    let needsFallbackRead = revalidateOnFail;
+    const fallbackRead = () => {
+      if (!needsFallbackRead || state.stopped || attempt !== state.epoch) return;
+      needsFallbackRead = false;
+      const owner = state.conversation;
+      void ctx.ops.readHistory(owner).then(turns => {
+        if (attempt === state.epoch && !state.stopped && owner === state.conversation && turns) {
+          ctx.ops.render(turns);
+          const signature = outcomes(turns);
+          if (signature !== state.scheduleSignature) {
+            state.scheduleSignature = signature;
+            void ctx.ops.refreshSchedules(attempt);
+          }
+        }
+      }).catch(() => {});
+    };
     while (!state.stopped && attempt === state.epoch) {
       state.stream = new AbortController();
       // ADR 0178: with a room or activity pane open, the window's one stream
@@ -205,6 +221,7 @@ export function createStreamController(ctx: ChatContext) {
           continue;
         }
         if (response.status === 503) {
+          fallbackRead();
           // The edge has no room for another stream right now: capacity,
           // not authority. Wait a while, longer each time, and try again
           // without asking the control plane to re-authorize.
@@ -219,6 +236,7 @@ export function createStreamController(ctx: ChatContext) {
         if (state.conversation) storage.forget('missing.' + state.conversation);
         const outcome = await readStreamResponse(ctx, attempt, response, windowed, () => {
           delivered = true;
+          needsFallbackRead = false;
           failures = 0;
         });
         if (outcome === 'stop') return;
@@ -227,6 +245,7 @@ export function createStreamController(ctx: ChatContext) {
         const error = exc as ClientError;
         if (error.signedOut) { status('Signed out'); failure(error.message); return; }
         if (attempt !== state.epoch || state.stopped) return;
+        fallbackRead();
         // A proxy drops a long stream now and then, and a
         // reconnect with resumeToken is cheap; only a stream that fails again is news.
         if (!delivered || failures > 0) {

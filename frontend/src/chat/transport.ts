@@ -68,12 +68,13 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
     body: unknown,
     refresh = true,
     signal?: AbortSignal,
+    onResponse?: (response: Response) => void,
   ): Promise<T> {
     const activityRead = action === 'activity_state';
     try {
       return await (activityRead
-        ? readWithTimeout(attempt => post<T>('/chat/api/' + action, state.token, {body, signal: attempt}), signal)
-        : post<T>('/chat/api/' + action, state.token, {body, signal}));
+        ? readWithTimeout(attempt => post<T>('/chat/api/' + action, state.token, {body, signal: attempt, onResponse}), signal)
+        : post<T>('/chat/api/' + action, state.token, {body, signal, onResponse}));
     } catch (exc) {
       const error = exc as ClientError;
       if (activityRead && ['AbortError', 'TimeoutError'].includes(error.name)) throw error;
@@ -83,7 +84,7 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
         state.token = '';
         if (activityRead) await waitForActivityAuthorization(signal);
         else await authorize();
-        return request<T>(action, body, false, signal);
+        return request<T>(action, body, false, signal, onResponse);
       }
       throw Object.assign(new Error(chatFailure(error.status)), {status: error.status});
     }
