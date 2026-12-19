@@ -2023,6 +2023,9 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                     model.agent_append(grant, 1, 0, 'host-observed', written)
                 model.agent_append(grant, 1, 1, 'host-observed', {
                     'type': 'tool_call', 'id': str(uuid4()), 'name': 'read_file', 'arguments': {}, 'preload': True})
+                # ADR 0316: a restart loses the tally; the context of the turn's next attempt counts the call again.
+                model.__dict__.pop('_work_tallies')
+                model.agent_context(grant)
             for sequence, chunk in enumerate(chunks):
                 model.append(grant, sequence, chunk)
             model.finish(grant, 'completed', **({'working': 1} if len(chunks) > 1 else {}))

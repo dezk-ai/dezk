@@ -1442,6 +1442,20 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
             carrier.keep_plan(self.grant)
             carrier.__dict__.pop(name, None)
         self.assertEqual(writes, [done])
+        # ADR 0316: a later attempt replays the earlier rounds' todo_list calls that have a result, so an update or a
+        # clear before a restart lasts. A call with no recorded result did not change the plan.
+        def todo(todos, answered=True):
+            call = {'type': 'tool_call', 'id': str(uuid4()), 'name': 'todo_list', 'arguments': {'todos': todos}}
+            return [{'round': 1, 'record': call}] + ([{'round': 2, 'record': {
+                'type': 'tool_result', 'tool_call_id': call['id'], 'name': 'todo_list', 'content': '{}'}}] if answered else [])
+        for records, kept_again in ((todo(done), done), (todo(done) + todo([]) + todo(kept, answered=False), [])):
+            writes.clear()
+            resumed = self.broker(BatchTransport([]))
+            resumed.note_session, resumed._kept_plan = carrier.note_session, kept
+            resumed._replay_plan(records + [{'round': 1, 'record': {'type': 'tool_call', 'id': str(uuid4()),
+                                                                     'name': 'terminal', 'arguments': {}}}])
+            resumed.keep_plan(self.grant)
+            self.assertEqual(writes, [kept_again])
         from .kept_plan import plan_note
         from .model_ledger import _host_described
         self.assertIn('Open items last to the next turn of this conversation',

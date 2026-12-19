@@ -204,6 +204,12 @@ class ModelSession:
     def agent_context(self, grant):
         checked = ModelSession._agent_context(self.content(grant, 'agent.context', schema=1), grant, True)
         _record_steering_seen(self, grant, len(checked.get('steering') or ()))
+        if checked['records']:
+            # ADR 0316: a later attempt of the turn starts with the calls of its earlier rounds in its work tally.
+            # The whole context starts at sequence 0, and a call counted at its append is not counted again.
+            tally = self._tally(grant)
+            for sequence, wrapper in enumerate(checked['records']):
+                tally.add(wrapper['round'], sequence, wrapper['origin'], wrapper['record'])
         return checked
 
     def agent_round(self, grant, start=0):

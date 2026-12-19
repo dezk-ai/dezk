@@ -416,6 +416,20 @@ class AssistantAndPreloadMixin:
             self._plan_revision = self._host_todo.snapshot()['revision']
         return bounded_todo(call['arguments'], store=self._host_todo)
 
+    def _replay_plan(self, records):
+        """ADR 0316: the turn's plan lives in the memory of its attempt, so a later attempt replays, in order, the
+        todo_list calls of the earlier rounds that have a recorded result. The plan is then the one that the model
+        last read. A call with no recorded result did not change the plan of this attempt and gets the unknown note."""
+        from ..bot_turn_loop import HOST_STATE_TOOLS
+        answered = {wrapper['record'].get('tool_call_id') for wrapper in records
+                    if wrapper['record']['type'] == 'tool_result'}
+        for wrapper in records:
+            if wrapper['record']['type'] != 'tool_call':
+                continue
+            call = self._bridge_call(wrapper['record'])
+            if call['name'] in HOST_STATE_TOOLS and call['id'] in answered:
+                self.todo_call(call)
+
     def keep_plan(self, grant):
         """dezk-ai/dezk#363: at the end of a turn that changed its plan, keep the plan for the next turn of the conversation,
         or remove the kept plan when no item is open. A turn that did not change it leaves the kept plan as it is.
@@ -619,6 +633,8 @@ class AssistantAndPreloadMixin:
         # dezk-ai/dezk#363: each turn starts its own plan, from the plan that an earlier turn of the conversation kept.
         self._host_todo, self._kept_plan, self._plan_revision = None, context.get('plan'), 0
         self.resume_plan = self._resume_plan(grant, context, resumed) if later else None
+        if self.resume_plan is not None:
+            self._replay_plan(context['records'])
         try:
             message = context['prefix']['messages'][-1]
             if set(message) != {'role', 'content'} or message['role'] != 'user':
