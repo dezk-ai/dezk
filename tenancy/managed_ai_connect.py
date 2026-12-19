@@ -88,7 +88,19 @@ def _managed_key(organization):
         organization=organization,
         provider=ModelProviderKey.Provider.OPENAI,
         name=MANAGED_KEY_NAME,
+        deleted_at__isnull=True,
     ).first()
+
+
+def _is_dezk_key_version(version):
+    return version is not None and str(version.key_id or '').startswith(TOKEN_PREFIX)
+
+
+def _is_non_dezk_named_key(named_key):
+    if named_key is None:
+        return False
+    latest = named_key.versions.order_by('-key_version').first()
+    return latest is not None and not _is_dezk_key_version(latest)
 
 
 def _managed_endpoint(organization):
@@ -106,8 +118,11 @@ def snapshot(member):
         origin = managed_ai_origin()
     except ValueError:
         return None
-    named_key = _managed_key(org)
+    raw_key = _managed_key(org)
+    named_key = None if _is_non_dezk_named_key(raw_key) else raw_key
     active_version = model_provider_keys.current_version(named_key) if named_key is not None else None
+    if not _is_dezk_key_version(active_version):
+        active_version = None
     ep = _managed_endpoint(org)
     models_on = bool(ep is not None and not ep.removed and ep.enabled)
 
@@ -181,7 +196,13 @@ def connect(member, *, api_key='', enable_models=True, model_id='', enable_voice
         if raw:
             secret = _checked_gateway_key(raw)
         named_key = _managed_key(org)
+        if _is_non_dezk_named_key(named_key):
+            raise ValidationError(
+                'Rename the existing "Dezk Managed AI" key in Model keys before connecting Dezk Managed AI.'
+            )
         active_version = model_provider_keys.current_version(named_key) if named_key is not None else None
+        if not _is_dezk_key_version(active_version):
+            active_version = None
         if not secret and active_version is None and (enable_models or enable_voice or enable_search):
             raise ValidationError('Paste your Dezk Managed AI API key to connect.')
         if secret:
@@ -248,29 +269,39 @@ def connect(member, *, api_key='', enable_models=True, model_id='', enable_voice
 
         with transaction.atomic():
             speech = SpeechSetting.objects.select_for_update().filter(organization=org).first()
+            dictation_managed = bool(
+                speech is not None and named_key is not None and speech.dictation and speech.key_id == named_key.pk
+            )
+            voice_managed = bool(
+                speech is not None and named_key is not None
+                and speech.provider_voice and speech.voice_key_id == named_key.pk
+            )
             if enable_voice:
-                stt_model = (
-                    speech.model if speech is not None and speech.key_id == named_key.pk and speech.model
-                    else DEFAULT_STT_MODEL
-                )
-                tts_model = (
-                    speech.voice_model
-                    if speech is not None and speech.voice_key_id == named_key.pk and speech.voice_model
-                    else DEFAULT_TTS_MODEL
-                )
-                voice_name = (
-                    speech.voice_name
-                    if speech is not None and speech.voice_key_id == named_key.pk and speech.voice_name
-                    else DEFAULT_VOICE
-                )
-                voice_settings.set_dictation(member, True, str(named_key.pk), origin, stt_model)
-                voice_settings.set_provider_voice(
-                    member, True, str(named_key.pk), origin, tts_model, voice_name,
-                )
+                is_partial = dictation_managed != voice_managed
+                if not is_partial or dictation_managed:
+                    stt_model = (
+                        speech.model if speech is not None and speech.key_id == named_key.pk and speech.model
+                        else DEFAULT_STT_MODEL
+                    )
+                    voice_settings.set_dictation(member, True, str(named_key.pk), origin, stt_model)
+                if not is_partial or voice_managed:
+                    tts_model = (
+                        speech.voice_model
+                        if speech is not None and speech.voice_key_id == named_key.pk and speech.voice_model
+                        else DEFAULT_TTS_MODEL
+                    )
+                    voice_name = (
+                        speech.voice_name
+                        if speech is not None and speech.voice_key_id == named_key.pk and speech.voice_name
+                        else DEFAULT_VOICE
+                    )
+                    voice_settings.set_provider_voice(
+                        member, True, str(named_key.pk), origin, tts_model, voice_name,
+                    )
             elif speech is not None and named_key is not None:
-                if speech.dictation and speech.key_id == named_key.pk:
+                if dictation_managed:
                     voice_settings.set_dictation(member, False, speech.key_id, speech.base_url, speech.model)
-                if speech.provider_voice and speech.voice_key_id == named_key.pk:
+                if voice_managed:
                     voice_settings.set_provider_voice(
                         member, False, speech.voice_key_id, speech.voice_base_url,
                         speech.voice_model, speech.voice_name,
