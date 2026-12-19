@@ -70,11 +70,13 @@ def own_folder(folder, make=False):
     root = Path(__file__).resolve().parent
     if (folder / 'goal.py').exists():
         raise ValueError(NOT_OWN.format(folder))
+    # Each command, not only `new`, works only in one agent's folder beside this helper.
+    if folder.is_symlink() or folder.parent.resolve() != root or not FOLDER.fullmatch(folder.name):
+        raise ValueError(f'Give the exact Goals folder path from your instructions, such as {root}/contract-desk. '
+                         'Nothing changed.')
     if make:
-        if folder.is_symlink() or folder.parent.resolve() != root or not FOLDER.fullmatch(folder.name):
-            raise ValueError(f'Give the exact Goals folder path from your instructions, such as {root}/contract-desk.')
         folder.mkdir(exist_ok=True)
-    if not folder.is_dir() or folder.is_symlink():
+    if not folder.is_dir():
         raise ValueError(NO_FOLDER.format(folder))
     return folder
 
@@ -134,7 +136,8 @@ def save(folder, goal):
 def wake(folder, goal):
     """The cronjob_manage arguments of the next run. The prompt names the folder, never the objective, so the
     goal text is read as data from the file in each run."""
-    name = 'Goal: ' + ''.join(char for char in goal['objective'] if char.isprintable()).split('\n')[0]
+    first = (goal['objective'].splitlines() or [''])[0]
+    name = 'Goal: ' + ''.join(char for char in first if char.isprintable())
     return {'action': 'create', 'schedule': f'in {goal["wait"]}m', 'name': name[:NAME_LIMIT].rstrip(),
             'prompt': (f'Goal run. Use the goal skill: prepare its helper, then run '
                        f'python3 {Path(__file__).resolve()} start {Path(folder).resolve()} and follow its result. '
@@ -193,8 +196,13 @@ def start(folder):
         goal['runs_used'] += 1
         goal['job'] = None
         last = goal['runs_used'] >= goal['runs']
+        if last:
+            # No run follows this one, so the goal is at its limit now; `finish` can still complete it.
+            goal['status'] = 'limited'
         return {'run': goal['runs_used'], 'last_run': last, 'wake': None if last else wake(folder, goal),
-                'next': ('This is the last run: do not schedule another.' if last else
+                'next': ('This is the last run: do not schedule another. At its end, unless the goal is complete, '
+                         'tell the member what is done, what remains, and that they can resume it with more runs.'
+                         if last else
                          'Call cronjob_manage with exactly the wake arguments now, then run wake with its job_id. '
                          'Then work on the goal.')}
     return change(folder, begin)
@@ -245,16 +253,18 @@ def pause(folder):
 
 def resume(folder, runs=None):
     def again(goal):
-        if goal['status'] not in ('paused', 'blocked', 'limited'):
-            raise ValueError(f'The goal is {goal["status"]}, so it cannot resume. Nothing changed.')
+        # An active goal can resume too: the member removed its pending run, or no run could be scheduled.
+        if goal['status'] == 'complete':
+            raise ValueError('The goal is complete, so it cannot resume. Nothing changed. Set a new goal instead.')
         if runs is not None:
             goal['runs'] = bounded(runs, 'Runs', goal['runs_used'] + 1, goal['runs_used'] + RUNS_MAX)
         elif goal['runs_used'] >= goal['runs']:
             raise ValueError('The goal used all its runs. Nothing changed. Ask the member how many more runs to give, '
                              'and give --runs with the new total.')
-        goal['status'] = 'active'
+        job, goal['job'], goal['status'] = goal.get('job'), None, 'active'
         goal['log'] = (goal['log'] + [{'at': now(), 'run': goal['runs_used'], 'text': 'Resumed by the member.'}])[-LOG_KEEP:]
-        return {'next': 'Run start now, in this turn.'}
+        return {'remove_job': job, 'next': (f'Call cronjob_manage with action remove and job_id {job}, then run start '
+                                            'now, in this turn.' if job else 'Run start now, in this turn.')}
     return change(folder, again)
 
 
@@ -287,7 +297,9 @@ def clear(folder):
 
 def show(folder):
     """A Goals folder that does not exist yet has no goal; `new` makes it."""
-    if not Path(folder).exists() and not Path(folder).is_symlink():
+    path = Path(folder)
+    if not path.exists() and not path.is_symlink() and path.parent.resolve() == Path(__file__).resolve().parent \
+            and FOLDER.fullmatch(path.name):
         return {'folder': str(folder), 'status': 'none'}
     folder = own_folder(folder)
     goal = load(folder)

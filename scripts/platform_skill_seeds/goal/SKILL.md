@@ -127,7 +127,7 @@ Do not count runs yourself.
 Do these only when the member asks in a chat.
 
 - Pause: run `pause`, then do what its `next` says to remove the pending run.
-- Resume: run `resume`. If the goal used all its runs, ask how many more runs to give, and give `--runs` with the new total. Then run `start` and do a run in this turn.
+- Resume: run `resume`. If the goal used all its runs, ask how many more runs to give, and give `--runs` with the new total. Then do what its `next` says, and do a run in this turn.
 - Clear: run `clear`, then do what its `next` says. The goal goes into the `done` subfolder, so the member can still read it.
 
 The member can also remove the pending run on the Routines page. Then no more runs start, and the goal stays as it is until the member asks again.

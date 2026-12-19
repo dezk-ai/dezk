@@ -97,9 +97,9 @@ def note_folders(note):
 AGENT_FOLDER_ROOTS = (('To-do', '/run/workspace/home/todo'), ('Project', '/run/workspace/home/projects'),
                       ('Documents', '/run/workspace/home/documents'), ('Diagrams', '/run/workspace/home/diagrams'),
                       ('Pages', '/run/workspace/home/pages'), ('Goals', '/run/workspace/home/goals'))
-# The to-do and project helpers make their folders with `new`; each other helper makes its folder when it first
-# saves into it.
-MADE_WITH_NEW = frozenset({'To-do', 'Project'})
+# The to-do, project and goal helpers make their folders with `new`; each other helper makes its folder when it
+# first saves into it.
+MADE_WITH_NEW = frozenset({'To-do', 'Project', 'Goals'})
 
 
 def folder_roots():
