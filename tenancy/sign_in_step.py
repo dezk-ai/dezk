@@ -141,7 +141,7 @@ def second_factor(request):
     if method_of(request) != 'password' or not factor_required(user):
         return redirect('home')
     address = client_address(request)
-    if address_throttled(address) or username_throttled(user.get_username()) or code_throttled(user.get_username()):
+    if address_throttled(address) or username_throttled(user.get_username(), address=address) or code_throttled(user.get_username()):
         return _page(request, 'limited', status=429)
     code = request.POST.get('code', '').strip()
     try:

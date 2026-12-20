@@ -165,6 +165,27 @@ class ThrottleTests(SignInTestCase):
             self.assertEqual(SignInFailure.objects.filter(address='198.51.100.30').count(), 5)
             self.assertEqual(attempt('worker', '198.51.100.30', PASSWORD).status_code, 200)
             self.assertEqual(attempt('worker', '198.51.100.31', PASSWORD).status_code, 302)
+        self.client.logout()
+        SignInFailure.objects.all().delete()
+        with override_settings(PASSWORD_RECOVERY_TRUSTED_EDGE=True), \
+                patch('tenancy.sign_in.USERNAME_FAILURES', 2), \
+                patch('tenancy.sign_in.USERNAME_GLOBAL_FAILURES', 4):
+            for _ in range(6):
+                self.client.post(reverse('login'), {'username': 'worker', 'password': 'wrong'},
+                                 REMOTE_ADDR='127.0.0.1', HTTP_X_DEZK_CLIENT_ADDRESS='198.51.100.40')
+            self.assertEqual(self.client.post(
+                reverse('login'), {'username': 'worker', 'password': PASSWORD},
+                REMOTE_ADDR='127.0.0.1', HTTP_X_DEZK_CLIENT_ADDRESS='198.51.100.40').status_code, 200)
+            self.assertEqual(self.client.post(
+                reverse('login'), {'username': 'worker', 'password': PASSWORD},
+                REMOTE_ADDR='127.0.0.1', HTTP_X_DEZK_CLIENT_ADDRESS='198.51.100.41').status_code, 302)
+            self.client.logout()
+            for _ in range(2):
+                self.client.post(reverse('login'), {'username': 'worker', 'password': 'wrong'},
+                                 REMOTE_ADDR='127.0.0.1', HTTP_X_DEZK_CLIENT_ADDRESS='198.51.100.42')
+            self.assertEqual(self.client.post(
+                reverse('login'), {'username': 'worker', 'password': PASSWORD},
+                REMOTE_ADDR='127.0.0.1', HTTP_X_DEZK_CLIENT_ADDRESS='198.51.100.43').status_code, 200)
 
 
 class SecretKeyTests(TestCase):

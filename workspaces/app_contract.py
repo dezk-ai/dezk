@@ -104,7 +104,7 @@ FRONT_SECONDS = 55
 WAKE_HELD_REQUESTS = 20
 UNAVAILABLE = ('asleep', 'busy', 'audit', 'guest', 'limit', 'start')
 
-SANDBOX = 'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals'
+SANDBOX = 'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads'
 # Only the platform's own pages may frame an app (ADR 0201); an app that refuses framing gets 'none'.
 FRAME_PLATFORM = "frame-ancestors 'self'"
 FRAME_NONE = "frame-ancestors 'none'"

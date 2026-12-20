@@ -2802,7 +2802,7 @@ Promise.all([fetched('./api/state'), fetched('${other}api/state'), fetched('/acc
   await page.route('https://app.test/**', route => {
     const path = new URL(route.request().url()).pathname;
     reached.push(path);
-    if (path === '/probe') return route.fulfill({contentType: 'text/html', body: `<iframe sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals" src="${own}"></iframe>`});
+    if (path === '/probe') return route.fulfill({contentType: 'text/html', body: `<iframe sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads" src="${own}"></iframe>`});
     if (path === own) return route.fulfill({contentType: 'text/html', headers: sent.document, body: '<body>' + probe});
     if (path === own + 'own.js') return route.fulfill({contentType: 'text/javascript', headers: sent.api, body: '1'});
     return route.fulfill({json: {}, headers: {...sent.api, 'Access-Control-Allow-Origin': '*'}});
@@ -2871,7 +2871,7 @@ test('A published app opens in a sandboxed pane named by its record, follows a n
   await expect(pane).toHaveCount(1);
   const frame = pane.locator('iframe.pane-app-frame');
   await expect(frame).toHaveAttribute('src', first);
-  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
+  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads');
   await expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer');
   await expect(pane.frameLocator('iframe').locator('h1')).toHaveText('Notes app');
   // Owner, 2026-11-11: the pane sends Dezk's colours when the app loads and again when the theme changes.
