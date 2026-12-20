@@ -1,4 +1,5 @@
 /* Window runtime hooks and page reader registration for streams, files, speech, and assistant relay. */
+import {clearSharedChatToken} from '../chat-token';
 import {clientVersion, retry, type ClientError} from '../client';
 import {setPageReader} from '../page-reader';
 import {slotText} from '../slots';
@@ -176,13 +177,20 @@ function installReadHooks(ctx: ChatContext): void {
   window.platformSpeechRead = async (values, signal) => {
     if (state.stopped) throw new Error('Listen is unavailable. Reload this page.');
     if (!state.token) await ctx.transport.authorize();
-    const response = await fetch('/chat/speech', {
+    const send = () => fetch('/chat/speech', {
       method: 'POST',
       credentials: 'same-origin',
       signal,
       headers: {'Content-Type': 'application/json', 'X-CSRFToken': state.token, 'X-Client-Version': clientVersion},
       body: JSON.stringify(values),
     });
+    let response = await send();
+    if (response.status === 403 && !state.stopped && !signal?.aborted) {
+      clearSharedChatToken();
+      state.token = '';
+      await ctx.transport.authorize();
+      response = await send();
+    }
     if (response.ok) {
       return {
         audio: await response.blob(),

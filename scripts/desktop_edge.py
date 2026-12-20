@@ -240,16 +240,50 @@ async def _edge_speech_post(django_url, path, request, payload, *, accept, limit
     client = edge_client_address(request.remote or '', request.headers, trusted_client_header)
     if client:
         headers[CLIENT_ADDRESS_HEADER] = client
-    timeout = ClientTimeout(total=timeout_seconds, sock_connect=min(10, timeout_seconds), sock_read=timeout_seconds)
-    async with ClientSession(timeout=timeout, cookie_jar=DummyCookieJar()) as session:
-        async with session.post(django_url.rstrip('/') + path, headers=headers, data=json.dumps(payload),
-                                allow_redirects=False) as upstream:
+    base = django_url.rstrip('/')
+    encoded = json.dumps(payload)
+
+    async def post_once(session, post_headers):
+        async with session.post(base + path, headers=post_headers, data=encoded, allow_redirects=False) as upstream:
             content = bytearray()
             async for chunk in upstream.content.iter_chunked(min(65536, max(4096, limit))):
                 content.extend(chunk)
                 if len(content) > limit:
                     raise OSError('The speech answer passed its bound.')
-            return upstream.status, upstream.headers.get('Content-Type', '').split(';')[0].strip(), bytes(content)
+            content_type = upstream.headers.get('Content-Type', '').split(';')[0].strip()
+            csrf_failed = upstream.headers.get('X-CSRF-Failure') == '1'
+            return upstream.status, content_type, bytes(content), csrf_failed
+
+    async def fetch_csrf_token(session):
+        refresh_headers = {'Host': request.host, 'X-Forwarded-Proto': 'https', 'Accept': 'application/json'}
+        if 'Cookie' in request.headers:
+            refresh_headers['Cookie'] = request.headers['Cookie']
+        if client:
+            refresh_headers[CLIENT_ADDRESS_HEADER] = client
+        refresh_timeout = ClientTimeout(total=min(5, timeout_seconds), sock_connect=min(5, timeout_seconds),
+                                        sock_read=min(5, timeout_seconds))
+        async with session.get(base + '/csrf-token', headers=refresh_headers, timeout=refresh_timeout,
+                               allow_redirects=False) as refresh:
+            if refresh.status != 200:
+                return None
+            raw = await refresh.content.read(4097)
+            if len(raw) > 4096:
+                return None
+            try:
+                parsed = json.loads(raw.decode('utf-8'))
+            except (ValueError, UnicodeError):
+                return None
+            token = parsed.get('token') if isinstance(parsed, dict) else None
+            return token if isinstance(token, str) and token else None
+
+    timeout = ClientTimeout(total=timeout_seconds, sock_connect=min(10, timeout_seconds), sock_read=timeout_seconds)
+    async with ClientSession(timeout=timeout, cookie_jar=DummyCookieJar()) as session:
+        status, content_type, content, csrf_failed = await post_once(session, headers)
+        if status == 403 and csrf_failed:
+            token = await fetch_csrf_token(session)
+            if token is not None:
+                status, content_type, content, _ = await post_once(session, {**headers, 'X-CSRFToken': token})
+        return status, content_type, content
 
 
 def speech_sender(django_url, *, trusted_client_header=None):
