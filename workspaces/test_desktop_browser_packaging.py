@@ -180,11 +180,14 @@ class DesktopBrowserPackagingTests(TestCase):
             sock_path = sim / 'wayland-0'
             with socket.socket(socket.AF_UNIX) as sock:
                 sock.bind(str(sock_path))
+                r_no_runtime = subprocess.run([str(script), 'https://example.test/c'],
+                                              env={**clean_env, 'WAYLAND_DISPLAY': 'wayland-0'})
                 r_wayland = subprocess.run([str(script), 'https://example.test/b'],
                                            env={**clean_env, 'XDG_RUNTIME_DIR': str(sim), 'WAYLAND_DISPLAY': 'wayland-0'})
-            self.assertEqual(r_wayland.returncode, 0)
+            self.assertEqual((r_no_runtime.returncode, r_wayland.returncode), (0, 0))
             self.assertEqual(calls.read_text().splitlines(), [
                 'relay:--open-url https://example.test/a',
+                'relay:--open-url https://example.test/c',
                 'relay:--open-url https://example.test/b',
                 'focus:browser',
             ])
