@@ -278,9 +278,22 @@ export function VoiceTestButton({voice, rate}: {voice: SpeechSynthesisVoice | nu
   </button>;
 }
 
-export function ProviderVoiceTestButton({override, rate}: {override: string; rate: number}) {
+export function ProviderVoiceTestButton({
+  override,
+  rate,
+  id = 'read-aloud-provider-test',
+  disabled = false,
+  successText = '',
+}: {
+  override: string;
+  rate: number;
+  id?: string;
+  disabled?: boolean;
+  successText?: string;
+}) {
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState('');
+  const [played, setPlayed] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -301,9 +314,11 @@ export function ProviderVoiceTestButton({override, rate}: {override: string; rat
   useEffect(() => {
     stop();
     setError('');
-  }, [override, rate]);
+    setPlayed(false);
+  }, [override, rate, disabled]);
 
   const toggle = () => {
+    if (disabled) return;
     if (testing) { stop(); return; }
     const read = window.platformSpeechRead;
     if (!read || typeof Audio === 'undefined') {
@@ -312,6 +327,7 @@ export function ProviderVoiceTestButton({override, rate}: {override: string; rat
     }
     stopReading(false);
     setError('');
+    setPlayed(false);
     setTesting(true);
     const controller = new AbortController();
     abortRef.current = controller;
@@ -322,13 +338,19 @@ export function ProviderVoiceTestButton({override, rate}: {override: string; rat
         if (el.src.startsWith('blob:')) URL.revokeObjectURL(el.src);
         el.src = URL.createObjectURL(audio);
         el.playbackRate = rate;
-        el.onended = () => { if (abortRef.current === controller) stop(); };
+        el.onended = () => {
+          if (abortRef.current !== controller) return;
+          stop();
+          if (successText) setPlayed(true);
+        };
         el.onerror = () => {
           if (abortRef.current !== controller) return;
           stop();
           setError('The voice preview could not be played. Try again.');
         };
-        return el.play().catch(() => {
+        return el.play().then(() => {
+          if (abortRef.current === controller && successText) setPlayed(true);
+        }).catch(() => {
           if (abortRef.current !== controller) return;
           stop();
           setError('Tap Test voice to hear the preview.');
@@ -343,11 +365,12 @@ export function ProviderVoiceTestButton({override, rate}: {override: string; rat
   };
 
   return <div className="voice-test-wrap">
-    <button type="button" id="read-aloud-provider-test" className="secondary small-button voice-test-btn"
-      aria-pressed={testing} onClick={toggle}>
+    <button type="button" id={id} className="secondary small-button voice-test-btn"
+      aria-pressed={testing} disabled={disabled} onClick={toggle}>
       {testing ? <><span className="voice-eq" aria-hidden="true"><i/><i/><i/></span> Stop</>
         : <><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg> Test voice</>}
     </button>
-    {error && <small className="muted" role="status">{error}</small>}
+    {error && <p className="field-error voice-test-error" role="alert">{error}</p>}
+    {!error && played && successText && <p className="security-message ok voice-test-ok" role="status">{successText}</p>}
   </div>;
 }

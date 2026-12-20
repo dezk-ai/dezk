@@ -11,6 +11,7 @@ import {createRoot} from 'react-dom/client';
 import {ConnectorRow, type Status} from './connector-row';
 import {clearDeferredListenerReady, consumeDeferredEvent, markDeferredListenerReady} from './deferred-events';
 import {syncReadAloudCompany, type BrowserVoices} from './read-aloud';
+import {ProviderVoiceTestButton} from './read-aloud/voice-picker';
 import {
   VOICE_OUTPUT_PROVIDERS, VOICE_PROVIDERS, voiceOutputProviderOf, voiceProviderOf, voiceProviderUrl, voicesForOutputModel,
 } from './voice-templates';
@@ -293,6 +294,13 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
       ? data.voice_name
       : availableVoices[0] || data.suggested_voice);
   const canEnableCompany = Boolean(chosen && model.trim() && resolvedVoice && destination);
+  const expectedBaseUrl = provider.keyProvider === 'openai' ? destination : '';
+  const companyDirty = !data.provider_voice
+    || effectiveKey !== data.voice_key
+    || expectedBaseUrl !== (data.voice_base_url || '')
+    || model.trim() !== data.voice_model
+    || resolvedVoice !== (data.voice_name || data.suggested_voice);
+  const canTestCompany = Boolean(data.provider_voice && data.voice_working && !busy && !companyDirty);
   const browserVoiceCount = useAllowedBrowserVoiceCount(data.browser_voices);
   const browserSubChoices = data.browser_voice_choices.filter(choice => choice.value !== 'off');
   const activeBrowserChoice = data.browser_voice_choices.find(choice => choice.value === data.browser_voices);
@@ -447,7 +455,10 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
             onClick={() => save(companyPayload(true), 'Saved. Members hear the company voice the next time they open or reload Dezk.', 'read-aloud')}>
             {data.provider_voice ? 'Save changes' : 'Use the company voice'}
           </button>
+          <ProviderVoiceTestButton id="voice-provider-test" override="" rate={1} disabled={!canTestCompany}
+            successText="Company voice preview played."/>
         </div>
+        {data.provider_voice && data.voice_working && companyDirty && <p className="muted small">Save changes to test the updated voice settings.</p>}
       </fieldset>
       {data.provider_voice && !data.voice_working && <p className="model-choice-warning" id="voice-provider-state">The company voice cannot work now:
         the key has no current version, or company security does not permit its server.{' '}

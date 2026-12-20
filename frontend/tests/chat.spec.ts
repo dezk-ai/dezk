@@ -474,7 +474,11 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   });
   await expect(page.locator('#read-aloud-provider-voice')).toHaveValue('');
   await page.locator('#read-aloud-provider-voice').selectOption('shimmer');
-  // Test voice button requests a server-fixed preview for the chosen style without sending arbitrary text.
+  // Test voice button requests a server-fixed preview for the chosen style and highlights preview failures as alerts.
+  await page.evaluate(() => { (window as any).speechFails = 'TTS upstream returned 400.'; });
+  await page.locator('#read-aloud-provider-test').click();
+  await expect(page.locator('.voice-test-error')).toHaveText('TTS upstream returned 400.');
+  await page.evaluate(() => { (window as any).speechFails = ''; (window as any).reads = []; });
   await page.locator('#read-aloud-provider-test').click();
   await expect.poll(() => page.evaluate(() => (window as any).reads)).toEqual([{preview: true, voice: 'shimmer'}]);
   await page.locator('#read-aloud-provider-test').click();
@@ -2015,6 +2019,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.getByLabel('Voice provider').selectOption('dezk-managed-ai');
   await expect(page.locator('#voice-output-key')).toHaveCount(0);
   await expect(page.locator('#voice-output-managed-status')).toContainText('Dezk Managed AI is not set up yet.');
+  await expect(page.locator('#voice-output-model option[value="tts-1-hd"]')).toHaveCount(0);
   await page.getByLabel('Voice provider').selectOption('elevenlabs');
   await expect(page.getByLabel('Speech model')).toHaveValue('eleven_flash_v2_5');
   await expect(readAloudRow.locator('#voice-output-destination')).toHaveText('Reply text goes to https://api.elevenlabs.io.');
@@ -2042,6 +2047,10 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.getByRole('button', {name: 'Use the company voice'}).click();
   await expect(readAloudRow.locator('.connector-status')).toHaveText('Company voice · OPENAI 2 · gpt-4o-mini-tts');
   expect(saves[2]).toEqual({provider_voice: true, voice_key: 'k1', voice_base_url: '', voice_model: 'gpt-4o-mini-tts', voice_name: 'alloy'});
+  await expect(page.locator('#voice-provider-test')).toBeEnabled();
+  await page.evaluate(() => { (window as any).platformSpeechRead = async () => { throw new Error('Voice service returned 503.'); }; });
+  await page.locator('#voice-provider-test').click();
+  await expect(readAloudRow.locator('.voice-test-error')).toHaveText('Voice service returned 503.');
   // Switching back to Browser voices saves immediately and syncs live read-aloud state.
   await readAloudRow.getByRole('radio', {name: /^Browser voices/}).check();
   await expect(readAloudRow.locator('.connector-status')).toHaveText('Browser voices · Local and online');
@@ -2257,7 +2266,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(status).toContainText('Listening');
   await page.clock.runFor(600);
   await page.evaluate(() => { (window as any).level = 0; });
-  await page.clock.runFor(1600);
+  await page.clock.runFor(900);
   await expect(status).toContainText('Listening');
   expect(posts).toHaveLength(postsBeforeElevated + 2);
   await page.evaluate(() => { (window as any).level = 0.05; });
@@ -2280,11 +2289,15 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await input.fill('/voice'); await input.press('Enter');
   await expect(page.locator('#voice-mode-off')).toHaveCount(0);
   await page.evaluate(() => { (window as any).level = 0; });
-  // Send on release, the member's choice on the Account Voice page: words that go into an empty box send after 1 s by default.
+  // Send on release, the member's choice on the Account Voice page: defaults to instant send (0 s) and 0.7 s pause;
+  // setting send delay to 1 s shows the cancelable countdown.
   await page.evaluate(() => { const root = document.createElement('div'); document.querySelector('#account')!.append(root);
     (window as any).PlatformChatView.mountDictationSettings(root); (window as any).recorderFails = false; });
   await page.getByRole('checkbox', {name: /Auto-send dictation/}).check();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).send)).toBe(true);
+  await page.locator('.voice-advanced > summary').click();
+  await page.locator('#dictation-send-delay').selectOption('1');
+  await page.locator('.voice-advanced > summary').click();
   const dictate = async (said: string) => {
     answers.push({status: 200, body: {text: said}});
     await mic.focus(); await page.keyboard.press('Enter');
@@ -2416,6 +2429,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).auto)).toBe(false);
   // Configurable timers in Account -> Voice and via /voice delay, pause, timeout.
   await page.evaluate(() => { const account = document.querySelector<HTMLElement>('#account'); if (account) account.hidden = false; });
+  await page.locator('.voice-advanced > summary').click();
   await expect(page.locator('#account')).toContainText('Silence after you finish speaking');
   await expect(page.locator('#account')).toContainText('Wait after transcription before sending');
   await expect(page.locator('#account')).toContainText('How long voice mode waits for you to start speaking');
@@ -3830,7 +3844,9 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   });
   await page.locator('#dictation-send').uncheck();
   await expect(page.locator('#voice-wake-word')).not.toBeChecked();
+  await expect(page.locator('#voice-wake-phrase')).toHaveCount(0);
   await page.locator('#voice-wake-word').check();
+  await expect(page.locator('#voice-wake-phrase')).toBeVisible();
   await expect(page.locator('#dictation-send')).toBeChecked();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).send)).toBe(true);
   await expect(status).toContainText('Listening for "Hey Dezk"');
@@ -3883,6 +3899,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
     const root = document.createElement('div'); drawer.append(root); document.body.prepend(drawer);
     (window as any).PlatformChatView.mountDictationSettings(root);
   });
+  await page.locator('.voice-advanced > summary').click();
   const noiseSelect = page.locator('#voice-noise-filter');
   await expect(noiseSelect).toHaveValue('noisy');
   await noiseSelect.selectOption('quiet');
@@ -6742,6 +6759,9 @@ test('Models registration shows one server type and posts its exact native field
   await expect(page.getByLabel('Anthropic (Claude) key')).toHaveValue('key-anthropic');
   await expect(page.getByLabel('Anthropic (Claude) key').locator('option[value=""]')).toHaveCount(0);
   // Owner, 2026-11-12: a saved model closes the form and opens its own box, which says it was added.
+  // Prominent "+ Add a model" toolbar opens Add a model; Edit runs inline inside the endpoint card with Cancel edit.
+  await page.getByRole('button', {name: '+ Add a model'}).click();
+  await expect(page.locator('#model-box-add > details')).toHaveAttribute('open','');
   await page.evaluate(()=>{
     const data=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
     data.endpoints.push({...data.endpoints[0],id:'endpoint-2',label:'Lab Qwen',actions:{...data.endpoints[0].actions,enable:'/models/endpoint-2/enable',remove:'/models/endpoint-2/remove'}});
@@ -6757,7 +6777,12 @@ test('Models registration shows one server type and posts its exact native field
   await expect(page.locator('#model-box-add > details')).not.toHaveAttribute('open','');
   await expect(page.locator('#model-box-endpoint-endpoint-2 > details')).toHaveAttribute('open','');
   await expect(page.locator('#model-box-endpoint-endpoint-2').getByRole('status')).toHaveText('Model Lab Qwen added.');
-  // Saving an edit makes a new revision with a new ID; its box opens and says it was saved.
+  // Inline Cancel edit restores the endpoint card without touching Add a model; saving an edit creates a new revision.
+  await page.locator('#model-box-endpoint-endpoint-2').getByRole('button',{name:'Edit Lab Qwen'}).click();
+  await expect(page.locator('#model-box-add > details > summary')).toContainText('Add a model');
+  await expect(page.locator('#model-box-endpoint-endpoint-2 .model-edit-head')).toContainText('Editing Lab Qwen');
+  await page.locator('#model-box-endpoint-endpoint-2').getByRole('button',{name:'Cancel edit'}).click();
+  await expect(page.locator('#model-box-endpoint-endpoint-2 .model-edit-head')).toHaveCount(0);
   await page.evaluate(()=>{
     const data=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
     data.endpoints=[data.endpoints[0],{...data.endpoints[0],id:'endpoint-3',label:'Lab Qwen',base_url:'http://10.0.0.7:8888',
@@ -6765,7 +6790,6 @@ test('Models registration shows one server type and posts its exact native field
     (window as any).bootstrapReply={snapshots:{model_setup:data},notices:{settings:'Saved model Lab Qwen. Agents that used it now use these settings.'}};
   });
   await page.locator('#model-box-endpoint-endpoint-2').getByRole('button',{name:'Edit Lab Qwen'}).click();
-  await expect(page.locator('#model-box-add > details > summary')).toContainText('Edit Lab Qwen');
   await page.getByLabel('API address',{exact:true}).fill('http://10.0.0.7:8888/v1');
   await page.locator('#model-endpoint-form').getByRole('button',{name:'Save changes'}).click();
   await expect(page.locator('#model-box-add > details')).not.toHaveAttribute('open','');
@@ -6774,9 +6798,10 @@ test('Models registration shows one server type and posts its exact native field
 
 test('Models Authentication follows the exact OpenAI API URL and lists only keys of that type',async({page})=>{
   await modelsFlowShell(page,true,'add');
-  // Add a model sits at the top of the Models section, ahead of configured endpoints.
-  const boxOrder = await page.locator('.model-boxes > [id^="model-box-"]').evaluateAll(nodes => nodes.map(n => n.id));
+  // Add a model sits at the top of the Models section, ahead of uniform provider cards and endpoints.
+  const boxOrder = await page.locator('.model-boxes [id^="model-box-"]').evaluateAll(nodes => nodes.map(n => n.id));
   expect(boxOrder.indexOf('model-box-add')).toBeLessThan(boxOrder.indexOf('model-box-endpoint-endpoint-1'));
+  await expect(page.locator('.model-provider-card[data-provider="own"]')).toContainText('Self-hosted & other servers');
   // The menu names providers, not wire protocols; OpenAI (GPT) fills the OpenAI API address.
   await expect(page.getByLabel('Provider').locator('option')).toHaveText(['Anthropic (Claude)','OpenAI (GPT)','Qwen (Alibaba Cloud)',
     'Kimi (Moonshot)','DeepSeek','AWS Bedrock (IAM / Access Key)','AWS Bedrock (API key)','OpenRouter','Dezk Managed AI','Google Gemini','Groq','xAI (Grok)','Mistral','Together AI',
@@ -7074,15 +7099,15 @@ test('Models Manage separates the company default from other enabled models',asy
 test('Models Manage edits a registered model as a prefilled replacement revision',async({page})=>{
   await modelsFlowShell(page,true,'manage');
   await page.locator('#model-box-endpoint-endpoint-1 > details > summary').click();
+  await expect(page.locator('#model-box-endpoint-endpoint-1 .model-facts')).toContainText('API addresshttp://10.0.0.5:8888/v1');
   await page.getByRole('button',{name:'Edit Team vLLM'}).click();
-  await expect(page.getByRole('heading',{name:'Edit Team vLLM'})).toBeVisible();
+  await expect(page.locator('#model-box-endpoint-endpoint-1 .model-edit-head')).toContainText('Editing Team vLLM');
   await expect(page.getByLabel('Name shown to members')).toHaveValue('Team vLLM');
   await expect(page.getByLabel('Name shown to members')).toBeEditable();
   await expect(page.getByLabel('Provider')).toHaveValue('own');
   await expect(page.getByLabel('Server software')).toHaveValue('openai');
   // Owner, 2026-11-13: the server keeps the origin and adds /v1 to each call; the form shows the address with /v1.
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('http://10.0.0.5:8888/v1');
-  await expect(page.locator('#model-box-endpoint-endpoint-1 .model-facts')).toContainText('API addresshttp://10.0.0.5:8888/v1');
   await expect(page.getByLabel('Model ID',{exact:true})).toHaveValue('qwen3.8-flash-next');
   await page.getByLabel('Model ID',{exact:true}).fill('qwen3.8-flash-next-v2');
   await expect(page.getByLabel('Context window (tokens)')).toBeVisible();

@@ -16,10 +16,10 @@ export const synth: SpeechSynthesis | null = typeof window !== 'undefined' && 's
 
 export const RATES = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
 export const SEND_DELAYS = [0, 0.5, 1, 2, 3];
-export const PAUSE_SECONDS = [0.7, 1, 1.5, 2, 3];
+export const PAUSE_SECONDS = [0.5, 0.7, 1, 1.5, 2, 3];
 export const NO_SPEECH_SECONDS = [10, 15, 30, 60, 120];
 export const NOISE_FILTER_LEVELS: readonly NoiseFilterLevel[] = ['quiet', 'normal', 'noisy'];
-export const DEFAULT_SEND_DELAY = 1, DEFAULT_PAUSE = 1, DEFAULT_NO_SPEECH = 30;
+export const DEFAULT_SEND_DELAY = 0, DEFAULT_PAUSE = 0.7, DEFAULT_NO_SPEECH = 30;
 export const DEFAULT_NOISE_FILTER: NoiseFilterLevel = 'normal';
 
 export const readAloudState = {
