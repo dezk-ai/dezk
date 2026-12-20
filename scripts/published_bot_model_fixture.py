@@ -31,6 +31,8 @@ from workspaces.model_selection_registry import launch_model, registry_client, r
 LOCAL_TOOL_NAMES = frozenset({'terminal', 'read_file', 'write_file', 'search_files', 'patch', 'execute_code', 'process_manage'})
 # The turns of every host and the owner admissions share one fixture.
 _RUN_BOT_LOCK, _ADMIT_LOCK = threading.Lock(), threading.Lock()
+# ADR 0316: a model worker starts and is registered, or the stopping service ends the workers, under this lock.
+_WORKER_LOCK = threading.Lock()
 from workspaces.model_worker_state import worker_idle, worker_leases
 from workspaces.retained_processes import RetainedProcesses
 
@@ -1411,8 +1413,9 @@ class LiveModelFixture:
                         raise DiagnosticDenied('worker-unavailable')
                     if remote:
                         self.remote_workers[(root, binding['run'])] = False
-                    child = subprocess.Popen([self.python, 'scripts/published_model_worker.py', '--config', str(path),
-                        '--guest-fd', str(guest_fd)],
+                    worker_name, child = self.start_worker(
+                        root, binding, [self.python, 'scripts/published_model_worker.py', '--config', str(path),
+                                        '--guest-fd', str(guest_fd)],
                         pass_fds=(guest_fd, *profile_fds), cwd=self.runtime,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             except (OSError, ValueError, ProviderDenied) as exc:
@@ -1423,9 +1426,6 @@ class LiveModelFixture:
                     raise
                 raise DiagnosticDenied('worker-unavailable') from exc
             launch.mark('worker_spawned')
-            worker_name = ('model-worker' if root == self.root else f'model-worker-{binding["owner"]["subject"][:8]}') + (
-                '' if not self.running_workers(root, besides=binding['run']) else f'-{binding["run"][:8]}')
-            self.experiment.processes[worker_name] = child
             policy_ready = False
             try:
                 policy_ready = True
@@ -1486,16 +1486,32 @@ class LiveModelFixture:
         for path in logs[:-keep]:
             path.unlink(missing_ok=True)
 
+    def start_worker(self, root, binding, command, **options):
+        """ADR 0316: start one turn's model worker and register it under its run, so that ``stop_workers``
+        ends it. A stopping service starts no worker."""
+        from workspaces.denials import DiagnosticDenied
+        with _WORKER_LOCK:
+            if getattr(self, 'workers_stopped', False):
+                raise DiagnosticDenied('worker-unavailable')
+            name = ('model-worker' if root == self.root else f'model-worker-{binding["owner"]["subject"][:8]}'
+                    ) + f'-{binding["run"]}'
+            child = subprocess.Popen(command, **options)
+            self.experiment.processes[name] = child
+            return name, child
+
     def stop_workers(self):
         """ADR 0316: end each model worker before the stopping service stops the computers under its turn.
 
         A worker that saw its tool call fail would record another round, which can end its ledger turn. Its
         round in flight stays reserved instead, and the next attempt settles it as unknown. The worker sets no
-        SIGTERM handler, so it records nothing after the signal; its own ``model`` call then removes it."""
-        workers = [process for name, process in list(self.experiment.processes.items())
-                   if name.startswith('model-worker') and isinstance(process, subprocess.Popen)]
-        for process in workers:
-            process.terminate()
+        SIGTERM handler, so it records nothing after the signal; its own ``model`` call then removes it.
+        Each host is already stopping, so none of them settles the ended turn as a failure."""
+        with _WORKER_LOCK:
+            self.workers_stopped = True
+            workers = [process for name, process in list(self.experiment.processes.items())
+                       if name.startswith('model-worker') and isinstance(process, subprocess.Popen)]
+            for process in workers:
+                process.terminate()
         for process in workers:
             try:
                 process.wait(timeout=8)
