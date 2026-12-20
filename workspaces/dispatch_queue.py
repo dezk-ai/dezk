@@ -89,6 +89,38 @@ def resume_record(value):
     return record
 
 
+# ADR 0316 phase 2: the closed kinds and states of a job, and the state changes that the host can make.
+# A job that ended keeps its state; the controller's trigger also refuses a change to it.
+JOB_KINDS = ('turn', 'background', 'event', 'goal')
+JOB_STATES = ('queued', 'running', 'resume_pending', 'finished', 'failed', 'stopped', 'expired')
+JOB_ENDED = frozenset({'finished', 'failed', 'stopped', 'expired'})
+JOB_TRANSITIONS = {
+    'queued': frozenset({'running', 'failed', 'stopped', 'expired'}),
+    # A job attempt that reaches its run deadline goes back to the queue for its next attempt (amendment of
+    # 2026-12-20); a crash sets resume_pending (section 2).
+    'running': frozenset({'queued', 'resume_pending', 'finished', 'failed', 'stopped', 'expired'}),
+    'resume_pending': frozenset({'running', 'queued', 'failed', 'stopped', 'expired'}),
+}
+# The limits of one job: the run time of all its attempts, its spend limit in millionths of a US dollar (None for a
+# model with no price), and the round limit of each attempt. These are application guards.
+JOB_RUN_SECONDS = (60, 7200)
+JOB_SPEND_MICROS = 20_000_000
+JOB_LIST_LIMIT = 100
+
+
+def job_limits(limits):
+    """The canonical text of a job's closed limits, or ProviderDenied."""
+    from .model_protocol import MAX_ROUNDS, MIN_ROUND_LIMIT
+    if (not isinstance(limits, dict) or set(limits) != {'run_seconds', 'spend_micros', 'rounds'}
+            or type(limits['run_seconds']) is not int
+            or not JOB_RUN_SECONDS[0] <= limits['run_seconds'] <= JOB_RUN_SECONDS[1]
+            or limits['spend_micros'] is not None and (
+                type(limits['spend_micros']) is not int or not 1 <= limits['spend_micros'] <= JOB_SPEND_MICROS)
+            or type(limits['rounds']) is not int or not MIN_ROUND_LIMIT <= limits['rounds'] <= MAX_ROUNDS):
+        raise ProviderDenied('Invalid job limits.')
+    return json.dumps(limits, sort_keys=True, separators=(',', ':'))
+
+
 class RetirementPending(ProviderDenied):
     """The exact admitted generation is not yet independently fenced."""
 
@@ -328,6 +360,106 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                 if resumed is not None and row['resumed']:
                     resumed.add(row['id'])
         return result
+
+    def create_job(self, owner, job, *, agent, origin_conversation, kind, limits, trigger_key=None):
+        """ADR 0316 phase 2: record a queued job of this owner. The same job again is no change;
+        a job with the same identifier and other facts, or of another owner, is refused."""
+        binding = owner_checked(owner)
+        for value in (job, agent, origin_conversation):
+            identifier(value)
+        if trigger_key is not None:
+            identifier(trigger_key)
+        if kind not in JOB_KINDS:
+            raise ProviderDenied('Invalid job kind.')
+        encoded = job_limits(limits)
+        with self.transaction(owner):
+            old = self._execute(AdmissionOperation.JOB_SELECT, (job,)).fetchone()
+            if old is not None:
+                if (old['owner'], old['agent'], old['origin_conversation'], old['kind'], old['limits'],
+                        old['trigger_key']) != (binding, agent, origin_conversation, kind, encoded, trigger_key):
+                    raise ProviderDenied('Conflicting job.')
+                return old['state']
+            self._execute(AdmissionOperation.JOB_INSERT, (job, binding, agent, origin_conversation, kind,
+                                                          encoded, trigger_key, float(self.wall())))
+        return 'queued'
+
+    def job(self, owner, job):
+        """This owner's job record as a dict, or None; a job of another owner appears not to exist."""
+        binding = owner_checked(owner)
+        identifier(job)
+        row = self._execute(AdmissionOperation.JOB_SELECT, (job,)).fetchone()
+        if row is None or row['owner'] != binding:
+            return None
+        return {**dict(row), 'limits': json.loads(row['limits'])}
+
+    def move_job(self, owner, job, expected, state, *, outcome=None):
+        """Change this owner's job from ``expected`` to ``state`` by one closed transition.
+        Entering running sets its start once; an end sets its end and its closed outcome code."""
+        binding = owner_checked(owner)
+        identifier(job)
+        if expected not in JOB_STATES or state not in JOB_TRANSITIONS.get(expected, ()):
+            raise ProviderDenied('Invalid job state change.')
+        if outcome is not None:
+            from .denials import CATALOG
+            if state not in JOB_ENDED or outcome not in CATALOG:
+                raise ProviderDenied('Invalid job outcome.')
+        with self.transaction(owner):
+            row = self._execute(AdmissionOperation.JOB_SELECT, (job,)).fetchone()
+            if row is None or row['owner'] != binding or row['state'] != expected:
+                raise ProviderDenied('Job state changed.')
+            now = float(self.wall())
+            started = now if state == 'running' and row['started'] is None else row['started']
+            ended = now if state in JOB_ENDED else None
+            changed = self._execute(AdmissionOperation.JOB_STATE_UPDATE,
+                                    (state, started, ended, outcome, job, binding, expected))
+            if changed.rowcount != 1:
+                raise ProviderDenied('Job state changed.')
+        return state
+
+    def count_job_attempt(self, owner, job):
+        """Count one more attempt of this owner's unended job, and return the new count."""
+        binding = owner_checked(owner)
+        identifier(job)
+        with self.transaction(owner):
+            row = self._execute(AdmissionOperation.JOB_ATTEMPT_UPDATE, (job, binding)).fetchone()
+        if row is None:
+            raise ProviderDenied('Job not found.')
+        return row['attempts']
+
+    def bind_job_conversation(self, owner, job, conversation):
+        """Name the hidden conversation of this owner's unended job once."""
+        binding = owner_checked(owner)
+        identifier(job)
+        identifier(conversation)
+        with self.transaction(owner):
+            if self._execute(AdmissionOperation.JOB_CONVERSATION_UPDATE,
+                             (conversation, job, binding)).rowcount == 1:
+                return
+            row = self._execute(AdmissionOperation.JOB_SELECT, (job,)).fetchone()
+        if row is None or row['owner'] != binding or row['conversation'] != conversation:
+            raise ProviderDenied('Conflicting job conversation.')
+
+    def agent_jobs(self, owner, agent, *, limit=JOB_LIST_LIMIT):
+        """This owner's jobs of one agent, newest first, at most ``limit``."""
+        binding = owner_checked(owner)
+        identifier(agent)
+        if type(limit) is not int or not 1 <= limit <= JOB_LIST_LIMIT:
+            raise ProviderDenied('Invalid job list limit.')
+        return [{**dict(row), 'limits': json.loads(row['limits'])} for row in
+                self._execute(AdmissionOperation.AGENT_JOBS_SELECT, (binding, agent, limit)).fetchall()]
+
+    def active_jobs(self, owner, agent):
+        """The count of this owner's jobs of one agent that run or wait to resume."""
+        binding = owner_checked(owner)
+        identifier(agent)
+        return self._execute(AdmissionOperation.ACTIVE_JOBS_SELECT, (binding, agent)).fetchone()[0]
+
+    def delete_ended_jobs(self, before, *, limit=500):
+        """Retention: delete at most ``limit`` jobs that ended before ``before``; return the count."""
+        if type(before) not in (int, float) or not 0 < before < 2**40 or type(limit) is not int or not 1 <= limit <= 5000:
+            raise ProviderDenied('Invalid job retention.')
+        with self.transaction():
+            return self._execute(AdmissionOperation.ENDED_JOBS_DELETE, (float(before), limit)).rowcount
 
     def close(self):
         (self.records).close()
