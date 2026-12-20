@@ -80,19 +80,14 @@ function Login({state}: {state: LoginState}) {
     if (!chosen) setLast(null);
   };
   const offer = other ? null : suggestion(state, last);
+  const hasError = Boolean(state.invalid || state.adminRequired || refusals().some(part => part.refused(state)));
+  const federatedOffer = Boolean(offer && 'Continue' in offer && !hasError);
   const remembered = offer?.method === 'password' && !state.invalid;
-  return <main className="login-card auth-card"><Brand/>
+  return <main className="login-card auth-card"><DezkBrand className="brand"/>
     <h1>Welcome back.</h1>
-    <p className="muted">Sign in to Dezk.</p>
     {state.ended && <p className="notice" role="status">{state.ended} Sign in again to continue.</p>}
-    {/* The owner (2026-12-19): the box is above every way to sign in, not in the password form, so a person who signs
-      * in another way (an extension's sign-in) sees it too. */}
-    <label className="auth-remember"><input type="checkbox" checked={remember}
-      onChange={event => choose(event.target.checked)}/> Remember me on this device</label>
-    {remember && <p className="muted small">Keeps your email and how you signed in, also after you sign out. Do not use this on a shared computer.</p>}
-    {offer && <section className="auth-last" aria-label="Last sign-in on this device">
-      {offer.method === 'password' && <p>You last signed in here as <strong>{offer.name}</strong>. Enter your password below.</p>}
-      {'Continue' in offer && <offer.Continue offer={offer} state={state}/>}
+    {federatedOffer && offer && 'Continue' in offer ? <section className="auth-last auth-last-primary" aria-label="Last sign-in on this device">
+      <offer.Continue offer={offer} state={state}/>
       <p className="auth-last-links small">
         <button type="button" className="auth-link" onClick={() => {
           // Another person makes their own choice; the kept hint stays until a sign-in with the choice replaces it.
@@ -100,22 +95,40 @@ function Login({state}: {state: LoginState}) {
         }}>Not you? Use another account</button>
         <button type="button" className="auth-link" onClick={() => choose(false)}>Forget this device</button>
       </p>
-      <p className="muted small">Remembered on this device only. On a shared computer, choose Forget this device.</p>
-    </section>}
-    <form method="post">
-      <input type="hidden" name="csrfmiddlewaretoken" value={state.csrf}/>
-      {state.invalid && <p className="error" role="alert">Your email or username and password were not recognized.</p>}
-      {refusals().map((part, index) => <part.Refusal key={index} state={state}/>)}
-      {state.adminRequired && <p className="error" role="alert">{slotText('sign-in.admin-refusal', 'Company administrators cannot sign in with a password alone.')}</p>}
-      <label htmlFor="id_username">Email or username</label>
-      <input key={remembered ? 'last' : 'typed'} id="id_username" name="username" autoComplete="username"
-        defaultValue={state.username || (remembered ? offer.name : '')} required autoFocus={!offer || state.invalid}/>
-      <label htmlFor="id_password">Password</label>
-      <input id="id_password" name="password" type="password" autoComplete="current-password" required autoFocus={remembered}/>
-      <button type="submit">Sign in →</button>
-    </form>
-    {state.passwordResetUrl && <p className="auth-return"><a href={state.passwordResetUrl}>Forgot your password?</a></p>}
-    <Slot name="sign-in.option" props={{state}}/>
+    </section> : <>
+      {/* The owner (2026-12-19): the box is above every way to sign in, not in the password form, so a person who signs
+        * in another way (an extension's sign-in) sees it too. */}
+      <label className="auth-remember"><input type="checkbox" checked={remember}
+        onChange={event => choose(event.target.checked)}/> Remember me on this device</label>
+      {remember && <p className="muted small">Do not use this on a shared computer.</p>}
+      {offer && <section className="auth-last" aria-label="Last sign-in on this device">
+        {offer.method === 'password' && <p>You last signed in here as <strong>{offer.name}</strong>. Enter your password below.</p>}
+        {'Continue' in offer && <offer.Continue offer={offer} state={state}/>}
+        <p className="auth-last-links small">
+          <button type="button" className="auth-link" onClick={() => {
+            // Another person makes their own choice; the kept hint stays until a sign-in with the choice replaces it.
+            setOther(true); chooseRemember(false, {forget: false}); setRemember(false);
+          }}>Not you? Use another account</button>
+          <button type="button" className="auth-link" onClick={() => choose(false)}>Forget this device</button>
+        </p>
+      </section>}
+      <form method="post">
+        <input type="hidden" name="csrfmiddlewaretoken" value={state.csrf}/>
+        {state.invalid && <p className="error" role="alert">Your email or username and password were not recognized.</p>}
+        {refusals().map((part, index) => <part.Refusal key={index} state={state}/>)}
+        {state.adminRequired && <p className="error" role="alert">{slotText('sign-in.admin-refusal', 'Company administrators cannot sign in with a password alone.')}</p>}
+        <label htmlFor="id_username">Email or username</label>
+        <input key={remembered ? 'last' : 'typed'} id="id_username" name="username" autoComplete="username"
+          defaultValue={state.username || (remembered ? offer.name : '')} required autoFocus={!offer || state.invalid}/>
+        <div className="auth-label-row">
+          <label htmlFor="id_password">Password</label>
+          {state.passwordResetUrl && <a className="auth-forgot" href={state.passwordResetUrl}>Forgot your password?</a>}
+        </div>
+        <input id="id_password" name="password" type="password" autoComplete="current-password" required autoFocus={remembered}/>
+        <button type="submit">Sign in →</button>
+      </form>
+      <Slot name="sign-in.option" props={{state}}/>
+    </>}
   </main>;
 }
 
