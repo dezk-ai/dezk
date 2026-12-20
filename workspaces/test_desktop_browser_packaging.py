@@ -93,12 +93,22 @@ class DesktopBrowserPackagingTests(TestCase):
         import re
         pins = re.findall(r'^ "(\S+\.deb) ([0-9a-f]{64})"$', source, re.M)
         self.assertEqual([name.split('_')[0] for name, _ in pins],
-                         ['chromium', 'chromium-common', 'chromium-sandbox', 'libjpeg62-turbo'])
+                         ['chromium', 'chromium-common', 'libjpeg62-turbo'])
         fetch = (REPOSITORY / 'scripts/fetch_desktop_image_inputs.sh').read_text()
+        self.assertNotIn('chromium-sandbox', fetch)
         for name, digest in pins:
             self.assertRegex(fetch, rf'fetch {re.escape(name)} \\?\n?.*/{re.escape(name)}"? \\\n {digest}\n')
         self.assertIn('"${chromium_packages[@]}" >> "$build/apt.log" 2>&1', source)
-        self.assertIn('''test "$(stat -c '%u %g %a' "$root/usr/lib/chromium/chrome-sandbox")" = '0 0 4755\'''', source)
+        self.assertIn('test ! -e "$root/usr/lib/chromium/chrome-sandbox"', source)
+        self.assertIn("raise SystemExit('The Community image must not carry the unused setuid chrome-sandbox.')", source)
+        self.assertIn("raise SystemExit('The Community image must not install chromium-sandbox.')", source)
+        self.assertIn('BASE_REQUIRED_SYMBOLS', source)
+        self.assertIn("'sandbox': 'user-namespace'", source)
+        from scripts.build_guest_kernel import BASE_REQUIRED_SYMBOLS
+        self.assertEqual(
+            set(BASE_REQUIRED_SYMBOLS),
+            {'CONFIG_USER_NS', 'CONFIG_SECCOMP', 'CONFIG_SECCOMP_FILTER', 'CONFIG_PID_NS', 'CONFIG_NET_NS'},
+        )
         self.assertIn('ln -s ../opt/chrome/policies "$root/etc/chromium/policies"', source)
         self.assertIn("raise SystemExit('The Community image must not have Chrome.')", source)
         # The installed copies are checked again, a desktop link opens in the shared browser, and the commercial
