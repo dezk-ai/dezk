@@ -1,6 +1,6 @@
 # ADR 0316: Durable Agent Jobs for Crash Recovery, Background Work and Event Triggers
 
-- Status: Accepted on 2026-12-19 by the product owner; phase 1 amended on 2026-12-19 by the product owner
+- Status: Accepted on 2026-12-19 by the product owner; phase 1 amended on 2026-12-19 and phase 2 amended on 2026-12-20 by the product owner
 - Date: 2026-12-19
 - Decision owners: Product owner, model and agent lane, host and lifecycle lane, control plane lane
 - Issue: An internal issue
@@ -224,6 +224,49 @@ The member sees each job in the agent panel: its state, model, run time, spend a
 The member can stop a job there, through a trusted adapter, and the stop is audited.
 The agent gets one host tool, `jobs`, to list, read and stop only the jobs that it started.
 
+#### Amendment of 2026-12-20: phase 2
+
+The product owner amended phase 2 on 2026-12-20, in two decisions.
+This amendment replaces the parts of sections 3 and 4 that it names.
+
+Reason.
+Each turn grant has a run deadline of at most `MAX_RUN_SECONDS` (900 seconds).
+Node dispatch, run retention and the namespace sweep also use that bound.
+Thus one attempt cannot run for 30 minutes or 4 hours.
+Hermes 0.21.6 also changed `delegate_task`: each top-level delegation runs in the background, the `background` argument is ignored, and the argument `action` (`list`, `steer` or `stop`) controls the running children.
+
+Decision 1: a background job runs as a chain of attempts.
+Each attempt is one turn with the usual run deadline of at most 900 seconds.
+When an attempt reaches its run deadline before the job ends, the host queues the next attempt.
+The next attempt continues from the recorded rounds, as the amendment of section 2 says.
+Its resume reason is `run-deadline`.
+A job attempt that a crash stops uses the reasons of section 2.
+The job's run time limit bounds the sum of its attempts, not one attempt.
+The default limit is 30 minutes.
+Until the namespace sweep reads the job records, the limit is at most 2 hours, because the attempts of a turn share one ledger namespace (section 2).
+The limit of 4 hours applies after that change.
+The resume limit of 3 attempts applies only to the crash reasons of section 2.
+
+Decision 2: the tool follows Hermes 0.21.6.
+`delegate_task` accepts `background: true`, and a call without it runs in the turn, as now.
+`delegate_task` also accepts `action` with the values `spawn` (the default), `list`, `steer` and `stop`.
+`list`, `steer` and `stop` act only on the jobs that this agent started for this owner.
+`steer` gives a running job a note for its next round, as a member's steering note does.
+There is no separate `jobs` host tool.
+The member still sees and stops each job in the agent panel (section 3).
+
+Other choices of phase 2:
+
+- A child transcript is in the memory of the worker now.
+  A background job therefore keeps its task and its transcript in its own hidden conversation in the content service.
+  The job record keeps only the identifier of that conversation.
+- A worker reaches only the content service, not the controller records.
+  The host therefore copies the state of each job to the content service at each change, so that `action: list` can read it.
+  The controller record stays the source of the state.
+- A background job runs in a parallel slot of its agent.
+  Where the workspace cannot admit a parallel turn, `background: true` is refused with a clear tool result, until phase 3.
+- A job ends when the member's sign-in authority ends, as a routine does.
+
 ### 4. A finished job reports to the conversation that started it
 
 When a job finishes, fails or stops, the host puts one completion event in the queue of the origin conversation.
@@ -312,7 +355,7 @@ The tenant process boundary of ADR 0262 does not change.
    The existing records give the count of retired turns before and after.
    This slice needs no new table: the queue row and the ledger hold its state.
 2. **The job record and background `delegate_task`.**
-   Own limits, status and stop in the agent panel, the `jobs` host tool, and the completion event.
+   Own limits, status and stop in the agent panel, `delegate_task` with `action`, and the completion event (amendment of 2026-12-20 in section 3).
 3. **Member messages first.**
    Preemption of background turns, and joined member messages.
 4. **Goal jobs.**
@@ -340,8 +383,20 @@ The tenant process boundary of ADR 0262 does not change.
 
 ## Open implementation decisions
 
-- The retention of finished job records.
-- The default run time and spend limit of a background job.
-- Whether a background job can use a different provider key from its agent.
+Phase 2 decides the first three items as follows (2026-12-20):
+
+- The host keeps a finished job record for 7 days.
+  It removes the records of a member or an agent at once when that member's content is erased or the agent is deleted.
+- The default run time is 30 minutes (amendment of section 3).
+- The default spend limit is 1 US dollar, and a job can set at most 20 US dollars.
+  The spend limit bounds the sum of the job's attempts.
+  A model with no price has no cost to bound, so section 3's required spend limit does not apply to it.
+  The rounds and the run time bound such a job, and the agent panel shows that the job is not metered.
+- A background job uses the provider key of its model choice.
+  The host checks the member's model policy again for that choice.
+  There is no separate key setting.
+
+These items stay open:
+
 - Whether joined member messages need a short timer, or whether the queue at admission is enough.
 - Where each event source keeps its signature secret.
