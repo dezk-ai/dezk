@@ -11,7 +11,7 @@ import {
 import {wakeWordSupported} from '../voice-wake';
 import {WAKE_PHRASE, isValidWakePhrase} from '../wake-match';
 import {REQUIRED_ENROLL_SAMPLES, clearWakeTemplates, hasWakeTemplates, wakeTemplateCount} from '../wake-templates';
-import {voiceNoiseDiagnostics, wakeSessionDiagnostics} from './controller';
+import {voiceController, voiceNoiseDiagnostics, wakeSessionDiagnostics} from './controller';
 import {primeVoiceCue} from './cues';
 import {formatMicProcessing, getMicAudioSnapshot} from './mic-level';
 import {
@@ -215,7 +215,11 @@ function handleVoiceCommand(argument = '') {
     return done('');
   }
   if (sub === 'on') {
-    if (snap.mode === 'handsfree') return done('');
+    if (snap.mode === 'handsfree') {
+      voiceController.rearm();
+      primeSpeech(); primeVoiceCue();
+      return done('');
+    }
     requireDictationEnabled();
     if (!voiceModeSupported()) throw new CommandRefused('This browser cannot listen for a pause. Hold Talk to dictate instead.');
     setVoiceMode(true);

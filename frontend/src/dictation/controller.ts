@@ -50,6 +50,7 @@ class VoiceController {
   private reconciling = false;
   private needsReconcile = false;
   private bargeSuppressed = false;
+  private cancelPending = false;
 
   private unsubDraft: (() => void) | null = null;
   private subscribedDraftFn: ((listener: () => void) => () => void) | null = null;
@@ -91,6 +92,7 @@ class VoiceController {
     setMicProcessing: settings => { this.micProcessing = settings; },
     onWarmup: () => { this.host?.onWarmup?.(); },
     setUi: updater => setUiPhase(updater),
+    rearm: () => this.rearm(),
     stop: (discard = false, resume = true) => this.stop(discard, resume),
     deliverTranscript: (raw, auto, stripWake = false, fromWake = false, fromBarge = false) =>
       this.deliverTranscript(raw, auto, stripWake, fromWake, fromBarge),
@@ -100,6 +102,14 @@ class VoiceController {
 
   available(): boolean {
     return getVoiceSnapshot().enabled && dictationSupported();
+  }
+
+  rearm() {
+    const snap = getVoiceSnapshot();
+    if (snap.mode !== 'handsfree' || !this.available() || document.hidden) return;
+    if (snap.ui.phase === 'notice' && snap.ui.error) setUiPhase({phase: 'idle'});
+    this.armed = true;
+    this.reconcile();
   }
 
   wakeDiagnostics(): WakeDiagnostics | null {
@@ -206,6 +216,7 @@ class VoiceController {
     this.skipInitialArm = false;
     this.restoredWake = false;
     this.resumeWakeOnVisible = false;
+    this.cancelPending = false;
   }
 
   syncHost(next: VoiceHostContext) {
@@ -222,6 +233,7 @@ class VoiceController {
 
     if (next.draft !== prev.draft) {
       this.bargeSuppressed = false;
+      this.cancelPending = false;
       const snap = getVoiceSnapshot();
       const nonPttActive = (snap.ui.phase === 'recording' && snap.ui.source !== 'ptt')
         || (snap.ui.phase === 'opening' && snap.ui.source !== 'ptt');
@@ -240,6 +252,14 @@ class VoiceController {
       const isActive = next.turnRunning || next.voiceSpeaking;
       if (isActive && !wasActive) {
         setUiPhase(current => current.phase === 'notice' && !current.error ? {phase: 'idle'} : current);
+      } else if (wasActive && !isActive) {
+        if (this.cancelPending) {
+          this.cancelPending = false;
+        } else if (snap.mode === 'handsfree' && !next.disabled && !document.hidden && !this.currentText().trim()
+          && (snap.ui.phase === 'idle' || (snap.ui.phase === 'notice' && !snap.ui.error))
+          && !this.recorder && !this.barge?.isCapturing() && !this.wake?.isCapturing()) {
+          this.armed = true;
+        }
       }
     }
 
@@ -312,6 +332,7 @@ class VoiceController {
   private onTransition(prev: VoiceSnapshot, next: VoiceSnapshot) {
     if (prev.mode !== next.mode) {
       this.bargeSuppressed = false;
+      this.cancelPending = false;
       if (next.mode === 'handsfree') {
         if (this.skipInitialArm) { this.skipInitialArm = false; this.armed = false; }
         else this.armed = true;
@@ -481,6 +502,7 @@ class VoiceController {
     if (command === 'cancel-turn') {
       stopReading(false, true);
       if (this.host?.turnRunning) {
+        this.cancelPending = true;
         this.host.onInterrupt?.();
         setUiPhase({phase: 'notice', error: false, text: 'Stopped the running turn.'});
       } else {
@@ -503,11 +525,15 @@ class VoiceController {
     if (command === 'read-back-on') {
       setAutoRead(true);
       setModeReading(true);
+      if (mode === 'handsfree') this.armed = true;
       setUiPhase({phase: 'notice', error: false, text: 'Read-back is on.'});
       return true;
     }
     if (replayLastReply()) setUiPhase({phase: 'idle'});
-    else setUiPhase({phase: 'notice', error: false, text: 'There is no completed reply to read aloud.'});
+    else {
+      if (mode === 'handsfree') this.armed = true;
+      setUiPhase({phase: 'notice', error: false, text: 'There is no completed reply to read aloud.'});
+    }
     return true;
   }
 
@@ -571,6 +597,7 @@ class VoiceController {
       if (!this.enterVoiceModeAfterBareWake()) setUiPhase({phase: 'idle'});
     } else if (stripRequested || fromBarge) {
       this.lastClipFloor = 0;
+      if (snap.mode === 'handsfree' && !this.host?.turnRunning && !this.host?.voiceSpeaking) this.armed = true;
       setUiPhase({phase: 'idle'});
     } else {
       learnEmptyClipFloor();

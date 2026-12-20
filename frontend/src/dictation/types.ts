@@ -86,6 +86,7 @@ export type RecordingRuntime = {
   setMicProcessing?: (settings: MicProcessingSettings | null) => void;
   onWarmup: () => void;
   setUi: (updater: VoiceUiPhase | ((current: VoiceUiPhase) => VoiceUiPhase)) => void;
+  rearm?: () => void;
   stop: (discard?: boolean, resume?: boolean) => void;
   deliverTranscript: (raw: string, auto: boolean, stripWake?: boolean | WakeStripMode, fromWake?: boolean, fromBarge?: boolean) => void;
   submitClip: (blob: Blob, seconds: number, auto: boolean, stripWake?: boolean | WakeStripMode, fromWake?: boolean, fromBarge?: boolean) => void;
