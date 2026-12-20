@@ -11908,7 +11908,7 @@ for (const width of [375, 1440]) {
     const models = page.locator('#settings-models-tab');
     await expect(models.getByText('Register multiple models here.', {exact: false})).toBeVisible();
     await expect(models.locator('#model-box-default > details > summary')).toContainText('Team Qwen');
-    await expect(models.locator('.connector-group')).toHaveText(['Company default', 'Models', 'Company keys']);
+    await expect(models.locator('.connector-group')).toHaveText(['Company default', 'Models']);
     await expect(models.locator('.connector > details[open]')).toHaveCount(0);
     for (const box of await models.locator('.connector > details > summary').all()) {
       const {x, width: wide} = (await box.boundingBox())!;
