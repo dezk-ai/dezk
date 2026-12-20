@@ -15,6 +15,7 @@ from .network_observation_selection import canonical, publish_record, sync_direc
 # 069118...; an install's markers held 069118... when the release of 0008 failed its rehearsal.
 # 0009 and 0010 (the host link stores) replaced f83551... the same way, and 0011 (committed
 # capacity) replaced 354734.... 0013 and 0014 (parallel bot slots, ADR 0300) replaced 15c487....
+# 0018 (a resumed turn's later attempt, ADR 0316) replaced 8fbabca4....
 PREDECESSOR_FINGERPRINTS = frozenset({
     'c82fff200ae4208cb406aa8c4b234bc56cdbbf2354ff415aa6444c9e884eee80',
     '51a0c153021974ab1ec492cc00bd9182c548c4dcdd811018ffdd2f1bc354c4cf',
@@ -24,6 +25,7 @@ PREDECESSOR_FINGERPRINTS = frozenset({
     '13a4d0409574d5f3aa6c2038624df03c87ff4d66ee5fedf563969c4034c1e0cc',
     '15c48774617df44c0f3c06366b5ae714fc078defd6674d9e7d7975636b69b1af',
     '2c87b6a5866417f4e0245360a677cab7a0e13901b7620d831719d96c0a3f734a',
+    '8fbabca4b2cbcc2fafe341982b12437ffe14727f4595f8f6999b1e3ec79c2253',
 })
 
 
