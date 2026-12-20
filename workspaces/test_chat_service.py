@@ -783,10 +783,17 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             with self.subTest(body=body, extra=list(extra)):
                 self.assertEqual((await client.post('/chat/speech', json=body, headers={**headers, **extra})).status, status)
         self.assertEqual(len(sent), count)
-        # The web application's plain refusal passes; an answer that is neither audio nor a refusal does not.
-        refusals.extend([(429, 'application/json', b'{"error": "allowance"}'), (200, 'text/html', b'<p>')])
+        # The web application's plain refusal passes, plus X-CSRF-Failure pass-through for browser recovery;
+        # an answer that is neither audio nor an expected refusal becomes 502.
+        refusals.extend([
+            (429, 'application/json', b'{"error": "allowance"}'),
+            (403, 'text/plain', b'This page is out of date.', {'X-CSRF-Failure': '1'}),
+            (200, 'text/html', b'<p>'),
+        ])
         refused = await client.post('/chat/speech', json=values, headers=headers)
         self.assertEqual((refused.status, await refused.json()), (429, {'error': 'allowance'}))
+        csrf_refused = await client.post('/chat/speech', json=values, headers=headers)
+        self.assertEqual((csrf_refused.status, csrf_refused.headers.get('X-CSRF-Failure')), (403, '1'))
         self.assertEqual((await client.post('/chat/speech', json=values, headers=headers)).status, 502)
 
     async def test_conversation_file_reads_are_closed_and_owner_scoped(self):
@@ -2468,10 +2475,19 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         from types import SimpleNamespace
         from scripts.desktop_edge import mount_shell, speech_sender
         received, headers = [], []
+        csrf_failures = False
+        require_csrf = None
+
         async def backend(request):
+            if request.path == '/csrf-token':
+                headers.append((request.path, dict(request.headers)))
+                return web.json_response({'token': 'fresh-csrf'})
             received.append(await request.read())
-            headers.append(dict(request.headers))
+            headers.append((request.path, dict(request.headers)))
             if request.path == '/api/speech/speak':
+                if require_csrf is not None and request.headers.get('X-CSRFToken') != require_csrf:
+                    resp_headers = {'X-CSRF-Failure': '1'} if csrf_failures else {}
+                    return web.Response(status=403, text='CSRF failed', headers=resp_headers)
                 return web.Response(body=b'ID3 audio', content_type='audio/mpeg')
             return web.Response(text='shell')
         upstream = web.Application()
@@ -2492,18 +2508,42 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             self.assertEqual(response.status, 404)
         self.assertEqual(received, [])
         self.assertEqual((await client.get('/')).status, 200)
-        self.assertNotIn('X-Dezk-Speech-Edge', headers[-1])
+        self.assertNotIn('X-Dezk-Speech-Edge', headers[-1][1])
         # Only the chat edge's sender reaches it, with the member's session, token and origin and its own header.
         member = SimpleNamespace(headers={'Cookie': 'sessionid=s', 'X-CSRFToken': 't', 'Origin': 'https://chat.test',
                                           'X-Other': 'dropped'}, host='chat.test', remote='127.0.0.1')
         part = {'conversation': 'c', 'message': 'm', 'part': 0, 'text': 'Hello.'}
-        answer = await speech_sender(str(server.make_url('/')), trusted_client_header='')(member, part)
+        sender = speech_sender(str(server.make_url('/')), trusted_client_header='')
+        answer = await sender(member, part)
         self.assertEqual(answer, (200, 'audio/mpeg', b'ID3 audio'))
         self.assertEqual(json.loads(received[-1]), part)
-        self.assertEqual({key: headers[-1].get(key) for key in ('Cookie', 'X-CSRFToken', 'Origin', 'X-Dezk-Speech-Edge',
-                                                                 'X-Other')},
+        self.assertEqual({key: headers[-1][1].get(key) for key in ('Cookie', 'X-CSRFToken', 'Origin',
+                                                                    'X-Dezk-Speech-Edge', 'X-Other')},
                          {'Cookie': 'sessionid=s', 'X-CSRFToken': 't', 'Origin': 'https://chat.test',
                           'X-Dezk-Speech-Edge': '1', 'X-Other': None})
+        # X-Page-CSRFToken overrides the edge CSRF token when forwarding to Django, without forwarding itself.
+        headers.clear()
+        page_member = SimpleNamespace(
+            headers={'Cookie': 'sessionid=s', 'X-CSRFToken': 't', 'X-Page-CSRFToken': 'page-csrf',
+                     'Origin': 'https://chat.test', 'X-Other': 'dropped'},
+            host='chat.test', remote='127.0.0.1',
+        )
+        self.assertEqual(await sender(page_member, part), (200, 'audio/mpeg', b'ID3 audio'))
+        self.assertEqual([path for path, _ in headers], ['/api/speech/speak'])
+        self.assertEqual(headers[0][1].get('X-CSRFToken'), 'page-csrf')
+        self.assertNotIn('X-Page-CSRFToken', headers[0][1])
+        self.assertNotIn('X-Other', headers[0][1])
+        # A 403 with X-CSRF-Failure never fetches /csrf-token and passes X-CSRF-Failure back to the edge.
+        headers.clear()
+        require_csrf = 'fresh-csrf'
+        csrf_failures = True
+        self.assertEqual(await sender(member, part), (403, 'text/plain', b'CSRF failed', {'X-CSRF-Failure': '1'}))
+        self.assertEqual([path for path, _ in headers], ['/api/speech/speak'])
+        # A 403 without X-CSRF-Failure never calls /csrf-token and returns directly as a 3-tuple.
+        headers.clear()
+        csrf_failures = False
+        self.assertEqual(await sender(member, part), (403, 'text/plain', b'CSRF failed'))
+        self.assertEqual([path for path, _ in headers], ['/api/speech/speak'])
 
     async def test_shell_edge_preserves_only_closed_recovery_referrer_policies(self):
         from scripts.desktop_edge import mount_shell

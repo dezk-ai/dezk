@@ -1319,7 +1319,8 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
           :group.endpoints.length>0
             ?{text:`${enabledCount} enabled · ${group.endpoints.length} ${group.endpoints.length===1?'model':'models'}`,tone:enabledCount>0?'ok':'off'}
             :{text:`${group.keys.length} ${group.keys.length===1?'key':'keys'} saved · 0 models`,tone:'warn'};
-        const showManagedAdd=!isManaged||!setup.managed_ai?.key_managed;
+        // key_managed hides "+ Add model" only before Dezk Managed AI has a saved key.
+        const showManagedAdd=!isManaged||!setup.managed_ai?.key_managed||!!setup.managed_ai?.has_key;
         return <section key={group.id} className="model-provider-card" data-provider={group.id} aria-label={group.label}>
           <header className="model-provider-head">
             <div className="model-provider-title">

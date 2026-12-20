@@ -1,5 +1,6 @@
 /* Window runtime hooks and page reader registration for streams, files, speech, and assistant relay. */
-import {clientVersion, retry, type ClientError} from '../client';
+import {clearSharedChatToken} from '../chat-token';
+import {clientVersion, pageCsrf, retry, type ClientError} from '../client';
 import {setPageReader} from '../page-reader';
 import {slotText} from '../slots';
 import {OPEN_READS, pageReads, type ChatContext} from './types';
@@ -176,13 +177,32 @@ function installReadHooks(ctx: ChatContext): void {
   window.platformSpeechRead = async (values, signal) => {
     if (state.stopped) throw new Error('Listen is unavailable. Reload this page.');
     if (!state.token) await ctx.transport.authorize();
-    const response = await fetch('/chat/speech', {
-      method: 'POST',
-      credentials: 'same-origin',
-      signal,
-      headers: {'Content-Type': 'application/json', 'X-CSRFToken': state.token, 'X-Client-Version': clientVersion},
-      body: JSON.stringify(values),
-    });
+    const send = () => {
+      const pageToken = pageCsrf();
+      return fetch('/chat/speech', {
+        method: 'POST',
+        credentials: 'same-origin',
+        signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRFToken': state.token,
+          ...(pageToken ? {'X-Page-CSRFToken': pageToken} : {}),
+          'X-Client-Version': clientVersion,
+        },
+        body: JSON.stringify(values),
+      });
+    };
+    let response = await send();
+    const contentType = response.headers.get('Content-Type') || '';
+    if (response.status === 403 && response.headers.get('X-CSRF-Failure') !== '1'
+        && !contentType.includes('application/json') && !state.stopped && !signal?.aborted) {
+      clearSharedChatToken();
+      state.token = '';
+      await ctx.transport.authorize();
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      if (state.stopped) throw new Error('Listen is unavailable. Reload this page.');
+      response = await send();
+    }
     if (response.ok) {
       return {
         audio: await response.blob(),

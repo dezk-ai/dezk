@@ -1918,6 +1918,20 @@ class _ChatSpeechHandlers:
                                                  {'preview', 'voice'},
                                                  {'greeting'},
                                                  {'greeting', 'voice'}))
+        def _speech_response(result, extra):
+            status, kind, data = result[:3]
+            upstream_headers = result[3] if len(result) > 3 else {}
+            if status == 403 and upstream_headers.get('X-CSRF-Failure') == '1':
+                return web.Response(status=403, body=data,
+                                    headers={**headers, 'Content-Type': kind or 'text/plain; charset=utf-8',
+                                             'X-CSRF-Failure': '1'})
+            if status == 200 and kind != AUDIO_TYPE:
+                raise web.HTTPBadGateway(headers=headers)
+            # The web application's refusal is plain JSON with one sentence for the member.
+            if status != 200 and not kind.startswith('application/json'):
+                raise web.HTTPBadGateway(headers=headers)
+            return web.Response(status=status, body=data, headers={**headers, 'Content-Type': kind, **extra})
+
         if 'preview' in values or 'greeting' in values:
             flag = 'preview' if 'preview' in values else 'greeting'
             try:
@@ -1932,15 +1946,10 @@ class _ChatSpeechHandlers:
             if voice is not None:
                 payload['voice'] = voice
             try:
-                status, kind, data = await self._edge.speech(request, payload)
+                result = await self._edge.speech(request, payload)
             except (OSError, TimeoutError):
                 raise web.HTTPServiceUnavailable(headers={**headers, 'Retry-After': '1'}) from None
-            if status == 200 and kind != AUDIO_TYPE:
-                raise web.HTTPBadGateway(headers=headers)
-            if status != 200 and not kind.startswith('application/json'):
-                raise web.HTTPBadGateway(headers=headers)
-            return web.Response(status=status, body=data,
-                                headers={**headers, 'Content-Type': kind, 'X-Speech-Parts': '1'})
+            return _speech_response(result, {'X-Speech-Parts': '1'})
         try:
             identifier(values['conversation'])
             identifier(values['message'])
@@ -1976,18 +1985,13 @@ class _ChatSpeechHandlers:
         if voice is not None:
             payload['voice'] = voice
         try:
-            status, kind, data = await self._edge.speech(request, payload)
+            result = await self._edge.speech(request, payload)
         except (OSError, TimeoutError):
             raise web.HTTPServiceUnavailable(headers={**headers, 'Retry-After': '1'}) from None
-        if status == 200 and kind != AUDIO_TYPE:
-            raise web.HTTPBadGateway(headers=headers)
-        # The web application's refusal is plain JSON with one sentence for the member.
-        if status != 200 and not kind.startswith('application/json'):
-            raise web.HTTPBadGateway(headers=headers)
         extra = {'X-Speech-Parts': str(len(parts))}
         if stream:
             extra['X-Speech-Final'] = '1' if final else '0'
-        return web.Response(status=status, body=data, headers={**headers, 'Content-Type': kind, **extra})
+        return _speech_response(result, extra)
 
     async def speech_stream_ws(self, request):
         """ADR 0305 streaming dictation WebSocket (`/chat/speech/stream`).

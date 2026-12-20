@@ -235,6 +235,8 @@ async def _edge_speech_post(django_url, path, request, payload, *, accept, limit
                if key in request.headers}
     if csrf is not None:
         headers['X-CSRFToken'] = csrf
+    elif 'X-Page-CSRFToken' in request.headers:
+        headers['X-CSRFToken'] = request.headers['X-Page-CSRFToken']
     headers.update({'Host': request.host, 'X-Forwarded-Proto': 'https', 'Content-Type': 'application/json',
                     'Accept': accept, SPEAK_HEADER: '1'})
     client = edge_client_address(request.remote or '', request.headers, trusted_client_header)
@@ -249,7 +251,10 @@ async def _edge_speech_post(django_url, path, request, payload, *, accept, limit
                 content.extend(chunk)
                 if len(content) > limit:
                     raise OSError('The speech answer passed its bound.')
-            return upstream.status, upstream.headers.get('Content-Type', '').split(';')[0].strip(), bytes(content)
+            content_type = upstream.headers.get('Content-Type', '').split(';')[0].strip()
+            if upstream.status == 403 and upstream.headers.get('X-CSRF-Failure') == '1':
+                return upstream.status, content_type, bytes(content), {'X-CSRF-Failure': '1'}
+            return upstream.status, content_type, bytes(content)
 
 
 def speech_sender(django_url, *, trusted_client_header=None):
@@ -276,9 +281,9 @@ def speech_stream_opener(django_url, *, trusted_client_header=None):
         dezk_env.get(CLIENT_ADDRESS_SETTING, '') if trusted_client_header is None else trusted_client_header)
 
     async def post_json(path, request, csrf, payload):
-        status, _, content = await _edge_speech_post(django_url, path, request, payload, accept='application/json',
-                                                     limit=32768, timeout_seconds=15,
-                                                     trusted_client_header=trusted_client_header, csrf=csrf)
+        status, _, content = (await _edge_speech_post(django_url, path, request, payload, accept='application/json',
+                                                       limit=32768, timeout_seconds=15,
+                                                       trusted_client_header=trusted_client_header, csrf=csrf))[:3]
         try:
             data = json.loads(content.decode('utf-8')) if content else {}
         except (ValueError, UnicodeError):
