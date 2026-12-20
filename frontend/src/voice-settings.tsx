@@ -164,7 +164,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
         {isManaged
           ? <div className="managed-ai-inline-status" id="voice-dictation-managed-status">
               <p className="muted small">{managedKey
-                ? 'Uses your company’s Dezk Managed AI connection automatically. No separate key selection needed.'
+                ? 'Uses your company’s Dezk Managed AI connection automatically. No separate key is needed.'
                 : 'Dezk Managed AI is not set up yet.'}</p>
               {manageTab && <button type="button" className="secondary small" onClick={() => openManagedSetupTab(manageTab)}>
                 {managedKey ? manageTabLabel : 'Set up Dezk Managed AI'}</button>}
@@ -404,7 +404,7 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
         {isManaged
           ? <div className="managed-ai-inline-status" id="voice-output-managed-status">
               <p className="muted small">{managedKey
-                ? 'Uses your company’s Dezk Managed AI connection automatically. No separate key selection needed.'
+                ? 'Uses your company’s Dezk Managed AI connection automatically. No separate key is needed.'
                 : 'Dezk Managed AI is not set up yet.'}</p>
               {manageTab && <button type="button" className="secondary small" onClick={() => openManagedSetupTab(manageTab)}>
                 {managedKey ? manageTabLabel : 'Set up Dezk Managed AI'}</button>}
