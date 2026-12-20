@@ -95,7 +95,10 @@ class BotModelChoiceTests(TestCase):
         # model with no family (spark) offers the chat levels; Qwen's measured family offers none.
         self.assertEqual({choice['key']: choice['effort'] for choice in snapshot(self.person, self.bot)['choices']},
                          {self.qwen: False, self.spark: True, sol: True})
-        # The owner (2026-11-21): each choice also names the model alone, so a list line stays short.
+        # The owner (2026-11-21): each choice also names the model alone, so a list line stays short,
+        # and choices are sorted case-insensitively by display name.
+        self.assertEqual([choice['name'] for choice in snapshot(self.person, self.bot)['choices']],
+                         ['qwen', 'sol', 'spark'])
         self.assertEqual({choice['label'] for choice in snapshot(self.person, self.bot)['choices']},
                          {f"{choice['name']} · {choice['model']}" for choice in snapshot(self.person, self.bot)['choices']})
         # Each choice has a cost tier at the rate the company pays; a model with no price has none.

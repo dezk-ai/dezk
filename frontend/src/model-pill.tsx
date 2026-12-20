@@ -326,7 +326,7 @@ export function ModelPill() {
       <p><strong>Model for this agent</strong></p>
       <p className="muted">Your groups allow these models. The change applies from this agent's next turn, in chats, routines and rooms. Each of your agents has its own.</p>
       {value.choice_dropped && <p role="status">{DROPPED}</p>}
-      <div role="radiogroup" aria-label="Models">{value.choices.map(choice =>
+      <div role="radiogroup" aria-label="Models">{rankModelChoices(value.choices, '').map(({item: choice}) =>
         <label key={choice.key} className="check">
           <input type="radio" name="bot-model" value={choice.key} checked={(pending ?? value.current) === choice.key} disabled={busy}
             aria-label={choice.label + (choice.key === value.default ? ' (default)' : '') + (badgeText(choice, 'word') ? ', ' + badgeText(choice, 'word') : '')}
@@ -372,10 +372,19 @@ export async function saveModelDraft(bot: string, draft: ModelDraft) {
 /** What Edit agent and /model say when the agent's model does not resolve. */
 export const NO_WORKING_MODEL = 'This agent has no working model. A company admin can change the company model in Admin › Models, or allow more models in People › Groups.';
 
-/** Score and sort model choices by search query (best matches first; non-matches dimmed below, zero height shift). */
+const MODEL_COLLATOR = new Intl.Collator(undefined, {sensitivity: 'base', numeric: true});
+
+function compareModelChoices(a: ModelChoice, b: ModelChoice) {
+  return MODEL_COLLATOR.compare(a.name || a.label, b.name || b.label)
+    || MODEL_COLLATOR.compare(a.label, b.label)
+    || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+}
+
+/** Score and sort model choices alphabetically, or by search query (best matches first; non-matches dimmed below, zero height shift). */
 export function rankModelChoices(choices: ModelChoice[], query: string): {item: ModelChoice; matched: boolean}[] {
+  const sorted = [...choices].sort(compareModelChoices);
   const q = query.trim().toLowerCase();
-  if (!q) return choices.map(item => ({item, matched: true}));
+  if (!q) return sorted.map(item => ({item, matched: true}));
   const score = (item: ModelChoice) => {
     const name = (item.name || item.label || '').toLowerCase();
     const id = `${item.model || ''} ${item.key}`.toLowerCase();
@@ -385,7 +394,7 @@ export function rankModelChoices(choices: ModelChoice[], query: string): {item: 
     if (id.includes(q)) return 1;
     return 0;
   };
-  return choices
+  return sorted
     .map((item, index) => ({item, index, s: score(item)}))
     .sort((a, b) => b.s - a.s || a.index - b.index)
     .map(({item, s}) => ({item, matched: s > 0}));

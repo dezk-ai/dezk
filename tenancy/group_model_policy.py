@@ -58,8 +58,12 @@ def model_choices(organization, *, ignore_security=False):
                    for endpoint in newest.values()
                    if not endpoint.removed and (ignore_security or selectable(endpoint, policy=policy, digests=digests)[0]))
     endpoints = {_endpoint_key(record): record for record in newest.values()}
-    return choices if ignore_security else [row for row in choices
-        if allowed(organization, row['key'], policy=policy, endpoint=endpoints.get(row['key']))]
+    filtered = choices if ignore_security else [
+        row for row in choices
+        if allowed(organization, row['key'], policy=policy, endpoint=endpoints.get(row['key']))
+    ]
+    filtered.sort(key=lambda item: (item['name'].casefold(), item['label'].casefold(), item['key']))
+    return filtered
 
 
 def _checked_key(organization, key, available=None):
