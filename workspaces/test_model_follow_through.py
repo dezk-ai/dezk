@@ -240,7 +240,10 @@ class FollowThroughTests(ModelBrokerV2Fixture):
             nonlocal finish_attempts
             finish_attempts += 1
             if finish_attempts == 1:
-                raise ProviderDenied('Steering pending.')
+                # As the service RPC delivers it: the code, not the content service's text.
+                denied = ProviderDenied('Host service denied the operation.')
+                denied.diagnostic = {'code': 'member-steering', 'stage': 'model'}
+                raise denied
             fixture.content_outcomes.append(outcome)
         late_transport = BatchTransport([completed(text_event('Draft answer')), completed(text_event('Updated answer'))])
         broker = fixture.broker(late_transport, finish_content=finish_content)

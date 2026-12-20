@@ -488,7 +488,11 @@ class EvidenceFinishMixin:
                 raise ProviderDenied('Correction content has no terminal.')
             if steering_seen is not None and len(
                     self.records.execute(Op.STEER_SELECT, (subject, conversation, message)).fetchall()) > steering_seen:
-                raise ProviderDenied('Steering pending.')
+                # The service RPC carries only the code across, never this text; the broker reads the code.
+                from ..denials import diagnostic
+                pending = ProviderDenied('Steering pending.')
+                pending.diagnostic = diagnostic('member-steering')
+                raise pending
             reads.close()  # Before the first write: the prefetched rows no longer describe the message.
             if details and (details['references'] or details['omitted']):
                 self.write(cipher, subject, conversation, message, 'citation_details', 0, details)
