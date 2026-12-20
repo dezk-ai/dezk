@@ -468,6 +468,7 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 for each in (self.host.settle_failed_turn, self.host.continue_schedule, self.host.release_wake,
                              dispatcher.reconcile):
                     self.assertEqual(each.call_count, 0 if stopping else 1)
+                self.host.log_turn_wait.assert_called_once()  # each dispatched claim, while admitting or not
                 self.assertEqual(f"INFO:scripts.chat_host:Agent turn left for the next start: slot={self.claim['slot']}"
                                  in logged.output, stopping)
             self.assertIsNone(running.channel)
