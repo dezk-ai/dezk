@@ -12,8 +12,10 @@ export function ModelPicker({snapshot, csrf}: {snapshot: Snapshot; csrf: string}
   const [selected, setSelected] = useState(snapshot.selected);
   const prevSelected = useRef(snapshot.selected);
   useEffect(() => {
+    // React may run the updater after this effect has moved the ref, so it compares against this copy.
+    const previous = prevSelected.current;
     setSelected(current =>
-      current === prevSelected.current || !snapshot.choices.some(item => item.id === current)
+      current === previous || !snapshot.choices.some(item => item.id === current)
         ? snapshot.selected
         : current,
     );
