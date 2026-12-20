@@ -156,7 +156,7 @@ class DesktopBrowserPackagingTests(TestCase):
             self.assertEqual(os.access(self.root / target, os.X_OK), source != 'guest/desktop/labwc/rc.xml')
         self.assertEqual(b'chrome (/run/workspace/profile)' in (self.root / 'opt/desktop/labwc/rc.xml').read_bytes(),
                          commercial)
-        # #1686: without a live Wayland socket, open-link.sh opens the tab once and exits 0 without invoking focus.
+        # Without a live Wayland socket, open-link.sh opens the tab once and exits 0 without invoking focus.
         open_link = (REPOSITORY / 'guest/desktop/open-link.sh').read_text()
         self.assertIn('WAYLAND_DISPLAY', open_link)
         import socket, subprocess, sys
