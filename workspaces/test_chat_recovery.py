@@ -453,15 +453,21 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             running.channel, running.turn = Mock(), self.run
             self.host.stopping = False
             if stopping:
-                # Its model workers end first; another tracked process stays.
+                self.host.stop_serving()
+                # Then the cleanup ends each model worker, each under its own run, and starts no more; another
+                # tracked process stays.
                 from published_bot_model_fixture import LiveModelFixture
                 model = LiveModelFixture.__new__(LiveModelFixture)
-                processes = {name: subprocess.Popen(['sleep', '60']) for name in ('model-worker', 'reviewer-x')}
-                self.addCleanup(processes['reviewer-x'].kill)
-                model.experiment = SimpleNamespace(processes=dict(processes))
-                with patch.object(self.host, 'model', model, create=True):
-                    self.host.stop_serving()
-                self.assertEqual((processes['model-worker'].poll(), processes['reviewer-x'].poll()), (-15, None))
+                model.root, reviewer = Path('/synthetic/owner'), subprocess.Popen(['sleep', '60'])
+                self.addCleanup(reviewer.kill)
+                model.experiment = SimpleNamespace(processes={'reviewer-x': reviewer})
+                started = [model.start_worker(root, {'owner': self.owner, 'run': str(uuid4())}, ['sleep', '60'])
+                           for root in (model.root, model.root, Path('/synthetic/room'))]
+                self.assertEqual(len({name for name, _ in started}), 3)
+                model.stop_workers()
+                self.assertEqual([child.poll() for _, child in started] + [reviewer.poll()], [-15, -15, -15, None])
+                with self.assertRaisesRegex(DiagnosticDenied, 'could not start'):
+                    model.start_worker(model.root, {'owner': self.owner, 'run': str(uuid4())}, ['true'])
             with patch.multiple(self.host, create=True, admitting=None,
                                 dispatch_broker=Mock(return_value=dispatcher), close_dispatcher=Mock(),
                                 dispatcher_holds_session=Mock(return_value=True), turn_admitted=Mock(return_value=True),
