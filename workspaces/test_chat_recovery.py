@@ -17,7 +17,7 @@ from uuid import UUID, uuid4, uuid5
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 
-from scripts.chat_host import ChatHost
+from scripts.chat_host import ChatHost, HostTurn
 from testing.controller_admission_test_support import ControllerAdmissionPostgreSQLFixture
 from testing.edition_test_support import open_edition
 from .desktop_provider import DesktopBackend
@@ -434,6 +434,34 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                          ['WARNING:scripts.chat_host:Model worker failed: code=outcome-unconfirmed stage=model-rounds',
                           'ERROR:scripts.chat_host:Agent dispatch failed.'])
         self.assertEqual(len(self.host.failures), 1)
+        # ADR 0316: a turn that fails while the service stops (its cleanup stopped the computer) stays
+        # admitted with no stored end, so that the next start resumes it; any other failure settles as before.
+        kept_state = dict(self.host.__dict__), dict(self.host.turns)
+        for stopping in (True, False):
+            dispatcher = SimpleNamespace(dispatch=Mock(return_value=dict(self.claim)), reconcile=Mock())
+            running = self.host.turns[self.claim['slot']] = HostTurn(self.claim['slot'])
+            running.channel, running.turn = Mock(), self.run
+            with patch.multiple(self.host, create=True, stopping=stopping, admitting=None,
+                                dispatch_broker=Mock(return_value=dispatcher), close_dispatcher=Mock(),
+                                dispatcher_holds_session=Mock(return_value=True), turn_admitted=Mock(return_value=True),
+                                log_turn_wait=Mock(), browser_turn=Mock(return_value={}), wakes=dict,
+                                retain_provider_timeout=Mock(), continue_schedule=Mock(), release_wake=Mock(),
+                                settle_failed_turn=Mock(return_value=None),
+                                model=SimpleNamespace(model=Mock(side_effect=ProviderDenied(
+                                    'Guest disconnected before the next request.'))),
+                                ), self.assertLogs('scripts.chat_host', 'INFO') as logged:
+                logging.getLogger('scripts.chat_host').info('mark')
+                self.host.admit_turn({'id': self.run}, {'session_digest': 'a' * 64}, desktop_held=False, beside=True, lease=None,
+                                     warmup_deadline=None)
+                self.assertEqual(self.host.settle_failed_turn.call_count, 0 if stopping else 1)
+                self.assertEqual(dispatcher.reconcile.call_count, 0 if stopping else 1)
+                self.assertEqual(f"INFO:scripts.chat_host:Agent turn left for the next start: slot={self.claim['slot']}"
+                                 in logged.output, stopping)
+            self.assertIsNone(running.channel)
+        self.host.__dict__.clear()
+        self.host.__dict__.update(kept_state[0])
+        self.host.turns.clear()
+        self.host.turns.update(kept_state[1])
         deferred.completed, deferred.attach_canceled = settled_state
         # ADR 0243: a Cancel retires the run and keeps the computer once the slot is free,
         # and falls back to the fence when the turn does not end, or no worker runs.
