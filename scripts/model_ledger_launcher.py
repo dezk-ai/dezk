@@ -12,6 +12,7 @@ import time
 from workspaces.alert_selection import sha
 from workspaces.model_allocation_reuse import CheckedRetainedModelAllocation
 from workspaces.errors import ProviderDenied
+from workspaces.denials import DiagnosticDenied
 from workspaces.model_ledger_database import model_ledger_descriptor_for_service,service_ca_identity
 from workspaces.model_ledger_launch import REFUSAL,ledger_run
 from workspaces.model_launch_pair import read_model_launch_pair
@@ -92,16 +93,28 @@ class ModelLedgerLauncher:
                 if descriptor is not None:os.close(descriptor)
                 with self._sweep_lock:self._sweeping=False
 
+    def later_attempt_can_end(self,binding,descriptor):
+        """ADR 0316: whether a later attempt of the turn ``binding['run']`` can end before its namespace may close."""
+        from workspaces.model_ledger_database import read_model_ledger_profile
+        from workspaces.model_ledger_namespace import namespace_for_run
+        from workspaces.run_namespace_cleanup import attempt_can_end
+        profile=read_model_ledger_profile(descriptor,expected_uid=self.uid)
+        return attempt_can_end(self.allocation_root,namespace_for_run(profile.store,binding['owner'],binding['run']),
+                               now=time.time())
+
     @contextmanager
     def turn(self,*,root,binding):
         descriptor=None
         # ADR 0316: a later attempt allocates nothing new; it attaches its turn's namespace.
-        binding={**binding,'run':ledger_run(binding)}
+        later=ledger_run(binding)!=binding['run'];binding={**binding,'run':ledger_run(binding)}
         try:
             try:
                 if os.geteuid()!=0:raise ValueError
                 descriptor=model_ledger_descriptor_for_service(self.runtime_profile,expected_uid=self.uid,
                     expected_gid=self.gid,supplementary_groups=self.groups)
+                if later and not self.later_attempt_can_end(binding,descriptor):
+                    # The turn ends as interrupted, as before ADR 0316; the sweep never closes a namespace under it.
+                    raise DiagnosticDenied('turn-interrupted')
                 candidate=CheckedRetainedModelAllocation(allocation_root=self.allocation_root,
                     service_uid=self.uid).checked_candidate(root=root,binding=binding,profile_fd=descriptor)
                 if candidate is not None:

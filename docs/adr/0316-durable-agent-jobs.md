@@ -178,7 +178,9 @@ Thus the host does not reconcile the slot of an attempt that runs, and it does n
 The model ledger namespace of a later attempt is the namespace of its turn (`ledger_run` in `workspaces/model_ledger_launch.py`).
 The attempts of a turn thus share one allocation, one budget and one record history, and the next attempt reads the rounds of the earlier attempts.
 The sweep closes a namespace only after the last attempt of its turn can end: `2 * MAX_RUN_SECONDS + RESUME_SECONDS` and one hour.
-If the service stays down past that time, the attempt cannot open the closed namespace, and the turn ends as an interrupted turn.
+The queue checks the resume window when it resumes a turn, and the attempt can then wait in the queue.
+Thus the launcher starts a later attempt only when the turn's namespace exists and the attempt can end before the sweep may close it.
+Otherwise the turn ends as an interrupted turn, for example after a long outage.
 The chat, Stop and Take control still name the turn.
 
 The queue row holds the closed record `resume: {attempt, reason, since}`.
