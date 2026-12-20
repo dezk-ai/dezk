@@ -9,5 +9,13 @@ case "$1" in
  *) exit 3 ;;
 esac
 /usr/bin/python3 /opt/browser-relay.py --open-url "$1" > /dev/null 2>&1 || exit 4
-# The new tab is active in Chrome; raise Chrome above the terminal.
-exec /opt/desktop/launch-or-focus.sh browser > /dev/null 2>&1
+# The new tab is active in Chrome; raise Chrome only when libwayland can reach the display socket.
+case "${WAYLAND_DISPLAY:-}" in
+ /*) _wayland_sock="$WAYLAND_DISPLAY" ;;
+ ?*) _wayland_sock="${XDG_RUNTIME_DIR:+${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY}}" ;;
+ *) _wayland_sock="" ;;
+esac
+if [ -n "$_wayland_sock" ] && [ -S "$_wayland_sock" ]; then
+ exec /opt/desktop/launch-or-focus.sh browser > /dev/null 2>&1
+fi
+exit 0
