@@ -78,6 +78,19 @@ def retire(lifecycle, authority):
         return None
 
 
+def attempt_can_end(root, namespace, *, now):
+    """ADR 0316: whether a later attempt that starts ``now`` ends before the sweep may close its turn's namespace.
+
+    A later attempt never allocates a namespace, so a namespace with no completed allocation refuses it. The resume
+    window is checked when the queue resumes a turn, and an attempt can wait in the queue after that; this check
+    holds at the launch of each attempt."""
+    try:
+        age = now - (Path(root) / namespace / 'outcome.json').lstat().st_mtime
+    except OSError:
+        return False
+    return age <= CLOSE_AFTER_SECONDS - MAX_RUN_SECONDS
+
+
 def allocations(root, factory, *, now):
     """Completed allocations of this profile old enough to close: (namespace, owner, run)."""
     binding = profile_binding(factory.profile, factory.expected_uid)

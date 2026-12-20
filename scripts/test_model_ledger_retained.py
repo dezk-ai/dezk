@@ -125,6 +125,29 @@ class RetainedModelLauncherTests(TestCase):
                 self.assertEqual(value['selection_sha256'], 'c' * 64)
             self.assertEqual(opened.call_count, 2)
             execute.assert_called_once()
+        # ADR 0316: a later attempt attaches its turn's namespace, and only when it can end before the sweep may
+        # close that namespace; otherwise the turn ends as interrupted and nothing is allocated.
+        from workspaces.dispatch_queue import attempt_run
+        turn = self.binding['run']
+        later = dict(self.binding, run=attempt_run(turn, 2), message=turn)
+        for fits in (True, False):
+            with patch.object(launcher.os, 'geteuid', return_value=0), \
+                    patch.object(launcher, 'model_ledger_descriptor_for_service', side_effect=self.descriptor), \
+                    patch.object(launcher, 'CheckedRetainedModelAllocation') as checker, \
+                    patch.object(launcher.ModelLedgerLauncher, 'later_attempt_can_end', return_value=fits) as can_end, \
+                    patch.object(launcher.subprocess, 'run', side_effect=helper) as execute:
+                checker.return_value.checked_candidate.return_value = None
+                if fits:
+                    with self.instance.turn(root=Path('/synthetic/worker'), binding=later):
+                        pass
+                    command = execute.call_args.args[0]
+                    self.assertEqual(command[command.index('--run') + 1], turn)
+                else:
+                    with self.assertRaisesRegex(ProviderDenied, 'restarted'), \
+                            self.instance.turn(root=Path('/synthetic/worker'), binding=later):
+                        pass
+                    execute.assert_not_called()
+                self.assertEqual(can_end.call_args.args[0]['run'], turn)
 
     def test_failed_proof_never_repairs_and_closes_descriptor(self):
         failure = ProviderDenied('synthetic closed refusal')

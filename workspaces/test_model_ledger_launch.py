@@ -87,6 +87,14 @@ class ModelLedgerLaunchTests(ModelLedgerPostgreSQLFixture,ModelProfileFixture,Si
         self.assertEqual((ledger_run(later),ledger_run(dict(later,message=str(uuid4())))),(self.run,later['run']))
         resumed=open_model_ledger(self.worker,later,dict(profile_fd=self.descriptor(),selection_sha256=new_selected))
         self.addCleanup(resumed.close);self.assertEqual(tuple(resumed.records.budget()),remaining);resumed.close()
+        # It starts only while it can end before the sweep may close the namespace, and never on a namespace that
+        # has no completed allocation.
+        from .model_protocol import MAX_RUN_SECONDS
+        from .run_namespace_cleanup import CLOSE_AFTER_SECONDS,attempt_can_end
+        done=(self.record/'outcome.json').lstat().st_mtime
+        self.assertEqual([attempt_can_end(self.allocations,namespace,now=done+age) for namespace,age in (
+            (self.namespace_id,CLOSE_AFTER_SECONDS-MAX_RUN_SECONDS),(self.namespace_id,CLOSE_AFTER_SECONDS-MAX_RUN_SECONDS+1),
+            (str(uuid4()),0))],[True,False,False])
         with self.assertRaisesRegex(ProviderDenied,"PostgreSQL profile required"):open_model_ledger(self.worker,dict(owner=self.owner,run=self.run),None)
         # ADR 0229: an allocation past the longest run deadline is closed
         # by the sweep, and retired once its closure is a day old.
