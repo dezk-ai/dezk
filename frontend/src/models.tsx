@@ -1,6 +1,6 @@
 import {ModelLogo} from './model-logo';
 import {badgeText} from './model-pill';
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 type Choice = {id: string; label: string; source: string; transport: string; local_model: string;
   kind?: string; model?: string; base_url?: string; endpoint: string; warning: string; disabled: boolean;
@@ -10,6 +10,15 @@ export type Snapshot = {selected: string; choices: Choice[]; action: string; no_
 
 export function ModelPicker({snapshot, csrf}: {snapshot: Snapshot; csrf: string}) {
   const [selected, setSelected] = useState(snapshot.selected);
+  const prevSelected = useRef(snapshot.selected);
+  useEffect(() => {
+    setSelected(current =>
+      current === prevSelected.current || !snapshot.choices.some(item => item.id === current)
+        ? snapshot.selected
+        : current,
+    );
+    prevSelected.current = snapshot.selected;
+  }, [snapshot.selected, snapshot.choices]);
   const choice = snapshot.choices.find(item => item.id === selected);
   const changed = selected !== snapshot.selected;
   return <form method="post" action={snapshot.action} id="model-selection-form">
