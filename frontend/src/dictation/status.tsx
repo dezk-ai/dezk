@@ -46,13 +46,14 @@ function statusText(params: {
   return ended;
 }
 
-export function DictationStatusBar({snapshot, voiceRead, interrupt, turnRunning, activePhrase, onStopWaiting, statusSlot, onStatus}: {
+export function DictationStatusBar({snapshot, voiceRead, interrupt, turnRunning, activePhrase, onStopWaiting, onResume, statusSlot, onStatus}: {
   snapshot: VoiceSnapshot;
   voiceRead: {offered: boolean; speaking: boolean; auto: boolean};
   interrupt: boolean;
   turnRunning: boolean;
   activePhrase: string;
   onStopWaiting: () => void;
+  onResume?: () => void;
   statusSlot?: HTMLElement | null;
   onStatus?: (status: string) => void;
 }) {
@@ -96,6 +97,10 @@ export function DictationStatusBar({snapshot, voiceRead, interrupt, turnRunning,
           {voiceRead.auto ? 'Read-back: On' : 'Read-back: Off'}</button>}
         {!enrolling && handsFree && voiceRead.speaking && ui.phase === 'idle' && <button type="button" id="voice-stop-reading"
           className="secondary small-button" onClick={() => stopReading(true)}>Stop audio</button>}
+        {onResume && !enrolling && mode === 'handsfree' && !turnRunning && !voiceRead.speaking
+          && (ui.phase === 'idle' || ui.phase === 'notice')
+          && <button type="button" id="voice-listen-now" className="secondary small-button"
+            onClick={onResume}>Listen now</button>}
         {!enrolling && mode === 'handsfree' && ui.phase !== 'pending' && <button type="button" id="voice-mode-off" className="secondary small-button"
           onClick={() => setVoiceMode(false)}>Turn off voice mode</button>}
         {!enrolling && mode === 'standby' && ui.phase !== 'pending' && <button type="button" id="voice-wake-off" className="secondary small-button"

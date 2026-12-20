@@ -199,9 +199,15 @@ export async function startRecordingSession(params: {
       activeStream?.close();
       runtime.setUi({phase: 'idle'});
       const timeoutSeconds = noSpeechSeconds();
-      if (getVoiceSnapshot().mode === 'handsfree' && seconds * 1000 >= timeoutSeconds * 1000 - 250) {
-        if (!returnToWakeStandby()) {
-          setVoiceMode(false, `Voice mode is off: no speech for ${formatDuration(timeoutSeconds)}.`);
+      if (getVoiceSnapshot().mode === 'handsfree') {
+        if (seconds * 1000 >= timeoutSeconds * 1000 - 250) {
+          if (!returnToWakeStandby()) {
+            setVoiceMode(false, `Voice mode is off: no speech for ${formatDuration(timeoutSeconds)}.`);
+          }
+        } else {
+          holdReading(false);
+          runtime.rearm?.();
+          return;
         }
       }
       holdReading(false);
@@ -211,6 +217,7 @@ export async function startRecordingSession(params: {
       activeStream?.close();
       runtime.setUi({phase: 'notice', error: false, text: 'Recording was too short. Click the microphone, speak, and click again to stop.'});
       holdReading(false);
+      if (auto && getVoiceSnapshot().mode === 'handsfree') runtime.rearm?.();
       return;
     }
     const blob = new Blob(parts, {type: media.mimeType || type});

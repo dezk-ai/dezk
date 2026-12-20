@@ -369,6 +369,10 @@ export function followTurns(conversation: string, turns: SpokenTurn[]) {
     const entry = readAloudState.streams.get(turn.message);
     if (readAloudState.suppressedRuns.delete(turn.message) || entry?.suppressed) {
       readAloudState.streams.delete(turn.message);
+      if (turn.state !== 'canceled' && readAloudState.voiceOn && readAloudState.speaking === null
+          && !readAloudState.queue.length && !readAloudState.held) {
+        replyRead();
+      }
       continue;
     }
     if (completedText && autoRead()) {

@@ -8,7 +8,7 @@ import {useServiceUnavailable} from './service-health';
 import type {StartNote} from './typing-start';
 import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
-import {MicButton, clearDictationNotice, playVoiceSendCue, useVoiceMode, voiceMode} from './dictation';
+import {MicButton, clearDictationNotice, playVoiceSendCue, useVoiceListening, voiceMode} from './dictation';
 import {hasModelLogo} from './model-logo';
 import {Badge, badgeText, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, RateLine, rateText, useCurrentModelPicker} from './model-pill';
 import {extensionText} from './slots';
@@ -161,7 +161,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   const [active, setActive] = useState(0), [dismissed, setDismissed] = useState(false), [help, setHelp] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [dictationSlot, setDictationSlot] = useState<HTMLDivElement | null>(null);
-  const inVoiceMode = useVoiceMode();
+  const isVoiceListening = useVoiceListening();
   // A success line stays until the next send or for ten seconds; a refusal stays until the next send.
   useEffect(() => {
     if (notice?.tone !== 'success') return;
@@ -551,7 +551,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         <div className="composer-field promptbar-field">
           <p id="chat-command-status" className="visually-hidden" role="status" aria-live="polite">{(notice && !(notice.tone === 'success' && listOpen) ? notice.text : '') || (listOpen ? `${matches.length} ${matches.length === 1 ? 'command matches' : 'commands match'}. Use the arrow keys to choose.` : '')}</p>
           <label htmlFor="chat-text" className="visually-hidden">Message</label>
-          <textarea ref={input} id="chat-text" rows={1} maxLength={16384} placeholder={dropping ? 'Drop files to attach' : inVoiceMode ? 'listening...' : 'Message your agent'} disabled={disabled} value={text}
+          <textarea ref={input} id="chat-text" rows={1} maxLength={16384} placeholder={dropping ? 'Drop files to attach' : isVoiceListening ? 'listening...' : 'Message your agent'} disabled={disabled} value={text}
             // ADR 0202: a multi-line field keeps the textbox role; the list is announced through these and the status.
             aria-autocomplete="list" aria-controls={listOpen ? 'chat-commands' : undefined}
             aria-activedescendant={highlighted ? 'chat-command-' + highlighted.name : undefined} aria-describedby="chat-command-status"

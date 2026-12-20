@@ -2111,6 +2111,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.clock.runFor(1600);
   await expect(input).toHaveValue('what is on my calendar');
   await expect(status).toContainText('Voice mode · the microphone listens again after the reply');
+  await expect(input).toHaveAttribute('placeholder', 'Message your agent');
+  await expect(page.locator('#voice-listen-now')).toBeVisible();
   expect(await page.evaluate(() => [(window as any).opened, (window as any).contexts])).toEqual([opened, 0]);
   expect(posts).toHaveLength(4);
   expect(await page.evaluate(() => (window as any).sent)).toEqual([]);
@@ -2124,6 +2126,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
   await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(opened + 1);
   await expect(status).toContainText('Listening');
+  await expect(input).toHaveAttribute('placeholder', 'listening...');
   // A recording without speech is never sent, and 30 seconds of it end voice mode and close the microphone.
   await page.clock.runFor(30_500);
   await expect(status).toHaveText('Voice mode is off: no speech for 30 seconds.');
@@ -2504,6 +2507,38 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   expect(await page.evaluate(() => (window as any).spoken.length)).toBe(spokenCountBeforeIgnore);
   await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(openedBeforeIgnore + 1);
   await expect(status).toContainText('Listening');
+  // Pausing on a draft clears the listening placeholder and shows "Listen now"; Listen now and /voice on resume listening,
+  // and local voice commands ("Read-back off." / "Read-back on.") re-arm the microphone automatically.
+  await input.fill('');
+  answers.push({status: 200, body: {text: 'hold this draft'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(input).toHaveValue('hold this draft');
+  await expect(input).toHaveAttribute('placeholder', 'Message your agent');
+  const openedBeforeResume = await page.evaluate(() => (window as any).opened);
+  await page.locator('#voice-listen-now').click();
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(openedBeforeResume + 1);
+  await expect(status).toContainText('Listening');
+  await expect(input).toHaveAttribute('placeholder', 'listening...');
+  await input.fill('');
+  answers.push({status: 200, body: {text: 'Read-back off.'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(page.locator('#voice-read-toggle')).toHaveText('Read-back: Off');
+  await expect(status).toContainText('Listening');
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(openedBeforeResume + 2);
+  answers.push({status: 200, body: {text: 'Read-back on.'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(page.locator('#voice-read-toggle')).toHaveText('Read-back: On');
+  await expect(status).toContainText('Listening');
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(openedBeforeResume + 3);
   await input.fill('/voice status'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Idle timeout: 15 seconds');
   // Dictation status stays in-flow above the promptbar and never overlaps a command notice above it.
@@ -2845,6 +2880,53 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect.poll(() => page.evaluate(() => (window as any).cancels)).toBeGreaterThan(cancelsBeforeStopRead);
   await expect(status).toContainText('Listening');
   await expect(page.locator('#voice-mode-off')).toHaveCount(1);
+  // /voice on while already paused in voice mode also resumes listening immediately.
+  answers.push({status: 200, body: {text: 'pause before voice on'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(input).toHaveValue('pause before voice on');
+  await expect(input).toHaveAttribute('placeholder', 'Message your agent');
+  const openedBeforeVoiceOn = await page.evaluate(() => (window as any).opened);
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(openedBeforeVoiceOn + 1);
+  await expect(status).toContainText('Listening');
+  // A suppressed non-canceled turn (muted by barge-in backchannel) still re-arms voice mode when the turn completes.
+  await input.fill('');
+  await page.evaluate(() => { (window as any).vadMessages = []; });
+  const suppressedRun = {...turn(19), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Streaming part before backchannel barge-in.'],
+    actions: [{type: 'tool_call', call_id: 'c-suppressed', round: 1, name: 'logs', origin: 'host', text: ''}]};
+  await page.evaluate(running => {
+    (window as any).composer.setAvailability({running: 'admitted'});
+    (window as any).view.update('one', [running], false);
+  }, suppressedRun);
+  await expect(status).toContainText('Reading · speak to interrupt');
+  await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('reset'))).toBe(true);
+  await page.clock.runFor(400);
+  await page.evaluate(() => {
+    const worker = (window as any).vadWorker;
+    for (let i = 0; i < 7; i++) worker.onmessage({data: {type: 'prob', p: 0.85, rms: 0.15, neural: true}});
+  });
+  await expect(status).toContainText('Listening…');
+  answers.push({status: 200, body: {text: 'uh-huh.'}});
+  await page.clock.runFor(2200);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(status).toContainText('Working · speak to steer, or say "stop"');
+  const openedBeforeSuppressedDone = await page.evaluate(() => (window as any).opened);
+  await page.evaluate(done => {
+    (window as any).composer.setAvailability({running: null});
+    (window as any).view.update('one', [done], false);
+  }, {
+    ...suppressedRun,
+    state: 'completed',
+    outcome: 'completed',
+    chunks: ['Streaming part before backchannel barge-in. Finished silently.'],
+    actions: [...suppressedRun.actions, {type: 'tool_result', call_id: 'c-suppressed', round: 1, name: 'logs', origin: 'host', text: 'ok'}],
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(openedBeforeSuppressedDone + 1);
+  await expect(status).toContainText('Listening');
   answers.push({status: 200, body: {text: 'continue testing'}});
   await page.evaluate(() => { (window as any).level = 0.2; });
   await page.clock.runFor(600);
