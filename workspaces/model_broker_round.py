@@ -1605,7 +1605,7 @@ class _RespondV2Round:
         try:
             self._finish_content(recorded)
         except mb.ProviderDenied as exc:
-            # The content service names a steering note that came after the last read by its code (#1874).
+            # The content service marks a pending steering note by its code; the service RPC drops the text.
             pending = (getattr(exc, 'diagnostic', None) or {}).get('code') == mb.STEERING_CONTINUATION
             if recorded == 'completed' and self.round_number < self.last_round and pending:
                 self.outcome = self.policy_outcome = recorded = 'continuation_required'
