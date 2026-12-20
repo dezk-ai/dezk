@@ -227,7 +227,7 @@ The agent gets one host tool, `jobs`, to list, read and stop only the jobs that 
 #### Amendment of 2026-12-20: phase 2
 
 The product owner amended phase 2 on 2026-12-20, in two decisions.
-This amendment replaces the parts of sections 3 and 4 that it names.
+This amendment replaces the parts of section 3 that it names.
 
 Reason.
 Each turn grant has a run deadline of at most `MAX_RUN_SECONDS` (900 seconds).
@@ -387,6 +387,8 @@ Phase 2 decides the first three items as follows (2026-12-20):
 
 - The host keeps a finished job record for 7 days.
   It removes the records of a member or an agent at once when that member's content is erased or the agent is deleted.
+  The hidden job conversation and the copy of the job state in the content service follow the same rules.
+  So `action: list` shows no job that the host removed, and no task or transcript of a job stays after its record.
 - The default run time is 30 minutes (amendment of section 3).
 - The default spend limit is 1 US dollar, and a job can set at most 20 US dollars.
   The spend limit bounds the sum of the job's attempts.
