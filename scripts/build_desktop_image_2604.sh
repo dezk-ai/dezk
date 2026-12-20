@@ -30,7 +30,6 @@ chromium_version=156.0.8078.149
 chromium_debs=(
  "chromium_156.0.8078.149-1~deb13u1_amd64.deb 1d901a16f457fd451e817d84a806f67e74575c13b59a9ada23fe9040fac32399"
  "chromium-common_156.0.8078.149-1~deb13u1_amd64.deb e2fc6da8ca5ca6687f22335ab1033a345b8ca5e9035c51f35b7ba5c4e97110e3"
- "chromium-sandbox_156.0.8078.149-1~deb13u1_amd64.deb cdbbd326bdeff49d28fccd29eb6eab6d8356ad514159948ffc4f63b69b37f4bb"
  "libjpeg62-turbo_2.1.5-4_amd64.deb 5504299ad0e3c0a9ca9f962a68a650a040db52f9f416a109e74df48d55601d3f"
 )
 uv_archive=uv-x86_64-unknown-linux-gnu.tar.gz
@@ -163,7 +162,8 @@ if [[ "$browser" = overlay ]]; then
 else
  # Chromium in /usr/lib/chromium. dpkg installs the checked packages, so the package database, the
  # package list of the image and its source offer name them, and /usr/share/doc keeps their copyright files. apt
- # takes their library dependencies from the Ubuntu snapshot. chromium-sandbox installs the setuid sandbox.
+ # takes their library dependencies from the Ubuntu snapshot. Community Chromium uses the Linux user-namespace
+ # sandbox (with seccomp-BPF and NoNewPrivs), not the legacy setuid chromium-sandbox binary.
  install -d -m 0700 "$root/run/chromium-packages"
  chromium_packages=()
  for item in "${chromium_debs[@]}"; do
@@ -180,7 +180,7 @@ else
   "${chromium_packages[@]}" >> "$build/apt.log" 2>&1
  chroot "$root" apt-get clean
  rm -rf "$root/run/chromium-packages"
- test "$(stat -c '%u %g %a' "$root/usr/lib/chromium/chrome-sandbox")" = '0 0 4755'
+ test ! -e "$root/usr/lib/chromium/chrome-sandbox"
  if chroot "$root" ldd /usr/lib/chromium/chromium | grep -q 'not found'; then
   echo 'Chromium has a missing library.' >&2
   exit 1
@@ -390,6 +390,7 @@ python3 - "$build" "$output" "$snapshot" "$base_sha256" "$uv_archive_sha256" "$u
 import hashlib, json, os, sys
 from pathlib import Path
 sys.path.insert(0, '.')
+from scripts.build_guest_kernel import BASE_REQUIRED_SYMBOLS, embedded_config, values
 from scripts.package_desktop_browser import installed_manifest
 from scripts import package_guest_overlays as overlays
 build, output = map(Path, sys.argv[1:3])
@@ -419,6 +420,14 @@ else:
     # opens in the shared browser, and Chromium reads the policy folder of the image.
     if os.path.lexists(root / 'opt/chrome'):
         raise SystemExit('The Community image must not have Chrome.')
+    if os.path.lexists(root / 'usr/lib/chromium/chrome-sandbox'):
+        raise SystemExit('The Community image must not carry the unused setuid chrome-sandbox.')
+    if 'chromium-sandbox' in installed or 'chromium-sandbox:amd64' in installed:
+        raise SystemExit('The Community image must not install chromium-sandbox.')
+    kernel_values = values(embedded_config((output / 'vmlinux-6.18.44').read_bytes()))
+    missing_kernel = [sym for sym in BASE_REQUIRED_SYMBOLS if kernel_values.get(sym) != 'y']
+    if missing_kernel:
+        raise SystemExit('The Community guest kernel is missing sandbox symbols: ' + ', '.join(missing_kernel))
     links = {'usr/bin/xdg-open': '/opt/desktop/open-link.sh', 'etc/alternatives/x-www-browser': '/opt/desktop/open-link.sh',
              'etc/alternatives/gnome-www-browser': '/opt/desktop/open-link.sh',
              'etc/chromium/policies': '../opt/chrome/policies'}
@@ -434,7 +443,8 @@ else:
         if listed.split(':', 1)[-1] != version:
             raise SystemExit('A Chromium package is not installed at its pinned version: ' + name)
         chromium[name] = {'version': listed, 'package_sha256': digest}
-    browser_record = {'chromium': {'version': chromium_version, 'browser': browser_version, 'packages': chromium}}
+    browser_record = {'chromium': {'version': chromium_version, 'browser': browser_version,
+                                   'sandbox': 'user-namespace', 'packages': chromium}}
 if not set(overlays.packages('.')) <= set(packages):
     raise SystemExit('A package of a guest overlay is not installed.')
 if overlays.refused_packages('.', {full.split(':', 1)[0] for full in installed}):

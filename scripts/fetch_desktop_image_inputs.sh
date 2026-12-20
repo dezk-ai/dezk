@@ -32,9 +32,6 @@ fetch chromium_156.0.8078.149-1~deb13u1_amd64.deb "$debian_security/chromium_156
 fetch chromium-common_156.0.8078.149-1~deb13u1_amd64.deb \
  "$debian_security/chromium-common_156.0.8078.149-1~deb13u1_amd64.deb" \
  e2fc6da8ca5ca6687f22335ab1033a345b8ca5e9035c51f35b7ba5c4e97110e3
-fetch chromium-sandbox_156.0.8078.149-1~deb13u1_amd64.deb \
- "$debian_security/chromium-sandbox_156.0.8078.149-1~deb13u1_amd64.deb" \
- cdbbd326bdeff49d28fccd29eb6eab6d8356ad514159948ffc4f63b69b37f4bb
 fetch libjpeg62-turbo_2.1.5-4_amd64.deb \
  https://snapshot.debian.org/archive/debian/20261127T000000Z/pool/main/libj/libjpeg-turbo/libjpeg62-turbo_2.1.5-4_amd64.deb \
  5504299ad0e3c0a9ca9f962a68a650a040db52f9f416a109e74df48d55601d3f

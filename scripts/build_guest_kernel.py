@@ -22,6 +22,13 @@ if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 BUILD_METADATA = {'CONFIG_CC_VERSION_TEXT', 'CONFIG_GCC_VERSION', 'CONFIG_PAHOLE_VERSION'}
+BASE_REQUIRED_SYMBOLS = (
+    'CONFIG_USER_NS',
+    'CONFIG_SECCOMP',
+    'CONFIG_SECCOMP_FILTER',
+    'CONFIG_PID_NS',
+    'CONFIG_NET_NS',
+)
 
 
 def sha(path):
@@ -74,7 +81,7 @@ def build(args):
     if not 1 <= args.jobs <= 8:
         raise ValueError('Use one to eight private build jobs.')
     from scripts.package_guest_overlays import kernel_symbols
-    required = kernel_symbols(Path(__file__).resolve().parents[1])
+    required = (*BASE_REQUIRED_SYMBOLS, *kernel_symbols(Path(__file__).resolve().parents[1]))
     original = embedded_config(args.base_kernel.read_bytes())
     root, output = args.build, args.output
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
