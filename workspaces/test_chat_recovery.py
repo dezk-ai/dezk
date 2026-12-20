@@ -441,7 +441,10 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             dispatcher = SimpleNamespace(dispatch=Mock(return_value=dict(self.claim)), reconcile=Mock())
             running = self.host.turns[self.claim['slot']] = HostTurn(self.claim['slot'])
             running.channel, running.turn = Mock(), self.run
-            with patch.multiple(self.host, create=True, stopping=stopping, admitting=None,
+            self.host.stopping = False
+            if stopping:
+                self.host.stop_serving()
+            with patch.multiple(self.host, create=True, admitting=None,
                                 dispatch_broker=Mock(return_value=dispatcher), close_dispatcher=Mock(),
                                 dispatcher_holds_session=Mock(return_value=True), turn_admitted=Mock(return_value=True),
                                 log_turn_wait=Mock(), browser_turn=Mock(return_value={}), wakes=dict,
@@ -453,8 +456,9 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 logging.getLogger('scripts.chat_host').info('mark')
                 self.host.admit_turn({'id': self.run}, {'session_digest': 'a' * 64}, desktop_held=False, beside=True, lease=None,
                                      warmup_deadline=None)
-                self.assertEqual(self.host.settle_failed_turn.call_count, 0 if stopping else 1)
-                self.assertEqual(dispatcher.reconcile.call_count, 0 if stopping else 1)
+                for each in (self.host.settle_failed_turn, self.host.continue_schedule, self.host.release_wake,
+                             dispatcher.reconcile):
+                    self.assertEqual(each.call_count, 0 if stopping else 1)
                 self.assertEqual(f"INFO:scripts.chat_host:Agent turn left for the next start: slot={self.claim['slot']}"
                                  in logged.output, stopping)
             self.assertIsNone(running.channel)
