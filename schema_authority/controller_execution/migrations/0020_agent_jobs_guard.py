@@ -1,7 +1,8 @@
 """ADR 0316 phase 2: preserve the fixed facts of a job, and keep an ended job unchanged.
 
 The runtime role can update only the state columns of a job (``runtime_updates``).
-This trigger also refuses a change to a fixed column and any change to a job that ended.
+This trigger also refuses a change to a fixed column, any change to a job that ended, fewer attempts,
+and a change to a hidden conversation or a start that the job already has.
 A job can be deleted, which the retention of ended jobs needs.
 These are application guards in the database, not a security boundary.
 """
@@ -28,6 +29,10 @@ class Migration(migrations.Migration):
             '    END IF;\n'
             '    IF NEW.attempts<OLD.attempts THEN\n'
             "        RAISE EXCEPTION 'Controller job attempts decreased' USING ERRCODE='23514';\n"
+            '    END IF;\n'
+            '    IF (OLD.conversation IS NOT NULL AND NEW.conversation IS DISTINCT FROM OLD.conversation)\n'
+            '            OR (OLD.started IS NOT NULL AND NEW.started IS DISTINCT FROM OLD.started) THEN\n'
+            "        RAISE EXCEPTION 'Controller job binding changed' USING ERRCODE='23514';\n"
             '    END IF;\n'
             '    RETURN NEW;\n'
             'END;\n'

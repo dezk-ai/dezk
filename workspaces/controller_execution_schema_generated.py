@@ -158,7 +158,7 @@ UPDATES = {table: frozenset(rights) for table, rights in {'coexisting_bots': [],
  'workspaces': ['generation', 'kind', 'slot', 'turn']}.items()}
 SCHEMA_NAME = 'controller_execution'
 CATALOG_QUERIES = catalog_queries(SCHEMA_NAME)
-CATALOG_FINGERPRINT = 'dae6ae801fe5b037c12537b33e2fba6b47226bc4a2ec4ab41f2a56d64e8ebf07'
+CATALOG_FINGERPRINT = '802d6af47d8d45689ff0ddb66d3968da43342547f187ba84822ea27574120828'
 TRIGGERS = (('coexisting_bots', 'O', 'preserve_coexisting_bots', False),
  ('configuration', 'O', 'preserve_configuration', False),
  ('fleet_admission', 'O', 'preserve_fleet_admission', False),

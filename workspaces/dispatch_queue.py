@@ -373,15 +373,15 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             raise ProviderDenied('Invalid job kind.')
         encoded = job_limits(limits)
         with self.transaction(owner):
+            if self._execute(AdmissionOperation.JOB_INSERT, (job, binding, agent, origin_conversation, kind,
+                                                             encoded, trigger_key, float(self.wall()))).rowcount == 1:
+                return 'queued'
+            # The insert did nothing: the job exists, also when a concurrent create committed it first.
             old = self._execute(AdmissionOperation.JOB_SELECT, (job,)).fetchone()
-            if old is not None:
-                if (old['owner'], old['agent'], old['origin_conversation'], old['kind'], old['limits'],
-                        old['trigger_key']) != (binding, agent, origin_conversation, kind, encoded, trigger_key):
-                    raise ProviderDenied('Conflicting job.')
-                return old['state']
-            self._execute(AdmissionOperation.JOB_INSERT, (job, binding, agent, origin_conversation, kind,
-                                                          encoded, trigger_key, float(self.wall())))
-        return 'queued'
+        if old is None or (old['owner'], old['agent'], old['origin_conversation'], old['kind'], old['limits'],
+                           old['trigger_key']) != (binding, agent, origin_conversation, kind, encoded, trigger_key):
+            raise ProviderDenied('Conflicting job.')
+        return old['state']
 
     def job(self, owner, job):
         """This owner's job record as a dict, or None; a job of another owner appears not to exist."""
@@ -403,17 +403,15 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             from .denials import CATALOG
             if state not in JOB_ENDED or outcome not in CATALOG:
                 raise ProviderDenied('Invalid job outcome.')
+        now = float(self.wall())
+        # The first start stays: the statement keeps a start that the job already has.
+        started = now if state == 'running' else None
+        ended = now if state in JOB_ENDED else None
         with self.transaction(owner):
-            row = self._execute(AdmissionOperation.JOB_SELECT, (job,)).fetchone()
-            if row is None or row['owner'] != binding or row['state'] != expected:
-                raise ProviderDenied('Job state changed.')
-            now = float(self.wall())
-            started = now if state == 'running' and row['started'] is None else row['started']
-            ended = now if state in JOB_ENDED else None
             changed = self._execute(AdmissionOperation.JOB_STATE_UPDATE,
                                     (state, started, ended, outcome, job, binding, expected))
-            if changed.rowcount != 1:
-                raise ProviderDenied('Job state changed.')
+        if changed.rowcount != 1:
+            raise ProviderDenied('Job state changed.')
         return state
 
     def count_job_attempt(self, owner, job):

@@ -580,6 +580,16 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.queue.bind_job_conversation(self.owner, job, conversation)
         with self.assertRaises(ProviderDenied):
             self.queue.bind_job_conversation(self.owner, job, str(uuid4()))
+        # A job that runs keeps its hidden conversation and its first start, also outside the queue.
+        for change in ('conversation=NULL', 'started=NULL'):
+            with self.subTest(change=change), self.assertRaisesRegex(Exception, 'Controller job binding changed'):
+                self.controller_execute('UPDATE controller_execution.jobs SET ' + change + ' WHERE store=%s AND id=%s',
+                                        (self.controller_store, job))
+        self.assertEqual(create(), 'running')
+        first_start = self.queue.job(self.owner, job)['started']
+        self.queue.move_job(self.owner, job, 'running', 'queued')
+        self.queue.move_job(self.owner, job, 'queued', 'running')
+        self.assertEqual(self.queue.job(self.owner, job)['started'], first_start)
         self.queue.move_job(self.owner, job, 'running', 'stopped', outcome='canceled-by-member')
         ended = self.queue.job(self.owner, job)
         self.assertEqual((ended['state'], ended['outcome'], ended['conversation'], ended['attempts']),

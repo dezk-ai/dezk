@@ -709,6 +709,10 @@ BEGIN
     IF NEW.attempts<OLD.attempts THEN
         RAISE EXCEPTION 'Controller job attempts decreased' USING ERRCODE='23514';
     END IF;
+    IF (OLD.conversation IS NOT NULL AND NEW.conversation IS DISTINCT FROM OLD.conversation)
+            OR (OLD.started IS NOT NULL AND NEW.started IS DISTINCT FROM OLD.started) THEN
+        RAISE EXCEPTION 'Controller job binding changed' USING ERRCODE='23514';
+    END IF;
     RETURN NEW;
 END;
 $$;

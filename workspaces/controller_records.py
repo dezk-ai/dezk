@@ -185,9 +185,10 @@ class AdmissionOperation(Enum):
     JOB_INSERT = (
         'INSERT INTO controller_execution.jobs (store,id,owner,agent,origin_conversation,kind,state,limits,'
         "trigger_key,created) VALUES (%(store)s,%(p0)s,%(p1)s,%(p2)s,%(p3)s,%(p4)s,'queued',%(p5)s,%(p6)s,"
-        '%(p7)s)')
+        '%(p7)s) ON CONFLICT (store,id) DO NOTHING')
     JOB_STATE_UPDATE = (
-        'UPDATE controller_execution.jobs SET state=%(p0)s,started=%(p1)s,ended=%(p2)s,outcome=%(p3)s WHERE '
+        'UPDATE controller_execution.jobs SET state=%(p0)s,started=COALESCE(started,%(p1)s),ended=%(p2)s,'
+        'outcome=%(p3)s WHERE '
         'store=%(store)s AND id=%(p4)s AND owner=%(p5)s AND state=%(p6)s')
     JOB_ATTEMPT_UPDATE = (
         'UPDATE controller_execution.jobs SET attempts=attempts+1 WHERE store=%(store)s AND id=%(p0)s AND '
