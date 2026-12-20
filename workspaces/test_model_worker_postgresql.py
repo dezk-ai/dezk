@@ -69,7 +69,13 @@ class WorkerPolicyTests(WorkerStateFixture,SimpleTestCase):
             request=str(uuid4())
             with self.subTest(change=change),self.assertRaises(ProviderDenied):
                 self.store.reserve(request,self.value|change|dict(request=request))
-        self.assertEqual(self.store.records.policy_count(),0)
+        # ADR 0316: a later attempt of this namespace's turn reserves under its own run; another turn's does not.
+        from .dispatch_queue import attempt_run
+        for turn,count in ((str(uuid4()),0),(self.run,1)):
+            request=str(uuid4())
+            try:self.store.reserve(request,self.value|dict(request=request,run=attempt_run(turn,2)))
+            except ProviderDenied:pass
+            self.assertEqual(self.store.records.policy_count(),count)
 
     def test_old_and_compact_policy_inputs_reopen_without_rewriting_authority(self):
         from .desktop_authority import canonical_bytes
