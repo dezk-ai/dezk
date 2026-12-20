@@ -309,13 +309,16 @@ class ArtifactSkillsTests(unittest.TestCase):
             goal.record_job(goals, 'job-4')
             self.assertEqual((goal.pause(goals)['remove_job'], goal.show(goals)['status']), ('job-4', 'paused'))
             self.assertTrue(goal.start(goals)['stop'].endswith('Answer with exactly [SILENT].'))
-            # The removal of job-4 failed: resume names it again, and its run starts no work in the resumed goal.
-            self.assertEqual(goal.resume(goals)['remove_job'], 'job-4')
+            # The removal of job-4 failed: resume queues it, start+wake record a new job, and job-4 stays in remove_jobs.
+            resumed = goal.resume(goals)
+            self.assertEqual((resumed['remove_job'], resumed['remove_jobs']), ('job-4', ['job-4']))
             self.assertEqual((goal.start(goals, stale)['stop'], goal.show(goals)['runs_used']), (goal.STALE, 4))
             self.assertEqual(goal.start(goals)['last_run'], True)
+            self.assertEqual(goal.show(goals)['remove_jobs'], ['job-4'])
             with self.assertRaisesRegex(ValueError, 'only complete or blocked'):
                 goal.finish(goals, 'paused', 'No')
             self.assertEqual(goal.finish(goals, 'complete', 'All tests pass.')['status'], 'complete')
+            self.assertEqual(goal.removed(goals, 'job-4')['remove_jobs'], [])
             self.assertIn('# Goal: complete', (goals / 'goal.md').read_text())
             with self.assertRaisesRegex(ValueError, 'complete, so it cannot resume'):
                 goal.resume(goals, runs=6)
@@ -323,9 +326,19 @@ class ArtifactSkillsTests(unittest.TestCase):
             self.assertEqual(len(list((goals / 'done').iterdir())), 1)
             stale = goal.start(goals)['wake']['prompt'].split('--wake ')[1].split()[0]
             goal.record_job(goals, 'job-5')
+            self.assertEqual(goal.resume(goals)['remove_jobs'], ['job-5'])
+            goal.start(goals)
+            goal.record_job(goals, 'job-6')
+            self.assertEqual((goal.show(goals)['next_job'], goal.show(goals)['remove_jobs']), ('job-6', ['job-5']))
+            self.assertEqual((goal.removed(goals, 'job-5')['next_job'], goal.show(goals)['remove_jobs']), ('job-6', []))
             (goals / 'goal.md').unlink()
-            self.assertEqual(goal.clear(goals)['remove_job'], 'job-5')
-            self.assertEqual(goal.show(goals)['status'], 'none')
+            cleared = goal.clear(goals)
+            self.assertEqual((cleared['remove_job'], cleared['remove_jobs']), ('job-6', ['job-6']))
+            self.assertEqual((goal.show(goals)['status'], goal.show(goals)['remove_jobs']), ('none', ['job-6']))
+            self.assertEqual(goal.removed(goals, 'job-6')['remove_jobs'], [])
+            self.assertFalse((goals / 'pending_removals.json').exists())
+            with self.assertRaisesRegex(ValueError, 'not the pending run'):
+                goal.removed(goals, 'job-6')
             # A pending run of a cleared goal starts neither the cleared goal nor a new goal in the same folder.
             self.assertEqual(goal.start(goals, stale)['stop'], goal.STALE)
             goal.new(goals, 'Third goal', 'It is done', runs=2)

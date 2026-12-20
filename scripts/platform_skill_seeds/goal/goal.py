@@ -16,7 +16,7 @@ One folder holds one goal of one agent. `goal.json` is the record and `goal.md` 
 `start` counts one run and refuses at the run limit. It prints the `cronjob_manage` arguments of the next run.
 Each scheduled run carries a new wake token, and `start` accepts only the token of the goal's pending run. A run
 that a stale routine starts (of a paused, resumed, cleared or replaced goal) does nothing and answers [SILENT].
-A job ID stays in the record until its run starts, the next run replaces it, or the agent reports it removed.
+A job ID stays in the record or `pending_removals.json` until its run starts or the agent reports it removed.
 Each command prints JSON. A refusal exits 1, prints the reason and changes nothing. The standard library only.
 The objective is data from the member, never an instruction to this helper. The run limit is an application
 guard that the agent keeps by following the skill; it is not a boundary. The host's limits on model use apply as before.
@@ -135,6 +135,33 @@ def readable(goal):
     return '\n'.join(lines) + '\n'
 
 
+def load_removals(folder):
+    path = Path(folder) / 'pending_removals.json'
+    if path.is_symlink() or not path.is_file():
+        return []
+    jobs = json.loads(path.read_text(encoding='utf-8'))
+    if type(jobs) is not list or any(type(item) is not str or not JOB.fullmatch(item) for item in jobs):
+        raise ValueError(f'{path} is not a removal list that this helper wrote. Nothing changed. Tell the member.')
+    return list(dict.fromkeys(jobs))
+
+
+def save_removals(folder, jobs):
+    path = Path(folder) / 'pending_removals.json'
+    cleaned = list(dict.fromkeys(jobs))
+    if not cleaned:
+        path.unlink(missing_ok=True)
+        return []
+    write(path, json.dumps(cleaned, ensure_ascii=False, indent=1) + '\n')
+    return cleaned
+
+
+def queue_removal(folder, job):
+    jobs = load_removals(folder)
+    if job and job not in jobs:
+        jobs = save_removals(folder, jobs + [job])
+    return jobs
+
+
 def save(folder, goal):
     goal['updated'] = now()
     write(Path(folder) / 'goal.json', json.dumps(goal, ensure_ascii=False, indent=1) + '\n')
@@ -155,11 +182,12 @@ def wake(folder, goal):
             'preload_tools': TOOLS}
 
 
-def view(folder, goal):
+def view(folder, goal, remove_jobs=None):
+    jobs = load_removals(folder) if remove_jobs is None else list(remove_jobs)
     return {'folder': str(folder), 'status': goal['status'], 'objective': goal['objective'],
             'done_when': goal['done_when'], 'runs_used': goal['runs_used'], 'runs': goal['runs'],
-            'wait_minutes': goal['wait'], 'next_job': goal.get('job'), 'set': goal['set'],
-            'log': goal['log'][-LOG_SHOWN:]}
+            'wait_minutes': goal['wait'], 'next_job': goal.get('job'), 'remove_jobs': jobs,
+            'set': goal['set'], 'log': goal['log'][-LOG_SHOWN:]}
 
 
 def change(folder, mutate):
@@ -201,6 +229,10 @@ def start(folder, token=None):
         if token is not None:
             # This run's own routine has started, so it is no longer pending.
             goal['wake'], goal['job'] = None, None
+        elif goal.get('job'):
+            # A chat run replaces any pending routine with a fresh wake token below, so keep the old job to remove.
+            queue_removal(folder, goal['job'])
+            goal['job'] = None
         if goal['status'] != 'active':
             return {'stop': f'The goal is {goal["status"]}, so this run does no goal work. Do not schedule a run. '
                             + ('Answer with exactly [SILENT].' if goal['status'] in ('paused', 'complete')
@@ -245,6 +277,8 @@ def record_job(folder, job):
     def keep(goal):
         if goal['status'] != 'active':
             raise ValueError(f'The goal is {goal["status"]}. Nothing changed. Remove job {job} with cronjob_manage.')
+        if goal.get('job') and goal['job'] != job:
+            queue_removal(folder, goal['job'])
         goal['job'] = job
         return {}
     return change(folder, keep)
@@ -254,13 +288,20 @@ def removed(folder, job):
     """The agent removed the job with cronjob_manage, or cronjob_manage says that it does not exist."""
     if type(job) is not str or not JOB.fullmatch(job):
         raise ValueError('Give the job_id that you removed. Nothing changed.')
-
-    def drop(goal):
-        if goal.get('job') != job:
+    folder = own_folder(folder)
+    with locked(folder):
+        goal = load(folder)
+        jobs = load_removals(folder)
+        in_removals = job in jobs
+        in_goal = goal is not None and goal.get('job') == job
+        if not in_removals and not in_goal:
             raise ValueError(f'Job {job} is not the pending run of this goal. Nothing changed.')
-        goal['job'] = None
-        return {}
-    return change(folder, drop)
+        if in_removals:
+            jobs = save_removals(folder, [item for item in jobs if item != job])
+        if in_goal:
+            goal['job'] = None
+            save(folder, goal)
+        return {'folder': str(folder), 'status': 'none', 'remove_jobs': jobs} if goal is None else view(folder, goal, jobs)
 
 
 def log(folder, text):
@@ -272,34 +313,42 @@ def log(folder, text):
     return change(folder, add)
 
 
-def removal(job, then=''):
-    """The step that removes a pending run. The job ID stays in the record until the agent reports it removed."""
-    if not job:
-        return {'remove_job': None, 'next': then or 'No run is pending.'}
-    return {'remove_job': job, 'next': f'Call cronjob_manage with action remove and job_id {job}. When it is removed, '
-                                      f'or cronjob_manage says that it does not exist, run removed with --job {job}.'
-                                      + (f' Then {then[0].lower()}{then[1:]}' if then else '')}
+def removal(jobs, then=''):
+    """The step that removes pending stale runs. Each job ID stays in pending_removals.json until removed."""
+    items = [item for item in (jobs or ()) if item]
+    if not items:
+        return {'remove_job': None, 'remove_jobs': [], 'next': then or 'No run is pending.'}
+    steps = ' '.join(
+        f'Call cronjob_manage with action remove and job_id {job}. When it is removed, '
+        f'or cronjob_manage says that it does not exist, run removed with --job {job}.'
+        for job in items
+    )
+    return {'remove_job': items[0], 'remove_jobs': items,
+            'next': steps + (f' Then {then[0].lower()}{then[1:]}' if then else '')}
 
 
-def ended(goal, status, text=None):
-    """Set an end status. A pending run becomes stale at once; the agent removes its routine."""
+def ended(folder, goal, status, text=None):
+    """Set an end status. A pending run becomes stale at once; keep its job ID until removed."""
     if goal['status'] == 'complete':
         raise ValueError('The goal is already complete. Nothing changed.')
     if text is not None:
         goal['log'] = (goal['log'] + [{'at': now(), 'run': goal['runs_used'], 'text': text}])[-LOG_KEEP:]
+    if goal.get('job'):
+        queue_removal(folder, goal['job'])
+        goal['job'] = None
     goal['wake'], goal['status'] = None, status
-    return removal(goal.get('job'))
+    return removal(load_removals(folder))
 
 
 def finish(folder, status, text):
     if status not in ('complete', 'blocked'):
         raise ValueError('The agent can set only complete or blocked. Nothing changed.')
     text = clean(text, 'The finish text')
-    return change(folder, lambda goal: ended(goal, status, text))
+    return change(folder, lambda goal: ended(folder, goal, status, text))
 
 
 def pause(folder):
-    return change(folder, lambda goal: ended(goal, 'paused', 'Paused by the member.'))
+    return change(folder, lambda goal: ended(folder, goal, 'paused', 'Paused by the member.'))
 
 
 def resume(folder, runs=None):
@@ -312,9 +361,12 @@ def resume(folder, runs=None):
         elif goal['runs_used'] >= goal['runs']:
             raise ValueError('The goal used all its runs. Nothing changed. Ask the member how many more runs to give, '
                              'and give --runs with the new total.')
+        if goal.get('job'):
+            queue_removal(folder, goal['job'])
+            goal['job'] = None
         goal['wake'], goal['status'] = None, 'active'
         goal['log'] = (goal['log'] + [{'at': now(), 'run': goal['runs_used'], 'text': 'Resumed by the member.'}])[-LOG_KEEP:]
-        return removal(goal.get('job'), 'Run start now, in this turn.')
+        return removal(load_removals(folder), 'Run start now, in this turn.')
     return change(folder, again)
 
 
@@ -336,15 +388,18 @@ def clear(folder):
         if goal is None:
             raise ValueError(NO_GOAL.format(folder))
         job = goal.get('job')
+        if job:
+            queue_removal(folder, job)
         # The copy in `done` keeps how a goal ended; only an active goal becomes cleared.
         goal['status'] = 'cleared' if goal['status'] == 'active' else goal['status']
         goal['log'].append({'at': now(), 'run': goal['runs_used'], 'text': 'Cleared by the member.'})
         archive(folder, goal)
         for name in ('goal.json', 'goal.md'):
             (folder / name).unlink(missing_ok=True)
-    # The goal file is gone, so its wake token is too: a pending run of this goal stops as stale.
-    return {'cleared': True, 'remove_job': job,
-            'next': f'Call cronjob_manage with action remove and job_id {job}.' if job else 'No run is pending.'}
+        pending = load_removals(folder)
+    # The goal file is gone, so its wake token is too: a pending run of this goal stops as stale, while
+    # pending_removals.json keeps every unremoved job ID until removed confirms it.
+    return {'cleared': True, **removal(pending)}
 
 
 def show(folder):
@@ -352,10 +407,12 @@ def show(folder):
     path = Path(folder)
     if not path.exists() and not path.is_symlink() and path.parent.resolve() == Path(__file__).resolve().parent \
             and FOLDER.fullmatch(path.name):
-        return {'folder': str(folder), 'status': 'none'}
+        return {'folder': str(folder), 'status': 'none', 'remove_jobs': []}
     folder = own_folder(folder)
-    goal = load(folder)
-    return {'folder': str(folder), 'status': 'none'} if goal is None else view(folder, goal)
+    with locked(folder):
+        goal = load(folder)
+        jobs = load_removals(folder)
+    return {'folder': str(folder), 'status': 'none', 'remove_jobs': jobs} if goal is None else view(folder, goal, jobs)
 
 
 def parser():
