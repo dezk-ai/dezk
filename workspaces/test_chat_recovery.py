@@ -273,7 +273,16 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.host.stop(self.claim)
         self.host.store.stop.assert_not_called()
         self.assertEqual((self.host.released[self.run], self.host.session['idle_since'], self.fenced), (1, idle, False))
-        self.host.turn_threads = {}
+        # ADR 0316: a later attempt's slot is its own run. While its turn runs, the tick does not reconcile
+        # the slot under it, and the turn is not another turn of its own slot (2026-12-20).
+        own, dispatcher = str(uuid4()), Mock()
+        held = Mock(channels=Mock(return_value={'bot': {'kind': 'bot', 'slot': self.claim['slot']}}))
+        self.host.host_turn(self.claim).turn = own
+        for threads, calls in (({own: Mock()}, 0), ({}, 1)):
+            self.host.turn_threads = threads
+            self.host.reconcile_others(Mock(return_value=dispatcher), held)
+            self.assertEqual((dispatcher.reconcile.call_count, self.host.other_turns(self.claim['slot'])), (calls, []))
+        self.host.host_turn(self.claim).turn = None
         self.host.model.quiescent.return_value = True
         with patch('scripts.chat_host.rpc', side_effect=ProviderDenied('lost consumer')), self.assertRaises(ProviderDenied):
             self.host.stop(self.claim)
@@ -459,6 +468,7 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 for each in (self.host.settle_failed_turn, self.host.continue_schedule, self.host.release_wake,
                              dispatcher.reconcile):
                     self.assertEqual(each.call_count, 0 if stopping else 1)
+                self.host.log_turn_wait.assert_called_once()  # each dispatched claim, while admitting or not
                 self.assertEqual(f"INFO:scripts.chat_host:Agent turn left for the next start: slot={self.claim['slot']}"
                                  in logged.output, stopping)
             self.assertIsNone(running.channel)

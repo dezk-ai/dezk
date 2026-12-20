@@ -172,6 +172,9 @@ The reason is that node dispatch keeps a retired run identifier for about one ho
 Node dispatch, the dispatch policies and the request cache label do not change.
 The turn row keeps the message as its identifier.
 Each channel row stores the turn beside its slot, and each queue path that used the slot as the turn reads the stored turn.
+The database check that lets an unbooted turn return its workspace row to the host generation also reads the stored turn (controller migration 0018).
+The host keeps its running turns by turn identifier, and it finds the slot of a later attempt through that attempt's turn.
+Thus the host does not reconcile the slot of an attempt that runs, and it does not count the attempt as a second turn.
 The chat, Stop and Take control still name the turn.
 
 The queue row holds the closed record `resume: {attempt, reason, since}`.
