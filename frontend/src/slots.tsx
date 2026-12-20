@@ -21,7 +21,7 @@ import {Fragment, type ReactElement, type ReactNode} from 'react';
 export type SlotName = 'shell.start' | 'shell.rail' | 'shell.drawer' | 'settings.tab' | 'account.page' | 'account.help' |
   'people.panel' | 'groups.section' | 'security.card' | 'security.section' | 'security.overview' |
   'retention.card' | 'connections.provider' | 'connections.section' | 'catalog.section' | 'approval.card' |
-  'turn.card' | 'turn.source' | 'turn.notice' | 'composer.line' | 'model.badge' | 'status.pill' |
+  'turn.card' | 'turn.source' | 'turn.notice' | 'composer.line' | 'model.badge' | 'model.provider' | 'status.pill' |
   'assistant.starter' | 'assistant.read' | 'page.read' | 'routine.note' | 'alert.kind' | 'role.help' |
   'computer.action' | 'sign-in.option' | 'update.check' | 'text' |
   // S1.9: the company Overview page and the computer pages. The owner (2026-11-28): a small

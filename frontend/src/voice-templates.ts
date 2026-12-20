@@ -178,7 +178,6 @@ export const VOICE_OUTPUT_PROVIDERS: VoiceOutputProvider[] = [
     models: [
       {id: 'gpt-4o-mini-tts', label: 'GPT-4o Mini TTS'},
       {id: 'tts-1', label: 'TTS-1 (fast)'},
-      {id: 'tts-1-hd', label: 'TTS-1 HD (highest quality)'},
     ],
     voices: OPENAI_MINI_TTS_VOICES,
   },

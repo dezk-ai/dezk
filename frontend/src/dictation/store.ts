@@ -20,9 +20,9 @@ export const MIN_SECONDS = 0.4;
 // The recorder types in order of preference; the host takes WebM and MP4.
 export const TYPES = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'];
 // Voice mode: the pause that ends a recording, the wait for speech, and the level that counts as speech (RMS).
-export const PAUSE_MS = 1000, NO_SPEECH_MS = 30000;
-// Send on release: the time to read the words, and to stop the send, before they go.
-export const SEND_DELAY_MS = 1000;
+export const PAUSE_MS = 700, NO_SPEECH_MS = 30000;
+// Send on release: 0 sends immediately once dictation finishes (configurable in Account > Voice).
+export const SEND_DELAY_MS = 0;
 export const SPEECH_LEVEL = 0.02;
 export const NEAR_FIELD_SPEECH_LEVEL = 0.035;
 export const SPEECH_SNR_RATIO = 2.6;

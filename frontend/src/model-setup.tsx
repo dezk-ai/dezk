@@ -5,7 +5,7 @@ import {ModelLogo} from './model-logo';
 import {ModelPicker, type Snapshot as ModelsSnapshot} from './models';
 import {Badge, badgeText, EFFORT_NAMES as effortNames} from './model-pill';
 import {MODEL_PROVIDERS, providerOf} from './model-templates';
-import {slotText} from './slots';
+import {Slot, slotText, useSlot} from './slots';
 import {clearDeferredListenerReady, consumeDeferredEvent, markDeferredListenerReady} from './deferred-events';
 import {loadSetup} from './setup-todos';
 
@@ -85,10 +85,17 @@ function normalizeEndpointUrl(value: string): string {
     return '';
   }
 }
+export type ModelProviderSlotProps = {
+  provider: string;
+  managedAi?: ManagedAiSetup;
+  csrf: string;
+  refreshed: number;
+  openManage: () => void;
+};
 const providerNames:Record<Provider,string>={anthropic:'Anthropic API key',openai:'OpenAI-compatible bearer key','openai-api':'OpenAI API key','aws-bedrock':'AWS Bedrock key'};
 // Menus name the provider, not the wire protocol.
 const providerTypes:Record<Provider,string>={anthropic:'Anthropic (Claude)',openai:'Other service or your own server','openai-api':'OpenAI (GPT)','aws-bedrock':'AWS Bedrock (IAM / Access Key)'};
-function Registration({data,csrf,editing,draft,cancel}: {data: SetupSnapshot; csrf: string; editing?: Endpoint;draft?:SetupSnapshot["draft"];cancel:()=>void}) {
+function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data: SetupSnapshot; csrf: string; editing?: Endpoint;draft?:SetupSnapshot["draft"];initialProviderId?:string;cancel:()=>void}) {
   // GUI sweep: a display name already in use replaces that model, so it asks first.
   const [replacing,setReplacing]=useState('');
   // A confirmation covers one submission of the name it confirmed.
@@ -101,7 +108,8 @@ function Registration({data,csrf,editing,draft,cancel}: {data: SetupSnapshot; cs
   const providerUrl=(id:string,fallback:string)=>data.provider_urls?.[id] || fallback;
   // Owner, 2026-11-12: a provider first, then a popular model, which fills the connection.
   const savedKind=values?.kind || editing?.kind || '', savedUrl=values?.base_url ?? (editing ? apiAddress(editing.kind,editing.base_url) : '');
-  const [providerId,setProviderId]=useState(savedKind ? providerOf(savedKind,savedUrl,data.provider_urls) : providers[0]?.id || 'own');
+  const presetProviderId=initialProviderId && providers.some(item=>item.id===initialProviderId) ? initialProviderId : undefined;
+  const [providerId,setProviderId]=useState(savedKind ? providerOf(savedKind,savedUrl,data.provider_urls) : presetProviderId || providers[0]?.id || 'own');
   const provider=MODEL_PROVIDERS.find(item=>item.id===providerId) || MODEL_PROVIDERS[MODEL_PROVIDERS.length-1];
   const [kind,setKind]=useState(savedKind || provider.kind);
   const [url,setUrl]=useState(savedKind ? savedUrl : providerUrl(provider.id,provider.url));
@@ -210,7 +218,7 @@ function Registration({data,csrf,editing,draft,cancel}: {data: SetupSnapshot; cs
   }
   const server=provider.servers;
   useEffect(()=>{if(!savedKind)chooseModel(provider.models[0]?.id ?? '');else if(!provider.models.length)setDetails(true);},[]);
-  return <section className="model-add"><p className="muted small">{editing ? 'Saving keeps the previous settings in history.' : 'Choose a provider and a model. Adding a model keeps the company default and group choices unchanged.'}</p>
+  return <section className="model-add">{!editing && <p className="muted small">Choose a provider and a model. Adding a model keeps the company default and group choices unchanged.</p>}
     {draft?.error && <p ref={errorRef} tabIndex={-1} role="alert" className="model-choice-warning is-failed">Changes were not saved. {draft.error}</p>}
     <form method="post" action={data.action} id="model-endpoint-form" autoComplete="off" onSubmit={event=>{
       if(!validLimits){event.preventDefault();setDetails(true);return;}
@@ -719,13 +727,26 @@ function TuningPanel({endpoint, report, tested, csrf, applying, onApplyStart}: {
     </form>}
   </div>;
 }
-function EndpointCard({endpoint,data,csrf,onEdit,refreshed,busy=false}: {endpoint:Endpoint;data:SetupSnapshot;csrf:string;onEdit:(id:string)=>void;refreshed:number;busy?:boolean}) {
+function EndpointCard({endpoint,data,csrf,onEdit,editing=false,editSeq=0,editDraft=null,cancelEdit,refreshed,busy=false}: {
+  endpoint:Endpoint; data:SetupSnapshot; csrf:string; onEdit:(id:string)=>void;
+  editing?:boolean; editSeq?:number; editDraft?:SetupSnapshot['draft']|null; cancelEdit:()=>void;
+  refreshed:number; busy?:boolean;
+}) {
   const [removing,setRemoving]=useState(false);
   const [testing,setTesting]=useState<''|'connection'|'model'|'tune'|'apply'>('');
   useEffect(()=>setTesting(''),[refreshed]);
   const provider=keyProvider(endpoint.kind,endpoint.base_url);
   const locked=!!testing||busy;
-  return <article className="model-endpoint" id={`model-endpoint-${endpoint.id}`}><BoxNotice box={'model-box-endpoint-'+endpoint.id}/><p className="model-card-id">{endpoint.model}</p>
+  return <article className="model-endpoint" id={`model-endpoint-${endpoint.id}`}><BoxNotice box={'model-box-endpoint-'+endpoint.id}/>
+    {editing
+      ? <div className="model-edit-inline">
+          <div className="model-edit-head">
+            <p className="muted small">Editing {endpoint.label}. Saving keeps the previous settings in history.</p>
+            <button type="button" className="secondary small-button" onClick={cancelEdit}>Cancel edit</button>
+          </div>
+          <Registration key={`edit-${endpoint.id}-${editSeq}`} data={data} csrf={csrf} editing={endpoint} draft={editDraft} cancel={cancelEdit}/>
+        </div>
+      : <><p className="model-card-id">{endpoint.model}</p>
     <p className="muted small">{endpoint.kind_label}</p>
     <p className="small model-card-limits">Context window: {endpoint.context_tokens.toLocaleString('en-US')} tokens · Maximum response: {endpoint.max_output_tokens.toLocaleString('en-US')} tokens{endpoint.effort ? ` · Effort: ${effortNames[endpoint.effort] ?? endpoint.effort}` : ''}{` · Prompt caching: ${cacheText(endpoint)}`}{endpoint.reads_images && endpoint.kind!=='anthropic' ? ' · Reads images' : ''}{endpoint.round_limit ? ` · Step limit: ${endpoint.round_limit}` : ''}{endpoint.run_seconds ? ` · Run time: ${endpoint.run_seconds} s` : ''}{Object.keys(endpoint.sampling ?? {}).length ? ' · Custom sampling' : ''}{endpoint.strict_tool_rules===false ? ' · Strict tool rules: off' : ''}{endpoint.skill_list==='matches' ? ' · Skill list: names plus matches' : ''}{endpoint.compact_at ? ` · Compact at ${endpoint.compact_at}%` : ''}{endpoint.cache_warmup ? ' · Cache warm-up' : ''}{endpoint.check_ending ? ' · Check before ending' : ''}{endpoint.correction_limit ? ` · Corrections: at most ${endpoint.correction_limit}` : ''}{endpoint.family ? ` · Behaves like ${endpoint.families?.find(([key])=>key===endpoint.family)?.[1] ?? endpoint.family}` : ''}</p>
     <p className="muted small">{endpoint.key && provider ? `Uses company key ${endpoint.key.name ?? providerNames[provider]} · version ${endpoint.key.version} · ${endpoint.key.state}.` : 'No company API key is attached to this model.'}</p>
@@ -778,6 +799,7 @@ function EndpointCard({endpoint,data,csrf,onEdit,refreshed,busy=false}: {endpoin
       <form className="model-card-toggle" method="post" action={endpoint.actions.enable}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>{!endpoint.enabled&&<input type="hidden" name="enabled" value="on"/>}<button className="secondary small" type="submit" disabled={locked}>{endpoint.enabled?'Disable':'Enable'}</button></form>
     </div>
     <p className="muted small">Test model sends “Reply with the single word OK.” after connecting, with up to 1,024 response tokens. Tune settings runs up to 8 short synthetic probes (capped at $1.00) to recommend tool, ending-check, skill-list, effort, and image-support settings without changing anything until you apply them. Checks may use provider credits. Neither verifies full context or response capacity.</p>
+    </>}
   </article>;
 }
 
@@ -1006,14 +1028,35 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
   // find no box, and leave the new model closed with its notice hidden.
   const openAfterRender=useRef('');
   useLayoutEffect(()=>{if(openAfterRender.current){openBox(openAfterRender.current);openAfterRender.current='';}});
-  const [form,setForm]=useState({generation:0,draft:setup?.draft,editing:setup?.endpoints.find(item=>item.id===setup.draft?.values.endpoint)});
-  const edit=(id:string)=>{setForm(value=>({generation:value.generation+1,draft:null,editing:setup?.endpoints.find(item=>item.id===id)}));openBox('model-box-add');};
-  const cancel=()=>{
-    const editing=form.editing;
-    setForm(value=>({generation:value.generation+1,draft:null,editing:undefined}));
-    if(editing)openBox('model-box-endpoint-'+editing.id);
-    else{const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;}
+  const initialEditEndpoint=setup?.draft?.values.endpoint ? setup.endpoints.find(item=>item.id===setup.draft?.values.endpoint) : undefined;
+  const [addState,setAddState]=useState<{seq:number;providerId?:string;draft:SetupSnapshot['draft']|null}>({
+    seq:0,
+    providerId:undefined,
+    draft:initialEditEndpoint ? null : (setup?.draft ?? null),
+  });
+  const [editState,setEditState]=useState<{id:string;seq:number;draft:SetupSnapshot['draft']|null}|null>(
+    initialEditEndpoint ? {id:initialEditEndpoint.id,seq:0,draft:setup?.draft ?? null} : null,
+  );
+  const openAdd=(providerId?:string)=>{
+    setEditState(null);
+    setAddState(value=>({seq:value.seq+1,providerId,draft:null}));
+    openBox('model-box-add');
   };
+  const edit=(id:string)=>{
+    setEditState(value=>({id,seq:(value?.seq??0)+1,draft:null}));
+    openBox('model-box-endpoint-'+id);
+  };
+  const cancelAdd=()=>{
+    setAddState(value=>({seq:value.seq+1,providerId:undefined,draft:null}));
+    const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;
+  };
+  const cancelEdit=()=>{
+    const targetId=editState?.id;
+    setEditState(null);
+    if(targetId)openAfterRender.current='model-box-endpoint-'+targetId;
+  };
+  const scrollToKeys=()=>requestAnimationFrame(()=>document.getElementById('model-keys-section')?.scrollIntoView({block:'start'}));
+  const providerSlotEntries=useSlot('model.provider');
   const applyBootstrapSnapshots=(fresh:{snapshots?:{models?:ModelsSnapshot;model_setup?:SetupSnapshot};shell?:{model_selection_available?:boolean;models_current_label?:string}})=>{
     if(fresh?.snapshots?.models)setModels(fresh.snapshots.models);
     if(fresh?.snapshots?.model_setup)setSetup(fresh.snapshots.model_setup);
@@ -1070,21 +1113,25 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     const actions=new Set([setup.action,setup.managed_ai?.action||'',...Object.values(setup.credential_actions),
       ...setup.endpoints.flatMap(item=>[item.actions.test,item.actions.tune||'',item.actions.apply_tune||'',item.actions.enable,item.actions.remove||''])].filter(Boolean)
       .map(path=>new URL(path,location.href).pathname));
-    if(!actions.has(new URL(target.action,location.href).pathname))return;
+    const targetPath=new URL(target.action,location.href).pathname;
+    if(!actions.has(targetPath))return;
     event.preventDefault();
     sessionStorage.removeItem(REOPEN);
     const box=target.closest('.connector')?.id||'';
     const body=new FormData(target,(event.nativeEvent as SubmitEvent).submitter ?? undefined);
-    const wantsAutoTune=box==='model-box-add'&&!form.editing&&body.get('auto_tune')==='on';
+    const saveActionPath=new URL(setup.action,location.href).pathname;
+    const isEndpointForm=targetPath===saveActionPath;
+    const editingEndpointId=isEndpointForm?String(body.get('endpoint')||'').trim():'';
+    const wantsAutoTune=box==='model-box-add'&&!editingEndpointId&&body.get('auto_tune')==='on';
     if(wantsAutoTune)body.delete('auto_tune');
     target.querySelectorAll<HTMLInputElement>('input[type=password]').forEach(input=>{input.value='';});
     target.dispatchEvent(new Event('platform:clear-secrets'));
-    const before=new Set(setup.endpoints.map(item=>item.id)),beforeKeys=new Set((setup.model_keys||[]).map(item=>item.id)),editing=form.editing;
+    const before=new Set(setup.endpoints.map(item=>item.id)),beforeKeys=new Set((setup.model_keys||[]).map(item=>item.id));
     try{
       // The key form reads its own result from the answer: the session notice could reach another tab first.
-      const register=new URL(target.action,location.href).pathname===new URL(setup.credential_actions.register,location.href).pathname;
+      const register=targetPath===new URL(setup.credential_actions.register,location.href).pathname;
       const managedAiPath=setup.managed_ai?.action ? new URL(setup.managed_ai.action,location.href).pathname : '';
-      const isManagedAi=Boolean(managedAiPath)&&new URL(target.action,location.href).pathname===managedAiPath;
+      const isManagedAi=Boolean(managedAiPath)&&targetPath===managedAiPath;
       const posted=await fetch(target.action,{method:'POST',body,credentials:'same-origin',redirect:'manual',
         ...((register||isManagedAi)?{headers:{Accept:'application/json'}}:{})});
       if(posted.type!=='opaqueredirect'&&!posted.ok)throw new Error(String(posted.status));
@@ -1096,17 +1143,25 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
       if(isManagedAi)void loadSetup();
       const text=String((answer?answer.notice:fresh?.notices?.settings)||'');
       // Only the model form takes a draft: another form's answer (such as a refused key) keeps its own message.
-      if(next?.draft&&box==='model-box-add'){
+      if(next?.draft&&isEndpointForm){
         // The open form shows the error with the values it sent; a typed secret is not kept.
         const restoredDraft=wantsAutoTune?{...next.draft,values:{...next.draft.values,auto_tune:'on'}}:next.draft;
-        setForm(value=>({generation:value.generation+1,draft:restoredDraft,editing:value.editing}));setNotice(null);
+        if(editingEndpointId){
+          setEditState(value=>({id:editingEndpointId,seq:(value?.seq??0)+1,draft:restoredDraft}));
+          setNotice(null);
+          openAfterRender.current='model-box-endpoint-'+editingEndpointId;
+        }else{
+          setAddState(value=>({seq:value.seq+1,providerId:value.providerId,draft:restoredDraft}));
+          setNotice(null);
+          openAfterRender.current='model-box-add';
+        }
       }else{
         const failed=/not saved|refused|failed|could not|couldn't|isn't|not available|nothing was stored|already has that name/i.test(text);
         // Owner, 2026-11-12: a saved model closes the form and opens its own box, which says so.
         // Owner, 2026-11-13: saving an edit makes a new revision with a new ID, so the saved model
         // is the one that was not there before; the form then reset to a new Anthropic model as if the save failed.
-        const saved=box==='model-box-add'&&!failed
-          ?next?.endpoints.find(item=>!before.has(item.id))??next?.endpoints.find(item=>item.id===editing?.id):undefined;
+        const saved=isEndpointForm&&!failed
+          ?next?.endpoints.find(item=>!before.has(item.id))??(editingEndpointId?next?.endpoints.find(item=>item.id===editingEndpointId):undefined):undefined;
         // A key is saved when the answer to this post names it: neither the notice text nor another administrator's
         // new key decides it, so a refusal keeps the form open with its message, and a key named "failed" is saved.
         const savedId=String(answer?.saved_key||'');
@@ -1114,16 +1169,19 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
           ?next?.model_keys?.find(item=>item.id===savedId&&!beforeKeys.has(item.id)):undefined;
         const boxEndpoint=box.startsWith('model-box-endpoint-')
           ?setup.endpoints.find(item=>'model-box-endpoint-'+item.id===box):undefined;
-        const revised=boxEndpoint&&!failed
+        const revised=!isEndpointForm&&boxEndpoint&&!failed
           ?next?.endpoints.find(item=>!before.has(item.id)&&item.registration_label===boxEndpoint.registration_label):undefined;
-        if(box==='model-box-add')setForm(value=>({generation:value.generation+1,draft:null,editing:undefined}));
+        if(isEndpointForm&&!failed){
+          if(editingEndpointId)setEditState(null);
+          else setAddState(value=>({seq:value.seq+1,providerId:undefined,draft:null}));
+        }
         if(savedKey){
           target.reset();
           const details=document.querySelector<HTMLDetailsElement>('#model-key-add-section details');if(details)details.open=false;
         }
         if(saved){
-          const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;
-          const shouldAutoTune=wantsAutoTune&&saved.enabled&&!!saved.actions.tune&&!!next?.tests_offered&&saved.tuning_state?.status!=='unsupported';
+          if(!editingEndpointId){const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;}
+          const shouldAutoTune=!editingEndpointId&&wantsAutoTune&&saved.enabled&&!!saved.actions.tune&&!!next?.tests_offered&&saved.tuning_state?.status!=='unsupported';
           if(shouldAutoTune){
             setAutoTuningId(saved.id);
             setNotice({text:`Model ${saved.label} added. Running automatic tuning probes (up to 8 short prompts)…`,box:'model-box-endpoint-'+saved.id,error:false});
@@ -1138,7 +1196,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
               setAutoTuningId('');
             }
           }else{
-            setNotice({text:`Model ${saved.label} ${editing?'saved':'added'}.`,box:'model-box-endpoint-'+saved.id,error:false});
+            setNotice({text:`Model ${saved.label} ${editingEndpointId?'saved':'added'}.`,box:'model-box-endpoint-'+saved.id,error:false});
             openAfterRender.current='model-box-endpoint-'+saved.id;
           }
         }else if(revised){
@@ -1165,11 +1223,70 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
       setRefreshed(value=>value+1);
     }
   }
+  const providerGroups=(()=>{
+    if(!setup)return [];
+    type Group={id:string;label:string;addProviderId:string;glyph:ReactNode;endpoints:Endpoint[];keys:NamedKey[]};
+    const nonManagedKeys=(setup.model_keys||[]).filter(key=>!(setup.managed_ai?.key_managed&&key.managed)&&key.state==='active');
+    const byId=new Map<string,Group>();
+    const ensure=(id:string,label:string,addProviderId:string,glyph:ReactNode)=>{
+      let group=byId.get(id);
+      if(!group){group={id,label,addProviderId,glyph,endpoints:[],keys:[]};byId.set(id,group);}
+      return group;
+    };
+    const canonicalIds:Record<string,{id:string;label:string;addProviderId:string;glyph:ReactNode}>={
+      'dezk-managed-ai':{id:'dezk-managed-ai',label:'Dezk Managed AI',addProviderId:'dezk-managed-ai',glyph:'D'},
+      anthropic:{id:'anthropic',label:'Anthropic (Claude)',addProviderId:'anthropic',glyph:<ModelLogo kind="anthropic"/>},
+      openai:{id:'openai',label:'OpenAI (GPT)',addProviderId:'openai',glyph:<ModelLogo kind="openai" baseUrl="https://api.openai.com"/>},
+      'bedrock-converse':{id:'aws-bedrock',label:'AWS Bedrock',addProviderId:'bedrock-converse',glyph:'B'},
+      bedrock:{id:'aws-bedrock',label:'AWS Bedrock',addProviderId:'bedrock-converse',glyph:'B'},
+    };
+    if((setup.can_register_keys&&setup.managed_ai)||setup.endpoints.some(ep=>providerOf(ep.kind,apiAddress(ep.kind,ep.base_url),setup.provider_urls)==='dezk-managed-ai'||ep.key?.name==='Dezk Managed AI')){
+      const c=canonicalIds['dezk-managed-ai'];
+      ensure(c.id,c.label,c.addProviderId,c.glyph);
+    }
+    for(const ep of setup.endpoints){
+      const rawPid=(ep.key?.name==='Dezk Managed AI')?'dezk-managed-ai':providerOf(ep.kind,apiAddress(ep.kind,ep.base_url),setup.provider_urls);
+      const canon=canonicalIds[rawPid];
+      if(canon){
+        ensure(canon.id,canon.label,canon.addProviderId,canon.glyph).endpoints.push(ep);
+      }else if(rawPid==='own'){
+        ensure('own','Self-hosted & other servers','own','S').endpoints.push(ep);
+      }else{
+        const tmpl=MODEL_PROVIDERS.find(p=>p.id===rawPid);
+        const label=tmpl?.label||rawPid;
+        const glyph=<ModelLogo kind={ep.kind} model={ep.model} baseUrl={ep.base_url}/>;
+        ensure(rawPid,label,rawPid,hasModelLogoFallback(ep)?glyph:label.charAt(0).toUpperCase()).endpoints.push(ep);
+      }
+    }
+    for(const key of nonManagedKeys){
+      if(key.provider==='anthropic'){const c=canonicalIds.anthropic;ensure(c.id,c.label,c.addProviderId,c.glyph).keys.push(key);}
+      else if(key.provider==='openai-api'){const c=canonicalIds.openai;ensure(c.id,c.label,c.addProviderId,c.glyph).keys.push(key);}
+      else if(key.provider==='aws-bedrock'){const c=canonicalIds['bedrock-converse'];ensure(c.id,c.label,c.addProviderId,c.glyph).keys.push(key);}
+      else ensure('own','Self-hosted & other servers','own','S').keys.push(key);
+    }
+    const order=['dezk-managed-ai','anthropic','openai','aws-bedrock'];
+    return Array.from(byId.values()).sort((a,b)=>{
+      const ia=order.indexOf(a.id),ib=order.indexOf(b.id);
+      if(a.id==='own'&&b.id!=='own')return 1;
+      if(b.id==='own'&&a.id!=='own')return -1;
+      if(ia!==-1&&ib!==-1)return ia-ib;
+      if(ia!==-1)return -1;
+      if(ib!==-1)return 1;
+      return a.label.localeCompare(b.label);
+    });
+  })();
+  function hasModelLogoFallback(ep:Endpoint){
+    return ep.kind==='anthropic'||/deepseek|qwen|gemini|gemma|llama|mistral|mixtral|claude|gpt[-_.]/i.test(ep.model);
+  }
   return <BoxNoticeContext.Provider value={notice}><div className="connector-list model-boxes" onSubmitCapture={remember} onSubmit={event=>void inPlace(event)}>
     {GROUP('Company default')}
     <ConnectorRow id="model-box-default" list={list} name="Company default" glyph="★" label="Company default" status={currentStatus} open={currentStatus.tone!=='ok'}>
       {saved}<ModelPicker key={externalRefresh} snapshot={models} csrf={csrf}/></ConnectorRow>
     {setup&&<>{GROUP('Models')}
+      <div className="model-page-toolbar">
+        <p className="muted small">Connect a provider or add models for your company. Each provider keeps its models and company keys together.</p>
+        <button type="button" className="model-add-primary" onClick={()=>openAdd()}>+ Add a model</button>
+      </div>
       {setup.tests_offered && (untunedEndpoints.length > 0 || untunedFailedEndpoints.length > 0 || bulkProgress || bulkNotice) && <div className="model-bulk-tune" role="region" aria-label="Untuned models">
         {bulkProgress ? <div className="model-bulk-tune-row">
           <p role="status" className="small">Tuning {bulkProgress.index} of {bulkProgress.total}: {bulkProgress.label} (up to 8 short prompts each)…</p>
@@ -1188,14 +1305,62 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         </p>}
         {bulkNotice && !bulkProgress && <p className={bulkNotice.error?'model-choice-warning is-failed':'security-message ok'} role={bulkNotice.error?'alert':'status'}>{bulkNotice.text}</p>}
       </div>}
-      {setup.can_register_keys && setup.managed_ai && <ManagedAiBox managedAi={setup.managed_ai} csrf={csrf} list={list} refreshed={refreshed}/>}
-      <ConnectorRow id="model-box-add" list={list} name={form.editing?`Edit ${form.editing.label}`:'Add a model'} glyph="+" open={setup.task==='add'||!!form.draft}
-        status={{text:form.editing?'Not saved yet':setup.endpoints.length?'Connect a provider or a model server':'No models added yet',tone:'off'}}>
+      <ConnectorRow id="model-box-add" list={list} name="Add a model" glyph="+" open={(setup.task==='add'&&!editState)||!!addState.draft}
+        status={{text:setup.endpoints.length?'Connect a provider or a model server':'No models added yet',tone:'off'}}>
         <BoxNotice box="model-box-add"/>
-        <Registration key={`${form.editing?.id||'new'}-${form.generation}`} data={setup} csrf={csrf} editing={form.editing} draft={form.draft} cancel={cancel}/></ConnectorRow>
-      {setup.endpoints.map(endpoint=><ConnectorRow key={endpoint.id} id={'model-box-endpoint-'+endpoint.id} list={list} name={endpoint.label} label={endpoint.label}
-        glyph={<ModelLogo kind={endpoint.kind} model={endpoint.model} baseUrl={endpoint.base_url}/>} status={endpointStatus(endpoint)} open={reopen==='model-box-endpoint-'+endpoint.id}>
-        <EndpointCard endpoint={endpoint} data={setup} csrf={csrf} onEdit={edit} refreshed={refreshed} busy={!!bulkProgress||autoTuningId===endpoint.id}/></ConnectorRow>)}
+        {!editState
+          ?<Registration key={`new-${addState.seq}-${addState.providerId||''}`} data={setup} csrf={csrf} draft={addState.draft} initialProviderId={addState.providerId} cancel={cancelAdd}/>
+          :<p className="muted small">Finish or cancel the active model edit below to add a new model.</p>}</ConnectorRow>
+      {providerGroups.map(group=>{
+        const isManaged=group.id==='dezk-managed-ai';
+        const enabledCount=group.endpoints.filter(ep=>ep.enabled).length;
+        const groupStatus:Status=isManaged&&setup.managed_ai
+          ?managedAiStatus(setup.managed_ai)
+          :group.endpoints.length>0
+            ?{text:`${enabledCount} enabled · ${group.endpoints.length} ${group.endpoints.length===1?'model':'models'}`,tone:enabledCount>0?'ok':'off'}
+            :{text:`${group.keys.length} ${group.keys.length===1?'key':'keys'} saved · 0 models`,tone:'warn'};
+        const showManagedAdd=!isManaged||!setup.managed_ai?.key_managed;
+        return <section key={group.id} className="model-provider-card" data-provider={group.id} aria-label={group.label}>
+          <header className="model-provider-head">
+            <div className="model-provider-title">
+              <span className="connector-tile" aria-hidden={typeof group.glyph==='string'||undefined}>{group.glyph}</span>
+              <div>
+                <h4>{group.label}</h4>
+                <span className="connector-status" data-tone={groupStatus.tone}><span className="connector-mark" aria-hidden="true"></span>{groupStatus.text}</span>
+              </div>
+            </div>
+            <div className="model-provider-actions">
+              {isManaged&&setup.managed_ai?.portal_tab&&<button type="button" className="secondary small-button"
+                onClick={()=>openManagedAiTab(setup.managed_ai!.portal_tab!)}>{setup.managed_ai.has_key?(setup.managed_ai.portal_tab_label||'Manage'):'Set up Dezk Managed AI'}</button>}
+              {showManagedAdd&&<button type="button" className="secondary small-button" onClick={()=>openAdd(group.addProviderId)}>+ Add model</button>}
+            </div>
+          </header>
+          {isManaged&&setup.can_register_keys&&setup.managed_ai&&<div className="model-provider-meta">
+            {providerSlotEntries.length>0
+              ?<div id="model-box-managed-ai" className="model-provider-slot">
+                  <BoxNotice box="model-box-managed-ai"/>
+                  <Slot name="model.provider" props={{provider:'dezk-managed-ai',managedAi:setup.managed_ai,csrf,refreshed,openManage:()=>openManagedAiTab(setup.managed_ai?.portal_tab||'')}}/>
+                </div>
+              :<ManagedAiBox managedAi={setup.managed_ai} csrf={csrf} list={list} refreshed={refreshed}/>}
+          </div>}
+          {!isManaged&&<div className="model-provider-meta">
+            <div className="model-provider-keys">
+              <span className="muted small">{group.keys.length
+                ?`Company keys: ${group.keys.map(k=>`${k.name} (v${k.version??0})`).join(', ')}`
+                :'No company key saved for this provider yet.'}</span>
+              {setup.can_register_keys&&<button type="button" className="quiet small-button" onClick={scrollToKeys}>Manage keys</button>}
+            </div>
+          </div>}
+          {group.endpoints.length>0&&<div className="model-provider-endpoints">
+            {group.endpoints.map(endpoint=><ConnectorRow key={endpoint.id} id={'model-box-endpoint-'+endpoint.id} list={list} name={endpoint.label} label={endpoint.label}
+              glyph={<ModelLogo kind={endpoint.kind} model={endpoint.model} baseUrl={endpoint.base_url}/>} status={endpointStatus(endpoint)} open={editState?.id===endpoint.id||reopen==='model-box-endpoint-'+endpoint.id}>
+              <EndpointCard endpoint={endpoint} data={setup} csrf={csrf} onEdit={edit}
+                editing={editState?.id===endpoint.id} editSeq={editState?.id===endpoint.id?editState.seq:0}
+                editDraft={editState?.id===endpoint.id?editState.draft:null} cancelEdit={cancelEdit}
+                refreshed={refreshed} busy={!!bulkProgress||autoTuningId===endpoint.id}/></ConnectorRow>)}
+          </div>}
+        </section>;
+      })}
       <div id="model-keys-section" className="connector-list">{GROUP('Company keys')}
         {setup.can_register_keys?<NamedKeys data={setup} csrf={csrf} list={list} reopen={reopen}/>
           :<p className="muted">Saving API keys isn't set up for your company. Ask whoever runs Dezk for your company.</p>}</div></>}
