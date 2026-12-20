@@ -16,7 +16,7 @@ from testing.model_broker_v2_fixture import ModelBrokerV2Fixture
 from . import test_model_input_sources as source_tests
 from .model_ledger_database import ModelLedgerConnectionFactory
 from .model_ledger_source import ModelLedgerSourceGuard
-from .model_ledger_launch import (_attach_namespace,allocate_namespace,failure,open_model_ledger,
+from .model_ledger_launch import (_attach_namespace,allocate_namespace,failure,ledger_run,open_model_ledger,
     MODEL_ATTEMPT_TOKEN_BUDGET,MODEL_ATTEMPT_LIMIT,publish_record)
 from .model_ledger_namespace import namespace_for_run
 from .network_observation_database import _BudgetedConnection
@@ -81,6 +81,12 @@ class ModelLedgerLaunchTests(ModelLedgerPostgreSQLFixture,ModelProfileFixture,Si
         new_selected=self.attach(allocation)
         self.assertEqual(tuple(self.open(new_selected).records.budget()),remaining)
         self.assertTrue(self.source.is_dir())
+        # ADR 0316: a later attempt runs under its own run and opens its turn's namespace, budget included.
+        from .dispatch_queue import attempt_run
+        later=dict(owner=self.owner,run=attempt_run(self.run,2),message=self.run)
+        self.assertEqual((ledger_run(later),ledger_run(dict(later,message=str(uuid4())))),(self.run,later['run']))
+        resumed=open_model_ledger(self.worker,later,dict(profile_fd=self.descriptor(),selection_sha256=new_selected))
+        self.addCleanup(resumed.close);self.assertEqual(tuple(resumed.records.budget()),remaining);resumed.close()
         with self.assertRaisesRegex(ProviderDenied,"PostgreSQL profile required"):open_model_ledger(self.worker,dict(owner=self.owner,run=self.run),None)
         # ADR 0229: an allocation past the longest run deadline is closed
         # by the sweep, and retired once its closure is a day old.

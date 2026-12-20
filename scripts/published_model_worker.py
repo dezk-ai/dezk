@@ -33,7 +33,7 @@ from workspaces.firecracker import durable_json, ProviderDenied
 from scripts.fixture_helpers import HOST_MODEL_GATE
 from workspaces.host_model_gate_launch import protect_host_gate_profile
 from workspaces.async_host_gate import SelectedAsyncHostGate, gate_completion, gate_value
-from workspaces.model_ledger_launch import (open_model_ledger,protect_worker_profile,
+from workspaces.model_ledger_launch import (ledger_run,open_model_ledger,protect_worker_profile,
     MODEL_ATTEMPT_LIMIT)
 from workspaces.model_protocol import MAX_FRAME_BYTES
 from workspaces.node_bot_runtime import configured_model_session
@@ -277,8 +277,9 @@ async def run(config, guest_fd):
         finally:
             if ledger_configuration is not None:
                 os.close(ledger_configuration['profile_fd'])
+        # ADR 0316: a later attempt's stores are its turn's namespace, which names the turn's first run.
         policy_store,observation_store=ledger.open_worker_state(
-            owner=config['binding']['owner'],run=run,capacity=8*attempts)
+            owner=config['binding']['owner'],run=ledger_run(config['binding']),capacity=8*attempts)
         STARTUP.mark('worker_stores_ready')
         scripted_profile = None
         if mode.local_tools:

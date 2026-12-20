@@ -120,11 +120,22 @@ class SelectedModelLedger:
             finally:self.guard.close()
 
 
+def ledger_run(binding):
+    """ADR 0316: the run whose namespace holds the ledger of this binding's turn.
+
+    A later attempt runs under its own run identifier, but it continues its turn from the recorded rounds. Its
+    ledger is the turn's namespace, so the attempts share one allocation, one budget and one record history.
+    Every other run is its own ledger run."""
+    from .dispatch_queue import run_attempt
+    run,message=binding['run'],binding.get('message')
+    return message if type(message) is str and run!=message and run_attempt(message,run)>1 else run
+
+
 def open_model_ledger(root,binding,configuration):
     """Use the trusted selected PostgreSQL backend; no SQLite ledger exists."""
     if configuration is None:
         raise ProviderDenied('Model ledger PostgreSQL profile required; the worker does not start without it.')
-    owner=binding['owner'];run=binding['run']
+    owner=binding['owner'];run=ledger_run(binding)
     with failure():owner_checked(owner);identifier(run)
     source=Path(root)/'runs'/run/'model.db'
     factory=guard=backend=None

@@ -175,6 +175,10 @@ Each channel row stores the turn beside its slot, and each queue path that used 
 The database check that lets an unbooted turn return its workspace row to the host generation also reads the stored turn (controller migration 0018).
 The host keeps its running turns by turn identifier, and it finds the slot of a later attempt through that attempt's turn.
 Thus the host does not reconcile the slot of an attempt that runs, and it does not count the attempt as a second turn.
+The model ledger namespace of a later attempt is the namespace of its turn (`ledger_run` in `workspaces/model_ledger_launch.py`).
+The attempts of a turn thus share one allocation, one budget and one record history, and the next attempt reads the rounds of the earlier attempts.
+The sweep closes a namespace only after the last attempt of its turn can end: `2 * MAX_RUN_SECONDS + RESUME_SECONDS` and one hour.
+If the service stays down past that time, the attempt cannot open the closed namespace, and the turn ends as an interrupted turn.
 The chat, Stop and Take control still name the turn.
 
 The queue row holds the closed record `resume: {attempt, reason, since}`.

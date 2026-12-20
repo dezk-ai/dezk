@@ -13,7 +13,7 @@ from workspaces.alert_selection import sha
 from workspaces.model_allocation_reuse import CheckedRetainedModelAllocation
 from workspaces.errors import ProviderDenied
 from workspaces.model_ledger_database import model_ledger_descriptor_for_service,service_ca_identity
-from workspaces.model_ledger_launch import REFUSAL
+from workspaces.model_ledger_launch import REFUSAL,ledger_run
 from workspaces.model_launch_pair import read_model_launch_pair
 from workspaces.network_observation_selection import absolute_syntax
 
@@ -95,6 +95,8 @@ class ModelLedgerLauncher:
     @contextmanager
     def turn(self,*,root,binding):
         descriptor=None
+        # ADR 0316: a later attempt allocates nothing new; it attaches its turn's namespace.
+        binding={**binding,'run':ledger_run(binding)}
         try:
             try:
                 if os.geteuid()!=0:raise ValueError

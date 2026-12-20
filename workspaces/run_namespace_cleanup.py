@@ -22,10 +22,13 @@ from .operator_records import read_record
 from .errors import ProviderDenied
 from .model_ledger_launch import checked_request
 from .model_protocol import MAX_RUN_SECONDS
+from .dispatch_queue import RESUME_SECONDS
 from .namespace_retirement_contract import NamespaceState
 from .boot_identity import same_binding
 
-CLOSE_AFTER_SECONDS = MAX_RUN_SECONDS + 3600
+# ADR 0316: a later attempt of a turn writes to the turn's namespace. Its last attempt starts at most RESUME_SECONDS
+# after the first run ended, and then runs for at most MAX_RUN_SECONDS.
+CLOSE_AFTER_SECONDS = 2 * MAX_RUN_SECONDS + RESUME_SECONDS + 3600
 SWEEP_INTERVAL_SECONDS = 3600
 PAGE_ROWS = 128
 PAGES_PER_NAMESPACE = 64
