@@ -7025,8 +7025,33 @@ test('Models Manage edits a registered model as a prefilled replacement revision
   await page.getByLabel('Check before ending').selectOption('on');
   await expect(page.getByLabel('Maximum corrections per turn')).toHaveValue('');
   await page.getByLabel('Maximum corrections per turn').fill('3');
+  await page.evaluate(()=>{
+    const raw=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
+    const ep=raw.endpoints[0];
+    raw.endpoints=[{...ep,id:'endpoint-1-v2',model:'qwen3.8-flash-next-v2',revision:3,selected:true}];
+    (window as any).bootstrapReply={
+      shell:{models_current_label:'Team vLLM — qwen3.8-flash-next-v2',model_selection_available:true},
+      snapshots:{
+        models:{
+          selected:'endpoint:endpoint-1-v2',
+          action:'/models/select',
+          choices:[
+            {id:'endpoint:other',label:'Other model — other-1',source:'Registered models',transport:'endpoint',local_model:'',endpoint:'other',warning:'',disabled:false},
+            {id:'endpoint:endpoint-1-v2',label:'Team vLLM — qwen3.8-flash-next-v2',source:'Registered models',transport:'endpoint',local_model:'',endpoint:'endpoint-1-v2',warning:'',disabled:false},
+          ],
+        },
+        model_setup:raw,
+      },
+      notices:{settings:''},
+    };
+  });
   await page.getByRole('button',{name:'Save changes'}).click();
   await expect.poll(()=>page.evaluate(()=>(window as any).submitted)).toEqual({action:'/models/add',body:{csrfmiddlewaretoken:'csrf',endpoint:'endpoint-1',kind:'openai',label:'Team vLLM',base_url:'http://10.0.0.5:8888/v1',model:'qwen3.8-flash-next-v2',model_key:'key-spark',context_tokens:'131072',max_output_tokens:'2048',enabled:'on',reads_images:'off',round_limit:'40',run_seconds:'',sampling_temperature:'0.6',sampling_top_p:'',sampling_top_k:'',sampling_min_p:'',sampling_presence_penalty:'',strict_tool_rules:'off',skill_list:'matches',compact_at:'70',cache_warmup:'on',check_ending:'on',correction_limit:'3'}});
+  await expect(page.locator('#model-box-default .connector-status')).toHaveText('Team vLLM — qwen3.8-flash-next-v2');
+  await page.locator('#model-box-default > details > summary').click();
+  await expect(page.locator('#model-choice')).toHaveValue('endpoint:endpoint-1-v2');
+  await expect(page.locator('#model-selection-form .model-unsaved')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Save company default'})).toBeDisabled();
 });
 
 test('Models restores a failed edit with its entered values and a focused visible error',async({page})=>{

@@ -1014,6 +1014,15 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     if(editing)openBox('model-box-endpoint-'+editing.id);
     else{const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;}
   };
+  const applyBootstrapSnapshots=(fresh:{snapshots?:{models?:ModelsSnapshot;model_setup?:SetupSnapshot};shell?:{model_selection_available?:boolean;models_current_label?:string}})=>{
+    if(fresh?.snapshots?.models)setModels(fresh.snapshots.models);
+    if(fresh?.snapshots?.model_setup)setSetup(fresh.snapshots.model_setup);
+    if(fresh?.shell){
+      const unavailable=fresh.shell.model_selection_available===false;
+      const chosen=Boolean(fresh.snapshots?.models?.selected);
+      setCurrentStatus({text:fresh.shell.models_current_label||'No model selected',tone:unavailable||!chosen?'warn':'ok'});
+    }
+  };
   useEffect(()=>{
     let cancelled=false;
     const follow=()=>requestAnimationFrame(()=>document.getElementById('model-keys-section')?.scrollIntoView({block:'start'}));
@@ -1034,13 +1043,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
       .then(response=>response.ok?response.json():null)
       .then(fresh=>{
         if(cancelled||!fresh?.snapshots)return;
-        if(fresh.snapshots.models)setModels(fresh.snapshots.models);
-        if(fresh.snapshots.model_setup)setSetup(fresh.snapshots.model_setup);
-        if(fresh.shell){
-          const unavailable=fresh.shell.model_selection_available===false;
-          const chosen=Boolean(fresh.snapshots.models?.selected);
-          setCurrentStatus({text:fresh.shell.models_current_label||'No model selected',tone:unavailable||!chosen?'warn':'ok'});
-        }
+        applyBootstrapSnapshots(fresh);
         setExternalRefresh(value=>value+1);
         setRefreshed(value=>value+1);
       })
@@ -1089,8 +1092,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         &&(posted.headers.get('Content-Type')||'').includes('application/json')?await posted.json():null;
       const fresh=await (await fetch('/api/bootstrap',{credentials:'same-origin',headers:{Accept:'application/json'}})).json();
       const next:SetupSnapshot|undefined=fresh?.snapshots?.model_setup;
-      if(fresh?.snapshots?.models)setModels(fresh.snapshots.models);
-      if(next)setSetup(next);
+      applyBootstrapSnapshots(fresh);
       if(isManagedAi)void loadSetup();
       const text=String((answer?answer.notice:fresh?.notices?.settings)||'');
       // Only the model form takes a draft: another form's answer (such as a refused key) keeps its own message.
