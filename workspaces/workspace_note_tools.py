@@ -55,8 +55,8 @@ DATED_START = 80
 
 
 def dated_entries(text, dates, now):
-    """Each entry's start, the date of its last change and the conversation of that change, oldest first.
-    An entry from before the host kept dates is 'unknown' and comes first."""
+    """Each entry's start, the date of its last change and the conversation of that change, oldest first, and
+    the count of newer entries past the list. An entry from before the host kept dates is 'unknown' and comes first."""
     listed = []
     for entry, date in zip(parse_entries(text), dates, strict=True):
         start = entry[:DATED_START] + ('...' if len(entry) > DATED_START else '')
@@ -67,7 +67,8 @@ def dated_entries(text, dates, now):
         listed.append((moment, {'start': start, 'changed': time.strftime('%Y-%m-%d', time.gmtime(moment)),
                                 'days_ago': max(0, int((now - moment) // 86400)),
                                 **({'conversation': conversation} if conversation else {})}))
-    return [item for _, item in sorted(listed, key=lambda pair: pair[0])[:DATED_ENTRIES]]
+    ordered = [item for _, item in sorted(listed, key=lambda pair: pair[0])]
+    return ordered[:DATED_ENTRIES], max(0, len(ordered) - DATED_ENTRIES)
 
 
 def inspect_all(arguments, load, *, own_note=True, dated=None, now=None):
@@ -87,7 +88,10 @@ def inspect_all(arguments, load, *, own_note=True, dated=None, now=None):
         listed = {}
 
     def entries(target):
-        return {'entries': listed[target]} if target in listed else {}
+        if target not in listed:
+            return {}
+        shown, more = listed[target]
+        return {'entries': shown, **({'entries_not_listed': more} if more else {})}
     return json.dumps({
         'success': True, 'source': 'workspace:hermes/memories/MEMORY.md', 'trust': 'untrusted-workspace',
         'scope': 'user-workspace-shared-by-bots',

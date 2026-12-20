@@ -1,7 +1,7 @@
 ---
 name: memory-tidy
 description: "Required when the member asks you to tidy, clean up or check your memory for old, wrong or repeated facts, or to do this each week. Lists your memory entries with their dates, checks old ones against your work log and conversations, joins repeats, and proposes removals that the member confirms. Not for saving a new fact."
-version: 1.0.1
+version: 1.0.2
 author: Dezk
 license: MIT
 metadata:
@@ -32,6 +32,9 @@ In the result, `bot.entries` and `profile.entries` list each entry, oldest first
 - `changed` is the date when the entry was added or last changed, or `unknown` for an entry from before the host kept dates;
 - `days_ago` is the age of that change in days;
 - `conversation` is the conversation in which the change was made.
+
+The list has at most 48 entries. If `entries_not_listed` is there, the note has that many newer entries that are not in the list.
+Find them in the note's `content`, and check them for repeats and conflicts in step 2.
 
 If the result has no `entries`, this computer cannot give dates yet. Use the full notes, and treat each entry as `unknown`.
 
@@ -88,6 +91,7 @@ When the member answers with numbers from your list:
 1. Call `workspace_notes` again, and find each confirmed entry by its start.
 2. If an entry changed since your list, show it again and ask. Do not remove it now.
 3. For each note, remove its confirmed entries in one `memory` call with that `target` (`memory` or `user`) and `operations`, one `remove` for each entry.
+   A call with `operations` cannot remove every entry of a note. To remove the last entries of a note, use one `remove` call for each entry.
 
 Remove only the entries that the member named.
 
