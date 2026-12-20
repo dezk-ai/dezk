@@ -6647,8 +6647,10 @@ test('Models shows one list of boxes, keeps one open, and reopens the box a form
   await expect(summary('model-box-endpoint-endpoint-1')).toContainText('Enabled');
   await expect(summary('model-key-key-spark')).toContainText('OpenAI-compatible · default · version 2');
   await expect(page.locator('.connector details[open]')).toHaveCount(0);
+  await expect(page.locator('#model-box-add')).toHaveCount(0);
   await expect(page.getByLabel('Provider')).not.toBeVisible();
-  await summary('model-box-add').click();
+  await page.getByRole('button',{name:'+ Add a model'}).click();
+  await expect(page.locator('#model-box-add > details')).toHaveAttribute('open','');
   // A provider and a model come first; a template keeps the connection details folded.
   await expect(page.getByLabel('Provider')).toHaveValue('anthropic');
   await expect(page.getByLabel('Model',{exact:true})).toHaveValue('claude-fable-5-2');
@@ -6682,7 +6684,7 @@ test('Models shows one list of boxes, keeps one open, and reopens the box a form
   await expect(page.getByText('Saved company model')).toBeVisible();
   await expect(page.getByLabel('Provider')).not.toBeVisible();
   await expect(page.locator('.connector > details[open]')).toHaveCount(1);
-  await summary('model-box-add').click();
+  await page.getByRole('button',{name:'+ Add a model'}).click();
   await expect(page.getByLabel('Name shown to members')).toHaveValue('Kept draft');
   await summary('model-box-endpoint-endpoint-1').click();
   // A test posts in place; its card stays open with its result.
@@ -6774,12 +6776,12 @@ test('Models registration shows one server type and posts its exact native field
   await page.getByLabel('Context window (tokens)').fill('65536');
   await page.getByLabel('Maximum response (tokens)').fill('1024');
   await page.locator('#model-endpoint-form').getByRole('button',{name:'Add model',exact:true}).click();
-  await expect(page.locator('#model-box-add > details')).not.toHaveAttribute('open','');
+  await expect(page.locator('#model-box-add')).toHaveCount(0);
   await expect(page.locator('#model-box-endpoint-endpoint-2 > details')).toHaveAttribute('open','');
   await expect(page.locator('#model-box-endpoint-endpoint-2').getByRole('status')).toHaveText('Model Lab Qwen added.');
-  // Inline Cancel edit restores the endpoint card without touching Add a model; saving an edit creates a new revision.
+  // Inline Cancel edit restores the endpoint card without showing Add a model; saving an edit creates a new revision.
   await page.locator('#model-box-endpoint-endpoint-2').getByRole('button',{name:'Edit Lab Qwen'}).click();
-  await expect(page.locator('#model-box-add > details > summary')).toContainText('Add a model');
+  await expect(page.locator('#model-box-add')).toHaveCount(0);
   await expect(page.locator('#model-box-endpoint-endpoint-2 .model-edit-head')).toContainText('Editing Lab Qwen');
   await page.locator('#model-box-endpoint-endpoint-2').getByRole('button',{name:'Cancel edit'}).click();
   await expect(page.locator('#model-box-endpoint-endpoint-2 .model-edit-head')).toHaveCount(0);
@@ -6792,7 +6794,7 @@ test('Models registration shows one server type and posts its exact native field
   await page.locator('#model-box-endpoint-endpoint-2').getByRole('button',{name:'Edit Lab Qwen'}).click();
   await page.getByLabel('API address',{exact:true}).fill('http://10.0.0.7:8888/v1');
   await page.locator('#model-endpoint-form').getByRole('button',{name:'Save changes'}).click();
-  await expect(page.locator('#model-box-add > details')).not.toHaveAttribute('open','');
+  await expect(page.locator('#model-box-add')).toHaveCount(0);
   await expect(page.locator('#model-box-endpoint-endpoint-3').getByRole('status')).toHaveText('Model Lab Qwen saved.');
 });
 
@@ -6926,7 +6928,7 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   });
   await page.locator('#model-box-endpoint-endpoint-1 > details > summary').click();
   await page.locator('#model-box-endpoint-endpoint-1').getByRole('button',{name:'Disable'}).click();
-  await page.locator('#model-box-add > details > summary').click();
+  await page.getByRole('button',{name:'+ Add a model'}).click();
   await page.evaluate(()=>{
     (window as any).postReply={outcome:'denied',code:'key-refused',message:'The server refused the selected company key. Choose a valid key or enter a Model ID.'};
   });
@@ -6958,8 +6960,8 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
 test('Models Add has Cancel, and a new display name submits without asking',async({page})=>{
   await modelsFlowShell(page,true,'add');
   await page.locator('#model-endpoint-form').getByRole('button',{name:'Cancel',exact:true}).click();
-  await expect(page.locator('#model-box-add > details')).not.toHaveAttribute('open','');
-  await page.locator('#model-box-add > details > summary').click();
+  await expect(page.locator('#model-box-add')).toHaveCount(0);
+  await page.getByRole('button',{name:'+ Add a model'}).click();
   await page.getByLabel('Provider').selectOption('own');
   await page.getByLabel('Name shown to members').fill('Another model');
   await page.getByLabel('Context window (tokens)').fill('65536');
@@ -7074,7 +7076,7 @@ test('Models Manage separates the company default from other enabled models',asy
     {endpoint:'untuned-1',auto_apply:'1'},
   ]);
   // Add a model has "Tune settings automatically" checked by default and runs tune with auto_apply=1 after save.
-  await page.locator('#model-box-add > details > summary').click();
+  await page.getByRole('button',{name:'+ Add a model'}).click();
   const autoBox=page.locator('#model-endpoint-form input[name="auto_tune"]');
   await expect(autoBox).toBeChecked();
   await page.evaluate(()=>{

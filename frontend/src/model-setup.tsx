@@ -1029,7 +1029,8 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
   const openAfterRender=useRef('');
   useLayoutEffect(()=>{if(openAfterRender.current){openBox(openAfterRender.current);openAfterRender.current='';}});
   const initialEditEndpoint=setup?.draft?.values.endpoint ? setup.endpoints.find(item=>item.id===setup.draft?.values.endpoint) : undefined;
-  const [addState,setAddState]=useState<{seq:number;providerId?:string;draft:SetupSnapshot['draft']|null}>({
+  const [addState,setAddState]=useState<{open:boolean;seq:number;providerId?:string;draft:SetupSnapshot['draft']|null}>({
+    open:Boolean((setup?.task==='add'||setup?.draft)&&!initialEditEndpoint),
     seq:0,
     providerId:undefined,
     draft:initialEditEndpoint ? null : (setup?.draft ?? null),
@@ -1038,17 +1039,21 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     initialEditEndpoint ? {id:initialEditEndpoint.id,seq:0,draft:setup?.draft ?? null} : null,
   );
   const openAdd=(providerId?:string)=>{
-    setEditState(null);
-    setAddState(value=>({seq:value.seq+1,providerId,draft:null}));
-    openBox('model-box-add');
+    if(editState)setEditState(null);
+    if(addState.open&&!providerId&&!addState.providerId&&!editState){
+      openBox('model-box-add');
+      return;
+    }
+    openAfterRender.current='model-box-add';
+    setAddState(value=>({open:true,seq:value.seq+1,providerId,draft:null}));
   };
   const edit=(id:string)=>{
+    setAddState(value=>value.open?{...value,open:false,draft:null}:value);
     setEditState(value=>({id,seq:(value?.seq??0)+1,draft:null}));
     openBox('model-box-endpoint-'+id);
   };
   const cancelAdd=()=>{
-    setAddState(value=>({seq:value.seq+1,providerId:undefined,draft:null}));
-    const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;
+    setAddState(value=>({open:false,seq:value.seq+1,providerId:undefined,draft:null}));
   };
   const cancelEdit=()=>{
     const targetId=editState?.id;
@@ -1151,7 +1156,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
           setNotice(null);
           openAfterRender.current='model-box-endpoint-'+editingEndpointId;
         }else{
-          setAddState(value=>({seq:value.seq+1,providerId:value.providerId,draft:restoredDraft}));
+          setAddState(value=>({open:true,seq:value.seq+1,providerId:value.providerId,draft:restoredDraft}));
           setNotice(null);
           openAfterRender.current='model-box-add';
         }
@@ -1173,14 +1178,13 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
           ?next?.endpoints.find(item=>!before.has(item.id)&&item.registration_label===boxEndpoint.registration_label):undefined;
         if(isEndpointForm&&!failed){
           if(editingEndpointId)setEditState(null);
-          else setAddState(value=>({seq:value.seq+1,providerId:undefined,draft:null}));
+          else setAddState(value=>({open:!saved,seq:value.seq+1,providerId:undefined,draft:null}));
         }
         if(savedKey){
           target.reset();
           const details=document.querySelector<HTMLDetailsElement>('#model-key-add-section details');if(details)details.open=false;
         }
         if(saved){
-          if(!editingEndpointId){const details=document.querySelector<HTMLDetailsElement>('#model-box-add details');if(details)details.open=false;}
           const shouldAutoTune=!editingEndpointId&&wantsAutoTune&&saved.enabled&&!!saved.actions.tune&&!!next?.tests_offered&&saved.tuning_state?.status!=='unsupported';
           if(shouldAutoTune){
             setAutoTuningId(saved.id);
@@ -1285,7 +1289,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     {setup&&<>{GROUP('Models')}
       <div className="model-page-toolbar">
         <p className="muted small">Connect a provider or add models for your company. Each provider keeps its models and company keys together.</p>
-        <button type="button" className="model-add-primary" onClick={()=>openAdd()}>+ Add a model</button>
+        <button type="button" className="model-add-primary" aria-expanded={addState.open} onClick={()=>openAdd()}>+ Add a model</button>
       </div>
       {setup.tests_offered && (untunedEndpoints.length > 0 || untunedFailedEndpoints.length > 0 || bulkProgress || bulkNotice) && <div className="model-bulk-tune" role="region" aria-label="Untuned models">
         {bulkProgress ? <div className="model-bulk-tune-row">
@@ -1305,12 +1309,11 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         </p>}
         {bulkNotice && !bulkProgress && <p className={bulkNotice.error?'model-choice-warning is-failed':'security-message ok'} role={bulkNotice.error?'alert':'status'}>{bulkNotice.text}</p>}
       </div>}
-      <ConnectorRow id="model-box-add" list={list} name="Add a model" glyph="+" open={(setup.task==='add'&&!editState)||!!addState.draft}
+      {addState.open&&<ConnectorRow id="model-box-add" list={list} name="Add a model" glyph="+" open={!editState}
         status={{text:setup.endpoints.length?'Connect a provider or a model server':'No models added yet',tone:'off'}}>
         <BoxNotice box="model-box-add"/>
-        {!editState
-          ?<Registration key={`new-${addState.seq}-${addState.providerId||''}`} data={setup} csrf={csrf} draft={addState.draft} initialProviderId={addState.providerId} cancel={cancelAdd}/>
-          :<p className="muted small">Finish or cancel the active model edit below to add a new model.</p>}</ConnectorRow>
+        <Registration key={`new-${addState.seq}-${addState.providerId||''}`} data={setup} csrf={csrf} draft={addState.draft} initialProviderId={addState.providerId} cancel={cancelAdd}/>
+      </ConnectorRow>}
       {providerGroups.map(group=>{
         const isManaged=group.id==='dezk-managed-ai';
         const enabledCount=group.endpoints.filter(ep=>ep.enabled).length;

@@ -177,21 +177,18 @@ function installReadHooks(ctx: ChatContext): void {
   window.platformSpeechRead = async (values, signal) => {
     if (state.stopped) throw new Error('Listen is unavailable. Reload this page.');
     if (!state.token) await ctx.transport.authorize();
-    const send = () => {
-      const pageToken = pageCsrf();
-      return fetch('/chat/speech', {
-        method: 'POST',
-        credentials: 'same-origin',
-        signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRFToken': state.token,
-          ...(pageToken ? {'X-Page-CSRFToken': pageToken} : {}),
-          'X-Client-Version': clientVersion,
-        },
-        body: JSON.stringify(values),
-      });
-    };
+    const send = () => fetch('/chat/speech', {
+      method: 'POST',
+      credentials: 'same-origin',
+      signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': state.token,
+        'X-Page-CSRFToken': pageCsrf(),
+        'X-Client-Version': clientVersion,
+      },
+      body: JSON.stringify(values),
+    });
     let response = await send();
     const contentType = response.headers.get('Content-Type') || '';
     if (response.status === 403 && response.headers.get('X-CSRF-Failure') !== '1'
