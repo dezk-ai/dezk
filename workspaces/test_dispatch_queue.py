@@ -270,6 +270,23 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.unbooted[turn] = fenced_generation
         self.queue.retire(self.owner, turn)
         self.assertEqual(self.queue.workspace(self.owner)['generation'], fenced_generation)
+        # ADR 0316: a resumed turn's later attempt holds a slot of its own run. Its unbooted receipt returns the
+        # row to the host's generation too, and the turn goes back to the queue (2026-12-20: the database
+        # read the turn by the slot, refused, and the slot stayed held).
+        resumed = self.enqueue()
+        first = self.queue.acquire(self.owner, 'bot')
+        self.retired.add(first['slot'])
+        self.assertTrue(self.queue.retire(self.owner, resumed, resume=('host-restart', 1_800_000_000.0)))
+        later = self.queue.acquire(self.owner, 'bot')
+        self.assertNotEqual(later['slot'], resumed)
+        self.generation = deferred
+        self.queue.prepare(later, lambda current: deferred, previous_fenced=lambda proof: True)
+        self.generation = fenced_generation
+        self.unbooted[later['slot']] = fenced_generation
+        self.queue.retire(self.owner, later['slot'], requeue=True)
+        self.assertEqual(self.queue.workspace(self.owner)['generation'], fenced_generation)
+        self.assertEqual(self.turn_row(resumed)['state'], 'queued')
+        self.queue.reject_queued(self.owner, resumed, self.context)
         self.enqueue()
         primary = self.queue.acquire(self.owner, 'bot')
         self.assertEqual(primary['generation'], fenced_generation)

@@ -384,7 +384,13 @@ class ChatHost:
         return self.max_agent_turns != 1
 
     def other_turns(self, slot):
-        return [other for other in (self.turn_threads or {}) if other != slot]
+        own = getattr((self.turns or {}).get(slot), 'turn', None) or slot
+        return [other for other in (self.turn_threads or {}) if other != own]
+
+    def running_slots(self):
+        """The slots of the turns that this host runs. ADR 0316: a later attempt's slot is its own run, not its turn."""
+        running = set(self.turn_threads or ())
+        return running | {state.slot for state in (self.turns or {}).values() if state.turn in running}
 
     def parallel_admissible(self, claim):
         """ADR 0300 step 4: whether this turn may run beside the turns of the workspace's held generation.
@@ -431,7 +437,7 @@ class ChatHost:
 
     def reconcile_others(self, broker, queue):
         """Reconcile the held bot slots whose turn this host does not run: after a restart, all of them."""
-        running = set(self.turn_threads or ())
+        running = self.running_slots()
         for channel in queue.channels(self.owner.fields()).values():
             if channel['kind'] != 'bot' or channel['slot'] in running:
                 continue
@@ -2287,13 +2293,14 @@ class ChatHost:
                             return
                         raise
                 phases.mark('dispatched')
-                if self.admitting == turn['id']:
-                    self.admitting = None  # ADR 0300: the next turn may be admitted while this one runs.
                 if claim is not None:
                     self.__dict__.setdefault('dispatched_slots', set()).add(claim['slot'])
                     # ADR 0316: while the slot is held, the turn it serves is read once for this turn's host state.
+                    # The tick waits for it: until then, a later attempt's slot does not show as running.
                     with closing(self.queue()) as queue:
                         self.host_turn(claim).turn = queue.slot_turn(claim['owner'], claim['slot'])
+                if self.admitting == turn['id']:
+                    self.admitting = None  # ADR 0300: the next turn may be admitted while this one runs.
                     self.log_turn_wait(self.served_turn(claim, turn['id']), context)
                 if claim is not None and claim['slot'] in self.wakes():
                     # ADR 0138: the woken generation stays held as a session for the app.
