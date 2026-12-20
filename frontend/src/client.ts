@@ -35,7 +35,8 @@ if (typeof window !== 'undefined' && typeof window.fetch === 'function' && !wind
     const token = await freshCsrf(send);
     if (!token) return response;
     const headers = new Headers(init?.headers);
-    if (headers.has('X-CSRFToken')) headers.set('X-CSRFToken', token);
+    if (headers.has('X-Page-CSRFToken')) headers.set('X-Page-CSRFToken', token);
+    else if (headers.has('X-CSRFToken')) headers.set('X-CSRFToken', token);
     const body = init?.body;
     if ((body instanceof FormData || body instanceof URLSearchParams) && body.has('csrfmiddlewaretoken')) body.set('csrfmiddlewaretoken', token);
     return send(input, {...init, headers, body});
