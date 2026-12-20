@@ -120,6 +120,7 @@ def snapshot(member, bot):
                         'rates': None if rates is None else {'input': rates['input'], 'output': rates['output']},
                         'tier': tiers.get(models.get(key, ''), ''),
                         'effort': efforts.get(key, 0) > 1})
+    choices.sort(key=lambda item: (item['name'].casefold(), item['label'].casefold(), item['key']))
     # The owner (2026-10-19): the composer line names the model even without a choice.
     # The owner (2026-10-20): it shows the model's display name, not its model id.
     label = names.get(current) or models.get(current) or current
@@ -134,7 +135,8 @@ def snapshot(member, bot):
         'default': effective['key'] or '', 'no_model': '' if current else no_model_text(),
         'choice': picked['choice'], 'choice_dropped': picked['choice_dropped'],
         **_effort(member, bot, current, record=current_record, stored_effort=(saved[1] if saved else '') or '')}
-    return extended('bot_model', payload, {'organization': member.organization, 'payload': payload})
+    return extended('bot_model', payload, {'organization': member.organization, 'payload': payload,
+                                           'records': by_key, 'own_prices': own})
 
 
 def _record(organization, key):

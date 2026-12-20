@@ -3425,6 +3425,9 @@ test('the model picker, Edit bot and the composer line name each model', async (
   await pill.click();
   await expect(picker.getByRole('option', {name: 'Qwen · qwen', exact: true})).toBeVisible();
   await expect(picker.getByRole('option', {name: /Sonnet · claude-sonnet-5 \(default\)/}).locator('.promptbar-model-row-name')).toHaveAttribute('title', / \(default\)$/);
+  await expect(picker.locator('.promptbar-model-row-name')).toHaveText([
+    'Custom · custom-local', 'Haiku · claude-haiku-4-5', 'Qwen · qwen', 'Sonnet · claude-sonnet-5 (default)',
+  ]);
   const promptBodies = picker.locator('.promptbar-model-row-body');
   const promptCount = await promptBodies.count();
   expect(promptCount).toBe(4);
@@ -3438,6 +3441,7 @@ test('the model picker, Edit bot and the composer line name each model', async (
   await field.click();
   const listbox = page.getByRole('listbox', {name: 'Model for this agent'});
   await expect(listbox.getByRole('option', {name: /Haiku/})).toContainText('Haiku');
+  await expect(listbox.locator('.model-select-option-name')).toHaveText(['Custom', 'Haiku', 'Qwen', 'Sonnet']);
   const menuBox = await listbox.boundingBox();
   expect(menuBox!.width).toBeGreaterThanOrEqual(340);
   const options = listbox.getByRole('option');
