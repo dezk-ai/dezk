@@ -102,11 +102,13 @@ class RoomProfileToolsTests(TestCase):
         self.assertEqual(shown['bot']['entries'][0], {'start': 'Prefers short answers.', 'changed': 'unknown'})
         self.assertEqual({key: shown['bot']['entries'][1][key] for key in ('start', 'changed', 'conversation')},
                          {'start': 'Acme pays late.', 'changed': '1970-01-04', 'conversation': 'c1'})
-        self.assertEqual((shown['profile']['entries'], 'entries' in shown['shared']), ([], False))
+        self.assertEqual((shown['profile']['entries'], 'entries' in shown['shared'], 'entries_not_listed' in shown['bot']),
+                         ([], False, False))
         # A long note lists its oldest entries, wherever they are in the note.
         with patch('workspaces.workspace_note_tools.DATED_ENTRIES', 1):
             shown = json.loads(ModelBroker.note_call(member, 'c', 'workspace_notes', {'action': 'inspect_all'}))
-        self.assertEqual(shown['bot']['entries'], [{'start': 'Prefers short answers.', 'changed': 'unknown'}])
+        self.assertEqual((shown['bot']['entries'], shown['bot']['entries_not_listed']),
+                         ([{'start': 'Prefers short answers.', 'changed': 'unknown'}], 1))
         for arguments in ({'target': 'memory', 'action': 'remove', 'old_text': 'Acme'},
                           {'target': 'memory', 'operations': [{'action': 'add', 'content': 'x'},
                                                               {'action': 'remove', 'old_text': 'Acme'}]}):
