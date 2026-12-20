@@ -156,6 +156,38 @@ class DesktopBrowserPackagingTests(TestCase):
             self.assertEqual(os.access(self.root / target, os.X_OK), source != 'guest/desktop/labwc/rc.xml')
         self.assertEqual(b'chrome (/run/workspace/profile)' in (self.root / 'opt/desktop/labwc/rc.xml').read_bytes(),
                          commercial)
+        # #1686: without a live Wayland socket, open-link.sh opens the tab once and exits 0 without invoking focus.
+        open_link = (REPOSITORY / 'guest/desktop/open-link.sh').read_text()
+        self.assertIn('WAYLAND_DISPLAY', open_link)
+        import socket, subprocess, sys
+        with TemporaryDirectory() as sim_dir:
+            sim = Path(sim_dir)
+            calls = sim / 'calls.log'
+            relay_stub = sim / 'relay.py'
+            relay_stub.write_text('import sys\nwith open(sys.argv[1], "a") as f: f.write("relay:" + " ".join(sys.argv[2:]) + "\\n")\n')
+            focus_stub = sim / 'focus.sh'
+            focus_stub.write_text(f'#!/bin/sh\necho "focus:$*" >> "{calls}"\n')
+            focus_stub.chmod(0o755)
+            script = sim / 'open-link.sh'
+            patched = open_link.replace('/usr/bin/python3 /opt/browser-relay.py', f'"{sys.executable}" "{relay_stub}" "{calls}"')
+            patched = patched.replace('/opt/desktop/launch-or-focus.sh', str(focus_stub))
+            script.write_text(patched)
+            script.chmod(0o755)
+            clean_env = {k: v for k, v in os.environ.items() if k not in ('WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR')}
+            r_headless = subprocess.run([str(script), 'https://example.test/a'], env=clean_env)
+            self.assertEqual(r_headless.returncode, 0)
+            self.assertEqual(calls.read_text().splitlines(), ['relay:--open-url https://example.test/a'])
+            sock_path = sim / 'wayland-0'
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.bind(str(sock_path))
+                r_wayland = subprocess.run([str(script), 'https://example.test/b'],
+                                           env={**clean_env, 'XDG_RUNTIME_DIR': str(sim), 'WAYLAND_DISPLAY': 'wayland-0'})
+            self.assertEqual(r_wayland.returncode, 0)
+            self.assertEqual(calls.read_text().splitlines(), [
+                'relay:--open-url https://example.test/a',
+                'relay:--open-url https://example.test/b',
+                'focus:browser',
+            ])
         # In a dezk export, which has no overlay, the refusals below use a patch of one added line.
         enterprise = (overlay_patch(REPOSITORY, COMPONENT) if commercial else
                       f'--- a/{RELAY}\n+++ b/{RELAY}\n@@ -1,1 +1,2 @@\n {community.splitlines(True)[0]}+# added\n')

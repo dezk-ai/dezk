@@ -9,5 +9,8 @@ case "$1" in
  *) exit 3 ;;
 esac
 /usr/bin/python3 /opt/browser-relay.py --open-url "$1" > /dev/null 2>&1 || exit 4
-# The new tab is active in Chrome; raise Chrome above the terminal.
-exec /opt/desktop/launch-or-focus.sh browser > /dev/null 2>&1
+# The new tab is active in Chrome; raise Chrome only when running inside a Wayland desktop session.
+if [ -n "${WAYLAND_DISPLAY:-}" ] && { [ -S "${WAYLAND_DISPLAY}" ] || [ -S "${XDG_RUNTIME_DIR:-/run/user/1000}/${WAYLAND_DISPLAY}" ]; }; then
+ exec /opt/desktop/launch-or-focus.sh browser > /dev/null 2>&1
+fi
+exit 0
