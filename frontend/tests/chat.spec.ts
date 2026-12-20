@@ -6641,7 +6641,7 @@ test('Groups shows effective settings, fits a phone, and clears on sign-out',asy
 test('Models shows one list of boxes, keeps one open, and reopens the box a form posted from',async({page})=>{
   await modelsFlowShell(page);
   const box=(id:string)=>page.locator('#'+id),summary=(id:string)=>box(id).locator('> details > summary');
-  await expect(page.locator('.connector-group')).toHaveText(['Company default','Models','Company keys']);
+  await expect(page.locator('.connector-group')).toHaveText(['Company default','Models']);
   await expect(summary('model-box-default')).toContainText('Deployment default');
   await expect(summary('model-box-endpoint-endpoint-1')).toContainText('Team vLLM');
   await expect(summary('model-box-endpoint-endpoint-1')).toContainText('Enabled');
@@ -7245,13 +7245,14 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
     {id:'key-spark',name:'GPU vLLM',provider:'openai',provider_label:'OpenAI-compatible',default:true,state:'active',version:3,key_id:'spark',workspace:'gpu-lab',registered:'today by Admin',models:['Team vLLM','Qwen small'],stale_models:['Team vLLM','Qwen small']},
     {id:'key-lab',name:'lab vLLM',provider:'openai',provider_label:'OpenAI-compatible',default:false,deletable:true,state:'active',version:4,key_id:'lab',workspace:'lab',registered:'today by Admin',models:[],stale_models:[]}]);
   const keys=page.locator('#model-keys-section');
-  await expect(keys.locator('.connector').first()).toHaveAttribute('id','model-key-add-section');
-  const spark=page.locator('#model-key-key-spark');
+  const ownCard=keys.locator('.model-provider-card[data-provider="own"]');
+  await expect(page.locator('#model-key-add-section')).toHaveCount(0);
+  const spark=ownCard.locator('#model-key-key-spark');
   await expect(spark.locator('details')).toHaveAttribute('open','');
   await expect(spark).toContainText('Team vLLM, Qwen small still use an earlier version and are unavailable.');
   await spark.getByRole('button',{name:'Save these 2 models with the new version'}).click();
   await expect.poll(()=>page.evaluate(()=>(window as any).submitted)).toEqual({action:'/keys/rebind',body:{csrfmiddlewaretoken:'csrf',model_key:'key-spark'}});
-  const lab=page.locator('#model-key-key-lab');
+  const lab=ownCard.locator('#model-key-key-lab');
   await lab.locator('summary').click();
   await expect(lab).toContainText('No models');
   await expect(lab.getByRole('button',{name:/Save .* with the new version/})).toHaveCount(0);
@@ -7276,7 +7277,8 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
   await lab.getByRole('button',{name:'Delete lab vLLM'}).click();
   await lab.getByRole('group',{name:'Confirm deleting lab vLLM'}).getByRole('button',{name:'Delete lab vLLM'}).click();
   expect(await page.evaluate(()=>(window as any).submitted)).toEqual({action:'/keys/delete',body:{csrfmiddlewaretoken:'csrf',model_key:'key-lab'}});
-  await page.locator('#model-key-add-section > details > summary').click();
+  await page.getByRole('button',{name:'+ Add a key'}).click();
+  await expect(page.locator('#model-key-add-section > details')).toHaveAttribute('open','');
   await page.getByLabel('Key type').selectOption('anthropic');
   await keys.getByLabel('Key name',{exact:true}).fill('Anthropic research');
   await keys.getByLabel('Secret',{exact:true}).fill('sk-ant-synthetic');
@@ -7306,12 +7308,16 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
   await keys.getByLabel('Key name',{exact:true}).fill('failed experiments');
   await keys.getByLabel('Secret',{exact:true}).fill('sk-ant-synthetic');
   await page.getByRole('button',{name:'Add key',exact:true}).click();
-  await expect(page.locator('#model-key-key-new')).toBeVisible();
-  await expect(keys.getByLabel('Key name',{exact:true})).toHaveValue('');
-  await expect(keys.getByLabel('Secret',{exact:true})).toHaveValue('');
-  await expect(page.locator('#model-key-add-section > details')).not.toHaveAttribute('open','');
+  await expect(keys.locator('.model-provider-card[data-provider="anthropic"] #model-key-key-new')).toBeVisible();
+  await expect(page.locator('#model-key-add-section')).toHaveCount(0);
+  // Opening "+ Add a key" after an Anthropic add resets the type to OpenAI-compatible and Cancel closes the form cleanly.
+  await page.getByRole('button',{name:'+ Add a key'}).click();
+  await expect(page.locator('#model-key-add-type')).toHaveValue('openai');
+  await expect(page.locator('#model-key-add-secret')).toHaveValue('');
+  await page.locator('#model-key-add-section').getByRole('button',{name:'Cancel',exact:true}).click();
+  await expect(page.locator('#model-key-add-section')).toHaveCount(0);
   // Adding an AWS Bedrock key serializes structured fields to compact JSON and clears secrets on save.
-  await page.locator('#model-key-add-section > details > summary').click();
+  await page.getByRole('button',{name:'+ Add a key'}).click();
   await page.getByLabel('Key type').selectOption('aws-bedrock');
   await keys.getByLabel('Key name',{exact:true}).fill('Bedrock team');
   await keys.getByLabel('Access Key ID',{exact:true}).fill('AKIAIOSFODNN7EXAMPLE');
@@ -7330,15 +7336,10 @@ test('Keys lists named keys, rotates one, saves its stale models and adds anothe
     (window as any).postReply={notice:'AWS Bedrock key AKIA…MPLE saved as Bedrock team, version 1.',saved_key:'key-bedrock-new'};
   });
   await page.getByRole('button',{name:'Add key',exact:true}).click();
-  const bedrockCard=page.locator('#model-key-key-bedrock-new');
+  const bedrockCard=keys.locator('.model-provider-card[data-provider="aws-bedrock"] #model-key-key-bedrock-new');
   await expect(bedrockCard).toBeVisible();
   await expect(bedrockCard.locator('> details')).toHaveAttribute('open','');
-  await expect(page.locator('#model-key-add-section > details')).not.toHaveAttribute('open','');
-  await expect(page.locator('#model-key-add-type')).toHaveValue('openai');
-  await expect(page.locator('#model-key-add-secret')).toHaveValue('');
-  const addKeySection=page.locator('#model-key-add-section');
-  await expect(addKeySection.getByLabel('Secret Access Key',{exact:true})).toHaveCount(0);
-  await expect(addKeySection.getByLabel('Session Token (optional)',{exact:true})).toHaveCount(0);
+  await expect(page.locator('#model-key-add-section')).toHaveCount(0);
   const bedrockKeySubmitted=await page.evaluate(()=>(window as any).submitted);
   expect(bedrockKeySubmitted.action).toBe('/keys/register');
   expect(bedrockKeySubmitted.body.provider).toBe('aws-bedrock');

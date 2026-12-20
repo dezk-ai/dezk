@@ -564,23 +564,26 @@ function KeyChoice({data,provider,required,url,providerLabel,editing,drafted,onC
     {!data.can_register_keys && <p className="muted small">Saving API keys isn't set up for your company. Ask whoever runs Dezk for your company.</p>}
   </section>;
 }
-/** ADR 0199: the company's named keys; each rotates and retires on its own. */
-function NamedKeys({data,csrf,list,reopen}: {data:SetupSnapshot;csrf:string;list:string;reopen:string}) {
+/** ADR 0199: form to register a new named company key (inline inside a provider card or from the toolbar). */
+function AddKeyRow({data,csrf,list,initialProvider='openai',open=false,cancel}: {data:SetupSnapshot;csrf:string;list:string;initialProvider?:Provider;open?:boolean;cancel?:()=>void}) {
   const keys=(data.model_keys||[]).filter(key=>!(data.managed_ai?.key_managed && key.managed));
-  const [addProvider,setAddProvider]=useState<Provider>('openai');
-  return <><ConnectorRow id="model-key-add-section" list={list} name="Add a key" glyph="+" status={{text:keys.length?'Keep one key for each server or provider account':'No company keys yet',tone:'off'}}>
+  const [addProvider,setAddProvider]=useState<Provider>(initialProvider);
+  useEffect(()=>{setAddProvider(initialProvider);},[initialProvider]);
+  return <ConnectorRow id="model-key-add-section" list={list} name="Add a key" glyph="+" open={open} status={{text:keys.length?'Keep one key for each server or provider account':'No company keys yet',tone:'off'}}>
       <BoxNotice box="model-key-add-section"/>
       <p className="muted small">Each model uses one of these keys. A company can keep several keys of each type, for example one for each private server or provider account. Rotating or retiring a key changes only the models that use it. The default key of a type is preselected for new models and serves platform routes that have no model key. Secrets are never displayed or stored in browser state.</p>
-      <form method="post" action={data.credential_actions.register} id="model-key-add-form" autoComplete="off" onReset={()=>setAddProvider('openai')}>
+      <form method="post" action={data.credential_actions.register} id="model-key-add-form" autoComplete="off" onReset={()=>setAddProvider(initialProvider)}>
         <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
         <label htmlFor="model-key-add-type">Key type</label><select id="model-key-add-type" name="provider" value={addProvider} onChange={event=>setAddProvider(event.target.value as Provider)}>
           {(['anthropic','openai-api','openai','aws-bedrock'] as Provider[]).map(provider=><option key={provider} value={provider}>{providerTypes[provider]}</option>)}</select>
         <label htmlFor="model-key-add-name">Key name</label><input id="model-key-add-name" name="name" required maxLength={64} placeholder={addProvider==='aws-bedrock' ? 'Bedrock production' : 'Team vLLM'}/>
         {addProvider==='aws-bedrock' ? <BedrockCredentialFields fieldName="api_key" idPrefix="model-key-add" resetKey={addProvider}/>
           : <><label htmlFor="model-key-add-secret">Secret</label><input id="model-key-add-secret" name="api_key" type="password" required maxLength={4096} autoComplete="new-password" spellCheck={false}/></>}
-        <button type="submit">Add key</button>
-      </form></ConnectorRow>
-    {keys.map(key=><NamedKeyRow key={key.id} named={key} data={data} csrf={csrf} list={list} reopen={reopen}/>)}</>;
+        <div className="model-card-actions">
+          <button type="submit">Add key</button>
+          {cancel&&<button type="button" className="secondary" onClick={cancel}>Cancel</button>}
+        </div>
+      </form></ConnectorRow>;
 }
 const keyStatus=(named:NamedKey):Status=>{
   const facts=[named.provider_label,...named.default?['default']:[],named.state==='active'?`version ${named.version}`:'retired'].join(' · ');
@@ -1038,6 +1041,12 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
   const [editState,setEditState]=useState<{id:string;seq:number;draft:SetupSnapshot['draft']|null}|null>(
     initialEditEndpoint ? {id:initialEditEndpoint.id,seq:0,draft:setup?.draft ?? null} : null,
   );
+  const [keyAddState,setKeyAddState]=useState<{open:boolean;seq:number;groupId:string;provider:Provider}>({
+    open:false,
+    seq:0,
+    groupId:'',
+    provider:'openai',
+  });
   const openAdd=(providerId?:string)=>{
     if(editState)setEditState(null);
     if(addState.open&&!providerId&&!addState.providerId&&!editState){
@@ -1047,6 +1056,14 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     openAfterRender.current='model-box-add';
     setAddState(value=>({open:true,seq:value.seq+1,providerId,draft:null}));
   };
+  const openAddKey=(groupId='',provider:Provider='openai')=>{
+    if(keyAddState.open&&keyAddState.groupId===groupId&&keyAddState.provider===provider){
+      openBox('model-key-add-section');
+      return;
+    }
+    openAfterRender.current='model-key-add-section';
+    setKeyAddState(value=>({open:true,seq:value.seq+1,groupId,provider}));
+  };
   const edit=(id:string)=>{
     setAddState(value=>value.open?{...value,open:false,draft:null}:value);
     setEditState(value=>({id,seq:(value?.seq??0)+1,draft:null}));
@@ -1055,12 +1072,14 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
   const cancelAdd=()=>{
     setAddState(value=>({open:false,seq:value.seq+1,providerId:undefined,draft:null}));
   };
+  const cancelAddKey=()=>{
+    setKeyAddState(value=>({open:false,seq:value.seq+1,groupId:'',provider:'openai'}));
+  };
   const cancelEdit=()=>{
     const targetId=editState?.id;
     setEditState(null);
     if(targetId)openAfterRender.current='model-box-endpoint-'+targetId;
   };
-  const scrollToKeys=()=>requestAnimationFrame(()=>document.getElementById('model-keys-section')?.scrollIntoView({block:'start'}));
   const providerSlotEntries=useSlot('model.provider');
   const applyBootstrapSnapshots=(fresh:{snapshots?:{models?:ModelsSnapshot;model_setup?:SetupSnapshot};shell?:{model_selection_available?:boolean;models_current_label?:string}})=>{
     if(fresh?.snapshots?.models)setModels(fresh.snapshots.models);
@@ -1182,7 +1201,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         }
         if(savedKey){
           target.reset();
-          const details=document.querySelector<HTMLDetailsElement>('#model-key-add-section details');if(details)details.open=false;
+          setKeyAddState(value=>({open:false,seq:value.seq+1,groupId:'',provider:'openai'}));
         }
         if(saved){
           const shouldAutoTune=!editingEndpointId&&wantsAutoTune&&saved.enabled&&!!saved.actions.tune&&!!next?.tests_offered&&saved.tuning_state?.status!=='unsupported';
@@ -1229,44 +1248,58 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
   }
   const providerGroups=(()=>{
     if(!setup)return [];
-    type Group={id:string;label:string;addProviderId:string;glyph:ReactNode;endpoints:Endpoint[];keys:NamedKey[]};
-    const nonManagedKeys=(setup.model_keys||[]).filter(key=>!(setup.managed_ai?.key_managed&&key.managed)&&key.state==='active');
+    type Group={id:string;label:string;addProviderId:string;keyProviderType:Provider;glyph:ReactNode;endpoints:Endpoint[];keys:NamedKey[]};
+    const nonManagedKeys=(setup.model_keys||[]).filter(key=>!(setup.managed_ai?.key_managed&&key.managed));
     const byId=new Map<string,Group>();
-    const ensure=(id:string,label:string,addProviderId:string,glyph:ReactNode)=>{
+    const ensure=(id:string,label:string,addProviderId:string,keyProviderType:Provider,glyph:ReactNode)=>{
       let group=byId.get(id);
-      if(!group){group={id,label,addProviderId,glyph,endpoints:[],keys:[]};byId.set(id,group);}
+      if(!group){group={id,label,addProviderId,keyProviderType,glyph,endpoints:[],keys:[]};byId.set(id,group);}
       return group;
     };
-    const canonicalIds:Record<string,{id:string;label:string;addProviderId:string;glyph:ReactNode}>={
-      'dezk-managed-ai':{id:'dezk-managed-ai',label:'Dezk Managed AI',addProviderId:'dezk-managed-ai',glyph:'D'},
-      anthropic:{id:'anthropic',label:'Anthropic (Claude)',addProviderId:'anthropic',glyph:<ModelLogo kind="anthropic"/>},
-      openai:{id:'openai',label:'OpenAI (GPT)',addProviderId:'openai',glyph:<ModelLogo kind="openai" baseUrl="https://api.openai.com"/>},
-      'bedrock-converse':{id:'aws-bedrock',label:'AWS Bedrock',addProviderId:'bedrock-converse',glyph:'B'},
-      bedrock:{id:'aws-bedrock',label:'AWS Bedrock',addProviderId:'bedrock-converse',glyph:'B'},
+    const canonicalIds:Record<string,{id:string;label:string;addProviderId:string;keyProviderType:Provider;glyph:ReactNode}>={
+      'dezk-managed-ai':{id:'dezk-managed-ai',label:'Dezk Managed AI',addProviderId:'dezk-managed-ai',keyProviderType:'openai',glyph:'D'},
+      anthropic:{id:'anthropic',label:'Anthropic (Claude)',addProviderId:'anthropic',keyProviderType:'anthropic',glyph:<ModelLogo kind="anthropic"/>},
+      openai:{id:'openai',label:'OpenAI (GPT)',addProviderId:'openai',keyProviderType:'openai-api',glyph:<ModelLogo kind="openai" baseUrl="https://api.openai.com"/>},
+      'bedrock-converse':{id:'aws-bedrock',label:'AWS Bedrock',addProviderId:'bedrock-converse',keyProviderType:'aws-bedrock',glyph:'B'},
+      bedrock:{id:'aws-bedrock',label:'AWS Bedrock',addProviderId:'bedrock-converse',keyProviderType:'aws-bedrock',glyph:'B'},
     };
     if((setup.can_register_keys&&setup.managed_ai)||setup.endpoints.some(ep=>providerOf(ep.kind,apiAddress(ep.kind,ep.base_url),setup.provider_urls)==='dezk-managed-ai'||ep.key?.name==='Dezk Managed AI')){
       const c=canonicalIds['dezk-managed-ai'];
-      ensure(c.id,c.label,c.addProviderId,c.glyph);
+      ensure(c.id,c.label,c.addProviderId,c.keyProviderType,c.glyph);
     }
+    const keyGroupIds=new Map<string,Set<string>>();
     for(const ep of setup.endpoints){
       const rawPid=(ep.key?.name==='Dezk Managed AI')?'dezk-managed-ai':providerOf(ep.kind,apiAddress(ep.kind,ep.base_url),setup.provider_urls);
       const canon=canonicalIds[rawPid];
+      let target:Group;
       if(canon){
-        ensure(canon.id,canon.label,canon.addProviderId,canon.glyph).endpoints.push(ep);
+        target=ensure(canon.id,canon.label,canon.addProviderId,canon.keyProviderType,canon.glyph);
       }else if(rawPid==='own'){
-        ensure('own','Self-hosted & other servers','own','S').endpoints.push(ep);
+        target=ensure('own','Self-hosted & other servers','own','openai','S');
       }else{
         const tmpl=MODEL_PROVIDERS.find(p=>p.id===rawPid);
         const label=tmpl?.label||rawPid;
         const glyph=<ModelLogo kind={ep.kind} model={ep.model} baseUrl={ep.base_url}/>;
-        ensure(rawPid,label,rawPid,hasModelLogoFallback(ep)?glyph:label.charAt(0).toUpperCase()).endpoints.push(ep);
+        target=ensure(rawPid,label,rawPid,'openai',hasModelLogoFallback(ep)?glyph:label.charAt(0).toUpperCase());
+      }
+      target.endpoints.push(ep);
+      if(ep.key?.id&&target.id!=='dezk-managed-ai'){
+        const groups=keyGroupIds.get(ep.key.id)??new Set<string>();
+        groups.add(target.id);
+        keyGroupIds.set(ep.key.id,groups);
       }
     }
     for(const key of nonManagedKeys){
-      if(key.provider==='anthropic'){const c=canonicalIds.anthropic;ensure(c.id,c.label,c.addProviderId,c.glyph).keys.push(key);}
-      else if(key.provider==='openai-api'){const c=canonicalIds.openai;ensure(c.id,c.label,c.addProviderId,c.glyph).keys.push(key);}
-      else if(key.provider==='aws-bedrock'){const c=canonicalIds['bedrock-converse'];ensure(c.id,c.label,c.addProviderId,c.glyph).keys.push(key);}
-      else ensure('own','Self-hosted & other servers','own','S').keys.push(key);
+      if(key.provider==='anthropic'){const c=canonicalIds.anthropic;ensure(c.id,c.label,c.addProviderId,c.keyProviderType,c.glyph).keys.push(key);}
+      else if(key.provider==='openai-api'){const c=canonicalIds.openai;ensure(c.id,c.label,c.addProviderId,c.keyProviderType,c.glyph).keys.push(key);}
+      else if(key.provider==='aws-bedrock'){const c=canonicalIds['bedrock-converse'];ensure(c.id,c.label,c.addProviderId,c.keyProviderType,c.glyph).keys.push(key);}
+      else{
+        const linked=keyGroupIds.get(key.id);
+        const linkedId=linked&&linked.size===1?[...linked][0]:'';
+        const linkedGroup=linkedId?byId.get(linkedId):undefined;
+        if(linkedGroup)linkedGroup.keys.push(key);
+        else ensure('own','Self-hosted & other servers','own','openai','S').keys.push(key);
+      }
     }
     const order=['dezk-managed-ai','anthropic','openai','aws-bedrock'];
     return Array.from(byId.values()).sort((a,b)=>{
@@ -1279,6 +1312,61 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
       return a.label.localeCompare(b.label);
     });
   })();
+  const managedGroups=providerGroups.filter(group=>group.id==='dezk-managed-ai');
+  const otherGroups=providerGroups.filter(group=>group.id!=='dezk-managed-ai');
+  const renderProviderCard=(group:typeof providerGroups[number])=>{
+    const isManaged=group.id==='dezk-managed-ai';
+    const enabledCount=group.endpoints.filter(ep=>ep.enabled).length;
+    const keysPart=group.keys.length?` · ${group.keys.length} ${group.keys.length===1?'key':'keys'}`:'';
+    const groupStatus:Status=isManaged&&setup?.managed_ai
+      ?managedAiStatus(setup.managed_ai)
+      :group.endpoints.length>0
+        ?{text:`${enabledCount} enabled · ${group.endpoints.length} ${group.endpoints.length===1?'model':'models'}${keysPart}`,tone:enabledCount>0?'ok':'off'}
+        :{text:`${group.keys.length} ${group.keys.length===1?'key':'keys'} saved · 0 models`,tone:'warn'};
+    // key_managed hides "+ Add model" only before Dezk Managed AI has a saved key.
+    const showManagedAdd=!isManaged||!setup?.managed_ai?.key_managed||!!setup.managed_ai?.has_key;
+    const showInlineKeyForm=!isManaged&&Boolean(setup?.can_register_keys)&&keyAddState.open&&keyAddState.groupId===group.id;
+    return <section key={group.id} className="model-provider-card" data-provider={group.id} aria-label={group.label}>
+      <header className="model-provider-head">
+        <div className="model-provider-title">
+          <span className="connector-tile" aria-hidden={typeof group.glyph==='string'||undefined}>{group.glyph}</span>
+          <div>
+            <h4>{group.label}</h4>
+            <span className="connector-status" data-tone={groupStatus.tone}><span className="connector-mark" aria-hidden="true"></span>{groupStatus.text}</span>
+          </div>
+        </div>
+        <div className="model-provider-actions">
+          {isManaged&&setup?.managed_ai?.portal_tab&&<button type="button" className="secondary small-button"
+            onClick={()=>openManagedAiTab(setup.managed_ai!.portal_tab!)}>{setup.managed_ai.has_key?(setup.managed_ai.portal_tab_label||'Manage'):'Set up Dezk Managed AI'}</button>}
+          {showManagedAdd&&<button type="button" className="secondary small-button" onClick={()=>openAdd(group.addProviderId)}>+ Add model</button>}
+          {!isManaged&&setup?.can_register_keys&&<button type="button" className="secondary small-button"
+            aria-expanded={showInlineKeyForm} onClick={()=>openAddKey(group.id,group.keyProviderType)}>+ Add key</button>}
+        </div>
+      </header>
+      {isManaged&&setup?.can_register_keys&&setup.managed_ai&&<div className="model-provider-meta">
+        {providerSlotEntries.length>0
+          ?<div id="model-box-managed-ai" className="model-provider-slot">
+              <BoxNotice box="model-box-managed-ai"/>
+              <Slot name="model.provider" props={{provider:'dezk-managed-ai',managedAi:setup.managed_ai,csrf,refreshed,openManage:()=>openManagedAiTab(setup.managed_ai?.portal_tab||'')}}/>
+            </div>
+          :<ManagedAiBox managedAi={setup.managed_ai} csrf={csrf} list={list} refreshed={refreshed}/>}
+      </div>}
+      {group.endpoints.length>0&&<div className="model-provider-endpoints">
+        {group.endpoints.map(endpoint=><ConnectorRow key={endpoint.id} id={'model-box-endpoint-'+endpoint.id} list={list} name={endpoint.label} label={endpoint.label}
+          glyph={<ModelLogo kind={endpoint.kind} model={endpoint.model} baseUrl={endpoint.base_url}/>} status={endpointStatus(endpoint)} open={editState?.id===endpoint.id||reopen==='model-box-endpoint-'+endpoint.id}>
+          <EndpointCard endpoint={endpoint} data={setup!} csrf={csrf} onEdit={edit}
+            editing={editState?.id===endpoint.id} editSeq={editState?.id===endpoint.id?editState.seq:0}
+            editDraft={editState?.id===endpoint.id?editState.draft:null} cancelEdit={cancelEdit}
+            refreshed={refreshed} busy={!!bulkProgress||autoTuningId===endpoint.id}/></ConnectorRow>)}
+      </div>}
+      {!isManaged&&<div className="model-provider-keys-section">
+        {showInlineKeyForm&&<AddKeyRow key={`new-key-${keyAddState.seq}-${keyAddState.provider}`} data={setup!} csrf={csrf} list={list} initialProvider={keyAddState.provider} open cancel={cancelAddKey}/>}
+        {group.keys.length>0&&<><p className="model-provider-subhead">Keys</p>
+          {group.keys.map(key=><NamedKeyRow key={key.id} named={key} data={setup!} csrf={csrf} list={list} reopen={reopen}/>)}</>}
+        {group.keys.length===0&&!showInlineKeyForm&&<p className="muted small model-provider-nokey">{setup?.can_register_keys?'No company key saved for this provider yet.':'Saving API keys isn\'t set up for your company. Ask whoever runs Dezk for your company.'}</p>}
+      </div>}
+    </section>;
+  };
   function hasModelLogoFallback(ep:Endpoint){
     return ep.kind==='anthropic'||/deepseek|qwen|gemini|gemma|llama|mistral|mixtral|claude|gpt[-_.]/i.test(ep.model);
   }
@@ -1289,7 +1377,10 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     {setup&&<>{GROUP('Models')}
       <div className="model-page-toolbar">
         <p className="muted small">Connect a provider or add models for your company. Each provider keeps its models and company keys together.</p>
-        <button type="button" className="model-add-primary" aria-expanded={addState.open} onClick={()=>openAdd()}>+ Add a model</button>
+        <div className="model-page-toolbar-actions">
+          {setup.can_register_keys&&<button type="button" className="secondary small-button" aria-expanded={keyAddState.open&&!keyAddState.groupId} onClick={()=>openAddKey()}>+ Add a key</button>}
+          <button type="button" className="model-add-primary" aria-expanded={addState.open} onClick={()=>openAdd()}>+ Add a model</button>
+        </div>
       </div>
       {setup.tests_offered && (untunedEndpoints.length > 0 || untunedFailedEndpoints.length > 0 || bulkProgress || bulkNotice) && <div className="model-bulk-tune" role="region" aria-label="Untuned models">
         {bulkProgress ? <div className="model-bulk-tune-row">
@@ -1314,60 +1405,12 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         <BoxNotice box="model-box-add"/>
         <Registration key={`new-${addState.seq}-${addState.providerId||''}`} data={setup} csrf={csrf} draft={addState.draft} initialProviderId={addState.providerId} cancel={cancelAdd}/>
       </ConnectorRow>}
-      {providerGroups.map(group=>{
-        const isManaged=group.id==='dezk-managed-ai';
-        const enabledCount=group.endpoints.filter(ep=>ep.enabled).length;
-        const groupStatus:Status=isManaged&&setup.managed_ai
-          ?managedAiStatus(setup.managed_ai)
-          :group.endpoints.length>0
-            ?{text:`${enabledCount} enabled · ${group.endpoints.length} ${group.endpoints.length===1?'model':'models'}`,tone:enabledCount>0?'ok':'off'}
-            :{text:`${group.keys.length} ${group.keys.length===1?'key':'keys'} saved · 0 models`,tone:'warn'};
-        // key_managed hides "+ Add model" only before Dezk Managed AI has a saved key.
-        const showManagedAdd=!isManaged||!setup.managed_ai?.key_managed||!!setup.managed_ai?.has_key;
-        return <section key={group.id} className="model-provider-card" data-provider={group.id} aria-label={group.label}>
-          <header className="model-provider-head">
-            <div className="model-provider-title">
-              <span className="connector-tile" aria-hidden={typeof group.glyph==='string'||undefined}>{group.glyph}</span>
-              <div>
-                <h4>{group.label}</h4>
-                <span className="connector-status" data-tone={groupStatus.tone}><span className="connector-mark" aria-hidden="true"></span>{groupStatus.text}</span>
-              </div>
-            </div>
-            <div className="model-provider-actions">
-              {isManaged&&setup.managed_ai?.portal_tab&&<button type="button" className="secondary small-button"
-                onClick={()=>openManagedAiTab(setup.managed_ai!.portal_tab!)}>{setup.managed_ai.has_key?(setup.managed_ai.portal_tab_label||'Manage'):'Set up Dezk Managed AI'}</button>}
-              {showManagedAdd&&<button type="button" className="secondary small-button" onClick={()=>openAdd(group.addProviderId)}>+ Add model</button>}
-            </div>
-          </header>
-          {isManaged&&setup.can_register_keys&&setup.managed_ai&&<div className="model-provider-meta">
-            {providerSlotEntries.length>0
-              ?<div id="model-box-managed-ai" className="model-provider-slot">
-                  <BoxNotice box="model-box-managed-ai"/>
-                  <Slot name="model.provider" props={{provider:'dezk-managed-ai',managedAi:setup.managed_ai,csrf,refreshed,openManage:()=>openManagedAiTab(setup.managed_ai?.portal_tab||'')}}/>
-                </div>
-              :<ManagedAiBox managedAi={setup.managed_ai} csrf={csrf} list={list} refreshed={refreshed}/>}
-          </div>}
-          {!isManaged&&<div className="model-provider-meta">
-            <div className="model-provider-keys">
-              <span className="muted small">{group.keys.length
-                ?`Company keys: ${group.keys.map(k=>`${k.name} (v${k.version??0})`).join(', ')}`
-                :'No company key saved for this provider yet.'}</span>
-              {setup.can_register_keys&&<button type="button" className="quiet small-button" onClick={scrollToKeys}>Manage keys</button>}
-            </div>
-          </div>}
-          {group.endpoints.length>0&&<div className="model-provider-endpoints">
-            {group.endpoints.map(endpoint=><ConnectorRow key={endpoint.id} id={'model-box-endpoint-'+endpoint.id} list={list} name={endpoint.label} label={endpoint.label}
-              glyph={<ModelLogo kind={endpoint.kind} model={endpoint.model} baseUrl={endpoint.base_url}/>} status={endpointStatus(endpoint)} open={editState?.id===endpoint.id||reopen==='model-box-endpoint-'+endpoint.id}>
-              <EndpointCard endpoint={endpoint} data={setup} csrf={csrf} onEdit={edit}
-                editing={editState?.id===endpoint.id} editSeq={editState?.id===endpoint.id?editState.seq:0}
-                editDraft={editState?.id===endpoint.id?editState.draft:null} cancelEdit={cancelEdit}
-                refreshed={refreshed} busy={!!bulkProgress||autoTuningId===endpoint.id}/></ConnectorRow>)}
-          </div>}
-        </section>;
-      })}
-      <div id="model-keys-section" className="connector-list">{GROUP('Company keys')}
-        {setup.can_register_keys?<NamedKeys data={setup} csrf={csrf} list={list} reopen={reopen}/>
-          :<p className="muted">Saving API keys isn't set up for your company. Ask whoever runs Dezk for your company.</p>}</div></>}
+      {managedGroups.map(renderProviderCard)}
+      <div id="model-keys-section" className="model-provider-groups">
+        {setup.can_register_keys&&keyAddState.open&&!keyAddState.groupId&&<AddKeyRow key={`new-key-${keyAddState.seq}-${keyAddState.provider}`} data={setup} csrf={csrf} list={list} initialProvider={keyAddState.provider} open cancel={cancelAddKey}/>}
+        {otherGroups.map(renderProviderCard)}
+        {!setup.can_register_keys&&otherGroups.length===0&&<p className="muted">Saving API keys isn't set up for your company. Ask whoever runs Dezk for your company.</p>}
+      </div></>}
   </div></BoxNoticeContext.Provider>;
 }
 export function mountModelsPage(container:HTMLElement,page:{models:ModelsSnapshot;setup?:SetupSnapshot;saved:ReactNode;savedStatus:Status},csrf:string){
