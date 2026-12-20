@@ -7602,6 +7602,7 @@ test('React authentication shell keeps native credentials and CSRF out of client
   state = '"username":"","invalid":false,"clearStorage":true';
   await open();
   await expect(page.locator('.auth-last')).toContainText('You last signed in here as alice.');
+  await expect(page.locator('.auth-last')).not.toContainText('On a shared computer');
   await expect(page.getByLabel('Email or username')).toHaveValue('alice');
   await expect(remember).toBeChecked();
   expect(await page.evaluate(() => [Object.keys(localStorage), sessionStorage.getItem('dezk-remember-sign-in')])).toEqual([[], '1']);
