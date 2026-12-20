@@ -193,7 +193,7 @@ class AppContractTests(TestCase):
         self.assertNotIn('access-control-allow-origin', values)
         self.assertNotIn('access-control-allow-credentials', values)
         self.assertEqual(values['content-security-policy'],
-                         ["sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals; "
+                         ["sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads; "
                           "frame-ancestors 'self'"])
         self.assertEqual(values['cache-control'], ['no-store'])
         # The opaque-origin page loads its own stylesheets, scripts and images.
@@ -229,7 +229,7 @@ class AppContractTests(TestCase):
             self.assertTrue(refuses_framing(refusing))
             headers = sandboxed_response_headers(refusing, prefix='/t/a', null_origin=False)
             self.assertEqual([value for name, value in headers if name.lower() == 'content-security-policy'],
-                             ["sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals; "
+                             ["sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads; "
                               "frame-ancestors 'none'"])
             self.assertNotIn('x-frame-options', [name.lower() for name, _ in headers])
         for allowing in ([], [('Content-Security-Policy', 'frame-ancestors *')],

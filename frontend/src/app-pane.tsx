@@ -32,7 +32,7 @@ const REFRESH_MS = 15000;
 export const APP_ASK_EVENT = 'platform:app-ask';
 const ASK_LIMIT = 2000, ASK_EVERY_MS = 1000;
 // The same sandbox the edge forces on every app response, without allow-same-origin.
-export const APP_FRAME_SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals';
+export const APP_FRAME_SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads';
 
 let apps: Apps | null = null;
 let failed = false;

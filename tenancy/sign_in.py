@@ -27,6 +27,7 @@ from django.contrib.auth import logout
 from django.contrib.auth.forms import AuthenticationForm, UsernameField
 from django.contrib.auth.signals import user_logged_in
 from django.contrib.auth.views import redirect_to_login
+from django.db.models import Count
 from django.dispatch import receiver
 from django.http import JsonResponse
 from django.urls import reverse
@@ -78,6 +79,7 @@ def is_sign_in_path(path):
 
 SEEN_WRITE_SECONDS = 30
 USERNAME_FAILURES = 10
+USERNAME_GLOBAL_FAILURES = 100
 # CASA 1.1.1: refused authenticator and recovery codes have their own lower limit in the same window.
 CODE_FAILURES = 5
 ADDRESS_FAILURES = 50
@@ -467,10 +469,18 @@ def client_address(request):
                             request.META.get('HTTP_X_DEZK_CLIENT_ADDRESS', ''), trusted_edge=trusted)
 
 
-def username_throttled(username, now=None):
+def username_throttled(username, now=None, *, address=''):
+    """Whether this (username, address) pair reached ``USERNAME_FAILURES``, or the username
+    reached ``USERNAME_GLOBAL_FAILURES`` across addresses (each address capped at
+    ``USERNAME_FAILURES`` so one address cannot lock out others). An application guard."""
     since = (now or timezone.now()) - FAILURE_WINDOW
-    return SignInFailure.objects.filter(created_at__gte=since, username_digest=username_digest(username)
-                                        ).count() >= USERNAME_FAILURES
+    counts = dict(
+        SignInFailure.objects.filter(created_at__gte=since, username_digest=username_digest(username))
+        .values_list('address').annotate(n=Count('id'))
+    )
+    if counts.get(address, 0) >= USERNAME_FAILURES:
+        return True
+    return sum(min(count, USERNAME_FAILURES) for count in counts.values()) >= USERNAME_GLOBAL_FAILURES
 
 
 def code_throttled(username, now=None):
@@ -524,9 +534,11 @@ class PasswordSignInForm(AuthenticationForm):
         user = resolve(identifier)
         key = user.get_username() if user is not None else identifier
         limited = identifier is not None and address_throttled(address)
-        if limited or (identifier is not None and (username_throttled(identifier) or username_throttled(key))):
+        if limited or (identifier is not None and (
+                username_throttled(identifier, address=address) or username_throttled(key, address=address))):
             auth_metric_outcome(self.request,'rate_limited')
-            # Every refused attempt is recorded, so it keeps its username locked (owner, 2026-11-02).
+            # Every refused attempt is still recorded so the offending address stays throttled, while
+            # per-address counting with a capped global limit prevents single-IP lockout DoS (owner, 2026-12-20).
             record_failure(key, address)
             raise self.get_invalid_login_error()
         try:
