@@ -19,6 +19,11 @@ class PostgreSQLWorkerRecords(PostgreSQLModelLedgerRecords):
         self.owner=dict(owner);self.run=run;self.capacity=capacity
         super().__init__(connect,**kwargs)
 
+    def serves_run(self,run):
+        """ADR 0316: ``run`` is this namespace's run, or a later attempt of its turn, which writes here under its own run."""
+        from .dispatch_queue import run_attempt
+        return run==self.run or type(run) is str and run_attempt(self.run,run)>1
+
     def _verify(self,db,readonly):
         # These stores have their own write scope. Do not take the request
         # ledger's counter lock while a policy or observation operation runs.
@@ -96,7 +101,7 @@ class PostgreSQLPolicyRecords(PostgreSQLWorkerRecords):
     def policy_insert(self,values):
         try:parsed=json.loads(values[1])
         except (ValueError,TypeError):raise ProviderDenied(REFUSAL) from None
-        if parsed.get('owner')!=self.owner or parsed.get('run')!=self.run:raise ProviderDenied(REFUSAL)
+        if parsed.get('owner')!=self.owner or not self.serves_run(parsed.get('run')):raise ProviderDenied(REFUSAL)
         with self._operation(write=True) as db:
             db.execute("INSERT INTO policy_decisions(store,request,policy_input,policy_input_digest,decision,result_digest,state,outcome,recorded_at) VALUES(%s,%s,%s,%s,NULL,NULL,'reserved',NULL,%s)",(self.store,*values))
     def policy_decide(self,values):
@@ -118,7 +123,7 @@ class PostgreSQLObservationRecords(PostgreSQLWorkerRecords):
         with self._operation(write=False) as db:
             return db.execute('SELECT * FROM observation_generations WHERE store=%s AND generation=%s',(self.store,g)).fetchone()
     def insert_generation(self,values):
-        if values[1]!=self.run:raise ProviderDenied(REFUSAL)
+        if not self.serves_run(values[1]):raise ProviderDenied(REFUSAL)
         with self._operation(write=True) as db:
             db.execute('INSERT INTO observation_generations(store,generation,run,booted_at,readiness_budget,fenced,sensor_expected) VALUES(%s,%s,%s,%s,%s,0,%s)',(self.store,*values))
     def fence_generation(self,g):

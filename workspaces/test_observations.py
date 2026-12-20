@@ -206,6 +206,11 @@ class ObservationLedgerTests(ObservationFixture, SimpleTestCase):
             self.worker_records(CurrentWorkerObservationRecords, run=str(uuid4()))
         with self.assertRaises(ProviderDenied):
             self.ledger.admit(9, str(uuid4()))
+        # ADR 0316: a later attempt of this namespace's turn admits its generation under its own run.
+        from .dispatch_queue import attempt_run
+        with self.assertRaises(ProviderDenied):
+            self.ledger.admit(9, attempt_run(str(uuid4()), 2))
+        self.assertEqual(self.ledger.admit(9, attempt_run(self.run, 2)), 9)
 
 
 @skipUnless(POSTGRESQL, 'Requires isolated PostgreSQL.')
