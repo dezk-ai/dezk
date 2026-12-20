@@ -166,6 +166,7 @@ class ThrottleTests(SignInTestCase):
             self.assertEqual(attempt('worker', '198.51.100.30', PASSWORD).status_code, 200)
             self.assertEqual(attempt('worker', '198.51.100.31', PASSWORD).status_code, 302)
         self.client.logout()
+        SignInFailure.objects.all().delete()
         with override_settings(PASSWORD_RECOVERY_TRUSTED_EDGE=True), \
                 patch('tenancy.sign_in.USERNAME_FAILURES', 2), \
                 patch('tenancy.sign_in.USERNAME_GLOBAL_FAILURES', 4):

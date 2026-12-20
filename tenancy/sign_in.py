@@ -469,7 +469,7 @@ def client_address(request):
                             request.META.get('HTTP_X_DEZK_CLIENT_ADDRESS', ''), trusted_edge=trusted)
 
 
-def username_throttled(username, now=None, *, address=''):
+def username_throttled(username, now=None, *, address):
     """Whether this (username, address) pair reached ``USERNAME_FAILURES``, or the username
     reached ``USERNAME_GLOBAL_FAILURES`` across addresses (each address capped at
     ``USERNAME_FAILURES`` so one address cannot lock out others). An application guard."""
