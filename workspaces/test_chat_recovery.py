@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import socket
+import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -452,7 +453,15 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             running.channel, running.turn = Mock(), self.run
             self.host.stopping = False
             if stopping:
-                self.host.stop_serving()
+                # Its model workers end first; another tracked process stays.
+                from published_bot_model_fixture import LiveModelFixture
+                model = LiveModelFixture.__new__(LiveModelFixture)
+                processes = {name: subprocess.Popen(['sleep', '60']) for name in ('model-worker', 'reviewer-x')}
+                self.addCleanup(processes['reviewer-x'].kill)
+                model.experiment = SimpleNamespace(processes=dict(processes))
+                with patch.object(self.host, 'model', model, create=True):
+                    self.host.stop_serving()
+                self.assertEqual((processes['model-worker'].poll(), processes['reviewer-x'].poll()), (-15, None))
             with patch.multiple(self.host, create=True, admitting=None,
                                 dispatch_broker=Mock(return_value=dispatcher), close_dispatcher=Mock(),
                                 dispatcher_holds_session=Mock(return_value=True), turn_admitted=Mock(return_value=True),

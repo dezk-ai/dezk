@@ -1486,6 +1486,22 @@ class LiveModelFixture:
         for path in logs[:-keep]:
             path.unlink(missing_ok=True)
 
+    def stop_workers(self):
+        """ADR 0316: end each model worker before the stopping service stops the computers under its turn.
+
+        A worker that saw its tool call fail would record another round, which can end its ledger turn. Its
+        round in flight stays reserved instead, and the next attempt settles it as unknown. The worker sets no
+        SIGTERM handler, so it records nothing after the signal; its own ``model`` call then removes it."""
+        workers = [process for name, process in list(self.experiment.processes.items())
+                   if name.startswith('model-worker') and isinstance(process, subprocess.Popen)]
+        for process in workers:
+            process.terminate()
+        for process in workers:
+            try:
+                process.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
     def running_workers(self, root, besides=None):
         """The runs of this root whose worker holds its lease now."""
         return [path.stem for path in worker_leases(root)

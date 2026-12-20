@@ -342,8 +342,12 @@ class ChatHost:
 
     def stop_serving(self):
         """ADR 0316: the service is stopping. Its cleanup stops the computers, which ends each running turn
-        with a failure; a turn that this host dispatched then stays admitted, as a stopped process leaves it."""
+        with a failure; a turn that this host dispatched then stays admitted, as a stopped process leaves it.
+        Its model worker ends first, so that it records no round after the failed tool call."""
         self.stopping = True
+        stop_workers = getattr(getattr(self, 'model', None), 'stop_workers', None)
+        if stop_workers is not None:
+            stop_workers()
 
     def left_for_restart(self, claim):
         """ADR 0316: True when a dispatched turn that failed stays admitted because this service is stopping.
