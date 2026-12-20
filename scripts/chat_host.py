@@ -2299,9 +2299,9 @@ class ChatHost:
                     # The tick waits for it: until then, a later attempt's slot does not show as running.
                     with closing(self.queue()) as queue:
                         self.host_turn(claim).turn = queue.slot_turn(claim['owner'], claim['slot'])
+                    self.log_turn_wait(self.served_turn(claim, turn['id']), context)
                 if self.admitting == turn['id']:
                     self.admitting = None  # ADR 0300: the next turn may be admitted while this one runs.
-                    self.log_turn_wait(self.served_turn(claim, turn['id']), context)
                 if claim is not None and claim['slot'] in self.wakes():
                     # ADR 0138: the woken generation stays held as a session for the app.
                     self.host_turn(claim).completed = True
