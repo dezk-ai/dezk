@@ -295,6 +295,7 @@ class ChatHost:
         # ADR 0316: the bot slots that this process dispatched. A held slot that is not here is from a process
         # that a restart ended, so its turn may continue.
         self.dispatched_slots = set()
+        self.stopping = False  # ADR 0316: set by stop_serving.
         self.max_agent_turns = agent_turn_limit(dezk_env.get(MAX_AGENT_TURNS_ENV))
         self.completed = []
         self.failures = []
@@ -338,6 +339,19 @@ class ChatHost:
     def restart_reason(self, slot):
         """ADR 0316: 'host-restart' for a held bot slot that an earlier process dispatched, else None."""
         return None if slot in getattr(self, 'dispatched_slots', ()) else 'host-restart'
+
+    def stop_serving(self):
+        """ADR 0316: the service is stopping. Its cleanup stops the computers, which ends each running turn
+        with a failure; a turn that this host dispatched then stays admitted, as a stopped process leaves it."""
+        self.stopping = True
+
+    def left_for_restart(self, claim):
+        """ADR 0316: True when a dispatched turn that failed stays admitted because this service is stopping.
+        Its end is not recorded and its slot is not reconciled, so the next start resumes it (``restart_reason``)."""
+        if claim is None or not getattr(self, 'stopping', False):
+            return False
+        logging.getLogger(__name__).info('Agent turn left for the next start: slot=%s', claim['slot'])
+        return True
 
     def served_turn(self, claim, fallback):
         """ADR 0316: the turn that this host read for the claim at dispatch, else its slot, else ``fallback``.
@@ -2207,7 +2221,7 @@ class ChatHost:
                 opened.append(self.dispatch_broker())
             return opened[0]
         try:
-            claim = None
+            claim, kept = None, False
             phases = PhaseTimeline()
             phases.mark('admission_started')
             try:
@@ -2310,26 +2324,29 @@ class ChatHost:
                     self.continue_schedule(self.served_turn(claim, turn['id']))
             except Exception as exc:
                 phases.mark('admission_failed')
-                from workspaces.denials import from_exception
-                detail = from_exception(exc)
-                # Release still requires every consumer retirement and model
-                # quiescence; otherwise stop() fences the generation.
-                self.retain_provider_timeout(claim, exc)
-                served = self.served_turn(claim, turn['id'])
-                canceled = self.settle_failed_turn(claim, served, detail, exc, context=context)
-                if canceled is not None:
-                    detail = {'code': canceled}
-                # ADR 0260: a turn that failed before its claim still ends its agent message.
-                self.continue_schedule(served, detail.get('code'),
-                                       **{key: value for key, value in detail.items() if key not in ('code', 'stage')})
-                self.release_wake(turn['id'], lease)
-                if getattr(self, 'room_turn', False):
-                    self.end_room_turn(served, detail.get('code') or type(exc).__name__)
+                kept = self.left_for_restart(claim)
+                if not kept:
+                    from workspaces.denials import from_exception
+                    detail = from_exception(exc)
+                    # Release still requires every consumer retirement and model
+                    # quiescence; otherwise stop() fences the generation.
+                    self.retain_provider_timeout(claim, exc)
+                    served = self.served_turn(claim, turn['id'])
+                    canceled = self.settle_failed_turn(claim, served, detail, exc, context=context)
+                    if canceled is not None:
+                        detail = {'code': canceled}
+                    # ADR 0260: a turn that failed before its claim still ends its agent message.
+                    self.continue_schedule(served, detail.get('code'),
+                                           **{key: value for key, value in detail.items() if key not in ('code', 'stage')})
+                    self.release_wake(turn['id'], lease)
+                    if getattr(self, 'room_turn', False):
+                        self.end_room_turn(served, detail.get('code') or type(exc).__name__)
             finally:
                 phases.persist(Path(self.path).parent / 'turn-timings' / (turn['id'] + '.json'))
                 if claim is not None:
                     try:
-                        broker().reconcile(self.owner.fields(), slot=claim['slot'])
+                        if not kept:
+                            broker().reconcile(self.owner.fields(), slot=claim['slot'])
                     except ProviderDenied:
                         pass  # Keep the slot and retry cleanup on the next tick.
                     left = self.turn_of(claim)

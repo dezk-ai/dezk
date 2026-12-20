@@ -1570,6 +1570,9 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
             thread=thread,
         )
     finally:
+        # ADR 0316: before this cleanup stops a computer under a running turn, so that the turn can resume.
+        for each in list(router.hosts.values()):
+            each.stop_serving()
         stopped.set()
         for close in reversed(connected_closes):
             close()
