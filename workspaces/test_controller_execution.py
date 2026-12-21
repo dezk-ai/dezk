@@ -135,7 +135,7 @@ class CurrentControllerPostgreSQLTests(ServiceDatabaseFixture, TestCase):
         self.assertEqual(self.queue.turn_record(self.owner,turn)['state'],'queued')
         self.policy_replay_checks()
 
-        # Phase 5.3i-2 (#1875): unified node.controller_execution_* detection, RLS isolation, trigger checks, and marker advance.
+        # Phase 5.3i-2: unified node.controller_execution_* detection, RLS isolation, trigger checks, and marker advance.
         import json
         from pathlib import Path
         import tempfile
