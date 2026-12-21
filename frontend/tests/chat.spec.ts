@@ -6936,7 +6936,11 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   });
   await page.getByLabel('Provider').selectOption('dezk-managed-ai');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://managed-ai.example.test/v1');
-  await expect(page.getByLabel('Other service or your own server key')).toHaveValue('key-managed');
+  await expect(page.locator('#model-endpoint-form')).not.toContainText('console.dezk.ai/managed-ai/portal');
+  await expect(page.locator('#model-endpoint-form')).toContainText('Uses your company’s Dezk Managed AI credit balance automatically.');
+  await expect(page.locator('#model-endpoint-key')).toHaveCount(0);
+  await expect(page.locator('#model-endpoint-managed-auth')).toContainText('Dezk Managed AI credit balance. No separate API key is needed.');
+  await expect(page.locator('#model-endpoint-form input[name="model_key"]')).toHaveValue('key-managed');
   await page.getByRole('button',{name:'Load models from server'}).click();
   expect((await page.evaluate(()=>(window as any).submitted)).body.model_key).toBe('key-managed');
   const discoverAlert=page.locator('#model-endpoint-form .model-discover [role="alert"]');
