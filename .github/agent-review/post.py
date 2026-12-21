@@ -93,12 +93,12 @@ def should_enable_auto_merge(pull, repo):
     return HOLD_LABEL not in labels
 
 
-def enable_auto_merge(node_id, token, caller=call):
-    """Enable squash auto-merge for ``node_id`` via GitHub GraphQL."""
+def enable_auto_merge(node_id, head_sha, token, caller=call):
+    """Enable squash auto-merge for ``node_id`` at ``head_sha`` via GitHub GraphQL."""
     response = caller('POST', '/graphql', token, {
-        'query': 'mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, '
-                 'mergeMethod: SQUASH}) { pullRequest { number } } }',
-        'variables': {'id': node_id},
+        'query': 'mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, '
+                 'expectedHeadOid: $head, mergeMethod: SQUASH}) { pullRequest { number } } }',
+        'variables': {'id': node_id, 'head': head_sha},
     })
     if isinstance(response, dict) and response.get('errors'):
         raise ValueError(response['errors'])
@@ -131,7 +131,7 @@ def main():
                      {'message': f'Superseded by the agent review of {head[:12]}.', 'event': 'DISMISS'})
         if should_enable_auto_merge(pull, repo) and pull.get('node_id'):
             try:
-                enable_auto_merge(pull['node_id'], token)
+                enable_auto_merge(pull['node_id'], head, token)
                 print('Enabled auto-merge (squash).')
             except Exception as exc:
                 print(f'Could not enable auto-merge automatically: {exc}')

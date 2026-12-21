@@ -1502,12 +1502,49 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
         self.assertFalse(agent_review_post.should_enable_auto_merge(dict(base_pull, user={'login': 'KrzysztofStaron'}), repo))
         self.assertFalse(agent_review_post.should_enable_auto_merge(dict(base_pull, labels=[{'name': 'agent::hold'}]), repo))
 
+        with TemporaryDirectory() as adr_repo:
+            adr_root = Path(adr_repo)
+            subprocess.run(['git', 'init', '-q'], cwd=adr_root, check=True)
+            git_env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'GIT_AUTHOR_NAME': 't',
+                       'GIT_AUTHOR_EMAIL': 't@e.test', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@e.test'}
+            adr_dir = adr_root / 'docs/adr'
+            adr_dir.mkdir(parents=True)
+            (adr_dir / '0001-a.md').write_text('# One\n\n- Status: Accepted\n\nBody.\n')
+            (adr_dir / '0002-b.md').write_text('# Two\n\n- Status: Accepted\n\nBody.\n')
+            (adr_dir / '0003-c.md').write_text('# Three\n\n- Status: Proposed\n\nBody.\n')
+            subprocess.run(['git', 'add', '.'], cwd=adr_root, env=git_env, check=True)
+            subprocess.run(['git', 'commit', '-q', '-m', 'base'], cwd=adr_root, env=git_env, check=True)
+            base_rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=adr_root, text=True).strip()
+            (adr_dir / '0003-c.md').write_text('# Three\n\n- Status: Proposed\n\nEdited prose.\n')
+            subprocess.run(['git', 'add', '.'], cwd=adr_root, env=git_env, check=True)
+            subprocess.run(['git', 'commit', '-q', '-m', 'prose'], cwd=adr_root, env=git_env, check=True)
+            prose_rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=adr_root, text=True).strip()
+            self.assertEqual(check_adr_gate.adr_reasons(check_adr_gate.git_changes(base_rev, prose_rev, cwd=adr_root)), [])
+            (adr_dir / '0001-a.md').rename(adr_dir / '0001-renamed.md')
+            (adr_dir / '0002-b.md').unlink()
+            (adr_dir / '0003-c.md').write_text('# Three\n\n- Status: Accepted\n\nEdited prose.\n')
+            (adr_dir / '0004-new.md').write_text('# Four\n\n- Status: Proposed\n\nNew.\n')
+            subprocess.run(['git', 'add', '-A'], cwd=adr_root, env=git_env, check=True)
+            subprocess.run(['git', 'commit', '-q', '-m', 'adr changes'], cwd=adr_root, env=git_env, check=True)
+            head_rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=adr_root, text=True).strip()
+            self.assertEqual(
+                sorted(check_adr_gate.adr_reasons(check_adr_gate.git_changes(base_rev, head_rev, cwd=adr_root))),
+                [
+                    'docs/adr/0001-a.md is renamed to docs/adr/0001-renamed.md.',
+                    'docs/adr/0002-b.md is removed.',
+                    'docs/adr/0003-c.md changes its Status line.',
+                    'docs/adr/0004-new.md is a new decision record.',
+                ],
+            )
+
         gql_calls = []
         agent_review_post.enable_auto_merge(
-            'PR_node_1', 'tok',
+            'PR_node_1', head_sha, 'tok',
             caller=lambda m, p, t, payload: gql_calls.append((m, p, t, payload)) or {'data': {'enablePullRequestAutoMerge': {}}},
         )
         self.assertEqual(gql_calls[0][:3], ('POST', '/graphql', 'tok'))
-        self.assertEqual(gql_calls[0][3]['variables'], {'id': 'PR_node_1'})
+        self.assertEqual(gql_calls[0][3]['variables'], {'id': 'PR_node_1', 'head': head_sha})
+        self.assertIn('expectedHeadOid: $head', gql_calls[0][3]['query'])
         with self.assertRaises(ValueError):
-            agent_review_post.enable_auto_merge('PR_node_1', 'tok', caller=lambda *a: {'errors': [{'message': 'blocked'}]})
+            agent_review_post.enable_auto_merge('PR_node_1', head_sha, 'tok',
+                                                caller=lambda *a: {'errors': [{'message': 'blocked'}]})
