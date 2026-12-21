@@ -35,7 +35,7 @@ from .aws_sigv4 import (
     sign_request,
     sts_host_for_bedrock_host,
 )
-from .denials import DiagnosticDenied, NoEffectDiagnosticDenied
+from .denials import DiagnosticDenied, NoEffectDiagnosticDenied, response_retry_after
 from .errors import ProviderDenied
 from .local_model import TEXT_BATCH_SECONDS
 from .model_endpoint import endpoint_checked
@@ -415,6 +415,10 @@ class BedrockStreamDecoder(BaseClaudeStreamDecoder):
                 raise AnthropicResponseDenied('invalid-stream-framing', field='response')
             msg_type = headers.get(':message-type')
             if msg_type in ('exception', 'error'):
+                exc_type = headers.get(':exception-type')
+                if (msg_type == 'exception' and not self.started and not self.sequence
+                        and isinstance(exc_type, str) and exc_type.strip().lower() == 'throttlingexception'):
+                    raise _throttling_denial(429)
                 raise AnthropicResponseDenied('returned-an-error-event', field='response')
             if msg_type != 'event':
                 raise AnthropicResponseDenied('unsupported-stream-event', field='response')
@@ -638,6 +642,24 @@ class BedrockStreamDecoder(BaseClaudeStreamDecoder):
             raise AnthropicResponseDenied('stream-ended-without-a-complete-terminal-frame', field='response')
 
 
+def _throttling_denial(status, retry_after=None):
+    """Closed retryable denial for transient Bedrock throttling (HTTP 429/ThrottlingException or stream frame)."""
+    exc = NoEffectDiagnosticDenied('provider-rate-limit')
+    exc.provider_http_status = status
+    exc.provider_error_category = 'rate-limit'
+    exc.retry_after = retry_after
+    exc.retryable_provider_refusal = True
+    return exc
+
+
+def _is_transient_throttling(status, error_type):
+    """True for transient Bedrock throttling (HTTP 429 or ThrottlingException), never hard service quotas."""
+    etype = (error_type or '').split(':', 1)[0].strip()
+    if etype == 'ServiceQuotaExceededException':
+        return False
+    return status == 429 or etype == 'ThrottlingException'
+
+
 def _classify_http_error(status, error_type, body):
     """Map Bedrock HTTP error status/type/message to a closed denial code without retaining provider text."""
     etype = (error_type or '').split(':', 1)[0].strip()
@@ -805,11 +827,16 @@ class BedrockTransport(BaseClaudeTransport):
                     headers_at = time.monotonic()
                     if response.status != 200:
                         error_body = await _read_bounded_error(response)
+                        retry_after = response_retry_after(response)
                         if 500 <= response.status <= 599:
-                            raise ModelStreamSelectionDenied(response.status, 'provider-error-other')
-                        code = _classify_http_error(
-                            response.status, response.headers.get('x-amzn-errortype'), error_body,
-                        )
+                            raise ModelStreamSelectionDenied(
+                                response.status, 'provider-error-other', retry_after=retry_after,
+                            )
+                        headers = getattr(response, 'headers', None)
+                        error_type = headers.get('x-amzn-errortype') if hasattr(headers, 'get') else None
+                        code = _classify_http_error(response.status, error_type, error_body)
+                        if _is_transient_throttling(response.status, error_type):
+                            raise _throttling_denial(response.status, retry_after=retry_after)
                         raise NoEffectDiagnosticDenied(code)
                     content_type = response.content_type or ''
                     if not content_type.startswith('application/vnd.amazon.eventstream'):

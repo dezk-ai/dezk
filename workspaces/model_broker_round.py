@@ -74,7 +74,7 @@ class _RespondV2Round:
         self.answered = self.separator = self.user_text = ''
         self.answer_bytes = self.answer_sequence = self.round_answer_start = self.delivered_bytes = 0
         self.held_turn = self.hold_final = False
-        self.connect_retry_used = self.stream_retry_used = False
+        self.connect_retry_used = self.stream_retry_used = self.timeout_retry_used = False
         self.server_retries = 0
 
     def prepare_authority_and_context(self):
@@ -999,29 +999,9 @@ class _RespondV2Round:
         # The new stream numbers its events from the start again.
         self.provider_sequence = -1
 
-    async def _retry_server_refusal(self, exc):
-        # The provider answered HTTP 5xx instead of the
-        # stream. No event of this round was observed, so no text was
-        # stored and no tool call ran: the round has no effect to
-        # repeat. Send the same request again under the same
-        # durable round and its sink reservation;
-        # only the answered call's usage counts. A
-        # short provider outage outlasts one retry 1 s later, so each
-        # retry waits longer, while the run deadline leaves time.
+    async def _wait_retry_delay(self, delay):
         mb = _mb()
         broker = self.broker
-        delay = (broker.provider_retry_delays[self.server_retries]
-                 if self.server_retries < len(broker.provider_retry_delays) else None)
-        if not (delay is not None and self.provider_sequence == -1
-                and mb.server_refusal(exc)
-                and broker.wall() + delay + 6 < self.grant['run_deadline']
-                and (self.canceled is None or not self.canceled.is_set())):
-            raise
-        self.server_retries += 1
-        broker.provider_retries.append({
-            'round': self.round_number, 'provider_http_status': exc.status,
-            'provider_error_category': exc.category})
-        await self.stream.aclose()
         waited_until = broker.monotonic() + delay
         while True:
             broker.check(self.channel, self.grant)
@@ -1032,6 +1012,56 @@ class _RespondV2Round:
             if remaining <= 0:
                 break
             await mb.asyncio.sleep(min(.1, remaining))
+
+    async def _retry_pre_output_timeout(self):
+        mb = _mb()
+        broker = self.broker
+        base = broker.provider_retry_delays[0] if broker.provider_retry_delays else 0.0
+        delay = mb.provider_retry_delay(base, rand=broker.retry_random)
+        if (not self.timeout_retry_used and self.provider_sequence == -1
+                and delay is not None
+                and getattr(broker.transport, 'retry_pre_send_connect_timeout', False) is True
+                and broker.wall() + delay + 6 < self.grant['run_deadline']
+                and (self.canceled is None or not self.canceled.is_set())):
+            # No event arrived before the read timed out, so no text was stored
+            # and no tool ran. Retry once on remote HTTP transports under the same
+            # durable round; a second timeout keeps outcome unknown.
+            self.timeout_retry_used = True
+            broker.provider_retries.append({
+                'round': self.round_number, 'provider_timeout': 'pre-output'})
+            await self.stream.aclose()
+            await self._wait_retry_delay(delay)
+            self._reopen_stream()
+            return
+        from .denials import ProviderTransportTimeout
+        raise ProviderTransportTimeout(connect=False) from None
+
+    async def _retry_server_refusal(self, exc):
+        # The provider answered HTTP 5xx or a transient rate-limit / throttling refusal
+        # instead of the stream. No event of this round was observed, so no text was
+        # stored and no tool call ran: the round has no effect to repeat. Send the same
+        # request again under the same durable round and its sink reservation; only the
+        # answered call's usage counts. Backoff is jittered and honors bounded Retry-After
+        # hints while the run deadline leaves time.
+        mb = _mb()
+        broker = self.broker
+        base = (broker.provider_retry_delays[self.server_retries]
+                if self.server_retries < len(broker.provider_retry_delays) else None)
+        delay = (mb.provider_retry_delay(base, getattr(exc, 'retry_after', None), rand=broker.retry_random)
+                 if base is not None else None)
+        if not (delay is not None and self.provider_sequence == -1
+                and mb.retryable_provider_refusal(exc)
+                and broker.wall() + delay + 6 < self.grant['run_deadline']
+                and (self.canceled is None or not self.canceled.is_set())):
+            raise
+        self.server_retries += 1
+        status = getattr(exc, 'status', getattr(exc, 'provider_http_status', None))
+        category = getattr(exc, 'category', getattr(exc, 'provider_error_category', None))
+        broker.provider_retries.append({
+            'round': self.round_number, 'provider_http_status': status,
+            'provider_error_category': category})
+        await self.stream.aclose()
+        await self._wait_retry_delay(delay)
         self._reopen_stream()
 
     async def _next_stream_event(self):
@@ -1047,8 +1077,8 @@ class _RespondV2Round:
                 await self._retry_connect_timeout()
                 continue
             except TimeoutError:
-                from .denials import ProviderTransportTimeout
-                raise ProviderTransportTimeout(connect=False) from None
+                await self._retry_pre_output_timeout()
+                continue
             except mb.aiohttp.ClientError as exc:
                 await self._retry_stream_break(exc)
                 continue
@@ -1680,6 +1710,11 @@ class _RespondV2Round:
             broker.last_failure['provider_http_status'] = exc.status
             broker.last_failure['provider_stream_reason'] = exc.reason
             broker.last_failure['provider_error_category'] = exc.category
+        elif not isinstance(exc, ModelStreamSelectionDenied) and getattr(exc, 'retryable_provider_refusal', False) is True:
+            if type(getattr(exc, 'provider_http_status', None)) is int:
+                broker.last_failure['provider_http_status'] = exc.provider_http_status
+            if isinstance(getattr(exc, 'provider_error_category', None), str):
+                broker.last_failure['provider_error_category'] = exc.provider_error_category
 
     def handle_exception(self, exc):
         mb = _mb()
@@ -1698,7 +1733,8 @@ class _RespondV2Round:
             except Exception:
                 # Unavailable evidence cannot prove that no review/effect is pending.
                 broker.last_failure['tool_refusal_proof'] = 'unavailable'
-        if stream_refusal and self.provider_sequence != -1:
+        retryable_refusal = getattr(exc, 'retryable_provider_refusal', False) is True
+        if (stream_refusal or retryable_refusal) and self.provider_sequence != -1:
             # A late adapter failure cannot erase output already observed.
             no_effect = False
         self.handled_exception = True
@@ -1728,9 +1764,15 @@ class _RespondV2Round:
             self.terminal_diagnostic = broker.last_diagnostic['code']
         if stream_refusal and no_effect and self.outcome == 'failed':
             if broker.last_diagnostic['code'] == 'operation-denied':
-                from .denials import provider_refusal
-                broker.last_diagnostic = provider_refusal(exc.category)
+                from .denials import diagnostic, provider_refusal
+                refusal = provider_refusal(exc.category)
+                broker.last_diagnostic = (diagnostic('provider-rate-limit')
+                                          if refusal['code'] == 'provider-request-refused' and exc.status == 429
+                                          else refusal)
             # A reconnect keeps the same reason without another model call.
+            self.terminal_diagnostic = broker.last_diagnostic['code']
+        elif retryable_refusal and no_effect and self.outcome == 'failed':
+            # A reconnect keeps the provider-rate-limit denial without another model call.
             self.terminal_diagnostic = broker.last_diagnostic['code']
         if service_error and self.outcome == 'failed':
             if broker.last_diagnostic['code'] == 'operation-denied':

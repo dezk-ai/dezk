@@ -23,7 +23,8 @@ import aiohttp
 from .model_performance_timing import decoded_output, unobserved_output, producer_event, stream_break
 
 from .conversations import bounded_text
-from .denials import DiagnosticDenied, metadata_refusal, model_preflight_denied
+from .denials import (DiagnosticDenied, metadata_refusal, model_preflight_denied,
+                      response_retry_after, retry_after_seconds)
 from .errors import ProviderDenied
 from .local_model import PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS, TOOL_CALL_NAMESPACE, TextBatcher
 from .model_family import resolve as resolve_family
@@ -287,10 +288,11 @@ ERROR_BODY_LIMIT = 4096
 class ModelStreamSelectionDenied(ProviderDenied):
     """A response that is not the selected stream, with closed diagnostics only."""
 
-    def __init__(self, status, category='unclassified', param=None):
+    def __init__(self, status, category='unclassified', param=None, *, retry_after=None):
         self.status = status
         self.category = category
         self.param = param
+        self.retry_after = retry_after_seconds(retry_after)
         self.no_effect = type(status) is int and 400 <= status < 500
         super().__init__('Remote model did not return the selected stream.')
 
@@ -865,7 +867,10 @@ class RemoteLlamaTransport:
                     headers_at = time.monotonic()
                     if response.status != 200:
                         body = await response.content.read(ERROR_BODY_LIMIT + 1)
-                        raise ModelStreamSelectionDenied(response.status, *error_diagnostic(body, status=response.status))
+                        raise ModelStreamSelectionDenied(
+                            response.status, *error_diagnostic(body, status=response.status),
+                            retry_after=response_retry_after(response),
+                        )
                     if not response.content_type.startswith('text/event-stream'):
                         raise ModelStreamSelectionDenied(200, 'content-type')
                     decoder = self._decoder(request_scope, payload)

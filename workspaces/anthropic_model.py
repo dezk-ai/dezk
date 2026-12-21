@@ -41,7 +41,7 @@ from .anthropic_bedrock_common import (
     tool_aliases as tool_aliases,
     validate_images,
 )
-from .denials import DiagnosticDenied
+from .denials import DiagnosticDenied, response_retry_after, retry_after_seconds
 from .errors import ProviderDenied
 from .local_model import TEXT_BATCH_SECONDS
 from .model_family import resolve as resolve_family
@@ -82,7 +82,7 @@ def block_kind(block):
 class AnthropicStreamSelectionDenied(ProviderDenied):
     """Closed HTTP status and reason for a response that is not the selected stream."""
 
-    def __init__(self, status, reason, category="unclassified"):
+    def __init__(self, status, reason, category="unclassified", *, retry_after=None):
         if (type(status) is not int or not 100 <= status <= 599
                 or reason not in ("http-status", "content-type")
                 or (status == 200) != (reason == "content-type")
@@ -92,6 +92,7 @@ class AnthropicStreamSelectionDenied(ProviderDenied):
         self.status = status
         self.reason = reason
         self.category = category
+        self.retry_after = retry_after_seconds(retry_after) if reason == "http-status" else None
         self.no_effect = reason == "http-status" and 400 <= status < 500
         if reason == "content-type":
             super().__init__("Anthropic returned HTTP 200 without the selected event stream.")
@@ -883,7 +884,10 @@ class AnthropicTransport(BaseClaudeTransport):
                     headers_at = time.monotonic()
                     if response.status != 200:
                         category = await response_error_category(response)
-                        raise AnthropicStreamSelectionDenied(response.status, "http-status", category)
+                        raise AnthropicStreamSelectionDenied(
+                            response.status, "http-status", category,
+                            retry_after=response_retry_after(response),
+                        )
                     if not response.content_type.startswith("text/event-stream"):
                         raise AnthropicStreamSelectionDenied(200, "content-type")
                     bridge = next((tool for tool in payload.get("tools", ())

@@ -798,13 +798,14 @@ class AnthropicDecoderTests(TestCase):
 
 
 class AnthropicTransportTests(IsolatedAsyncioTestCase):
-    def session_for(self, body, status=200, content_type="text/event-stream"):
+    def session_for(self, body, status=200, content_type="text/event-stream", headers=None):
         seen = []
 
         class Response:
             def __init__(self):
                 self.status = status
                 self.content_type = content_type
+                self.headers = headers or {}
 
             async def __aenter__(self):
                 return self
@@ -890,6 +891,15 @@ class AnthropicTransportTests(IsolatedAsyncioTestCase):
                 self.assertEqual(caught.exception.no_effect, 400 <= status < 500)
                 self.assertNotIn("secret-provider-error", str(caught.exception))
                 self.assertNotIn(CREDENTIAL["api_key"], str(caught.exception))
+        session, _ = self.session_for(b'{"type":"error","error":{"type":"rate_limit_error"}}', 429,
+                                      "application/json", headers={"retry-after": "7"})
+        transport = AnthropicTransport()
+        with patch("workspaces.anthropic_model.aiohttp.ClientSession", return_value=session):
+            with self.assertRaises(AnthropicStreamSelectionDenied) as caught:
+                await anext(transport.events(payload, CREDENTIAL))
+            self.assertTrue(await transport.settle(timeout=5))
+        self.assertEqual((caught.exception.status, caught.exception.category, caught.exception.retry_after),
+                         (429, "rate-limit", 7.0))
 
 
     def test_error_categories_are_closed_for_fields_and_untrusted_bodies(self):

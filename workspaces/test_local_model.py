@@ -666,6 +666,18 @@ class RegisteredModelTests(IsolatedAsyncioTestCase):
                     {**payload, 'options': {'num_ctx': CAPACITY, 'num_predict': 1024}}):
             with self.subTest(bad=bad), self.assertRaises(ProviderDenied):
                 _validate_v2_transport_payload(bad, (profile, profile))
+        # ADR 0290 raised MAX_CONTEXT_MESSAGES to 256 (257 wire messages with the system prompt).
+        from .model_protocol import MAX_CONTEXT_MESSAGES
+        long_messages = [{'role': 'user' if idx % 2 == 0 else 'assistant', 'content': f'm{idx}'}
+                         for idx in range(MAX_CONTEXT_MESSAGES - 1)] + [{'role': 'user', 'content': 'final'}]
+        long_payload, _, _ = profile.request({'instructions': 'brief', 'messages': long_messages,
+                                              'tools': [declaration()]})
+        self.assertEqual(len(long_payload['messages']), MAX_CONTEXT_MESSAGES + 1)
+        self.assertIs(_validate_v2_transport_payload(long_payload, (profile, profile)), long_payload)
+        with self.assertRaises(ProviderDenied):
+            _validate_v2_transport_payload({**long_payload, 'messages': [
+                *long_payload['messages'], {'role': 'user', 'content': 'over'},
+            ]}, (profile, profile))
         for model, bounds in (('', (4096, 128)), ('m', (4096, 4096)), ('m', (4096, 0)), (None, (4096, 128))):
             with self.subTest(model=model, bounds=bounds), self.assertRaises(ProviderDenied):
                 OllamaProfileV2(model, version='v', context_tokens=bounds[0], max_output_tokens=bounds[1])

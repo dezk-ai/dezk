@@ -252,7 +252,7 @@ def _validate_v2_transport_payload(payload, profiles):
         'segment': [], 'tools': payload['tools'],
     })
     messages = payload.get('messages')
-    if (not isinstance(messages, list) or not 2 <= len(messages) <= 129
+    if (not isinstance(messages, list) or not 2 <= len(messages) <= MAX_CONTEXT_MESSAGES + 1
             or not isinstance(messages[0], dict)
             or set(messages[0]) != {'role', 'content'}
             or messages[0].get('role') != 'system'):
