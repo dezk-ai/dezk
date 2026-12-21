@@ -1481,17 +1481,22 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         self.store.begin_agent_turn(self.subject, self.conversation, todo_message)
         todo_payload = {'todos': [{'id': '1', 'content': 'Keep plan visible', 'status': 'in_progress'}]}
         todo_id = str(uuid4())
+        todo_ids = []
         for seq in range(72):
             if seq == 35:
                 self.store.append_agent_record(self.subject, self.conversation, todo_message, seq, 1, 'host-observed',
                     {'type': 'tool_call', 'id': todo_id, 'name': 'todo_list', 'arguments': todo_payload})
+                todo_ids.append(todo_id)
             else:
+                cid = str(uuid4())
                 self.store.append_agent_record(self.subject, self.conversation, todo_message, seq, 1, 'host-observed',
-                    {**call, 'id': str(uuid4())})
+                    {**call, 'id': cid})
+                todo_ids.append(cid)
         todo_actions = self.store.history(self.subject, self.conversation)[-1]['actions']
         self.assertEqual(len(todo_actions), 64)
         self.assertEqual(sum(action.get('omitted_after', 0) for action in todo_actions), 8)
         self.assertTrue(any(action['name'] == 'todo_list' and action['call_id'] == todo_id for action in todo_actions))
+        self.assertEqual([action['call_id'] for action in todo_actions[-32:]], todo_ids[-32:])
 
     def test_agent_tool_results_match_one_outstanding_observed_call(self):
         message = self.submit()

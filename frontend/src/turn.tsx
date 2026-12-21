@@ -372,8 +372,8 @@ function trailMark(status: PairedToolStep['status']) {
   return <span aria-hidden="true">×</span>;
 }
 
-function visiblePlan(items: PlanItem[]): {shown: PlanItem[]; hiddenCompleted: number} {
-  if (items.length <= 5) return {shown: items, hiddenCompleted: 0};
+function visiblePlan(items: PlanItem[]): {shown: PlanItem[]; hiddenCompleted: number; hiddenPending: number} {
+  if (items.length <= 5) return {shown: items, hiddenCompleted: 0, hiddenPending: 0};
   const completed: PlanItem[] = [], activeOrPending: PlanItem[] = [];
   for (const item of items) {
     if (item.status === 'completed') completed.push(item);
@@ -381,7 +381,11 @@ function visiblePlan(items: PlanItem[]): {shown: PlanItem[]; hiddenCompleted: nu
   }
   const upcoming = activeOrPending.slice(0, 4);
   const keepCompleted = completed.length > 0 && upcoming.length < 4 ? [completed[completed.length - 1]] : [];
-  return {shown: [...keepCompleted, ...upcoming], hiddenCompleted: completed.length - keepCompleted.length};
+  return {
+    shown: [...keepCompleted, ...upcoming],
+    hiddenCompleted: completed.length - keepCompleted.length,
+    hiddenPending: activeOrPending.length - upcoming.length,
+  };
 }
 export function StepTable({steps, current = -1, foot}: {steps: StepRecord[]; current?: number; foot?: ReactNode}) {
   return <ToolResultList steps={steps} active={current >= 0} foot={foot}/>;
@@ -537,7 +541,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const draftsList = useMemo(() => skillDrafts(turn.actions), [turn.actions]);
   const botActions = botSteps.length;
   const activityRef = useRef<HTMLDetailsElement>(null);
-  const plan = active && turn.actions ? planProgress(turn.actions) : null;
+  const plan = useMemo(() => active && turn.actions ? planProgress(turn.actions) : null, [active, turn.actions]);
   const phaseLabel = useMemo(() => active ? livePhase(turn.actions, turn.chunks, turn.state, plan) : '', [active, turn.actions, turn.chunks, turn.state, plan]);
   const pairedBotSteps = useMemo(() => active && botSteps.length ? pairToolSteps(botSteps, active, turn.outcome) : [], [active, botSteps, turn.outcome]);
   const {trailItems, earlierSteps} = useMemo(() => {
@@ -720,9 +724,9 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
         <div className="run-box-live">{live}</div>{approvals?.done}{diagnostics}</div>
     </details>
     <p key={phaseLabel} className="run-status-text"><span className="run-status-dot" aria-hidden="true"/><span>{phaseLabel}</span></p>
-    {trailItems.length > 0 && <div className="run-trail" aria-label="Recent steps">
+    {trailItems.length > 0 && <div className="run-trail">
       {earlierSteps > 0 && <button type="button" className="quiet small-button run-trail-more" onClick={() => { if (activityRef.current) activityRef.current.open = true; }}>{plural(earlierSteps, 'earlier step')}</button>}
-      <ul className="run-trail-list">{trailItems.map(item => <li key={item.key} className={`run-trail-row is-${item.status}`}>
+      <ul className="run-trail-list" aria-label="Recent steps">{trailItems.map(item => <li key={item.key} className={`run-trail-row is-${item.status}`}>
         <span className="run-trail-icon" aria-hidden="true">{trailMark(item.status)}</span>
         <span className="run-trail-label">{item.label}</span>
         {item.chip && item.chip !== item.name && <span className="run-trail-chip">{item.chip}</span>}
@@ -736,6 +740,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
           <span className="run-plan-mark" aria-hidden="true">{item.status === 'completed' ? '✓' : item.status === 'in_progress' ? '●' : '○'}</span>
           <span>{item.content}</span>
         </li>)}
+        {planDisplay.hiddenPending > 0 && <li className="run-plan-item is-summary"><span className="run-plan-mark" aria-hidden="true">○</span><span>{plural(planDisplay.hiddenPending, 'more step')}</span></li>}
       </ul>
     </div>}</div> : <>{live}{!simple && diagnostics}</>}
     {turn.state === 'unsubmitted' && !turn.sending && uuid(turn.request || '') && <ActionButton offline={offline} action={() => actions.queue(conversation, turn)}>Send now</ActionButton>}

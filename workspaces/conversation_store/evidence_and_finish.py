@@ -333,7 +333,6 @@ class EvidenceFinishMixin:
         if omitted:
             head = ACTION_HISTORY_LIMIT // 2
             bridge = summaries[head - 1]
-            middle = summaries[head:head + omitted]
             tail = summaries[head + omitted:]
 
             def _accepted_todo(items, later_items):
@@ -361,11 +360,16 @@ class EvidenceFinishMixin:
                         return idx
                 return None
 
-            todo_idx = _accepted_todo(middle, tail) if _accepted_todo(tail, []) is None else None
+            middle_with_old_bridge = summaries[head - 1:head + omitted]
+            todo_idx = _accepted_todo(middle_with_old_bridge, tail) if _accepted_todo(tail, []) is None else None
             if todo_idx is not None:
-                kept_bridge = {**bridge, 'omitted_after': todo_idx} if todo_idx > 0 else bridge
-                kept_todo = {**middle[todo_idx], 'omitted_after': omitted - todo_idx}
-                summaries = summaries[:head - 1] + [kept_bridge, kept_todo] + tail[1:]
+                # Shorten head by one so the full trailing window remains intact.
+                kept_bridge = ({**summaries[head - 2], 'omitted_after': todo_idx}
+                               if todo_idx > 0 else summaries[head - 2])
+                after_todo = omitted - todo_idx
+                kept_todo = ({**middle_with_old_bridge[todo_idx], 'omitted_after': after_todo}
+                             if after_todo > 0 else middle_with_old_bridge[todo_idx])
+                summaries = summaries[:head - 2] + [kept_bridge, kept_todo] + tail
             else:
                 summaries = summaries[:head - 1] + [{**bridge, 'omitted_after': omitted}] + tail
         return summaries

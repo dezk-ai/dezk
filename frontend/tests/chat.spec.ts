@@ -1587,7 +1587,7 @@ test('a running turn offers one animated activity disclosure for its recorded de
   await expect(bar).toHaveAttribute('aria-valuenow', '1');
   await expect(bar).toHaveAttribute('aria-valuemax', '3');
   await expect(bar.locator('.run-bar-done')).toHaveAttribute('style', /width: 33\./);
-  // Collapsing the details shows the status dot with reduced-motion off and surfaces Thinking once calls settle.
+  // Collapsing the details shows the status dot without animation under reduced motion, and surfaces Thinking once calls settle.
   await activity.locator('summary').click();
   await expect(statusText).toHaveText(/gitlab-mcp · get repository tree.*\(\+3 more\)/);
   await expect(page.locator('.run-status-dot')).toHaveCSS('animation-name', 'none');
