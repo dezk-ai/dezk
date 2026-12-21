@@ -4,6 +4,7 @@ import json
 
 from . import _be
 from ..model_protocol import DEFAULT_TURN_ROUNDS
+from ..conversation_validators import job_reports_quiet
 from ..work_log import work_text
 
 
@@ -216,7 +217,8 @@ class TurnContextMixin:
             # ADR 0243 section 5: the member's notes are on the host.
             **({'host_notes': True} if notes_imported else {}),
             # ADR 0313: structured problem reporting is offered only on scheduled turns.
-            **({'scheduled_turn': True} if turn.get('origin') == 'schedule' else {}),
+            # ADR 0316 section 4: so is a report turn that may end silently.
+            **({'scheduled_turn': True} if turn.get('origin') == 'schedule' or job_reports_quiet(turn) else {}),
             # ADR 0316 section 3: a background job's own turn, and the end of the job's run time, by which its
             # attempts pause and go on (amendment of 2026-12-20).
             **({'job_turn': True, **self._job_deadline(owner, message)} if turn.get('origin') == 'job' else {}),
@@ -616,6 +618,9 @@ class TurnContextMixin:
                     if turn.get('origin') == 'schedule' else turn['text'])
             if turn.get('origin') in be.READ_ONLY_ORIGINS:
                 text = be.message_prompt(turn)  # ADR 0260 section 3: never shown as the owner typing.
+            elif turn.get('origin') == 'job-report':
+                from ..job_reports import report_prompt
+                text = report_prompt(turn)  # ADR 0316 section 4: the jobs' own output, framed as data.
             if turn.get('attachments'):
                 # ADR 0141: the files are named, never quoted; the bot fetches them.
                 from ..chat_attachments import attachment_note

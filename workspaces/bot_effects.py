@@ -396,7 +396,7 @@ class BotEffectsService(
                     'create', 'ensure', 'submit', 'steer', 'skill_install_prepare', 'history', 'history_page', 'shown_file', 'shown_versions', 'conversation_files', 'attachment_wrap', 'attachment_key', 'feedback', 'rename', 'conversation_search', 'learn_draft', 'learn_draft_close', 'changes', 'cancel', 'schedules', 'schedule_cancel', 'schedule_pause', 'schedule_room',
                     'schedule_preview', 'schedule_edit',
                     'schedule.due', 'schedule.wake', 'schedule.continue', 'message.due', 'message.wake',
-                    'job.due', 'job.wake', 'job.state', 'room.due', 'room.wake', 'room.ended', 'room.turn', 'room.finished', 'run.bot',
+                    'job.due', 'job.wake', 'job.state', 'job.reports', 'job.report', 'room.due', 'room.wake', 'room.ended', 'room.turn', 'room.finished', 'run.bot',
                     'conversations', 'active', 'past_conversations', 'reopen_conversation',
                     'bots', 'bot_create', 'bot_update', 'bot_catalog_skills', 'bot_own_browser', 'bot_delete', 'bot_share', 'bot_unshare',
                     'turn_bot', 'bot_proposal', 'bot_proposal_decide',

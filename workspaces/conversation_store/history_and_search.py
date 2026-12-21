@@ -16,6 +16,7 @@ from ..conversation_validators import (
     conversation_title_checked,
     cut_chunks,
     identifier,
+    job_reports_quiet,
     published_answer,
     search_cursor_checked,
     search_snippet,
@@ -157,6 +158,8 @@ def _populate_user_metadata(turn, user, *, include_requests):
             turn['agent'] = user['agent']
         if type(user.get('hop')) is int:
             turn['hop'] = user['hop']
+        if type(user.get('reports')) is list:
+            turn['reports'] = user['reports']  # ADR 0316 section 4: the host's record, as submit checked it.
     if user.get('attachments'):
         # The identifier opens the member's own preview (ADR 0145) at the edge.
         turn['attachments'] = [{'id': item['id'], 'name': item['name'], 'size': item['size']}
@@ -809,12 +812,14 @@ class HistoryAndSearchMixin:
                 self, cipher, subject, conversation, message, turn, chunks, marks,
                 prior=prior, include_feedback=include_feedback)
         _populate_user_metadata(turn, user, include_requests=include_requests)
-        if turn.get('origin') == 'schedule' and turn['outcome'] == 'completed' and silent_run(published_answer(turn)):
+        if ((turn.get('origin') == 'schedule' or job_reports_quiet(turn)) and turn['outcome'] == 'completed'
+                and silent_run(published_answer(turn))):
+            # ADR 0316 section 4: a report turn is quiet only when each of its jobs finished.
             turn['silent'] = True  # ADR 0313 amendment: the page, the routine list and the room post read this mark.
         return turn
 
     def history_turn(self, subject, conversation, message, *, include_details=True, required=True,
-                     include_requests=True, prior=True):
+                     include_requests=True, prior=True, include_work=False):
         """One turn of a conversation with its cursor, as a page shows it: a
         page opens one turn without the whole transcript.
         A host step that needs one turn reads only that turn; with
@@ -830,7 +835,7 @@ class HistoryAndSearchMixin:
                 raise ProviderDenied('Conversation turn not found.')
             turn = None if row is None else dict(self._history_turn(
                 cipher, subject, conversation, message, prior=prior, include_details=include_details,
-                include_requests=include_requests), cursor=row[0])
+                include_requests=include_requests, include_work=include_work), cursor=row[0])
             if include_details:
                 self._add_turn_times(subject, conversation, [] if turn is None else [turn])
         if self.authorize(self.tenant, subject, 'history', conversation, None) is not True:

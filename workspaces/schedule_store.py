@@ -581,7 +581,9 @@ class ScheduleStore:
 
     @stored(readonly=True)
     def agent_jobs_standing(self, now=None):
-        rows = self.records.execute(ScheduleOperation.AGENT_JOB_STANDING_SELECT).fetchall()
+        # ADR 0316 section 4: an ended job whose report waits keeps its authority, within the same standing time.
+        rows = (self.records.execute(ScheduleOperation.AGENT_JOB_STANDING_SELECT).fetchall()
+                + self.records.execute(ScheduleOperation.AGENT_JOB_REPORT_STANDING_SELECT).fetchall())
         return [{'id': row['id'], 'owner': {'tenant': row['tenant'], 'subject': row['subject'],
                                             'workspace': row['workspace']},
                  'conversation': row['conversation'], 'proposer_session_digest': row['session_digest'],
@@ -592,6 +594,42 @@ class ScheduleStore:
     @stored(readonly=True)
     def agent_job_rows(self):
         return [dict(row) for row in self.records.execute(ScheduleOperation.AGENT_JOB_STANDING_SELECT).fetchall()]
+
+    @stored(readonly=True)
+    def agent_job_report_rows(self):
+        """ADR 0316 section 4: the ended jobs whose report waits, oldest end first."""
+        return [dict(row) for row in self.records.execute(
+            ScheduleOperation.AGENT_JOB_REPORT_STANDING_SELECT).fetchall()]
+
+    @stored(readonly=True)
+    def agent_job_reports(self, owner, conversation):
+        """The waiting reports of the owner's jobs that one conversation started, oldest end first."""
+        owner = self._owner(owner)
+        return [dict(row) for row in self.records.execute(ScheduleOperation.AGENT_JOB_REPORTS_SELECT, (
+            owner['tenant'], owner['subject'], _uuid(conversation, 'conversation'))).fetchall()]
+
+    @stored()
+    def agent_job_report_turn(self, job, message):
+        """Record the turn that carries a waiting report; a report keeps its first turn."""
+        with self.records.transaction():
+            self.records.execute(ScheduleOperation.AGENT_JOB_REPORT_TURN_UPDATE,
+                                 (_uuid(message, 'message'), _uuid(job, 'job')))
+
+    @stored()
+    def agent_job_report_end(self, job, report):
+        """End a waiting report as ``delivered`` or ``undeliverable``. Return whether it changed."""
+        if report not in ('delivered', 'undeliverable'):
+            raise ProviderDenied('Invalid job report.')
+        with self.records.transaction():
+            return self.records.execute(ScheduleOperation.AGENT_JOB_REPORT_END_UPDATE,
+                                        (report, _uuid(job, 'job'))).rowcount == 1
+
+    @stored()
+    def agent_jobs_reported(self, message):
+        """The turn that carried reports ended: each of its reports is delivered. Return how many."""
+        with self.records.transaction():
+            return self.records.execute(ScheduleOperation.AGENT_JOB_REPORTED_UPDATE,
+                                        (_uuid(message, 'message'),)).rowcount
 
     @stored(readonly=True)
     def agent_job(self, job):

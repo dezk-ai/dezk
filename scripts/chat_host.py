@@ -2038,6 +2038,31 @@ class ChatHost:
                                                     item.get('id'), type(exc).__name__)
         if mine:
             self.copy_job_states(target, copies)
+        self.report_jobs(target)
+
+    def report_jobs(self, target):
+        """ADR 0316 section 4: queue the waiting reports of this owner's ended jobs, each origin conversation's as
+        one background turn there. The queue keeps it behind a turn of the agent that runs; a retry queues the same
+        turn again, which changes nothing."""
+        try:
+            due = rpc(target['socket'], {'action': 'job.reports'}, expected_uid=target['uid'])
+        except (ProviderDenied, OSError) as exc:
+            logging.getLogger(__name__).warning('Background job reports unavailable: %s', exc)
+            return
+        for item in due:
+            if not isinstance(item, dict) or item.get('owner') != self.owner.fields():
+                continue
+            try:
+                woken = rpc(target['socket'], {'action': 'job.report', 'id': item['id']}, expected_uid=target['uid'])
+                if 'undeliverable' in woken:
+                    logging.getLogger(__name__).warning('Background job report undeliverable: job=%s', item['id'])
+                    continue
+                self.queue_schedule_turn(woken, background=True)
+                logging.getLogger(__name__).warning('Background job report queued: job=%s message=%s', item['id'],
+                                                    woken['message'])
+            except (ProviderDenied, OSError, KeyError, ValueError, TypeError) as exc:
+                logging.getLogger(__name__).warning('Background job report not queued: job=%s reason=%s',
+                                                    item.get('id'), type(exc).__name__)
 
     def remove_ended_jobs(self):
         """ADR 0316 retention: at most once an hour, delete the controller jobs of the store that ended 7 days ago.

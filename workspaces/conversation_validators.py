@@ -20,6 +20,7 @@ from uuid import UUID
 from urllib.parse import unquote, urlsplit
 
 from .errors import ProviderDenied
+from .identifiers import canonical_uuid
 from .tool_provenance import browser_page_result, provider_read_tools
 from .web_search_contract import DESCRIPTION_BYTES, TITLE_BYTES, plain_text
 from .connector_completion import verification_codes
@@ -52,6 +53,26 @@ class AgentMessageLimit(ProviderDenied):
 
 class AgentMessageBusy(ProviderDenied):
     """ADR 0260 section 1: the owner's queue cannot take this message now."""
+
+
+# ADR 0316 section 4: one report turn carries the reports that wait together, at most one for each job that an agent
+# may run at the same time.
+JOB_REPORTS_PER_TURN = 3
+JOB_END_STATES = ('finished', 'failed', 'stopped', 'expired')
+
+
+def job_reports_checked(reports):
+    """Return a report turn's closed list of ``[job, state]`` pairs; refuse anything else."""
+    if (type(reports) is not list or not 1 <= len(reports) <= JOB_REPORTS_PER_TURN
+            or any(type(pair) is not list or len(pair) != 2 or pair[1] not in JOB_END_STATES for pair in reports)):
+        raise ProviderDenied('Invalid job report.')
+    return [[canonical_uuid(job, ProviderDenied, 'Invalid job report.'), state] for job, state in reports]
+
+
+def job_reports_quiet(turn):
+    """Whether a report turn may end silently: only when each of its jobs finished. A failed, stopped or expired
+    job always reports (ADR 0316 section 4)."""
+    return turn.get('origin') == 'job-report' and all(state == 'finished' for _, state in turn.get('reports', ()))
 
 
 class AgentJobBusy(ProviderDenied):

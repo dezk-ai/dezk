@@ -584,12 +584,14 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const who = botName || 'Agent';
   // ADR 0260 section 3: another agent wrote this text, so it never reads as the member's.
   const delivered = turn.origin === 'agent-message' ? 'Message from' : turn.origin === 'agent-reply' ? 'Reply from' : null;
-  const asker = delivered ? turn.agent || 'another agent' : YOU;
+  // ADR 0316 section 4: the host wrote a background job's report; it is not the member's either.
+  const report = turn.origin === 'job-report';
+  const asker = delivered ? turn.agent || 'another agent' : report ? 'Background job' : YOU;
   return <article className="chat-turn" data-run={turn.run || ''} data-message={uuid(turn.message) ? turn.message : undefined}>
-    <div className={'log-row you said said-person' + (delivered ? ' from-agent' : '')} role="article" aria-label={saidLabel(asker, turn.started_at)}>
+    <div className={'log-row you said said-person' + (delivered || report ? ' from-agent' : '')} role="article" aria-label={saidLabel(asker, turn.started_at)}>
     {/* The owner (2026-11-17): no time on the prompt line; the answer's arrow shows it. */}
     {saidHead(asker, null, 'log-who')}<div className="log-body said-body">
-    <p className="chat-user">{turn.origin === 'schedule' && <span className="chat-origin muted">From a routine · {turn.routine ? <><span className="chat-origin-name">{turn.routine}</span> · </> : null}</span>}{delivered && <span className="chat-origin muted">{delivered} <span className="chat-origin-name">{asker}</span> · </span>}{messageText(turn.text)}</p>
+    <p className="chat-user">{turn.origin === 'schedule' && <span className="chat-origin muted">From a routine · {turn.routine ? <><span className="chat-origin-name">{turn.routine}</span> · </> : null}</span>}{delivered && <span className="chat-origin muted">{delivered} <span className="chat-origin-name">{asker}</span> · </span>}{report && <span className="chat-origin muted">Background job report · </span>}{messageText(turn.text)}</p>
     {!active && steeringNotes}
     {turn.attachments && turn.attachments.length > 0 && <Attachments items={turn.attachments} message={turn.message}/>}
     </div></div>

@@ -683,4 +683,24 @@ CREATE INDEX "agent_job_agent" ON "agent_jobs" ("tenant", "subject", "agent", "s
 CREATE INDEX "agent_job_origin_turn" ON "agent_jobs" ("tenant", "message");
 CREATE INDEX "agent_job_turn" ON "agent_jobs" ("job_turn");
 CREATE INDEX "agent_job_state" ON "agent_jobs" ("state");
+--
+-- Add field report to agentjob
+--
+ALTER TABLE "agent_jobs" ADD COLUMN "report" text NULL;
+--
+-- Add field report_turn to agentjob
+--
+ALTER TABLE "agent_jobs" ADD COLUMN "report_turn" text NULL;
+--
+-- Create index agent_job_report on field(s) report of model agentjob
+--
+CREATE INDEX "agent_job_report" ON "agent_jobs" ("report");
+--
+-- Create index agent_job_report_turn on field(s) report_turn of model agentjob
+--
+CREATE INDEX "agent_job_report_turn" ON "agent_jobs" ("report_turn");
+--
+-- Create constraint agent_job_report_states on model agentjob
+--
+ALTER TABLE "agent_jobs" ADD CONSTRAINT "agent_job_report_states" CHECK ((("report" IS NULL AND "report_turn" IS NULL) OR ("ended" IS NOT NULL AND "report" IN ('pending', 'delivered', 'undeliverable'))));
 COMMIT;
