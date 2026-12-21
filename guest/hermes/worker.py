@@ -4,7 +4,6 @@
 import contextvars
 import socket
 import threading
-from importlib import import_module
 
 from .bridge import TurnBridge
 from .diagnostics import stage
@@ -17,14 +16,14 @@ UNUSED_MODEL_URL = 'http://127.0.0.1:9/v1'
 
 
 def prepare_agent_imports(base_url):
-    """Load static agent code before admission; never create a turn or agent."""
+    """Freeze upstream Hermes seams before admission; never create a turn or agent.
+
+    ADR 0243 slice 11 removed the guest AIAgent loop, so startup does not import
+    run_agent, agent.agent_init, agent.agent_runtime_helpers, or openai.
+    """
     from .bootstrap import install_upstream_seams, set_lazy_install_gate
     frozen = install_upstream_seams(base_url)
     set_lazy_install_gate(frozen, False)
-    # AIAgent defers these static imports until its constructor.
-    # Load code only; each admitted turn still creates its own agent and client.
-    for name in ('run_agent', 'agent.agent_init', 'agent.agent_runtime_helpers', 'openai'):
-        import_module(name)
 
 
 # Longer than any host turn; the host ends a turn at its own deadline.

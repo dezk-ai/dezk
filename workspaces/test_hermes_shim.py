@@ -147,6 +147,27 @@ class HermesShimTests(SimpleTestCase):
 
     def test_worker_refuses_a_turn_that_does_not_name_the_host_loop(self):
         """ADR 0243 slice 11: the host loop is the only turn path, so this turn runs no tool."""
+        import builtins
+        from guest.hermes import bootstrap
+        from guest.hermes.worker import UNUSED_MODEL_URL, prepare_agent_imports
+
+        frozen = {'frozen': True}
+        imported = []
+        real_import = builtins.__import__
+
+        def record_import(name, *args, **kwargs):
+            imported.append(name)
+            return real_import(name, *args, **kwargs)
+
+        with (mock.patch.object(bootstrap, 'install_upstream_seams', return_value=frozen) as install,
+              mock.patch.object(bootstrap, 'set_lazy_install_gate') as gate,
+              mock.patch.object(builtins, '__import__', side_effect=record_import)):
+            prepare_agent_imports(UNUSED_MODEL_URL)
+        install.assert_called_once_with(UNUSED_MODEL_URL)
+        gate.assert_called_once_with(frozen, False)
+        for dead in ('run_agent', 'agent.agent_init', 'agent.agent_runtime_helpers', 'openai'):
+            self.assertNotIn(dead, imported)
+
         host, guest = socket.socketpair()
         self.addCleanup(host.close)
         self.addCleanup(guest.close)
