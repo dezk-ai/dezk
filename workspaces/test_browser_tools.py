@@ -249,6 +249,11 @@ class BrowserToolTests(unittest.TestCase):
             raise err
         self.console.relay = fake_reason_relay
         self.assertEqual(self.execute(self.call("browser.read")), UNKNOWN_RESULT)
+        def reasonless_rejected_relay(request):
+            raise GuestCommandRejected("Guest browser command rejected.")
+        self.console.relay = reasonless_rejected_relay
+        self.assertEqual(self.execute(self.call("browser.read")), UNKNOWN_RESULT)
+        self.assertIsNone(self.console.last_rejection_reason)
         hermes_exec = BrowserToolExecutor(
             self.console, run=self.run, window=self.window, features=(BROWSER_CONSOLE_V2, BROWSER_HERMES),
             hostname_admitted=lambda hostname, **route: hostname in self.admitted)

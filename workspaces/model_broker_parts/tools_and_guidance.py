@@ -353,9 +353,12 @@ class ToolsAndGuidanceMixin:
         rows, request = getattr(self, '_skill_index', []), getattr(self, '_skill_request', '')
         names = getattr(self, '_skill_tool_names', set())
         parts = []
-        if unread := self._skills_to_read_first(names):
+        unread = self._skills_to_read_first(names)
+        if unread:
             parts.append(unread_notice(unread))
-        read = commanded(rows, request, names) + matched(rows, request, names)
+        unread_names = set(unread or ())
+        read = [row for row in commanded(rows, request, names) + matched(rows, request, names)
+                if row['name'] not in unread_names]
         hint = (suggestion_notice(suggested(rows, request, names, exclude=read))
                 if self._skill_matches_only()
                 else suggestion_notice(overflow_matches(rows, request, names, exclude=read)))
@@ -841,8 +844,7 @@ class ToolsAndGuidanceMixin:
         from ..skill_index import guidance
         from ..workspace_note_tools import folder_guidance
         self._skill_tool_names = names
-        host_reads = (not getattr(self.profile, 'preserves_thinking', False)
-                      or (self.context_preload and self.assistant is None))
+        host_reads = not getattr(self.profile, 'preserves_thinking', False)
         return (guidance(getattr(self, '_skill_index', []), names,
                          local={'skills_list', 'skill_view'} <= names,
                          public={'skills_search', 'skill_install', 'skill_view'} <= names,

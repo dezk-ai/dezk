@@ -261,6 +261,35 @@ class ContextPreloadTests(ModelBrokerV2Fixture):
         with patch('workspaces.skill_index.DESCRIBED_BYTES', 100):
             self.assertEqual(overflow_matches(tight, 'hit', catalog), [tight[0]])
             self.assertEqual(overflow_matches(tight, 'hit', catalog, exclude=[tight[0]]), [])
+        # Unread overflow skills keep their read route and description on non-preloading turns,
+        # and preserves_thinking sessions keep system-prompt skill guidance invariant across turns.
+        from .model_broker_parts.tools_and_guidance import ToolsAndGuidanceMixin
+
+        class _GuidanceProbe(ToolsAndGuidanceMixin):
+            def __init__(self, assistant):
+                self.profile = ToolProfile()
+                self.profile.preserves_thinking = True
+                self.context_preload = True
+                self.assistant = assistant
+                self._skill_index = filler + [overflow_hit]
+                self._skill_request = '/overflow-hit'
+                self._skill_tool_names = catalog
+                self._folders = ((), True)
+
+            def _provider_guidance(self):
+                return ''
+
+        declared = [{'function': {'name': 'catalog_skills.view'}}]
+        turn1 = _GuidanceProbe(assistant=None)
+        turn2 = _GuidanceProbe(assistant='turn-1')
+        self.assertEqual(turn1._skill_discovery_guidance(declared, (), None),
+                         turn2._skill_discovery_guidance(declared, (), None))
+        turn2_suggestions = turn2._skill_suggestions()
+        self.assertIn(unread_notice(['overflow-hit']), turn2_suggestions)
+        self.assertIn('- overflow-hit [catalog r1]: Target overflow skill.', turn2_suggestions)
+        turn1_suggestions = turn1._skill_suggestions()
+        self.assertNotIn(unread_notice(['overflow-hit']), turn1_suggestions)
+        self.assertNotIn('- overflow-hit [catalog r1]:', turn1_suggestions)
 
     async def test_a_later_turn_with_files_keeps_its_own_position_for_round_two(self):
         # 2026-10-09: the opening round recorded position 1, and round two of a
