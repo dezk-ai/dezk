@@ -463,6 +463,26 @@ Phase 2 decides the first three items as follows (2026-12-20):
   It removes the records of a member or an agent at once when that member's content is erased or the agent is deleted.
   The hidden job conversation and the copy of the job state in the content service follow the same rules.
   So `action: list` shows no job that the host removed, and no task or transcript of a job stays after its record.
+
+Implementation choices of the retention (slice 2b, 2026-12-21):
+
+- The content service removes jobs when a host asks for its due jobs (`job.due`).
+  It removes each job that ended 7 days ago, and at once each ended job of a deleted agent.
+  It erases the job's hidden turn first and deletes the job row, with its encrypted task, second.
+  So a pass that stops leaves only a row that the next pass removes.
+  One pass removes at most 32 jobs.
+- A stop of a suspended agent ends its jobs with `agent-unavailable`; these jobs stay for their 7 days.
+  The removal at once reads the state `deleted` of the agent.
+- A member's erase already deletes the member's job rows and turns (`erase_member` and the member's turns).
+- The host deletes the controller jobs that ended 7 days ago, at most once an hour, from its job tick.
+  A controller job holds no task or transcript: only identifiers, limits, the state and the end.
+  So the controller job keeps its 7 days also after an agent's deletion or a member's erase.
+  This refines the rule above, which removes the records at once.
+- The hidden conversation keeps its agent mapping row after its turn expires, as a conversation does after the company's expiry.
+  That row holds no content.
+- The removal runs only while a host runs.
+  A record can thus stay longer than 7 days on an install where no computer runs.
+- These are application guards in the content service and the host, not a security boundary.
 - The default run time is 30 minutes (amendment of section 3).
 - The default spend limit is 1 US dollar, and a job can set at most 20 US dollars.
   The spend limit bounds the sum of the job's attempts.

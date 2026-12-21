@@ -159,6 +159,16 @@ class RetentionAlertsMixin:
             attachments = self._expire_turn_content(*target)
         return {'subject': subject, 'conversation': conversation, 'message': message, 'attachments': attachments}
 
+    def expire_job_turn(self, subject, conversation, message):
+        """ADR 0316 retention: erase a background job's hidden turn, finished or not, when its job record goes.
+        None when the turn is gone already (an expiry or an erase came first). A trusted store primitive."""
+        for value in (subject, conversation, message):
+            identifier(value)
+        with self.transaction():
+            if self.records.execute(Op.TURN_CURSOR_SELECT, (subject, conversation, message)).fetchone() is None:
+                return None
+            return self._expire_turn_content(subject, conversation, message)
+
     def _expire_turn_content(self, subject, conversation, message):
         target = (subject, conversation, message)
         cursor = self.records.execute(Op.TURN_CURSOR_SELECT, target).fetchone()

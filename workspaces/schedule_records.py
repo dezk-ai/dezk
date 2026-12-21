@@ -66,6 +66,11 @@ class ScheduleOperation(Enum):
         "UPDATE agent_jobs SET job_conversation=%s,job_turn=%s WHERE id=%s AND state='pending' AND job_turn IS NULL "
         'AND outcome IS NULL')
     AGENT_JOB_ERASE_DELETE = 'DELETE FROM agent_jobs WHERE tenant=%s AND subject=%s'
+    # ADR 0316 retention: the ended jobs past their 7 days, and the ended jobs that a stopped agent ended.
+    AGENT_JOB_ENDED_SELECT = (
+        "SELECT * FROM agent_jobs WHERE ended IS NOT NULL AND (ended<%s OR outcome='agent-unavailable') "
+        'ORDER BY ended LIMIT %s')
+    AGENT_JOB_ENDED_DELETE = 'DELETE FROM agent_jobs WHERE id=%s AND ended IS NOT NULL'
     # The stop request of a suspended or deleted agent; the owner's host ends the job (ADR 0316 section 3).
     AGENT_JOB_BOT_UPDATE = (
         "UPDATE agent_jobs SET outcome='agent-unavailable' WHERE tenant=%s AND subject=%s AND agent=%s "

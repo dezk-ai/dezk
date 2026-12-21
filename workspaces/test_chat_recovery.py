@@ -1508,6 +1508,14 @@ class ScheduledWakeTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.assertNotIn(self.job_wake['message'], [row['id'] for row in self.queued()])
         self.assertEqual([call for call in self.calls if call['action'] == 'job.state'][-1],
                          {'action': 'job.state', 'id': job, 'state': 'stopped', 'outcome': 'agent-unavailable'})
+        # ADR 0316 retention: at most once an hour, the host deletes the controller jobs that ended 7 days ago.
+        with closing(self.host.queue()) as queue:
+            ended = queue.job(self.owner, job)['ended']
+        for late, kept in ((7 * 86400 - 60, True), (7 * 86400 + 60, True), (7 * 86400 + 3600, False)):
+            with patch('scripts.chat_host.time.time', return_value=ended + late):
+                self.host.remove_ended_jobs()
+            with closing(self.host.queue()) as queue:
+                self.assertEqual(queue.job(self.owner, job) is not None, kept)
 
     def queued(self):
         rows = self.controller_execute(

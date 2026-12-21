@@ -70,6 +70,8 @@ STARTUP_CAPACITY_WAIT_SECONDS = 60
 POLICY_HOLD_MARGIN_SECONDS = 15
 # ADR 0316: the shortest run of a background job's attempt, also near the end of the job's run time.
 JOB_ATTEMPT_FLOOR_SECONDS = 60
+# ADR 0316 retention: how often the host deletes the controller jobs that ended 7 days ago.
+JOB_REMOVAL_SECONDS = 3600
 # ADR 0287 rules 2, 3 and 9: the rest bounds and the rest are density (docs/editions.md decision 2e). The
 # backend's ComputerDensity gives the bounds, and the density extension point rests
 # (``workspaces.extensions.provider``).
@@ -1997,6 +1999,7 @@ class ChatHost:
         """ADR 0316 section 3: queue each pending background job of this owner as its own turn, then settle the
         owner's jobs from their turns and copy each changed state to the content service. The controller record is
         the source of the state; the content copy only serves the agent's reads."""
+        self.remove_ended_jobs()
         try:
             due = rpc(target['socket'], {'action': 'job.due'}, expected_uid=target['uid'])
         except (ProviderDenied, OSError) as exc:
@@ -2035,6 +2038,21 @@ class ChatHost:
                                                     item.get('id'), type(exc).__name__)
         if mine:
             self.copy_job_states(target, copies)
+
+    def remove_ended_jobs(self):
+        """ADR 0316 retention: at most once an hour, delete the controller jobs of the store that ended 7 days ago.
+        A controller job holds no task or transcript (the content service removes those, ``remove_ended_jobs``
+        there), so this bound applies to it also after an agent's deletion or a member's erase."""
+        from workspaces.schedule_store import JOB_KEEP_SECONDS
+        now = time.time()
+        if now < getattr(self, 'jobs_removed_at', 0) + JOB_REMOVAL_SECONDS:
+            return
+        self.jobs_removed_at = now
+        try:
+            with closing(self.queue()) as queue:
+                queue.delete_ended_jobs(now - JOB_KEEP_SECONDS)
+        except (ProviderDenied, OSError) as exc:
+            logging.getLogger(__name__).warning('Ended background jobs not removed: %s', type(exc).__name__)
 
     def copy_job_states(self, target, copies=None):
         """Settle this owner's jobs and copy each job state that differs from the content service's copy.

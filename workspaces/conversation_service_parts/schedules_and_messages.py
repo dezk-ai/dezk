@@ -429,6 +429,7 @@ class ScheduleAndMessageMixin:
         and did not settle by the end of its authority fails here, so that no job wakes its owner's host forever."""
         cs = _cs()
         due, now = [], self.wall()
+        self.remove_ended_jobs(now)
         for row in self.schedules.agent_job_rows():
             run_seconds = cs.json.loads(row['limits'])['run_seconds']
             owner = {'tenant': row['tenant'], 'subject': row['subject'], 'workspace': row['workspace']}
@@ -452,6 +453,35 @@ class ScheduleAndMessageMixin:
                     continue
             due.append({'id': row['id'], 'state': row['state'], 'owner': owner})
         return due
+
+    def remove_ended_jobs(self, now):
+        """ADR 0316 retention: remove the ended jobs that ended 7 days ago, and at once the ended jobs of a deleted
+        agent, each with its hidden turn and then its row, so that no task or transcript stays after the record.
+        The turn goes first: a pass that stops leaves a row that the next pass removes. A job of a suspended agent
+        stays for its 7 days. Each pass removes at most ``JOB_REMOVE_LIMIT`` jobs. An application guard; a member's
+        erase removes the member's jobs and turns on its own."""
+        from ..schedule_store import JOB_KEEP_SECONDS
+        cs = _cs()
+        cutoff = now - JOB_KEEP_SECONDS
+        for row in self.schedules.agent_jobs_ended(cutoff):
+            if row['ended'] >= cutoff:
+                owner = {'tenant': row['tenant'], 'subject': row['subject'], 'workspace': row['workspace']}
+                try:
+                    if self.bots is None or self.bots.state(owner, row['agent']) != 'deleted':
+                        continue
+                except cs.ProviderDenied:
+                    continue  # An unknown agent keeps the job for its 7 days.
+            try:
+                if row['job_turn'] is not None:
+                    store = self.open_conversation(row['tenant'], authorize=lambda *args: False,
+                                                   resolve_key=lambda *args: None)
+                    try:
+                        store.expire_job_turn(row['subject'], row['job_conversation'], row['job_turn'])
+                    finally:
+                        store.close()
+                self.schedules.remove_agent_job(row['id'])
+            except cs.ProviderDenied:
+                continue  # The next pass tries this job again; the host's due jobs still go out.
 
     def agent_job_wake(self, job):
         """Write a pending job's task as the first turn of its own hidden conversation, under the job's bound
