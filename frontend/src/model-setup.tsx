@@ -536,7 +536,9 @@ function KeyChoice({data,provider,required,managedAuto=false,url,providerLabel,e
     && normalizeEndpointUrl(ep.base_url)===targetUrl && usable.some(key=>key.id===ep.key?.named_key))?.key?.named_key : undefined;
   const normalizedLabel=(providerLabel||'').trim().toLowerCase();
   const matchedNameKey=normalizedLabel ? usable.find(key=>key.name.trim().toLowerCase()===normalizedLabel)?.id : undefined;
-  const managedChoice=editing ? (bound ?? '') : (usable.find(key=>key.managed)?.id ?? matchedNameKey ?? matchedEndpointKey ?? '');
+  const managedActiveKey=usable.find(key=>key.managed)?.id ?? matchedNameKey ?? matchedEndpointKey ?? '';
+  const boundIsManaged=Boolean(bound && (keys.find(key=>key.id===bound)?.managed || bound===managedActiveKey));
+  const managedChoice=boundIsManaged ? (bound ?? '') : managedActiveKey;
   const autoChoice=matchedEndpointKey ?? matchedNameKey ?? usable.find(key=>key.default)?.id ?? usable[0]?.id ?? (required && data.can_register_keys ? 'new' : '');
   const initial=drafted?.model_key!==undefined ? drafted.model_key : editing ? (bound ?? '') : autoChoice;
   const [choice,setChoice]=useState(initial);
@@ -552,7 +554,7 @@ function KeyChoice({data,provider,required,managedAuto=false,url,providerLabel,e
       {managedChoice && <input type="hidden" name="model_key" value={managedChoice}/>}
       <p className="muted small">{managedChoice
         ? 'Authenticated automatically with your company’s Dezk Managed AI credit balance. No separate API key is needed.'
-        : 'Set up Dezk Managed AI in Billing first to add hosted models without an API key.'}</p>
+        : 'Set up Dezk Managed AI first to add hosted models without an API key.'}</p>
     </section>;
   }
   const retiredBound=keys.find(key=>key.id===bound && key.state!=='active');

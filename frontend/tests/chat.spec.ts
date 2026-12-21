@@ -6961,6 +6961,10 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await expect(page.locator('#model-box-managed-ai #managed-ai-api-key')).toHaveCount(0);
   await expect(page.locator('#model-box-managed-ai')).toContainText('No API key is needed here.');
   await expect(page.locator('#model-keys-section')).not.toContainText('Dezk Managed AI');
+  await page.locator('#model-box-endpoint-endpoint-openrouter > details > summary').click();
+  await page.locator('#model-box-endpoint-endpoint-openrouter').getByRole('button',{name:'Edit'}).click();
+  await page.locator('#model-box-endpoint-endpoint-openrouter').getByLabel('Provider').selectOption('dezk-managed-ai');
+  await expect(page.locator('#model-box-endpoint-endpoint-openrouter input[name="model_key"]')).toHaveValue('key-managed');
 });
 
 test('Models Add has Cancel, and a new display name submits without asking',async({page})=>{
