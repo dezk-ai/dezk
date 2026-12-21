@@ -5,8 +5,8 @@ from uuid import UUID
 
 from .runtime_postgresql_profile import (ServiceDatabaseProfile, ServiceProfilePolicy,
     read_service_profile, BoundedServiceConnectionFactory, protect_service_profile)
-from .controller_admission_postgresql import (PostgreSQLControllerBackend,
-    ControllerAdmissionRecords, ControllerPolicyRecords, ControllerRepairAuditRecords)
+from .controller_admission_postgresql import (PostgreSQLControllerBackend, UnifiedControllerBackend,
+    _controller_execution_is_unified, ControllerAdmissionRecords, ControllerPolicyRecords, ControllerRepairAuditRecords)
 from .controller_execution_schema import REFUSAL
 from .runtime_postgresql_primitives import CONTROLLER_CONNECTION_SLOTS
 from .errors import ProviderDenied
@@ -51,10 +51,17 @@ class ControllerConnectionFactory(BoundedServiceConnectionFactory):
         super().__init__(profile, expected_uid=expected_uid,
             application_name='agent-platform-controller-admission', refusal=REFUSAL,
             slots=None, max_slots=CONTROLLER_CONNECTION_SLOTS)
+        self._unified = None
+
+    def is_unified(self):
+        if self._unified is None:
+            self._unified = _controller_execution_is_unified(self)
+        return self._unified
 
     def _backend(self):
         p = self.profile
-        return PostgreSQLControllerBackend(self, database_identity=p.database_identity,
+        backend_type = UnifiedControllerBackend if self.is_unified() else PostgreSQLControllerBackend
+        return backend_type(self, database_identity=p.database_identity,
             store=p.store, runtime_role=p.user, epoch=p.epoch)
 
     def open_admission(self):
