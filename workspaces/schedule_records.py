@@ -66,8 +66,10 @@ class ScheduleOperation(Enum):
         "UPDATE agent_jobs SET job_conversation=%s,job_turn=%s WHERE id=%s AND state='pending' AND job_turn IS NULL "
         'AND outcome IS NULL')
     AGENT_JOB_ERASE_DELETE = 'DELETE FROM agent_jobs WHERE tenant=%s AND subject=%s'
-    # ADR 0316 retention: the ended jobs past their 7 days, and the ended jobs of one agent.
-    AGENT_JOB_ENDED_SELECT = 'SELECT * FROM agent_jobs WHERE ended IS NOT NULL AND ended<%s ORDER BY ended LIMIT %s'
+    # ADR 0316 retention: the ended jobs past their 7 days or of a deleted agent, and the ended jobs of one agent.
+    AGENT_JOB_ENDED_SELECT = (
+        'SELECT * FROM agent_jobs j WHERE ended IS NOT NULL AND (ended<%s OR EXISTS (SELECT 1 FROM bots b WHERE '
+        'b.id=j.agent AND b.tenant=j.tenant AND b.deleted IS NOT NULL)) ORDER BY ended LIMIT %s')
     AGENT_JOB_AGENT_ENDED_SELECT = (
         'SELECT * FROM agent_jobs WHERE tenant=%s AND subject=%s AND agent=%s AND ended IS NOT NULL')
     AGENT_JOB_ENDED_DELETE = 'DELETE FROM agent_jobs WHERE id=%s AND ended IS NOT NULL'

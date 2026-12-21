@@ -1475,7 +1475,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                 self.assertEqual(set(job_rows()), rows)
             self.assertEqual(live(woken['message']), 0)
             # A deleted agent's ended jobs go at once: a job that its wake ends, at the deletion also a job that
-            # finished before, and a job that ends after the deletion.
+            # finished before, and a job that ends after the deletion. The next pass retries a removal that failed.
             waking, done, late = (start(call=str(uuid4()), tasks=tasks[:1])['jobs'][0]['job'] for _ in range(3))
             bind(waking)
             with patch.object(service.content.bots, 'state', lambda owner, agent: 'deleted'), patch.object(
@@ -1484,12 +1484,17 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                     host('job.wake', id=waking)
             host('job.state', id=done, state='finished')
             self.assertEqual(set(job_rows()), {done, late})
-            with patch.object(service.content.bots, 'delete', lambda owner, agent: True):
+            mark = lambda deleted: self.content_rows('UPDATE bots SET deleted=? WHERE id=?', (deleted, bot))
+            with patch.object(service.content.bots, 'delete', lambda owner, agent: mark(time.time()).rowcount):
                 self.user('bot_delete', bot=bot)
             self.assertEqual(set(job_rows()), {late})
-            with patch.object(service.content.bots, 'state', lambda owner, agent: 'deleted'):
+            with patch.object(service.content.schedules, 'remove_agent_job',
+                              side_effect=ProviderDenied('Content operation denied.')):
                 host('job.state', id=late, state='stopped', outcome='agent-unavailable')
+            self.assertEqual(job_rows()[late][0], 'stopped')
+            host('job.due')
             self.assertEqual(job_rows(), {})
+            mark(None)
             # Stop on the starting turn cancels a message that has not started.
             stopped = send(web)['delivery']
             self.user('cancel', conversation=conversation, message=self.context['message'])
