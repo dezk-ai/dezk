@@ -206,7 +206,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
 
     def first_free_turn(self, owner):
         """ADR 0300 step 4: the turn admission would take next, by the same rule; an observation only."""
-        return self._execute(AdmissionOperation.ACQUIRE_FREE_SELECT, (owner_checked(owner),)).fetchone()
+        return self._free_turn(owner_checked(owner))
 
     def first_queued_turn(self, owner):
         return self._execute(AdmissionOperation.FIRST_QUEUED_TURN_SELECT,
