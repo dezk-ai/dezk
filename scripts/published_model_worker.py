@@ -23,7 +23,7 @@ import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workspaces.edition import OPEN, audit_sink
-from workspaces.denials import checked, from_exception, staged
+from workspaces.denials import checked, diagnostic, from_exception, staged
 from workspaces.bot_channel import serve_turn_v2, turn_seconds_for
 from workspaces.browser_tool_config import published_browser_tools
 from workspaces.alignment import check
@@ -415,6 +415,11 @@ async def run(config, guest_fd):
                       failure_detail=str(exc)[:160] if isinstance(exc, ProviderDenied) else None,
                       diagnostic=(checked(broker.last_diagnostic)
                           if getattr(broker, 'last_diagnostic', None) is not None
+                          # ADR 0316 amendment of 2026-12-20: a job attempt that failed outside a round after its
+                          # run deadline, for example while a tool ran, pauses for its next attempt.
+                          else diagnostic('run-deadline')
+                          if callable(getattr(broker, 'attempt_deadline_passed', None))
+                          and broker.attempt_deadline_passed()
                           else staged(from_exception(exc), stage)), completed=False)
         # Code locations and the refusing host service only, never a message
         # or a value: a denial raised outside the broker had no location.

@@ -138,6 +138,8 @@ _OPEN_CATALOG = {
     'job-time-limit': ('host', 'The background job reached its run time limit before it finished. Steps it already '
                                'took may have completed.'),
     'agent-unavailable': ('host', 'The agent was suspended or deleted before its background job started.'),
+    # ADR 0316 amendment of 2026-12-20: a job attempt that reached its run deadline; the next attempt continues it.
+    'run-deadline': ('turn', 'The background job paused at the end of one run. It continues in its next run.'),
 }
 
 # docs/editions.md: the codes whose member text an extension may give. An extension gives its own text for

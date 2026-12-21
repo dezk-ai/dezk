@@ -196,10 +196,14 @@ class ModelBrokerV2Fixture(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Mo
         return {**value, 'records': value['records'][start:], 'transcript_start': start}
 
     def agent_append(self, grant, round_number, sequence, origin, record):
-        if sequence != len(self.records):
-            raise ProviderDenied('Synthetic transcript sequence conflict.')
         wrapper = ConversationStore.agent_record(round_number, origin, record)
-        self.records.append(wrapper)
+        # As the content store: the same record again at its sequence is a replay.
+        if sequence < len(self.records) and self.records[sequence] == wrapper:
+            pass
+        elif sequence != len(self.records):
+            raise ProviderDenied('Synthetic transcript sequence conflict.')
+        else:
+            self.records.append(wrapper)
         digest = hashlib.sha256(
             ConversationStore.agent_record_bytes(wrapper)).hexdigest()
         return {'schema': 1, 'message': grant['message'],

@@ -498,6 +498,7 @@ class ScheduleAndMessageMixin:
         return {'job': job, 'message': row['job_turn'], 'conversation': row['job_conversation'], 'owner': owner,
                 'agent': row['agent'], 'origin_conversation': row['conversation'],
                 'limits': cs.json.loads(row['limits']), 'session_digest': row['authority_digest'],
+                'created': row['created'],
                 'permission_revision': content['payload']['permission_revision'], 'bot_version': version}
 
     def _handle_schedule_action(self, action, request, owner, content):

@@ -1,5 +1,7 @@
 """Turn context assembly, agent roster/messaging, clock/timezone, and conversation search."""
 
+import json
+
 from . import _be
 from ..model_protocol import DEFAULT_TURN_ROUNDS
 from ..work_log import work_text
@@ -215,8 +217,9 @@ class TurnContextMixin:
             **({'host_notes': True} if notes_imported else {}),
             # ADR 0313: structured problem reporting is offered only on scheduled turns.
             **({'scheduled_turn': True} if turn.get('origin') == 'schedule' else {}),
-            # ADR 0316 section 3: a background job's own turn.
-            **({'job_turn': True} if turn.get('origin') == 'job' else {}),
+            # ADR 0316 section 3: a background job's own turn, and the end of the job's run time, by which its
+            # attempts pause and go on (amendment of 2026-12-20).
+            **({'job_turn': True, **self._job_deadline(owner, message)} if turn.get('origin') == 'job' else {}),
             # The turn context fields of the answers of a connector kind; none in the open edition.
             **self._answer_context(answers, turn, bot),
             # Every skill this turn may read, as metadata for the broker.
@@ -231,6 +234,13 @@ class TurnContextMixin:
                                    turn.get('origin'), memo),
                 [] if turn.get('origin') == 'room' else turn.get('attachments') or []),
         }
+
+    def _job_deadline(self, owner, message):
+        """ADR 0316: the end of a job turn's run time, counted from the job's creation; none for a job that is gone."""
+        row = self.content.schedules.agent_job_for_turn(message)
+        if row is None or (row['tenant'], row['subject']) != (owner['tenant'], owner['subject']):
+            return {}
+        return {'job_deadline': row['created'] + json.loads(row['limits'])['run_seconds']}
 
     def turn_clock(self, subject, conversation, message, *, now=None):
         """The host time first read for this turn, kept for its later rounds."""

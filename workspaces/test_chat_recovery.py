@@ -446,8 +446,13 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.assertEqual(len(self.host.failures), 1)
         # ADR 0316: a turn that fails while the service stops (its cleanup stopped the computer) stays
         # admitted with no stored end, so that the next start resumes it; any other failure settles as before.
+        # A job attempt that paused at its run deadline (amendment of 2026-12-20) stores no end: its turn goes back
+        # to the queue with the reason run-deadline.
         kept_state = dict(self.host.__dict__), dict(self.host.turns)
-        for stopping in (True, False):
+        for stopping, failure in ((True, ProviderDenied('Guest disconnected before the next request.')),
+                                  (False, ProviderDenied('Guest disconnected before the next request.')),
+                                  (False, DiagnosticDenied('run-deadline'))):
+            paused = isinstance(failure, DiagnosticDenied)
             dispatcher = SimpleNamespace(dispatch=Mock(return_value=dict(self.claim)), reconcile=Mock())
             running = self.host.turns[self.claim['slot']] = HostTurn(self.claim['slot'])
             running.channel, running.turn = Mock(), self.run
@@ -474,15 +479,17 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                                 log_turn_wait=Mock(), browser_turn=Mock(return_value={}), wakes=dict,
                                 retain_provider_timeout=Mock(), continue_schedule=Mock(), release_wake=Mock(),
                                 settle_failed_turn=Mock(return_value=None),
-                                model=SimpleNamespace(model=Mock(side_effect=ProviderDenied(
-                                    'Guest disconnected before the next request.'))),
+                                model=SimpleNamespace(model=Mock(side_effect=failure)),
                                 ), self.assertLogs('scripts.chat_host', 'INFO') as logged:
                 logging.getLogger('scripts.chat_host').info('mark')
                 self.host.admit_turn({'id': self.run}, {'session_digest': 'a' * 64}, desktop_held=False, beside=True, lease=None,
                                      warmup_deadline=None)
-                for each in (self.host.settle_failed_turn, self.host.continue_schedule, self.host.release_wake,
-                             dispatcher.reconcile):
+                for each in (self.host.settle_failed_turn, self.host.continue_schedule):
+                    self.assertEqual(each.call_count, 0 if stopping or paused else 1)
+                for each in (self.host.release_wake, dispatcher.reconcile):
                     self.assertEqual(each.call_count, 0 if stopping else 1)
+                if not stopping:
+                    self.assertEqual(dispatcher.reconcile.call_args.kwargs['resume'], 'run-deadline' if paused else None)
                 self.host.log_turn_wait.assert_called_once()  # each dispatched claim, while admitting or not
                 self.assertEqual(f"INFO:scripts.chat_host:Agent turn left for the next start: slot={self.claim['slot']}"
                                  in logged.output, stopping)
@@ -1463,7 +1470,8 @@ class ScheduledWakeTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         job, agent = str(uuid4()), str(uuid4())
         self.job_wake = {'job': job, 'message': str(uuid4()), 'conversation': str(uuid4()), 'owner': self.owner,
                          'agent': agent, 'origin_conversation': str(uuid4()), 'session_digest': 'b' * 64,
-                         'permission_revision': 2, 'limits': {'run_seconds': 1800, 'spend_micros': 1, 'rounds': 50}}
+                         'permission_revision': 2, 'limits': {'run_seconds': 1800, 'spend_micros': 1, 'rounds': 50},
+                         'created': time.time() - 1500}
         self.job_due = [{'id': str(uuid4()), 'state': 'pending', 'owner': {**self.owner, 'workspace': str(uuid4())}},
                         {'id': job, 'state': 'pending', 'owner': self.owner}]
         for _ in range(2):  # A lost reply wakes the job again and queues nothing new.
@@ -1474,8 +1482,12 @@ class ScheduledWakeTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.assertEqual([(row['id'], json.loads(row['context']).get('job')) for row in self.queued()
                           if json.loads(row['context']).get('job')], [(self.job_wake['message'], job)])
         with closing(self.host.queue()) as queue:
-            self.assertEqual((queue.job(self.owner, job)['state'], queue.job(self.owner, job)['conversation']),
-                             ('queued', self.job_wake['conversation']))
+            self.assertEqual((queue.job(self.owner, job)['state'], queue.job(self.owner, job)['conversation'],
+                              queue.job(self.owner, job)['created']),
+                             ('queued', self.job_wake['conversation'], self.job_wake['created']))
+        # The job counts its run time from the content service's creation: an attempt runs to the job's end.
+        self.assertIn(self.host.turn_run_seconds({'owner': self.owner, 'context': {'message': self.job_wake['message']}}),
+                      (299, 300))
         self.assertEqual([call for call in self.calls if call['action'] == 'job.state'][-1:],
                          [{'action': 'job.state', 'id': job, 'state': 'queued'}])
         # The copy of an unchanged state is not sent again; a refused wake queues nothing.
