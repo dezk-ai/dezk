@@ -55,6 +55,28 @@ class CheckedServiceRecords:
         with self.transaction(readonly=True):
             pass
 
+    def _connection_schema(self):
+        return self.schema_policy.schema
+
+    def _verify_schema(self, connection):
+        verify_service_schema_once(
+            connection,
+            self.role,
+            self.schema_policy,
+            (self.identity, self.store, self.epoch),
+        )
+
+    def _check_binding(self, connection):
+        actual = connection.execute(
+            'SELECT database_identity,store,epoch,schema_version,runtime_role '
+            'FROM ' + self.configuration
+        ).fetchall()
+        if actual != [(self.identity, self.store, self.epoch, self.schema_version, self.role)]:
+            raise ProviderDenied(self.refusal)
+
+    def _prepare_query(self, query):
+        return query
+
     def close(self):
         with self._lock:
             self._closed = True
@@ -76,10 +98,7 @@ class CheckedServiceRecords:
         process in the runtime connection total."""
         connection = self.connect.listener()
         try:
-            actual = connection.execute('SELECT database_identity,store,epoch,schema_version,runtime_role '
-                                        'FROM ' + self.configuration).fetchall()
-            if actual != [(self.identity, self.store, self.epoch, self.schema_version, self.role)]:
-                raise ProviderDenied(self.refusal)
+            self._check_binding(connection)
             connection.execute('LISTEN ' + CHANNEL)
             return connection
         except psycopg.Error:
@@ -119,7 +138,7 @@ class CheckedServiceRecords:
     def _execute(self, query, values=()):
         if self._connection is None:
             raise ProviderDenied(self.transaction_refusal)
-        return self._connection.execute(query, values)
+        return self._connection.execute(self._prepare_query(query), values)
 
     def read_one(self, query, values=()):
         """The column names and all rows of one ``SELECT``, with no transaction around it.
@@ -164,7 +183,7 @@ class CheckedServiceRecords:
                     raise ProviderDenied(self.refusal)
                 # ADR 0255 amendment of 2026-11-10: the settings once for each connection.
                 phase = 'settings'
-                apply_connection_settings(connection, self.schema_policy.schema)
+                apply_connection_settings(connection, self._connection_schema())
                 if single and connection in self._bound:
                     # Decision E: this connection passed the schema and binding checks in a transaction
                     # of this adapter; the one statement of read_one runs on it with no BEGIN.
@@ -180,15 +199,11 @@ class CheckedServiceRecords:
                 connection.read_only = True if readonly else None
                 with connection.transaction():
                     phase = 'schema'
-                    verify_service_schema_once(connection, self.role, self.schema_policy,
-                                               (self.identity, self.store, self.epoch))
+                    self._verify_schema(connection)
                     # The binding row is checked once per connection.
                     if connection not in self._bound:
                         phase = 'binding'
-                        actual = connection.execute('SELECT database_identity,store,epoch,schema_version,runtime_role '
-                                                    'FROM ' + self.configuration).fetchall()
-                        if actual != [(self.identity, self.store, self.epoch, self.schema_version, self.role)]:
-                            raise ProviderDenied(self.refusal)
+                        self._check_binding(connection)
                         self._bound.add(connection)
                     self._connection = connection
                     phase = 'operation'
@@ -202,7 +217,7 @@ class CheckedServiceRecords:
                 # Fixed metadata only: never log exception text, SQL, parameters or a DSN.
                 logging.getLogger(__name__).warning(
                     'Service transaction refused: service=%s phase=%s error=%s sqlstate=%s',
-                    self.schema_policy.schema, phase, type(error).__name__, state)
+                    self._connection_schema(), phase, type(error).__name__, state)
                 raise self.failure_type(self.refusal) from None
             finally:
                 self._connection = None
